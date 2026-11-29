@@ -1,17 +1,17 @@
 # Athanor's cosmic-comp: the upstream release at Fedora's version, built from upstream's
-# archive with five patches of ours; Fedora's own downstream patches are not carried, and
+# archive with four patches of ours; Fedora's own downstream patches are not carried, and
 # License and Requires were copied from Fedora's spec, so a bump diffs them by hand. Same
 # Name so that it replaces Fedora's build instead of sitting beside it (like
 # forge/specs/just). The release spells out Fedora's, so that 1.8.0-1.fc45.athanor1 sorts
 # above 1.8.0-1.fc45 and below 1.8.0-2.fc45: the Nix builder defines no %%dist.
 %global fedora_release 2.fc45
 # The commit of upstream's tag epoch-%{version}, embedded as GIT_HASH.
-%global commit 8cb1802caada438bb5cc7670dfabdaca5fad0502
+%global commit 0681eaf68324d2afd8cac175d1e10a22b7d34cdf
 %global cosmic_minver 1.8.0
 
 Name:           cosmic-comp
-Version:        1.11.0
-Release:        %{fedora_release}.athanor3
+Version:        1.12.0
+Release:        %{fedora_release}.athanor1
 Summary:        Wayland compositor of the COSMIC desktop, with Athanor's focus fix
 
 # Fedora's full expression: the binary statically links the crates. GPL-3.0-only is cosmic-comp's own.
@@ -20,7 +20,7 @@ URL:            https://github.com/pop-os/cosmic-comp
 Source0:        https://github.com/pop-os/cosmic-comp/archive/epoch-%{version}/cosmic-comp-%{version}.tar.gz
 # The wayland-backend that Source0's Cargo.lock resolves, its checksum the lock's, unpacked
 # under vendor/ for Patch4.
-%global wayland_backend_version 0.3.15
+%global wayland_backend_version 0.3.17
 Source1:        https://static.crates.io/crates/wayland-backend/wayland-backend-%{wayland_backend_version}.crate
 # Patch0 and Patch1 are submitted upstream; drop each when a release carries it.
 Patch0:         0001-shell-focus-Reconcile-focus-when-a-layer-surface-cha.patch
@@ -28,15 +28,15 @@ Patch1:         0002-build-Take-the-commit-hash-from-GIT_HASH-when-it-is-.patch
 # A command makes cosmic-comp a kiosk with no key bindings; athanor-session starts the
 # desktop as that command and passes --keep-shortcuts to keep them (#144). Not submitted yet.
 Patch2:         0003-main-Add-keep-shortcuts-to-keep-the-key-bindings-wit.patch
-# A session locked with no window and no keyboard focus never focused the lock surface, so the
-# locker's password field took no keys until a click (pop-os/cosmic-greeter#474). Not submitted yet.
-Patch3:         0004-shell-focus-Focus-the-lock-surface-when-nothing-hold.patch
+# Patch3 (0004-shell-focus-Focus-the-lock-surface-when-nothing-hold.patch) was merged upstream
+# in epoch-1.12.0 (`shell.session_lock.is_none()` in `refresh_focus`), so it is dropped from
+# this release.
+#
 # wayland-backend's wire parser accepted nulls the signature forbids; Patch4 rejects them as
 # libwayland does and answers a malformed request with a protocol error. Its hunks are those of
-# changes 1 and 2 that Sulphur carries on wayland-backend 0.3.17, applied to 0.3.15, whose two
-# files they touch are the same (forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/vendor/
-# wayland-backend/PATCHES.md). Not submitted. Drop it with a wayland-backend release that
-# rejects these nulls.
+# changes 1 and 2 that Sulphur carries on wayland-backend 0.3.17, applied to the spec's copy
+# (forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/vendor/wayland-backend/PATCHES.md). Not
+# submitted. Drop it with a wayland-backend release that rejects these nulls.
 Patch4:         0005-wayland-backend-Reject-nulls-the-wire-signature-forb.patch
 
 BuildRequires:  cargo rust
@@ -80,6 +80,10 @@ install -Dm0644 data/tiling-exceptions.ron \
 %{_datadir}/cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_defaults
 
 %changelog
+* Sat Nov 28 2026 Athanor Forge <forge@athanor.os> - 1.12.0-2.fc45.athanor1
+- Fedora's cosmic-comp 1.12.0-2.fc45; drop Patch3 (merged upstream), bump vendored
+  wayland-backend to 0.3.17, and rebase Patch0, Patch2 and Patch4.
+
 * Wed Nov 25 2026 Athanor Forge <forge@athanor.os> - 1.11.0-2.fc45.athanor3
 - State in the spec the Rust flags that the forge's RPM macros exported for every build
   (#1350): the same flags, the same payload.

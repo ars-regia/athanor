@@ -3,7 +3,7 @@ From: Ermete Architect <esenese@proton.me>
 Date: Sun, 15 Nov 2026 20:45:33 +0100
 Subject: [PATCH] wayland-backend: Reject nulls the wire signature forbids
 
-The pure-Rust backend of wayland-backend 0.3.15 parses an empty string,
+The pure-Rust backend of wayland-backend 0.3.17 parses an empty string,
 an object id of 0 and a new id of 0 into arguments whatever the
 signature says, and leaves each handler to cope with a null it does not
 expect. Carry the crate under vendor/, extracted from its crates.io
@@ -22,37 +22,37 @@ the registry source and checksum of wayland-backend, as cargo writes it.
  Cargo.lock                                          |  2 --
  Cargo.toml                                          |  3 +++
  .../src/rs/server_impl/client.rs                    |  7 ++++++-
- vendor/wayland-backend-0.3.15/src/rs/wire.rs        | 13 ++++++++++---
+ vendor/wayland-backend-0.3.17/src/rs/wire.rs        | 13 ++++++++++---
  4 files changed, 19 insertions(+), 6 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 78c16c2..c0a83e3 100644
+index 7804ddf..d030519 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -5821,8 +5821,6 @@ dependencies = [
+@@ -5770,8 +5770,6 @@ dependencies = [
  [[package]]
  name = "wayland-backend"
- version = "0.3.15"
+ version = "0.3.17"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "2857dd20b54e916ec7253b3d6b4d5c4d7d4ca2c33c2e11c6c76a99bd8744755d"
+-checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
  dependencies = [
   "cc",
   "downcast-rs",
 diff --git a/Cargo.toml b/Cargo.toml
-index 1f3e055..c062747 100644
+index 84d7a83..af316c9 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -148,3 +148,6 @@ cosmic-protocols = { git = "https://github.com/pop-os//cosmic-protocols", branch
+@@ -146,3 +146,6 @@ lto = "fat"
  [patch.crates-io]
  smithay = { git = "https://github.com/smithay/smithay.git", rev = "8a27023" }
  smithay-egui = { git = "https://github.com/Smithay/smithay-egui.git", rev = "6511552" }
 +# wayland-backend with a wire parser that rejects a null its signature forbids, as libwayland
 +# does, and a server that answers a malformed request with a protocol error (Athanor).
-+wayland-backend = { path = "vendor/wayland-backend-0.3.15" }
-diff --git a/vendor/wayland-backend-0.3.15/src/rs/server_impl/client.rs b/vendor/wayland-backend-0.3.15/src/rs/server_impl/client.rs
++wayland-backend = { path = "vendor/wayland-backend-0.3.17" }
+diff --git a/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs b/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs
 index d3ec7b0..dab7ece 100644
---- a/vendor/wayland-backend-0.3.15/src/rs/server_impl/client.rs
-+++ b/vendor/wayland-backend-0.3.15/src/rs/server_impl/client.rs
+--- a/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs
++++ b/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs
 @@ -369,7 +369,12 @@ impl<D> Client<D> {
                      continue;
                  }
@@ -67,10 +67,10 @@ index d3ec7b0..dab7ece 100644
                      return Err(rustix::io::Errno::PROTO.into());
                  }
              };
-diff --git a/vendor/wayland-backend-0.3.15/src/rs/wire.rs b/vendor/wayland-backend-0.3.15/src/rs/wire.rs
+diff --git a/vendor/wayland-backend-0.3.17/src/rs/wire.rs b/vendor/wayland-backend-0.3.17/src/rs/wire.rs
 index 23395f4..df84a0a 100644
---- a/vendor/wayland-backend-0.3.15/src/rs/wire.rs
-+++ b/vendor/wayland-backend-0.3.15/src/rs/wire.rs
+--- a/vendor/wayland-backend-0.3.17/src/rs/wire.rs
++++ b/vendor/wayland-backend-0.3.17/src/rs/wire.rs
 @@ -4,7 +4,7 @@ use std::collections::VecDeque;
  use std::ffi::CStr;
  use std::os::unix::io::{BorrowedFd, OwnedFd, RawFd};
@@ -112,4 +112,3 @@ index 23395f4..df84a0a 100644
                          read_array_from_payload(front as usize, tail).map(|(v, rest)| {
 -- 
 2.56.1
-

@@ -25,23 +25,24 @@ takes effect at once rather than on the next throttled refresh.
 ---
  src/shell/focus/mod.rs             |  7 ++++--
  src/wayland/handlers/compositor.rs | 36 ++++++++++++++++++++++++++----
- 2 files changed, 37 insertions(+), 6 deletions(-)
-
 diff --git a/src/shell/focus/mod.rs b/src/shell/focus/mod.rs
-index f631372..bfb0c17 100644
+index 1276887..20b6374 100644
 --- a/src/shell/focus/mod.rs
 +++ b/src/shell/focus/mod.rs
-@@ -572,7 +572,8 @@ impl Common {
+@@ -677,7 +677,11 @@ impl Common {
                  let workspace = shell.active_space(&output).unwrap();
                  let focus_stack = workspace.focus_stack.get(seat);
  
--                if focus_stack.last().is_none() {
+-                if focus_stack.last().is_none() && shell.session_lock.is_none() {
 +                // An exclusive layer surface takes the focus, even with no window to fall back to.
-+                if focus_stack.last().is_none() && exclusive_layer_surface_layer(&shell).is_none() {
++                if focus_stack.last().is_none()
++                    && shell.session_lock.is_none()
++                    && exclusive_layer_surface_layer(&shell).is_none()
++                {
                      continue; // Focus is valid
                  } else {
                      trace!("No previous window, focus fixup");
-@@ -678,7 +679,9 @@ fn focus_target_is_valid(
+@@ -806,7 +810,9 @@ fn focus_target_is_valid(
              is_sticky || is_in_focus_stack
          }
          KeyboardFocusTarget::LayerSurface(layer) => {
@@ -53,7 +54,7 @@ index f631372..bfb0c17 100644
          KeyboardFocusTarget::Group(WindowGroup { node, .. }) => shell
              .workspaces
 diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
-index ed40448..c93a0c0 100644
+index 995ca0f..87231b2 100644
 --- a/src/wayland/handlers/compositor.rs
 +++ b/src/wayland/handlers/compositor.rs
 @@ -23,7 +23,7 @@ use smithay::{
@@ -74,7 +75,7 @@ index ed40448..c93a0c0 100644
  
  fn toplevel_ensure_initial_configure(
      toplevel: &ToplevelSurface,
-@@ -369,14 +369,39 @@ impl CompositorHandler for State {
+@@ -362,14 +362,39 @@ impl CompositorHandler for State {
              .cloned();
  
          if let Some(output) = layer_output {
@@ -115,7 +116,7 @@ index ed40448..c93a0c0 100644
  impl State {
      fn send_initial_configure_and_map(&mut self, surface: &WlSurface) -> bool {
          let mut shell = self.common.shell.write();
-@@ -425,7 +450,10 @@ impl State {
+@@ -418,7 +443,10 @@ impl State {
              && !layer_surface_check_inital_configure(&layer_surface)
          {
              // compute initial dimensions by mapping
@@ -127,6 +128,3 @@ index ed40448..c93a0c0 100644
                  let seat = shell.seats.last_active().clone();
                  std::mem::drop(shell);
                  Shell::set_focus(self, Some(&target), &seat, None, false);
--- 
-2.55.0
-
