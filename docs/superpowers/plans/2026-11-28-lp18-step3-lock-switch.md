@@ -28,12 +28,12 @@ Also `docs/architecture/doc_session.md` SN3, SN6 and SN15; `docs/architecture/do
   ```
   enable athanor-lock.service
   ```
-  and install it to `%{_userpresetdir}/80-athanor-lock.preset` in `forge/specs/athanor-lock/athanor-lock.spec` (`%files` and `%description` updated).
+  and install it to `%{_userpresetdir}/80-athanor-lock.preset` in `forge/specs/athanor-lock/athanor-lock.spec` (`%files` and `%description` updated, `Release` bumped and `%changelog` updated).
 - Add `forge/specs/athanor-unlockd/SOURCES/usr/lib/systemd/system-preset/80-athanor-unlockd.preset`:
   ```
   enable athanor-unlockd.socket
   ```
-  and install it to `%{_presetdir}/80-athanor-unlockd.preset` in `forge/specs/athanor-unlockd/athanor-unlockd.spec` (`%files` and `%description` updated).
+  and install it to `%{_presetdir}/80-athanor-unlockd.preset` in `forge/specs/athanor-unlockd/athanor-unlockd.spec` (`%files` and `%description` updated, `Release` bumped and `%changelog` updated).
 - Keep `athanor-lock.service`'s D43 confinement intact (`NoNewPrivileges=yes`, `SystemCallArchitectures=native`, `RestrictAddressFamilies=AF_UNIX`, no `Protect*=` / `Private*=` directives that create a user namespace).
 
 ### 2. Retire cosmic-greeter as the session locker (LP2)
