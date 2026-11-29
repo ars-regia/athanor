@@ -3177,10 +3177,8 @@ def check_shell_failures():
 CSS_DIRS = ["system", "forge/specs"]
 CSS_TOKENS = "system/athanor-style/calmo/tokens.toml"
 CSS_BUDGETS = {
-    "forge/specs/athanor-recovery/athanor-recovery-1.0.0/src/main.rs": {"px": 31, "font-px": 2},
     "system/athanor-style/calmo/templates/surfaces.css.in": {"px": 71, "font-px": 13},
     "system/athanor-style/src/accent_template.css": {"px": 2},
-    "system/athanor-style/src/style.css": {"px": 178, "font-px": 15, "duration": 9, "curve": 15},
 }
 # A literal length in pixels; `${token}px` in a template, or `{}px` in Rust, is not one.
 CSS_PX = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)px\b")
@@ -4501,9 +4499,6 @@ COSMIC_ALLOWED = (
     # sessions share one state, until cosmic-comp's session leaves the greeter
     # (doc_own_stack.md decision 28, doc_accessibility.md AX10).
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/screen_filter.rs",
-    # It reads the theme of the focus outline, read-only, until the store moves with the
-    # compositor client (doc_own_stack.md decision 31).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/focus_theme.rs",
     # Its volume, brightness and screen-reader keys call cosmic-settings-daemon until
     # athanor-osd and athanor-a11y take them (doc_own_stack.md decision 29).
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/bindings/cosmic.rs",
@@ -4608,8 +4603,12 @@ STORE_NAMERS = {
         "the compositor's reader of windows.toml (doc_own_stack.md, decision 38)",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/user_bindings.rs":
         "the compositor's reader of bindings.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/focus_theme.rs":
+        "the compositor's reader of appearance.toml (doc_own_stack.md, decision 38)",
     "forge/specs/athanor-preferences-import/athanor-preferences-import-1.0.0/data/athanor-preferences-import.service":
         "ConfigurationDirectory= of the import's unit, which makes the directory (ADR-0150 point 6)",
+    "forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service":
+        "ConfigurationDirectory= of the control center's unit, which makes the directory its appearance writes to (ADR-0150, CC2)",
 }
 # A file of the store a writer module of the client names: `pub const FILE: &str = "input.toml";`.
 STORE_WRITER_FILE = re.compile(r'^pub const (\w+): &str = "([\w-]+\.toml)";', re.M)
