@@ -1,5 +1,5 @@
 # Athanor's cosmic-comp: the upstream release at Fedora's version, built from upstream's
-# archive with five patches of ours; Fedora's own downstream patches are not carried, and
+# archive with four patches of ours; Fedora's own downstream patches are not carried, and
 # License and Requires were copied from Fedora's spec, so a bump diffs them by hand. Same
 # Name so that it replaces Fedora's build instead of sitting beside it (like
 # forge/specs/just). The release spells out Fedora's, so that 1.8.0-1.fc45.athanor1 sorts

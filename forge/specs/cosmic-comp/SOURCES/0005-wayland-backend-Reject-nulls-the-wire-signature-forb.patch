@@ -19,6 +19,12 @@ archive by the spec, with two changes:
 Cargo.toml points [patch.crates-io] at the copy, and Cargo.lock drops
 the registry source and checksum of wayland-backend, as cargo writes it.
 ---
+ Cargo.lock                                          |  2 --
+ Cargo.toml                                          |  3 +++
+ .../src/rs/server_impl/client.rs                    |  7 ++++++-
+ vendor/wayland-backend-0.3.17/src/rs/wire.rs        | 13 ++++++++++---
+ 4 files changed, 19 insertions(+), 6 deletions(-)
+
 diff --git a/Cargo.lock b/Cargo.lock
 index 7804ddf..d030519 100644
 --- a/Cargo.lock
@@ -43,3 +49,66 @@ index 84d7a83..af316c9 100644
 +# wayland-backend with a wire parser that rejects a null its signature forbids, as libwayland
 +# does, and a server that answers a malformed request with a protocol error (Athanor).
 +wayland-backend = { path = "vendor/wayland-backend-0.3.17" }
+diff --git a/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs b/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs
+index d3ec7b0..dab7ece 100644
+--- a/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs
++++ b/vendor/wayland-backend-0.3.17/src/rs/server_impl/client.rs
+@@ -369,7 +369,12 @@ impl<D> Client<D> {
+                     continue;
+                 }
+                 Err(MessageParseError::Malformed) => {
+-                    self.kill(DisconnectReason::ConnectionClosed);
++                    // The client learns why, as libwayland tells it: an unknown object or
++                    // opcode, or arguments its signature does not admit.
++                    self.post_display_error(
++                        DisplayError::InvalidMethod,
++                        CString::new("Malformed request.").unwrap(),
++                    );
+                     return Err(rustix::io::Errno::PROTO.into());
+                 }
+             };
+diff --git a/vendor/wayland-backend-0.3.17/src/rs/wire.rs b/vendor/wayland-backend-0.3.17/src/rs/wire.rs
+index 23395f4..df84a0a 100644
+--- a/vendor/wayland-backend-0.3.17/src/rs/wire.rs
++++ b/vendor/wayland-backend-0.3.17/src/rs/wire.rs
+@@ -4,7 +4,7 @@ use std::collections::VecDeque;
+ use std::ffi::CStr;
+ use std::os::unix::io::{BorrowedFd, OwnedFd, RawFd};
+ 
+-use crate::protocol::{Argument, ArgumentType, Message};
++use crate::protocol::{AllowNull, Argument, ArgumentType, Message};
+ 
+ use smallvec::SmallVec;
+ 
+@@ -204,7 +204,7 @@ pub fn parse_message<'a>(
+                     ArgumentType::Int => Ok(Argument::Int(front as i32)),
+                     ArgumentType::Uint => Ok(Argument::Uint(front)),
+                     ArgumentType::Fixed => Ok(Argument::Fixed(front as i32)),
+-                    ArgumentType::Str(_) => {
++                    ArgumentType::Str(allow_null) => {
+                         read_array_from_payload(front as usize, tail).and_then(|(v, rest)| {
+                             tail = rest;
+                             if !v.is_empty() {
+@@ -212,12 +212,19 @@ pub fn parse_message<'a>(
+                                     Ok(s) => Ok(Argument::Str(Some(Box::new(s.into())))),
+                                     Err(_) => Err(MessageParseError::Malformed),
+                                 }
+-                            } else {
++                            } else if allow_null == AllowNull::Yes {
+                                 Ok(Argument::Str(None))
++                            } else {
++                                // A null where the signature forbids one, as libwayland rejects it.
++                                Err(MessageParseError::Malformed)
+                             }
+                         })
+                     }
++                    ArgumentType::Object(AllowNull::No) if front == 0 => {
++                        Err(MessageParseError::Malformed)
++                    }
+                     ArgumentType::Object(_) => Ok(Argument::Object(front)),
++                    ArgumentType::NewId if front == 0 => Err(MessageParseError::Malformed),
+                     ArgumentType::NewId => Ok(Argument::NewId(front)),
+                     ArgumentType::Array => {
+                         read_array_from_payload(front as usize, tail).map(|(v, rest)| {
+-- 
+2.56.1
