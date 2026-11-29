@@ -117,10 +117,10 @@ The estimate the maintainer accepted for an empty list, with this scope, is late
   of 1.0.
 - `doc_settings.md` (SE3, SE6, SE9, SE13, SE20, SE22 to SE26, section 5 and SL9),
   `doc_launcher.md` (LA12), `doc_overview.md` (OV34, OV35), `doc_files.md` (section 8),
-  `doc_portal.md` (PT18 step 3), `doc_lock_and_prompts.md` (LP18 step 6, D15),
-  `doc_software.md` (section 10.3), `doc_kernel_profile.md` (the 1.0 gate of section 15),
-  `doc_pipeline.md` and `.github/SECURITY.md` (`SUPPORT_END`, #1662) and the S1 spike report carry
-  italic amendments that name this record.
+  `doc_portal.md` (PT18 step 3), `doc_lock_and_prompts.md` (LP17, LP18 step 6, section 5 items 12
+  and 14, D11, D15), `doc_software.md` (section 10.3), `doc_kernel_profile.md` (the 1.0 gate of
+  section 15), `doc_pipeline.md` and the S1 spike report carry italic amendments that name this
+  record, and `.github/SECURITY.md` (`SUPPORT_END`, #1662) states it.
 - The bootc part of P6 (#128) leaves the kernel profile's 1.0 gate. The dm-verity part had already
   left it with ADR-0103 D26.
 - [ADR-0143](0143-pre-1-0-audit-decisions.md) decision 5 stands: the firewall acceptance stays
