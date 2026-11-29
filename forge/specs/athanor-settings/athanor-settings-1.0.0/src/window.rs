@@ -850,4 +850,31 @@ Group(\"Hardware\") 400@1.000
         assert!(closes_window(Some(7), 7));
         assert!(!closes_window(Some(7), 8), "a dialog's Close leaves the window open");
     }
+
+    #[test]
+    fn with_services_keeps_reopen_pending_and_refreshes_the_sidebar() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock after 1970")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-settings-services-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).expect("a scratch directory");
+        let settings = Settings::new(
+            Registry::new(),
+            crate::look::look(&Appearance::default()),
+            false,
+            First::Reopen(Target::Page("about")),
+            Rc::default(),
+            Rc::default(),
+            Some(dir.clone()),
+        )
+        .with_services(None);
+        assert!(settings.reopening, "with_services must not start drawing a reopened page");
+        assert!(!dir.join(window_state::MARKER).exists());
+        assert!(!settings.nav_rows.is_empty(), "sidebar stays populated");
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
+    }
 }

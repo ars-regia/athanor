@@ -119,9 +119,17 @@ mod tests {
 
     const IDLE: &str = "org.athanor.desktop.idle";
 
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _removed = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// A store on a private keyfile (SE25), with Athanor's idle schema alone compiled into a
     /// directory of this test: it reads and writes nothing of the session's dconf.
-    fn store(name: &str) -> (Store, PathBuf) {
+    fn store(name: &str) -> (Store, PathBuf, TempDir) {
         let dir = std::env::temp_dir().join(format!(
             "athanor-settings-gsettings-{name}-{}",
             std::process::id()
@@ -150,12 +158,12 @@ mod tests {
                 None,
             )),
         };
-        (store, keyfile)
+        (store, keyfile, TempDir(dir))
     }
 
     #[test]
     fn a_value_the_table_accepts_is_written_and_read_back() {
-        let (store, keyfile) = store("write");
+        let (store, keyfile, _dir) = store("write");
         let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
         assert_eq!(store.read(&blank), Ok(300), "the schema's default");
         store.write(&blank, 600).expect("written");
@@ -169,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_value_outside_the_table_is_refused_before_it_is_written() {
-        let (store, _) = store("refused");
+        let (store, _, _dir) = store("refused");
         let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
         assert!(matches!(store.write(&blank, 7201), Err(Error::Invalid(_))));
         assert_eq!(store.read(&blank), Ok(300), "nothing was written");
@@ -177,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_schema_that_is_not_installed_is_refused_not_aborted_on() {
-        let (store, _) = store("absent");
+        let (store, _, _dir) = store("absent");
         let picture = handle::<String>("wallpaper", "org.athanor.desktop.background", "picture")
             .expect("in the table");
         let absent = Error::Absent {
