@@ -20,7 +20,7 @@ URL:            https://github.com/pop-os/cosmic-comp
 Source0:        https://github.com/pop-os/cosmic-comp/archive/epoch-%{version}/cosmic-comp-%{version}.tar.gz
 # The wayland-backend that Source0's Cargo.lock resolves, its checksum the lock's, unpacked
 # under vendor/ for Patch4.
-%global wayland_backend_version 0.3.15
+%global wayland_backend_version 0.3.17
 Source1:        https://static.crates.io/crates/wayland-backend/wayland-backend-%{wayland_backend_version}.crate
 # Patch0 and Patch1 are submitted upstream; drop each when a release carries it.
 Patch0:         0001-shell-focus-Reconcile-focus-when-a-layer-surface-cha.patch
@@ -28,15 +28,15 @@ Patch1:         0002-build-Take-the-commit-hash-from-GIT_HASH-when-it-is-.patch
 # A command makes cosmic-comp a kiosk with no key bindings; athanor-session starts the
 # desktop as that command and passes --keep-shortcuts to keep them (#144). Not submitted yet.
 Patch2:         0003-main-Add-keep-shortcuts-to-keep-the-key-bindings-wit.patch
-# A session locked with no window and no keyboard focus never focused the lock surface, so the
-# locker's password field took no keys until a click (pop-os/cosmic-greeter#474). Not submitted yet.
-Patch3:         0004-shell-focus-Focus-the-lock-surface-when-nothing-hold.patch
+# Patch3 (0004-shell-focus-Focus-the-lock-surface-when-nothing-hold.patch) was merged upstream
+# in epoch-1.12.0 (`shell.session_lock.is_none()` in `refresh_focus`), so it is dropped from
+# this release.
+#
 # wayland-backend's wire parser accepted nulls the signature forbids; Patch4 rejects them as
 # libwayland does and answers a malformed request with a protocol error. Its hunks are those of
-# changes 1 and 2 that Sulphur carries on wayland-backend 0.3.17, applied to 0.3.15, whose two
-# files they touch are the same (forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/vendor/
-# wayland-backend/PATCHES.md). Not submitted. Drop it with a wayland-backend release that
-# rejects these nulls.
+# changes 1 and 2 that Sulphur carries on wayland-backend 0.3.17, applied to the spec's copy
+# (forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/vendor/wayland-backend/PATCHES.md). Not
+# submitted. Drop it with a wayland-backend release that rejects these nulls.
 Patch4:         0005-wayland-backend-Reject-nulls-the-wire-signature-forb.patch
 
 BuildRequires:  cargo rust
@@ -81,7 +81,8 @@ install -Dm0644 data/tiling-exceptions.ron \
 
 %changelog
 * Sat Nov 28 2026 Athanor Forge <forge@athanor.os> - 1.12.0-2.fc45.athanor1
-- Fedora's cosmic-comp 1.12.0-2.fc45.
+- Fedora's cosmic-comp 1.12.0-2.fc45; drop Patch3 (merged upstream), bump vendored
+  wayland-backend to 0.3.17, and rebase Patch0, Patch2 and Patch4.
 
 * Wed Nov 25 2026 Athanor Forge <forge@athanor.os> - 1.11.0-2.fc45.athanor3
 - State in the spec the Rust flags that the forge's RPM macros exported for every build
