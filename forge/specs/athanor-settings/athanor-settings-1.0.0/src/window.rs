@@ -153,6 +153,13 @@ impl Settings {
     /// Attaches the shared `athanor-services` handle for pages that read or control system models.
     pub fn with_services(mut self, services: Option<Services>) -> Self {
         self.services = services;
+        if let Some(mut ui) = self.ui.take() {
+            self.fill_nav(&mut ui, "");
+            if !self.reopening {
+                self.navigate(&mut ui, self.current);
+            }
+            self.ui = Some(ui);
+        }
         self
     }
 
