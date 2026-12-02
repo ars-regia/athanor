@@ -1,3 +1,0 @@
-# Kernel 7.3.6 (#1699) closes this Fedora security advisory.
-class = "security"
-advisories = ["FEDORA-2026-e967bad534"]
