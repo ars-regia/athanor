@@ -76,6 +76,9 @@
   Also amended 2026-11-16 (#1191), approved by the maintainer with the pull request that makes
   the change: PL10 and PQ3 say that the self-hosted guest keeps no cache volume across jobs,
   in place of a cache volume per trust level (section 15).
+  Also amended 2026-11-28 ([ADR-0151](../decisions/0151-own-allow-first-scope-of-1-0.md)), approved by
+  the maintainer with the pull request that records it: `SUPPORT_END` arrives in
+  `/usr/lib/os-release` from release 1.1 (#1662).
 - **Depends on:** [doc_update_delivery.md](doc_update_delivery.md) (UD1-UD44: channels,
   promotion, retention, pinning), [doc_update_trust.md](doc_update_trust.md) (UT1-UT13),
   [doc_build_ordering.md](doc_build_ordering.md) (O1-O9), [doc_build_system.md](doc_build_system.md),
@@ -1037,7 +1040,7 @@ placed on the market (PQ7). The end date is published in `SECURITY.md`, in the r
 notes and as `SUPPORT_END` in `/usr/lib/os-release` (`athanor-base-config`). The 1.0
 release adds `SUPPORT_END`; images before it carry none, because no support period is
 promised for them. The acceptance of the 1.0 release asserts it
-(`grep SUPPORT_END /usr/lib/os-release`), the check PB7 leaves to that release. *Amended on 2026-11-28 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151):* `SUPPORT_END` arrives with #1662, in 1.1.
+(`grep SUPPORT_END /usr/lib/os-release`), the check PB7 leaves to that release. *Amended on 2026-11-28 (approved by the maintainer with the pull request that records it; ADR-0151):* `SUPPORT_END` arrives with #1662, in 1.1.
 
 ## 6. CRA operations
 
