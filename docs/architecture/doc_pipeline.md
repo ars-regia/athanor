@@ -1040,7 +1040,7 @@ placed on the market (PQ7). The end date is published in `SECURITY.md`, in the r
 notes and as `SUPPORT_END` in `/usr/lib/os-release` (`athanor-base-config`). The 1.0
 release adds `SUPPORT_END`; images before it carry none, because no support period is
 promised for them. The acceptance of the 1.0 release asserts it
-(`grep SUPPORT_END /usr/lib/os-release`), the check PB7 leaves to that release. *Amended on 2026-11-28 (approved by the maintainer with the pull request that records it; ADR-0151):* `SUPPORT_END` arrives with #1662, in 1.1. *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* the two sentences above that name the 1.0 release read as release 1.1, which adds `SUPPORT_END` and asserts it in its acceptance; the five years still run from the date 1.0 is placed on the market, and only the field moves.
+(`grep SUPPORT_END /usr/lib/os-release`), the check PB7 leaves to that release. *Amended on 2026-11-28 (approved by the maintainer with the pull request that records it; ADR-0151):* `SUPPORT_END` arrives with #1662, in 1.1. *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* the two sentences above that name the 1.0 release read as release 1.1, which adds `SUPPORT_END` and asserts it in its acceptance; images before 1.1 carry none, and the support period of the 1.0 line still stands; the five years still run from the date 1.0 is placed on the market, and only the field moves.
 
 ## 6. CRA operations
 
