@@ -22,12 +22,12 @@ undocumented_unsafe_blocks = "warn"
 multiple_unsafe_ops_per_block = "warn"
 
 [features]
-default = ["update", "shelld", "layout", "gtk", "sulphur", "auth"]
+default = ["update", "shelld", "layout", "shell", "sulphur", "auth"]
 update = ["athanor-fuzz-entries/update"]
 shelld = ["athanor-fuzz-entries/shelld"]
 layout = ["athanor-fuzz-entries/layout"]
-# The bar and the compositor client link GTK.
-gtk = ["athanor-fuzz-entries/gtk"]
+# The bar and the compositor client link the shell's crates.
+shell = ["athanor-fuzz-entries/shell"]
 sulphur = ["athanor-fuzz-entries/sulphur"]
 auth = ["athanor-fuzz-entries/auth"]
 
@@ -72,28 +72,28 @@ doc = false
 [[bin]]
 name = "bar_tray"
 path = "fuzz_targets/bar_tray.rs"
-required-features = ["gtk"]
+required-features = ["shell"]
 test = false
 doc = false
 
 [[bin]]
 name = "bar_dbusmenu"
 path = "fuzz_targets/bar_dbusmenu.rs"
-required-features = ["gtk"]
+required-features = ["shell"]
 test = false
 doc = false
 
 [[bin]]
 name = "bar_notice"
 path = "fuzz_targets/bar_notice.rs"
-required-features = ["gtk"]
+required-features = ["shell"]
 test = false
 doc = false
 
 [[bin]]
 name = "bar_png"
 path = "fuzz_targets/bar_png.rs"
-required-features = ["gtk"]
+required-features = ["shell"]
 test = false
 doc = false
 
@@ -121,7 +121,7 @@ doc = false
 [[bin]]
 name = "compositor_shortcuts"
 path = "fuzz_targets/compositor_shortcuts.rs"
-required-features = ["gtk"]
+required-features = ["shell"]
 test = false
 doc = false
 
