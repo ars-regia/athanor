@@ -266,8 +266,12 @@ impl Center {
                 if let Err(error) =
                     appearance::apply(|choice| choice.dark = dark, cosmic::write)
                 {
-                    tracing::warn!(%error, "the theme mode was not changed");
-                    let now = self.appearance.dark;
+                    // `apply` may fail after writing some keys: in its GNOME stage, once a
+                    // key is set and the next is not, or in `cosmic::write`, after every
+                    // GNOME key, with the error of `appearance.toml` alone. The tile shows
+                    // the mode as it now is, read again.
+                    tracing::warn!(%error, "the theme mode may not have been changed everywhere");
+                    let now = Appearance::read().dark;
                     self.panel.set_dark(shell.ui_mut(surface), now);
                 }
             }

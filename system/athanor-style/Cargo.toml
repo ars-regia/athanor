@@ -3,7 +3,7 @@ name = "athanor-style"
 version = "1.0.0"
 license = "GPL-3.0-or-later"
 edition = "2021"
-description = "Centralized Glassmorphism, Accent Color Engine, and Appearance Layout System for Athanor OS"
+description = "Calmo, the Athanor visual identity: the appearance preferences and the one function that applies them, the four variants with their GTK stylesheets and the toolkit's theme, and the accent and appearance engines"
 authors = ["Athanor Architect <architect@athanor.os>"]
 
 [features]

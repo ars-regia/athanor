@@ -9,6 +9,11 @@
 //! file, a link, larger than the bound) makes the import fail and write nothing: removing it
 //! imports again (point 8).
 //!
+//! Only an outcome that a later start would meet again is recorded. A failure that may pass,
+//! a read the kernel fails (EIO, EACCES) or, for a user with theme keys, the built themes'
+//! file missing or unreadable, makes the import fail and write no record, so that the next
+//! start tries again (point 8).
+//!
 //! Each family's import reads its COSMIC sources with `cosmic_config`'s reader, which opens
 //! them without blocking, refuses what is not a regular file, stops at its bound, and follows
 //! a symbolic link, as a user's dotfiles managed by links need.
@@ -40,11 +45,13 @@ const OUTCOMES: [&str; 4] = ["imported", "absent", "kept", "refused"];
 /// The appearance family: `appearance.toml`, in its own subdirectory, started from the mode,
 /// contrast and accent of COSMIC's built theme, which the outline was drawn with before the
 /// file existed. `kept` when the file exists (a file is never overwritten), `refused` when it
-/// exists and cannot be read, or when the user's COSMIC keys are none that Athanor ships (keys
+/// exists and the store's reader refuses it (not a regular file, a link, larger than the
+/// bound, not UTF-8, not TOML, not schema 1), or when the user's COSMIC keys are none that
+/// Athanor ships (keys
 /// that match no variant, or an accent with no mode; the outline keeps its factory look until
-/// the user changes the appearance), `absent` when the user has no theme keys of their own, or
-/// the themes are not installed. The user's `active_hint` is not imported (ADR-0150
-/// point 6, question 6): the width is Calmo's.
+/// the user changes the appearance), `absent` when the user has no theme keys of their own.
+/// The user's `active_hint` is not imported (ADR-0150 point 6, question 6): the width is
+/// Calmo's.
 fn appearance(
     locked: &store::Locked<'_>,
     cosmic: Option<&Path>,
@@ -69,7 +76,7 @@ fn appearance(
             Ok("imported")
         }
         (Ok(None), None) => Ok("absent"),
-        (Err(err @ Error::Locked { .. }), _) => Err(err),
+        (Err(err), _) if store_transient(&err) => Err(err),
         (Err(err), _) => {
             tracing::warn!(%err, "appearance.toml cannot be read: the family is refused");
             Ok("refused")
@@ -77,34 +84,70 @@ fn appearance(
     }
 }
 
-/// The appearance of COSMIC's state, or the outcome that says why there is none.
+/// The appearance of COSMIC's state, or the outcome that says why there is none; an error
+/// when the failure may pass, the themes' file missing or unreadable included, since it is the
+/// image's and not the user's.
 fn source(
     cosmic: Option<&Path>,
     variants: &Path,
 ) -> Result<Result<Appearance, &'static str>, Error> {
-    let variants = match fs::read_to_string(variants) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Err("absent")),
-        Err(err) => {
-            tracing::warn!(path = ?variants, %err, "the themes' file cannot be read: the family is refused");
-            return Ok(Err("refused"));
-        }
-    };
-    match theme::read_cosmic_in(
-        &cosmic
-            .map(Path::to_path_buf)
-            .into_iter()
-            .collect::<Vec<_>>(),
-        &variants,
+    let text = fs::read_to_string(variants);
+    let dirs: Vec<_> = cosmic.map(Path::to_path_buf).into_iter().collect();
+    // The themes are matched only once the user's mode and theme are read, so a user with no
+    // theme keys is `absent` whatever the themes' file is.
+    match (
+        theme::read_cosmic_in(&dirs, text.as_deref().unwrap_or_default()),
+        text,
     ) {
-        Ok(Some(appearance)) => Ok(Ok(appearance)),
-        Ok(None) => Ok(Err("absent")),
-        // Any other error, a key that cannot be read or is not a file, is a source the import
-        // cannot use: the family is refused, and the others go on.
-        Err(err) => {
+        (Ok(None), _) => Ok(Err("absent")),
+        // Missing, or a read the kernel failed: the image's file may be there at the next start.
+        (_, Err(source)) if transient(&source) => Err(Error::Io {
+            path: variants.to_owned(),
+            source,
+        }),
+        // Present and not UTF-8: met again at every start.
+        (_, Err(err)) => {
+            tracing::warn!(path = ?variants, %err, "the themes' file cannot be read: the family is refused");
+            Ok(Err("refused"))
+        }
+        (Ok(Some(appearance)), Ok(_)) => Ok(Ok(appearance)),
+        (Err(source), Ok(_)) if transient(&source) => Err(Error::Io {
+            path: cosmic.map(Path::to_path_buf).unwrap_or_default(),
+            source,
+        }),
+        // The reader's own refusal, a key that is not a file, not one of ours or larger than
+        // the bound, is a source the import cannot use: the family is refused, and the others
+        // go on.
+        (Err(err), Ok(_)) => {
             tracing::warn!(%err, "COSMIC's appearance cannot be read: the family is refused");
             Ok(Err("refused"))
         }
+    }
+}
+
+/// Whether an error of `cosmic_config`'s reader may pass: any error of the kernel's (EIO,
+/// EACCES). The reader's own refusals, a source that is not a regular file
+/// (`InvalidInput`), or that is larger than its bound, not UTF-8 or not a value Athanor
+/// writes (`InvalidData`), are met again at every start, and are the family's `refused`.
+/// `NotFound` is transient too, for the callers that do not read it as an absence. A kernel
+/// EINVAL arrives as `InvalidInput` as well, and is refused with the reader's own refusals;
+/// no read of a regular file is known to return it.
+pub(crate) fn transient(err: &io::Error) -> bool {
+    !matches!(
+        err.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData
+    )
+}
+
+/// Whether an error of the store's reader on a family's own file may pass: the lock held, or
+/// a read the kernel failed. A file that is not UTF-8 (`InvalidData`), and every refusal of
+/// the reader's (a link, not a regular file, larger than the bound, not TOML, another
+/// schema), are met again at every start.
+pub(crate) fn store_transient(err: &Error) -> bool {
+    match err {
+        Error::Locked { .. } => true,
+        Error::Io { source, .. } => transient(source),
+        _ => false,
     }
 }
 
@@ -467,6 +510,103 @@ mod tests {
         let table: Table = toml::from_str(&record(store.dir())).expect("toml");
         assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
         fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// The built themes' file is the image's: missing or unreadable, for a user with theme
+    /// keys, it fails the import, which writes no record, so the next start imports; a user
+    /// with no theme keys is `absent` whatever the file is.
+    #[test]
+    fn a_missing_or_unreadable_themes_file_is_retried_and_writes_no_record() {
+        let dir = scratch("import-variants");
+        let (mut sources, choice) = cosmic_state(&dir);
+        let shipped = sources.variants.clone();
+        let store = Store::at(dir.join("sulphur"));
+        sources.variants = dir.join("missing.json");
+        assert!(matches!(
+            run_s(&store, &sources),
+            Err(Error::Io { path, .. }) if path == sources.variants
+        ));
+        assert!(!store.dir().join(RECORD).exists());
+        // A directory where the file is cannot be read, by any user, root included.
+        sources.variants = dir.join("unreadable.json");
+        fs::create_dir(&sources.variants).expect("a directory");
+        assert!(matches!(run_s(&store, &sources), Err(Error::Io { .. })));
+        assert!(!store.dir().join(RECORD).exists());
+        assert!(!store.dir().join(theme::DIR).join(theme::FILE).exists());
+
+        // The next start, with the themes installed, imports.
+        sources.variants = shipped;
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("imported"));
+        let expected = Store::at(dir.join("expected"));
+        theme::write_store(&expected, &choice).expect("expected");
+        assert_eq!(
+            fs::read_to_string(store.dir().join(theme::DIR).join(theme::FILE)).expect("imported"),
+            fs::read_to_string(expected.dir().join(theme::FILE)).expect("expected")
+        );
+
+        // Without theme keys of the user's, the themes' file is not needed.
+        sources.cosmic = vec![dir.join("no-user-keys")];
+        sources.variants = dir.join("missing.json");
+        let store = Store::at(dir.join("sulphur-fresh"));
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("absent"));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// An `appearance.toml` that is not UTF-8 is refused, not retried: the record says so and
+    /// the second start does nothing.
+    #[test]
+    fn an_appearance_file_that_is_not_utf8_is_refused_once() {
+        let dir = scratch("import-not-utf8");
+        let (sources, _) = cosmic_state(&dir);
+        let store = Store::at(dir.join("sulphur"));
+        let file = store.dir().join(theme::DIR).join(theme::FILE);
+        fs::create_dir_all(file.parent().expect("parent")).expect("dirs");
+        fs::write(&file, [0xff, 0xfe]).expect("not UTF-8");
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Done)));
+        assert_eq!(fs::read(&file).expect("kept"), [0xff, 0xfe]);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A themes' file that is present and not UTF-8 is refused, for a user with theme keys,
+    /// and the second start does nothing.
+    #[test]
+    fn a_themes_file_that_is_not_utf8_is_refused_once() {
+        let dir = scratch("import-variants-utf8");
+        let (sources, _) = cosmic_state(&dir);
+        fs::write(&sources.variants, [0xff, 0xfe]).expect("not UTF-8");
+        let store = Store::at(dir.join("sulphur"));
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
+        assert!(!store.dir().join(theme::DIR).join(theme::FILE).exists());
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Done)));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// Only the reader's own refusals are final; an error of the kernel's may pass.
+    #[test]
+    fn only_the_readers_refusals_are_final() {
+        for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::InvalidData] {
+            assert!(!transient(&io::Error::from(kind)), "{kind:?}");
+        }
+        for errno in [libc::EIO, libc::EACCES, libc::ENOMEM] {
+            assert!(transient(&io::Error::from_raw_os_error(errno)), "{errno}");
+        }
+        let io = |source| Error::Io {
+            path: PathBuf::new(),
+            source,
+        };
+        assert!(store_transient(&io(io::Error::from_raw_os_error(libc::EIO))));
+        assert!(store_transient(&Error::Locked { path: PathBuf::new() }));
+        assert!(!store_transient(&io(io::ErrorKind::InvalidData.into())));
+        assert!(!store_transient(&Error::TooLarge { path: PathBuf::new() }));
     }
 
     /// The reader each family's import reads its COSMIC sources with: a symbolic link to a
