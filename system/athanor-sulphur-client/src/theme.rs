@@ -212,13 +212,32 @@ fn combine(stored: Result<(), Error>, cosmic: io::Result<()>) -> io::Result<()> 
 }
 
 /// The appearance COSMIC's keys hold under `dirs`, the user's first (the first copy of a key
-/// answers): the mode, then the built theme of that mode: its `is_high_contrast` gives the
-/// contrast, since the text of `accent` is the same for both contrasts, and that text matched
-/// against `variants` (the text of [`VARIANTS`]) gives the accent. `None` when no copy has the
-/// mode.
+/// answers): [`cosmic_keys_in`], then [`CosmicKeys::appearance`] against `variants` (the text
+/// of [`VARIANTS`]). `None` when no copy has the mode.
 /// `InvalidData` when the mode or the theme is not one this module writes: a custom accent
 /// set elsewhere has no value of ours to give.
 pub fn read_cosmic_in(dirs: &[PathBuf], variants: &str) -> io::Result<Option<Appearance>> {
+    cosmic_keys_in(dirs)?
+        .map(|keys| keys.appearance(variants))
+        .transpose()
+}
+
+/// COSMIC's theme keys of the user's, read before they are matched against the built themes,
+/// so a refusal of the keys does not depend on the themes' file (#1734).
+#[derive(Debug)]
+pub(crate) struct CosmicKeys {
+    /// The mode, `is_dark`.
+    dark: bool,
+    /// The `is_high_contrast` of the mode's theme.
+    high_contrast: bool,
+    /// The text of the mode's `accent`, the same for both contrasts.
+    accent: String,
+}
+
+/// The mode, then the built theme of that mode, under `dirs`: its `is_high_contrast` gives the
+/// contrast and its `accent` the text [`CosmicKeys::appearance`] matches. `None` when no copy
+/// has the mode; `InvalidData` when a key is not one this module writes.
+pub(crate) fn cosmic_keys_in(dirs: &[PathBuf]) -> io::Result<Option<CosmicKeys>> {
     let Some(mode) = cosmic_config::key_at(dirs, MODE, MODE_VERSION, "is_dark")? else {
         // No mode of the user's: none when no accent of either theme is, since then the user
         // has no theme of their own; an accent without a mode is not one of ours.
@@ -244,22 +263,37 @@ pub fn read_cosmic_in(dirs: &[PathBuf], variants: &str) -> io::Result<Option<App
         Some(text) if text.trim() == "false" => false,
         other => return Err(invalid(format!("is_high_contrast of the {name} theme is {other:?}"))),
     };
-    let contrast = if high_contrast { "high" } else { "normal" };
-    let variants: Variants = serde_json::from_str(variants)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    for (accent, keys) in variants.get(name).and_then(|modes| modes.get(contrast)).into_iter().flatten() {
-        if keys.get("accent") == Some(&theme) {
-            let accent = Accent::from_name(accent)
-                .ok_or_else(|| invalid(format!("{accent} is not an accent")))?;
-            return Ok(Some(Appearance {
-                dark,
-                high_contrast,
-                accent,
-                ..Appearance::default()
-            }));
+    Ok(Some(CosmicKeys {
+        dark,
+        high_contrast,
+        accent: theme,
+    }))
+}
+
+impl CosmicKeys {
+    /// The appearance whose built theme in `variants` (the text of [`VARIANTS`]) has this mode,
+    /// contrast and accent text. `InvalidData` when `variants` is not that file's JSON, or when
+    /// none matches: a custom accent set elsewhere has no value of ours to give.
+    pub(crate) fn appearance(&self, variants: &str) -> io::Result<Appearance> {
+        let invalid = |reason: String| io::Error::new(io::ErrorKind::InvalidData, reason);
+        let name = if self.dark { "dark" } else { "light" };
+        let contrast = if self.high_contrast { "high" } else { "normal" };
+        let variants: Variants = serde_json::from_str(variants)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        for (accent, keys) in variants.get(name).and_then(|modes| modes.get(contrast)).into_iter().flatten() {
+            if keys.get("accent") == Some(&self.accent) {
+                let accent = Accent::from_name(accent)
+                    .ok_or_else(|| invalid(format!("{accent} is not an accent")))?;
+                return Ok(Appearance {
+                    dark: self.dark,
+                    high_contrast: self.high_contrast,
+                    accent,
+                    ..Appearance::default()
+                });
+            }
         }
+        Err(invalid(format!("the {name} theme is none that Athanor ships")))
     }
-    Err(invalid(format!("the {name} theme is none that Athanor ships")))
 }
 
 /// Replaces the keys of one component whose file does not already hold the text, then
