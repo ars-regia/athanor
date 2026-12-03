@@ -91,35 +91,46 @@ fn source(
     cosmic: Option<&Path>,
     variants: &Path,
 ) -> Result<Result<Appearance, &'static str>, Error> {
-    let text = fs::read_to_string(variants);
     let dirs: Vec<_> = cosmic.map(Path::to_path_buf).into_iter().collect();
-    // The themes are matched only once the user's mode and theme are read, so a user with no
-    // theme keys is `absent` whatever the themes' file is.
-    match (
-        theme::read_cosmic_in(&dirs, text.as_deref().unwrap_or_default()),
-        text,
-    ) {
-        (Ok(None), _) => Ok(Err("absent")),
-        // Missing, or a read the kernel failed: the image's file may be there at the next start.
-        (_, Err(source)) if transient(&source) => Err(Error::Io {
-            path: variants.to_owned(),
-            source,
-        }),
-        // Present and not UTF-8: met again at every start.
-        (_, Err(err)) => {
-            tracing::warn!(path = ?variants, %err, "the themes' file cannot be read: the family is refused");
-            Ok(Err("refused"))
+    // The user's keys are read first: a user with no theme keys is `absent`, and keys the
+    // reader refuses are `refused`, whatever the themes' file is (#1734).
+    let keys = match theme::cosmic_keys_in(&dirs) {
+        Ok(None) => return Ok(Err("absent")),
+        Ok(Some(keys)) => keys,
+        Err(source) if transient(&source) => {
+            return Err(Error::Io {
+                path: cosmic.map(Path::to_path_buf).unwrap_or_default(),
+                source,
+            })
         }
-        (Ok(Some(appearance)), Ok(_)) => Ok(Ok(appearance)),
-        (Err(source), Ok(_)) if transient(&source) => Err(Error::Io {
-            path: cosmic.map(Path::to_path_buf).unwrap_or_default(),
-            source,
-        }),
         // The reader's own refusal, a key that is not a file, not one of ours or larger than
         // the bound, is a source the import cannot use: the family is refused, and the others
         // go on.
-        (Err(err), Ok(_)) => {
+        Err(err) => {
             tracing::warn!(%err, "COSMIC's appearance cannot be read: the family is refused");
+            return Ok(Err("refused"));
+        }
+    };
+    let text = match fs::read_to_string(variants) {
+        Ok(text) => text,
+        // Missing, or a read the kernel failed: the image's file may be there at the next start.
+        Err(source) if transient(&source) => {
+            return Err(Error::Io {
+                path: variants.to_owned(),
+                source,
+            })
+        }
+        // Present and not UTF-8: met again at every start.
+        Err(err) => {
+            tracing::warn!(path = ?variants, %err, "the themes' file cannot be read: the family is refused");
+            return Ok(Err("refused"));
+        }
+    };
+    // Keys that match no built theme, or a themes' file that is not its JSON: refused.
+    match keys.appearance(&text) {
+        Ok(appearance) => Ok(Ok(appearance)),
+        Err(err) => {
+            tracing::warn!(%err, "COSMIC's appearance matches no built theme: the family is refused");
             Ok(Err("refused"))
         }
     }
@@ -553,6 +564,23 @@ mod tests {
         assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
         let table: Table = toml::from_str(&record(store.dir())).expect("toml");
         assert_eq!(table["families"]["appearance"].as_str(), Some("absent"));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A COSMIC key the reader refuses is met again at every start, whether or not the themes'
+    /// file is there: with the file missing the family is still `refused` and the record is
+    /// written (#1734).
+    #[test]
+    fn a_refused_cosmic_key_is_refused_without_the_themes_file() {
+        let dir = scratch("import-refused-no-variants");
+        let (mut sources, _) = cosmic_state(&dir);
+        sources.variants = dir.join("missing.json");
+        let mode = crate::cosmic_config::versioned(&sources.cosmic[0], theme::MODE, 1);
+        fs::write(mode.join("is_dark"), "maybe").expect("a mode that is none of ours");
+        let store = Store::at(dir.join("sulphur"));
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
