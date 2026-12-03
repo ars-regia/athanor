@@ -363,7 +363,7 @@ mod tests {
         let (mut attempt, mut helper) = attempt();
         helper.write_all(b"SUCCESS\n").expect("verdict");
         assert_eq!(events(&mut attempt), [Event::Ended(Outcome::Completed)]);
-        assert_eq!(attempt.answer("hunter2"), Err(AnswerError::NotAsked));
+        assert_eq!(attempt.answer("hunter2"), Err(AnswerError::Ended));
         assert_eq!(written(attempt, helper), HANDSHAKE);
     }
 
@@ -486,7 +486,10 @@ mod tests {
             "writeln!(",
             "write_fmt(",
             "libc::",
-            "nix::",
+            // `nix::` alone would match `std::os::unix::`.
+            "use nix",
+            "nix::sys",
+            "nix::unistd",
             ".send(",
             "send_to(",
             "sendmsg(",
@@ -535,7 +538,16 @@ mod tests {
         assert_eq!(events(&mut attempt), [Event::Ended(Outcome::Completed)]);
         assert_eq!(attempt.step(), Some(Event::Ended(Outcome::Completed)));
         assert_eq!(attempt.answer("hunter2"), Err(AnswerError::Ended));
-        assert_eq!(written(attempt, helper), HANDSHAKE);
+        // The prompt stays unread, so a close would reset the connection: read while it is open.
+        let mut sent = vec![0; HANDSHAKE.len()];
+        helper.read_exact(&mut sent).expect("the handshake");
+        assert_eq!(sent, HANDSHAKE);
+        helper.set_nonblocking(true).expect("non-blocking");
+        let more = helper.read(&mut [0; 1]);
+        assert!(
+            matches!(&more, Err(err) if err.kind() == io::ErrorKind::WouldBlock),
+            "{more:?}"
+        );
     }
 
     #[test]
