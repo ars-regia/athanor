@@ -629,6 +629,30 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_event_with_the_new_timers_token_leaves_it_armed() {
+        let (mut event_loop, watch) = event_loop();
+        let (attempt, mut helper) = attempt();
+        watch.socket(&attempt).expect("socket");
+        assert_eq!(wakes(&mut event_loop), 1, "the socket is watched");
+        // One batch: the ping that releases the socket and asks for the floor, then the
+        // socket's own event. The reregistration the ping causes gives the new timer the
+        // socket's token, so calloop hands the socket's event to the timer before its deadline.
+        let floor = Instant::now() + Duration::from_millis(300);
+        watch.release(attempt.attempt());
+        watch.wake_at(Some(floor));
+        helper.write_all(b"FAILURE\n").expect("verdict");
+        assert_eq!(wakes(&mut event_loop), 1, "the ping alone wakes the loop");
+        let mut fired = false;
+        while Instant::now() < floor + Duration::from_millis(300) {
+            if wakes(&mut event_loop) > 0 {
+                assert!(Instant::now() >= floor, "the timer fired before its deadline");
+                fired = true;
+            }
+        }
+        assert!(fired, "the timer stayed armed and woke the loop at the floor");
+    }
+
+    #[test]
     fn a_deadline_replaced_or_withdrawn_never_fires() {
         let (mut event_loop, watch) = event_loop();
         watch.wake_at(Some(Instant::now() + Duration::from_millis(20)));
