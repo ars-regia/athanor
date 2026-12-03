@@ -77,6 +77,19 @@ fn logical_size(info: &OutputInfo) -> (i32, i32) {
     })
 }
 
+/// Whether an output's change leaves its surface as it was built: the same placement, scale
+/// factor and icons, from (placement, scale factor, logical height) before and after. An
+/// output that grows past a small screen, or shrinks to one, changes the icons (VL7).
+fn same_surface(
+    before: (Option<Placement>, i32, i32),
+    after: (Option<Placement>, i32, i32),
+) -> bool {
+    let built = |(placement, scale, height): (Option<Placement>, i32, i32)| {
+        (placement, scale, look::icon_size(height))
+    };
+    built(before) == built(after)
+}
+
 /// A GLib timeout that can be replaced. The slot holds the id until the timeout fires and
 /// takes it then, so a fired timeout is never removed: GLib aborts on that.
 #[derive(Default)]
@@ -649,11 +662,10 @@ impl Application for Dock {
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
         let placement = self.place(output);
         if let Some(out) = self.outs.get_mut(&surface) {
-            // An output that grows past a small screen, or shrinks to one, changes the icons.
-            let icon = |info: &OutputInfo| look::icon_size(logical_size(info).1);
-            let same = out.placement == placement
-                && out.info.scale_factor == output.scale_factor
-                && icon(&out.info) == icon(output);
+            let same = same_surface(
+                (out.placement, out.info.scale_factor, logical_size(&out.info).1),
+                (placement, output.scale_factor, logical_size(output).1),
+            );
             out.info = output.clone();
             if same {
                 return;
@@ -836,5 +848,14 @@ mod tests {
         for change in [Change::Appearance(Appearance::default()), Change::Apps] {
             assert!(reads_icons_again(&change), "the images are read again");
         }
+    }
+
+    #[test]
+    fn an_output_change_rebuilds_the_surface_only_when_its_icons_or_scale_change() {
+        assert!(!same_surface((None, 1, 800), (None, 1, 801)), "40 px icons become 48");
+        assert!(!same_surface((None, 1, 801), (None, 1, 800)), "48 px icons become 40");
+        assert!(same_surface((None, 1, 800), (None, 1, 600)), "40 px icons stay");
+        assert!(same_surface((None, 1, 801), (None, 1, 1080)), "48 px icons stay");
+        assert!(!same_surface((None, 1, 1080), (None, 2, 1080)), "the scale changes");
     }
 }
