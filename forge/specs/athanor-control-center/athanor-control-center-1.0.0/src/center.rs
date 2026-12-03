@@ -266,8 +266,9 @@ impl Center {
                 if let Err(error) =
                     appearance::apply(|choice| choice.dark = dark, cosmic::write)
                 {
-                    // The GNOME keys may be written before the error of the store or of
-                    // COSMIC's keys: the tile shows the mode as it now is, read again.
+                    // The GNOME keys are written before `cosmic::write`, which returns the
+                    // error of `appearance.toml` alone: the tile shows the mode as it now is,
+                    // read again.
                     tracing::warn!(%error, "the theme mode may not have been changed everywhere");
                     let now = Appearance::read().dark;
                     self.panel.set_dark(shell.ui_mut(surface), now);
