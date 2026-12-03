@@ -62,7 +62,7 @@ jobs:
           # The merge commit and its first parent, the base: check-plan reads the diff between them.
           fetch-depth: 2
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
 
       - name: Kernel artifacts and the check plan (system/kernel-artifacts.sh)
         id: plan
@@ -98,7 +98,7 @@ jobs:
           name: kernel-artifacts
           path: kernel-artifacts
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
 
       - name: Login to GHCR
         # system/Containerfile binds the athanor-forge-tier{0..3}-repo images of the project registry and

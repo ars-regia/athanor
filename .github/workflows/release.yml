@@ -53,7 +53,7 @@ jobs:
         run: python3 -B scripts/ci/release_candidate.py check --out "${RUNNER_TEMP}/out" | tee -a "${GITHUB_STEP_SUMMARY}"
       - name: 📜 One release statement per image (scripts/ci/release_attestation.py, PB4b)
         run: python3 -B scripts/ci/release_attestation.py write --candidate "${RUNNER_TEMP}/out/release-candidate.json" --out "${RUNNER_TEMP}/out/attestations"
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       # A re-run whose class changed would add an attestation that contradicts the first, and
       # the image would never verify again (ADR-0127): refuse it here, before anything is signed.
       # It reads the registry, so retry.sh outlasts a dropped connection; a refusal is the same
@@ -101,7 +101,7 @@ jobs:
         with:
           name: release-candidate
           path: artifacts
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       - name: 🔑 Login to the registry
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -140,7 +140,7 @@ jobs:
           persist-credentials: false
       - name: 🌿 Release only from iso-v0
         run: '[[ "${GITHUB_REF}" == refs/heads/iso-v0 ]] || { echo "::error::release.yml releases only from refs/heads/iso-v0, not ${GITHUB_REF}"; exit 1; }'
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       - name: 📎 The checked candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
