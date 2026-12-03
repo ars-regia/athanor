@@ -98,6 +98,14 @@ jobs:
         run: bash forge/test/shell/rig.sh orca greeter
       - name: Orca's speech on the greeter in Italian against its transcript
         run: bash forge/test/shell/rig.sh orca greeter it
+      - name: Accessibility tree of the greeter with its session menu
+        run: bash forge/test/shell/rig.sh atspi greeter-sessions
+      - name: Accessibility tree of the greeter with its session menu in Italian
+        run: bash forge/test/shell/rig.sh atspi greeter-sessions it
+      - name: Orca's speech on the greeter's session menu against its transcript
+        run: bash forge/test/shell/rig.sh orca greeter-sessions
+      - name: Orca's speech on the greeter's session menu in Italian against its transcript
+        run: bash forge/test/shell/rig.sh orca greeter-sessions it
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

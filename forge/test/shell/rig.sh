@@ -49,15 +49,17 @@
 #   rig.sh layer-guard <greeter|dock>   the surface must refuse to run when the shim loads late
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
 #   rig.sh bar-preview      one capture of the bar per factory layout, for the eye
-#   rig.sh atspi <greeter|chooser|bar|bar-<popover>|bar-modules|dock|launcher|control-center|toolkit-chooser|gallery>   every interactive widget has a role and a name
-#   rig.sh atspi <greeter|chooser|bar|bar-<popover>|dock|launcher|control-center> it   the same in Italian, with the shipped catalog
+#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|control-center|toolkit-chooser|gallery>   every interactive widget has a role and a name
+#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|dock|launcher|control-center> it   the same in Italian, with the shipped catalog
+#                           greeter-sessions: the greeter with the own compositor's session script installed, so with its session menu (doc_session.md SN14)
+#                           ATHANOR_GREETER_BIN runs another greeter in `atspi greeter[-sessions]` and `orca greeter[-sessions]`
 #   rig.sh atspi <bar|bar-<popover>|bar-modules|dock|launcher|control-center> --matrix   AX17: the walk in light, dark and both high-contrast
 #                           appearances at text scales 1.0, 1.25 and 1.5 (twelve runs), stopping at the first
 #                           problem with the variant's name; extents, password text and ring contrast included
 #                           bar: RIG_COMPOSITOR=athanor runs it under athanor-sulphur, as its unit (run build-compositor first)
 #   rig.sh atspi gallery [it]   each page's tree holds all of golden/atspi's, the GTK twin's; ATHANOR_GALLERY_BIN runs another gallery
 #                           chooser: the transcript must hold all of golden/atspi's; ATHANOR_CHOOSER_BIN runs another chooser
-#   rig.sh orca <chooser|dock|gallery|bar|bar-<popover>|launcher|greeter|control-center> [it]   Orca's speech for a scripted walk holds the GTK surface's (OS8; RIG_COMPOSITOR=athanor runs it under athanor-sulphur)
+#   rig.sh orca <chooser|dock|gallery|bar|bar-<popover>|launcher|greeter|greeter-sessions|control-center> [it]   Orca's speech for a scripted walk holds the GTK surface's (OS8; RIG_COMPOSITOR=athanor runs it under athanor-sulphur)
 #                           gallery: one walk per page, ATHANOR_GALLERY_BIN runs another gallery
 #                           control-center: the panel's walk, then one walk per detail page, against system_fixtures.py
 #                           ATHANOR_DOCK_BIN runs another dock in `atspi dock`, `orca dock`, `dock-e2e`, `dock-roundtrip`
@@ -119,6 +121,13 @@ case $dock_app in
     exit 2
     ;;
 esac
+# The greeter the atspi and orca scenes run, as a path inside the rig. Its file name is the
+# application's name on the accessibility bus, which the scenes look for.
+greeter_bin=${ATHANOR_GREETER_BIN:-/out/bin/athanor-greeter-ui}
+if [ "${greeter_bin##*/}" != athanor-greeter-ui ]; then
+    echo "rig.sh: ATHANOR_GREETER_BIN must end in athanor-greeter-ui, not '$greeter_bin'" >&2
+    exit 2
+fi
 registry=${ATHANOR_REGISTRY:-ghcr.io/ars-regia}
 registry=${registry,,} # OCI references are lowercase; an owner such as "Ars-Regia" is not
 local_image=localhost/athanor-shell-rig
@@ -358,6 +367,12 @@ stage_greeter_icons() {
 # image has none in the human range: each greeter run first adds `rig`, uid 1000, to the
 # container's /etc/passwd, so the default card is Rig's.
 with_account=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd && exec "$@"' with-account)
+# The greeter offers its session menu only where the own compositor's session script is
+# installed (doc_session.md SN14), which the rig image is not: the greeter-sessions scenes add,
+# besides the account, an empty /usr/bin/athanor-sulphur-session to the container, which the
+# greeter tests by its presence alone.
+with_sessions=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd &&
+    install -m 0755 /dev/null /usr/bin/athanor-sulphur-session && exec "$@"' with-sessions)
 
 # Under athanor-sulphur a client runs as its unit (OS4): the flag of bar_session.py, and
 # unit_words <binary> [args...], which sets UNIT_CMD to the command that runs a binary the scene
@@ -1417,7 +1432,7 @@ atspi)
     fi
     # The greeter stays outside the compositor's allow-list until it moves (doc_session.md SN12):
     # its reference is recorded under cosmic-comp only.
-    if [ "${2:-}" = greeter ] && [ "${RIG_COMPOSITOR:-}" = athanor ]; then
+    if [[ "${2:-}" = greeter || "${2:-}" = greeter-sessions ]] && [ "${RIG_COMPOSITOR:-}" = athanor ]; then
         echo "rig.sh atspi: the greeter runs under cosmic-comp only; it is outside athanor-sulphur's allow-list until it moves (doc_session.md SN12)" >&2
         exit 2
     fi
@@ -1437,6 +1452,7 @@ atspi)
         lang=(RIG_LOCALE=it_IT.UTF-8)
     elif [ "${3:-}" = it ]; then
         declare -A italian=([greeter]="athanor-greeter-ui Immagine di sistema verificata"
+            [greeter-sessions]="athanor-greeter-ui Immagine di sistema verificata"
             [chooser]="athanor-layout-chooser Isola" [bar]="athanor-bar Alimentazione"
             [bar-audio]="athanor-bar Audio" [bar-battery]="athanor-bar Batteria"
             [bar-network]="athanor-bar Modalità aereo" [bar-bluetooth]="athanor-bar Dispositivi vicini"
@@ -1452,18 +1468,22 @@ atspi)
         lang=(RIG_LOCALE=it_IT.UTF-8 ATHANOR_I18N_CATALOG="/out/locale/it/$component.mo")
     fi
     case "${2:-}" in
-    greeter)
+    greeter | greeter-sessions)
         # 7 interactive widgets: back to the list, password, sign in, contrast, three power
         # chips; and the seal, which names the badge a verified state backs (doc_shell.md,
-        # section 7, item 3).
-        in_rig "$(rig_image)" "${with_account[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
-            ATSPI_REQUIRED_NAME="${required:-System image verified}" ATSPI_TRANSCRIPT="/out/atspi-greeter${3:+-$3}.json" \
-            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-greeter-ui 7" \
-            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-greeter -- \
-            bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-greeter-ui ${session_unit[*]}"
-        surface_not_closed atspi greeter atspi-greeter
+        # section 7, item 3). greeter-sessions adds the session menu, an eighth (SN14).
+        prefix=("${with_account[@]}") controls=7
+        if [ "$2" = greeter-sessions ]; then
+            prefix=("${with_sessions[@]}") controls=8
+        fi
+        in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+            ATSPI_REQUIRED_NAME="${required:-System image verified}" ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-greeter-ui $controls" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "atspi-$2" -- \
+            bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --client $greeter_bin ${session_unit[*]}"
+        surface_not_closed atspi "$2" "atspi-$2"
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
-            "/repo/forge/test/shell/golden/atspi/atspi-greeter${3:+-$3}.json" "/out/atspi-greeter${3:+-$3}.json"
+            "/repo/forge/test/shell/golden/atspi/atspi-$2${3:+-$3}.json" "/out/atspi-$2${3:+-$3}.json"
         ;;
     chooser)
         # 8 interactive widgets under the float preset: three styles, two panel edges, three docks.
@@ -1660,7 +1680,7 @@ atspi)
 orca)
     # The greeter stays outside the compositor's allow-list until it moves (doc_session.md SN12):
     # its reference is recorded under cosmic-comp only.
-    if [ "${2:-}" = greeter ] && [ "${RIG_COMPOSITOR:-}" = athanor ]; then
+    if [[ "${2:-}" = greeter || "${2:-}" = greeter-sessions ]] && [ "${RIG_COMPOSITOR:-}" = athanor ]; then
         echo "rig.sh orca: the greeter runs under cosmic-comp only; it is outside athanor-sulphur's allow-list until it moves (doc_session.md SN12)" >&2
         exit 2
     fi
@@ -1682,9 +1702,9 @@ orca)
     gallery) component= ;;
     bar | bar-*) component=athanor-bar ;;
     launcher) component=athanor-launcher ;;
-    greeter) component=athanor-greeter-ui ;;
+    greeter | greeter-sessions) component=athanor-greeter-ui ;;
     control-center) component=athanor-control-center ;;
-    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'greeter' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
+    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'greeter', 'greeter-sessions' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
     esac
     unit=
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
@@ -1865,16 +1885,23 @@ orca)
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-launcher"
         surface_not_closed orca launcher orca-launcher
         ;;
-    greeter)
+    greeter | greeter-sessions)
         # The card of the rig's one account opens with the password focused. Seven controls are
         # focusable: Back to the list, the password, Sign in, High contrast, Suspend, Restart,
         # Shut down (the seal and the layout chip take no focus), so seven Tabs end on the password.
+        # greeter-sessions has the session menu after the password (doc_session.md SN14): Tab
+        # reaches it, Return opens it on its first entry and Down reads the second. The walk
+        # ends there: Escape on a card goes back to the list.
+        prefix=("${with_account[@]}") keys=Tab*7
+        if [ "$2" = greeter-sessions ]; then
+            prefix=("${with_sessions[@]}") keys="Tab Return Down"
+        fi
         stage_greeter_icons
-        in_rig "$(rig_image)" "${with_account[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+        in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             RIG_DATA_OVERLAY=/out/greeter-icons \
-            RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Tab*7" \
-            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-greeter -- \
-            bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-greeter-ui"
+            RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript $keys" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "orca-$2" -- \
+            bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py $unit --client $greeter_bin"
         ;;
     control-center)
         # One walk per page of cases.py control-center-pages, each with the control center
