@@ -9,10 +9,11 @@ use athanor_sal::driver::{Anchor as Edges, KeyboardInteractivity, Layer, LayerOp
 /// The layer shell namespace cosmic-comp and the rig know the dock by.
 pub const NAMESPACE: &str = "athanor-dock";
 
-/// The layer surface of `placement`, `depth` logical pixels deep across its edge. An output
-/// without a dock keeps an empty surface that takes no input: cosmic-comp closes the
-/// connection of a client that unmaps a layer surface and maps it again (`ui/surface.rs`).
-pub fn layer(placement: Option<Placement>, depth: i32) -> LayerOptions {
+/// The layer surface of `placement`, `depth` logical pixels deep across its edge, which
+/// reserves its depth unless it `hides` by intellihide. An output without a dock keeps an empty
+/// surface that takes no input: cosmic-comp closes the connection of a client that unmaps a
+/// layer surface and maps it again (`ui/surface.rs`).
+pub fn layer(placement: Option<Placement>, depth: i32, hides: bool) -> LayerOptions {
     let mut options = LayerOptions::new(Layer::Top);
     options.namespace = NAMESPACE.to_owned();
     options.anchor = Edges::BOTTOM;
@@ -21,21 +22,15 @@ pub fn layer(placement: Option<Placement>, depth: i32) -> LayerOptions {
     let Some(placement) = placement else {
         return options;
     };
-    let (edge, across) = match placement.anchor {
-        Anchor::Bottom => (Edges::BOTTOM, Edges::LEFT | Edges::RIGHT),
-        Anchor::Left => (Edges::LEFT, Edges::TOP | Edges::BOTTOM),
-        Anchor::Right => (Edges::RIGHT, Edges::TOP | Edges::BOTTOM),
+    options.anchor = match placement.anchor {
+        Anchor::Bottom => Edges::BOTTOM,
+        Anchor::Left => Edges::LEFT,
+        Anchor::Right => Edges::RIGHT,
     };
-    // Under auto-hide the surface spans its whole edge for its whole life, so the strip is
-    // found anywhere along it and nothing is resized when it hides or shows; its input
-    // region is set by the hider.
-    if placement.auto_hide {
-        options.anchor = edge | across;
-    } else {
-        options.anchor = edge;
-        options.exclusive_zone = depth;
-        options.input_region = None;
-    }
+    options.input_region = None;
+    // Intellihide reserves nothing (doc_bar.md BR7), and -1 places the surface on the whole
+    // output, where the dock can tell the compositor its rectangle (`intellihide::rectangle`).
+    options.exclusive_zone = if hides { -1 } else { depth };
     options
 }
 
@@ -87,7 +82,7 @@ mod tests {
 
     #[test]
     fn a_dock_that_stays_shown_sits_on_its_edge_and_reserves_its_depth() {
-        let options = layer(placed(Anchor::Bottom, false), 60);
+        let options = layer(placed(Anchor::Bottom, false), 60, false);
         assert_eq!(options.anchor, Edges::BOTTOM);
         assert_eq!(options.exclusive_zone, 60);
         assert_eq!(options.namespace, NAMESPACE);
@@ -97,17 +92,26 @@ mod tests {
     }
 
     #[test]
-    fn an_auto_hiding_dock_spans_its_edge_and_reserves_nothing() {
-        let options = layer(placed(Anchor::Left, true), 76);
-        assert_eq!(options.anchor, Edges::LEFT | Edges::TOP | Edges::BOTTOM);
-        assert_eq!(options.exclusive_zone, 0);
-        let options = layer(placed(Anchor::Bottom, true), 60);
-        assert_eq!(options.anchor, Edges::BOTTOM | Edges::LEFT | Edges::RIGHT);
+    fn an_intellihiding_dock_sits_on_its_edge_over_the_whole_output_and_reserves_nothing() {
+        let options = layer(placed(Anchor::Left, true), 76, true);
+        assert_eq!(options.anchor, Edges::LEFT);
+        assert_eq!(options.exclusive_zone, -1);
+        assert_eq!(options.input_region, None);
+        let options = layer(placed(Anchor::Bottom, true), 60, true);
+        assert_eq!(options.anchor, Edges::BOTTOM);
+    }
+
+    #[test]
+    fn auto_hide_that_cannot_hide_keeps_the_dock_visible() {
+        // Under a compositor without athanor_dock_overlap_v1 the dock keeps its zone (BR7).
+        let options = layer(placed(Anchor::Bottom, true), 60, false);
+        assert_eq!(options.anchor, Edges::BOTTOM);
+        assert_eq!(options.exclusive_zone, 60);
     }
 
     #[test]
     fn an_output_without_a_dock_keeps_a_surface_that_takes_no_input() {
-        let options = layer(None, 0);
+        let options = layer(None, 0, false);
         assert_eq!(options.exclusive_zone, 0);
         assert_eq!(options.input_region, Some(Vec::new()));
     }
