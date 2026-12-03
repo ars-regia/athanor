@@ -18,9 +18,9 @@ use crate::favorites::Store;
 use crate::i18n::{tr, tr_with};
 use crate::model::{self, Open, Primary};
 
-/// The size of an entry's icon, as the GTK row draws it.
+/// The size of an entry's icon in the bar, as the GTK row draws it.
 pub const ENTRY_ICON: u16 = 24;
-/// The size of an opener's icon and of a menu row's.
+/// The size of a menu row's icon.
 pub const SMALL_ICON: u16 = 16;
 
 /// The images by icon, size and scale, tinted with one ink when symbolic; `None` for one
@@ -143,13 +143,14 @@ pub struct Row {
 }
 
 impl Row {
-    /// Appends a button per entry of `states` to `parent`. An active entry carries its
-    /// indicator on `indicator`'s side.
+    /// Appends a button per entry of `states` to `parent`, each with an icon of `size`
+    /// pixels. An active entry carries its indicator on `indicator`'s side.
     pub fn build(
         ui: &mut Ui,
         parent: WidgetId,
         states: &[State],
         icons: &mut Icons,
+        size: u16,
         scale: u16,
         indicator: Side,
     ) -> Row {
@@ -158,7 +159,7 @@ impl Row {
             let label = entry_label(&app_name(entry, info.as_ref()), &entry.windows);
             let icon = entry_icon(info.as_ref());
             let shown = entries::active(entry).then_some(indicator);
-            let button = icons.button(ui, parent, &icon, ENTRY_ICON, scale, &label, shown);
+            let button = icons.button(ui, parent, &icon, size, scale, &label, shown);
             if !entry.windows.is_empty() {
                 ui.set_description(button, Some(&tr("Running")));
             }
@@ -434,7 +435,15 @@ mod tests {
         let mut ui = Ui::new("Row", athanor_sal::Theme::default(), false);
         let parent = ui.add(Ui::ROOT, Kind::Column);
         let mut icons = Icons::new("Adwaita", Rgba([0, 0, 0, 255]));
-        let row = Row::build(&mut ui, parent, &states, &mut icons, 1, Side::Bottom);
+        let row = Row::build(
+            &mut ui,
+            parent,
+            &states,
+            &mut icons,
+            ENTRY_ICON,
+            1,
+            Side::Bottom,
+        );
         let buttons = ui.widget(parent).children.clone();
         assert_eq!(buttons.len(), 2);
         assert_eq!(

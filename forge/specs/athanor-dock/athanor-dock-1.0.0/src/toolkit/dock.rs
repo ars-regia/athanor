@@ -63,6 +63,33 @@ fn reads_icons_again(change: &Change) -> bool {
     matches!(change, Change::Appearance(_) | Change::Apps)
 }
 
+/// The size of `info`'s output in logical pixels: the compositor's, or its current mode at its
+/// scale; (0, 0) without either.
+fn logical_size(info: &OutputInfo) -> (i32, i32) {
+    info.logical_size.unwrap_or_else(|| {
+        let scale = info.scale_factor.max(1);
+        info.modes
+            .iter()
+            .find(|mode| mode.current)
+            .map_or((0, 0), |mode| {
+                (mode.dimensions.0 / scale, mode.dimensions.1 / scale)
+            })
+    })
+}
+
+/// Whether an output's change leaves its surface as it was built: the same placement, scale
+/// factor and icons, from (placement, scale factor, logical height) before and after. An
+/// output that grows past a small screen, or shrinks to one, changes the icons (VL7).
+fn same_surface(
+    before: (Option<Placement>, i32, i32),
+    after: (Option<Placement>, i32, i32),
+) -> bool {
+    let built = |(placement, scale, height): (Option<Placement>, i32, i32)| {
+        (placement, scale, look::icon_size(height))
+    };
+    built(before) == built(after)
+}
+
 /// A GLib timeout that can be replaced. The slot holds the id until the timeout fires and
 /// takes it then, so a fired timeout is never removed: GLib aborts on that.
 #[derive(Default)]
@@ -256,15 +283,7 @@ impl Dock {
 
     fn place(&self, info: &OutputInfo) -> Option<Placement> {
         self.client.as_ref()?;
-        let (width, height) = info.logical_size.unwrap_or_else(|| {
-            let scale = info.scale_factor.max(1);
-            info.modes
-                .iter()
-                .find(|mode| mode.current)
-                .map_or((0, 0), |mode| {
-                    (mode.dimensions.0 / scale, mode.dimensions.1 / scale)
-                })
-        });
+        let (width, height) = logical_size(info);
         let output = Output {
             connector: info.name.clone(),
             width,
@@ -286,11 +305,13 @@ impl Dock {
     }
 
     /// The island of `placement`: the launcher and workspaces openers, the entries, and the
-    /// application library last, as the GTK dock lines them.
+    /// application library last, as the GTK dock lines them, every icon `size` pixels.
+    #[allow(clippy::too_many_arguments)]
     fn island(
         &mut self,
         ui: &mut Ui,
         placement: Placement,
+        size: u16,
         scale: u16,
         states: &[State],
         acts: &mut Vec<(WidgetId, Act)>,
@@ -304,14 +325,13 @@ impl Dock {
                     return;
                 }
                 let (icon, name) = entries::opener(opener);
-                let button =
-                    dock.icons.button(ui, island, icon, row::SMALL_ICON, scale, &name, None);
+                let button = dock.icons.button(ui, island, icon, size, scale, &name, None);
                 acts.push((button, opener));
             };
         opener(self, ui, acts, Opener::Launcher);
         opener(self, ui, acts, Opener::Workspaces);
         let side = edge::indicator_side(anchor);
-        let row = Row::build(ui, island, states, &mut self.icons, scale, side);
+        let row = Row::build(ui, island, states, &mut self.icons, size, scale, side);
         opener(self, ui, acts, Opener::AppLibrary);
         (island, row)
     }
@@ -323,10 +343,12 @@ impl Dock {
             return;
         };
         let (placement, scale) = (out.placement, out.info.scale_factor.clamp(1, 16) as u16);
+        let icon = look::icon_size(logical_size(&out.info).1);
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
+        ui.theme.button_min = icon;
         let mut acts = Vec::new();
         let (island, row) = match placement
-            .map(|placement| self.island(&mut ui, placement, scale, states, &mut acts))
+            .map(|placement| self.island(&mut ui, placement, icon as u16, scale, states, &mut acts))
         {
             Some((island, row)) => (Some(island), row),
             None => (None, Row::default()),
@@ -640,7 +662,10 @@ impl Application for Dock {
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
         let placement = self.place(output);
         if let Some(out) = self.outs.get_mut(&surface) {
-            let same = out.placement == placement && out.info.scale_factor == output.scale_factor;
+            let same = same_surface(
+                (out.placement, out.info.scale_factor, logical_size(&out.info).1),
+                (placement, output.scale_factor, logical_size(output).1),
+            );
             out.info = output.clone();
             if same {
                 return;
@@ -823,5 +848,14 @@ mod tests {
         for change in [Change::Appearance(Appearance::default()), Change::Apps] {
             assert!(reads_icons_again(&change), "the images are read again");
         }
+    }
+
+    #[test]
+    fn an_output_change_rebuilds_the_surface_only_when_its_icons_or_scale_change() {
+        assert!(!same_surface((None, 1, 800), (None, 1, 801)), "40 px icons become 48");
+        assert!(!same_surface((None, 1, 801), (None, 1, 800)), "48 px icons become 40");
+        assert!(same_surface((None, 1, 800), (None, 1, 600)), "40 px icons stay");
+        assert!(same_surface((None, 1, 801), (None, 1, 1080)), "48 px icons stay");
+        assert!(!same_surface((None, 1, 1080), (None, 2, 1080)), "the scale changes");
     }
 }
