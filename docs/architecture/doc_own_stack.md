@@ -2331,8 +2331,8 @@ compositor and that the own compositor did not yet offer:
         status 1 and the cause in the journal under `athanor-greeter`, fail closed, as OS21's failure
         path ends it for a failure before the program runs; the program is not started and no client
         is admitted;
-      - "one client" admits only the first connection from the greeter's executable in the scope,
-        and not a second while the first is open;
+      - "one client" admits only the first connection from the greeter's executable in the scope
+        and no later one, whether or not the first is still open;
       - `verify.py allow-list` also checks that the executable the mode admits is the one
         `OUTSIDE_THE_LIST` names;
       - G2(a)'s fixture test runs in the shell rig if the rig can create a user namespace, and
