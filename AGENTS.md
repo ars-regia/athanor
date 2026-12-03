@@ -36,9 +36,9 @@ hours: never use it as a check.
 ## Inviolable rules
 
 - **Least privilege for services.** Every shipped service sets `NoNewPrivileges=yes` or a
-  `CapabilityBoundingSet=` allow-list without `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_DAC_OVERRIDE` or
-  `CAP_SYS_PTRACE` (TM8, `verify.py services`). A confined application never writes the TM3
-  persistence paths. Never `chmod 777`, run as root directly, or bypass IPE or Landlock.
+  `CapabilityBoundingSet=` allow-list without `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_DAC_OVERRIDE`
+  or `CAP_SYS_PTRACE` (TM8, `verify.py services`). A confined app never writes the TM3 persistence
+  paths. Never `chmod 777`, run as root directly, or bypass IPE or Landlock.
 - **No fake security.** Cryptography, token validation, hashes and attestation are real or
   absent. A placeholder or an unconditional `Ok(true)` in a security path is a defect: if
   you cannot build the real thing, stop and say so.
@@ -73,8 +73,8 @@ hours: never use it as a check.
 
 ## Stop and ask before editing
 
-- Signing, keys, Secure Boot and MOK, polkit, authentication (ADR-0138), cryptography and
-  attestation (two-person review, `contributing.md`): the paths are in the area `AGENTS.md` files.
+- Signing, keys, Secure Boot, MOK, polkit and authentication (ADR-0138), with paths in the area
+  guides; any new cryptography or attestation code (two-person review, `contributing.md`).
 - Migrations of data or on-disk state, and anything destructive: force push, history
   rewrite, `git reset --hard`, deleting branches, tags, releases or registry images.
 - Never push to `iso-v0` or `main` directly: every change lands through a pull request.
@@ -85,9 +85,9 @@ variable's name, not its content.
 
 ## Read before editing
 
-- The specification of the area, `docs/architecture/doc_<area>.md`. Only an approved
-  revision may be implemented (ADR-0074), or a small amendment in the pull request of its code
-  (ADR-0145): never a new component, a loosened rule, a stop-and-ask area or an inviolable rule.
+- The specification of the area, `docs/architecture/doc_<area>.md`. Only an approved revision may
+  be implemented (ADR-0074), or a small amendment in its code's pull request (ADR-0145) with no new
+  component or trust boundary, no loosening, and no stop-and-ask or inviolable rule.
 - The decision records that touch it, from `docs/decisions/README.md`.
 - The component's entry in `docs/architecture/components.toml`.
 - `docs/operations/contributing.md`: the unit of work, review, red CI.
