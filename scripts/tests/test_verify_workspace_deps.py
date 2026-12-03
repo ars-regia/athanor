@@ -101,10 +101,24 @@ class WorkspaceDepProblemsTest(unittest.TestCase):
     def test_a_missing_or_malformed_manifest_is_reported_not_raised(self):
         self.assertIn("cannot be read", problems({"Cargo.toml": ROOT})[0])
         found = problems({"Cargo.toml": ROOT, "a/Cargo.toml": "[package"})
-        self.assertIn("a/Cargo.toml: cannot be read", found[0])
+        self.assertIn("a/Cargo.toml: not valid TOML", found[0])
         self.assertIn(
-            "[workspace] cannot be read", problems({"Cargo.toml": "[package]\n"})[0]
+            "workspace and its members cannot be read",
+            problems({"Cargo.toml": "[package]\n"})[0],
         )
+
+    def test_a_crate_reached_by_a_path_dependency_is_a_member_too(self):
+        # As system/athanor-style is: no line of `members` names it, cargo makes it one.
+        files = {
+            "Cargo.toml": ROOT,
+            "a/Cargo.toml": member('style = { path = "../style" }'),
+            "style/Cargo.toml": member('tokio = { version = "1", features = ["full"] }'),
+        }
+        found = problems(files)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith("style/Cargo.toml: [dependencies] tokio"), found[0])
+        files["Cargo.toml"] = ROOT.replace("[workspace]\n", '[workspace]\nexclude = ["style"]\n')
+        self.assertEqual(problems(files), [])
 
 
 class OwnVersionsTest(unittest.TestCase):

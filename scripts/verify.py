@@ -10693,30 +10693,35 @@ OWN_VERSIONS = {
 
 
 def workspace_dep_problems(root):
-    """A member of the root workspace that gives a crate of `[workspace.dependencies]` a version
+    """A member of the root workspace, listed or reached by a path dependency as cargo makes it
+    one (`workspace_members`), that gives a crate of `[workspace.dependencies]` a version
     of its own, a bare string or a `version` key, instead of `{ workspace = true }`: a bump of
     the workspace entry leaves it behind (.claude/rules/rust.md, forge/AGENTS.md; #1713). A
     renamed dependency counts by its `package`. A vendored crate keeps upstream's manifest, as
     cargo-locks leaves its lock; the toolkit's build writes its own versions (toolkit-boundary,
     ADR-0126); OWN_VERSIONS lists the rest."""
     root = Path(root)
+
+    def load(name):
+        path = root / name
+        return load_toml(name, read(path)) if path.is_file() else None
+
     try:
-        workspace = tomllib.loads(read(root / "Cargo.toml"))["workspace"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError) as err:
-        return [f"Cargo.toml: its [workspace] cannot be read ({err!r})"]
+        workspace = (load("Cargo.toml") or {})["workspace"]
+        members = workspace_members(load)
+    except (OSError, KeyError, ValueError) as err:
+        return [f"Cargo.toml: the workspace and its members cannot be read ({err!r})"]
     shared = {spec.get("package", name) if isinstance(spec, dict) else name
               for name, spec in workspace.get("dependencies", {}).items()}
     problems, used = [], set()
-    for member in workspace.get("members", []):
-        if "/vendor/" in f"/{member}/":
+    for where in members:
+        if "/vendor/" in f"/{where}":
             continue
-        where = f"{member}/Cargo.toml"
-        try:
-            manifest = tomllib.loads(read(root / where))
-        except (OSError, tomllib.TOMLDecodeError) as err:
-            problems.append(f"{where}: cannot be read ({err})")
+        manifest = load(where)
+        if manifest is None:
+            problems.append(f"{where}: cannot be read (no such file)")
             continue
-        kinds = ["dev-dependencies"] if member == TOOLKIT else [
+        kinds = ["dev-dependencies"] if str(Path(where).parent) == TOOLKIT else [
             "dependencies", "dev-dependencies", "build-dependencies"]
         for table, deps in dependency_tables(manifest, kinds):
             for name, spec in deps.items():
