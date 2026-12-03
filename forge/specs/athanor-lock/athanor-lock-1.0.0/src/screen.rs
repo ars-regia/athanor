@@ -11,12 +11,19 @@
 //! A refused `Shell::lock`, the compositor offering no `ext_session_lock_manager_v1`, is the
 //! compositor's `finished`: the hint stays set and the lock asks again after [`RETRY`], logged
 //! once until a lock holds (LP3).
+//!
+//! After a submission the field takes input again only once the attempt has ended and
+//! [`FLOOR`] has passed since the submission, whatever the helper answered (LP6, amended
+//! 2026-11-25). An attempt the helper leaves unanswered ends after [`ATTEMPT_LIMIT`], as an end
+//! of stream (LP10).
+//!
+//! [`RETRY`]: crate::state::RETRY
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use athanor_auth::{Refusal, Secret};
-use athanor_sal::{Kind, TextStyle, Theme, Ui, WidgetId, Wrap};
+use athanor_sal::{is_invisible_format, Kind, TextStyle, Theme, Ui, WidgetId, Wrap};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::logind::{Call, Report};
@@ -37,6 +44,11 @@ const NOTICE_LINES: u32 = 4;
 /// The most characters the notice shows, in pieces of at most `NOTICE_CHARS`.
 const NOTICE_MOST: usize = 160;
 const NOTICE_PIECE: usize = 40;
+/// The least time the field stays insensitive after a submission (LP6, amended 2026-11-25).
+pub const FLOOR: Duration = Duration::from_secs(2);
+/// The most an attempt waits for the helper: a little over its unit's `TimeoutStartSec=300`,
+/// after which systemd has stopped it.
+pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(310);
 
 /// What the screen asks of Sal's `Shell`.
 pub trait Compositor {
@@ -124,18 +136,21 @@ pub fn lock_ui(field: bool, texts: Option<&(String, String)>) -> (Ui, Widgets) {
         },
     );
     let date = ui.add(Ui::ROOT, Kind::Label(date.to_owned()));
-    let field = field.then(|| {
-        let field = ui.trusted_password(Ui::ROOT, PASSWORD);
-        ui.set_sensitive(field, false);
-        let notice = ui.add(Ui::ROOT, Kind::Label(String::new()));
-        let mut wrap = Wrap::default();
-        wrap.max_width_chars = std::num::NonZeroU32::new(NOTICE_CHARS);
-        wrap.lines = std::num::NonZeroU32::new(NOTICE_LINES);
-        ui.set_wrap(notice, Some(wrap));
-        (field, notice)
-    });
+    let field = field.then(|| add_field(&mut ui));
     ui.layout();
     (ui, Widgets { time, date, field })
+}
+
+/// Adds the password field, insensitive, and its empty notice under the widgets of `ui`.
+fn add_field(ui: &mut Ui) -> (WidgetId, WidgetId) {
+    let field = ui.trusted_password(Ui::ROOT, PASSWORD);
+    ui.set_sensitive(field, false);
+    let notice = ui.add(Ui::ROOT, Kind::Label(String::new()));
+    let mut wrap = Wrap::default();
+    wrap.max_width_chars = std::num::NonZeroU32::new(NOTICE_CHARS);
+    wrap.lines = std::num::NonZeroU32::new(NOTICE_LINES);
+    ui.set_wrap(notice, Some(wrap));
+    (field, notice)
 }
 
 /// One lock surface: the compositor's key, the machine's, and its widgets.
@@ -164,6 +179,18 @@ pub struct Screen<S> {
     retry: Option<Instant>,
     /// The deadline handed to the event source last.
     woken_at: Option<Instant>,
+    /// When the clock's minute changes next, while a surface is shown.
+    tick: Option<Instant>,
+    /// When the field may take input again after the last submission.
+    floor: Option<Instant>,
+    /// The machine gave the field back before `floor`: it waits for it.
+    held: bool,
+    /// Whether the field takes input, as the machine last set it.
+    sensitive: bool,
+    /// When the attempt in flight is given up.
+    deadline: Option<Instant>,
+    /// The notice's text, which follows the field to another surface.
+    notice: String,
     /// A refused lock was logged since the last lock that held.
     refused_logged: bool,
 }
@@ -183,6 +210,12 @@ impl<S: Copy + Eq> Screen<S> {
             refusal: Refusal::WrongPassword,
             retry: None,
             woken_at: None,
+            tick: None,
+            floor: None,
+            held: false,
+            sensitive: false,
+            deadline: None,
+            notice: String::new(),
             refused_logged: false,
         }
     }
@@ -232,18 +265,31 @@ impl<S: Copy + Eq> Screen<S> {
             widgets,
         });
         self.handle(shell, Event::SurfaceAdded(key));
-        // A field made while the lock holds takes input at once.
-        if self.machine.as_ref().map(Machine::state) == Some(State::Locked) {
+        // A field made while the lock holds takes input at once, unless the floor holds it.
+        let locked = self.machine.as_ref().map(Machine::state) == Some(State::Locked);
+        if locked && self.sensitive && !self.held {
             self.field_sensitive(shell, true);
         }
     }
 
-    /// A lock surface closed with its output (`Application::closed`).
+    /// A lock surface closed with its output (`Application::closed`). When it carried the
+    /// field, the first surface left takes the field and the notice, in the state they had.
     pub fn closed<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S) {
         let Some(at) = self.shown.iter().position(|s| s.surface == surface) else {
             return;
         };
         let gone = self.shown.remove(at);
+        if gone.widgets.field.is_some() {
+            if let Some(first) = self.shown.first_mut() {
+                if let Some(ui) = shell.ui_mut(first.surface) {
+                    first.widgets.field = Some(add_field(ui));
+                    ui.layout();
+                }
+            }
+            let notice = std::mem::take(&mut self.notice);
+            self.show_notice(shell, &notice);
+            self.field_sensitive(shell, self.sensitive && !self.held);
+        }
         self.handle(shell, Event::SurfaceRemoved(gone.key));
     }
 
@@ -282,24 +328,35 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
-    /// After each turn of the loop: the attempt's lines, the retry, the clock, and the next
-    /// wake-up. `now` is the monotonic clock.
+    /// After each turn of the loop: the attempt's lines and deadline, the retry, the field's
+    /// floor, the clock, and the next wake-up. `now` is the monotonic clock.
     pub fn turn<C: Compositor<Surface = S>>(&mut self, shell: &mut C, now: Instant) {
         self.step(shell);
+        if self.deadline.is_some_and(|at| at <= now) {
+            self.give_up(shell);
+        }
         if self.retry.is_some_and(|at| at <= now) {
             self.retry = None;
             self.handle(shell, Event::RetryDue);
         }
+        if self.held && self.floor.is_none_or(|at| at <= now) {
+            self.held = false;
+            self.field_sensitive(shell, true);
+        }
         self.show_time(shell);
-        let tick = if self.shown.is_empty() {
-            None
-        } else {
-            Clock::next_minute(now)
-        };
-        let wake = match (self.retry, tick) {
-            (Some(retry), Some(tick)) => Some(retry.min(tick)),
-            (retry, tick) => retry.or(tick),
-        };
+        // Kept until it passes: a tick computed anew at each turn is never the one armed, and
+        // each arming wakes the loop again.
+        if self.shown.is_empty() {
+            self.tick = None;
+        } else if self.tick.is_none_or(|at| at <= now) {
+            self.tick = Clock::next_minute(now);
+        }
+        let floor = self.floor.filter(|_| self.held);
+        let deadline = self.deadline.filter(|_| self.attempt.is_some());
+        let wake = [self.retry, self.tick, floor, deadline]
+            .into_iter()
+            .flatten()
+            .min();
         if wake != self.woken_at {
             self.woken_at = wake;
             self.watch.wake_at(wake);
@@ -359,6 +416,8 @@ impl<S: Copy + Eq> Screen<S> {
             Action::Unlock => {
                 shell.unlock()?;
                 self.shown.clear();
+                self.held = false;
+                self.sensitive = false;
             }
             Action::ArmRetry(after) => {
                 self.retry = Some(
@@ -368,12 +427,25 @@ impl<S: Copy + Eq> Screen<S> {
                 );
             }
             Action::CancelRetry => self.retry = None,
-            Action::StartTransaction { attempt } => self.start(shell, attempt),
+            Action::StartTransaction { attempt } => {
+                let now = Instant::now();
+                let past = "the attempt's timing is past the clock's range";
+                self.floor = Some(now.checked_add(FLOOR).ok_or(past)?);
+                self.deadline = Some(now.checked_add(ATTEMPT_LIMIT).ok_or(past)?);
+                self.start(shell, attempt);
+            }
             Action::ClearField => {
                 self.clear_field(shell);
                 self.show_notice(shell, "");
             }
-            Action::FieldSensitive(sensitive) => self.field_sensitive(shell, sensitive),
+            Action::FieldSensitive(sensitive) => {
+                self.sensitive = sensitive;
+                // Given back before the floor, the field waits for it (`turn`).
+                self.held = sensitive && self.floor.is_some_and(|at| at > Instant::now());
+                if !self.held {
+                    self.field_sensitive(shell, sensitive);
+                }
+            }
             Action::Show(Notice::Refused) => {
                 let text = match &self.refusal {
                     Refusal::Pam(text) => text.clone(),
@@ -397,6 +469,7 @@ impl<S: Copy + Eq> Screen<S> {
             Ok(started) => self.attempt = Some(started),
             Err(error) => {
                 eprintln!("<3>athanor-lock: cannot reach athanor-unlockd: {error}");
+                self.deadline = None;
                 self.handle(
                     shell,
                     Event::Outcome {
@@ -406,6 +479,27 @@ impl<S: Copy + Eq> Screen<S> {
                 );
             }
         }
+    }
+
+    /// Gives up the attempt in flight, which the helper left unanswered past its deadline: the
+    /// connection closes, and the attempt ends as an end of stream (LP10).
+    fn give_up<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        self.deadline = None;
+        let Some(attempt) = self.attempt.take() else {
+            return;
+        };
+        let attempt = attempt.attempt();
+        eprintln!(
+            "<4>athanor-lock: athanor-unlockd left attempt {attempt} unanswered; giving it up"
+        );
+        self.watch.release(attempt);
+        self.handle(
+            shell,
+            Event::Outcome {
+                attempt,
+                outcome: Outcome::EndOfStream,
+            },
+        );
     }
 
     /// Reads the attempt's lines. At the helper's prompt the field's text goes into the
@@ -431,6 +525,7 @@ impl<S: Copy + Eq> Screen<S> {
             return;
         };
         self.attempt = None;
+        self.deadline = None;
         self.watch.release(ended.attempt);
         self.refusal = ended.refusal;
         self.handle(
@@ -461,7 +556,8 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
-    fn show_notice<C: Compositor<Surface = S>>(&self, shell: &mut C, text: &str) {
+    fn show_notice<C: Compositor<Surface = S>>(&mut self, shell: &mut C, text: &str) {
+        text.clone_into(&mut self.notice);
         let notice = self
             .shown
             .iter()
@@ -495,11 +591,17 @@ impl<S: Copy + Eq> Screen<S> {
 
 /// `text` as the notice can lay it out within the output: a label never breaks inside a word,
 /// so a word longer than a line is cut into pieces of a line, and the text is cut at the
-/// notice's lines, with an ellipsis. PAM's own sentences pass unchanged.
+/// notice's lines, with an ellipsis. Control characters other than white space, and the
+/// invisible format and bidirectional characters Sal keeps out of a field, are dropped: they
+/// would change how the text reads without being seen. PAM's own sentences pass unchanged.
 fn bounded(text: &str) -> String {
+    let shown: String = text
+        .chars()
+        .filter(|&c| c.is_whitespace() || !(c.is_control() || is_invisible_format(c)))
+        .collect();
     let mut out = String::new();
     let mut count: usize = 0;
-    for word in text.split_whitespace() {
+    for word in shown.split_whitespace() {
         let chars: Vec<char> = word.chars().collect();
         for piece in chars.chunks(NOTICE_PIECE) {
             // The piece, a space before it and room for the ellipsis.
@@ -591,7 +693,10 @@ mod tests {
         }
 
         fn ui(&self, surface: u32) -> Option<&Ui> {
-            self.uis.iter().find(|(s, _)| *s == surface).map(|(_, ui)| ui)
+            self.uis
+                .iter()
+                .find(|(s, _)| *s == surface)
+                .map(|(_, ui)| ui)
         }
 
         fn ui_mut(&mut self, surface: u32) -> Option<&mut Ui> {
@@ -671,6 +776,11 @@ mod tests {
             let ui = self.shell.ui_mut(surface).expect("ui");
             ui.set_field_text(field, password);
             self.screen.activated(&mut self.shell, surface, field);
+        }
+
+        /// A turn once the field's floor has passed.
+        fn after_floor(&mut self) {
+            self.screen.turn(&mut self.shell, Instant::now() + FLOOR);
         }
 
         /// Turns until no attempt is in flight.
@@ -792,6 +902,12 @@ mod tests {
         assert_eq!(rig.notice(), "The account is locked");
         let ui = rig.shell.ui(surface).expect("ui");
         assert_eq!(ui.password_text(field), Some(""), "the field is cleared");
+        assert!(
+            !ui.is_sensitive(field),
+            "a lockout's answer waits for the floor"
+        );
+        rig.after_floor();
+        let ui = rig.shell.ui(surface).expect("ui");
         assert!(ui.is_sensitive(field));
         assert_eq!(ui.focus(), Some(field));
         assert_eq!(rig.shell.unlocks, 0);
@@ -829,8 +945,98 @@ mod tests {
         let (surface, field) = rig.field();
         let ui = rig.shell.ui(surface).expect("ui");
         assert_eq!(ui.password_text(field), Some(""));
-        assert!(ui.is_sensitive(field));
+        assert!(
+            !ui.is_sensitive(field),
+            "an answer at once waits for the floor"
+        );
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        assert!(!rig.shell.ui(surface).expect("ui").is_sensitive(field));
+        rig.after_floor();
+        assert!(rig.shell.ui(surface).expect("ui").is_sensitive(field));
         assert_eq!(rig.shell.unlocks, 0);
+    }
+
+    #[test]
+    fn a_stream_that_ends_without_a_verdict_is_try_again_after_the_floor() {
+        let (socket, served) = helper(b"");
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.until_answered();
+        served.join().expect("helper");
+        assert_eq!(rig.notice(), TRY_AGAIN);
+        let (surface, field) = rig.field();
+        assert!(!rig.shell.ui(surface).expect("ui").is_sensitive(field));
+        rig.after_floor();
+        assert!(rig.shell.ui(surface).expect("ui").is_sensitive(field));
+    }
+
+    #[test]
+    fn an_attempt_the_helper_never_answers_is_given_up_at_its_deadline() {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-lock-silent-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let socket = dir.join("unlockd.socket");
+        // Listening, never accepting: the connection waits in the backlog, unanswered.
+        let _listener = UnixListener::bind(&socket).expect("bind");
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        let now = Instant::now();
+        rig.screen.turn(&mut rig.shell, now);
+        assert!(rig.screen.attempt.is_some());
+        let (surface, field) = rig.field();
+        assert!(!rig.shell.ui(surface).expect("ui").is_sensitive(field));
+        rig.screen.turn(&mut rig.shell, now + ATTEMPT_LIMIT);
+        assert!(rig.screen.attempt.is_none(), "given up");
+        assert_eq!(rig.notice(), TRY_AGAIN);
+        assert!(rig.shell.ui(surface).expect("ui").is_sensitive(field));
+        assert_eq!(rig.shell.unlocks, 0);
+    }
+
+    #[test]
+    fn two_turns_in_the_same_minute_arm_the_watch_once() {
+        let mut rig = Rig::locked(unreachable());
+        let now = Instant::now();
+        rig.screen.turn(&mut rig.shell, now);
+        let armed = rig.screen.woken_at;
+        assert!(armed.is_some(), "the minute is armed");
+        rig.screen
+            .turn(&mut rig.shell, now + Duration::from_millis(1));
+        assert_eq!(rig.screen.woken_at, armed, "not armed again");
+    }
+
+    #[test]
+    fn the_field_follows_to_the_first_surface_left_when_its_output_goes() {
+        let mut rig = Rig::locked(unreachable());
+        rig.type_and_submit("hunter2");
+        assert_eq!(rig.field().0, 1);
+        rig.shell.uis.retain(|(surface, _)| *surface != 1);
+        rig.screen.closed(&mut rig.shell, 1);
+        let (surface, field) = rig.field();
+        assert_eq!(surface, 2, "the field is on the second output");
+        assert_eq!(rig.notice(), TRY_AGAIN, "with its notice");
+        assert!(
+            !rig.shell.ui(2).expect("ui").is_sensitive(field),
+            "still held by the floor"
+        );
+        rig.after_floor();
+        let ui = rig.shell.ui(2).expect("ui");
+        assert!(ui.is_sensitive(field));
+        assert_eq!(ui.focus(), Some(field));
+        assert_eq!(rig.shell.failed, None);
+    }
+
+    #[test]
+    fn a_field_that_moves_while_it_takes_input_still_does() {
+        let mut rig = Rig::locked(unreachable());
+        rig.shell.uis.retain(|(surface, _)| *surface != 1);
+        rig.screen.closed(&mut rig.shell, 1);
+        let (surface, field) = rig.field();
+        assert_eq!(surface, 2);
+        assert!(rig.shell.ui(2).expect("ui").is_sensitive(field));
     }
 
     #[test]
@@ -859,7 +1065,11 @@ mod tests {
         assert_eq!(rig.calls(), [Call::SetLockedHint(true)]);
         assert_eq!(rig.shell.unlocks, 0);
         rig.open(3);
-        assert_eq!(rig.field().0, 3, "the new lock's first surface has the field");
+        assert_eq!(
+            rig.field().0,
+            3,
+            "the new lock's first surface has the field"
+        );
     }
 
     #[test]
@@ -889,11 +1099,18 @@ mod tests {
         assert_eq!(bounded(REFUSAL_TEXT), REFUSAL_TEXT);
         let cut = bounded(&"W".repeat(4096));
         let pieces = cut.trim_end_matches('\u{2026}');
-        assert!(pieces.split(' ').all(|piece| piece.chars().count() <= NOTICE_PIECE));
+        assert!(pieces
+            .split(' ')
+            .all(|piece| piece.chars().count() <= NOTICE_PIECE));
         assert!(cut.chars().count() <= NOTICE_MOST);
         assert_eq!(NOTICE_PIECE, NOTICE_CHARS as usize);
         assert_eq!(NOTICE_MOST, (NOTICE_CHARS * NOTICE_LINES) as usize);
         assert!(cut.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn controls_and_invisible_format_characters_never_reach_the_notice() {
+        assert_eq!(bounded("a\u{202E}b\u{7}c\u{200F}\nd\te"), "abc d e");
     }
 
     const REFUSAL_TEXT: &str =
@@ -901,7 +1118,10 @@ mod tests {
 
     #[test]
     fn the_first_surface_fits_640_by_480_with_the_longest_notice() {
-        let (mut ui, widgets) = lock_ui(true, Some(&("12:00".into(), "Wednesday 30 September".into())));
+        let (mut ui, widgets) = lock_ui(
+            true,
+            Some(&("12:00".into(), "Wednesday 30 September".into())),
+        );
         let (_, notice) = widgets.field.expect("a field");
         // PAM's longest line, in one word and in many, as the notice shows it.
         for text in ["W".repeat(4096), "Wide ".repeat(819), REFUSAL_TEXT.into()] {
