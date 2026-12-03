@@ -19,8 +19,15 @@ pub enum Error {
     },
     /// The value is outside the table's range.
     Invalid(Invalid),
-    /// The backend refused the write: the key is locked.
+    /// The key is not writable: locked by the administrator, or outside what the backend
+    /// writes.
     Refused {
+        schema: &'static str,
+        key: &'static str,
+    },
+    /// The key is writable, but the schema or the backend rejected the value: a range, an enum
+    /// or `choices` of the schema the table did not catch.
+    Rejected {
         schema: &'static str,
         key: &'static str,
     },
@@ -32,6 +39,7 @@ impl fmt::Display for Error {
             Error::Absent { schema, key } => write!(f, "{schema} {key} is not installed"),
             Error::Invalid(invalid) => invalid.fmt(f),
             Error::Refused { schema, key } => write!(f, "{schema} {key} is not writable"),
+            Error::Rejected { schema, key } => write!(f, "{schema} {key} rejected the value"),
         }
     }
 }
@@ -94,7 +102,9 @@ impl Store {
             })
     }
 
-    /// Writes `value` to the key of `handle`, once the table accepts it.
+    /// Writes `value` to the key of `handle`, once the table accepts it, and waits until the
+    /// backend has it: dconf writes asynchronously, and Settings is stopped by its unit's
+    /// SIGTERM, which it does not handle, so no exit path could flush a write still pending.
     pub fn write<T: Value + ToVariant + StaticVariantType>(
         &self,
         handle: &Handle<T>,
@@ -102,12 +112,22 @@ impl Store {
     ) -> Result<(), Error> {
         let value = handle.check(value).map_err(Error::Invalid)?;
         let settings = self.open(handle)?;
-        settings
-            .set_value(handle.key(), &value.to_variant())
-            .map_err(|_| Error::Refused {
+        if !settings.is_writable(handle.key()) {
+            return Err(Error::Refused {
                 schema: handle.schema(),
                 key: handle.key(),
-            })
+            });
+        }
+        settings
+            .set_value(handle.key(), &value.to_variant())
+            .map_err(|_| Error::Rejected {
+                schema: handle.schema(),
+                key: handle.key(),
+            })?;
+        // `g_settings_sync`: every pending write of the default backend, dconf's. A backend of
+        // this store's own, the keyfile of SE25 and of the tests, writes before it returns.
+        gio::Settings::sync();
+        Ok(())
     }
 }
 
@@ -127,18 +147,29 @@ mod tests {
         }
     }
 
+    /// Athanor's idle schema.
+    fn idle_schema() -> String {
+        let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.idle.gschema.xml",
+        );
+        std::fs::read_to_string(schema).expect("the idle schema")
+    }
+
     /// A store on a private keyfile (SE25), with Athanor's idle schema alone compiled into a
     /// directory of this test: it reads and writes nothing of the session's dconf.
     fn store(name: &str) -> (Store, PathBuf, TempDir) {
+        store_with(name, &idle_schema(), "/")
+    }
+
+    /// `store`, with `schema` as the idle schema's text, and a keyfile that writes the keys
+    /// beneath `root` alone.
+    fn store_with(name: &str, schema: &str, root: &str) -> (Store, PathBuf, TempDir) {
         let dir = std::env::temp_dir().join(format!(
             "athanor-settings-gsettings-{name}-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("mkdir");
-        let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.idle.gschema.xml",
-        );
-        std::fs::copy(&schema, dir.join("org.athanor.desktop.idle.gschema.xml"))
+        std::fs::write(dir.join("org.athanor.desktop.idle.gschema.xml"), schema)
             .expect("the idle schema");
         let status = std::process::Command::new("glib-compile-schemas")
             .arg("--strict")
@@ -154,7 +185,7 @@ mod tests {
             ),
             backend: Some(gio::keyfile_settings_backend_new(
                 keyfile.to_str().expect("a UTF-8 path"),
-                "/",
+                root,
                 None,
             )),
         };
@@ -180,6 +211,45 @@ mod tests {
         let (store, _, _dir) = store("refused");
         let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
         assert!(matches!(store.write(&blank, 7201), Err(Error::Invalid(_))));
+        assert_eq!(store.read(&blank), Ok(300), "nothing was written");
+    }
+
+    #[test]
+    fn a_key_that_is_not_writable_is_refused_as_such() {
+        // The keyfile writes only beneath another path: the idle keys are not writable.
+        let (store, _, _dir) = store_with("locked", &idle_schema(), "/org/elsewhere/");
+        let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
+        let refused = store.write(&blank, 600);
+        assert_eq!(
+            refused,
+            Err(Error::Refused {
+                schema: IDLE,
+                key: "blank-after"
+            })
+        );
+        assert!(refused
+            .err()
+            .is_some_and(|error| error.to_string().ends_with("is not writable")));
+    }
+
+    #[test]
+    fn a_value_the_schema_rejects_is_not_reported_as_unwritable() {
+        // A schema narrower than the table: 601 passes the table and fails the schema's range.
+        let narrow = idle_schema().replacen(r#"max="7200""#, r#"max="600""#, 1);
+        assert_ne!(narrow, idle_schema(), "the range was narrowed");
+        let (store, _, _dir) = store_with("rejected", &narrow, "/");
+        let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
+        let rejected = store.write(&blank, 601);
+        assert_eq!(
+            rejected,
+            Err(Error::Rejected {
+                schema: IDLE,
+                key: "blank-after"
+            })
+        );
+        assert!(rejected
+            .err()
+            .is_some_and(|error| error.to_string().ends_with("rejected the value")));
         assert_eq!(store.read(&blank), Ok(300), "nothing was written");
     }
 

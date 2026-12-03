@@ -6199,6 +6199,7 @@ FOREIGN_PROGRAMS = {
     ("athanor-skel-sync.service", "bash"): "a script that copies /etc/skel once and accepts no connection",
     ("cosmic-osd.service", "cosmic-osd"): "upstream COSMIC's program; no code of this repository runs in it",
     ("cosmic-settings-daemon.service", "cosmic-settings-daemon"): "upstream COSMIC's program; no code of this repository runs in it",
+    ("athanor-settings.service", "mkdir"): "an ExecStartPre= that creates the wallpaper copies' directory of SE6",
 }
 # A library file whose exe read is the body of a function matched by name at each call site, so
 # depending on its crate reads nothing: athanor-unit's peer.rs, the read of admit_user_unit.
