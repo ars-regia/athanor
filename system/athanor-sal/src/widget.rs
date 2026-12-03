@@ -549,8 +549,7 @@ pub struct Level {
 /// steps. The fields are closed to applications so that the invariants hold: the range is
 /// finite and `min < max`, `step > 0`, and the value lies on a step counted from `min`, or at
 /// `max`, which is always a value even when the step does not divide the range. Make one with
-/// [`Ui::slider`], or check the bounds first with [`Slider::new`]; change its value with
-/// [`Ui::set_value`] and its range with [`Ui::set_range`].
+/// [`Ui::slider`] or [`Slider::new`]; change it with [`Ui::set_value`] and [`Ui::set_range`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slider {
     pub(crate) name: String,
