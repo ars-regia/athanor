@@ -4,8 +4,9 @@ These rules add to the root `AGENTS.md`. `system/README.md` describes the image,
 pipeline and installation; the image is specified in
 `docs/architecture/doc_system_image.md`.
 
-- **Stop and ask** before editing `athanor-bus-api/src/polkit.rs`,
-  `keys/`, `sign-images.sh` or `promote.sh`.
+- **Stop and ask** before editing `athanor-bus-api/src/polkit.rs`, `keys/`, `secureboot/`, `secureboot-pin.sha256`,
+  `sign-images.sh`, `promote.sh` or `promote-*.sh`. `Containerfile` and `build-image.sh` are reviewed by their code
+  owner (`.github/CODEOWNERS`).
 - **Enable units with a preset file, never `systemctl enable` in the `Containerfile`.** The
   `Containerfile` runs `systemctl preset-all` after it and again in the GPU stages, and
   Fedora's `99-default-disable.preset` (`disable *`) then disables every unit no preset
@@ -16,16 +17,17 @@ pipeline and installation; the image is specified in
   (`verify.py shipped`).
 - **No runtime path into the build tree or `/tmp`.** Load artefacts from installed paths,
   never `target/`; privileged state goes under `/run/athanor`, not `/tmp` (`verify.py paths`).
-- **Only `athanor-sulphur-client` depends on COSMIC** or reads its configuration
-  (`verify.py boundary`). The exceptions are three files of athanor-sulphur, which depend on
-  no COSMIC crate (`doc_shell.md` SH2): `src/xkb_config.rs` reads cosmic-comp's keyboard layouts
-  (`doc_own_stack.md` decision 27), `src/screen_filter.rs` its colour filter (decision 28), and
-  `src/bindings/cosmic.rs` calls cosmic-settings-daemon for the volume, brightness and
-  screen-reader keys (decision 29). The first two leave as their families move to the preference store under `$XDG_CONFIG_HOME/athanor/sulphur/` (ADR-0150), which only `athanor-sulphur-client` writes; `src/focus_theme.rs` already has, and reads the store.
+- **Only `athanor-sulphur-client` depends on COSMIC** or reads its configuration (`verify.py boundary`), besides
+  `forge/tools/calmo-cosmic-theme/`. The other exceptions are three files of athanor-sulphur, under
+  `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/`, which depend on no COSMIC crate (`doc_shell.md` SH2):
+  `src/xkb_config.rs` reads cosmic-comp's keyboard layouts (`doc_own_stack.md` decision 27), `src/screen_filter.rs`
+  its colour filter (decision 28), and `src/bindings/cosmic.rs` calls cosmic-settings-daemon for the volume,
+  brightness and screen-reader keys (decision 29). The first two leave as their families move to the preference store under `$XDG_CONFIG_HOME/athanor/sulphur/` (ADR-0150), which only `athanor-sulphur-client` writes; `src/focus_theme.rs` already has, and reads the store.
 - **The polkit subject identifies the caller**, not the bus connection, and every action the
   code checks is declared in a `.policy` file (`verify.py polkit polkit-subject`).
-- **Dependency versions** come from `[workspace.dependencies]` in the root `Cargo.toml`.
-- **`system/.gitignore` hides `output`, `test_*/`, `*.log`, `logs_*`, `mnt_*/` and `ctr_id` at
+- **Shared dependency versions** come from `[workspace.dependencies]` in the root `Cargo.toml`; a version only one
+  crate uses (Sal, `athanor-fuzz-entries`) may be its own. The `workspace-deps` check, in progress, enforces it.
+- **`system/.gitignore` hides, among others, `output`, `test_*/`, `*.log`, `logs_*`, `mnt_*/` and `ctr_id` at
   any depth.** After adding files, run `git status --porcelain --ignored -- <dir>` and add a
   narrow negation for anything it hides.
 - **The image signs nothing.** The `Containerfile` takes the vmlinuz signed for Secure Boot
