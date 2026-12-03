@@ -49,6 +49,11 @@ hours: never use it as a check.
   holds a budget that only goes down.
 - **No hidden failures.** No `|| true`, no `continue-on-error`, no `2>/dev/null` that hides
   an error. Prefer the idiomatic fix to the minimal patch.
+- **Comments are claims, not evidence.** Never rely on a comment, a doc comment, a commit
+  message or a pull request description to decide what code does or whether it is correct:
+  read the code and verify it. A comment the code contradicts is a defect: fix the comment or
+  the code, and say which. A review or an audit cites the code, never its comment, as the
+  evidence for a finding.
 - **English for everything committed**: code, comments, commit messages (Conventional
   Commits, as `git log` shows), pull requests, issues, workflow output and documentation,
   in an enterprise tone. The conversation follows the contributor's language. Published
