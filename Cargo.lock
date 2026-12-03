@@ -470,7 +470,6 @@ dependencies = [
  "athanor-sal",
  "athanor-services",
  "glib",
- "gtk4",
  "tokio",
  "tracing",
 ]
