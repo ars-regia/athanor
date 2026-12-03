@@ -309,21 +309,19 @@ impl Watcher {
     async fn status_notifier_host_unregistered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
-/// Subscribes to NameOwnerChanged. Take it before requesting the watcher's name, so no
-/// registration can come before the subscription; `follow_owners` then follows it.
-pub async fn owner_changes(conn: &Connection) -> zbus::Result<fdo::NameOwnerChangedStream> {
-    DBusProxy::new(conn)
+/// Subscribes to NameOwnerChanged, then follows it for the life of the connection: a name
+/// that loses its owner takes its items and its host with it. Call before requesting the
+/// watcher's name, so no registration can come before the subscription. The task reads the
+/// stream from the start, since a stream left unread blocks the connection's reader once
+/// its queue is full; it holds the connection, so a start that fails afterwards aborts it
+/// through the returned handle (#1727).
+pub async fn follow_owners(conn: &Connection) -> zbus::Result<tokio::task::JoinHandle<()>> {
+    let mut changes = DBusProxy::new(conn)
         .await?
         .receive_name_owner_changed()
-        .await
-}
-
-/// Follows `changes` for the life of the connection: a name that loses its owner takes its
-/// items and its host with it. The task holds the connection, so start it only once the
-/// daemon holds its names (#1727).
-pub fn follow_owners(conn: &Connection, mut changes: fdo::NameOwnerChangedStream) {
+        .await?;
     let conn = conn.clone();
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         while let Some(change) = changes.next().await {
             let Ok(args) = change.args() else {
                 tracing::warn!("cannot parse a NameOwnerChanged signal");
@@ -335,7 +333,7 @@ pub fn follow_owners(conn: &Connection, mut changes: fdo::NameOwnerChangedStream
                 }
             }
         }
-    });
+    }))
 }
 
 async fn name_lost(conn: &Connection, name: &str) -> zbus::Result<()> {

@@ -59,13 +59,17 @@ pub async fn start(
         .serve_at(WATCHER_PATH, Watcher::new(query))
         .build()
         .await?;
-    // A failure from here on drops the connection and the subscription, and the bus releases
-    // any name already taken: nothing outlives a failed start (#1727).
-    let changes = watcher::owner_changes(&conn).await?;
+    let follower = watcher::follow_owners(&conn).await?;
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
-        conn.request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
-            .await?;
+        if let Err(err) = conn
+            .request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
+            .await
+        {
+            // The task holds a clone of the connection: abort it, so the connection closes
+            // and the bus releases any name already taken (#1727).
+            follower.abort();
+            return Err(err);
+        }
     }
-    watcher::follow_owners(&conn, changes);
     Ok(conn)
 }
