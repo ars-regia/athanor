@@ -121,6 +121,37 @@ class ChecksumTest(unittest.TestCase):
                 names.add(entry.split("==")[0].lower())
         self.assertLessEqual({"pykickstart", "pyyaml", "setuptools"}, names)
 
+    def test_cosign_only_installs_the_pinned_cosign_alone(self):
+        pinned = re.search(r"^COSIGN_SHA256=([0-9a-f]{64})$", SCRIPT.read_text(), re.M).group(1)
+        for payload, ok in ((b"not cosign\n", False), (b"cosign\n", True)):
+            with self.subTest(ok=ok), tempfile.TemporaryDirectory() as tmp:
+                fake = pathlib.Path(tmp) / "fake"
+                fake.mkdir()
+                (fake / "payload").write_bytes(payload)
+                (fake / "curl").write_text(
+                    '#!/usr/bin/env bash\necho "$*" >> "$CURL_CALLS"\n'
+                    'while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && cp "$PAYLOAD" "$2"; shift; done\n'
+                )
+                (fake / "curl").chmod(0o755)
+                # The real cosign is not fetched offline: a fake sha256sum accepts the pinned digest.
+                if ok:
+                    (fake / "sha256sum").write_text(f'#!/usr/bin/env bash\ngrep -q "^{pinned}  " && echo OK\n')
+                    (fake / "sha256sum").chmod(0o755)
+                # A python3 that fails if called: the mode makes no virtual environment.
+                (fake / "python3").write_text("#!/usr/bin/env bash\nexit 99\n")
+                (fake / "python3").chmod(0o755)
+                out, calls = pathlib.Path(tmp) / "tools", pathlib.Path(tmp) / "curl-calls"
+                env = {**os.environ, "LC_ALL": "C", "PATH": f"{fake}:{os.environ['PATH']}",
+                       "CURL_CALLS": str(calls), "PAYLOAD": str(fake / "payload")}
+                run = subprocess.run(["bash", str(SCRIPT), "--cosign-only", str(out)], env=env,
+                                     capture_output=True, text=True)
+                urls = [line.split()[-1] for line in calls.read_text().splitlines()]
+                self.assertEqual(len(urls), 1)
+                self.assertRegex(urls[0], r"/sigstore/cosign/releases/download/v[\d.]+/cosign-linux-amd64$")
+                self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
+                self.assertEqual((out / "bin" / "cosign").exists(), ok)
+                self.assertEqual(sorted(p.name for p in (out / "bin").iterdir()), ["cosign"] if ok else [])
+
     def test_the_directory_is_required(self):
         run = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)
         self.assertNotEqual(run.returncode, 0)
