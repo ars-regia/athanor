@@ -7,6 +7,7 @@ mod accounts;
 mod auth;
 mod i18n;
 mod layer_guard;
+mod model;
 mod power;
 mod sandbox;
 mod seal;
