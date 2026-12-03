@@ -15,7 +15,7 @@ must show, in order:
 
 - at start, with LockedHint false: the sleep inhibitor, and no lock;
 - after logind's Lock: LockedHint true, the compositor's `locked`, and one live lock surface on
-  each output;
+  each output; then, at rest for 10 s, under 1% of a CPU;
 - after `kill -9` while locked: a new instance locks at once from LockedHint, with one lock
   surface on each output;
 - after logind's Unlock: `unlock_and_destroy`, no lock surface, LockedHint false, and the lock
@@ -419,6 +419,24 @@ def passwords(logind, lock, trace, helper):
     )
 
 
+def cpu_at_rest(lock):
+    """The lock's CPU time over 10 s while it shows its surfaces and nothing happens: under 1%,
+    or a wake-up it arms again at every turn spins the loop."""
+    ticks = os.sysconf("SC_CLK_TCK")
+
+    def used():
+        # utime and stime, fields 14 and 15 of stat, after the command's parenthesis.
+        fields = Path(f"/proc/{lock.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[11]) + int(fields[12])
+
+    before = used()
+    time.sleep(10)
+    share = (used() - before) / ticks / 10
+    note(f"at rest: {share:.2%} of a CPU over 10 s")
+    if share >= 0.01:
+        fail(f"the lock at rest used {share:.2%} of a CPU")
+
+
 def main():
     LOG.write_text("", encoding="utf-8")
     logind = Logind()
@@ -461,6 +479,7 @@ def main():
         if helper is not None:
             passwords(logind, lock, first, helper)
             return
+        cpu_at_rest(lock)
 
         os.kill(lock.pid, signal.SIGKILL)
         lock.wait()
