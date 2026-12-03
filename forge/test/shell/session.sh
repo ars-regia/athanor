@@ -2,7 +2,7 @@
 # The scene's compositor. cosmic-comp is started by sway, so that it inherits sway's
 # WAYLAND_DISPLAY and nests in it. With RIG_COMPOSITOR=athanor, scene.sh starts this script
 # itself, and athanor-sulphur runs on its headless backend with the arguments given, one
-# --output per virtual output (doc_own_stack.md, OS6).
+# --output per virtual output (doc_own_stack.md, OS6); with RIG_NESTED=1, sway starts it, nested.
 set -euo pipefail
 if [ "${RIG_COMPOSITOR:-cosmic}" = athanor ]; then
     # The allow-list of OS4 where the compositor reads it at start, so that a client run as its

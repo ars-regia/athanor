@@ -15,7 +15,7 @@ settle=${RIG_SETTLE:-4}
 # from its start (session.sh): headless-0, headless-1 and so on, left to right. The capture
 # goes through the compositor itself, with grim run as its rig unit (in-unit.sh,
 # rig-privileged-clients); RIG_CAPTURE_OUTPUT names the first output for the clients that
-# capture on their own.
+# capture on their own. With RIG_NESTED=1 it runs nested in sway instead, as cosmic-comp does.
 export RIG_TAG=$tag RIG_SCALE=$scale
 
 export XDG_RUNTIME_DIR=/run/user/1000
