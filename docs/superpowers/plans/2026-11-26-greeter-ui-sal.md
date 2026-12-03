@@ -18,7 +18,7 @@ The port is the prerequisite of #1356, the greeter on Sulphur's greeter mode (`d
 - *Replaced:* `ui.rs`, which becomes a Sal application. Its `Conversation` implementation becomes a bridge between the greetd conversation, on the existing single tokio worker, and Sal's main loop. The bridge uses a channel and a calloop ping, as the lock's logind thread does (`forge/specs/athanor-lock/athanor-lock-1.0.0/src/main.rs#main`).
 - *Unchanged:* the bubblewrap wrapper `athanor-greeter-client` until the port is in use; then its GTK-only binds go, one at a time.
 
-**Tech stack:** Rust; `athanor-sal` without its `gpu` feature, so the surface renders with `vello_cpu` over `wl_shm`; `zbus`, `tokio`, `nix`, `zeroize`, `calloop` from the workspace. Removed: `gtk4`, `gtk4-layer-shell`, `glib`, `athanor-style`. No new crate in `Cargo.lock`.
+**Tech stack:** Rust; `athanor-sal` without its `gpu` feature, so the surface renders with `vello_cpu` over `wl_shm`; `zbus`, `tokio`, `nix`, `zeroize`, `calloop` from the workspace. Removed: `gtk4`, `gtk4-layer-shell`, `glib`, `athanor-style`. No new crate in `Cargo.lock`. *Amended 2026-12-03 (maintainer decision):* `athanor-style` is kept, with its GSettings part off: the part of the crate that reads, follows and writes GSettings moves behind a feature of its own, `gsettings`, which every other user of the crate turns on, so that the palettes, the variants and the dock's measures build without GIO. The greeter takes the crate without that feature, and its dependency tree holds neither `gio` nor `glib`.
 
 **Spec:**
 - `docs/decisions/0141-everything-own-in-1-0.md`, decisions 3, 5 and 7;
@@ -303,6 +303,10 @@ Each pull request merges on its own with its tests and is judged on the referenc
   - the spec's `Requires` and `BuildRequires`;
   - `ATHANOR_GREETER_BIN` in the rig;
   - the session menu on Sal (section 1, item 7), and, before the GTK screen leaves, the GTK references for the walks that reach it (section 3.7).
+  - *Amended 2026-12-03 (maintainer decision):*
+    - `athanor-style` is kept with its GSettings part off (the "Tech stack" line), in a commit of its own first;
+    - the card's background is the prebuilt hearth image the wallpaper draws (`HEARTH_DIR`, `system/athanor-wallpaper/src/lib.rs`), as a full-screen picture, since Sal draws no gradient; the card loses its shadow until Sal can draw one;
+    - the clock and the date are formatted with libc's `strftime` in the time locale of `athanor_i18n::use_time_locale`, with the message id `"%A %-d %B"` kept, since `glib` goes.
 - *Tests.*
   - the bridge against a scripted conversation (prompt, answer, back, two steps, PAM error then success);
   - `password_memory` for the greeter;
