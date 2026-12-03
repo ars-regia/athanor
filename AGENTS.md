@@ -74,7 +74,7 @@ hours: never use it as a check.
 ## Stop and ask before editing
 
 - Signing, keys, Secure Boot, MOK, polkit and authentication (ADR-0138), with paths in the area
-  guides; any new cryptography or attestation code (two-person review, `contributing.md`).
+  guides; cryptography, and any new attestation code (two-person review, `contributing.md`).
 - Migrations of data or on-disk state, and anything destructive: force push, history
   rewrite, `git reset --hard`, deleting branches, tags, releases or registry images.
 - Never push to `iso-v0` or `main` directly: every change lands through a pull request.
@@ -86,8 +86,8 @@ variable's name, not its content.
 ## Read before editing
 
 - The specification of the area, `docs/architecture/doc_<area>.md`. Only an approved revision may
-  be implemented (ADR-0074), or a small amendment in its code's pull request (ADR-0145) with no new
-  component or trust boundary, no loosening, and no stop-and-ask or inviolable rule.
+  be implemented (ADR-0074), or a small amendment in its code's pull request (ADR-0145): no new
+  component or trust boundary, no loosening, never in a stop-and-ask area or an inviolable rule.
 - The decision records that touch it, from `docs/decisions/README.md`.
 - The component's entry in `docs/architecture/components.toml`.
 - `docs/operations/contributing.md`: the unit of work, review, red CI.
