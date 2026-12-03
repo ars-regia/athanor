@@ -149,8 +149,13 @@ class DecisionTest(Case):
                 self.assertTrue(decision["unchanged"], decision["reason"])
 
     def test_the_rest_of_keys_still_builds_beside_upstream(self):
-        # The negative control: an entry beside the excluded one, changed or new.
-        for path in ("forge/specs/azoth/keys/file", "forge/specs/azoth/keys/revoked/new-certificate"):
+        # The negative control: an entry beside the excluded one, changed or new, and one whose
+        # name only starts with it.
+        for path in (
+            "forge/specs/azoth/keys/file",
+            "forge/specs/azoth/keys/revoked/new-certificate",
+            "forge/specs/azoth/keys/upstream2/images.toml",
+        ):
             with self.subTest(path=path):
                 base, checkout = self.history(
                     {path: "changed\n", "forge/specs/azoth/keys/upstream/images.toml": "b\n"}
