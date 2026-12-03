@@ -316,6 +316,14 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
 
+      # cosign at the version and SHA-256 install-tools.sh pins: bump.py verifies the signature
+      # of a new digest of a signed base image before it writes it (ADR-0152).
+      - name: Pinned tools (scripts/ci/install-tools.sh)
+        run: |
+          set -euo pipefail
+          bash scripts/ci/install-tools.sh "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+
       - name: One open system bump PR at a time
         id: open
         run: |
