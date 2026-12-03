@@ -100,10 +100,16 @@ fn source(
         text,
     ) {
         (Ok(None), _) => Ok(Err("absent")),
-        (_, Err(source)) => Err(Error::Io {
+        // Missing, or a read the kernel failed: the image's file may be there at the next start.
+        (_, Err(source)) if transient(&source) => Err(Error::Io {
             path: variants.to_owned(),
             source,
         }),
+        // Present and not UTF-8: met again at every start.
+        (_, Err(err)) => {
+            tracing::warn!(path = ?variants, %err, "the themes' file cannot be read: the family is refused");
+            Ok(Err("refused"))
+        }
         (Ok(Some(appearance)), Ok(_)) => Ok(Ok(appearance)),
         (Err(source), Ok(_)) if transient(&source) => Err(Error::Io {
             path: cosmic.map(Path::to_path_buf).unwrap_or_default(),
@@ -123,6 +129,9 @@ fn source(
 /// EACCES). The reader's own refusals, a source that is not a regular file
 /// (`InvalidInput`), or that is larger than its bound, not UTF-8 or not a value Athanor
 /// writes (`InvalidData`), are met again at every start, and are the family's `refused`.
+/// `NotFound` is transient too, for the callers that do not read it as an absence. A kernel
+/// EINVAL arrives as `InvalidInput` as well, and is refused with the reader's own refusals;
+/// no read of a regular file is known to return it.
 pub(crate) fn transient(err: &io::Error) -> bool {
     !matches!(
         err.kind(),
@@ -562,6 +571,22 @@ mod tests {
         assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
         assert!(matches!(run_s(&store, &sources), Ok(Ran::Done)));
         assert_eq!(fs::read(&file).expect("kept"), [0xff, 0xfe]);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A themes' file that is present and not UTF-8 is refused, for a user with theme keys,
+    /// and the second start does nothing.
+    #[test]
+    fn a_themes_file_that_is_not_utf8_is_refused_once() {
+        let dir = scratch("import-variants-utf8");
+        let (sources, _) = cosmic_state(&dir);
+        fs::write(&sources.variants, [0xff, 0xfe]).expect("not UTF-8");
+        let store = Store::at(dir.join("sulphur"));
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
+        assert!(!store.dir().join(theme::DIR).join(theme::FILE).exists());
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Done)));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
