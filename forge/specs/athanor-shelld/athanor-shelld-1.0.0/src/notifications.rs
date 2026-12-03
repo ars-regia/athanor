@@ -26,6 +26,9 @@ use crate::wire::WireNotification;
 use athanor_unit::text;
 
 pub const CAPABILITIES: [&str; 4] = ["actions", "body", "icon-static", "persistence"];
+/// BR4's capabilities (`doc_bar.md`) the daemon does not implement yet, so does not declare:
+/// each is declared when it lands (markup and reply, #1189). The list only shrinks (#1726).
+pub const NOT_YET: [&str; 4] = ["body-hyperlinks", "body-markup", "inline-reply", "sound"];
 pub const MAX_ACTIONS: usize = 8;
 pub const ACTION_KEY_BYTES: usize = 64;
 pub const TOKEN_CHARS: usize = 256;
@@ -345,6 +348,8 @@ impl Private {
     }
 
     /// `reason` is 1 (the popup of a transient notification ended) or 2 (the user closed it).
+    /// The bar alone expires notifications, and only a transient one expires (BR4): reason 1
+    /// for any other is refused and closes nothing.
     async fn close(
         &self,
         id: u32,
@@ -362,8 +367,17 @@ impl Private {
                 )))
             }
         };
-        if lock(&self.state).store.close(id).is_none() {
-            return Err(fdo::Error::InvalidArgs(format!("no notification {id}")));
+        {
+            let mut state = lock(&self.state);
+            let Some(held) = state.store.get(id) else {
+                return Err(fdo::Error::InvalidArgs(format!("no notification {id}")));
+            };
+            if matches!(reason, Reason::Expired) && !held.content.transient {
+                return Err(fdo::Error::InvalidArgs(format!(
+                    "notification {id} is not transient, so it does not expire"
+                )));
+            }
+            state.store.close(id);
         }
         emit_closed(conn, &self.state, id, reason).await;
         Ok(())
