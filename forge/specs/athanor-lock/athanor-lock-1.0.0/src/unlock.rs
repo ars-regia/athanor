@@ -11,21 +11,27 @@
 //! `SUCCESS` after the answer unlocks. The caller owns the attempt's deadline: a helper that
 //! goes silent without closing leaves `step` returning `None`.
 //!
-//! The event source wakes the main loop for two things: the `calloop::ping` that the logind
-//! thread fires after each report, and the current attempt's socket, a `Generic` in level mode.
-//! A new attempt hands a clone of its socket to [`Watch::socket`], and an ended one calls
-//! [`Watch::release`]; either fires the ping, and the source swaps its socket in `reregister`.
-//! Between two attempts it watches no socket, so a closed one never wakes the loop.
+//! The event source wakes the main loop for three things: the `calloop::ping` that the logind
+//! thread fires after each report, the current attempt's socket, a `Generic` in level mode, and
+//! the one deadline the main loop asked for last, a calloop `Timer`. A new attempt hands a clone
+//! of its socket to [`Watch::socket`], and an ended one calls [`Watch::release`]; either fires
+//! the ping, and the source swaps its socket in `reregister`. Between two attempts it watches no
+//! socket, so a closed one never wakes the loop. [`Watch::wake_at`] replaces the deadline the
+//! same way; a timer that fired is dropped, so it wakes the loop once.
 
 use std::cell::RefCell;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Instant;
 
-use athanor_auth::{parse, write_answer, write_selector, Line, LineReader, Secret, Service};
+use athanor_auth::{
+    parse, refusal, write_answer, write_selector, Line, LineReader, Refusal, Secret, Service,
+};
 use calloop::generic::Generic;
 use calloop::ping::{make_ping, Ping, PingSource};
+use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
 
 use crate::state::Outcome;
@@ -43,8 +49,9 @@ pub const MAX_LINES: u32 = 64;
 pub struct Ended {
     pub attempt: u32,
     pub outcome: Outcome,
-    /// PAM_ERROR_MSG texts in order: a refusal's text (LP6, `athanor_auth::refusal`).
-    pub errors: Vec<String>,
+    /// What a refusal tells the user: PAM's PAM_ERROR_MSG texts, else "Wrong password" (LP6,
+    /// `athanor_auth::refusal`).
+    pub refusal: Refusal,
     /// PAM_TEXT_INFO texts in order.
     pub info: Vec<String>,
 }
@@ -141,7 +148,7 @@ impl Attempt {
         Ended {
             attempt: self.attempt,
             outcome,
-            errors: std::mem::take(&mut self.errors),
+            refusal: refusal(&std::mem::take(&mut self.errors)),
             info: std::mem::take(&mut self.info),
         }
     }
@@ -158,6 +165,8 @@ struct Shared {
     next: Next,
     /// The attempt whose socket was handed over last, pending or watched.
     watched: Option<u32>,
+    /// The deadline asked for since the source last armed its timer, `Some(None)` for none.
+    wake: Option<Option<Instant>>,
 }
 
 /// The main loop's handle on the socket the source watches.
@@ -191,6 +200,14 @@ impl Watch {
         drop(shared);
         self.ping.ping();
     }
+
+    /// Wakes the loop once at `deadline`, in place of any deadline asked for before; `None`
+    /// asks for none. The caller keeps the deadline itself and compares it at each wake-up, so
+    /// one it replaced and a wake-up that comes late deliver nothing.
+    pub fn wake_at(&self, deadline: Option<Instant>) {
+        self.shared.borrow_mut().wake = Some(deadline);
+        self.ping.ping();
+    }
 }
 
 /// The lock's one event source, the one `sal::run_with` takes. It calls its callback once per
@@ -198,6 +215,9 @@ impl Watch {
 pub struct Source {
     ping: PingSource,
     socket: Option<Generic<UnixStream>>,
+    timer: Option<Timer>,
+    /// The timer fired: `reregister` drops it, so it never fires again.
+    fired: bool,
     shared: Rc<RefCell<Shared>>,
 }
 
@@ -209,6 +229,7 @@ impl Source {
         let shared = Rc::new(RefCell::new(Shared {
             next: Next::Keep,
             watched: None,
+            wake: None,
         }));
         let watch = Watch {
             shared: Rc::clone(&shared),
@@ -217,6 +238,8 @@ impl Source {
         let source = Source {
             ping: source,
             socket: None,
+            timer: None,
+            fired: false,
             shared,
         };
         Ok((source, ping, watch))
@@ -248,12 +271,22 @@ impl EventSource for Source {
                 Ok(PostAction::Continue)
             })?;
         }
+        if let Some(timer) = &mut self.timer {
+            let after = timer.process_events(readiness, token, |_, _| {
+                woken = true;
+                TimeoutAction::Drop
+            })?;
+            self.fired |= matches!(after, PostAction::Remove);
+        }
         if woken {
             callback((), &mut ());
         }
-        Ok(match self.shared.borrow().next {
-            Next::Keep => PostAction::Continue,
-            Next::Socket(_) => PostAction::Reregister,
+        let shared = self.shared.borrow();
+        let swap = matches!(shared.next, Next::Socket(_)) || shared.wake.is_some();
+        Ok(if swap || self.fired {
+            PostAction::Reregister
+        } else {
+            PostAction::Continue
         })
     }
 
@@ -261,6 +294,9 @@ impl EventSource for Source {
         self.ping.register(poll, factory)?;
         if let Some(socket) = &mut self.socket {
             socket.register(poll, factory)?;
+        }
+        if let Some(timer) = &mut self.timer {
+            timer.register(poll, factory)?;
         }
         Ok(())
     }
@@ -285,6 +321,20 @@ impl EventSource for Source {
                 }
             }
         }
+        let wake = self.shared.borrow_mut().wake.take();
+        if wake.is_some() || self.fired {
+            if let Some(mut old) = self.timer.take() {
+                old.unregister(poll)?;
+            }
+            self.fired = false;
+            if let Some(deadline) = wake.flatten() {
+                let mut timer = Timer::from_deadline(deadline);
+                timer.register(poll, factory)?;
+                self.timer = Some(timer);
+            }
+        } else if let Some(timer) = &mut self.timer {
+            timer.reregister(poll, factory)?;
+        }
         Ok(())
     }
 
@@ -292,6 +342,9 @@ impl EventSource for Source {
         self.ping.unregister(poll)?;
         if let Some(socket) = &mut self.socket {
             socket.unregister(poll)?;
+        }
+        if let Some(timer) = &mut self.timer {
+            timer.unregister(poll)?;
         }
         Ok(())
     }
@@ -362,7 +415,7 @@ mod tests {
             Ended {
                 attempt: 1,
                 outcome: Outcome::Success,
-                errors: vec![],
+                refusal: Refusal::WrongPassword,
                 info: vec!["Welcome".into()],
             }
         );
@@ -378,7 +431,11 @@ mod tests {
         let (ended, asked) = run(&mut attempt);
         assert_eq!(asked, 1);
         assert_eq!(ended.outcome, Outcome::Failure);
-        assert_eq!(ended.errors, ["The account is locked"]);
+        assert_eq!(
+            ended.refusal,
+            Refusal::Pam("The account is locked".into()),
+            "PAM's text, through athanor_auth::refusal"
+        );
     }
 
     #[test]
@@ -518,6 +575,37 @@ mod tests {
         // The release's ping, and the closed socket if its event comes before the swap.
         assert!(wakes(&mut event_loop) >= 1, "the release's ping");
         // The closed socket is readable for ever, and no longer watched.
+        assert_eq!(wakes(&mut event_loop), 0);
+    }
+
+    #[test]
+    fn a_deadline_wakes_the_loop_once() {
+        let (mut event_loop, watch) = event_loop();
+        watch.wake_at(Some(Instant::now() + Duration::from_millis(20)));
+        assert_eq!(wakes(&mut event_loop), 1, "the hand-over's ping");
+        assert_eq!(wakes(&mut event_loop), 1, "the deadline");
+        assert_eq!(wakes(&mut event_loop), 0, "a timer that fired is dropped");
+        // One already past fires at the next dispatch, once.
+        watch.wake_at(Some(Instant::now()));
+        let mut woken = 0;
+        for _ in 0..3 {
+            woken += wakes(&mut event_loop);
+        }
+        assert!((1..=2).contains(&woken), "the ping and the deadline, perhaps together: {woken}");
+    }
+
+    #[test]
+    fn a_deadline_replaced_or_withdrawn_never_fires() {
+        let (mut event_loop, watch) = event_loop();
+        watch.wake_at(Some(Instant::now() + Duration::from_millis(20)));
+        watch.wake_at(None);
+        assert_eq!(wakes(&mut event_loop), 1, "the pings");
+        assert_eq!(wakes(&mut event_loop), 0, "the deadline withdrawn");
+        watch.wake_at(Some(Instant::now() + Duration::from_secs(3600)));
+        assert_eq!(wakes(&mut event_loop), 1, "the ping");
+        watch.wake_at(Some(Instant::now() + Duration::from_millis(20)));
+        assert_eq!(wakes(&mut event_loop), 1, "the ping");
+        assert_eq!(wakes(&mut event_loop), 1, "the nearer deadline replaced the far one");
         assert_eq!(wakes(&mut event_loop), 0);
     }
 }

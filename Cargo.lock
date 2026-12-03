@@ -622,6 +622,7 @@ dependencies = [
  "athanor-sal",
  "athanor-unit",
  "calloop",
+ "glib",
  "nix 0.32.0",
  "tokio",
  "zbus 6.2.1",
