@@ -7,6 +7,8 @@ Summary:        The Athanor import of the COSMIC preferences into the preference
 License:        GPL-3.0-or-later
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel
+# The appearance family matches the user's COSMIC theme against cosmic-variants.json.
+Requires:       athanor-calmo
 
 %description
 Imports the user's COSMIC preferences into the preference store,
