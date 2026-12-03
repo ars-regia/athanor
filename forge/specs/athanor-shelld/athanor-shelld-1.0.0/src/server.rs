@@ -59,10 +59,13 @@ pub async fn start(
         .serve_at(WATCHER_PATH, Watcher::new(query))
         .build()
         .await?;
-    watcher::follow_owners(&conn).await?;
+    // A failure from here on drops the connection and the subscription, and the bus releases
+    // any name already taken: nothing outlives a failed start (#1727).
+    let changes = watcher::owner_changes(&conn).await?;
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
         conn.request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
             .await?;
     }
+    watcher::follow_owners(&conn, changes);
     Ok(conn)
 }
