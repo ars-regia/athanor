@@ -25,14 +25,23 @@ use crate::store::{self, Content, Reason, Store, Urgency, Visual};
 use crate::wire::WireNotification;
 use athanor_unit::text;
 
+/// What `GetCapabilities` answers. `body` is shown as plain text: markup, hyperlinks, sound
+/// and inline reply are not advertised.
 pub const CAPABILITIES: [&str; 4] = ["actions", "body", "icon-static", "persistence"];
+/// The most actions kept from one `Notify`; later valid pairs are dropped.
 pub const MAX_ACTIONS: usize = 8;
+/// The longest action key accepted, in bytes; a longer key drops its action.
 pub const ACTION_KEY_BYTES: usize = 64;
+/// The most characters of an activation token passed on, after hidden characters are removed.
 pub const TOKEN_CHARS: usize = 256;
 
+/// What both notification interfaces share, behind one [`Shared`] lock.
 pub struct State {
+    /// The notifications held and the do-not-disturb switch in memory.
     pub store: Store,
+    /// The origin of the store's clock: `now_ms` counts from here.
     started: Instant,
+    /// Where `SetDoNotDisturb` writes the switch ([`crate::dnd::save`]).
     state_dir: PathBuf,
     /// The unique name of the last caller `List` admitted (BR1): the bar's own connection,
     /// which the private interface's signals are unicast to. `None` — no bar has listed yet —
@@ -41,6 +50,7 @@ pub struct State {
 }
 
 impl State {
+    /// A state over `store`, whose clock starts now, with no bar destination yet.
     pub fn new(store: Store, state_dir: PathBuf) -> State {
         State {
             store,
@@ -50,11 +60,13 @@ impl State {
         }
     }
 
+    /// Milliseconds since [`State::new`], on the monotonic clock; saturates at `u64::MAX`.
     fn now_ms(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 }
 
+/// The state both interface objects hold. The lock is never held across an `.await`.
 pub type Shared = Arc<Mutex<State>>;
 
 /// A poisoned lock means a panic, and panic = "abort" means there is none: take the guard.
@@ -66,6 +78,17 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
 
 /// The arguments of `Notify`, made safe (BR4). The picture is, in the specification's order:
 /// image-data, image-path, app_icon.
+///
+/// `app_name` becomes one line of at most `text::NAME_CHARS` characters, `summary` one line of
+/// at most `text::SUMMARY_CHARS`, and `body` keeps its line breaks and at most
+/// `text::BODY_CHARS` characters in all, with control and bidirectional formatting characters
+/// removed; markup is kept as literal text. `actions` is read as key and label pairs, an odd
+/// last element dropped: a pair whose key `is_action_key` refuses is dropped, the first
+/// [`MAX_ACTIONS`] remaining pairs are kept, and each label is cleaned as `app_name` is. Through
+/// `Notify`, `actions` holds only the first `2 * MAX_ACTIONS` strings the caller sent, so a
+/// refused pair among them is not replaced by a later one. An `image-path` hint that was
+/// refused falls back to `app_icon`. The urgency and the popup's time follow
+/// [`Urgency::from_hint`] and [`store::timeout_ms`].
 #[must_use]
 pub fn content(
     app_name: &str,
@@ -106,7 +129,8 @@ pub fn content(
     }
 }
 
-/// A key returns to the application unchanged, so a bad one is refused, not cleaned.
+/// A key returns to the application unchanged, so a bad one is refused, not cleaned: it must
+/// be 1 to [`ACTION_KEY_BYTES`] bytes with no character that `text::is_hidden` names.
 fn is_action_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= ACTION_KEY_BYTES && !key.chars().any(text::is_hidden)
 }
@@ -127,6 +151,7 @@ impl<'de> Deserialize<'de> for Actions<'de> {
     }
 }
 
+/// Keeps the first `2 * MAX_ACTIONS` strings of the array and walks past the rest.
 struct ActionsVisitor;
 
 impl<'de> Visitor<'de> for ActionsVisitor {
@@ -195,16 +220,21 @@ async fn emit_closed(conn: &Connection, state: &Shared, id: u32, reason: Reason)
     }
 }
 
+/// The object at [`NOTIFICATIONS_PATH`]: the Desktop Notifications specification 1.2, open to
+/// every client of the session bus.
 pub struct Notifications {
+    /// The state it shares with [`Private`].
     pub state: Shared,
 }
 
 #[interface(name = "org.freedesktop.Notifications")]
 impl Notifications {
+    /// The server's capabilities.
     fn get_capabilities(&self) -> Vec<&'static str> {
         CAPABILITIES.to_vec()
     }
 
+    /// Name `athanor-shelld`, vendor `Athanor`, the package version, and specification `1.2`.
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
         (
             "athanor-shelld",
@@ -214,6 +244,9 @@ impl Notifications {
         )
     }
 
+    /// Holds the notification and returns its id: `replaces_id` when that notification is
+    /// still held, which it replaces, else a new id. Notifications pushed out by the capacity
+    /// close with reason 1.
     #[allow(clippy::too_many_arguments)] // the specification's signature
     async fn notify(
         &self,
@@ -260,6 +293,8 @@ impl Notifications {
         wire.id
     }
 
+    /// Closes a held notification with reason 3. An id not held is `InvalidArgs`. Any client
+    /// may close any notification.
     async fn close_notification(
         &self,
         id: u32,
@@ -273,6 +308,8 @@ impl Notifications {
         Ok(())
     }
 
+    /// The specification's `NotificationClosed`: 1 expired, 2 dismissed by the user, 3 closed
+    /// by a call.
     #[zbus(signal)]
     pub async fn notification_closed(
         emitter: &SignalEmitter<'_>,
@@ -280,6 +317,7 @@ impl Notifications {
         reason: u32,
     ) -> zbus::Result<()>;
 
+    /// The specification's `ActionInvoked`, sent when the bar invokes an action.
     #[zbus(signal)]
     pub async fn action_invoked(
         emitter: &SignalEmitter<'_>,
@@ -287,6 +325,8 @@ impl Notifications {
         action_key: &str,
     ) -> zbus::Result<()>;
 
+    /// The specification's `ActivationToken`, sent just before `ActionInvoked` when the bar
+    /// passed a token.
     #[zbus(signal)]
     pub async fn activation_token(
         emitter: &SignalEmitter<'_>,
@@ -295,7 +335,10 @@ impl Notifications {
     ) -> zbus::Result<()>;
 }
 
+/// The object at [`PRIVATE_PATH`]: `os.athanor.Notifications1`, which admits only the main
+/// process of `athanor-bar.service` (BR1) and sends its signals to the bar alone.
 pub struct Private {
+    /// The state it shares with [`Notifications`].
     pub state: Shared,
     /// Asks on the query connections, never on the one this object is served on (issue #1035).
     pub bar: BarUnit,
@@ -303,7 +346,8 @@ pub struct Private {
 
 impl Private {
     /// The caller's unique name, once admitted: `list` records it as the private signals'
-    /// destination.
+    /// destination. A call with no sender, or one [`BarUnit::admit`] refuses, is
+    /// `AccessDenied`; the reason of a refusal is logged, not returned.
     async fn admit(&self, header: &Header<'_>) -> fdo::Result<OwnedUniqueName> {
         let sender = header
             .sender()
@@ -323,9 +367,9 @@ impl Private {
 
 #[interface(name = "os.athanor.Notifications1")]
 impl Private {
-    /// The do-not-disturb switch, and every notification held, oldest first. Admitting this
-    /// call is also what makes the caller the private signals' destination (BR1): the bar
-    /// lists on start and on restart, so this is where its unique name is (re)recorded.
+    // Admitting this call also makes the caller the private signals' destination (BR1): the
+    // bar lists on start and on restart, so this is where its unique name is (re)recorded.
+    /// The do-not-disturb switch, and every notification held, oldest first.
     async fn list(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -344,7 +388,9 @@ impl Private {
         ))
     }
 
-    /// `reason` is 1 (the popup of a transient notification ended) or 2 (the user closed it).
+    /// `reason` is 1 (the popup of a transient notification ended) or 2 (the user closed it);
+    /// whether a notification closed with 1 is transient is not checked. Any other reason, or
+    /// an id not held, is `InvalidArgs`.
     async fn close(
         &self,
         id: u32,
@@ -369,8 +415,13 @@ impl Private {
         Ok(())
     }
 
-    /// The token comes from the bar's surface and the click's serial (BR4). It is sent before
-    /// the action, so the application can raise its window with it.
+    // The token comes from the bar's surface and the click's serial (BR4).
+    /// Sends `ActivationToken`, then `ActionInvoked`, so the application can raise its window
+    /// with the token.
+    ///
+    /// An id not held, or a key the notification does not carry, is `InvalidArgs`. An empty
+    /// token sends no `ActivationToken`. A notification without the `resident` hint then closes
+    /// with reason 2.
     async fn invoke_action(
         &self,
         id: u32,
@@ -410,6 +461,8 @@ impl Private {
         Ok(())
     }
 
+    /// Sets the do-not-disturb switch and keeps it across sessions. When it cannot be kept the
+    /// call is `IOError` and the switch is unchanged. No signal is sent.
     async fn set_do_not_disturb(
         &self,
         on: bool,
@@ -423,18 +476,22 @@ impl Private {
         Ok(())
     }
 
+    /// A new notification, sent to the bar alone.
     #[zbus(signal)]
     pub async fn added(
         emitter: &SignalEmitter<'_>,
         notification: &WireNotification,
     ) -> zbus::Result<()>;
 
+    /// A notification that replaced a held one under the same id, sent to the bar alone.
     #[zbus(signal)]
     pub async fn replaced(
         emitter: &SignalEmitter<'_>,
         notification: &WireNotification,
     ) -> zbus::Result<()>;
 
+    /// A notification that left the store, with the specification's reason, sent to the bar
+    /// alone.
     #[zbus(signal)]
     pub async fn closed(emitter: &SignalEmitter<'_>, id: u32, reason: u32) -> zbus::Result<()>;
 }

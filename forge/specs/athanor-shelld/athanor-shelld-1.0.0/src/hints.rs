@@ -12,11 +12,22 @@ use zbus::{OwnedVariant, Signature, Type};
 use crate::icon::{self, Icon};
 use crate::image::{self, Image, Raw};
 
+/// The hints of one `Notify` call that the daemon reads, decoded from its `a{sv}`. When
+/// `urgency`, `transient`, `resident` or `desktop-entry` appears more than once, the last
+/// occurrence wins, even a mistyped or refused one. For each picture, the first value accepted
+/// under the newest of its names wins, and a refused one never replaces an accepted one.
 #[derive(Debug, Default, PartialEq)]
 pub struct Hints {
+    /// The `urgency` byte as sent, when it is a `y`; [`crate::store::Urgency::from_hint`]
+    /// maps it.
     pub urgency: Option<u8>,
+    /// The `transient` boolean; `false` when absent or not a `b`.
     pub transient: bool,
+    /// The `resident` boolean; `false` when absent or not a `b`.
     pub resident: bool,
+    /// The `desktop-entry` string, kept only when it is 1 to 255 ASCII letters, digits, `-`,
+    /// `_` or `.`, and does not start with `.`. Declared by the sender: never proof of who
+    /// sent the notification.
     pub desktop_entry: Option<String>,
     /// From `image-data`, else `image_data` (1.1), else `icon_data` (1.0).
     pub image: Option<Image>,
@@ -34,8 +45,11 @@ impl<'de> Deserialize<'de> for Hints {
     }
 }
 
+/// The `(iiibiiay)` of `image-data`, borrowed from the message: width, height, rowstride,
+/// has alpha, bits per sample, channels, pixels.
 type ImageData<'a> = (i32, i32, i32, bool, i32, i32, &'a [u8]);
 
+/// Walks the `a{sv}` of the hints, keeping the keys [`Hints`] reads.
 struct HintsVisitor;
 
 impl<'de> Visitor<'de> for HintsVisitor {
@@ -124,6 +138,7 @@ impl<'de> Deserialize<'de> for Skip {
     }
 }
 
+/// Walks a variant's signature and value with `IgnoredAny`, keeping neither.
 struct SkipVisitor;
 
 impl<'de> Visitor<'de> for SkipVisitor {
@@ -139,6 +154,7 @@ impl<'de> Visitor<'de> for SkipVisitor {
     }
 }
 
+/// Reads a variant's signature first, and its value only when the signature is `T`'s.
 struct HintVisitor<T>(PhantomData<T>);
 
 impl<'de, T: Deserialize<'de> + Type> Visitor<'de> for HintVisitor<T> {
@@ -161,7 +177,9 @@ impl<'de, T: Deserialize<'de> + Type> Visitor<'de> for HintVisitor<T> {
     }
 }
 
-/// A desktop file id (`org.gnome.Nautilus`), without the `.desktop` suffix.
+/// Whether `id` may be a desktop file id such as `org.gnome.Nautilus`: 1 to 255 ASCII letters,
+/// digits, `-`, `_` or `.`, not starting with `.`. A trailing `.desktop` is not refused or
+/// stripped.
 fn is_desktop_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 255

@@ -12,7 +12,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-09.** Revision 1 was
   - Approved after revision 1: `doc_lock_and_prompts.md` (LP7, the lock's use of `lock_screen`), `doc_settings.md` (SE4 and SE17, Settings' unit and page), `doc_portal.md` (PT10, `CaptureSessions`), `doc_session_daemons.md` (SD14, the battery notices) and `doc_accessibility.md` (AX6, assertive announcements).
 - **The register** (`shell-features.md`, Notifications and calendar) has 44 entries, F-notif-01 to F-notif-44, and F-bar-08 is the bar's unread indicator. Section 3 classifies each.
 - **Facts verified on 2026-10-04** in `forge/specs/athanor-shelld/athanor-shelld-1.0.0`:
-  - `athanor-shelld` advertises `actions`, `body`, `icon-static` and `persistence` (`src/notifications.rs:28`), keeps at most 100 notifications in memory (`src/store.rs:9`), and admits calls on `os.athanor.Notifications1` only from `athanor-bar.service` (`src/sender.rs`, checked in `src/notifications.rs`).
+  - `athanor-shelld` advertises `actions`, `body`, `icon-static` and `persistence` (`src/notifications.rs:30`), keeps at most 100 notifications in memory (`src/store.rs#CAPACITY`), and admits calls on `os.athanor.Notifications1` only from `athanor-bar.service` (`src/sender.rs`, checked in `src/notifications.rs`).
   - Nothing is written to disk but the do-not-disturb switch (`src/dnd.rs`); the crash file of ST5 is specified and not built.
   - The unit sets `MemoryHigh=48M` and `MemoryMax=192M` around a budget of 16 MB PSS at rest (`data/athanor-shelld.service`, after `doc_bar.md`, section 5, item 17).
   - The bar's clock opens the toolkit's calendar in a popover (`forge/specs/athanor-bar/athanor-bar-1.0.0/src/ui/modules/clock.rs:77`).
