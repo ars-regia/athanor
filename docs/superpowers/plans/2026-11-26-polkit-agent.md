@@ -130,7 +130,7 @@ Also `doc_osd.md` OD15 and OD17 step 5; `doc_session.md` SN6 and SN7; `doc_threa
   - `polkit-agent-helper.socket` enabled by preset;
   - `forge/specs/polkit/tests/test_agent_helper_cancel.py` and `test_agent_helper_faillock.py`.
 - **`athanor-auth`** (`system/athanor-auth`): the line protocol's parser (`src/protocol.rs#parse`, `#escape`, `#unescape`), `src/buffer.rs#Secret` (a fixed zeroizing buffer, no `Clone`, no `Display`), `src/buffer.rs#LineReader`, and `src/lib.rs#write_answer`.
-- **Sal's prerequisites** (LP18, `doc_lock_and_prompts.md:262`): the ones below are present. One point is not settled: on Sulphur, Sal cannot place the dialog on the focused output (section 3.5).
+- **Sal's prerequisites** (LP18, `doc_lock_and_prompts.md:262`): the ones below are present. Placing the dialog on the focused output on Sulphur is settled by Sulphur's rule for a layer surface opened without an output (section 3.5, decided 2026-12-03).
   - `system/athanor-sal/src/widget.rs#Ui::trusted_password`, with no input method, no paste and no selection;
   - an AT-SPI value set on it is refused (D40);
   - `#Ui::password_text`, a borrow;
