@@ -6,13 +6,19 @@ use std::collections::VecDeque;
 use crate::icon::Icon;
 use crate::image::Image;
 
+/// The most notifications held; the oldest leave when a new one would exceed it.
 pub const CAPACITY: usize = 100;
+/// The popup's time when the application asks for the server's default.
 pub const DEFAULT_TIMEOUT_MS: u32 = 5_000;
 
+/// The specification's urgency levels, numbered as its `urgency` hint numbers them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Urgency {
+    /// 0.
     Low = 0,
+    /// 1, also the level of an absent or unknown hint.
     Normal = 1,
+    /// 2: the popup stays until the user closes it, under do not disturb too.
     Critical = 2,
 }
 
@@ -31,43 +37,67 @@ impl Urgency {
 /// Why a notification closed, numbered as the specification numbers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
+    /// 1: pushed out by the capacity, or closed by the bar with reason 1.
     Expired = 1,
+    /// 2: closed by the user in the bar, or by an invoked action.
     Dismissed = 2,
+    /// 3: closed by a `CloseNotification` call.
     Closed = 3,
 }
 
+/// The picture of a notification, in the order [`crate::notifications::content`] chose it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Visual {
+    /// No picture was given, or none was accepted.
     None,
+    /// The accepted `image-data`, already scaled down.
     Pixels(Image),
+    /// An icon name or a local file, from `image-path` or `app_icon`.
     Icon(Icon),
 }
 
+/// A notification's content once cleaned and bounded by
+/// [`crate::notifications::content`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
+    /// The sender's declared name, one line of plain text.
     pub app_name: String,
+    /// One line of plain text.
     pub summary: String,
+    /// Plain text whose lines are kept; markup is not interpreted.
     pub body: String,
     /// (key, label). The key goes back to the application exactly as it sent it.
     pub actions: Vec<(String, String)>,
+    /// From the `urgency` hint.
     pub urgency: Urgency,
+    /// The `transient` hint, passed to the bar, which closes the notification as expired when
+    /// its popup ends; the private `Close` refuses to expire one without it (BR4).
     pub transient: bool,
+    /// The `resident` hint: an invoked action does not close the notification.
     pub resident: bool,
+    /// The `desktop-entry` hint, as declared by the sender.
     pub desktop_entry: Option<String>,
+    /// The picture.
     pub visual: Visual,
     /// How long the popup shows; 0 until the user closes it.
     pub timeout_ms: u32,
 }
 
+/// A held notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
+    /// Never 0, and unique among the notifications held.
     pub id: u32,
+    /// When it arrived, or was last replaced, in the caller's milliseconds.
     pub arrived_ms: u64,
+    /// What it shows.
     pub content: Content,
 }
 
+/// What [`Store::notify`] did.
 #[derive(Debug)]
 pub struct Outcome {
+    /// A copy of the notification now held, with its id.
     pub notification: Notification,
     /// True when `replaces_id` named a notification still held.
     pub replaced: bool,
@@ -75,14 +105,19 @@ pub struct Outcome {
     pub evicted: Vec<u32>,
 }
 
+/// The notifications held, in memory only, and the do-not-disturb switch.
 #[derive(Debug, Default)]
 pub struct Store {
+    /// Oldest first; a replaced notification moves to the back.
     held: VecDeque<Notification>,
+    /// The last id given, from which the next is counted.
     last_id: u32,
+    /// The do-not-disturb switch.
     dnd: bool,
 }
 
 impl Store {
+    /// An empty store with the switch at `dnd`; the first id given is 1.
     #[must_use]
     pub fn new(dnd: bool) -> Store {
         Store {
@@ -92,7 +127,9 @@ impl Store {
     }
 
     /// A replaced notification keeps its id, arrives again (its popup restarts) and becomes
-    /// the newest. An unknown `replaces_id` gets a new id, as the specification says.
+    /// the newest. An unknown `replaces_id` gets a new id, as the specification says. When the
+    /// store then holds more than [`CAPACITY`], the oldest leave and their ids are returned in
+    /// [`Outcome::evicted`].
     pub fn notify(&mut self, content: Content, replaces_id: u32, now_ms: u64) -> Outcome {
         let replaced = replaces_id != 0 && self.remove(replaces_id).is_some();
         let id = if replaced {
@@ -115,28 +152,34 @@ impl Store {
         }
     }
 
+    /// Removes and returns notification `id`; `None` when it is not held.
     pub fn close(&mut self, id: u32) -> Option<Notification> {
         self.remove(id)
     }
 
+    /// Notification `id`, when it is held.
     #[must_use]
     pub fn get(&self, id: u32) -> Option<&Notification> {
         self.held.iter().find(|held| held.id == id)
     }
 
+    /// Every notification held, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Notification> {
         self.held.iter()
     }
 
+    /// Whether do not disturb is on.
     #[must_use]
     pub fn dnd(&self) -> bool {
         self.dnd
     }
 
+    /// Sets the switch in memory only; [`crate::dnd::save`] keeps it on disk.
     pub fn set_dnd(&mut self, on: bool) {
         self.dnd = on;
     }
 
+    /// Removes notification `id` from wherever it is in the queue.
     fn remove(&mut self, id: u32) -> Option<Notification> {
         let at = self.held.iter().position(|held| held.id == id)?;
         self.held.remove(at)
@@ -155,7 +198,8 @@ impl Store {
 }
 
 /// The popup's time: 0 (until closed) for a critical notification and for an expire timeout
-/// of 0; 5 s when the application asks for none (-1); its own time otherwise.
+/// of 0; 5 s when the application asks for none (-1, or any other negative value); its own
+/// time otherwise.
 #[must_use]
 pub fn timeout_ms(expire_timeout: i32, urgency: Urgency) -> u32 {
     match (urgency, expire_timeout) {

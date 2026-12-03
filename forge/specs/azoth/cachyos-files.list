@@ -44,7 +44,7 @@ M  drivers/block/zram/backend_zstd.c
 M  drivers/block/zram/zcomp.c
 M  drivers/block/zram/zcomp.h
 M  drivers/block/zram/zram_drv.c
-M  drivers/bluetooth/btusb.c
+M  drivers/bluetooth/btusb_main.c
 M  drivers/cpufreq/intel_pstate.c
 M  drivers/gpio/Kconfig
 M  drivers/gpio/gpio-macsmc.c
@@ -83,7 +83,6 @@ M  drivers/gpu/drm/i915/display/intel_fbdev.c
 M  drivers/gpu/drm/i915/display/intel_quirks.c
 M  drivers/gpu/drm/i915/display/intel_quirks.h
 M  drivers/gpu/drm/i915/gt/intel_rc6.c
-M  drivers/gpu/drm/tiny/appletbdrm.c
 M  drivers/gpu/vga/vga_switcheroo.c
 M  drivers/hid/Kconfig
 M  drivers/hid/Makefile
@@ -96,6 +95,7 @@ M  drivers/hid/hid-core.c
 M  drivers/hid/hid-ids.h
 M  drivers/hid/hid-logitech-hidpp.c
 M  drivers/hid/hid-magicmouse.c
+M  drivers/hid/hid-playstation.c
 A  drivers/hid/spi-hid/Kconfig
 A  drivers/hid/spi-hid/Makefile
 A  drivers/hid/spi-hid/spi-hid-apple-core.c
@@ -128,7 +128,6 @@ M  drivers/mfd/Kconfig
 M  drivers/mfd/Makefile
 A  drivers/mfd/macsmc-core.c
 D  drivers/mfd/macsmc.c
-M  drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
 M  drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
 M  drivers/net/wireless/intel/iwlwifi/mld/mac80211.c
 M  drivers/net/wireless/intel/iwlwifi/mld/tx.c
@@ -211,7 +210,6 @@ M  include/drm/drm_mode_config.h
 M  include/drm/drm_modes.h
 M  include/linux/amd-iommu.h
 M  include/linux/hid.h
-M  include/linux/kernel_stat.h
 M  include/linux/list.h
 M  include/linux/mfd/macsmc.h
 M  include/linux/pagemap.h
@@ -240,11 +238,9 @@ M  kernel/sched/Makefile
 A  kernel/sched/bore.c
 M  kernel/sched/build_utility.c
 M  kernel/sched/core.c
-M  kernel/sched/cputime.c
 M  kernel/sched/debug.c
 M  kernel/sched/fair.c
 M  kernel/sched/sched.h
-M  kernel/time/tick-sched.c
 M  mm/compaction.c
 M  mm/huge_memory.c
 M  mm/page_alloc.c
@@ -263,8 +259,8 @@ M  net/ipv4/tcp_input.c
 M  net/ipv4/tcp_minisocks.c
 M  net/ipv4/tcp_output.c
 M  net/ipv4/tcp_timer.c
+M  scripts/Makefile.autofdo
 M  scripts/package/PKGBUILD
-M  security/apparmor/match.c
 M  security/integrity/platform_certs/keyring_handler.h
 M  security/integrity/platform_certs/load_uefi.c
 M  sound/hda/codecs/realtek/alc269.c

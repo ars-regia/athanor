@@ -2,14 +2,19 @@
 //! length and stay within bounds, then scaled down to the size a popup draws. The bounds
 //! keep every product below 2^23, so no arithmetic here can overflow.
 
+/// The largest width or height accepted, in pixels.
 pub const MAX_SIDE: i32 = 1024;
+/// The longest side of an image after [`accept`] scales it down, in pixels.
 pub const SHOWN_SIDE: usize = 96;
 /// Row padding a toolkit may add: GdkPixbuf aligns to 4, others to 16 or 64.
 const MAX_PADDING: usize = 64;
 
+/// An accepted image, at most [`SHOWN_SIDE`] pixels on its longer side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
+    /// Width in pixels, at least 1.
     pub width: u32,
+    /// Height in pixels, at least 1.
     pub height: u32,
     /// Straight (not premultiplied) RGBA, `width * 4` bytes a row.
     pub rgba: Vec<u8>,
@@ -18,15 +23,27 @@ pub struct Image {
 /// The fields of `(iiibiiay)`, in their order.
 #[derive(Debug, Clone, Copy)]
 pub struct Raw<'a> {
+    /// Width in pixels.
     pub width: i32,
+    /// Height in pixels.
     pub height: i32,
+    /// Bytes from the start of one row to the start of the next.
     pub rowstride: i32,
+    /// Whether each pixel carries a fourth, alpha, sample.
     pub has_alpha: bool,
+    /// Bits per sample; only 8 is accepted.
     pub bits_per_sample: i32,
+    /// Samples per pixel; must be 4 with alpha and 3 without.
     pub channels: i32,
+    /// The pixel bytes, row by row.
     pub data: &'a [u8],
 }
 
+/// The image `raw` describes, converted to straight RGBA and scaled down to [`SHOWN_SIDE`] on
+/// its longer side, never up. `None` unless both sides are 1 to [`MAX_SIDE`], samples have 8
+/// bits, `channels` agrees with `has_alpha`, the rowstride is a row's length plus at most 64
+/// bytes of padding, and the data holds exactly `height` rows of that stride, the last one
+/// padded or not.
 #[must_use]
 pub fn accept(raw: &Raw<'_>) -> Option<Image> {
     let channels: usize = if raw.has_alpha { 4 } else { 3 };
