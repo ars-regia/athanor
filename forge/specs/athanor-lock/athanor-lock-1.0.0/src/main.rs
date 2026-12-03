@@ -17,7 +17,7 @@ use athanor_lock::screen::{Compositor, Screen};
 use athanor_lock::unlock::{Source, SOCKET};
 use athanor_sal::driver::{OutputInfo, Role};
 use athanor_sal::{Application, Shell, SurfaceId, Ui};
-use athanor_unit::notify;
+use athanor_unit::{journal, notify};
 use calloop::ping::Ping;
 
 /// How long the lock runs before it resets its unit's restart back-off (doc_session.md, SN6).
@@ -25,6 +25,8 @@ const HEALTHY_RUN: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
+    // athanor-unit's helpers, notify's restart reset among them, warn through tracing.
+    journal::init();
     // The time locale of this thread, which draws the screen and formats its dates.
     if let Err(error) = athanor_i18n::use_time_locale() {
         eprintln!(
