@@ -95,6 +95,8 @@ fn a_layer_surface_without_an_output_goes_to_the_focused_windows_output() {
         .expect("placed");
     let across = Point::from((first.loc.x + first.size.w - 20, first.loc.y));
     run.state.space.relocate_element(&window, across);
+    // The outputs an element covers are cached, and updated by a refresh.
+    run.state.space.refresh();
     let covered = run.state.space.outputs_for_element(&window);
     assert_eq!(covered.len(), 2, "the window is across both outputs");
     run.state.pointer_to(middle(&run, 1), InputTime::now());
