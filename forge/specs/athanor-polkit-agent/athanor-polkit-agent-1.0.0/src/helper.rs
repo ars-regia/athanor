@@ -48,13 +48,17 @@ pub const SOCKET: &str = "/run/polkit/agent-helper.socket";
 pub const MAX_ANSWER: usize = 510;
 
 /// The longest user or cookie line, its newline excluded: polkit 128's `POLKIT_AGENT_MAX_COOKIE`
-/// (`polkitagenthelperprivate.c:63`). It is the queue's bound of a cookie too
+/// (`polkitagenthelperprivate.c:63`). `read_cookie` reads each line with `fgets` into
+/// `char buf[POLKIT_AGENT_MAX_COOKIE + 2]` (`:64`), which keeps 4097 bytes and the NUL: 4096 bytes
+/// and the newline; a longer line has no newline in the buffer and is refused (`:76-80`). It is the queue's bound of a cookie too
 /// (`queue::MAX_TEXT_BYTES`).
 pub const MAX_HANDSHAKE_LINE: usize = 4096;
 
 /// The lines an attempt reads at most, as the lock's (`athanor-lock`'s `unlock.rs`): a PAM stack
 /// sends a few prompts and messages and a verdict; a helper that streams more is broken, and
-/// would otherwise hold the main thread and the dialog's lists without bound.
+/// would otherwise hold the main thread and the dialog's lists without bound. The verdict counts
+/// as a line: a `SUCCESS` or `FAILURE` that comes after the 64th line ends the attempt as
+/// [`Outcome::Broken`], not as its verdict.
 pub const MAX_LINES: u32 = 64;
 
 /// What one read of the helper brought.
@@ -94,8 +98,11 @@ pub enum AnswerError {
     TooLong,
     /// A newline or a NUL: the dialog says the password is not accepted. The prompt still waits.
     NotAccepted,
-    /// The write failed: the attempt is over, and the caller ends it as [`Outcome::Broken`].
+    /// The write failed, perhaps after part of the answer went: the attempt is over as
+    /// [`Outcome::Broken`], and the caller ends it.
     Write(io::ErrorKind),
+    /// The attempt has already ended, with the outcome its `step` returns.
+    Ended,
 }
 
 /// One conversation with polkit's helper.
@@ -107,6 +114,8 @@ pub struct Attempt {
     lines: u32,
     /// A prompt waits for its answer.
     asked: bool,
+    /// How the attempt ended: every later `step` returns it, and `answer` writes nothing.
+    ended: Option<Outcome>,
 }
 
 impl Attempt {
@@ -141,12 +150,24 @@ impl Attempt {
             reply: Secret::new(),
             lines: 0,
             asked: false,
+            ended: None,
         })
     }
 
     /// Reads the helper's next line. `None` is a read that would block; [`Event::Ended`] is the
-    /// end of the attempt, after which the caller drops it.
+    /// end of the attempt, returned again by every later call.
     pub fn step(&mut self) -> Option<Event> {
+        if let Some(outcome) = self.ended {
+            return Some(Event::Ended(outcome));
+        }
+        let event = self.read();
+        if let Some(Event::Ended(outcome)) = event {
+            self.ended = Some(outcome);
+        }
+        event
+    }
+
+    fn read(&mut self) -> Option<Event> {
         let line = match self.reader.read(&mut self.stream) {
             Ok(Some(line)) => parse(line),
             Ok(None) => return None,
@@ -182,6 +203,9 @@ impl Attempt {
     /// answer and its newline go as two writes, and the `Secret` is cleared after them whether
     /// they succeeded or not.
     pub fn answer(&mut self, text: &str) -> Result<(), AnswerError> {
+        if self.ended.is_some() {
+            return Err(AnswerError::Ended);
+        }
         if !self.asked {
             return Err(AnswerError::NotAsked);
         }
@@ -195,6 +219,11 @@ impl Attempt {
         self.asked = false;
         let sent = send(&mut self.stream, &mut self.reply, bytes);
         self.reply.clear();
+        if sent.is_err() {
+            // A non-blocking write can fail after part of the answer went: the helper may hold a
+            // partial line, so nothing more is written or read on this connection.
+            self.ended = Some(Outcome::Broken);
+        }
         sent
     }
 }
@@ -450,7 +479,21 @@ mod tests {
             4,
             "the handshake's four writes"
         );
-        for writer in [".write(", "write_vectored(", "send_to(", "write!("] {
+        for writer in [
+            ".write(",
+            "write_vectored(",
+            "write!(",
+            "writeln!(",
+            "write_fmt(",
+            "libc::",
+            "nix::",
+            ".send(",
+            "send_to(",
+            "sendmsg(",
+            "sendto(",
+            "::write(",
+            "::send(",
+        ] {
             assert!(!code.contains(writer), "{writer}");
         }
     }
@@ -465,6 +508,34 @@ mod tests {
         assert!(matches!(failed, Err(AnswerError::Write(_))), "{failed:?}");
         assert!(attempt.reply.is_empty());
         assert!(attempt.reply.as_bytes().is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_ends_the_attempt_for_good() {
+        let (mut attempt, mut helper) = attempt();
+        helper.write_all(PROMPT).expect("prompt");
+        events(&mut attempt);
+        drop(helper);
+        assert!(matches!(
+            attempt.answer("hunter2"),
+            Err(AnswerError::Write(_))
+        ));
+        for _ in 0..2 {
+            assert_eq!(attempt.step(), Some(Event::Ended(Outcome::Broken)));
+            assert_eq!(attempt.answer("hunter2"), Err(AnswerError::Ended));
+        }
+    }
+
+    #[test]
+    fn an_ended_attempt_keeps_its_outcome_and_writes_nothing() {
+        let (mut attempt, mut helper) = attempt();
+        helper
+            .write_all(b"SUCCESS\nPAM_PROMPT_ECHO_OFF Password: \n")
+            .expect("lines");
+        assert_eq!(events(&mut attempt), [Event::Ended(Outcome::Completed)]);
+        assert_eq!(attempt.step(), Some(Event::Ended(Outcome::Completed)));
+        assert_eq!(attempt.answer("hunter2"), Err(AnswerError::Ended));
+        assert_eq!(written(attempt, helper), HANDSHAKE);
     }
 
     #[test]
