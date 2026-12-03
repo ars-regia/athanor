@@ -48,7 +48,7 @@ import gi
 from gi.repository import Gio, GLib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from atspi_check import find_application, walk
+from atspi_check import collect, find_application, walk
 
 LOCK = "/out/bin/athanor-lock"
 IN_UNIT = "/repo/forge/test/shell/in-unit.sh"
@@ -395,6 +395,18 @@ def passwords(logind, lock, trace, helper):
     if any(UNLOCK.search(line) for line in lines(trace)) or not logind.hint:
         fail("a wrong password unlocked")
     note("a wrong password, typed through sway: PAM's text shown, still locked")
+
+    # The field takes input again 2 s after the submission (LP6): keys before are dropped.
+    def field_takes_input():
+        return collect(
+            app,
+            lambda node: (
+                node.get_role_name() == "password text"
+                and node.get_state_set().contains(Atspi.StateType.SENSITIVE)
+            ),
+        )
+
+    until("the field did not take input again after the refusal", field_takes_input)
 
     type_keys(PASSWORD)
     until(
