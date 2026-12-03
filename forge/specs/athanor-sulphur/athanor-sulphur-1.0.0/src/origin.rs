@@ -5,25 +5,39 @@
 //! of `SO_PEERPIDFD`). Until then the client is not inserted: nothing of it is served.
 //!
 //! The event loop never waits on the bus: it hands the client to the `origin` thread through a
-//! queue of [`JOBS`], with `try_send`, and the thread asks on connections of its own, the whole
-//! check within `eis::ASK`, then sends the verdict back through a calloop channel, where the
-//! loop inserts the client. A refusal, a timeout, a full queue or a thread that is gone grant
-//! the client its transient lines alone.
+//! queue of [`JOBS`], with `try_send`, and the thread asks on connections of its own, each
+//! question within `eis::ASK` and the whole check within [`CHECK`], then sends the verdict back
+//! through a calloop channel, where the loop inserts the client. A check cut short by a question
+//! left unanswered is asked once more; a refusal for any other reason, a second timeout, the
+//! ceiling, a full queue or a thread that is gone grant the client its transient lines alone.
 
-use crate::eis::{within_ask, ASK};
+use crate::eis::ASK;
 use crate::identity::Peer;
 use crate::Error;
-use athanor_unit::bus_caller::{self, OnBus, Questions, Service};
+use athanor_unit::bus_caller::{self, Credentials, Manager, OnBus, Questions, Service, Unit};
 use smithay::reexports::calloop::{channel, LoopHandle};
-use std::os::fd::AsFd;
+use std::future::Future;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
+use std::time::Duration;
 use zbus::connection::Builder;
 use zbus::fdo::DBusProxy;
+use zbus::OwnedObjectPath;
 
 /// The clients the queue holds while one is checked: the shell's clients connect together when
 /// the session starts, and a few more wait behind them.
 const JOBS: usize = 16;
+
+/// The ceiling of one client's whole check, its second attempt included. An attempt asks about
+/// a dozen questions (two handshakes, the session bus's proxy, the bus's credentials of the
+/// user's systemd, then the two systemds' answers), each within `ASK`. Five times `ASK` lets an
+/// attempt finish whose questions answer in under a second each but together take longer than
+/// `ASK`, as with a slow user manager at session start (#1714); it holds a silent bus's two
+/// attempts, each cut at its first question after `ASK`; and a bus that answers every question
+/// just inside `ASK` holds the thread no longer than this before the next queued client.
+const CHECK: Duration = ASK.saturating_mul(5);
 
 /// A client waiting for its check: its connection, and what `identify` read of it.
 #[derive(Debug)]
@@ -73,37 +87,126 @@ pub fn start<D: 'static>(
 // ponytail: two connections per check, for the few clients that name a line; keep them across
 // checks if a session ever starts many.
 pub fn ask(job: &Job) -> Result<(), String> {
-    ask_on(Builder::session(), bus_caller::system_bus(), job)
+    ask_on(|| (Builder::session(), bus_caller::system_bus()), job)
 }
 
-/// `ask` on the buses `session` and `system` reach. The whole check, the handshakes that zbus
-/// does not bound included, ends within `eis::ASK`: a bus or a systemd that does not answer
-/// refuses the client in a few seconds, and the thread takes the next job.
-fn ask_on(session: Builder<'_>, system: Builder<'_>, job: &Job) -> Result<(), String> {
+/// `ask` on the session and system buses that each call of `buses` reaches. Each question, a
+/// handshake included, has its answer within `eis::ASK` or refuses the attempt; an attempt
+/// refused because a question went unanswered is made once more, on new connections, and every
+/// other refusal is final. Both attempts end within [`CHECK`]: a bus or a systemd that does not
+/// answer refuses the client in a few seconds, and the thread takes the next job.
+fn ask_on<'b>(
+    mut buses: impl FnMut() -> (Builder<'b>, Builder<'b>),
+    job: &Job,
+) -> Result<(), String> {
     zbus::block_on(async {
         let check = async {
-            let session = within_ask(session)
-                .build()
-                .await
-                .map_err(|e| format!("the session bus: {e}"))?;
-            let system = within_ask(system)
-                .build()
-                .await
-                .map_err(|e| format!("the system bus: {e}"))?;
-            let bus = DBusProxy::new(&session)
-                .await
-                .map_err(|e| format!("the session bus: {e}"))?;
-            let questions = OnBus {
-                bus: &bus,
-                session: &session,
-                system: &system,
-            };
-            admit(&questions, job).await
+            let unanswered = AtomicBool::new(false);
+            let (session, system) = buses();
+            let first = attempt(session, system, &unanswered, job).await;
+            if first.is_ok() || !unanswered.load(Ordering::Relaxed) {
+                return first;
+            }
+            tracing::info!(
+                pid = job.peer.pid,
+                refused = ?first,
+                "a question of the origin check went unanswered: the check is asked once more"
+            );
+            let (session, system) = buses();
+            attempt(session, system, &AtomicBool::new(false), job).await
         };
-        tokio::time::timeout(ASK, check)
-            .await
-            .unwrap_or_else(|_| Err(format!("the buses did not answer within {ASK:?}")))
+        tokio::time::timeout(CHECK, check).await.unwrap_or_else(|_| {
+            Err(format!(
+                "the buses did not answer the whole check within {CHECK:?}"
+            ))
+        })
     })
+}
+
+/// One attempt of the check, on new connections from `session` and `system`; `unanswered` is
+/// set when it ends because a question had no answer within `ASK`.
+async fn attempt(
+    session: Builder<'_>,
+    system: Builder<'_>,
+    unanswered: &AtomicBool,
+    job: &Job,
+) -> Result<(), String> {
+    let session = answered(unanswered, async {
+        session
+            .build()
+            .await
+            .map_err(|e| format!("the session bus: {e}"))
+    })
+    .await?;
+    let system = answered(unanswered, async {
+        system
+            .build()
+            .await
+            .map_err(|e| format!("the system bus: {e}"))
+    })
+    .await?;
+    let bus = answered(unanswered, async {
+        DBusProxy::new(&session)
+            .await
+            .map_err(|e| format!("the session bus: {e}"))
+    })
+    .await?;
+    let questions = Bounded {
+        questions: OnBus {
+            bus: &bus,
+            session: &session,
+            system: &system,
+        },
+        unanswered,
+    };
+    admit(&questions, job).await
+}
+
+/// `question`'s answer, or a refusal once it has none within `ASK`, which `unanswered` records.
+async fn answered<T>(
+    unanswered: &AtomicBool,
+    question: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(ASK, question)
+        .await
+        .unwrap_or_else(|_| {
+            unanswered.store(true, Ordering::Relaxed);
+            Err(format!("the buses did not answer a question within {ASK:?}"))
+        })
+}
+
+/// The questions of `questions`, each with its answer within `ASK` (`answered`). `unit` reads
+/// four properties of one unit and counts as one question, so each of the four is answered
+/// within `ASK` too.
+struct Bounded<'a> {
+    questions: OnBus<'a>,
+    unanswered: &'a AtomicBool,
+}
+
+impl Questions for Bounded<'_> {
+    async fn user_manager(&self) -> Result<String, String> {
+        answered(self.unanswered, self.questions.user_manager()).await
+    }
+
+    async fn credentials(&self, peer: &str) -> Result<Credentials, String> {
+        answered(self.unanswered, self.questions.credentials(peer)).await
+    }
+
+    async fn unit_by_pidfd(
+        &self,
+        manager: Manager<'_>,
+        pidfd: BorrowedFd<'_>,
+    ) -> Result<(OwnedObjectPath, String), String> {
+        answered(self.unanswered, self.questions.unit_by_pidfd(manager, pidfd)).await
+    }
+
+    async fn main_pid(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<u32, String> {
+        answered(self.unanswered, self.questions.main_pid(manager, path)).await
+    }
+
+    async fn unit(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<Unit, String> {
+        answered(self.unanswered, self.questions.unit(manager, path)).await
+    }
 }
 
 /// Whether `questions` place the job's process as the main process of the unit its identity
@@ -126,6 +229,7 @@ mod tests {
     use crate::identity::{Grants, Identity, Privilege};
     use smithay::reexports::calloop::EventLoop;
     use std::sync::mpsc::TrySendError;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::{Arc, Barrier};
     use std::time::{Duration, Instant};
     use zbus::OwnedObjectPath;
@@ -159,13 +263,13 @@ mod tests {
         )
     }
 
-    /// Dispatches `event_loop` until `verdicts` holds `count`, for ten seconds at most.
+    /// Dispatches `event_loop` until `verdicts` holds `count`, for twenty seconds at most.
     fn wait(
         event_loop: &mut EventLoop<'static, Vec<Verdict>>,
         verdicts: &mut Vec<Verdict>,
         count: usize,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while verdicts.len() < count && Instant::now() < deadline {
             event_loop
                 .dispatch(Some(Duration::from_millis(50)), verdicts)
@@ -345,23 +449,28 @@ mod tests {
         assert!(asked.is_err());
     }
 
-    /// A bus that takes the connection and never answers, not even the handshake, ends the
-    /// check within `eis::ASK` with a refusal, and the thread then takes the next job: a silent
-    /// bus never holds the queue (OS4, #1560).
+    /// A bus that takes the connection and never answers, not even the handshake, ends each
+    /// attempt at its first question after `eis::ASK`, and the check after its one retry with a
+    /// refusal, well inside `CHECK`; the thread then takes the next job: a silent bus never
+    /// holds the queue (OS4, #1560, #1714).
     #[test]
     fn a_bus_that_never_answers_refuses_within_the_bound_and_frees_the_thread() {
         let mut event_loop = EventLoop::try_new().expect("loop");
         // The far ends stay open and silent for as long as the thread runs.
         let mut silent = Vec::new();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counted = attempts.clone();
         let jobs = start(
             &event_loop.handle(),
             move |job: &Job| {
-                let (session, session_end) = UnixStream::pair().expect("socket pair");
-                let (system, system_end) = UnixStream::pair().expect("socket pair");
-                silent.extend([session_end, system_end]);
                 ask_on(
-                    Builder::unix_stream(session),
-                    Builder::unix_stream(system),
+                    || {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                        let (session, session_end) = UnixStream::pair().expect("socket pair");
+                        let (system, system_end) = UnixStream::pair().expect("socket pair");
+                        silent.extend([session_end, system_end]);
+                        (Builder::unix_stream(session), Builder::unix_stream(system))
+                    },
                     job,
                 )
             },
@@ -376,7 +485,12 @@ mod tests {
         let mut verdicts = Vec::new();
         wait(&mut event_loop, &mut verdicts, 2);
         assert_eq!(verdicts.len(), 2, "a silent bus held the thread");
-        assert!(started.elapsed() < ASK * 3);
+        // Two jobs, each asked twice, each attempt cut after `ASK`.
+        let elapsed = started.elapsed();
+        assert!(elapsed >= ASK * 4, "{elapsed:?}");
+        assert!(elapsed < ASK * 4 + Duration::from_secs(2), "{elapsed:?}");
+        assert!(ASK * 2 < CHECK);
+        assert_eq!(attempts.load(Ordering::Relaxed), 4, "each check is asked twice");
         for verdict in &verdicts {
             assert!(
                 verdict
@@ -387,5 +501,32 @@ mod tests {
                 verdict.admitted
             );
         }
+    }
+
+    /// A refusal that is not a timeout is final: a bus that closes the connection refuses the
+    /// client at once, and the check is not asked again (#1714).
+    #[test]
+    fn a_refusal_other_than_a_timeout_is_not_asked_again() {
+        let (job, _client) = job(vec![Privilege::TopLayers]);
+        let mut attempts = 0;
+        let started = Instant::now();
+        let refused = ask_on(
+            || {
+                attempts += 1;
+                // The far ends close at once: the handshake fails, it does not time out.
+                let (session, _) = UnixStream::pair().expect("socket pair");
+                let (system, _) = UnixStream::pair().expect("socket pair");
+                (Builder::unix_stream(session), Builder::unix_stream(system))
+            },
+            &job,
+        );
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.contains("the session bus") && !why.contains("did not answer")),
+            "{refused:?}"
+        );
+        assert_eq!(attempts, 1);
+        assert!(started.elapsed() < ASK);
     }
 }
