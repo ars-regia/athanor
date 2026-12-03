@@ -139,6 +139,28 @@ class DecisionTest(Case):
                     decision["reason"], f"{path} differs from the base's {base}"
                 )
 
+    def test_the_upstream_images_of_the_bump_bot_skip_the_build(self):
+        # keys/upstream (ADR-0152) changed, or new at the head: no kernel input moved.
+        upstream = "forge/specs/azoth/keys/upstream/images.toml"
+        for base_tree in ({}, {upstream: "a\n"}):
+            with self.subTest(base=base_tree):
+                base, checkout = self.history({upstream: "b\n"}, base=base_tree)
+                decision = unchanged.check(checkout, base)
+                self.assertTrue(decision["unchanged"], decision["reason"])
+
+    def test_the_rest_of_keys_still_builds_beside_upstream(self):
+        # The negative control: an entry beside the excluded one, changed or new.
+        for path in ("forge/specs/azoth/keys/file", "forge/specs/azoth/keys/revoked/new-certificate"):
+            with self.subTest(path=path):
+                base, checkout = self.history(
+                    {path: "changed\n", "forge/specs/azoth/keys/upstream/images.toml": "b\n"}
+                )
+                decision = unchanged.check(checkout, base)
+                self.assertFalse(decision["unchanged"])
+                self.assertEqual(
+                    decision["reason"], f"forge/specs/azoth/keys differs from the base's {base}"
+                )
+
     def test_a_base_git_cannot_fetch_builds(self):
         _, checkout = self.history({"docs/note": "head\n"})
         decision = unchanged.check(checkout, "0" * 40)
