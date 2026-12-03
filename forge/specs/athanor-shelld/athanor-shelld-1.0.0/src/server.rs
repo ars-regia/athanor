@@ -45,7 +45,9 @@ pub struct Config {
 /// Reads the do-not-disturb switch, builds the query connection and the bar's admission, then
 /// builds the serving connection from `builder` with the three objects, subscribes to name
 /// owner changes ([`watcher::follow_owners`]), and requests [`NOTIFICATIONS_NAME`] and
-/// [`WATCHER_NAME`] without queueing. Returns the serving connection, which must be kept alive.
+/// [`WATCHER_NAME`] without queueing; a refused name aborts the follower, so the connection
+/// closes and releases a name already taken. Returns the serving connection, which must be
+/// kept alive.
 ///
 /// # Errors
 ///
@@ -79,10 +81,17 @@ pub async fn start(
         .serve_at(WATCHER_PATH, Watcher::new(query))
         .build()
         .await?;
-    watcher::follow_owners(&conn).await?;
+    let follower = watcher::follow_owners(&conn).await?;
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
-        conn.request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
-            .await?;
+        if let Err(err) = conn
+            .request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
+            .await
+        {
+            // The task holds a clone of the connection: abort it, so the connection closes
+            // and the bus releases any name already taken (#1727).
+            follower.abort();
+            return Err(err);
+        }
     }
     Ok(conn)
 }

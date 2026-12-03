@@ -70,7 +70,8 @@ pub struct Content {
     pub actions: Vec<(String, String)>,
     /// From the `urgency` hint.
     pub urgency: Urgency,
-    /// The `transient` hint, passed to the bar; the daemon does not act on it.
+    /// The `transient` hint, passed to the bar, which closes the notification as expired when
+    /// its popup ends; the private `Close` refuses to expire one without it (BR4).
     pub transient: bool,
     /// The `resident` hint: an invoked action does not close the notification.
     pub resident: bool,

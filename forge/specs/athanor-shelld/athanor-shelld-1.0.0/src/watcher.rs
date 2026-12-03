@@ -349,19 +349,22 @@ impl Watcher {
 /// Subscribes to NameOwnerChanged, then follows it for the life of the connection: a name
 /// that loses its owner takes its items and its host with it. Call before requesting the
 /// watcher's name, so no registration addressed to that name can come before the
-/// subscription; the object is already served at the connection's unique name.
+/// subscription; the object is already served at the connection's unique name. The task
+/// reads the stream from the start, since a stream left unread blocks the connection's reader
+/// once its queue is full; it holds the connection, so a start that fails afterwards aborts it
+/// through the returned handle (#1727).
 ///
 /// # Errors
 ///
 /// When the subscription cannot be made. A signal that cannot be parsed, or a failure to
 /// announce what a vanished name held, is logged by the spawned task.
-pub async fn follow_owners(conn: &Connection) -> zbus::Result<()> {
+pub async fn follow_owners(conn: &Connection) -> zbus::Result<tokio::task::JoinHandle<()>> {
     let mut changes = DBusProxy::new(conn)
         .await?
         .receive_name_owner_changed()
         .await?;
     let conn = conn.clone();
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         while let Some(change) = changes.next().await {
             let Ok(args) = change.args() else {
                 tracing::warn!("cannot parse a NameOwnerChanged signal");
@@ -373,8 +376,7 @@ pub async fn follow_owners(conn: &Connection) -> zbus::Result<()> {
                 }
             }
         }
-    });
-    Ok(())
+    }))
 }
 
 /// Unregisters what `name` held and announces it: one `StatusNotifierItemUnregistered` per item

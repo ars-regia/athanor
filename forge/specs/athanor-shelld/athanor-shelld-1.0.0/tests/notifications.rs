@@ -7,6 +7,7 @@ mod common;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use athanor_shelld::notifications::NOT_YET;
 use athanor_shelld::server::{NOTIFICATIONS_NAME, NOTIFICATIONS_PATH, PRIVATE_PATH};
 use athanor_shelld::store::CAPACITY;
 use athanor_shelld::wire::WireNotification;
@@ -60,7 +61,20 @@ async fn capabilities_and_server_information_are_the_specifications() {
     let _daemon = bus.daemon(APP).await;
     let proxy = public(&bus.client().await).await;
     let caps: Vec<String> = proxy.call("GetCapabilities", &()).await.expect("caps");
-    assert_eq!(caps, ["actions", "body", "icon-static", "persistence"]);
+    // BR4 (doc_bar.md), less what the daemon does not implement yet (#1726).
+    let br4 = [
+        "actions",
+        "body",
+        "body-hyperlinks",
+        "body-markup",
+        "icon-static",
+        "inline-reply",
+        "persistence",
+        "sound",
+    ];
+    let declared: Vec<&str> = br4.into_iter().filter(|cap| !NOT_YET.contains(cap)).collect();
+    assert_eq!(caps, declared);
+    assert!(NOT_YET.iter().all(|cap| br4.contains(cap)), "{NOT_YET:?}");
     let info: (String, String, String, String) =
         proxy.call("GetServerInformation", &()).await.expect("info");
     assert_eq!(
@@ -215,6 +229,28 @@ async fn the_bar_lists_clean_text_and_hears_added_replaced_closed() {
             .is_err(),
         "reason 3 belongs to the application"
     );
+}
+
+#[tokio::test]
+async fn only_a_transient_notification_closes_as_expired() {
+    let bus = Bus::start("expired");
+    let _daemon = bus.daemon(BAR).await;
+    let client = bus.client().await;
+    let (public, private) = (public(&client).await, private(&client).await);
+    let kept = notify(&public, 0, "kept", "", &[], HashMap::new()).await;
+    assert!(
+        private.call::<_, _, ()>("Close", &(kept, 1u32)).await.is_err(),
+        "a notification without the transient hint does not expire"
+    );
+    let (_, listed): (bool, Vec<WireNotification>) =
+        private.call("List", &()).await.expect("List");
+    assert!(listed.iter().any(|n| n.id == kept), "the refused close closed it");
+    let hints = HashMap::from([("transient", Variant::from(true))]);
+    let passing = notify(&public, 0, "passing", "", &[], hints).await;
+    private
+        .call::<_, _, ()>("Close", &(passing, 1u32))
+        .await
+        .expect("a transient notification expires");
 }
 
 #[tokio::test]
