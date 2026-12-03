@@ -12,22 +12,23 @@ system is specified in `docs/architecture/doc_build_system.md` and package devel
   A DAG build appends `.h` and ten hex digits of the package's content hash
   (`doc_build_system.md`, section 5), so every payload change has its own version-release; no
   `%changelog` entry is needed either. The specs in `RELEASE_BY_HAND` of `scripts/verify.py`
-  follow an upstream or kernel release instead: there a payload change raises `Release` and
-  adds a `%changelog` entry in the spec's existing style. `verify.py specs` holds every other
-  spec to the macro.
+  follow an upstream release instead: there a payload change raises `Release` and adds a `%changelog` entry in
+  the spec's existing style, except `azoth-microvm`, whose release is the kernel's, and the directories of
+  `RELEASE_UNPACKAGED`, which no package reads. `verify.py specs` holds every other spec to the macro.
 - **Declare every runtime need** as `Requires:` or in `config/packages.json`. The image
   installs with `install_weak_deps=False`, so a `Recommends:` is not installed.
-- **Enable units with a preset** under `/usr/lib/systemd/system-preset/` and the
-  `%systemd_post`, `%systemd_preun` and `%systemd_postun` macros; never start a unit from a
-  scriptlet.
+- **Enable units with a preset**, a system one under `/usr/lib/systemd/system-preset/` or a user one under
+  `/usr/lib/systemd/user-preset/`, which `preset-all` applies; the `%systemd_post`, `%systemd_preun` and
+  `%systemd_postun` macros only where a scriptlet is needed; never start a unit from a scriptlet.
 - **`config/packages.json` decides what is built**: `custom_packages`, the tiers
   `custom_tier0` to `custom_tier3`, and the `upstream_*` lists that `system/Containerfile`
   installs from Fedora. It is not formatter-clean: change the lines you mean, never
   reformat the file.
-- **Licences.** Own crates and specs declare `GPL-3.0-or-later`; upstream specs a valid SPDX
-  expression.
-- **Rust crates under `specs/`** take dependency versions from `[workspace.dependencies]` in
-  the root `Cargo.toml` (`name = { workspace = true }`).
+- **Licences.** Own crates and specs declare `GPL-3.0-or-later`, except those in `OWN_LICENCE_EXCEPTIONS`;
+  upstream specs a valid SPDX expression, and a new upstream spec joins `UPSTREAM_SPECS`.
+- **Rust crates under `specs/`** take the versions they share from `[workspace.dependencies]` in the root
+  `Cargo.toml` (`name = { workspace = true }`); a version only that crate uses may be its own. The documented
+  exception is the zbus 5 of `athanor-layout-chooser`, which keeps the workspace's tokio runtime out.
 - **Registry retention** (`forge/scripts/clean_ghcr.sh`, `forge/specs/azoth/retention.sh`)
   goes by reachability from tagged manifests, never by "untagged": cosign v3 stores
   signatures as untagged manifests.
@@ -35,10 +36,12 @@ system is specified in `docs/architecture/doc_build_system.md` and package devel
 ## Checks
 
 ```bash
-python3 scripts/verify.py shipped specs forge-rules licence
+python3 scripts/verify.py --known-red-base origin/iso-v0 shipped specs forge-rules licence build-policy cargo-locks
 python3 -B -m unittest discover -s forge/scripts/tests
 bash forge/scripts/run_spec_build.sh <builder image> specs/<package>
 ```
+
+The builder image comes from `forge/scripts/resolve_builder_image.sh`, and the host needs x86-64-v3.
 
 A package with Python tests keeps them in `forge/specs/<package>/tests/`. Shell crates that
 link GTK build and test in the rig: `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.
