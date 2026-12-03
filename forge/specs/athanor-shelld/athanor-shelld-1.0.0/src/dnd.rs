@@ -6,12 +6,26 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+/// The switch's file name inside the state directory.
 const FILE: &str = "do-not-disturb";
 
+/// Whether the switch is on: `true` when `dir/do-not-disturb` exists, whatever it holds.
+///
+/// # Errors
+///
+/// When the existence of the file cannot be determined, such as a directory that cannot be
+/// searched.
 pub fn load(dir: &Path) -> io::Result<bool> {
     dir.join(FILE).try_exists()
 }
 
+/// Turns the switch on by writing `on` and a newline to `dir/do-not-disturb`, creating or
+/// truncating it, or off by removing the file; removing a file that is already absent
+/// succeeds.
+///
+/// # Errors
+///
+/// The error of the write or of the removal, other than `NotFound` on removal.
 pub fn save(dir: &Path, on: bool) -> io::Result<()> {
     let path = dir.join(FILE);
     if on {

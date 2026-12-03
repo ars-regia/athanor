@@ -14,6 +14,7 @@ use zbus::{interface, Connection};
 
 use crate::server::WATCHER_PATH;
 
+/// The most items registered at once, all owners together.
 pub const MAX_ITEMS: usize = 64;
 /// One app never legitimately opens this many tray items; the cap keeps one owner from
 /// eating the whole MAX_ITEMS budget and starving everyone else.
@@ -21,28 +22,40 @@ pub const MAX_ITEMS_PER_OWNER: usize = 8;
 /// Only the bar is expected to host; the cap bounds a hostile client.
 pub const MAX_HOSTS: usize = 4;
 
+/// The items and hosts registered, in the order they came; no D-Bus.
 #[derive(Debug, Default)]
 pub struct Registry {
     /// (item id as announced, the bus name whose owner keeps it registered)
     items: Vec<(String, String)>,
+    /// The bus names hosts registered with, each kept until its owner leaves.
     hosts: Vec<String>,
 }
 
+/// The answer to a registration.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Added {
+    /// Registered now.
     New,
+    /// Already registered; nothing changed.
     Known,
+    /// Refused: the global cap ([`MAX_ITEMS`] or [`MAX_HOSTS`]) is reached.
     Full,
+    /// Refused: this owner already keeps [`MAX_ITEMS_PER_OWNER`] items.
     OwnerFull,
 }
 
+/// What a bus name took with it when its owner left.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Lost {
+    /// The ids of the items it kept registered, in registration order.
     pub items: Vec<String>,
+    /// Whether it was the last host: at least one host was registered before, none after.
     pub last_host_gone: bool,
 }
 
 impl Registry {
+    /// Registers item `id`, kept alive by bus name `name`. An id already registered is
+    /// [`Added::Known`] whatever its owner; the global cap is checked before the per-owner one.
     pub fn add_item(&mut self, id: String, name: String) -> Added {
         if self.items.iter().any(|(known, _)| *known == id) {
             return Added::Known;
@@ -81,11 +94,14 @@ impl Registry {
         Added::New
     }
 
+    /// The ids of the registered items, in registration order: the
+    /// `RegisteredStatusNotifierItems` property.
     #[must_use]
     pub fn items(&self) -> Vec<String> {
         self.items.iter().map(|(id, _)| id.clone()).collect()
     }
 
+    /// Whether at least one host is registered.
     #[must_use]
     pub fn has_host(&self) -> bool {
         !self.hosts.is_empty()
@@ -111,6 +127,11 @@ impl Registry {
 }
 
 /// The item `service` names, and the bus name whose owner keeps it alive.
+///
+/// An object path becomes `<sender><path>`, kept alive by `sender`; a bus name becomes
+/// `<name>/StatusNotifierItem`, kept alive by that name. `None` when `service` is neither a
+/// valid object path nor a valid bus name. Whether the sender owns the name is checked
+/// elsewhere.
 #[must_use]
 pub fn item(service: &str, sender: &str) -> Option<(String, String)> {
     if service.starts_with('/') {
@@ -122,11 +143,14 @@ pub fn item(service: &str, sender: &str) -> Option<(String, String)> {
     }
 }
 
-/// Bound on one question to the bus. A registration that cannot be checked in this time is
-/// refused.
+/// Bound on one question to the bus. A registration whose ownership check cannot be answered
+/// in this time is refused; the re-check of a path-form item that times out admits it (see
+/// `register_status_notifier_item`).
 const ASK: Duration = Duration::from_secs(2);
 
+/// The object at [`WATCHER_PATH`]: `org.kde.StatusNotifierWatcher` (BR5).
 pub struct Watcher {
+    /// The items and hosts registered.
     registry: Registry,
     /// The query connection: it serves no object, subscribes to no signal and owns no name, so
     /// its one socket reader never waits on a stream that a handler is slow to drain. The
@@ -136,6 +160,7 @@ pub struct Watcher {
 }
 
 impl Watcher {
+    /// An empty watcher that asks the bus on `query`, a connection that serves nothing.
     #[must_use]
     pub fn new(query: Connection) -> Self {
         Self {
@@ -196,6 +221,9 @@ async fn owned_by(watcher: &Watcher, service: &str, sender: &str) -> fdo::Result
 
 #[interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
+    /// Registers the item at a bus name the caller owns, or at an object path of the caller. A
+    /// new item is announced with `StatusNotifierItemRegistered`; a known one succeeds without
+    /// change. A full registry, overall or for this owner, is `LimitsExceeded`.
     async fn register_status_notifier_item(
         &mut self,
         service: &str,
@@ -245,6 +273,8 @@ impl Watcher {
         }
     }
 
+    /// Registers a host under a bus name the caller owns. The first host is announced with
+    /// `StatusNotifierHostRegistered`. Beyond the cap on hosts the call is `LimitsExceeded`.
     async fn register_status_notifier_host(
         &mut self,
         service: &str,
@@ -275,43 +305,56 @@ impl Watcher {
         }
     }
 
+    /// The ids of the registered items.
     #[zbus(property)]
     fn registered_status_notifier_items(&self) -> Vec<String> {
         self.registry.items()
     }
 
+    /// Whether at least one host is registered.
     #[zbus(property)]
     fn is_status_notifier_host_registered(&self) -> bool {
         self.registry.has_host()
     }
 
+    /// Always 0.
     #[zbus(property)]
     fn protocol_version(&self) -> i32 {
         0
     }
 
+    /// An item was registered; `service` is its id.
     #[zbus(signal)]
     async fn status_notifier_item_registered(
         emitter: &SignalEmitter<'_>,
         service: &str,
     ) -> zbus::Result<()>;
 
+    /// An item left with the owner of its bus name; `service` is its id.
     #[zbus(signal)]
     async fn status_notifier_item_unregistered(
         emitter: &SignalEmitter<'_>,
         service: &str,
     ) -> zbus::Result<()>;
 
+    /// The first host was registered.
     #[zbus(signal)]
     async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
+    /// The last host left.
     #[zbus(signal)]
     async fn status_notifier_host_unregistered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 /// Subscribes to NameOwnerChanged, then follows it for the life of the connection: a name
 /// that loses its owner takes its items and its host with it. Call before requesting the
-/// watcher's name, so no registration can come before the subscription.
+/// watcher's name, so no registration addressed to that name can come before the
+/// subscription; the object is already served at the connection's unique name.
+///
+/// # Errors
+///
+/// When the subscription cannot be made. A signal that cannot be parsed, or a failure to
+/// announce what a vanished name held, is logged by the spawned task.
 pub async fn follow_owners(conn: &Connection) -> zbus::Result<()> {
     let mut changes = DBusProxy::new(conn)
         .await?
@@ -334,6 +377,10 @@ pub async fn follow_owners(conn: &Connection) -> zbus::Result<()> {
     Ok(())
 }
 
+/// Unregisters what `name` held and announces it: one `StatusNotifierItemUnregistered` per item
+/// and a change of `RegisteredStatusNotifierItems` when there was any, then, when the last host
+/// left, `StatusNotifierHostUnregistered` and a change of `IsStatusNotifierHostRegistered`. The
+/// first signal that fails ends the announcements; the registry has already changed.
 async fn name_lost(conn: &Connection, name: &str) -> zbus::Result<()> {
     let watcher = conn
         .object_server()

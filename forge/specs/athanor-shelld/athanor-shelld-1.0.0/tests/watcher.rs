@@ -1,3 +1,6 @@
+//! `org.kde.StatusNotifierWatcher` on a private bus: both registration forms, ownership of the
+//! names registered, the caps on items and hosts, and items and hosts leaving with their owner.
+
 mod common;
 
 use std::time::Duration;
