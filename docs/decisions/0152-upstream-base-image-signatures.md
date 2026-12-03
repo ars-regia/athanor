@@ -54,13 +54,13 @@ What upstream signs, read on 2026-12-03:
 ## Decision
 
 1. **Every upstream image the bump bot pins is listed in the repository with its trust anchor**,
-   in `forge/config/upstream-images.toml`: a public key under `system/keys/upstream/`, or
+   in `forge/specs/azoth/keys/upstream/images.toml`: a public key in the same directory, or
    `unsigned` with the reason. The list is the only place an upstream image is admitted; a `FROM`
    of an upstream image it does not list fails the bump.
 
 2. **`base-atomic` is verified against Fedora's ostree-desktops key, pinned in the repository.**
-   The file is `system/keys/upstream/quay.io-fedora-ostree-desktops.pub` (ECDSA P-256; SHA-256 of
-   the PEM file
+   The file is `forge/specs/azoth/keys/upstream/quay.io-fedora-ostree-desktops.pub` (ECDSA P-256;
+   SHA-256 of the PEM file
    `16e8efd0da27327dc3bd6fc347822c6243dc0301a69ee43f931b00769baf8642`, of its DER key
    `c2596e2746a3659bee4766205b82ac9b356c044f43415f878fc57506593484a8`), a fingerprint the
    maintainer confirmed on 2026-12-03. The verification checks the transparency log, as
@@ -79,9 +79,11 @@ What upstream signs, read on 2026-12-03:
    every new digest merges only with the maintainer's approval at the card's head. When Fedora
    signs the image, a commit moves it to a key in the list of decision 1.
 
-6. **The pinned key is a key of this repository for the rules of `AGENTS.md`.** It lives under
-   `system/keys/`, which `AGENTS.md` already lists as stop-and-ask, so changing or rotating it is
-   asked before it is edited; a rotation upstream makes the bump fail until the maintainer
+6. **The pinned key is a key of this repository for the rules of `AGENTS.md`.** It lives, with the
+   list of decision 1, under `forge/specs/azoth/keys/`, which `AGENTS.md` already lists as
+   stop-and-ask, so changing the key or marking an image `unsigned` is asked before it is edited.
+   The directory is not `system/keys/`, whose keys the image ships and trusts as image keys, and
+   which `verify.py` keeps to `*.pub` files; a rotation upstream makes the bump fail until the maintainer
    approves the new key.
 
 7. **The code is an exception to [ADR-0151](0151-own-allow-first-scope-of-1-0.md) decision 2.** That
@@ -96,8 +98,8 @@ What upstream signs, read on 2026-12-03:
 - `doc_pipeline.md` records the verification in the bump bot's section, and `doc_threat_model.md`
   names the upstream base image as an input with its control, each by an amendment with its marker
   in the pull request that carries the code.
-- Limits kept: a signature carries no age, so a registry that serves an older digest the key
-  signed passes the check, and the card shows the digest for the maintainer to judge. The
+- Limits kept: the check sets no bound on how old a signature may be, so a registry that serves
+  an older digest the key signed passes it, and the card shows the digest for the maintainer to judge. The
   transparency log is trusted through the Sigstore root built into cosign, whose version and
   SHA-256 `scripts/ci/install-tools.sh` pins.
 
