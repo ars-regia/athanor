@@ -2325,7 +2325,9 @@ compositor and that the own compositor did not yet offer:
       grant has no line; its stated reason becomes this grant, in place of the outgoing compositor's session.
     - **The greeter's aids before login.** OS21's open precondition, how the compositor finds the
       `greetd` user's session bus, binds only #1602's retirement of the outgoing compositor, not
-      #1356 (OS21, keys and accessibility).
+      #1356 (OS21, keys and accessibility). *Amended on 2026-12-03 (proposed, to be approved by the
+      maintainer with the pull request that records it; #1356):* it binds #1356 for the screen
+      reader's key alone, as decided below.
     - **Decided on 2026-12-03.** *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-03, #1716, #1591, #1356):* the maintainer answered the questions the approved texts left open:
       - when the mode's cgroup names no logind session scope at start, the compositor ends with
         status 1 and the cause in the journal under `athanor-greeter`, fail closed, as OS21's failure
