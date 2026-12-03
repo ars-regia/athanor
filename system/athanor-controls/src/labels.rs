@@ -1,4 +1,4 @@
-//! The battery page's words, which the GTK page and the one drawn with athanor-sal both say.
+//! The battery page's words.
 
 use athanor_services::battery::{self, Charge};
 

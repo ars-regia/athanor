@@ -27,7 +27,7 @@ Status: **revision 3 (2026-11-06), approved by the maintainer on 2026-11-21 with
 | Crate                                | Unit                             | Role                                                                                                  |
 | ------------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `system/athanor-services`            | none, a library                  | the models: network, Bluetooth, audio, battery, power profile, brightness, media players; no GTK type |
-| `system/athanor-controls`            | none, a library                  | the detail pages and the panel's tiles: athanor-sal widgets behind the `sal` feature, which the control center uses, and the GTK4 variant behind `gtk`, which the bar's popovers keep |
+| `system/athanor-controls`            | none, a library                  | the detail pages and the panel's tiles: athanor-sal widgets behind the `sal` feature, which the bar's popovers, the control center and Settings use |
 | `forge/specs/athanor-control-center` | `athanor-control-center.service` | two panels: the control center and the notification center (`doc_notification_center.md`, NC1) |
 | `forge/specs/athanor-control-center` | `athanor-control-center-shortcut.service` | a login oneshot of the same program that binds Super+C and Super+N (CC9) and exits                         |
 | `forge/specs/athanor-clipd`          | `athanor-clipd.service`          | the clipboard history (CC10); headless, no GTK                                                        |

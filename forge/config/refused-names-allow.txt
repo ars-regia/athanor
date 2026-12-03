@@ -32,7 +32,7 @@ doc_ci.md cosmic-comp #1355 2027-01-31 14
 doc_compositor.md cosmic-comp #1355 2027-01-31 23
 doc_control_center.md cosmic-comp #1355 2027-01-31 2
 doc_control_center.md cosmic-settings #1355 2027-01-31 1
-doc_control_center.md gtk4 #1355 2027-01-31 4
+doc_control_center.md gtk4 #1355 2027-01-31 3
 doc_disks.md adw #1355 2027-01-31 2
 doc_disks.md cosmic-osd #1355 2027-01-31 1
 doc_disks.md gtk4 #1355 2027-01-31 4

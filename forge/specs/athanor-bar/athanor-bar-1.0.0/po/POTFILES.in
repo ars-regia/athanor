@@ -20,15 +20,12 @@ src/ui/modules/power.rs
 src/ui/modules/shield.rs
 src/ui/modules/tiling.rs
 src/ui/modules/tray.rs
-../../../../system/athanor-controls/src/bluetooth.rs
 ../../../../system/athanor-controls/src/labels.rs
-../../../../system/athanor-controls/src/network.rs
 ../../../../system/athanor-controls/src/sal/audio.rs
 ../../../../system/athanor-controls/src/sal/battery.rs
 ../../../../system/athanor-controls/src/sal/bluetooth.rs
 ../../../../system/athanor-controls/src/sal/network.rs
 ../../../../system/athanor-controls/src/sal/widgets.rs
-../../../../system/athanor-controls/src/widgets.rs
 ../../../../system/athanor-apps/src/entries.rs
 ../../../../system/athanor-apps/src/openers.rs
 ../../../../system/athanor-apps/src/row.rs

@@ -7,9 +7,7 @@ description = "The detail pages of the network, Bluetooth, audio and battery ser
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 [features]
-default = ["gtk"]
-# The GTK pages the bar's popovers show, until the bar is drawn with athanor-sal.
-gtk = ["dep:gtk4"]
+default = ["sal"]
 # The pages drawn with Athanor's own toolkit (doc_own_stack.md, OS7), in `sal`: no GTK crate in
 # their tree. GLib's main context, which the models' bridge runs on, turns in the toolkit's loop.
 sal = ["dep:athanor-sal"]
@@ -19,14 +17,8 @@ athanor-i18n = { path = "../athanor-i18n" }
 athanor-sal = { path = "../athanor-sal", optional = true }
 athanor-services = { path = "../athanor-services" }
 glib = { workspace = true }
-gtk4 = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["full", "rt", "sync"] }
 tracing = { workspace = true }
-
-# The GTK pages on a display: GTK is in their tree only with the gtk feature.
-[[test]]
-name = "pages"
-required-features = ["gtk"]
 
 [lints]
 workspace = true
