@@ -472,6 +472,13 @@ mod tests {
         assert_eq!(choose(&["B", "A", "A", "B"], &["B"]), Some("A"));
     }
 
+    /// The focused window's output off, the pointer's on, and a third output on that comes
+    /// first in the space: the pointer's.
+    #[test]
+    fn past_an_output_that_is_off_the_pointers_output_before_the_first() {
+        assert_eq!(choose(&["B", "C", "A", "B", "C"], &["B"]), Some("C"));
+    }
+
     #[test]
     fn with_every_output_off_the_first_candidate() {
         assert_eq!(choose(&["B", "A", "A", "B"], &["A", "B"]), Some("B"));

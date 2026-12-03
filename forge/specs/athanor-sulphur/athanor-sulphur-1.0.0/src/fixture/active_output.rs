@@ -188,3 +188,22 @@ fn an_output_that_is_off_is_passed_over() {
     assert_eq!(placed, Some(second), "the window's output");
     run.stop();
 }
+
+/// A focused window whose workspace's output the space no longer shows gives no candidate: the
+/// pointer's output decides, not the output that is gone.
+#[test]
+fn a_focused_windows_output_the_space_does_not_show_is_passed_over() {
+    let mut run = Running::start(None);
+    let (_app, _toplevel, window) = window(&mut run);
+    let there = workspaces_of(&run, 1)[0];
+    assert!(run.state.move_window_to(&window, there), "the window moves");
+    run.state.pointer_to(middle(&run, 0), InputTime::now());
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
+    run.state.space.unmap_output(&second);
+    assert_eq!(run.state.focused_window(), Some(window.clone()), "still focused");
+    assert_eq!(run.state.output_of_workspace(there), Some(second), "its workspace's output");
+    let mut shell = Local::connect(&mut run, None);
+    let placed = open(&mut run, &mut shell, "gone", KeyboardInteractivity::None);
+    assert_eq!(placed, Some(first), "the pointer's output");
+    run.stop();
+}
