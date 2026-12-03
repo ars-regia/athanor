@@ -144,7 +144,7 @@ pub fn item(service: &str, sender: &str) -> Option<(String, String)> {
 }
 
 /// Bound on one question to the bus. A registration whose ownership check cannot be answered
-/// in this time is refused; the re-check of a path-form item that times out admits it (see
+/// in this time is refused; a failed or timed-out re-check of a path-form item admits it (see
 /// `register_status_notifier_item`).
 const ASK: Duration = Duration::from_secs(2);
 

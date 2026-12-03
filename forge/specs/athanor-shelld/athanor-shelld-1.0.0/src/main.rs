@@ -16,8 +16,9 @@ use athanor_unit::{crash_loop, journal, notify, sandbox};
 /// as a failure; once `crash_loop::given_up` holds, it reports ready and exits with success so
 /// that the unit settles instead of restarting. Otherwise it creates the state
 /// directory, checks that the process has one thread, confines it with Landlock, and runs
-/// `serve` on a current-thread runtime. Every failure is logged and ends the process with
-/// `ExitCode::FAILURE`.
+/// `serve` on a current-thread runtime. Every failure is logged; each ends the process with
+/// `ExitCode::FAILURE`, except a failure to report ready on the give-up path, after which the
+/// process still exits with success.
 fn main() -> ExitCode {
     athanor_unit::panic::install();
     journal::init();

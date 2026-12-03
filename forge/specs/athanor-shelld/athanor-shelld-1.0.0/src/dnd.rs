@@ -19,7 +19,7 @@ pub fn load(dir: &Path) -> io::Result<bool> {
     dir.join(FILE).try_exists()
 }
 
-/// Turns the switch on by writing `on` and a newline to `dir/do-not-disturb`, creating or
+/// Turns the switch on by writing the bytes `on\n` to `dir/do-not-disturb`, creating or
 /// truncating it, or off by removing the file; removing a file that is already absent
 /// succeeds.
 ///

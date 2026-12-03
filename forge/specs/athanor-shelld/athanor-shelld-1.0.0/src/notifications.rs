@@ -80,13 +80,15 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
 /// image-data, image-path, app_icon.
 ///
 /// `app_name` becomes one line of at most `text::NAME_CHARS` characters, `summary` one line of
-/// at most `text::SUMMARY_CHARS`, and `body` lines of at most `text::BODY_CHARS`, with control
-/// and bidirectional formatting characters removed; markup is kept as literal text. `actions`
-/// is read as key and label pairs, an odd last element dropped: a pair whose key
-/// `is_action_key` refuses is dropped, the first [`MAX_ACTIONS`] remaining pairs are kept, and
-/// each label is cleaned as `app_name` is. An `image-path` hint that was refused falls back to
-/// `app_icon`. The urgency and the popup's time follow [`Urgency::from_hint`] and
-/// [`store::timeout_ms`].
+/// at most `text::SUMMARY_CHARS`, and `body` keeps its line breaks and at most
+/// `text::BODY_CHARS` characters in all, with control and bidirectional formatting characters
+/// removed; markup is kept as literal text. `actions` is read as key and label pairs, an odd
+/// last element dropped: a pair whose key `is_action_key` refuses is dropped, the first
+/// [`MAX_ACTIONS`] remaining pairs are kept, and each label is cleaned as `app_name` is. Through
+/// `Notify`, `actions` holds only the first `2 * MAX_ACTIONS` strings the caller sent, so a
+/// refused pair among them is not replaced by a later one. An `image-path` hint that was
+/// refused falls back to `app_icon`. The urgency and the popup's time follow
+/// [`Urgency::from_hint`] and [`store::timeout_ms`].
 #[must_use]
 pub fn content(
     app_name: &str,
@@ -227,7 +229,7 @@ pub struct Notifications {
 
 #[interface(name = "org.freedesktop.Notifications")]
 impl Notifications {
-    /// The capabilities of [`CAPABILITIES`].
+    /// The server's capabilities.
     fn get_capabilities(&self) -> Vec<&'static str> {
         CAPABILITIES.to_vec()
     }
@@ -365,9 +367,9 @@ impl Private {
 
 #[interface(name = "os.athanor.Notifications1")]
 impl Private {
-    /// The do-not-disturb switch, and every notification held, oldest first. Admitting this
-    /// call is also what makes the caller the private signals' destination (BR1): the bar
-    /// lists on start and on restart, so this is where its unique name is (re)recorded.
+    // Admitting this call also makes the caller the private signals' destination (BR1): the
+    // bar lists on start and on restart, so this is where its unique name is (re)recorded.
+    /// The do-not-disturb switch, and every notification held, oldest first.
     async fn list(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -413,8 +415,9 @@ impl Private {
         Ok(())
     }
 
-    /// The token comes from the bar's surface and the click's serial (BR4). It is sent before
-    /// the action, so the application can raise its window with it.
+    // The token comes from the bar's surface and the click's serial (BR4).
+    /// Sends `ActivationToken`, then `ActionInvoked`, so the application can raise its window
+    /// with the token.
     ///
     /// An id not held, or a key the notification does not carry, is `InvalidArgs`. An empty
     /// token sends no `ActivationToken`. A notification without the `resident` hint then closes

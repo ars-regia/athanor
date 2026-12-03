@@ -19,9 +19,12 @@ const PATH_BYTES: usize = 4096;
 
 /// `app_icon`, or the `image-path` hint. `None` for anything else, empty included.
 ///
-/// A `file://` URI with an empty host and a value starting with `/` become [`Icon::File`];
-/// any other scheme, a URI with a host, a relative path, a malformed percent escape and an
-/// escape that decodes to invalid UTF-8 are refused.
+/// A value starting with `/` is a local path. After `file://`, the rest is percent-decoded and
+/// must then be an absolute path: `file:///a` is accepted and `file://host/a` refused, but an
+/// escaped slash counts once decoded, so `file://%2Fetc/x` is accepted as `/etc/x`. Either path
+/// then passes the checks of [`Icon::File`] or is refused. Any other value must be an icon
+/// name; any other scheme, a relative path, a malformed percent escape and an escape that
+/// decodes to invalid UTF-8 are refused.
 #[must_use]
 pub fn parse(value: &str) -> Option<Icon> {
     if let Some(rest) = value.strip_prefix("file://") {

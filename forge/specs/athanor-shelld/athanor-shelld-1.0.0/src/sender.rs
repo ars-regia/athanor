@@ -1,7 +1,7 @@
 //! Who may call `os.athanor.Notifications1` (doc_bar.md BR1): the main process of
-//! athanor-bar.service, as `athanor_unit::bus_caller::admit` checks it, asked of the bus and of systemd and
-//! never read from `/proc` (issue #1047). Every question goes on connections that serve
-//! nothing, subscribe to nothing and own no name, so a handler can await them (issue #1035).
+//! athanor-bar.service, as `athanor_unit::bus_caller::admit` checks it, asked of the bus and of
+//! systemd and never read from `/proc` (issue #1047). Every question goes on connections that
+//! serve nothing, subscribe to nothing and own no name, so a handler can await them (#1035).
 
 use std::time::Duration;
 
