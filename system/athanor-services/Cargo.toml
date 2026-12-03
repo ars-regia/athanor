@@ -15,7 +15,7 @@ libc = { workspace = true }
 libpulse-binding = { workspace = true }
 # The Serialize of a GetSecrets reply that borrows the password it owns (network.rs).
 serde = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 zbus = { workspace = true }
 # The password of a join or of a GetSecrets answer, overwritten as it drops (network.rs).

@@ -29,8 +29,9 @@ in a shell component (shelld, bar, dock, launcher, greeter) it means a broken se
 ## Dependencies
 
 Versions live in `[workspace.dependencies]` in the root `Cargo.toml`. In a crate use
-`name = { workspace = true }`. **Do not add a direct dependency with its own version**: it
-breaks workspace alignment.
+`name = { workspace = true }`, with `features = [...]` for the features it uses. **Do not add a
+direct dependency with its own version**: it breaks workspace alignment, and
+`verify.py workspace-deps` fails on it.
 
 Before introducing a new crate, check that no workspace dependency already does the same
 job, and ask for confirmation: `deny.toml` enforces licence and source constraints.

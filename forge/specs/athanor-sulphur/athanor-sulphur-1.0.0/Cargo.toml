@@ -43,7 +43,7 @@ toml = { workspace = true }
 zbus = { workspace = true, features = ["tokio-multithread"] }
 # The bound of the whole origin check (`origin.rs`), on the runtime that `zbus::block_on` runs:
 # the time feature alone, which zbus already turns on, so the binary builds no crate more.
-tokio = { version = "1.54.1", default-features = false, features = ["time"] }
+tokio = { workspace = true, features = ["time"] }
 # The keyboard monitor's reader of name changes (`keyboard_monitor.rs`).
 futures-util = { workspace = true }
 tracing = { workspace = true }
