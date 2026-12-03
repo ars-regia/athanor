@@ -85,8 +85,8 @@ fn appearance(
 }
 
 /// The appearance of COSMIC's state, or the outcome that says why there is none; an error
-/// when the failure may pass, the themes' file missing or unreadable included, since it is the
-/// image's and not the user's.
+/// when the failure may pass: a COSMIC key the kernel failed to read, or, for keys the reader
+/// accepts, the themes' file missing or unreadable, since it is the image's and not the user's.
 fn source(
     cosmic: Option<&Path>,
     variants: &Path,
