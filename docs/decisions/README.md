@@ -270,3 +270,4 @@ confirmed by the status of ADR-Y.
 | ADR-0149 | 0149 | [The forge's userspace binaries keep their symbols in a signed debuginfo artifact next to the image, never on it](0149-userspace-debuginfo-artifact.md) | accepted | build, signing, docs |
 | ADR-0150 | 0150 | [One Athanor preference store before release 1.0, in place of the COSMIC stores](0150-athanor-preference-store.md) | accepted | shell, session, security, storage |
 | ADR-0151 | 0151 | [The empty own allow-list is the first target of 1.0, and the file manager, the keyring prompter and the work that gates no release move to 1.1](0151-own-allow-first-scope-of-1-0.md) | accepted | process, shell, apps, security, settings, docs |
+| ADR-0152 | 0152 | [The bump bot verifies the signature of an upstream base image before it pins the image's digest](0152-upstream-base-image-signatures.md) | accepted | security, pipeline |
