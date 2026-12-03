@@ -14,7 +14,7 @@ athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", d
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-caller", "watchdog"] }
 gio = { workspace = true }
 glib = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 wayland-client = { workspace = true }
 zbus = { workspace = true }

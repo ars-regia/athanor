@@ -13,7 +13,7 @@ athanor-unit = { path = "../athanor-unit", features = ["watchdog"] }
 futures-util = { workspace = true }
 gio = { workspace = true }
 serde = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 zbus = { workspace = true }
 

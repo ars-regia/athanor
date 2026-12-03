@@ -16,7 +16,7 @@ athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind"]
 calloop = { workspace = true }
 # prctl(PR_SET_DUMPABLE) and RLIMIT_CORE (LP15).
 nix = { workspace = true, features = ["process", "resource"] }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 zbus = { workspace = true }
 
 # The one-thread check needs a process whose only thread is the test's: libtest runs each test

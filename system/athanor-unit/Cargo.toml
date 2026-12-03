@@ -17,7 +17,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 # the `logind` module: the session of this process (doc_lock_and_prompts.md LP2).
 zbus = { workspace = true, optional = true }
 # The `watchdog` module: its ping task and the timeout of its roundtrip (doc_session.md SN6).
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["full"], optional = true }
 
 [features]
 bus-caller = ["dep:zbus", "nix/poll", "nix/user"]

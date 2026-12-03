@@ -10,7 +10,7 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-caller", "watchdog"] }
 futures-util = { workspace = true }
 serde = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 zbus = { workspace = true }
 

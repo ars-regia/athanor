@@ -23,7 +23,7 @@ gio-unix = { workspace = true }
 glib = { workspace = true }
 # O_NONBLOCK for /dev/rfkill, which std does not name.
 libc = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 wayland-client = { workspace = true }
 
