@@ -10,10 +10,15 @@ started by bar_session.py --client athanor-dock --window --pinnable over the flo
 - the dock knob and the preset apply live: auto-hide leaves only the strip, none and the
   bar preset remove the island, a bottom panel stands the dock upright, and a broken
   document falls back to the vendor layout without stopping the dock;
+- the toolkit dock (ATHANOR_DOCK_TOOLKIT=1) takes auto-hide as intellihide (doc_bar.md BR7):
+  under cosmic-comp, which has no athanor_dock_overlap_v1, it stays; under athanor-sulphur,
+  the scenarios of doc_shell_standard.md ST6 that need no pointer, a hidden dock being out
+  of the accessibility tree;
 - the dock stays within 48 MB PSS at rest (acceptance item 17).
 
-Dragging to reorder and the pointer on the auto-hide strip need a pointer the rig does not
-have: the unit tests of athanor-apps and athanor-dock, and the dev VM, cover them.
+Dragging to reorder, the pointer on the auto-hide strip and the pointer resting on an
+intellihidden dock's edge need a pointer the rig does not have: the unit tests of athanor-apps
+and athanor-dock, and the dev VM, cover them.
 """
 
 import os
@@ -59,6 +64,44 @@ def upright(app, Atspi):
     first, last = found
     detail = f"Launcher at ({first.x}, {first.y}), Applications at ({last.x}, {last.y})"
     return abs(first.x - last.x) <= 2 and last.y > first.y, detail
+
+
+def intellihide(apply, shows, gone):
+    """The toolkit dock under auto-hide, just applied: intellihide (doc_bar.md BR7; ST6)."""
+    if not under_athanor():
+        check(
+            "auto-hide without athanor_dock_overlap_v1: the dock stays",
+            not wait_for(gone("Launcher"), 3),
+        )
+        return
+    check(
+        "intellihide: with no window over it, the dock stays drawn",
+        not wait_for(gone("Launcher"), 5),
+    )
+    # A maximised window covers the dock, which reserves no zone; its own app id, so that it
+    # starts its own window. The window maps after Python and GTK start: 10 s to the hide.
+    cover = subprocess.Popen(["python3", WINDOW, "3", "maximized"])
+    check("intellihide: a window over the dock hides it", wait_for(gone("Launcher"), 10))
+    cover.terminate()
+    cover.wait()
+    check(
+        "intellihide: the window gone, the dock shows within 2 s",
+        wait_for(shows("Launcher"), 2),
+    )
+    apply(layout("float", "top", "visible"))
+    cover = subprocess.Popen(["python3", WINDOW, "3", "maximized"])
+    check(
+        "visible: a window over the dock leaves it drawn",
+        not wait_for(gone("Launcher"), 10),
+    )
+    apply(layout("float", "top", "auto-hide"))
+    check(
+        "switching to auto-hide under a window hides the dock, as starting in it does",
+        wait_for(gone("Launcher"), 3),
+    )
+    cover.terminate()
+    cover.wait()
+    check("and the window gone, the dock shows", wait_for(shows("Launcher"), 2))
 
 
 def main():
@@ -145,11 +188,14 @@ def main():
     )
 
     apply(layout("float", "top", "auto-hide"))
-    check(
-        "auto-hide: the island leaves for the strip within 2 s",
-        wait_for(gone("Launcher"), 2),
-    )
-    if under_athanor():
+    if os.environ.get("ATHANOR_DOCK_TOOLKIT") == "1":
+        intellihide(apply, shows, gone)
+    else:
+        check(
+            "auto-hide: the island leaves for the strip within 2 s",
+            wait_for(gone("Launcher"), 2),
+        )
+    if under_athanor() and os.environ.get("ATHANOR_DOCK_TOOLKIT") != "1":
         # The dock's strip is the one on-demand surface of the top layer here (AX7, #828), so
         # the cycle's first step reaches it and its second goes back to the window.
         def cycle():

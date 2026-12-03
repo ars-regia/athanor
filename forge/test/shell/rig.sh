@@ -1241,7 +1241,7 @@ bar-modules-e2e)
 dock-e2e)
     seed_bar "$out/seed-dock-e2e" float top visible light
     in_rig "$(rig_image)" env GTK_A11Y=atspi RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-dock-e2e \
-        RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic \
+        RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic ATHANOR_DOCK_TOOLKIT="${dock_tag:+1}" \
         RIG_HOLD="python3 /repo/forge/test/shell/dock_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 dock-e2e -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
