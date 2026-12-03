@@ -9,7 +9,7 @@ athanor-backup 0
 athanor-bar 12
 athanor-bus-api 0
 athanor-control-center 5
-athanor-controls 14
+athanor-controls 12
 athanor-dock 9
 athanor-edid 2
 athanor-fuzz-entries 17

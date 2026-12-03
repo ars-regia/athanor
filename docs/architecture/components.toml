@@ -677,7 +677,7 @@ area = "shell"
 status = "specified"
 spec = "doc_control_center.md"
 item = "CC5"
-purpose = "The GTK4 widgets of the detail pages and the panel's tiles, shared by the bar and the control center"
+purpose = "The athanor-sal widgets of the detail pages and the panel's tiles, shared by the bar, the control center and Settings"
 
 [[component]]
 path = "system/athanor-edid"
