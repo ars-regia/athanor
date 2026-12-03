@@ -5,6 +5,7 @@
 use std::ops::RangeInclusive;
 use wayland_client::globals::{BindError, GlobalListContents};
 use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Dispatch, EventQueue, Proxy, QueueHandle};
 
 use super::Shell;
@@ -42,6 +43,16 @@ impl Shell {
         U: Send + Sync + 'static,
     {
         bind(&self.registry, queue, version, data)
+    }
+
+    /// The `wl_surface` of the open surface `id`, for a request of a global bound through
+    /// [`Shell::bind_global`] that names it; `None` once it is closed. The driver keeps its
+    /// role, its buffers and its state: a request that changes them goes through the driver.
+    pub fn wl_surface(&self, id: super::SurfaceId) -> Option<WlSurface> {
+        self.surfaces
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.wl_surface().clone())
     }
 }
 
