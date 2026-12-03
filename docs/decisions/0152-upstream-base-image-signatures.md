@@ -104,8 +104,8 @@ What upstream signs, read on 2026-12-03:
   leaves `keys/upstream/` out of that comparison.
 - Limits kept: the check sets no bound on how old a signature may be, so a registry that serves
   an older digest the key signed passes it, and the card shows the digest for the maintainer to
-  judge. The transparency log is trusted through the Sigstore root built into cosign, whose version and
-  SHA-256 `scripts/ci/install-tools.sh` pins.
+  judge. The transparency log is trusted through the Sigstore root built into cosign, whose
+  version and SHA-256 `scripts/ci/install-tools.sh` pins.
 
 Not taken:
 
