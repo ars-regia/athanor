@@ -9,10 +9,9 @@ nested `AGENTS.md` with the rules of that area: read it before you change files 
 
 Athanor is an immutable, zero-trust Linux operating system shipped as a bootc image built on
 Fedora `base-atomic`. Its kernel, Azoth, is Fedora's kernel rebuilt with clang on the CachyOS
-base, with added hardening. Today the desktop runs on cosmic-comp with Athanor's own GTK4 shell;
-ADR-0141 moves it to Sulphur, its own compositor, and the Sal toolkit. The first target of 1.0 is
-an empty `forge/config/own-allow.txt` (ADR-0151); the file manager, its GTK file chooser and the
-keyring prompter follow in 1.1. The forge builds RPMs; the Rust crates form one Cargo workspace.
+base, with added hardening. The desktop runs today on cosmic-comp with Athanor's GTK4 shell;
+ADR-0141 moves it to Athanor's Sulphur compositor and Sal toolkit, and 1.0 first empties
+`forge/config/own-allow.txt` (ADR-0151). The forge builds RPMs; the Rust crates form one workspace.
 
 ## Checks
 
@@ -26,6 +25,7 @@ and `just check-deny` (`deny.toml`). Before a push, run what you changed:
 | Check | Command |
 | --- | --- |
 | Project checks | `python3 scripts/verify.py <check>...`; `--list` names them |
+| A crate | `cargo test -p <crate>`, which on the host needs mold and an x86-64-v3 CPU (`.cargo/config.toml`; the rig brings mold, not the CPU); one that links GTK: `forge/test/shell/rig.sh cargo test -p <crate>`, after `rig.sh build-image` |
 | Python tests | `python3 -B -m unittest discover -s <dir>/tests`, e.g. `scripts/tests`, `system/tests` |
 | Linters | `just lint`; `just format` rewrites, the `Justfile` through `just --unstable --fmt` |
 
@@ -55,7 +55,7 @@ hours: never use it as a check.
   history is never rewritten to translate it.
 - **Portable pipeline, GitHub as glue.** Logic lives in scripts in the repository; workflow
   YAML only checks out, calls them and uploads their output (`.github/workflows/AGENTS.md`).
-  Prefer a standard mechanism (OCI, a file on disk) over one that exists only on GitHub. Every
+  No hard-coded registry owner; prefer OCI or a file on disk to a GitHub-only mechanism. Every
   verifier outside the pipeline trusts only the project key; the keyless signature is a build
   record that only in-pipeline checks before the release signing step may verify (ADR-0096).
 - **No attribution.** No model names, "Generated with" lines, co-author trailers or session
