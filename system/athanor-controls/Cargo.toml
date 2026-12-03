@@ -20,7 +20,7 @@ athanor-sal = { path = "../athanor-sal", optional = true }
 athanor-services = { path = "../athanor-services" }
 glib = { workspace = true }
 gtk4 = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["full", "rt", "sync"] }
 tracing = { workspace = true }
 
 # The GTK pages on a display: GTK is in their tree only with the gtk feature.

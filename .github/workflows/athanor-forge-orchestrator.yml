@@ -100,7 +100,7 @@ jobs:
       # cosign verifies the signature of every hash tag the registry has (issue #1176): the
       # locked flake's, as the package builds sign with.
       - name: ❄️ Install Nix (Bedrock Cache)
-        uses: cachix/install-nix-action@ba0dd844c9180cbf77aa72a116d6fbc515d0e87b # v27
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: "experimental-features = nix-command flakes"
 

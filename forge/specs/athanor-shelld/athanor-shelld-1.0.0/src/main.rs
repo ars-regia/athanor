@@ -10,6 +10,15 @@ use std::process::ExitCode;
 use athanor_shelld::server::{self, Config};
 use athanor_unit::{crash_loop, journal, notify, sandbox};
 
+/// Installs the panic hook and the journal logger, then either records the exit of a failed
+/// run (`--record-exit`, from `SERVICE_RESULT`) or starts the daemon. A start marks the run as
+/// started in the crash-loop record, which counts a previous run whose end was never recorded
+/// as a failure; once `crash_loop::given_up` holds, it reports ready and exits with success so
+/// that the unit settles instead of restarting. Otherwise it creates the state
+/// directory, checks that the process has one thread, confines it with Landlock, and runs
+/// `serve` on a current-thread runtime. Every failure is logged; each ends the process with
+/// `ExitCode::FAILURE`, except a failure to report ready on the give-up path, after which the
+/// process still exits with success.
 fn main() -> ExitCode {
     athanor_unit::panic::install();
     journal::init();
@@ -84,6 +93,10 @@ fn main() -> ExitCode {
     runtime.block_on(serve(state_dir))
 }
 
+/// Serves both names on the session bus, reports ready to systemd, starts the watchdog on the
+/// serving connection, then waits for ever. Returns `ExitCode::FAILURE` only when the daemon
+/// cannot start (`server::start`, a name already owned included) or cannot report ready; the
+/// system bus address is the fixed one (`system_address: None`).
 async fn serve(state_dir: PathBuf) -> ExitCode {
     let builder = zbus::connection::Builder::session();
     let query = zbus::connection::Builder::session();
@@ -122,6 +135,11 @@ fn xdg_absolute(value: Option<OsString>) -> Option<PathBuf> {
 
 /// `$XDG_STATE_HOME/athanor/shelld` for the do-not-disturb switch, and the crash-loop record
 /// in the unit's runtime directory.
+///
+/// The state directory falls back to `$HOME/.local/state` when `XDG_STATE_HOME` is unset,
+/// empty or relative; the record is `failures` in `RUNTIME_DIRECTORY`, else in
+/// `$XDG_RUNTIME_DIR/athanor-shelld`. `None` when no absolute state or runtime directory can be
+/// formed.
 fn dirs() -> Option<(PathBuf, PathBuf)> {
     let state = xdg_absolute(env::var_os("XDG_STATE_HOME"))
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))

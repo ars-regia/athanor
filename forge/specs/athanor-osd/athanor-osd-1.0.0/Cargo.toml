@@ -18,7 +18,7 @@ athanor-style = { path = "../../../../system/athanor-style", default-features = 
 athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop"] }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 glib = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 wayland-client = { workspace = true }
 zbus = { workspace = true }

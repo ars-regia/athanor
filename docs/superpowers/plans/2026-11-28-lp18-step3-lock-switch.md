@@ -45,8 +45,10 @@ Also `docs/architecture/doc_session.md` SN3, SN6 and SN15; `docs/architecture/do
 
 ### 3. Sulphur allow-list and verify.py
 
-- `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients` (`:21`): remove `/usr/bin/cosmic-greeter cosmic-greeter-locker.scope ext_session_lock_manager_v1`.
-- `scripts/verify.py` (`#UPSTREAM` at `:3305` and #1560's `cosmic-greeter-locker.scope` transient-scope exemption): remove `"/usr/bin/cosmic-greeter": "cosmic-greeter-locker.scope"` and the matching unit-origin exemption test/entry once no shipped allow-list line uses it.
+- `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients` (`:21`): replace `/usr/bin/cosmic-greeter cosmic-greeter-locker.scope ext_session_lock_manager_v1` with `/usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1`, the grant of the global to the new locker (the unit's `ExecStart=` is `/usr/bin/athanor-lock`); without that line Sulphur refuses `ext_session_lock_manager_v1` to the new lock and the session cannot be locked. Update the comment above the line, which names the locker as an upstream client.
+- `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/identity.rs`: remove the `/usr/bin/cosmic-greeter` entry of the `TRANSIENT` constant (`:332`, the hard-coded exemption for a unit that is a scope), and update its test "Only the locker locks the session" (`:1110`) and the fixtures that name `cosmic-greeter-locker.scope` in the same file (`:972`, `:1113`, `:1141`, `:1162`) to the `athanor-lock.service` line.
+- `forge/specs/athanor-sulphur/tests/test_compositor_session.py` (`:411`) and `scripts/tests/test_verify_allow_list.py` (`:766`): replace the `cosmic-greeter-locker.scope` fixture with `athanor-lock.service`.
+- `scripts/verify.py` (`UPSTREAM` at `:3303`): remove `"/usr/bin/cosmic-greeter": "cosmic-greeter-locker.scope"` once no shipped allow-list line uses it. The matching exemption for a unit that is a scope is the `TRANSIENT` constant of `identity.rs` above, not a `verify.py` entry.
 
 ### 4. Dev VM acceptance
 
@@ -58,6 +60,6 @@ Also `docs/architecture/doc_session.md` SN3, SN6 and SN15; `docs/architecture/do
 
 ## Verification and Rollback
 
-- **Repo checks:** `python3 scripts/verify.py --known-red-base origin/iso-v0 services pam allow-list separated-units unit-origin line-citations`, `python3 -B -m unittest discover -s forge/specs/athanor-system-config/tests`, `python3 -B -m unittest discover -s forge/scripts/tests`, `python3 -B -m unittest discover -s scripts/tests`.
+- **Repo checks:** `python3 scripts/verify.py --known-red-base origin/iso-v0 services pam allow-list separated-units line-citations`, `python3 -B -m unittest discover -s forge/specs/athanor-system-config/tests`, `python3 -B -m unittest discover -s forge/scripts/tests`, `python3 -B -m unittest discover -s scripts/tests`.
 - **VM & Laptop:** `scripts/devvm/lock-acceptance.sh` and `scripts/devvm/default-session-acceptance.sh` green, followed by maintainer judgement on the reference laptop before merge (LP18).
 - **Rollback:** re-enabling `cosmic-greeter` as the session locker is a single revert of this commit.

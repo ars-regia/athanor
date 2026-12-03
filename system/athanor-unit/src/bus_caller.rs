@@ -24,7 +24,7 @@
 //! [`admit_pidfd`] runs steps 2 to 5 for a process that is no peer of the bus, known by a pidfd
 //! and its pid, such as a Wayland client by `SO_PEERPIDFD` (doc_own_stack.md OS4, #1560). Step 1
 //! has no equivalent there and needs none: the verified user's systemd places only the user's
-//! processes in its units.
+//! processes in its units, so a lookup answered by any other manager is refused at step 2.
 
 use std::future::Future;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -280,7 +280,9 @@ impl OnBus<'_> {
         }
     }
 
-    async fn property(
+    /// The property `name` of `interface` of the object at `path` of `manager`: one call, which
+    /// [`unit_from`] makes once for each property it reads.
+    pub async fn property(
         &self,
         manager: Manager<'_>,
         path: &OwnedObjectPath,
@@ -313,6 +315,33 @@ const UNIT: &str = "org.freedesktop.systemd1.Unit";
 
 fn convert(name: &str, e: zbus::Error) -> String {
     format!("{name}: {e}")
+}
+
+/// The [`Unit`] of four properties, `MainPID`, `ExecStart`, `FragmentPath` and `DropInPaths`,
+/// each asked of `property` by interface and name, one after the other: [`OnBus`] asks each in
+/// one call, and a caller that bounds each call wraps `property`.
+pub async fn unit_from<F, Fut>(property: F) -> Result<Unit, String>
+where
+    F: Fn(&'static str, &'static str) -> Fut,
+    Fut: Future<Output = Result<OwnedVariant, String>>,
+{
+    let main_pid =
+        u32::try_from(property(SERVICE, "MainPID").await?).map_err(|e| convert("MainPID", e))?;
+    let exec_start = Vec::<Exec>::try_from(property(SERVICE, "ExecStart").await?)
+        .map_err(|e| convert("ExecStart", e))?
+        .into_iter()
+        .map(|exec| exec.0)
+        .collect();
+    let fragment_path = String::try_from(property(UNIT, "FragmentPath").await?)
+        .map_err(|e| convert("FragmentPath", e))?;
+    let drop_in_paths = Vec::<String>::try_from(property(UNIT, "DropInPaths").await?)
+        .map_err(|e| convert("DropInPaths", e))?;
+    Ok(Unit {
+        main_pid,
+        exec_start,
+        fragment_path,
+        drop_in_paths,
+    })
 }
 
 impl Questions for OnBus<'_> {
@@ -371,25 +400,7 @@ impl Questions for OnBus<'_> {
     }
 
     async fn unit(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<Unit, String> {
-        let main_pid = self.main_pid(manager, path).await?;
-        let exec_start =
-            Vec::<Exec>::try_from(self.property(manager, path, SERVICE, "ExecStart").await?)
-                .map_err(|e| convert("ExecStart", e))?
-                .into_iter()
-                .map(|exec| exec.0)
-                .collect();
-        let fragment_path =
-            String::try_from(self.property(manager, path, UNIT, "FragmentPath").await?)
-                .map_err(|e| convert("FragmentPath", e))?;
-        let drop_in_paths =
-            Vec::<String>::try_from(self.property(manager, path, UNIT, "DropInPaths").await?)
-                .map_err(|e| convert("DropInPaths", e))?;
-        Ok(Unit {
-            main_pid,
-            exec_start,
-            fragment_path,
-            drop_in_paths,
-        })
+        unit_from(|interface, name| self.property(manager, path, interface, name)).await
     }
 }
 
@@ -718,6 +729,30 @@ mod tests {
         fake.caller.pid = None;
         fake.caller.pidfd = false;
         assert_eq!(by_pidfd(&fake, PID), Ok(()));
+    }
+
+    /// `admit_pidfd` reads no uid of the process: it relies on the user's own systemd, which
+    /// places only the user's processes in its units. The same unit lookup, answered by a
+    /// manager of another user, whether the bus or the system's systemd says so, or by one whose
+    /// user the bus does not give, is refused (#1714).
+    #[test]
+    fn a_process_known_by_its_pidfd_is_placed_only_by_the_user_s_own_manager() {
+        let check = |fake: &Fake, why: &str| {
+            let error = by_pidfd(fake, PID).expect_err("refused");
+            assert!(error.contains(why), "{error}");
+        };
+        // The fake places the process in the portal's unit whoever its manager is.
+        assert_eq!(by_pidfd(&Fake::portal(), PID), Ok(()));
+        let ours = nix::unistd::getuid().as_raw();
+        let mut another = Fake::portal();
+        another.manager.uid = Some(ours + 1);
+        check(&another, "of org.freedesktop.systemd1 is user");
+        let mut unknown = Fake::portal();
+        unknown.manager.uid = None;
+        check(&unknown, "of org.freedesktop.systemd1 is user None");
+        let mut elsewhere = Fake::portal();
+        elsewhere.manager_unit = format!("user@{}.service", ours + 1);
+        check(&elsewhere, "runs in");
     }
 
     #[test]

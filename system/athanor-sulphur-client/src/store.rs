@@ -333,7 +333,9 @@ pub(crate) mod tests {
     }
 
     /// What another process does in the tests below: `hold <dir>` takes the lock, says so and
-    /// keeps it; `count <dir> <n>` adds one to `count` of `f.toml` `n` times, a lock each.
+    /// keeps it; `count <dir> <n>` adds one to `count` of `f.toml` `n` times, a lock each, and
+    /// tries again after `Error::Locked`, which writes nothing: two writers in a tight loop can
+    /// keep one off the lock for longer than `LOCK_BOUND`, and the test is about lost changes.
     #[test]
     #[ignore = "run by the tests below in a process of its own"]
     fn child() {
@@ -353,13 +355,17 @@ pub(crate) mod tests {
             ["count", dir, times] => {
                 let store = Store::at(PathBuf::from(dir));
                 for _ in 0..times.parse::<u32>().expect("times") {
-                    store
-                        .update("f.toml", |_, table| {
+                    loop {
+                        let done = store.update("f.toml", |_, table| {
                             let count = table.get("count").and_then(Value::as_integer);
                             table.insert("count".into(), Value::Integer(count.unwrap_or(0) + 1));
                             Ok(())
-                        })
-                        .expect("update");
+                        });
+                        match done {
+                            Err(Error::Locked { .. }) => continue,
+                            other => break other.expect("update"),
+                        }
+                    }
                 }
             }
             other => panic!("unknown job {other:?}"),

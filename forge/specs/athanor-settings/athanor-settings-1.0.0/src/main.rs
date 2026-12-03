@@ -12,6 +12,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -109,14 +110,31 @@ fn data_home(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
 }
 
-/// The user configuration and data directories SE6 grants for writing when present (`doc_settings.md:67-71`).
+/// The user configuration and data directories SE6 grants for writing (`doc_settings.md:68-70`).
 /// The preference store directory comes from `athanor_sulphur_client::store::Store` (ADR-0150).
+/// `$XDG_CONFIG_HOME/autostart` (`doc_settings.md:71`), a persistence path of TM3, is not
+/// granted yet: its grant comes back with the Autostart page that writes there (SD10).
 fn se6_write_dirs(dirs: &Dirs, data_home: Option<&Path>) -> Vec<PathBuf> {
-    let mut paths = vec![dirs.config.join("athanor"), dirs.config.join("autostart")];
+    let mut paths = vec![dirs.config.join("athanor")];
     if let Some(data) = data_home {
         paths.push(data.join("backgrounds"));
     }
     paths
+}
+
+/// Creates each of `paths` that is missing, as `Store::dir_for_confinement` creates the store
+/// (mode 0755, its missing parents included), so that Landlock has a directory to grant for a
+/// user who has none yet: once confined, Settings could not create it. Inside the unit,
+/// `ConfigurationDirectory=` and `ExecStartPre=` have made them already; this covers a run
+/// outside it. One that cannot be created is reported and stays ungranted, as
+/// `dirs::existing` skips a missing path: the grant never widens to a parent.
+fn create_se6_dirs(paths: &[PathBuf]) {
+    for path in paths {
+        if let Err(error) = fs::DirBuilder::new().recursive(true).mode(0o755).create(path) {
+            let error = dirs::not_granted(path, error);
+            tracing::warn!(%error, "cannot create an SE6 directory");
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -144,9 +162,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     // SE6: before any thread. Grants the runtime state and dconf flag, fontconfig's cache, and
-    // any existing SE6 user configuration/data directories (`doc_settings.md:65-73`).
+    // the SE6 user configuration/data directories, created first when missing
+    // (`doc_settings.md:65-73`).
     let mut write = dirs::private_dirs(&dirs.runtime, &["athanor-settings", "dconf"]);
     let mut se6 = se6_write_dirs(&dirs, data_home(|name| env::var_os(name)).as_deref());
+    create_se6_dirs(&se6);
     match Store::from_env().and_then(|store| store.dir_for_confinement()) {
         Ok(store_dir) => se6.push(store_dir),
         Err(err) => tracing::warn!(
@@ -335,9 +355,46 @@ mod tests {
             se6_write_dirs(&dirs, data.as_deref()),
             vec![
                 PathBuf::from("/home/ada/.config/athanor"),
-                PathBuf::from("/home/ada/.config/autostart"),
                 PathBuf::from("/home/ada/.local/share/backgrounds"),
             ]
         );
+    }
+
+    #[test]
+    fn se6_write_dirs_are_created_and_granted_for_a_fresh_home() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock after 1970")
+            .as_nanos();
+        let home = env::temp_dir().join(format!(
+            "athanor-settings-fresh-home-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir(&home).expect("create the test home");
+        let vars = |name: &str| match name {
+            "HOME" => Some(home.clone().into_os_string()),
+            "XDG_RUNTIME_DIR" => Some(OsString::from("/run/user/1000")),
+            _ => None,
+        };
+        let dirs = Dirs::from_vars("athanor-settings", vars).expect("dirs");
+        let se6 = se6_write_dirs(&dirs, data_home(vars).as_deref());
+        assert!(se6.iter().all(|dir| !dir.exists()), "the home lacks them");
+        let paths: Vec<&Path> = se6.iter().map(PathBuf::as_path).collect();
+        assert!(dirs::existing(&paths, dirs::owned_dir).is_empty());
+
+        create_se6_dirs(&se6);
+        assert!(se6.iter().all(|dir| dir.is_dir()), "created: {se6:?}");
+        assert_eq!(dirs::existing(&paths, dirs::owned_dir).len(), se6.len());
+        fs::remove_dir_all(&home).expect("remove the test home");
+
+        // A file where `.config` belongs: the directory beneath it cannot be created, and it
+        // is left ungranted, with no parent granted in its place.
+        fs::create_dir(&home).expect("create the test home");
+        fs::write(home.join(".config"), "").expect("a file in place of .config");
+        let blocked = vec![dirs.config.join("athanor")];
+        create_se6_dirs(&blocked);
+        let blocked_paths: Vec<&Path> = blocked.iter().map(PathBuf::as_path).collect();
+        assert!(dirs::existing(&blocked_paths, dirs::owned_dir).is_empty());
+        fs::remove_dir_all(&home).expect("remove the test home");
     }
 }

@@ -1,16 +1,30 @@
 //! Where a picture comes from when it is named rather than sent (doc_bar.md BR4): an icon
 //! name of the theme or a local file, never a remote URL.
 
+/// A picture named by `app_icon` or `image-path`, as [`parse`] accepted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Icon {
+    /// An icon-theme name: 1 to 128 ASCII letters, digits, `-`, `_`, `.` or `+`, not starting
+    /// with `.`.
     Name(String),
+    /// An absolute local path, percent-decoded when it came as a `file://` URI, with no `..`
+    /// component and no control character. Its existence is not checked.
     File(String),
 }
 
+/// The longest icon name accepted, in bytes.
 const NAME_BYTES: usize = 128;
+/// The longest local path accepted, in bytes; a `file://` URI is measured once decoded.
 const PATH_BYTES: usize = 4096;
 
 /// `app_icon`, or the `image-path` hint. `None` for anything else, empty included.
+///
+/// A value starting with `/` is a local path. After `file://`, the rest is percent-decoded and
+/// must then be an absolute path: `file:///a` is accepted and `file://host/a` refused, but an
+/// escaped slash counts once decoded, so `file://%2Fetc/x` is accepted as `/etc/x`. Either path
+/// then passes the checks of [`Icon::File`] or is refused. Any other value must be an icon
+/// name; any other scheme, a relative path, a malformed percent escape and an escape that
+/// decodes to invalid UTF-8 are refused.
 #[must_use]
 pub fn parse(value: &str) -> Option<Icon> {
     if let Some(rest) = value.strip_prefix("file://") {

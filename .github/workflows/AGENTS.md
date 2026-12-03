@@ -8,27 +8,30 @@ adds, deletes or renames one, PB12's included, edits that table in the same pull
 (`python3 scripts/verify.py docs`).
 
 - **YAML is glue.** Logic lives in scripts under the repository (`system/*.sh`,
-  `forge/scripts/`, `scripts/`); a `run:` block is a few lines that call them. Steps exchange
-  data through files in a known directory, not only through `$GITHUB_OUTPUT` or artifacts.
-  Prefer a standard mechanism (OCI, cosign with a key, a file on disk) to one that exists
-  only on GitHub.
+  `forge/scripts/`, `scripts/`); a `run:` block is at most about five lines that call them
+  (`doc_pipeline.md`, section 1 principle 6 and section 9), and known exceptions exist. Steps
+  exchange data through files in a known directory, not only through `$GITHUB_OUTPUT` or
+  artifacts. Prefer a standard mechanism (OCI, a file on disk) to one that exists only on
+  GitHub.
 - **No literal registry owner.** Images come from `REGISTRY_HOST` and the repository owner,
   never `ghcr.io/ars-regia` written out (`verify.py registry`).
-- **Stop and ask** before changing a job that uses the `signing-kernel`, `signing-images`
-  or `signing` environment, or the secrets they hold (`docs/operations/secrets.md`).
+- **Stop and ask** before changing a job that uses the `signing-kernel`, `signing-images`, `signing`
+  or `release` environment (`promote-stable.yml`), or their secrets (`docs/operations/secrets.md`).
 - **Signing secrets go by name, never `secrets: inherit`.** A signing job reads its secret only
-  in the `env` of the step that runs a sign script, in a workflow that is not `workflow_call`;
-  signing jobs live in `athanor-forge-orchestrator.yml` (`verify.py workflows`, D43).
+  in the `env` of the step that runs a sign script, in a workflow an event starts, never a
+  `workflow_call` one: `nvidia-kmod-sign` is in `athanor-forge-orchestrator.yml` and
+  `sign-images` in `release.yml` (`verify.py workflows`, D43).
 - **Never hide a failure.** No `|| true`, no `continue-on-error`. The existing `|| true` are
   known debt, not a model (`grep -n '|| true' .github/workflows/*.yml`).
+- **Also enforced:** top-level `permissions:`, actions pinned by full sha, no cache on a release
+  path (PL10), self-hosted runners only for this repository's code (PQ3).
 - **A step with only `name:`** makes GitHub reject the whole file, and an empty
   `if ...; then` / `fi` is a bash syntax error. `verify.py workflows` catches both.
 - **Never send logs to an external service.** Use `actions/upload-artifact` and
   `$GITHUB_STEP_SUMMARY`.
-- **Keep the required checks running on every pull request**: `gate` on
-  `iso-v0`, `Kernel gate` on `main` (`kernel-build.yml` no longer runs on pull requests, so no pull request to `main` can satisfy it until #1377 retires the branch) (`.github/settings/branch-protection.json`), and
-  `gate` through the `product-branches` ruleset (`rulesets.json`), and on every merge group:
-  the merge queue of `iso-v0` (`product-queue`, ADR-0137) waits for `gate` of `merge_group`.
+- **Keep the required checks running on every pull request.** `iso-v0`: `gate` of `pr.yml`
+  (`branch-protection.json`, `product-branches`), and on every merge group (`product-queue`,
+  ADR-0137). `main`: `gate`, and `Kernel gate`, which no pull request produces until #1377.
 - **A workflow on a non-default branch is not registered** until a push matches its
   trigger; `gh workflow run` answers 404 before that.
 
@@ -36,13 +39,12 @@ adds, deletes or renames one, PB12's included, edits that table in the same pull
 
 - A run waiting on a signing environment holds its concurrency group and blocks newer runs:
   ask the maintainer to approve or cancel it.
-- A push to `kernel-build.yml` while a Kernel Build runs cancels that build (its concurrency
-  group cancels in progress).
 - A squash of a stacked pull request can silently revert commits outside the stack: after a
   synthetic merge, diff those commits.
-- The Nix builder container has no Node: JavaScript actions run outside it.
-- System Image Check on a pull request mounts the published tier overlays, not the pull
-  request's specs: prove a spec change with a rebuilt tier overlay.
+- A push to `kernel-build.yml` cancels a running Kernel Build; System Image Check mounts the
+  published tier overlays, not the pull request's specs (`forge/specs/azoth/AGENTS.md`,
+  `system/AGENTS.md`).
+- The Nix builder runs under podman, never as a job `container:` (`rust-security-audit.yml`).
 
 ## Checks
 

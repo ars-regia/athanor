@@ -10,7 +10,7 @@
 # schbench is not in the Fedora repos: from source at the pinned commit, its GitHub
 # archive pinned by hash like Firecracker below, in a separate
 # stage so that gcc stays out of the image.
-FROM registry.fedoraproject.org/fedora:45@sha256:806e6bc4b2f302baca3b0f53382416888f6ad46476063a2b47e72fc29968ae25 AS schbench
+FROM registry.fedoraproject.org/fedora:45@sha256:9a25fbd290b867469a9da1ba235b81a41fdde57e007532efb25c34ccde0442ed AS schbench
 ARG SCHBENCH_COMMIT=24e32b8ef67cbafb0761aed68747d90a291767ae
 ARG SCHBENCH_SHA256=cd8b7192f48bc51e2d7b78d77c2458a327b99558ce314cfbd240e3e53db57e17
 RUN printf 'install_weak_deps=False\nkeepcache=False\n' >> /etc/dnf/dnf.conf
@@ -22,7 +22,7 @@ RUN bash /tmp/lock/lock.sh install /tmp/lock/schbench.lock \
     && make -C "/tmp/schbench-${SCHBENCH_COMMIT}" \
     && install -m 755 "/tmp/schbench-${SCHBENCH_COMMIT}/schbench" /usr/local/bin/schbench
 
-FROM registry.fedoraproject.org/fedora:45@sha256:806e6bc4b2f302baca3b0f53382416888f6ad46476063a2b47e72fc29968ae25
+FROM registry.fedoraproject.org/fedora:45@sha256:9a25fbd290b867469a9da1ba235b81a41fdde57e007532efb25c34ccde0442ed
 
 RUN printf 'install_weak_deps=False\nkeepcache=False\n' >> /etc/dnf/dnf.conf
 

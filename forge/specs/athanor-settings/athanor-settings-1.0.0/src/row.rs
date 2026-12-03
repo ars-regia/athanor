@@ -1,7 +1,7 @@
 //! Preference-row helpers built from Sal's existing widgets (doc_settings.md SE3), shared by
 //! pages until Sal adds a dedicated general preference row.
 
-use athanor_sal::{Kind, Ui, WidgetId, Wrap};
+use athanor_sal::{Kind, Slider, Ui, WidgetId, Wrap};
 
 use crate::look::Look;
 
@@ -80,6 +80,7 @@ pub fn drop_down(
 }
 
 /// A preference row with a trailing slider, returning the slider's id when its bounds are valid.
+/// Bounds the slider refuses add nothing, not even the row.
 #[allow(clippy::too_many_arguments)]
 pub fn slider(
     ui: &mut Ui,
@@ -92,6 +93,7 @@ pub fn slider(
     step: f64,
     value: f64,
 ) -> Option<WidgetId> {
+    Slider::new(title, min, max, step, value)?;
     let row = row_frame(ui, parent, look, title, note);
     ui.slider(row, title, min, max, step, value)
 }
@@ -152,6 +154,17 @@ mod tests {
 
         let fld = field(&mut ui, Ui::ROOT, &look, "Name", None, "athanor");
         assert_eq!(ui.field_text(fld).as_deref(), Some("athanor"));
+    }
+
+    #[test]
+    fn a_slider_with_invalid_bounds_adds_no_row() {
+        let (mut ui, look) = test_ui();
+        let before = ui.widget(Ui::ROOT).children.len();
+        for (min, max, step) in [(10.0, 0.0, 1.0), (0.0, 10.0, 0.0), (0.0, f64::NAN, 1.0)] {
+            let added = slider(&mut ui, Ui::ROOT, &look, "Volume", None, min, max, step, 0.0);
+            assert_eq!(added, None, "{min} {max} {step}");
+        }
+        assert_eq!(ui.widget(Ui::ROOT).children.len(), before, "no row was added");
     }
 
     #[test]
