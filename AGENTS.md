@@ -9,23 +9,23 @@ nested `AGENTS.md` with the rules of that area: read it before you change files 
 
 Athanor is an immutable, zero-trust Linux operating system shipped as a bootc image built on
 Fedora `base-atomic`. Its kernel, Azoth, is Fedora's kernel rebuilt with clang on the CachyOS
-base, with added hardening. The desktop runs on Sulphur, Athanor's own compositor, with the shell
-on the Sal toolkit; COSMIC and the last GTK4 programs leave before 1.0 (ADR-0141). The forge builds
-Athanor's packages as RPMs; the Rust crates of the shell and of the platform services form one
-Cargo workspace.
+base, with added hardening. Today the desktop runs on cosmic-comp with Athanor's own GTK4 shell;
+ADR-0141 moves it to Sulphur, its own compositor, and the Sal toolkit. The first target of 1.0 is
+an empty `forge/config/own-allow.txt` (ADR-0151); the file manager, its GTK file chooser and the
+keyring prompter follow in 1.1. The forge builds RPMs; the Rust crates form one Cargo workspace.
 
 ## Checks
 
 `just check` is the gate every pull request passes (`Justfile`). It requires `actionlint`, `zizmor`,
 `shellcheck`, `ruff`, `cargo-deny`, `cargo-machete`, `skopeo`, `cosign`, `registry` and, with
-`ATHANOR_INSTALL_SEMGREP=1`, `semgrep`; `scripts/ci/install-tools.sh` installs all but `skopeo`
-and `podman`. Without `ksvalidator` `verify.py kickstart` notes it locally and fails in CI. It runs `just check-syntax`, every `verify.py` check, Semgrep on `.semgrep/`, the
-kernel profile, the Calmo palette, every `test_*.py` directory, the Rust workspace and `just check-deny` (`deny.toml`). Before a push, run what you changed:
+`ATHANOR_INSTALL_SEMGREP=1`, `semgrep`; `scripts/ci/install-tools.sh` installs these except
+`shellcheck` and `skopeo`. It runs `just check-syntax`, every `verify.py` check, Semgrep on
+`.semgrep/`, the kernel profile, the Calmo palette, every `test_*.py` directory, the Rust workspace
+and `just check-deny` (`deny.toml`). Before a push, run what you changed:
 
 | Check | Command |
 | --- | --- |
 | Project checks | `python3 scripts/verify.py <check>...`; `--list` names them |
-| A crate | `cargo test -p <crate>`, which on the host needs mold and an x86-64-v3 CPU (`.cargo/config.toml`; the rig brings mold, not the CPU); one that links GTK: `forge/test/shell/rig.sh cargo test -p <crate>`, after `rig.sh build-image` |
 | Python tests | `python3 -B -m unittest discover -s <dir>/tests`, e.g. `scripts/tests`, `system/tests` |
 | Linters | `just lint`; `just format` rewrites, the `Justfile` through `just --unstable --fmt` |
 
@@ -36,7 +36,7 @@ hours: never use it as a check.
 ## Inviolable rules
 
 - **Least privilege for services.** Every shipped service sets `NoNewPrivileges=yes` or a
-  `CapabilityBoundingSet=` without `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_DAC_OVERRIDE` or
+  `CapabilityBoundingSet=` allow-list without `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_DAC_OVERRIDE` or
   `CAP_SYS_PTRACE` (TM8, `verify.py services`). A confined application never writes the TM3
   persistence paths. Never `chmod 777`, run as root directly, or bypass IPE or Landlock.
 - **No fake security.** Cryptography, token validation, hashes and attestation are real or
@@ -55,10 +55,9 @@ hours: never use it as a check.
   history is never rewritten to translate it.
 - **Portable pipeline, GitHub as glue.** Logic lives in scripts in the repository; workflow
   YAML only checks out, calls them and uploads their output (`.github/workflows/AGENTS.md`).
-  No hard-coded registry owner; prefer a standard mechanism (OCI, a file on disk) over one
-  that exists only on GitHub. Every verifier outside the pipeline trusts only the project key;
-  the keyless signature is a build record that only in-pipeline checks before the release
-  signing step may verify (ADR-0096).
+  Prefer a standard mechanism (OCI, a file on disk) over one that exists only on GitHub. Every
+  verifier outside the pipeline trusts only the project key; the keyless signature is a build
+  record that only in-pipeline checks before the release signing step may verify (ADR-0096).
 - **No attribution.** No model names, "Generated with" lines, co-author trailers or session
   links in code, commits, pull requests or documents.
 - **One logical change per commit.** Report unrelated problems instead of fixing them in
@@ -68,14 +67,14 @@ hours: never use it as a check.
   is merged or closed, and reviewers' findings on open ones are closed before new work begins.
   A branch without an open pull request is merged, archived as tag `archive/<branch>`, or deleted.
 - **Every class of defect an audit finds becomes an automatic check** in the pull request that
-  fixes it, or an issue that names the check to add while ADR-0151 freezes new `verify.py` and CI
-  work until `forge/config/own-allow.txt` is empty (`verify.py own`). Audit reports stay outside
-  the public repository. When audits run: `docs/operations/audits.md`.
+  fixes it, or an issue that names the check to add: ADR-0151 freezes `verify.py`, CI and
+  documentation hygiene work until the first target of 1.0 is met, unless it blocks a merge. Audit
+  reports stay outside the public repository. When audits run: `docs/operations/audits.md`.
 
 ## Stop and ask before editing
 
-- Signing, keys, Secure Boot and MOK, polkit, authentication (ADR-0138), cryptography and attestation
-  (two-person review, `contributing.md`): the paths are in the area `AGENTS.md` files.
+- Signing, keys, Secure Boot and MOK, polkit, authentication (ADR-0138), cryptography and
+  attestation (two-person review, `contributing.md`): the paths are in the area `AGENTS.md` files.
 - Migrations of data or on-disk state, and anything destructive: force push, history
   rewrite, `git reset --hard`, deleting branches, tags, releases or registry images.
 - Never push to `iso-v0` or `main` directly: every change lands through a pull request.
@@ -87,7 +86,8 @@ variable's name, not its content.
 ## Read before editing
 
 - The specification of the area, `docs/architecture/doc_<area>.md`. Only an approved
-  revision may be implemented (ADR-0074), or a small amendment in its code's pull request (ADR-0145).
+  revision may be implemented (ADR-0074), or a small amendment in the pull request of its code
+  (ADR-0145): never a new component, a loosened rule, a stop-and-ask area or an inviolable rule.
 - The decision records that touch it, from `docs/decisions/README.md`.
 - The component's entry in `docs/architecture/components.toml`.
 - `docs/operations/contributing.md`: the unit of work, review, red CI.

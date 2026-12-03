@@ -26,18 +26,19 @@ pipeline and installation; the image is specified in
 - **Only `athanor-sulphur-client` depends on COSMIC** or reads its configuration
   (`verify.py boundary`), besides `forge/tools/calmo-cosmic-theme/`. The other exceptions are
   three files of athanor-sulphur under `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/`,
-  which depend on no COSMIC crate (`doc_shell.md` SH2): `src/xkb_config.rs` reads cosmic-comp's keyboard layouts
-  (`doc_own_stack.md` decision 27), `src/screen_filter.rs` its colour filter (decision 28), and
+  which depend on no COSMIC crate (`doc_shell.md` SH2): `src/xkb_config.rs` reads cosmic-comp's
+  keyboard layouts (`doc_own_stack.md` decision 27), `src/screen_filter.rs` its colour filter
+  (decision 28), and
   `src/bindings/cosmic.rs` calls cosmic-settings-daemon for the volume, brightness and
   screen-reader keys (decision 29). The first two leave as their families move to the preference store under `$XDG_CONFIG_HOME/athanor/sulphur/` (ADR-0150), which only `athanor-sulphur-client` writes; `src/focus_theme.rs` already has, and reads the store.
 - **The polkit subject identifies the caller**, not the bus connection, and every action the
   code checks is declared in a `.policy` file (`verify.py polkit polkit-subject`).
 - **Shared dependency versions** come from `[workspace.dependencies]` in the root `Cargo.toml`;
   a version only one crate uses (Sal, `athanor-fuzz-entries`) may be its own. The `workspace-deps`
-  check, in progress, will enforce it.
-- **`system/.gitignore` hides, among others, `output`, `test_*/`, `*.log`, `logs_*`, `mnt_*/` and `ctr_id` at
-  any depth.** After adding files, run `git status --porcelain --ignored -- <dir>` and add a
-  narrow negation for anything it hides.
+  check arrives with #1713.
+- **`system/.gitignore` hides, among others, `output`, `test_*/`, `*.log`, `logs_*`, `mnt_*/` and
+  `ctr_id` at any depth.** After adding files, run `git status --porcelain --ignored -- <dir>` and
+  add a narrow negation for anything it hides.
 - **System Image Check on a pull request** mounts the published tier overlays, not the pull
   request's specs: prove a spec change with a rebuilt tier overlay.
 - **The image signs nothing.** The `Containerfile` takes the vmlinuz signed for Secure Boot
@@ -50,7 +51,8 @@ pipeline and installation; the image is specified in
 python3 scripts/verify.py paths shipped polkit polkit-subject boundary panics
 python3 -B -m unittest discover -s system/tests
 bash -n <script>   # every system/*.sh you change
-cargo test -p <crate>
+cargo test -p <crate>   # the host needs mold and an x86-64-v3 CPU (`.cargo/config.toml`)
+python3 scripts/verify.py kickstart   # a missing ksvalidator is only noted locally, a failure in CI
 python3 scripts/decode-drm-panic.py '<url or payload>'   # a kernel panic read from a QR code
 ```
 

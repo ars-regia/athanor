@@ -34,8 +34,9 @@ system is specified in `docs/architecture/doc_build_system.md` and package devel
   its own. The documented exception is the zbus 5 of `athanor-layout-chooser`, which keeps the
   workspace's tokio runtime out.
 - **Stop and ask** before editing `forge/scripts/sign_attest.sh`, `forge/specs/polkit`,
-  `forge/specs/athanor-lock` or `forge/specs/athanor-polkit-agent`: signing, polkit and
-  authentication (ADR-0138).
+  `forge/specs/athanor-lock`, `forge/specs/athanor-polkit-agent`, `forge/specs/athanor-unlockd`,
+  `forge/specs/athanor-greeter-ui` (the login path), PAM or token validation (signing, polkit and
+  authentication, ADR-0138).
 - **Registry retention** (`forge/scripts/clean_ghcr.sh`, `forge/specs/azoth/retention.sh`)
   goes by reachability from tagged manifests, never by "untagged": cosign v3 stores
   signatures as untagged manifests.
