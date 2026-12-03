@@ -25,8 +25,6 @@ rpm xdg-user-dirs-gtk #1292
 crate athanor-apps #1292
 crate athanor-controls #1292
 crate athanor-dock #1292
-crate athanor-fuzz #1292
-crate athanor-fuzz-entries #1292
 crate athanor-greeter-ui #1292
 crate athanor-style #1292
 crate athanor-sulphur-client #1292
