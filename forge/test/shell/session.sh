@@ -41,6 +41,11 @@ if [ "${RIG_COMPOSITOR:-cosmic}" = athanor ]; then
         echo "session.sh: fake_systemd.py --origin did not start; see /out/${RIG_TAG:-scene}-fake-systemd.log" >&2
         exit 1
     fi
+    if [ -n "${RIG_NESTED:-}" ]; then
+        # Nested in sway's window (scene.sh, RIG_NESTED): sway's keys reach it as a keyboard of
+        # its own backend, which a locked session still takes (lock_e2e.py).
+        exec /out/bin/athanor-sulphur &> "/out/${RIG_TAG:-scene}-compositor.log"
+    fi
     exec /out/bin/athanor-sulphur --headless "$@" &> "/out/${RIG_TAG:-scene}-compositor.log"
 fi
 export COSMIC_BACKEND=winit

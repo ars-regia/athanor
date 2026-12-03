@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""lock_e2e.py - athanor-lock under athanor-sulphur (doc_lock_and_prompts.md, LP3, LP8, LP10;
-LP18 step 2). Run by `rig.sh lock-e2e` as RIG_HOLD of a scene with two headless outputs, under
-RIG_COMPOSITOR=athanor.
+"""lock_e2e.py - athanor-lock under athanor-sulphur (doc_lock_and_prompts.md, LP3, LP6, LP8,
+LP10; LP18 step 2). Run by `rig.sh lock-e2e` as RIG_HOLD of two scenes under
+RIG_COMPOSITOR=athanor: Sulphur on two headless outputs, then, with RIG_NESTED=1, Sulphur nested
+in sway's window.
 
 The lock talks to the real path, never overridden: a fake logind owns org.freedesktop.login1 on
 the dbus-daemon session.sh runs at /run/dbus/system_bus_socket. It names its session the user's
@@ -20,28 +21,59 @@ must show, in order:
 - after logind's Unlock: `unlock_and_destroy`, no lock surface, LockedHint false, and the lock
   still running.
 
-No password is typed: Sulphur delivers no virtual or injected key while the session is locked
-(athanor-sulphur's lock.rs, `drops_key`), and the headless backend has no physical keyboard.
-The field's refusal and success paths are covered by `cargo test -p athanor-lock` (screen.rs)
-against a helper on a real socket.
+Sulphur delivers no virtual or injected key while the session is locked (athanor-sulphur's
+lock.rs, `drops_key`), and the headless backend has no physical keyboard. So the password steps
+run in the nested scene, where Sulphur reads sway's keys from its winit backend as physical: a
+virtual keyboard on sway types evdev codes of the us layout (`type_keys`), which Sulphur
+decodes with its own keymap. A fake athanor-unlockd listens at the real
+/run/athanor/unlockd.socket, asks for the password and answers SUCCESS for PASSWORD, a test
+value, else PAM's text REFUSAL and FAILURE. There, after logind's Lock:
+
+- a wrong password: PAM's text on the accessibility bus, and no unlock;
+- the right one: `unlock_and_destroy`, no lock surface, and LockedHint false.
 """
 
 import os
 import re
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
+import gi
 from gi.repository import Gio, GLib
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from atspi_check import find_application, walk
 
 LOCK = "/out/bin/athanor-lock"
 IN_UNIT = "/repo/forge/test/shell/in-unit.sh"
 SYSTEM_BUS = "/run/dbus/system_bus_socket"
 SESSION = "/org/freedesktop/login1/session/c1"
-OUTPUTS = int(os.environ.get("RIG_HEADLESS_OUTPUTS", "1"))
+NESTED = bool(os.environ.get("RIG_NESTED"))
+# Nested, Sulphur has the one output of its window.
+OUTPUTS = 1 if NESTED else int(os.environ.get("RIG_HEADLESS_OUTPUTS", "1"))
+HELPER = Path("/run/athanor/unlockd.socket")
+PASSWORD = "rigtest"
+REFUSAL = "The account is locked due to 5 failed logins. (10 minutes left to unlock)"
+MANAGER = "zwp_virtual_keyboard_manager_v1"
+# Evdev codes of the us layout, which Sulphur's default keymap reads.
+CODES = {
+    **dict(zip("1234567890", range(2, 12))),
+    **dict(zip("qwertyuiop", range(16, 26))),
+    **dict(zip("asdfghjkl", range(30, 39))),
+    **dict(zip("zxcvbnm", range(44, 51))),
+    "\n": 28,
+}
+# The keymap sway is handed for the virtual keyboard; Sulphur reads only the codes.
+KEYMAP = (
+    b'xkb_keymap { xkb_keycodes { include "evdev" }; xkb_types { include "complete" }; '
+    b'xkb_compat { include "complete" }; xkb_symbols { include "pc+us" }; };\0'
+)
 TIMEOUT = 10
 LOG = Path(f"/out/{os.environ.get('RIG_TAG', 'lock-e2e')}-check.log")
 # The lock's trace, in wayland-rs's format.
@@ -184,6 +216,121 @@ class Logind:
         return [arguments for name, arguments in list(self.calls) if name == method]
 
 
+class Helper:
+    """The fake athanor-unlockd: one transaction per connection, as `Accept=yes` runs it."""
+
+    def __init__(self):
+        HELPER.parent.mkdir(parents=True, exist_ok=True)
+        HELPER.unlink(missing_ok=True)
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(str(HELPER))
+        self.server.listen()
+        self.verdicts = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            client, _ = self.server.accept()
+            with client, client.makefile("rwb", buffering=0) as stream:
+                selector = stream.readline()
+                if selector != b"athanor-lock\n":
+                    self.verdicts.append(f"selector {selector!r}")
+                    continue
+                stream.write(b"PAM_PROMPT_ECHO_OFF Password: \n")
+                if stream.readline() == PASSWORD.encode() + b"\n":
+                    stream.write(b"SUCCESS\n")
+                    self.verdicts.append("SUCCESS")
+                else:
+                    stream.write(f"PAM_ERROR_MSG {REFUSAL}\nFAILURE\n".encode())
+                    self.verdicts.append("FAILURE")
+
+
+def message(obj, opcode, payload=b""):
+    """One request in Wayland's wire format."""
+    return struct.pack("=II", obj, (8 + len(payload)) << 16 | opcode) + payload
+
+
+def string(text):
+    data = text.encode() + b"\0"
+    return struct.pack("=I", len(data)) + data + b"\0" * (-len(data) % 4)
+
+
+def events(wire, done, found):
+    """Reads events until wl_callback `done` is done, keeping the globals in `found`; fails
+    on wl_display's error."""
+    data = b""
+    while True:
+        while len(data) < 8 or len(data) < struct.unpack_from("=I", data, 4)[0] >> 16:
+            chunk = wire.recv(4096)
+            if not chunk:
+                fail("sway closed the virtual keyboard's connection")
+            data += chunk
+        obj, word = struct.unpack_from("=II", data)
+        body, data = data[8 : word >> 16], data[word >> 16 :]
+        if obj == 1 and word & 0xFFFF == 0:
+            fail(f"sway refused the virtual keyboard: {body!r}")
+        if obj == 2 and word & 0xFFFF == 0:
+            name, length = struct.unpack_from("=II", body)
+            found[body[8 : 8 + length - 1].decode()] = name
+        if obj == done and word & 0xFFFF == 0:
+            return
+
+
+def type_keys(text):
+    """Types `text`, then Return, on a virtual keyboard of sway's: sway hands the keys to the
+    nested Sulphur's window. Raw wire protocol, as the rig has no Wayland binding for Python,
+    and wtype numbers its keys in a keymap of its own, which Sulphur's backend does not read."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wire:
+        wire.connect(
+            os.path.join(
+                os.environ["XDG_RUNTIME_DIR"], os.environ["RIG_PARENT_DISPLAY"]
+            )
+        )
+        # get_registry as 2, then sync as 3.
+        wire.sendall(
+            message(1, 1, struct.pack("=I", 2)) + message(1, 0, struct.pack("=I", 3))
+        )
+        found = {}
+        events(wire, 3, found)
+        seat, manager, keyboard = 4, 5, 6
+        wire.sendall(
+            message(
+                2,
+                0,
+                struct.pack("=I", found["wl_seat"])
+                + string("wl_seat")
+                + struct.pack("=II", 1, seat),
+            )
+            + message(
+                2,
+                0,
+                struct.pack("=I", found[MANAGER])
+                + string(MANAGER)
+                + struct.pack("=II", 1, manager),
+            )
+            + message(manager, 0, struct.pack("=II", seat, keyboard))
+        )
+        keymap = os.memfd_create("keymap")
+        try:
+            os.write(keymap, KEYMAP)
+            wire.sendmsg(
+                [message(keyboard, 0, struct.pack("=II", 1, len(KEYMAP)))],
+                [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("=i", keymap))],
+            )
+        finally:
+            os.close(keymap)
+        time.sleep(0.5)
+        for char in text + "\n":
+            for state in (1, 0):
+                stamp = time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
+                wire.sendall(
+                    message(keyboard, 1, struct.pack("=III", stamp, CODES[char], state))
+                )
+                time.sleep(0.05)
+        wire.sendall(message(1, 0, struct.pack("=I", 7)))
+        events(wire, 7, {})
+
+
 def start_lock(trace):
     with open(trace, "w") as out:
         return subprocess.Popen(
@@ -229,10 +376,71 @@ def surfaces_on_every_output(lock, trace, step):
         fail(f"{step}: lock surfaces {surfaces} for {OUTPUTS} outputs")
 
 
+def passwords(logind, lock, trace, helper):
+    """The nested scene's steps, once locked: a wrong password, then the right one."""
+    type_keys("nottheone")
+    until("the helper did not answer the wrong password", lambda: helper.verdicts)
+    if helper.verdicts != ["FAILURE"]:
+        fail(f"the helper answered {helper.verdicts}")
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    app = find_application(Atspi, "athanor-lock")
+    if app is None:
+        fail("athanor-lock is not on the accessibility bus")
+    until(
+        f"PAM's text {REFUSAL!r} is not shown",
+        lambda: any(name == REFUSAL for _, name, _, _ in walk(app, Atspi)),
+    )
+    if any(UNLOCK.search(line) for line in lines(trace)) or not logind.hint:
+        fail("a wrong password unlocked")
+    note("a wrong password, typed through sway: PAM's text shown, still locked")
+
+    type_keys(PASSWORD)
+    until(
+        "the helper did not answer the right password",
+        lambda: len(helper.verdicts) == 2,
+    )
+    if helper.verdicts[-1] != "SUCCESS":
+        fail(f"the helper answered {helper.verdicts}")
+    until(
+        "the right password: no unlock_and_destroy, or a lock surface left",
+        lambda: (
+            sum(bool(UNLOCK.search(line)) for line in lines(trace)) == 1
+            and not live(trace)
+        ),
+    )
+    until("the right password did not clear LockedHint", lambda: not logind.hint)
+    time.sleep(1)
+    if lock.poll() is not None:
+        fail("the lock ended after the unlock")
+    note(
+        "the right password: unlock_and_destroy, the lock surfaces gone, LockedHint false"
+    )
+
+
 def main():
     LOG.write_text("", encoding="utf-8")
     logind = Logind()
-    first, second = "/out/lock-e2e-first.trace", "/out/lock-e2e-second.trace"
+    helper = None
+    if NESTED:
+        subprocess.run(
+            [
+                "busctl",
+                "--user",
+                "set-property",
+                "org.a11y.Bus",
+                "/org/a11y/bus",
+                "org.a11y.Status",
+                "IsEnabled",
+                "b",
+                "true",
+            ],
+            check=True,
+        )
+        helper = Helper()
+    tag = os.environ.get("RIG_TAG", "lock-e2e")
+    first, second = f"/out/{tag}-first.trace", f"/out/{tag}-second.trace"
     lock = start_lock(first)
     try:
         until(
@@ -250,6 +458,9 @@ def main():
         note(
             f"logind's Lock: LockedHint true, locked, one lock surface on each of {OUTPUTS} outputs"
         )
+        if helper is not None:
+            passwords(logind, lock, first, helper)
+            return
 
         os.kill(lock.pid, signal.SIGKILL)
         lock.wait()
