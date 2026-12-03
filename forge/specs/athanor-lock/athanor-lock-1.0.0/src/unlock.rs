@@ -215,7 +215,8 @@ impl Watch {
 pub struct Source {
     ping: PingSource,
     socket: Option<Generic<UnixStream>>,
-    timer: Option<Timer>,
+    /// The timer and its deadline.
+    timer: Option<(Timer, Instant)>,
     /// The timer fired: `reregister` drops it, so it never fires again.
     fired: bool,
     shared: Rc<RefCell<Shared>>,
@@ -271,12 +272,18 @@ impl EventSource for Source {
                 Ok(PostAction::Continue)
             })?;
         }
-        if let Some(timer) = &mut self.timer {
-            let after = timer.process_events(readiness, token, |_, _| {
-                woken = true;
-                TimeoutAction::Drop
-            })?;
-            self.fired |= matches!(after, PostAction::Remove);
+        // calloop numbers a source's tokens in the order its parts register, again at each
+        // reregistration: an event of the socket or of the timer replaced, left over in the
+        // batch that reregistered, can carry the new timer's token. The timer is read only once
+        // its deadline has passed, so such an event leaves it armed.
+        if let Some((timer, deadline)) = &mut self.timer {
+            if Instant::now() >= *deadline {
+                let after = timer.process_events(readiness, token, |_, _| {
+                    woken = true;
+                    TimeoutAction::Drop
+                })?;
+                self.fired |= matches!(after, PostAction::Remove);
+            }
         }
         if woken {
             callback((), &mut ());
@@ -295,7 +302,7 @@ impl EventSource for Source {
         if let Some(socket) = &mut self.socket {
             socket.register(poll, factory)?;
         }
-        if let Some(timer) = &mut self.timer {
+        if let Some((timer, _)) = &mut self.timer {
             timer.register(poll, factory)?;
         }
         Ok(())
@@ -323,16 +330,16 @@ impl EventSource for Source {
         }
         let wake = self.shared.borrow_mut().wake.take();
         if wake.is_some() || self.fired {
-            if let Some(mut old) = self.timer.take() {
+            if let Some((mut old, _)) = self.timer.take() {
                 old.unregister(poll)?;
             }
             self.fired = false;
             if let Some(deadline) = wake.flatten() {
                 let mut timer = Timer::from_deadline(deadline);
                 timer.register(poll, factory)?;
-                self.timer = Some(timer);
+                self.timer = Some((timer, deadline));
             }
-        } else if let Some(timer) = &mut self.timer {
+        } else if let Some((timer, _)) = &mut self.timer {
             timer.reregister(poll, factory)?;
         }
         Ok(())
@@ -343,7 +350,7 @@ impl EventSource for Source {
         if let Some(socket) = &mut self.socket {
             socket.unregister(poll)?;
         }
-        if let Some(timer) = &mut self.timer {
+        if let Some((timer, _)) = &mut self.timer {
             timer.unregister(poll)?;
         }
         Ok(())
@@ -592,6 +599,33 @@ mod tests {
             woken += wakes(&mut event_loop);
         }
         assert!((1..=2).contains(&woken), "the ping and the deadline, perhaps together: {woken}");
+    }
+
+    #[test]
+    fn a_deadline_handed_over_with_a_release_fires() {
+        let (mut event_loop, watch) = event_loop();
+        // The minute's tick, far away.
+        watch.wake_at(Some(Instant::now() + Duration::from_secs(3600)));
+        assert_eq!(wakes(&mut event_loop), 1);
+        let (mut attempt, mut helper) = attempt();
+        watch.socket(&attempt).expect("socket");
+        assert_eq!(wakes(&mut event_loop), 1);
+        helper.write_all(b"FAILURE\n").expect("verdict");
+        drop(helper);
+        assert!(wakes(&mut event_loop) >= 1, "the verdict");
+        assert_eq!(run(&mut attempt).0.outcome, Outcome::Failure);
+        // The turn that reads the verdict releases the socket and asks for the floor.
+        let floor = Instant::now() + Duration::from_millis(300);
+        watch.release(attempt.attempt());
+        watch.wake_at(Some(floor));
+        drop(attempt);
+        let mut late = false;
+        while Instant::now() < floor + Duration::from_millis(300) {
+            if wakes(&mut event_loop) > 0 && Instant::now() >= floor {
+                late = true;
+            }
+        }
+        assert!(late, "the floor woke the loop");
     }
 
     #[test]
