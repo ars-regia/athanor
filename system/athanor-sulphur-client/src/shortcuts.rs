@@ -616,7 +616,9 @@ pub fn set_command(store: &Store, system: &str, command: Option<&str>) -> Result
 
 /// Imports the user's COSMIC bindings under `cosmic`, their `custom` and `system_actions`
 /// copies, into `FILE` (ADR-0150 points 6 to 8): `kept` when the file exists, `absent` without
-/// either copy, `refused` when a copy cannot be read or its shape followed. Of the rest every
+/// either copy, `refused` when a copy cannot be read or its shape followed, and an error,
+/// which writes no record, when the read fails in a way that may pass
+/// (`import::transient`). Of the rest every
 /// entry the grammar takes is imported, but those equal to a default, Athanor's own writes,
 /// and those on a protected key or of the lock's or the screen reader's command, each logged.
 pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Result<&'static str, Error> {
@@ -632,6 +634,12 @@ pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Resul
         cosmic_config::key(&dirs, COMPONENT, KEY),
     ) {
         (Ok(custom), Ok(systems)) => (custom, systems),
+        (Err(source), _) | (_, Err(source)) if crate::import::transient(&source) => {
+            return Err(Error::Io {
+                path: cosmic_config::component(cosmic, COMPONENT),
+                source,
+            });
+        }
         (Err(err), _) | (_, Err(err)) => {
             tracing::warn!("the COSMIC bindings are not imported: {err}");
             return Ok("refused");
