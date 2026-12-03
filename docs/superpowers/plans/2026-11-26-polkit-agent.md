@@ -198,7 +198,7 @@ The session lookup is the lock's `our_session`. The first pull request moves it 
 1. `athanor_unit::panic::install()` (`system/athanor-unit/src/panic.rs#install`).
 2. The locale from `LANG`, for registration and PAM's messages (D32).
 3. `confine`, as the lock's `confine.rs` after #1558:
-   - `athanor_unit::sandbox::ensure_single_threaded`, then `restrict_writes` limited to `$XDG_RUNTIME_DIR`, then `deny_tcp`, then `RLIMIT_CORE` 0, all of them functions `athanor-unit` already has (`system/athanor-unit/src/sandbox.rs`). The system-call filter is the unit's, below;
+   - `athanor_unit::sandbox::ensure_single_threaded`, then `restrict_writes` limited to `$XDG_RUNTIME_DIR`, then `deny_tcp`, then `deny_abstract_unix_sockets`, then `RLIMIT_CORE` 0, in the order of the lock's `confine.rs`, all of them functions `athanor-unit` already has (`system/athanor-unit/src/sandbox.rs`). The system-call filter is the unit's, below;
    - a failure is fatal: the agent never runs unconfined.
 4. Sal's event source; the bus thread is spawned after the confinement, so it inherits it.
 5. `athanor_sal::run_with`. In `Application::start`, after the connection, `set_dumpable(false)`, then a message to the bus thread to register. A failure of either is `Shell::fail`, which exits non-zero.
@@ -230,8 +230,11 @@ MemoryMax=96M
 # lines below keep the host user namespace (measured, 2026-11-26); files and the network
 # are confined in process with Landlock.
 NoNewPrivileges=yes
+SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@chown:EPERM chmod:EPERM fchmod:EPERM fchmodat:EPERM fchmodat2:EPERM utime:EPERM utimes:EPERM utimensat:EPERM futimesat:EPERM setxattr:EPERM lsetxattr:EPERM fsetxattr:EPERM setxattrat:EPERM removexattr:EPERM lremovexattr:EPERM fremovexattr:EPERM removexattrat:EPERM
 RestrictRealtime=yes
+RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 
@@ -243,7 +246,10 @@ The block's sandbox lines are ones systemd applies through `prctl`, seccomp or t
 - writes anywhere but `$XDG_RUNTIME_DIR`, in `/usr`, `/etc`, the home, `/tmp`, `/proc/sys` and the cgroup tree: refused by Landlock;
 - TCP: refused by `deny_tcp`; other families: `RestrictAddressFamilies=AF_UNIX`;
 - a setuid or setgid file: Landlock leaves nothing writable where one would matter, and `NoNewPrivileges=yes` stops an exec from gaining privilege;
-- **not replaced:** a private `/tmp` and a read-only view of the home. The agent can still read the user's `/tmp` and home, as any process of the user can; it writes neither. Abstract Unix sockets, which `PrivateNetwork=yes` isolated, stay reachable unless #1558's sandbox sets Landlock's abstract-socket scope; this plan does not claim it.
+- abstract Unix sockets, which `PrivateNetwork=yes` isolated: refused by `deny_abstract_unix_sockets`, Landlock's abstract-socket scope, as the lock's `confine.rs` does;
+- **not replaced:** a private `/tmp` and a read-only view of the home. The agent can still read the user's `/tmp` and home, as any process of the user can; it writes neither.
+
+*Amended 2026-12-03 (maintainer decision):* the block above follows the unit merged with #1676 (`forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/data/athanor-polkit-agent.service`), which adds `SystemCallArchitectures=native`, the second `SystemCallFilter=` line and `RestrictSUIDSGID=yes`; that file, with its comments, is the reference. `confine` refuses abstract Unix sockets, which this plan first left reachable.
 
 The unit is installed with no preset line until the retirement pull request. No capability is held. `verify.py services` checks `NoNewPrivileges=yes`. `MemoryMax=96M` is LP11's value until spike L5's measurement sets it (LP15).
 
@@ -282,7 +288,7 @@ The cookie is held in a zeroizing buffer too, since it is the request's capabili
 
 **The surface:**
 - one layer surface from `Shell::open_layer`, on the overlay layer, with `KeyboardInteractivity::Exclusive`;
-- **the output, not settled on Sulphur.** LP11 asks for the focused output (`:181`). `Shell::open_layer(None)` takes the output the compositor picks, which is cosmic-comp's active one but Sulphur's first (`system/athanor-sal/src/driver.rs:925-927`), and `Shell::outputs` returns sctk's `OutputInfo`, which carries no focus. How the agent learns Sulphur's focused output is unsettled: this plan names no mechanism. Until it is settled the surface opens with `None`, P5's judgement on the laptop records which output it lands on with two outputs, and the choice is decided before P6 enables the agent;
+- **the output.** LP11 asks for the focused output (`:181`). `Shell::open_layer(None)` takes the output the compositor picks, which is cosmic-comp's active one but Sulphur's first (`Shell::open_layer`'s documentation in `system/athanor-sal/src/driver.rs`), and `Shell::outputs` returns sctk's `OutputInfo`, which carries no focus. *Decided 2026-12-03 (maintainer decision):* Sulphur places a layer surface opened without an output on the active output, that of the window with the keyboard focus, otherwise the one under the pointer; the agent opens with `None` and needs no protocol of its own. The rule holds for every layer surface opened so. Sulphur's change is its own pull request, merged before P6 enables the agent; P5's judgement on the laptop records which output the dialog lands on with two outputs;
 - one dimmed, input-less overlay per other output;
 - opaque, with the radius and motion of Sal's theme (D34).
 
