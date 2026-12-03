@@ -21,8 +21,9 @@ spec   — branch chore/update-specs-zero-trust (forge-util-update-specs.yml); o
          not).
 system — branch bump/system-* with label system-bump (kernel-bump.yml, system group); only
          modified system/Containerfile and system/nvidia/locks/*.lock; only new digests on
-         the existing FROM lines, and lock entries whose URL is an RPM directly under the
-         lock's own `# repository` line.
+         the existing FROM lines, each of an image bump.py's list admits and, for a signed one,
+         whose signature verifies again here (ADR-0152), and lock entries whose URL is an RPM
+         directly under the lock's own `# repository` line.
 
 Usage: bot_merge.py spec|system PR HEAD_SHA BUILD_RESULT
        GH_TOKEN: reads the pull request and the Actions runs; MERGE_TOKEN: merges it (a token of
@@ -46,6 +47,11 @@ import re
 import subprocess
 import sys
 import time
+
+# The list of upstream images and its verification are bump.py's, read from this checkout
+# (the default branch), never from the pull request's head.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "specs", "azoth"))
+import bump  # noqa: E402
 
 NAME = r"[A-Za-z0-9._+-]+"
 HEX64 = r"[0-9a-f]{64}"
@@ -75,7 +81,7 @@ VERSION = re.compile(r"Version:[ \t]+(\d+(?:\.\d+)*)")
 RELEASE = re.compile(r"Release:[ \t]+\d+%\{\?athanor_content\}%\{\?dist\}")
 MANIFEST = re.compile(rf"{HEX64}  {NAME}")
 LOCK_ENTRY = re.compile(rf"{HEX64}  (https://\S+)")
-FROM = re.compile(rf"FROM ([^\s@]+)@sha256:{HEX64} AS (\S+)")
+FROM = re.compile(rf"FROM ([^\s@]+)@(sha256:{HEX64}) AS (\S+)")
 BRANCH = {
     "spec": re.compile(r"chore/update-specs-zero-trust"),
     "system": re.compile(r"bump/system-.+"),
@@ -154,17 +160,26 @@ def check_spec(f):
 def check_system(f, contents):
     if f["filename"] == "system/Containerfile":
         stages = {"-": [], "+": []}
+        added = []
         for sign, text in changed_lines(f):
             m = FROM.fullmatch(text)
             if not m:
                 raise Refused(
                     f"system/Containerfile: changes a line other than a FROM digest: {text!r}"
                 )
-            stages[sign].append(m.groups())
+            image, digest, stage = m.groups()
+            stages[sign].append((image, stage))
+            if sign == "+":
+                added.append((image, digest))
         if sorted(stages["-"]) != sorted(stages["+"]):
             raise Refused(
                 "system/Containerfile: a FROM image or stage is added, removed or renamed"
             )
+        # A branch changed after the bot wrote it cannot carry an unverified base (ADR-0152).
+        for image, digest in added:
+            problem = bump.upstream_problem(image, digest)
+            if problem:
+                raise Refused(f"system/Containerfile: {image}@{digest}: {problem}")
         return
     repos = re.findall(r"^# repository (https://\S+/)$", contents(f["filename"]), re.M)
     if len(repos) != 1:

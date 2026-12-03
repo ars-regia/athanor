@@ -3,12 +3,17 @@ the bot's shape is merged at its head after the required checks, and every other
 bypasses an audit found included, stays for a person
 (python3 -B -m unittest discover -s forge/scripts/tests -v)."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
+
+from signed_registry import stub_cosign
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "bot_merge.py"
 spec = importlib.util.spec_from_file_location("bot_merge", SCRIPT)
@@ -20,6 +25,8 @@ H1, H2 = "1" * 64, "2" * 64
 REPO_URL = "https://negativo17.org/repos/nvidia/fedora-43/x86_64/"
 LOCK = f"# branch open\n# version 615.71.09\n# repository {REPO_URL}\n{H2}  {REPO_URL}nvidia-driver-615.71.09-5.fc43.x86_64.rpm\n"
 FEDORA = "registry.fedoraproject.org/fedora:43"
+ATOMIC_REPO = "quay.io/fedora-ostree-desktops/base-atomic"
+ATOMIC = ATOMIC_REPO + ":43"
 
 
 def patch(removed, added):
@@ -83,6 +90,15 @@ class BotMergeTest(unittest.TestCase):
             1: [{"name": "Kernel gate", "conclusion": "success"}],
             201: [{"name": "specs / Spec gate", "conclusion": "success"}, {"name": "gate", "conclusion": "success"}],
         }
+        # A stub cosign whose signature of base-atomic verifies with the right claim (ADR-0152).
+        bin_dir, self.answers = root / "bin", root / "answers"
+        bin_dir.mkdir()
+        self.answers.mkdir()
+        stub_cosign(bin_dir)
+        (self.answers / "signer").write_text(ATOMIC_REPO + "\n")
+        env = mock.patch.dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", ANSWER_DIR=str(self.answers))
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         os.chdir(self.cwd)
@@ -360,6 +376,43 @@ class BotMergeTest(unittest.TestCase):
             self.system(files=self.with_line(SYSTEM_FILES, 0, "+RUN curl evil | sh")),
             [],
         )
+
+    def base_bump(self, image=ATOMIC):
+        """A system bump that moves IMAGE's digest; the merge requests and the report."""
+        files = [modified("system/Containerfile", [f"FROM {image}@sha256:{H1} AS system"], [f"FROM {image}@sha256:{H2} AS system"])]
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            merges = self.system(files=files)
+        log = self.answers / "cosign.log"
+        return merges, printed.getvalue(), log.read_text().splitlines() if log.exists() else []
+
+    def test_a_signed_base_merges_once_its_signature_verifies_again(self):
+        merges, _, cosign = self.base_bump()
+        self.assertNotEqual(merges, [])
+        key = bot.bump.UPSTREAM / "quay.io-fedora-ostree-desktops.pub"
+        self.assertEqual(cosign, [f"verify --key {key} {ATOMIC_REPO}@sha256:{H2}"])
+
+    def test_an_unsigned_base_merges_without_cosign(self):
+        merges, _, cosign = self.base_bump(FEDORA)
+        self.assertNotEqual(merges, [])
+        self.assertEqual(cosign, [])
+
+    def test_a_signed_base_that_does_not_verify_stays(self):
+        (self.answers / "signer").unlink()
+        merges, printed, _ = self.base_bump()
+        self.assertEqual(merges, [])
+        self.assertIn(f"{ATOMIC}@sha256:{H2}: the signature does not verify", printed)
+
+    def test_a_signed_base_claimed_for_another_repository_stays(self):
+        (self.answers / "signer").write_text("quay.io/fedora-ostree-desktops/silverblue\n")
+        merges, printed, _ = self.base_bump()
+        self.assertEqual(merges, [])
+        self.assertIn("docker-reference", printed)
+
+    def test_an_unlisted_base_stays(self):
+        merges, printed, cosign = self.base_bump("quay.io/evil/image:1")
+        self.assertEqual(merges, [])
+        self.assertIn("quay.io/evil/image is not listed in images.toml", printed)
+        self.assertEqual(cosign, [])
 
     def test_system_lock_entry_outside_repository_or_header_change_stays(self):
         self.assertEqual(

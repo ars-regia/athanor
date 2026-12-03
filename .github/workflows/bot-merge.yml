@@ -48,6 +48,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # cosign at the version and SHA-256 install-tools.sh pins: bot_merge.py verifies again the
+      # signature of a signed base image a system bump moves (ADR-0152). Before the App token,
+      # so nothing it installs runs once the token exists; only the merge step puts it on PATH.
+      - name: Pinned tools (scripts/ci/install-tools.sh)
+        run: bash scripts/ci/install-tools.sh "$RUNNER_TEMP/tools"
+
       # A bots App installation token, not the GITHUB_TOKEN: a merge made with the
       # GITHUB_TOKEN triggers no push workflow, and the Orchestrator must publish what merged.
       - id: app-token
@@ -70,6 +76,7 @@ jobs:
           BUILD: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
+          export PATH="$RUNNER_TEMP/tools/bin:$PATH"
           kind=spec
           if [[ $WORKFLOW == "System Image Check" ]]; then kind=system; fi
           python3 forge/scripts/bot_merge.py "$kind" "$PR" "$SHA" "$BUILD"
