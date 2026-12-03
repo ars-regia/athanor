@@ -32,10 +32,10 @@ CARGO_DENY_SHA256=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d
 # scripts/ci/tests/test_cosign_attest.py requires every workflow to use that commit: a bump of the
 # action moves the cosign of the releases, and the check must move with it (#705).
 # shellcheck disable=SC2034 # read by scripts/ci/tests/test_cosign_attest.py
-COSIGN_INSTALLER=756fe2d284c7292c4e9b62c8a28f1e5629c59532
-COSIGN_VERSION=v3.1.4
+COSIGN_INSTALLER=881c63bd87e38389154debd8331404ce7ca8a3ab
+COSIGN_VERSION=v3.1.5
 COSIGN_URL=https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64
-COSIGN_SHA256=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+COSIGN_SHA256=912502def4baf810eaf36b210a4f51e1da214f9f6d664e2a9a2154cfc67ee0d6
 CARGO_MACHETE_URL=https://github.com/bnjbvr/cargo-machete/releases/download/v0.9.2/cargo-machete-v0.9.2-x86_64-unknown-linux-musl.tar.gz
 CARGO_MACHETE_SHA256=48200087f54c55aabcd4db4af1e25742b49846c02a1b1bfa134711945b35b2e9
 RUFF_URL=https://github.com/astral-sh/ruff/releases/download/0.17.3/ruff-x86_64-unknown-linux-musl.tar.gz
