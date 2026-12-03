@@ -16,7 +16,7 @@ gtk4 = { workspace = true }
 gtk4-layer-shell = { workspace = true }
 glib = { workspace = true }
 zbus = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["full", "rt-multi-thread", "time"] }
 greetd_ipc = { workspace = true }
 # prctl(PR_SET_DUMPABLE) and setrlimit(RLIMIT_CORE): safe wrappers, no unsafe block here.
 nix = { workspace = true, features = ["process", "resource"] }

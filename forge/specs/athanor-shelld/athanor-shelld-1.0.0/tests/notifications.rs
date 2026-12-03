@@ -1,3 +1,7 @@
+//! `org.freedesktop.Notifications` and `os.athanor.Notifications1` on a private bus: the
+//! specification's calls, the bar's admission and unicast signals, do not disturb, the store's
+//! capacity, images, and a daemon whose buses fail or answer late.
+
 mod common;
 
 use std::collections::HashMap;

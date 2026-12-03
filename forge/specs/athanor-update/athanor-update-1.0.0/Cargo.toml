@@ -12,7 +12,7 @@ athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 # The panic hook (`athanor_unit::panic`).
 athanor-unit = { path = "../../../../system/athanor-unit" }
 zbus = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

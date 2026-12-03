@@ -10675,6 +10675,80 @@ def check_trusted_refs():
     return r
 
 
+# --------------------------------------------------------------------------- #
+# workspace-deps — a member's own version of a workspace dependency (issue #1713)
+# --------------------------------------------------------------------------- #
+
+# A member's own version of a crate of `[workspace.dependencies]` that cannot take the workspace's,
+# by manifest: dependency -> (reason, issue or ADR). An entry is a decision, not a tolerance. An
+# entry that matches no own version fails, so the list only shrinks.
+OWN_VERSIONS = {
+    "forge/specs/athanor-layout-chooser/athanor-layout-chooser-1.0.0/Cargo.toml": {
+        # athanor-sal's accesskit_unix already links zbus 5 on async-io; the workspace's zbus 6
+        # with its tokio feature would add a second zbus and a tokio runtime to the binary.
+        "zbus": ("zbus 5 with the blocking API, the one accesskit_unix runs, not the workspace's "
+                 "zbus 6 on tokio", "#1130"),
+    },
+}
+
+
+def workspace_dep_problems(root):
+    """A member of the root workspace, listed or reached by a path dependency as cargo makes it
+    one (`workspace_members`), that gives a crate of `[workspace.dependencies]` a version
+    of its own, a bare string or a `version` key, instead of `{ workspace = true }`: a bump of
+    the workspace entry leaves it behind (.claude/rules/rust.md, forge/AGENTS.md; #1713). A
+    renamed dependency counts by its `package`. A vendored crate keeps upstream's manifest, as
+    cargo-locks leaves its lock; the toolkit's build writes its own versions (toolkit-boundary,
+    ADR-0126); OWN_VERSIONS lists the rest."""
+    root = Path(root)
+
+    def load(name):
+        path = root / name
+        return load_toml(name, read(path)) if path.is_file() else None
+
+    try:
+        workspace = (load("Cargo.toml") or {})["workspace"]
+        members = workspace_members(load)
+    except (OSError, KeyError, ValueError) as err:
+        return [f"Cargo.toml: the workspace and its members cannot be read ({err!r})"]
+    shared = {spec.get("package", name) if isinstance(spec, dict) else name
+              for name, spec in workspace.get("dependencies", {}).items()}
+    problems, used = [], set()
+    for where in members:
+        if "/vendor/" in f"/{where}":
+            continue
+        manifest = load(where)
+        if manifest is None:
+            problems.append(f"{where}: cannot be read (no such file)")
+            continue
+        kinds = ["dev-dependencies"] if str(Path(where).parent) == TOOLKIT else [
+            "dependencies", "dev-dependencies", "build-dependencies"]
+        for table, deps in dependency_tables(manifest, kinds):
+            for name, spec in deps.items():
+                crate = spec.get("package", name) if isinstance(spec, dict) else name
+                own = isinstance(spec, str) or (isinstance(spec, dict) and "version" in spec)
+                if not (own and crate in shared):
+                    continue
+                if name in OWN_VERSIONS.get(where, {}):
+                    used.add((where, name))
+                    continue
+                problems.append(f"{where}: [{table}] {name} has a version of its own, but the "
+                                f"workspace declares {crate}: use {{ workspace = true }} and add "
+                                f"features there")
+    problems += [f"OWN_VERSIONS: {where} {name} has no version of its own any more: remove the entry"
+                 for where, names in OWN_VERSIONS.items() for name in names
+                 if (where, name) not in used]
+    return problems
+
+
+@check("workspace-deps", "No member of the root workspace gives a workspace dependency a version of its own")
+def check_workspace_deps():
+    r = Result()
+    for problem in workspace_dep_problems(ROOT):
+        r.fail(problem)
+    return r
+
+
 def main(argv):
     argv = list(argv)
     try:

@@ -28,9 +28,13 @@ in a shell component (shelld, bar, dock, launcher, greeter) it means a broken se
 
 ## Dependencies
 
-Versions live in `[workspace.dependencies]` in the root `Cargo.toml`. In a crate use
-`name = { workspace = true }`. **Do not add a direct dependency with its own version**: it
-breaks workspace alignment.
+Versions live in `[workspace.dependencies]` in the root `Cargo.toml`. A dependency listed there
+is used as `name = { workspace = true }`, with `features = [...]` for the features the crate
+uses. A dependency outside the workspace, or a different version for a stated reason, goes in
+the crate with a comment that says why; a different version of a workspace dependency also
+needs its `OWN_VERSIONS` entry in `scripts/verify.py`. The normal and build dependencies of
+the toolkit, `system/athanor-sal`, are exempt (ADR-0126). `verify.py workspace-deps` fails on
+any other version of a workspace dependency.
 
 Before introducing a new crate, check that no workspace dependency already does the same
 job, and ask for confirmation: `deny.toml` enforces licence and source constraints.

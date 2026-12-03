@@ -11,7 +11,7 @@ athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 # Landlock, granting the state directory by the descriptor it checked.
 athanor-unit = { path = "../../../../system/athanor-unit" }
 zbus = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 futures-util = { workspace = true }
 tracing = { workspace = true }
 jiff = { workspace = true }

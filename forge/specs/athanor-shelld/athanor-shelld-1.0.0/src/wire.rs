@@ -1,6 +1,8 @@
 //! What the bar reads from `os.athanor.Notifications1`: one notification, flat, with no
-//! optional field. An empty string, an empty array or a zero size means absent. The bar
-//! links this crate for this type (doc_bar.md BR1, "Shared code").
+//! optional field. An empty string, an empty array or a zero size means absent. The bar does
+//! not link this crate: its `notices.rs` decodes the same signature as a plain tuple, and the
+//! test `the_sixteen_fields_keep_their_order`, on both sides with the same values, pins the
+//! field order.
 
 use serde::{Deserialize, Serialize};
 use zbus::Type;
@@ -8,20 +10,35 @@ use zbus::Type;
 use crate::icon::Icon;
 use crate::store::{self, Notification, Visual};
 
+/// One held notification, D-Bus signature `(usssa(ss)ybbsssuuayuu)`. The field order is the
+/// wire format: a change breaks the bar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct WireNotification {
+    /// The id applications know it by.
     pub id: u32,
+    /// The sender's declared name, cleaned.
     pub app_name: String,
+    /// The summary, cleaned.
     pub summary: String,
+    /// The body, cleaned, as plain text.
     pub body: String,
+    /// (key, label) pairs; the key is what `InvokeAction` takes.
     pub actions: Vec<(String, String)>,
+    /// 0 low, 1 normal, 2 critical.
     pub urgency: u8,
+    /// The `transient` hint.
     pub transient: bool,
+    /// The `resident` hint.
     pub resident: bool,
+    /// The declared `desktop-entry`, or empty.
     pub desktop_entry: String,
+    /// An icon-theme name, or empty.
     pub icon_name: String,
+    /// An absolute local path, or empty.
     pub icon_file: String,
+    /// The pixel image's width, or 0 when there is none.
     pub image_width: u32,
+    /// The pixel image's height, or 0 when there is none.
     pub image_height: u32,
     /// Straight RGBA, `image_width * 4` bytes a row.
     pub image_rgba: Vec<u8>,
@@ -32,6 +49,8 @@ pub struct WireNotification {
 }
 
 impl WireNotification {
+    /// `notification` as the bar receives it at `now_ms`, with its remaining popup time under
+    /// the switch `dnd`. At most one of `icon_name`, `icon_file` and the image is set.
     #[must_use]
     pub fn new(notification: &Notification, now_ms: u64, dnd: bool) -> WireNotification {
         let content = &notification.content;
