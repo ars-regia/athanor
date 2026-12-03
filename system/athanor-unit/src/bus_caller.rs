@@ -280,7 +280,9 @@ impl OnBus<'_> {
         }
     }
 
-    async fn property(
+    /// The property `name` of `interface` of the object at `path` of `manager`: one call, which
+    /// [`unit_from`] makes once for each property it reads.
+    pub async fn property(
         &self,
         manager: Manager<'_>,
         path: &OwnedObjectPath,
@@ -313,6 +315,33 @@ const UNIT: &str = "org.freedesktop.systemd1.Unit";
 
 fn convert(name: &str, e: zbus::Error) -> String {
     format!("{name}: {e}")
+}
+
+/// The [`Unit`] of four properties, `MainPID`, `ExecStart`, `FragmentPath` and `DropInPaths`,
+/// each asked of `property` by interface and name, one after the other: [`OnBus`] asks each in
+/// one call, and a caller that bounds each call wraps `property`.
+pub async fn unit_from<F, Fut>(property: F) -> Result<Unit, String>
+where
+    F: Fn(&'static str, &'static str) -> Fut,
+    Fut: Future<Output = Result<OwnedVariant, String>>,
+{
+    let main_pid =
+        u32::try_from(property(SERVICE, "MainPID").await?).map_err(|e| convert("MainPID", e))?;
+    let exec_start = Vec::<Exec>::try_from(property(SERVICE, "ExecStart").await?)
+        .map_err(|e| convert("ExecStart", e))?
+        .into_iter()
+        .map(|exec| exec.0)
+        .collect();
+    let fragment_path = String::try_from(property(UNIT, "FragmentPath").await?)
+        .map_err(|e| convert("FragmentPath", e))?;
+    let drop_in_paths = Vec::<String>::try_from(property(UNIT, "DropInPaths").await?)
+        .map_err(|e| convert("DropInPaths", e))?;
+    Ok(Unit {
+        main_pid,
+        exec_start,
+        fragment_path,
+        drop_in_paths,
+    })
 }
 
 impl Questions for OnBus<'_> {
@@ -371,25 +400,7 @@ impl Questions for OnBus<'_> {
     }
 
     async fn unit(&self, manager: Manager<'_>, path: &OwnedObjectPath) -> Result<Unit, String> {
-        let main_pid = self.main_pid(manager, path).await?;
-        let exec_start =
-            Vec::<Exec>::try_from(self.property(manager, path, SERVICE, "ExecStart").await?)
-                .map_err(|e| convert("ExecStart", e))?
-                .into_iter()
-                .map(|exec| exec.0)
-                .collect();
-        let fragment_path =
-            String::try_from(self.property(manager, path, UNIT, "FragmentPath").await?)
-                .map_err(|e| convert("FragmentPath", e))?;
-        let drop_in_paths =
-            Vec::<String>::try_from(self.property(manager, path, UNIT, "DropInPaths").await?)
-                .map_err(|e| convert("DropInPaths", e))?;
-        Ok(Unit {
-            main_pid,
-            exec_start,
-            fragment_path,
-            drop_in_paths,
-        })
+        unit_from(|interface, name| self.property(manager, path, interface, name)).await
     }
 }
 
