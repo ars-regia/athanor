@@ -146,6 +146,53 @@ fn calendar_text() -> Option<CalendarText> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::modules::{set_buttons, Surface};
+    use athanor_apps::sal::Icons;
+    use athanor_sal::Theme;
+
+    /// The clock keeps what it drew once for all the surfaces: a new minute set on the first
+    /// output's button must not leave the second one's on the old minute, in either order.
+    #[test]
+    fn a_new_minute_is_set_on_the_button_of_every_output_whatever_their_order() {
+        let texts = |minute: u8| (format!("10:{minute}"), format!("Thursday 10:{minute}"));
+        let mut clock = Clock {
+            texts: Texts::new(),
+            first_weekday: 0,
+            current: Some(texts(40)),
+            drawn: None,
+        };
+        let mut icons = Icons::new("Adwaita", Theme::default().text);
+        let theme = Theme::default();
+        let mut cx = Cx {
+            icons: &mut icons,
+            theme: &theme,
+            secondary: theme.text,
+            rtl: false,
+            top: true,
+            scale: 1,
+            connector: None,
+        };
+        let mut uis = [(); 2].map(|()| Ui::new("Bar", Theme::default(), false));
+        let buttons = uis
+            .each_mut()
+            .map(|ui| clock.button(&mut cx, ui, Ui::ROOT).expect("the clock shows"));
+        let surface = |id: usize, connector| Surface {
+            id,
+            scale: 1,
+            connector: Some(connector),
+            button: Some(buttons[id]),
+        };
+        for (minute, order) in [(41, [0, 1]), (42, [1, 0])] {
+            clock.current = Some(texts(minute));
+            let surfaces = order.map(|id| surface(id, ["DP-1", "HDMI-A-1"][id]));
+            let reach: fn(&mut [Ui; 2], usize) -> Option<&mut Ui> = |uis, id| uis.get_mut(id);
+            assert!(set_buttons(&mut clock, &mut cx, &surfaces, &mut uis, reach));
+            let long = texts(minute).1;
+            for (ui, button) in uis.iter().zip(buttons) {
+                assert_eq!(ui.tooltip(button), Some(long.as_str()), "{order:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_arrows_point_to_their_edges_in_both_directions() {
