@@ -315,6 +315,21 @@ class BumpGroups(unittest.TestCase):
         with mock.patch.dict(os.environ, PATH=str(self.answers)):
             self.refused("system", f"{ATOMIC}@{NEW}", "cosign could not run")
 
+    def test_a_cosign_that_hangs_stops_the_bump(self):
+        hang = subprocess.TimeoutExpired(["cosign"], bump.COSIGN_TIMEOUT)
+        with mock.patch.object(bump.subprocess, "run", side_effect=hang) as run:
+            self.refused("system", f"{ATOMIC}@{NEW}", "cosign could not run", "timed out")
+        self.assertEqual(run.call_args.kwargs["timeout"], 120)
+
+    def test_an_empty_claim_list_stops_the_bump(self):
+        (self.answers / "claims").write_text("[]\n")
+        self.refused("system", f"{ATOMIC}@{NEW}", "cosign verified no claim")
+
+    def test_one_claim_for_another_repository_among_good_ones_stops_the_bump(self):
+        claim = '{{"critical":{{"identity":{{"docker-reference":"{}"}}}}}}'
+        (self.answers / "claims").write_text(f"[{claim.format(ATOMIC_REPO)},{claim.format('quay.io/fedora-ostree-desktops/silverblue')}]\n")
+        self.refused("system", f"{ATOMIC}@{NEW}", "docker-reference", "silverblue")
+
     def test_an_unlisted_upstream_image_stops_the_bump(self):
         for group, cf in (("system", self.system_cf), ("kernel", self.kernel_cfs[0])):
             with self.subTest(group=group):

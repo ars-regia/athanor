@@ -22,7 +22,8 @@ spec   — branch chore/update-specs-zero-trust (forge-util-update-specs.yml); o
 system — branch bump/system-* with label system-bump (kernel-bump.yml, system group); only
          modified system/Containerfile and system/nvidia/locks/*.lock; only new digests on
          the existing FROM lines, each of an image bump.py's list admits and, for a signed one,
-         whose signature verifies again here (ADR-0152), and lock entries whose URL is an RPM
+         whose signature verifies again here (ADR-0152; one that does not, or a cosign that
+         cannot run, fails the run), and lock entries whose URL is an RPM
          directly under the lock's own `# repository` line.
 
 Usage: bot_merge.py spec|system PR HEAD_SHA BUILD_RESULT
@@ -37,8 +38,8 @@ dismisses the approval, so after approving, the maintainer reruns the Bot Merge 
 head or merges by hand: nothing else wakes the script.
 
 A pull request of another shape, or a build that is not `success`, is reported in the log and
-the job summary and the script exits 0. A failing gh call, a failing required check or a
-refused merge exits non-zero.
+the job summary and the script exits 0. A failing gh call, a failing required check, a
+signed base image whose signature cannot be verified or a refused merge exits non-zero.
 """
 
 import json
@@ -176,10 +177,14 @@ def check_system(f, contents):
                 "system/Containerfile: a FROM image or stage is added, removed or renamed"
             )
         # A branch changed after the bot wrote it cannot carry an unverified base (ADR-0152).
+        # A policy problem leaves the pull request for a person; a signature that could not be
+        # verified fails the run, so that the job turns red and alerts.
         for image, digest in added:
             problem = bump.upstream_problem(image, digest)
+            if problem and problem[0] == bump.SIGNATURE:
+                sys.exit(f"bot_merge: system/Containerfile: {image}@{digest}: {problem[1]}: not merged")
             if problem:
-                raise Refused(f"system/Containerfile: {image}@{digest}: {problem}")
+                raise Refused(f"system/Containerfile: {image}@{digest}: {problem[1]}")
         return
     repos = re.findall(r"^# repository (https://\S+/)$", contents(f["filename"]), re.M)
     if len(repos) != 1:

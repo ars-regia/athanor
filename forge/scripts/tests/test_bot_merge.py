@@ -385,6 +385,15 @@ class BotMergeTest(unittest.TestCase):
         log = self.answers / "cosign.log"
         return merges, printed.getvalue(), log.read_text().splitlines() if log.exists() else []
 
+    def base_bump_fails(self):
+        """A base-atomic bump whose signature cannot be verified: the run fails, merging nothing."""
+        files = [modified("system/Containerfile", [f"FROM {ATOMIC}@sha256:{H1} AS system"], [f"FROM {ATOMIC}@sha256:{H2} AS system"])]
+        with self.assertRaises(SystemExit) as raised:
+            self.system(files=files)
+        self.assertEqual([c for c in self.calls if c[:2] == ("pr", "merge")], [])
+        self.assertIsInstance(raised.exception.code, str)  # a message: exit status 1
+        return raised.exception.code
+
     def test_a_signed_base_merges_once_its_signature_verifies_again(self):
         merges, _, cosign = self.base_bump()
         self.assertNotEqual(merges, [])
@@ -396,11 +405,28 @@ class BotMergeTest(unittest.TestCase):
         self.assertNotEqual(merges, [])
         self.assertEqual(cosign, [])
 
-    def test_a_signed_base_that_does_not_verify_stays(self):
+    def test_a_signed_base_that_does_not_verify_fails_the_run(self):
         (self.answers / "signer").unlink()
+        self.assertIn(f"{ATOMIC}@sha256:{H2}: the signature does not verify", self.base_bump_fails())
+
+    def test_a_trust_root_outage_fails_the_run(self):
+        (self.answers / "cosign_error").write_text("")
+        self.assertIn("502 Bad Gateway", self.base_bump_fails())
+
+    def test_a_missing_cosign_fails_the_run(self):
+        with mock.patch.dict(os.environ, PATH=str(self.answers)):
+            self.assertIn("cosign could not run", self.base_bump_fails())
+
+    def test_an_empty_claim_list_fails_the_run(self):
+        (self.answers / "claims").write_text("[]\n")
+        self.assertIn("cosign verified no claim", self.base_bump_fails())
+
+    def test_one_claim_for_another_repository_among_good_ones_stays(self):
+        claim = '{{"critical":{{"identity":{{"docker-reference":"{}"}}}}}}'
+        (self.answers / "claims").write_text(f"[{claim.format(ATOMIC_REPO)},{claim.format('quay.io/fedora-ostree-desktops/silverblue')}]\n")
         merges, printed, _ = self.base_bump()
         self.assertEqual(merges, [])
-        self.assertIn(f"{ATOMIC}@sha256:{H2}: the signature does not verify", printed)
+        self.assertIn("docker-reference", printed)
 
     def test_a_signed_base_claimed_for_another_repository_stays(self):
         (self.answers / "signer").write_text("quay.io/fedora-ostree-desktops/silverblue\n")
