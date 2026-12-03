@@ -326,6 +326,11 @@ impl<S: Copy + Eq> Screen<S> {
         surface: S,
         widget: WidgetId,
     ) {
+        // An insensitive field submits nothing, whatever the toolkit lets through: the floor
+        // holds here as well as in Sal.
+        if !self.sensitive || self.held {
+            return;
+        }
         if self.field().is_some_and(|field| field == (surface, widget)) {
             self.handle(shell, Event::Submit);
         }
@@ -915,6 +920,24 @@ mod tests {
         assert_eq!(ui.focus(), Some(field));
         assert_eq!(rig.shell.unlocks, 0);
         assert_eq!(rig.calls(), Vec::<Call>::new());
+    }
+
+    #[test]
+    fn enter_during_the_floor_submits_nothing() {
+        let (socket, served) = helper(b"FAILURE\n");
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        rig.until_answered();
+        served.join().expect("helper");
+        let refused = rig.notice();
+        // The helper is gone: an attempt started now would end as unreachable, with its notice.
+        rig.type_and_submit("hunter3");
+        assert!(rig.screen.attempt.is_none(), "no attempt while held");
+        assert_eq!(rig.notice(), refused, "no attempt while held");
+        assert_eq!(rig.screen.machine.as_ref().map(Machine::state), Some(State::Locked));
+        rig.after_floor();
+        let (surface, field) = rig.field();
+        assert!(rig.shell.ui(surface).expect("ui").is_sensitive(field));
     }
 
     #[test]
