@@ -93,6 +93,11 @@ pub mod athanor_a11y {
     generated!("protocols/athanor-a11y-v1.xml", []);
 }
 
+/// Bound by the toolkit dock on the toolkit driver's connection, not the client's (decision 35).
+pub mod dock_overlap {
+    generated!("protocols/athanor-dock-overlap-v1.xml", []);
+}
+
 pub mod workspace_tiling {
     generated!(
         "protocols/athanor-workspace-tiling-v1.xml",
