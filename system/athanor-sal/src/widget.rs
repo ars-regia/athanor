@@ -560,8 +560,8 @@ pub struct Slider {
 }
 
 impl Slider {
-    /// The slider [`Ui::slider`] adds; `None` for the numbers it refuses.
-    pub(crate) fn new(name: &str, min: f64, max: f64, step: f64, value: f64) -> Option<Slider> {
+    /// The slider [`Ui::slider`] adds; `None` for the numbers it refuses, which callers may test.
+    pub fn new(name: &str, min: f64, max: f64, step: f64, value: f64) -> Option<Slider> {
         let finite = [min, max, step, value].iter().all(|n| n.is_finite());
         if !(finite && min < max && step > 0.0) {
             return None;
