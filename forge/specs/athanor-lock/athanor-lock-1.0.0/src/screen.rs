@@ -309,6 +309,9 @@ impl<S: Copy + Eq> Screen<S> {
     /// `Application::finished`: the driver has answered it and closed the lock surfaces.
     pub fn finished<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.shown.clear();
+        // The next lock's field takes input only once that lock holds.
+        self.sensitive = false;
+        self.held = false;
         let asked = State::Locking { waiting: false };
         if self.machine.as_ref().map(Machine::state) == Some(asked) {
             self.log_refused("the compositor refused the session lock");
@@ -1027,6 +1030,25 @@ mod tests {
         assert!(ui.is_sensitive(field));
         assert_eq!(ui.focus(), Some(field));
         assert_eq!(rig.shell.failed, None);
+    }
+
+    #[test]
+    fn a_field_that_moves_before_the_next_lock_holds_takes_no_input() {
+        let mut rig = Rig::locked(unreachable());
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        rig.open(3);
+        rig.open(4);
+        rig.shell.uis.retain(|(surface, _)| *surface != 3);
+        rig.screen.closed(&mut rig.shell, 3);
+        let (surface, field) = rig.field();
+        assert_eq!(surface, 4);
+        assert!(
+            !rig.shell.ui(4).expect("ui").is_sensitive(field),
+            "not locked yet"
+        );
+        rig.screen.locked(&mut rig.shell);
+        assert!(rig.shell.ui(4).expect("ui").is_sensitive(field));
     }
 
     #[test]
