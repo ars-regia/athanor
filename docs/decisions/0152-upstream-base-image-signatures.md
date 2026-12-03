@@ -52,8 +52,8 @@ What upstream signs, read on 2026-12-03:
 2. **`base-atomic` is verified against Fedora's ostree-desktops key, pinned in the repository.**
    The file is `quay.io-fedora-ostree-desktops.pub` (ECDSA P-256; SHA-256 of the PEM file
    `16e8efd0da27327dc3bd6fc347822c6243dc0301a69ee43f931b00769baf8642`, of its DER key
-   `c2596e2746a3659bee4766205b82ac9b356c044f43415f878fc57506593484a8`), committed only after the
-   maintainer confirms that fingerprint. The verification checks the transparency log, as
+   `c2596e2746a3659bee4766205b82ac9b356c044f43415f878fc57506593484a8`), a fingerprint the
+   maintainer confirmed on 2026-12-03. The verification checks the transparency log, as
    `cosign verify --key` does by default.
 
 3. **The bot verifies before it writes.** `bump.py` verifies the signature of every new digest of
