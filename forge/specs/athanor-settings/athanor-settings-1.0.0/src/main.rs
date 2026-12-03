@@ -124,9 +124,10 @@ fn se6_write_dirs(dirs: &Dirs, data_home: Option<&Path>) -> Vec<PathBuf> {
 
 /// Creates each of `paths` that is missing, as `Store::dir_for_confinement` creates the store
 /// (mode 0755, its missing parents included), so that Landlock has a directory to grant for a
-/// user who has none yet: once confined, Settings could not create it. One that cannot be
-/// created is reported and stays ungranted, as `dirs::existing` skips a missing path: the
-/// grant never widens to a parent.
+/// user who has none yet: once confined, Settings could not create it. Inside the unit,
+/// `ConfigurationDirectory=` and `ExecStartPre=` have made them already; this covers a run
+/// outside it. One that cannot be created is reported and stays ungranted, as
+/// `dirs::existing` skips a missing path: the grant never widens to a parent.
 fn create_se6_dirs(paths: &[PathBuf]) {
     for path in paths {
         if let Err(error) = fs::DirBuilder::new().recursive(true).mode(0o755).create(path) {
