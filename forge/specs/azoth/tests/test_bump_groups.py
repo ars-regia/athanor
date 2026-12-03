@@ -1,5 +1,7 @@
 """Unit test of the two bump groups of bump.py (python3 -B -m unittest discover -s forge/specs/azoth/tests -v)."""
 
+import hashlib
+import os
 import pathlib
 import subprocess
 import sys
@@ -13,9 +15,13 @@ AZOTH = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AZOTH))
 import bump  # noqa: E402
 
+sys.path.insert(0, str(AZOTH.parents[1] / "scripts" / "tests"))
+from signed_registry import stub_cosign  # noqa: E402
+
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 FEDORA = "registry.fedoraproject.org/fedora:43"
-ATOMIC = "quay.io/fedora-ostree-desktops/base-atomic:43"
+ATOMIC_REPO = "quay.io/fedora-ostree-desktops/base-atomic"
+ATOMIC = ATOMIC_REPO + ":43"
 PINS = """KERNEL_CHANNEL=stable
 FEDORA_KERNEL_NVR=7.2.5-100.fc43
 CACHYOS_RELEASE=cachyos-7.2.5-1
@@ -106,6 +112,16 @@ class BumpGroups(unittest.TestCase):
             patcher = mock.patch.object(bump, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # A stub cosign whose signature of base-atomic verifies with the right claim, as the
+        # real one does at the digest system/Containerfile pins (ADR-0152).
+        bin_dir, self.answers = root / "bin", root / "answers"
+        bin_dir.mkdir()
+        self.answers.mkdir()
+        stub_cosign(bin_dir)
+        (self.answers / "signer").write_text(ATOMIC_REPO + "\n")
+        env = mock.patch.dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", ANSWER_DIR=str(self.answers))
+        env.start()
+        self.addCleanup(env.stop)
 
     def lock_py(self, command, branch, *rest, allowed=(0,)):
         code, stdout = 0, ""
@@ -263,6 +279,49 @@ class BumpGroups(unittest.TestCase):
         self.assertEqual(result["images"], {})
         self.assertEqual(touched, {self.pins, self.kernel_md})
 
+    def cosign_calls(self):
+        log = self.answers / "cosign.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def refused(self, group, *reasons):
+        """The bump stops naming every reason, and writes nothing."""
+        before = self.snapshot()
+        with self.assertRaises(SystemExit) as raised:
+            bump.apply(bump.compute(group))
+        for reason in reasons:
+            self.assertIn(reason, str(raised.exception.code))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.generated, [])
+
+    def test_a_new_digest_of_a_signed_image_is_verified_by_its_key_first(self):
+        self.apply("system")
+        key = bump.UPSTREAM / "quay.io-fedora-ostree-desktops.pub"
+        # The transparency log stays on: no flag but the key. The unsigned fedora runs no cosign.
+        self.assertEqual(self.cosign_calls(), [f"verify --key {key} {ATOMIC_REPO}@{NEW}"])
+
+    def test_a_signature_that_does_not_verify_stops_the_bump(self):
+        (self.answers / "signer").unlink()
+        self.refused("system", f"{ATOMIC}@{NEW}", "the signature does not verify", "no signatures found")
+
+    def test_a_trust_root_outage_stops_the_bump(self):
+        (self.answers / "cosign_error").write_text("")
+        self.refused("system", f"{ATOMIC}@{NEW}", "the signature does not verify", "502 Bad Gateway")
+
+    def test_a_claim_for_another_repository_stops_the_bump(self):
+        (self.answers / "signer").write_text("quay.io/fedora-ostree-desktops/silverblue\n")
+        self.refused("system", f"{ATOMIC}@{NEW}", "docker-reference", "silverblue")
+
+    def test_a_missing_cosign_stops_the_bump(self):
+        with mock.patch.dict(os.environ, PATH=str(self.answers)):
+            self.refused("system", f"{ATOMIC}@{NEW}", "cosign could not run")
+
+    def test_an_unlisted_upstream_image_stops_the_bump(self):
+        for group, cf in (("system", self.system_cf), ("kernel", self.kernel_cfs[0])):
+            with self.subTest(group=group):
+                cf.write_text(cf.read_text() + f"FROM quay.io/evil/image:1@{OLD} AS evil\n")
+                self.refused(group, "quay.io/evil/image is not listed in images.toml")
+        self.assertEqual(self.cosign_calls(), [])
+
     def test_a_ref_at_two_digests_across_groups_is_not_an_error(self):
         self.apply("kernel")
         # fedora:43 is now at NEW in the kernel group and still at OLD in the system group.
@@ -283,6 +342,25 @@ class BumpGroups(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised:
                     bump.main()
                 self.assertIn("--group kernel|system", str(raised.exception.code))
+
+
+class UpstreamImages(unittest.TestCase):
+    """keys/upstream/images.toml lists every upstream image the bot pins, with the key the
+    maintainer confirmed (ADR-0152)."""
+
+    def test_every_image_the_bump_pins_is_listed(self):
+        for group, containerfiles in bump.GROUP_CONTAINERFILES.items():
+            for ref in bump.base_images(containerfiles):
+                with self.subTest(group=group, ref=ref):
+                    self.assertIsNone(bump.upstream_problem(ref))
+
+    def test_base_atomic_has_the_confirmed_key_and_fedora_is_unsigned(self):
+        with open(bump.UPSTREAM_IMAGES, "rb") as f:
+            images = bump.tomllib.load(f)
+        self.assertEqual(images[ATOMIC_REPO], {"key": "quay.io-fedora-ostree-desktops.pub"})
+        self.assertEqual(list(images["registry.fedoraproject.org/fedora"]), ["unsigned"])
+        pem = (bump.UPSTREAM / images[ATOMIC_REPO]["key"]).read_bytes()
+        self.assertEqual(hashlib.sha256(pem).hexdigest(), "16e8efd0da27327dc3bd6fc347822c6243dc0301a69ee43f931b00769baf8642")
 
 
 if __name__ == "__main__":

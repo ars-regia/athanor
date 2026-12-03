@@ -34,12 +34,15 @@ cosmic-comp (forge/specs/cosmic-comp): the newest stable F{N} build on Bodhi aga
 Version and fedora_release; a difference rewrites the spec and the archive pin. It runs on its own
 (`cosmic-comp-bump.yml`, its own branch and PR, never auto-merged), apart from the kernel bump.
 Outside the kernel: the NVIDIA versions (open from the GitHub tags, legacy from RPM Fusion)
-within the pinned branch, and the digest of the base image of each group's Containerfiles.
+within the pinned branch, and the digest of the base image of each group's Containerfiles,
+each image listed with its trust anchor in keys/upstream/images.toml and a new digest of a
+signed one verified by `cosign verify --key` before it is written (ADR-0152).
 The system group verifies the NVIDIA locks in system/nvidia/locks against the repository
 metadata and regenerates a lock whose packages the repository republished; the kernel group
 regenerates the lock of a pin it moves. A ref pinned in both groups (fedora:<N>) may sit at
 two digests between the merges of the two pull requests: the groups build separately. The kernel hash manifests are not here: `build.sh --stage manifest` and `nvidia.sh manifest` write
-them. Standard library only: it runs on the GitHub runner without installing anything.
+them. Standard library only: it runs on the GitHub runner with nothing installed but the cosign
+of scripts/ci/install-tools.sh, which a new digest of a signed base image needs.
 """
 
 import datetime
@@ -49,6 +52,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -72,6 +76,9 @@ KERNEL_MD = HERE / "KERNEL.md"
 COSMIC_COMP_DIR = HERE.parents[0] / "cosmic-comp"
 COSMIC_COMP_SPEC = COSMIC_COMP_DIR / "cosmic-comp.spec"
 SYSTEM_CONTAINERFILE = HERE.parents[2] / "system" / "Containerfile"
+# The upstream images the bot may pin, each with its trust anchor (ADR-0152).
+UPSTREAM = HERE / "keys" / "upstream"
+UPSTREAM_IMAGES = UPSTREAM / "images.toml"
 RELEASE_CLASS = "## Release class"  # kernel-bump.yml greps this line: no auto-merge
 LTS_SERIES = "6.18"  # KERNEL_CHANNEL=lts: the longterm Fedora and CachyOS maintain
 KERNEL_RELEASES = "https://www.kernel.org/releases.json"
@@ -457,6 +464,43 @@ def base_images(containerfiles):
     return {ref: next(iter(digests)) for ref, digests in found.items()}
 
 
+def upstream_problem(ref, digest=None):
+    """None when the upstream image REF (`repository:tag`) may be pinned at DIGEST, else why not
+    (ADR-0152). The repository must be listed in UPSTREAM_IMAGES; without DIGEST only that is
+    checked. An image listed with a key is verified by `cosign verify --key`, the transparency
+    log included (cosign's default), and every claim must name the listed repository as its
+    docker-reference, since the key signs every image of the namespace. An `unsigned` entry is
+    admitted as it is: the merge card is its control."""
+    repo = ref.rsplit(":", 1)[0]
+    with open(UPSTREAM_IMAGES, "rb") as f:
+        entry = tomllib.load(f).get(repo)
+    if entry is None:
+        return f"{repo} is not listed in {UPSTREAM_IMAGES.name}, the only place an upstream image is admitted"
+    if list(entry) == ["unsigned"] and isinstance(entry["unsigned"], str) and entry["unsigned"].strip():
+        return None
+    if list(entry) != ["key"] or not isinstance(entry["key"], str) or "/" in entry["key"]:
+        return f"{UPSTREAM_IMAGES.name}: {repo} needs either `key`, a file name in its directory, or `unsigned` with a reason"
+    if digest is None:
+        return None
+    try:
+        done = subprocess.run(
+            ["cosign", "verify", "--key", str(UPSTREAM / entry["key"]), f"{repo}@{digest}"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        return f"cosign could not run: {error}"
+    if done.returncode != 0:
+        return f"the signature does not verify against {entry['key']}: {done.stderr.strip()}"
+    try:
+        refs = [c["critical"]["identity"]["docker-reference"] for c in json.loads(done.stdout)]
+    except (ValueError, KeyError, TypeError) as error:
+        return f"cosign's claims are unreadable: {error!r}"
+    if not refs or set(refs) != {repo}:
+        return f"the signed claims name {sorted(set(refs))} as docker-reference, not {repo}"
+    return None
+
+
 # --- check / apply ---------------------------------------------------------------------
 
 
@@ -478,14 +522,22 @@ def compute(group):
         if toolkit_next != toolkit or nvidia_relock("container-toolkit", toolkit, notes):
             locks["container-toolkit"] = toolkit_next
     images = {}
+    pinned_images = base_images(GROUP_CONTAINERFILES[group])
+    unlisted = [p for p in map(upstream_problem, pinned_images) if p]
+    if unlisted:
+        sys.exit(f"{group}: {'; '.join(unlisted)}: the bump writes nothing")
     if new and all(key.startswith("NVIDIA_") for key in new):
         # check-plan accepts NVIDIA pins only alone (modules-missing, doc_build_ordering.md
         # O7): a new base of the kernel's Containerfiles waits for the next run.
         notes.append("NVIDIA pins move in a pull request of their own: the base images of the kernel's Containerfiles wait for the next run")
     else:
-        for ref, pinned in base_images(GROUP_CONTAINERFILES[group]).items():
+        for ref, pinned in pinned_images.items():
             digest = image_digest(*ref.rsplit(":", 1))
             if digest != pinned:
+                # Verified before it enters a file: a failure stops the bump (ADR-0152).
+                problem = upstream_problem(ref, digest)
+                if problem:
+                    sys.exit(f"{ref}@{digest}: {problem}: the bump writes nothing")
                 images[ref] = {"old": pinned, "new": digest}
     return {
         "group": group,
