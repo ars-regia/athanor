@@ -10,9 +10,10 @@ BuildRequires:  rust cargo gcc
 %description
 The polkit authentication agent of doc_lock_and_prompts.md (LP11), written in Athanor's own
 toolkit, Sal, and run as a guard of the session. This release is LP18 step 5 in progress: the
-request queue, the identity choice and the description of the requesting program, with no bus
-and no screen yet; the program registers with nobody and exits, which it says. The unit is
-installed and not enabled; cosmic-osd's retirement adds its preset (OD17 step 5).
+request queue, the identity choice, the description of the requesting program, the client of
+polkit's helper and the system bus's agent object, with no screen yet; the program registers
+with nobody and exits, which it says. The unit is installed and not enabled; cosmic-osd's
+retirement adds its preset (OD17 step 5).
 
 %prep
 

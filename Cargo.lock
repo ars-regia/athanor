@@ -650,8 +650,11 @@ name = "athanor-polkit-agent"
 version = "1.0.0"
 dependencies = [
  "athanor-auth",
+ "athanor-bus-api",
  "athanor-unit",
  "nix 0.32.0",
+ "tokio",
+ "zbus 6.2.1",
  "zeroize",
 ]
 
