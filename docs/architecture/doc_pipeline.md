@@ -1040,7 +1040,7 @@ placed on the market (PQ7). The end date is published in `SECURITY.md`, in the r
 notes and as `SUPPORT_END` in `/usr/lib/os-release` (`athanor-base-config`). The 1.0
 release adds `SUPPORT_END`; images before it carry none, because no support period is
 promised for them. The acceptance of the 1.0 release asserts it
-(`grep SUPPORT_END /usr/lib/os-release`), the check PB7 leaves to that release. *Amended on 2026-11-28 (approved by the maintainer with the pull request that records it; ADR-0151):* `SUPPORT_END` arrives with #1662, in 1.1.
+(`grep SUPPORT_END /usr/lib/os-release`), the check PB7 leaves to that release. *Amended on 2026-11-28 (approved by the maintainer with the pull request that records it; ADR-0151):* `SUPPORT_END` arrives with #1662, in 1.1. *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* the two sentences above that name the 1.0 release read as release 1.1, which adds `SUPPORT_END` and asserts it in its acceptance; images before 1.1 carry none, and the support period of the 1.0 line still stands; the five years still run from the date 1.0 is placed on the market, and only the field moves.
 
 ## 6. CRA operations
 
@@ -1315,7 +1315,7 @@ step only the maintainer can take.
 | | **[M]** decide that the machines meant to keep updating have booted a key-2 release (secrets.md section 4.1, step 2), then delete `signing` | | | | |
 | **PB6** | Signed install path, machines on the signed transport | keyless ISO signing in `call-iso.yml` (PL32), `system/athanor-install.ks`, UD15 | the ISO acceptance asserts `ostree-image-signed` and a digest reference; the desktop and laptop origin files name `ostree-image-signed` under `ars-regia` | PB5 | 2 (estimate) |
 | | **[M]** UD15 on the desktop and laptop (needs `sudo`) | | | | |
-| **PB7** | CVD, support period, documentation | `.github/SECURITY.md`, `docs/compliance/` (Annex VII skeleton, Annex I mapping, reporting runbook), `os-release` `SUPPORT_END` | `python3 scripts/verify.py docs` green with the new files; no `SUPPORT_END` in the images before 1.0 (`forge/specs/athanor-base-config/SOURCES/usr/lib/os-release` carries none); the `grep SUPPORT_END /usr/lib/os-release` check moves to the acceptance of the 1.0 release (section 5) | PB0 (parallel with PB1-PB6) | 2 (estimate) |
+| **PB7** | CVD, support period, documentation | `.github/SECURITY.md`, `docs/compliance/` (Annex VII skeleton, Annex I mapping, reporting runbook), `os-release` `SUPPORT_END` | `python3 scripts/verify.py docs` green with the new files; no `SUPPORT_END` in the images before 1.0 (`forge/specs/athanor-base-config/SOURCES/usr/lib/os-release` carries none); the `grep SUPPORT_END /usr/lib/os-release` check moves to the acceptance of the 1.0 release (section 5) *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* it moves to the acceptance of release 1.1 | PB0 (parallel with PB1-PB6) | 2 (estimate) |
 | | **[M][LAWYER]** e-mail channel, coordinating CSIRT, the declaration template | | | | |
 | **PB8** | Scanning, VEX, advisories | `scripts/vuln/scan.sh`, `security/vex/`, CSAF provider on Pages, CodeQL in `maintenance.yml` | a candidate with a critical finding that has a fixed version available and no VEX statement is refused by `policy_check.py`, and one whose finding has no fixed version promotes with the finding reported; the daily rescan of `:stable` runs green or alerts; one CSAF document validates against the CSAF 2.0 schema | PB5 | 3 (estimate) |
 | **PB9** | Retention and the evidence archive | `forge/scripts/clean_ghcr.sh`, `promote.yml` (GitHub Release), UT10 and UD8 text | the janitor's unit test on a fixture graph keeps every member of the reachable set of section 5 and ages out the rest; its dry run on the live registry deletes no member; the first promotion has a GitHub Release with the bundle and a verifying `bundle.sha256` signature | PB5 | 2 (estimate) |
@@ -1341,7 +1341,7 @@ The maintainer answered PQ13-PQ18, the questions of revision 3, on 2026-10-09
 | PQ4  | Who signs the security class of a release? Today a security-class promotion goes through `promote.sh` in a signing environment (doc_update_delivery.md, decision 3), which can make three approvals in a cycle. | Set the class, with its advisory ids, when the release is signed, since the class is never taken from a dispatch input (PL55; ADR-0088, rationale updated by ADR-0104 item 11), and sign it in `signing-images` with the images; `promote.yml` then holds no key. |
 | PQ5  | Review on the maintainer's own pull requests | The repository Admin role, held by the maintainer alone, is the recorded bypass actor of the review ruleset only, in the "for pull requests only" mode; the integrity ruleset has none (PL1, PL4, ADR-0088). Agent and bot pull requests require a code-owner review, except on the unowned paths of ADR-0107 (PL4); agents push with their own App identity (PL5). `prevent_self_review` is switched on when a second human reviewer is listed in both signing environments (PL5). |
 | PQ6  | Length of the postpone (ADR-0082) | One postpone per update, up to seven days, then the update applies at the next shutdown. |
-| PQ7  | What is the "product line" whose five years run, and from when? | Each major version (1.x), from the date 1.0 is placed on the market; `SUPPORT_END` set from it. |
+| PQ7  | What is the "product line" whose five years run, and from when? | Each major version (1.x), from the date 1.0 is placed on the market; `SUPPORT_END` set from it. *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* `SUPPORT_END` arrives in 1.1 (#1662); the five years still run from the date 1.0 is placed on the market. |
 | PQ8  | The CVD contact besides GitHub private reporting | A project e-mail alias owned by the maintainer, named in `SECURITY.md` [LAWYER for the CSIRT]. |
 | PQ9  | Are the SBOMs public? | Yes, in the evidence bundle: the product is open source and publication costs nothing. |
 | PQ10 | Visibility of `azoth-nvidia` | Public for the open-module branch; the legacy branch only after a licence check [LAWYER]. |
@@ -1464,7 +1464,7 @@ already did differently, `iso-v0` wins:
   `call-kernel.yml`, `call-nvidia-kmod-prepare.yml` and `maintenance.yml` (PR #264); doc_ci.md defines CI1-CI28.
 - PR #261 (PB7) shipped `SUPPORT_END=2031-12-31`, five years from 2026. The maintainer
   decided PQ7 on 2026-10-07: the five years run from 1.0, so `SUPPORT_END` leaves
-  `os-release` until the 1.0 release sets it (section 5, PB7).
+  `os-release` until the 1.0 release sets it (section 5, PB7). *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* until release 1.1 sets it.
 - ADR-0107 turns on "Require review from Code Owners" with no other approval, amending
   ADR-0062 (A2-25): agent and bot pull requests need the code owner's review except on the
   unowned paths (PL1, PL4, PQ5).
@@ -1491,7 +1491,7 @@ approval:
   repository Admin role (PL1, PL4, PQ5).
 - PB4's scope and gate include the SHA-512 deviation record in `docs/compliance/` (PL24).
 - PB7's gate before 1.0 is the absence of `SUPPORT_END`; its presence is checked by the 1.0
-  release (section 5).
+  release (section 5). *Amended on 2026-12-03 (proposed, to be approved by the maintainer with the pull request that records it; ADR-0151, #1715):* its presence is checked by release 1.1, and the absence holds through 1.0.
 - PR #249 is merged and leaves PB0's scope and dependencies.
 
 **Revision 3 (2026-10-09), approved on 2026-10-11 ([ADR-0111](../decisions/0111-pipeline-revision-3-approval.md)).** Applies the
