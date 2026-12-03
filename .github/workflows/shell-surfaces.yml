@@ -165,7 +165,7 @@ jobs:
       - name: Rig image
         run: bash forge/test/shell/rig.sh build-image
       # The flake's cosign verifies the builder that a build of the spec runs in (#1205).
-      - uses: cachix/install-nix-action@ba0dd844c9180cbf77aa72a116d6fbc515d0e87b # v27
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: "experimental-features = nix-command flakes"
       # When the rig holds another build than forge/specs/cosmic-comp names, the spec is built as
