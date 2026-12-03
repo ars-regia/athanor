@@ -39,8 +39,7 @@ hours: never use it as a check.
   `CapabilityBoundingSet=` allow-list without `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`,
   `CAP_DAC_OVERRIDE` or `CAP_SYS_PTRACE` (`doc_threat_model.md` TM8, checked by
   `verify.py services`). A confined application never writes the persistence paths of TM3.
-  Never `chmod 777`, never run as root directly, never bypass the IPE policy or Landlock
-  confinement.
+  Never `chmod 777`, never run as root directly, never bypass the IPE policy or Landlock confinement.
 - **No fake security.** Cryptography, token validation, hashes and attestation are real or
   absent. A placeholder or an unconditional `Ok(true)` in a security path is a defect: if
   you cannot build the real thing, stop and say so.
@@ -49,11 +48,8 @@ hours: never use it as a check.
   holds a budget that only goes down.
 - **No hidden failures.** No `|| true`, no `continue-on-error`, no `2>/dev/null` that hides
   an error. Prefer the idiomatic fix to the minimal patch.
-- **Comments are claims, not evidence.** Never rely on a comment, a doc comment, a commit
-  message or a pull request description to decide what code does or whether it is correct:
-  read the code and verify it. A comment the code contradicts is a defect: fix the comment or
-  the code, and say which. A review or an audit cites the code, never its comment, as the
-  evidence for a finding.
+- **Comments are claims, not evidence.** Read the code to decide what it does and whether it is
+  correct; a comment or commit message is never proof, and one the code contradicts is a defect.
 - **English for everything committed**: code, comments, commit messages (Conventional
   Commits, as `git log` shows), pull requests, issues, workflow output and documentation,
   in an enterprise tone. The conversation follows the contributor's language. Published
@@ -64,8 +60,7 @@ hours: never use it as a check.
   disk) over one that exists only on GitHub.
 - **No attribution.** No model names, "Generated with" lines, co-author trailers or session
   links in code, commits, pull requests or documents.
-- **One logical change per commit.** Report unrelated problems instead of fixing them in
-  passing.
+- **One logical change per commit.** Report unrelated problems instead of fixing them in passing.
 - **At most ten open pull requests** (ADR-0135); one whose diff stays under `docs/` does not
   count (ADR-0139). With ten open, finish before starting: a new pull request waits until one
   is merged or closed, and reviewers' findings on open ones are closed before new work begins.
