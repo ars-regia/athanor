@@ -616,14 +616,21 @@ pub fn set_command(store: &Store, system: &str, command: Option<&str>) -> Result
 
 /// Imports the user's COSMIC bindings under `cosmic`, their `custom` and `system_actions`
 /// copies, into `FILE` (ADR-0150 points 6 to 8): `kept` when the file exists, `absent` without
-/// either copy, `refused` when a copy cannot be read or its shape followed, and an error,
+/// either copy, `refused` when the file or a copy cannot be read or a copy's shape followed
+/// (`import::store_transient`, `import::transient`), and an error,
 /// which writes no record, when the read fails in a way that may pass
 /// (`import::transient`). Of the rest every
 /// entry the grammar takes is imported, but those equal to a default, Athanor's own writes,
 /// and those on a protected key or of the lock's or the screen reader's command, each logged.
 pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Result<&'static str, Error> {
-    if locked.read(FILE)?.is_some() {
-        return Ok("kept");
+    match locked.read(FILE) {
+        Ok(Some(_)) => return Ok("kept"),
+        Ok(None) => {}
+        Err(err) if crate::import::store_transient(&err) => return Err(err),
+        Err(err) => {
+            tracing::warn!(%err, "bindings.toml cannot be read: the family is refused");
+            return Ok("refused");
+        }
     }
     let Some(cosmic) = cosmic else {
         return Ok("absent");
@@ -1173,6 +1180,26 @@ mod store_tests {
         let defaults = cosmic(&dir, Some("{ (modifiers: [Super], key: \"q\"): Close }"), None);
         assert_eq!(import(&locked, Some(&defaults)).expect("defaults only"), "imported");
         assert!(!store.dir().join(FILE).exists(), "nothing to write");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A copy the kernel cannot read, here behind a file where COSMIC's directory is (ENOTDIR,
+    /// whoever runs the test), fails the family, which writes no record; a `bindings.toml`
+    /// that is not UTF-8 is refused.
+    #[test]
+    fn a_kernel_error_is_retried_and_a_file_not_utf8_refused() {
+        let dir = scratch("bindings-transient");
+        let store = Store::at(dir.join("store"));
+        let locked = store.lock().expect("lock");
+        let cosmic = dir.join("cosmic");
+        fs::create_dir_all(&cosmic).expect("cosmic");
+        fs::write(cosmic.join(COMPONENT), "a file").expect("a file where the component is");
+        assert!(matches!(
+            import(&locked, Some(&cosmic)),
+            Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotADirectory
+        ));
+        fs::write(store.dir().join(FILE), [0xff, 0xfe]).expect("not UTF-8");
+        assert_eq!(import(&locked, Some(&cosmic)).expect("refused"), "refused");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 }

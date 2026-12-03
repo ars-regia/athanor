@@ -45,7 +45,9 @@ const OUTCOMES: [&str; 4] = ["imported", "absent", "kept", "refused"];
 /// The appearance family: `appearance.toml`, in its own subdirectory, started from the mode,
 /// contrast and accent of COSMIC's built theme, which the outline was drawn with before the
 /// file existed. `kept` when the file exists (a file is never overwritten), `refused` when it
-/// exists and cannot be read, or when the user's COSMIC keys are none that Athanor ships (keys
+/// exists and the store's reader refuses it (not a regular file, a link, larger than the
+/// bound, not UTF-8, not TOML, not schema 1), or when the user's COSMIC keys are none that
+/// Athanor ships (keys
 /// that match no variant, or an accent with no mode; the outline keeps its factory look until
 /// the user changes the appearance), `absent` when the user has no theme keys of their own.
 /// The user's `active_hint` is not imported (ADR-0150 point 6, question 6): the width is
@@ -74,7 +76,7 @@ fn appearance(
             Ok("imported")
         }
         (Ok(None), None) => Ok("absent"),
-        (Err(err @ (Error::Locked { .. } | Error::Io { .. })), _) => Err(err),
+        (Err(err), _) if store_transient(&err) => Err(err),
         (Err(err), _) => {
             tracing::warn!(%err, "appearance.toml cannot be read: the family is refused");
             Ok("refused")
@@ -126,6 +128,18 @@ pub(crate) fn transient(err: &io::Error) -> bool {
         err.kind(),
         io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData
     )
+}
+
+/// Whether an error of the store's reader on a family's own file may pass: the lock held, or
+/// a read the kernel failed. A file that is not UTF-8 (`InvalidData`), and every refusal of
+/// the reader's (a link, not a regular file, larger than the bound, not TOML, another
+/// schema), are met again at every start.
+pub(crate) fn store_transient(err: &Error) -> bool {
+    match err {
+        Error::Locked { .. } => true,
+        Error::Io { source, .. } => transient(source),
+        _ => false,
+    }
 }
 
 /// The families the import knows: the keyboard and the magnifier come with their writer modules
@@ -533,6 +547,24 @@ mod tests {
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
+    /// An `appearance.toml` that is not UTF-8 is refused, not retried: the record says so and
+    /// the second start does nothing.
+    #[test]
+    fn an_appearance_file_that_is_not_utf8_is_refused_once() {
+        let dir = scratch("import-not-utf8");
+        let (sources, _) = cosmic_state(&dir);
+        let store = Store::at(dir.join("sulphur"));
+        let file = store.dir().join(theme::DIR).join(theme::FILE);
+        fs::create_dir_all(file.parent().expect("parent")).expect("dirs");
+        fs::write(&file, [0xff, 0xfe]).expect("not UTF-8");
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Recorded)));
+        let table: Table = toml::from_str(&record(store.dir())).expect("toml");
+        assert_eq!(table["families"]["appearance"].as_str(), Some("refused"));
+        assert!(matches!(run_s(&store, &sources), Ok(Ran::Done)));
+        assert_eq!(fs::read(&file).expect("kept"), [0xff, 0xfe]);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
     /// Only the reader's own refusals are final; an error of the kernel's may pass.
     #[test]
     fn only_the_readers_refusals_are_final() {
@@ -542,6 +574,14 @@ mod tests {
         for errno in [libc::EIO, libc::EACCES, libc::ENOMEM] {
             assert!(transient(&io::Error::from_raw_os_error(errno)), "{errno}");
         }
+        let io = |source| Error::Io {
+            path: PathBuf::new(),
+            source,
+        };
+        assert!(store_transient(&io(io::Error::from_raw_os_error(libc::EIO))));
+        assert!(store_transient(&Error::Locked { path: PathBuf::new() }));
+        assert!(!store_transient(&io(io::ErrorKind::InvalidData.into())));
+        assert!(!store_transient(&Error::TooLarge { path: PathBuf::new() }));
     }
 
     /// The reader each family's import reads its COSMIC sources with: a symbolic link to a
