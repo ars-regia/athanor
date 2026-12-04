@@ -91,60 +91,6 @@ msgstr ""
 msgid "New Window"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/bluetooth.rs:279
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:328
-#: src/ui/modules/bluetooth.rs:71 src/ui/modules/bluetooth.rs:80
-msgid "Bluetooth"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:282
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:331
-msgid "Nearby devices"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:304
-#: ../../../../system/athanor-controls/src/network.rs:348
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:366
-#: ../../../../system/athanor-controls/src/sal/network.rs:418
-#: src/ui/modules/power.rs:108 src/ui/modules/shield.rs:714
-msgid "Cancel"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:306
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:367
-msgid "Pair"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:443
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#, rust-format
-msgid "{device}, connected"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:476
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:520
-#, rust-format
-msgid "Pair with {device}?"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:479
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:522
-#, rust-format
-msgid "Pair only if {device} shows the same number."
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:492
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:529
-#, rust-format
-msgid "Pairing with {device}"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/bluetooth.rs:495
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:531
-#, rust-format
-msgid "Type this code on {device}, then press Enter there."
-msgstr ""
-
 #: ../../../../system/athanor-controls/src/labels.rs:11
 #, rust-format
 msgid "{percent} %"
@@ -180,72 +126,6 @@ msgstr ""
 msgid "Balanced"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/network.rs:307
-#: ../../../../system/athanor-controls/src/sal/network.rs:362
-#: src/ui/modules/network.rs:71 src/ui/modules/network.rs:80
-msgid "Network"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:313
-#: ../../../../system/athanor-controls/src/sal/network.rs:366
-msgid "Wi-Fi"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:322
-#: ../../../../system/athanor-controls/src/sal/network.rs:373
-msgid "Airplane mode"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:341
-#: ../../../../system/athanor-controls/src/sal/network.rs:408
-msgid "The password was not accepted. Try again."
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:350
-#: ../../../../system/athanor-controls/src/sal/network.rs:419
-msgid "Connect"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:467
-#: ../../../../system/athanor-controls/src/sal/network.rs:682
-msgid "Wired: connected"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:468
-#: ../../../../system/athanor-controls/src/sal/network.rs:683
-msgid "Wired: not connected"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:506
-#: ../../../../system/athanor-controls/src/sal/network.rs:222
-#, rust-format
-msgid "{network}, connected"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:507
-#: ../../../../system/athanor-controls/src/sal/network.rs:223
-#, rust-format
-msgid "{network}, connecting"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:508
-#: ../../../../system/athanor-controls/src/sal/network.rs:224
-#, rust-format
-msgid "{network}, needs Settings"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:510
-#: ../../../../system/athanor-controls/src/sal/network.rs:225
-#, rust-format
-msgid "{network}, secured"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/network.rs:541
-#: ../../../../system/athanor-controls/src/sal/network.rs:665
-#, rust-format
-msgid "Password for {network}"
-msgstr ""
-
 #: ../../../../system/athanor-controls/src/sal/audio.rs:131
 msgid "Mute output"
 msgstr ""
@@ -270,45 +150,147 @@ msgstr ""
 msgid "Mute microphone"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:145
+#: ../../../../system/athanor-controls/src/sal/audio.rs:234
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:370
+#: ../../../../system/athanor-controls/src/sal/audio.rs:390
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:370
-#: ../../../../system/athanor-controls/src/sal/audio.rs:487
+#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:512
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:370
+#: ../../../../system/athanor-controls/src/sal/audio.rs:390
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:487
+#: ../../../../system/athanor-controls/src/sal/audio.rs:512
 msgid "Play"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:765
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
+#: ../../../../system/athanor-controls/src/sal/network.rs:1114
+#: ../../../../system/athanor-controls/src/sal/widgets.rs:108
+#: ../../../../system/athanor-controls/src/sal/widgets.rs:121
+msgid "The action did not complete."
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/battery.rs:141
 msgid "Power mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:154
-#: ../../../../system/athanor-controls/src/sal/battery.rs:159
+#: ../../../../system/athanor-controls/src/sal/battery.rs:158
+#: ../../../../system/athanor-controls/src/sal/battery.rs:163
 msgid "Screen brightness"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:411
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#, rust-format
+msgid "{device}, connected"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: src/ui/modules/bluetooth.rs:70 src/ui/modules/bluetooth.rs:79
+msgid "Bluetooth"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+msgid "Nearby devices"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
+#: ../../../../system/athanor-controls/src/sal/network.rs:430
+#: src/ui/modules/power.rs:108 src/ui/modules/shield.rs:714
+msgid "Cancel"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+msgid "Pair"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#, rust-format
+msgid "Pair with {device}?"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#, rust-format
+msgid "Pair only if {device} shows the same number."
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#, rust-format
+msgid "Pairing with {device}"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#, rust-format
+msgid "Type this code on {device}, then press Enter there."
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:226
+#: ../../../../system/athanor-controls/src/sal/network.rs:1396
+#, rust-format
+msgid "{network}, connected"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:227
+#, rust-format
+msgid "{network}, connecting"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:228
+#, rust-format
+msgid "{network}, needs Settings"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:229
+#, rust-format
+msgid "{network}, secured"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:376
+#: src/ui/modules/network.rs:70 src/ui/modules/network.rs:79
+msgid "Network"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:380
+msgid "Wi-Fi"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:387
+msgid "Airplane mode"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:420
+msgid "The password was not accepted. Try again."
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:423
 msgid "Password"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/widgets.rs:85
-#: ../../../../system/athanor-controls/src/sal/widgets.rs:98
-#: ../../../../system/athanor-controls/src/widgets.rs:51
-msgid "The action did not complete."
+#: ../../../../system/athanor-controls/src/sal/network.rs:431
+msgid "Connect"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:712
+#, rust-format
+msgid "Password for {network}"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:729
+msgid "Wired: connected"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/network.rs:730
+msgid "Wired: not connected"
 msgstr ""
 
 #. TRANSLATORS: a g_date_time_format() pattern for the clock on the bar.
@@ -335,15 +317,15 @@ msgstr ""
 msgid "Control center"
 msgstr ""
 
-#: src/ui/bar.rs:490 src/ui/bar.rs:1087
+#: src/ui/bar.rs:490 src/ui/bar.rs:1100
 msgid "Bar"
 msgstr ""
 
-#: src/ui/bar.rs:1027
+#: src/ui/bar.rs:1040
 msgid "Unpin from Bar"
 msgstr ""
 
-#: src/ui/bar.rs:1029
+#: src/ui/bar.rs:1042
 msgid "Pin to Bar"
 msgstr ""
 
@@ -367,31 +349,31 @@ msgstr ""
 msgid "No colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:127 src/ui/modules/accessibility.rs:196
+#: src/ui/modules/accessibility.rs:137 src/ui/modules/accessibility.rs:206
 msgid "Accessibility"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:130
+#: src/ui/modules/accessibility.rs:140
 msgid "High contrast"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:135
+#: src/ui/modules/accessibility.rs:145
 msgid "Screen reader"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:138
+#: src/ui/modules/accessibility.rs:148
 msgid "Magnifier"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:139
+#: src/ui/modules/accessibility.rs:149
 msgid "Invert colours"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:140
+#: src/ui/modules/accessibility.rs:150
 msgid "Colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:151
+#: src/ui/modules/accessibility.rs:161
 msgid "Turn on"
 msgstr ""
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs every fuzz target of fuzz/ for a fixed time each, in the build stage of the shell rig
-# (the image that carries the GTK stack the bar and the compositor client link).
+# (the image that carries the glib, Wayland and compositor libraries the fuzz entries link).
 #
 # usage: scripts/ci/fuzz.sh
 # environment:

@@ -470,7 +470,6 @@ dependencies = [
  "athanor-sal",
  "athanor-services",
  "glib",
- "gtk4",
  "tokio",
  "tracing",
 ]
@@ -650,6 +649,7 @@ dependencies = [
 name = "athanor-polkit-agent"
 version = "1.0.0"
 dependencies = [
+ "athanor-auth",
  "athanor-unit",
  "nix 0.32.0",
  "zeroize",

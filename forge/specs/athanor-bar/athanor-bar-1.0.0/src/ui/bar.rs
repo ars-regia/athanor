@@ -435,7 +435,15 @@ impl Bar {
                 }
                 // The running line under an active entry, whatever the panel edge, as
                 // `button.bar-button.running.active`.
-                out.row = Row::build(ui, group, states, &mut self.icons, scale, Side::Bottom);
+                out.row = Row::build(
+                    ui,
+                    group,
+                    states,
+                    &mut self.icons,
+                    row::ENTRY_ICON,
+                    scale,
+                    Side::Bottom,
+                );
                 true
             }
             Module::ControlCenter => {

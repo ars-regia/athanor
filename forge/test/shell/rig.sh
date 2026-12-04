@@ -26,7 +26,7 @@
 #   rig.sh compositor-soak  athanor-sulphur headless on Pixman, a GTK4 client and eglgears_wayland on llvmpipe, for RIG_SOAK seconds (600; run build-compositor first)
 #   rig.sh seal-bin <name>...  record the sha256 of <out>/bin/<name> and the checked-out commit in <out>/bin/SEALED, for another job to consume
 #   rig.sh verify-bin <name>...  refuse <out>/bin/<name> unless SEALED names this commit and the sha256 matches; the build recipes' stand-in
-#   rig.sh build-bar        clippy, tests and release build of athanor-bar (and athanor-apps; athanor-controls, whose GTK tests need a display) into <out>/bin, with the check that no GTK library is in its DT_NEEDED
+#   rig.sh build-bar        clippy, tests and release build of athanor-bar (and athanor-apps and athanor-controls) into <out>/bin, with the check that no GTK library is in its DT_NEEDED
 #   rig.sh build-control-center   clippy, tests and release build of athanor-control-center (with athanor-services and the Sal pages of athanor-controls) into <out>/bin, with the check that no GTK library is in its DT_NEEDED
 #   rig.sh toolkit-gpu      the toolkit's GPU tests on llvmpipe; fails when no adapter is found or no test ran
 #   rig.sh cargo <args>     any cargo command in the build stage (read-only checkout); passes ATHANOR_REQUIRE_QALC through;
@@ -1175,7 +1175,7 @@ build-bar)
         bash -c 'cargo clippy --locked -p athanor-apps -p athanor-controls --all-targets -- -D warnings \
                  && cargo clippy --locked -p athanor-bar --all-targets -- -D warnings \
                  && cargo test --locked -p athanor-apps \
-                 && forge/test/shell/with-display.sh cargo test --locked -p athanor-controls \
+                 && cargo test --locked -p athanor-controls \
                  && cargo test --locked -p athanor-bar \
                  && cargo build --release --locked -p athanor-bar \
                  && install -m 0755 /out/target/release/athanor-bar /out/bin/ \

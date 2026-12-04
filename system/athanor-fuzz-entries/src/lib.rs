@@ -18,9 +18,9 @@ pub fn must(result: Setup) {
 
 #[cfg(feature = "auth")]
 pub mod auth;
-#[cfg(feature = "gtk")]
+#[cfg(feature = "shell")]
 pub mod bar;
-#[cfg(feature = "gtk")]
+#[cfg(feature = "shell")]
 pub mod compositor;
 #[cfg(feature = "layout")]
 pub mod layout;
@@ -53,7 +53,7 @@ mod tools;
 /// `create_dir_all`) with mode 0700 fails on a path another user placed in the shared
 /// temporary directory, so the writes into it never follow someone else's symlink. Nothing
 /// removes it (`panic = "abort"` skips destructors); it lives under the temporary directory.
-#[cfg(any(feature = "update", feature = "gtk"))]
+#[cfg(any(feature = "update", feature = "shell"))]
 fn scratch_dir(name: &'static str) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt as _;
     use std::sync::Mutex;
@@ -73,7 +73,7 @@ fn scratch_dir(name: &'static str) -> std::io::Result<std::path::PathBuf> {
 
 /// Splits `data` at each NUL byte into at most `N` fields; a missing field is empty.
 /// Lossy UTF-8: the text parsers take `&str`, and the interesting inputs are still text.
-#[cfg(any(feature = "shelld", feature = "gtk"))]
+#[cfg(any(feature = "shelld", feature = "shell"))]
 fn fields<const N: usize>(data: &[u8]) -> [String; N] {
     let mut parts = data.splitn(N, |byte| *byte == 0);
     std::array::from_fn(|_| String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned())

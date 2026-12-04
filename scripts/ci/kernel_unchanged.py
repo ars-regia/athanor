@@ -8,7 +8,8 @@ kmod are skipped:
 
 1. build-inputs.py, each commit's own, prints the same inputs at BASE and at HEAD;
 2. every CHECKED path, what the boot matrix and the NVIDIA modules read besides the kernel
-   RPMs, has the same git object at BASE and at HEAD.
+   RPMs, has the same git object at BASE and at HEAD; a directory of EXCLUDED, the same
+   entries but the one it names.
 
 A fetch or git error, a CHECKED path missing at either commit, or a build-inputs.py that fails
 means "build required", never a skip: the decision is written, a warning is printed and the
@@ -57,6 +58,18 @@ CHECKED = (
     ".github/workflows/call-kernel.yml",
     ".github/workflows/nvidia-build.yml",
 )
+# An entry of a CHECKED directory the kernel never reads: the upstream images the bump bot
+# verifies and their keys (ADR-0152), so that a change to them builds no kernel.
+EXCLUDED = {"forge/specs/azoth/keys": "upstream"}
+
+
+def object_id(repo, rev, path):
+    """The git object of PATH at REV; for a directory of EXCLUDED, the listing of its tree
+    (mode, type, object, name) without the excluded entry."""
+    if path not in EXCLUDED:
+        return git(repo, "rev-parse", f"{rev}:{path}")
+    entries = git(repo, "ls-tree", f"{rev}:{path}").splitlines()
+    return "\n".join(e for e in entries if e.split("\t", 1)[1] != EXCLUDED[path])
 
 
 def decide(repo, base):
@@ -72,8 +85,8 @@ def decide(repo, base):
         return {**decision, "reason": f"build-inputs.py differs from the base's {base}"}
     for path in CHECKED:
         ids = {
-            "base": git(repo, "rev-parse", f"{base}:{path}"),
-            "head": git(repo, "rev-parse", f"HEAD:{path}"),
+            "base": object_id(repo, base, path),
+            "head": object_id(repo, "HEAD", path),
         }
         decision["paths"][path] = ids
         if ids["base"] != ids["head"]:
