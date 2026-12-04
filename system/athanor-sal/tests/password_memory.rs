@@ -201,6 +201,13 @@ fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'sta
         }
     }
     assert!(drawn.is_none() || runs > 0, "{drawn:?} is drawn in a run of five glyphs");
+    // Letters in alphabetical order have glyph ids one apart in most fonts, as indices are in
+    // memory everywhere: such a needle would be found where no copy is.
+    for window in glyphs.get(..runs).unwrap_or_default() {
+        let step = |n: usize| i64::from(window[n + 1]) - i64::from(window[n]);
+        let even = (1..4).all(|n| step(n) == step(0));
+        assert!(!even, "{drawn:?}: the glyph ids {window:?} step evenly");
+    }
     *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Needle { text: start, codes, glyphs, runs };
     FOUND.store(0, Ordering::SeqCst);
@@ -251,7 +258,7 @@ enum Hide {
 /// character with four combining marks, a cluster longer than a mask's.
 const SECRETS: [(&str, &str); 4] = [
     (START, "Qz8%k shown by the eye of the field"),
-    (START, "αβγδεQz8%kאבגדה"),
+    (START, "ωαξημQz8%kשגלאת"),
     ("([{([", "אבג ([{([ ])}]) דהו"),
     (
         "e\u{301}\u{302}\u{303}\u{304}",
