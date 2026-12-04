@@ -363,7 +363,15 @@ own compositor provides what the shell and the components 1.0 keeps take from co
   gets its own with its line, is not built (proposed with revision 3 of `doc_accessibility.md` and
   approved with it, AX11; amended on 2026-10-30, #865). *Amended on 2026-11-16 by decision 37:*
   version 2 adds the reduced-motion request, and version 3 the night-light temperature, its
-  request and its event, granted to the same lines;
+  request and its event, granted to the same lines. *Amended on 2026-12-04 by `doc_osd.md` OD17
+  step 3, as revision 3 of that document owes it (its section 3) (proposed, to be approved by
+  the maintainer with the pull request that records it):* `athanor_keyboard_group_manager_v1`
+  has a second client, `athanor-osd`, for its layout notice; and the touchpad key's switch
+  (`doc_osd.md` K2) is described in `system/athanor-sulphur-client/protocols/athanor-touchpad-v1.xml`,
+  one privileged global, `athanor_touchpad_switch_v1`, granted to `athanor-osd` by its line,
+  which sends the switch's state when it is bound and at each change and has no request that
+  changes it. The switch is the session's: the compositor keeps it, and the key flips it,
+  whether or not a touchpad is connected, nested and headless too;
 - the magnifier and the colour filters, the compositor's since #864 (`doc_accessibility.md` AX10)
   (amended on 2026-10-30, #864);
 - for cosmic-idle, cosmic-bg and cosmic-settings, which ADR-0103 D13 keeps in 1.0, either the

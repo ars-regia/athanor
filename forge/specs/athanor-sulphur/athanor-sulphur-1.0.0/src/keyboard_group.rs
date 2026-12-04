@@ -1,7 +1,7 @@
 //! athanor-keyboard-group-v1 (doc_own_stack.md OS5, decisions 19 and 27): the active layout
 //! group of the seat's keyboard, and the shell's request that switches it. The description is
 //! Athanor's own, `system/athanor-sulphur-client/protocols/athanor-keyboard-group-v1.xml`.
-//! The manager is privileged (OS4): the bar's input-source switch is its one client.
+//! The manager is privileged (OS4): the bar's input-source switch and athanor-osd use it.
 
 use crate::identity::Privilege;
 use crate::state::{granted, State};

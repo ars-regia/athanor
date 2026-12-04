@@ -3323,11 +3323,12 @@ COPY = {"cp", "%{__cp}", "%__cp", "/usr/bin/cp"}
 # code outside that crate makes the call, written as a method or as a path: athanor-sulphur-
 # client binds the capture globals of a window at the first `Client::capture` or `Client::capture_pixels`, those of the outputs at the first `Client::capture_outputs`, the window actions at the
 # first action of `Client::window_actions`, the keyboard group at the first
-# `Client::watch_keyboard_group`, athanor-sulphur's accessibility manager at the first
+# `Client::watch_keyboard_group`, athanor-sulphur's touchpad switch at the first
+# `Client::watch_touchpad`, its accessibility manager at the first
 # `Client::watch_accessibility`, its tiling manager at the first `Client::watch_tiling`, and the
 # toplevel list and athanor-sulphur's toplevel manager at the first `Client::watch_windows`;
-# capture.rs, capture/outputs.rs, actions.rs, keyboard_group.rs, a11y.rs, workspace_tiling.rs and
-# windows.rs hold every name of them in the crate. workspaces.rs binds the workspace manager when a client
+# capture.rs, capture/outputs.rs, actions.rs, keyboard_group.rs, touchpad.rs, a11y.rs,
+# workspace_tiling.rs and windows.rs hold every name of them in the crate. workspaces.rs binds the workspace manager when a client
 # connects with `Client::connect` or `Client::connect_wayland`, so it counts for a target only
 # when the target's files outside the crate, taken together, name `Client`, under any alias,
 # and call a `::connect` or `::connect_wayland`, in the same file or in another, as an alias
@@ -3351,6 +3352,9 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
              "system/athanor-sulphur-client/src/keyboard_group.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_keyboard_group\b|::\s*watch_keyboard_group\b(?!\s*::)")),
+             "system/athanor-sulphur-client/src/touchpad.rs":
+             ("system/athanor-sulphur-client",
+              re.compile(r"\.\s*watch_touchpad\b|::\s*watch_touchpad\b(?!\s*::)")),
              "system/athanor-sulphur-client/src/a11y.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_accessibility\b|::\s*watch_accessibility\b(?!\s*::)")),
@@ -3366,7 +3370,7 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
 CLIENT_CRATE = "system/athanor-sulphur-client"
 # Where athanor-sulphur-client names the privileged globals it binds at connect, at the
 # first capture, at the first capture of the outputs, at the first window action, at the first watch of the keyboard group, at the
-# first watch of the accessibility state, at the first watch of the tiling and at the first watch
+# first watch of the touchpad switch, at the first watch of the accessibility state, at the first watch of the tiling and at the first watch
 # of the windows. Each names at least one, or the check no longer sees what the client binds.
 CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/capture.rs": "at the first capture",
@@ -3375,6 +3379,8 @@ CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/actions.rs": "at the first window action",
                 "system/athanor-sulphur-client/src/keyboard_group.rs":
                 "at the first watch of the keyboard group",
+                "system/athanor-sulphur-client/src/touchpad.rs":
+                "at the first watch of the touchpad switch",
                 "system/athanor-sulphur-client/src/a11y.rs":
                 "at the first watch of the accessibility state",
                 "system/athanor-sulphur-client/src/workspace_tiling.rs":

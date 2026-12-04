@@ -70,3 +70,9 @@ whether a window covers the rectangle the dock shows itself in, for its intellih
 doc_visual_language.md VL13): each output's material tier, M0, M1 or M2, made by
 `athanor_material_manager_v1` for a `wl_output`, served by athanor-sulphur from
 `src/material.rs`. It is MIT, 2026 Athanor Forge, and it is not in `SHA256SUMS` either.
+
+`athanor-touchpad-v1.xml` is Athanor's own protocol as well (doc_own_stack.md OS5, doc_osd.md
+K2): the state of the touchpad key's switch, sent by the global `athanor_touchpad_switch_v1` when
+it is bound and at each change, with no request that changes it, served by athanor-sulphur from
+`src/touchpad_switch.rs`. The client binds it in `src/touchpad.rs` at the first
+`Client::watch_touchpad`. It is MIT, 2026 Athanor Forge, and it is not in `SHA256SUMS` either.

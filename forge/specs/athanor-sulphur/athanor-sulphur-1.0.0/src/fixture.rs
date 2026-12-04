@@ -156,6 +156,36 @@ mod athanor_keyboard_group {
     );
 }
 
+/// The client side of athanor-touchpad-v1.
+#[allow(
+    dead_code,
+    missing_docs,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    unused_imports,
+    unused_variables,
+    clippy::all
+)]
+mod athanor_touchpad {
+    use wayland_client;
+    use wayland_client::protocol::*;
+
+    pub mod __interfaces {
+        // The generated tables name `wayland_backend`, which wayland-client re-exports.
+        use wayland_client::backend as wayland_backend;
+        use wayland_client::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!(
+            "../../../../system/athanor-sulphur-client/protocols/athanor-touchpad-v1.xml"
+        );
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!(
+        "../../../../system/athanor-sulphur-client/protocols/athanor-touchpad-v1.xml"
+    );
+}
+
 /// The client side of athanor-workspace-tiling-v1.
 #[allow(
     dead_code,
@@ -468,6 +498,8 @@ struct Client {
     keyboard_groups: Vec<(ObjectId, u32)>,
     /// The names of the keyboard group objects' `layouts` events, in order.
     keyboard_layouts: Vec<String>,
+    /// The `state` events of every athanor_touchpad_switch_v1 object, in order.
+    touchpad_states: Vec<u32>,
     /// The events of every zwlr_output_power_v1 object, in order.
     power: Vec<(ObjectId, PowerEvent)>,
     /// The `state` events of every athanor_workspace_tiling_v1 object, in order, `None` for
@@ -792,6 +824,22 @@ impl Dispatch<athanor_keyboard_group::athanor_keyboard_group_v1::AthanorKeyboard
             Event::Group { group } => client.keyboard_groups.push((object.id(), group)),
             Event::Layouts { names } => client.keyboard_layouts.push(names),
         }
+    }
+}
+
+impl Dispatch<athanor_touchpad::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1, ()>
+    for Client
+{
+    fn event(
+        client: &mut Self,
+        _: &athanor_touchpad::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1,
+        event: athanor_touchpad::athanor_touchpad_switch_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let athanor_touchpad::athanor_touchpad_switch_v1::Event::State { state } = event;
+        client.touchpad_states.push(state.into());
     }
 }
 
@@ -1427,7 +1475,8 @@ const FIXTURE_ALLOW_LIST: &str = "/usr/bin/athanor-bar athanor-bar.service zwlr_
     zwlr_virtual_pointer_manager_v1 zwp_input_method_manager_v2 athanor_toplevel_manager_v1 \
     athanor_toplevel_actions_v1 athanor_keyboard_group_manager_v1 athanor_a11y_manager_v1 \
     zwlr_output_power_manager_v1 athanor_workspace_tiling_manager_v1 \
-    athanor_dock_overlap_manager_v1 athanor_material_manager_v1 athanor_workspace_manager_v1\n\
+    athanor_dock_overlap_manager_v1 athanor_material_manager_v1 athanor_workspace_manager_v1 \
+    athanor_touchpad_switch_v1\n\
     /usr/bin/athanor-control-center athanor-control-center.service zwlr_layer_shell_v1 \
     zwlr_output_manager_v1 athanor_toplevel_manager_v1 athanor_material_manager_v1\n";
 
@@ -5315,6 +5364,57 @@ fn the_keyboard_group_is_privileged() {
     *run.identity.lock().expect("identity") = (SH, OTHER_UNIT);
     let other = Local::connect(&mut run, None);
     assert!(!other.sees(MANAGER), "a client with no line");
+    run.stop();
+}
+
+/// `athanor_touchpad_switch_v1` is privileged (OS4, OS5, doc_osd.md K2): the fixture's bar,
+/// granted it, sees it; the bar's identity inside a security context, the control center and a
+/// client with no line do not.
+#[test]
+fn the_touchpad_switch_is_privileged() {
+    const SWITCH: &str = "athanor_touchpad_switch_v1";
+    let mut run = Running::start(None);
+    let bar = Local::connect(&mut run, None);
+    assert!(bar.sees(SWITCH), "the bar, granted it");
+    let context = sandbox(&run);
+    let sandboxed = Local::connect(&mut run, Some(context));
+    assert!(!sandboxed.sees(SWITCH), "the bar inside a context");
+    let control_center = Local::control_center(&mut run);
+    assert!(!control_center.sees(SWITCH), "the control center");
+    *run.identity.lock().expect("identity") = (SH, OTHER_UNIT);
+    let other = Local::connect(&mut run, None);
+    assert!(!other.sees(SWITCH), "a client with no line");
+    run.stop();
+}
+
+/// The touchpad switch's state is sent when the global is bound and at each press of the
+/// touchpad key, headless too, where no touchpad follows it (doc_osd.md K2, OD16); a second
+/// object hears each change as well, and a press while locked sends nothing.
+#[test]
+fn the_touchpad_switch_is_sent_at_bind_and_at_each_change() {
+    use athanor_touchpad::athanor_touchpad_switch_v1::{AthanorTouchpadSwitchV1, State as Wire};
+    let (on, off) = (u32::from(Wire::On), u32::from(Wire::Off));
+    let mut run = Running::start(None);
+    let mut osd = Local::connect(&mut run, None);
+    let _switch: AthanorTouchpadSwitchV1 = osd.bind(1);
+    osd.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on], "the state at bind");
+    chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
+    osd.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on, off], "the key turns them off");
+    let mut late = Local::connect(&mut run, None);
+    let _late: AthanorTouchpadSwitchV1 = late.bind(1);
+    late.roundtrip(&mut run);
+    assert_eq!(late.client.touchpad_states, [off], "a later bind hears the switch as it is");
+    chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
+    osd.roundtrip(&mut run);
+    late.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on, off, on], "and on again");
+    assert_eq!(late.client.touchpad_states, [off, on]);
+    let (_locker, _lock) = lock_session(&mut run);
+    chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
+    osd.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on, off, on], "nothing while locked");
     run.stop();
 }
 

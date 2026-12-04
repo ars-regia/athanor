@@ -56,6 +56,9 @@ pub enum Privilege {
     /// `athanor_material_manager_v1`: each output's material tier, the shell surfaces'
     /// (doc_own_stack.md decision 35, doc_visual_language.md VL13).
     Material,
+    /// `athanor_touchpad_switch_v1`: the state of the touchpad key's switch, the on-screen
+    /// display's (doc_osd.md K2).
+    TouchpadSwitch,
     /// `athanor_a11y_manager_v1`: the magnifier and the colour filters switched, and the
     /// keyboard aids configured (doc_accessibility.md AX10, AX11).
     A11y,
@@ -72,7 +75,7 @@ pub enum Privilege {
 }
 
 impl Privilege {
-    const ALL: [(Self, &'static str); 23] = [
+    const ALL: [(Self, &'static str); 24] = [
         (Self::TopLayers, "zwlr_layer_shell_v1"),
         (Self::ToplevelList, "ext_foreign_toplevel_list_v1"),
         (
@@ -104,6 +107,7 @@ impl Privilege {
         (Self::WorkspaceControls, "athanor_workspace_manager_v1"),
         (Self::DockOverlap, "athanor_dock_overlap_manager_v1"),
         (Self::Material, "athanor_material_manager_v1"),
+        (Self::TouchpadSwitch, "athanor_touchpad_switch_v1"),
         (Self::TrustedPrompt, MARK),
     ];
 
@@ -702,11 +706,12 @@ mod tests {
         }
     }
 
-    /// The shipped allow-list lets the bar alone follow and switch the keyboard group and the
-    /// accessibility features: the dock, the launcher and the control center never call
-    /// `watch_keyboard_group`, `set_magnifier` or `set_screen_filter`.
+    /// The shipped allow-list lets the bar alone switch the accessibility features, and the bar
+    /// and the on-screen display alone follow the keyboard group (doc_osd.md OD6): the dock,
+    /// the launcher and the control center never call `watch_keyboard_group`, `set_magnifier`
+    /// or `set_screen_filter`. The on-screen display alone follows the touchpad switch (K2).
     #[test]
-    fn only_the_bar_follows_the_keyboard_group_and_the_a11y_manager() {
+    fn only_the_bar_and_the_osd_follow_the_keyboard_group() {
         /// Every path is the file of every process.
         struct Any;
         impl Process for Any {
@@ -725,12 +730,12 @@ mod tests {
         }
         let shipped =
             AllowList::parse(include_str!("../data/privileged-clients")).expect("allow-list");
-        for (name, follows) in [
-            ("athanor-bar", true),
-            ("athanor-control-center", false),
-            ("athanor-dock", false),
-            ("athanor-launcher", false),
-            ("athanor-osd", false),
+        for (name, follows, a11y, touchpad) in [
+            ("athanor-bar", true, true, false),
+            ("athanor-control-center", false, false, false),
+            ("athanor-dock", false, false, false),
+            ("athanor-launcher", false, false, false),
+            ("athanor-osd", true, false, true),
         ] {
             let client = Identity {
                 executable: format!("/usr/bin/{name}").into(),
@@ -744,8 +749,13 @@ mod tests {
             );
             assert_eq!(
                 granted.contains(&Privilege::A11y),
-                follows,
+                a11y,
                 "{name} binds the accessibility manager"
+            );
+            assert_eq!(
+                granted.contains(&Privilege::TouchpadSwitch),
+                touchpad,
+                "{name} follows the touchpad switch"
             );
         }
     }
@@ -961,6 +971,8 @@ mod tests {
                 "zwlr_layer_shell_v1",
                 "ext_workspace_manager_v1",
                 "athanor_material_manager_v1",
+                "athanor_keyboard_group_manager_v1",
+                "athanor_touchpad_switch_v1",
             ],
         ),
         (

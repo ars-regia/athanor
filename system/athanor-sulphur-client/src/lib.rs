@@ -27,6 +27,7 @@ mod protocols;
 pub mod shortcuts;
 pub mod store;
 pub mod theme;
+mod touchpad;
 mod unit;
 mod windows;
 pub mod window_management;
