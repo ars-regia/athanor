@@ -317,6 +317,15 @@ item = "OD17"
 purpose = "The Athanor on-screen display: the volume, microphone and brightness keys' overlay on Sal"
 
 [[component]]
+path = "forge/specs/athanor-switcher"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_overview.md"
+item = "OV20"
+purpose = "The window switcher on Alt+Tab, in Sal: the windows in order of use on os.athanor.Switcher1"
+
+[[component]]
 path = "forge/specs/athanor-polkit-agent"
 kind = "rpm spec"
 area = "security"

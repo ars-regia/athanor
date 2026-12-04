@@ -85,6 +85,7 @@ AREAS = {
         "forge/specs/athanor-bar/",
         "forge/specs/athanor-dock/",
         "forge/specs/athanor-osd/",
+        "forge/specs/athanor-switcher/",
         "system/athanor-search/",
         "system/athanor-preview/",
         "system/athanor-preview-render/",
