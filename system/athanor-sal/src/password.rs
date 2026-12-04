@@ -3,9 +3,11 @@
 //! A password field's editor holds one [`MASK`] for each character typed, never the characters:
 //! what the field draws, what AT-SPI reads (its name, value, text and text-changed events), what
 //! a selection offers and what the edit menu copies all come from the editor, so none of them
-//! can hold the secret. The secret lives here alone, follows each edit of the editor, never
-//! leaves through `Debug`, and is overwritten with zeros when it changes, is cleared or is
-//! dropped.
+//! can hold the secret. The one exception is what a trusted field draws while it shows its
+//! characters at the person's request (`TextField::set_peek`): those are shaped from the secret
+//! when drawn or measured, and the layout is dropped, never kept. The secret lives here alone,
+//! follows each edit of the editor, never leaves through `Debug`, and is overwritten with zeros
+//! when it changes, is cleared or is dropped.
 
 use std::fmt;
 

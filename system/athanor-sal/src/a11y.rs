@@ -310,6 +310,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             });
             node.set_label(field.name.as_str());
             node.set_value(field.text());
+            if !field.placeholder.is_empty() {
+                node.set_placeholder(field.placeholder.as_str());
+            }
             // A trusted password field takes only what is typed (Ui::trusted_password).
             if !field.is_trusted() {
                 node.add_action(Action::SetValue);
@@ -384,6 +387,7 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
     if let Kind::Field(field) | Kind::TextArea(field) = &widget.kind {
         let lines = field.line_ranges();
         children.extend((0..lines.len()).map(|n| text_run_id(id, n)));
+        children.extend((0..ui.field_aids(id).len()).map(|n| aid_id(id, n)));
         // The caret, which AT-SPI's caret offset gives and Orca reads the line of.
         if let Some((anchor, focus)) = field.selection() {
             let text = field.text();
@@ -425,6 +429,38 @@ fn text_runs(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
         }
         _ => Vec::new(),
     }
+}
+
+/// The first line of the runs' space that the aids of a trusted password field take
+/// ([`aid_id`]): a field of one line has a single run, and no text area reaches this far.
+const AID_LINES: usize = 1 << 22;
+
+/// The node of aid `n` of trusted password field `id` (`Ui::field_aids`): 0 is its eye, 1 its
+/// Caps Lock warning.
+pub fn aid_id(id: WidgetId, n: usize) -> NodeId {
+    text_run_id(id, AID_LINES.saturating_add(n))
+}
+
+/// The aids of trusted password field `id` as images inside it, as GTK's PasswordEntry holds
+/// its peek icon and its Caps Lock icon: the eye named Show Text, or Hide Text while the
+/// characters show, and the warning Caps Lock is on, GTK's names, untranslated as the edit
+/// menu's items (`Ui::field_aids`).
+fn aids(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
+    let eye = if ui.is_peeking(id) { "Hide Text" } else { "Show Text" };
+    let names = [eye, "Caps Lock is on"];
+    let aids = ui.field_aids(id).into_iter().zip(names).enumerate();
+    aids.map(|(n, (r, name))| {
+        let mut image = Node::new(Role::Image);
+        image.set_label(name);
+        image.set_bounds(Rect {
+            x0: f64::from(r.x) * scale,
+            y0: f64::from(r.y) * scale,
+            x1: f64::from(r.x + r.w) * scale,
+            y1: f64::from(r.y + r.h) * scale,
+        });
+        (aid_id(id, n), image)
+    })
+    .collect()
 }
 
 /// The orientation a group or an alert says: see [`Ui::set_horizontal`].
@@ -619,6 +655,7 @@ pub fn tree_update(ui: &Ui, scale: f64) -> TreeUpdate {
             .map(|id| (node_id(id), node(ui, id, scale)))
             .chain(shown().flat_map(|id| text_runs(ui, id, scale)))
             .chain(shown().flat_map(|id| row_labels(ui, id, scale)))
+            .chain(shown().flat_map(|id| aids(ui, id, scale)))
             .collect(),
         tree: Some(tree),
         tree_id: TreeId::ROOT,
@@ -1465,7 +1502,7 @@ mod tests {
             // GTK's entry reads as neither collapsed nor expanded.
             assert_eq!(n.is_expanded(), None);
         }
-        let (mut menu, items) = ui
+        let (mut menu, items, _) = ui
             .field_menu(field, true)
             .expect("a field has a context menu");
         menu.layout();
@@ -1509,6 +1546,42 @@ mod tests {
         // The application still clears it.
         ui.set_field_text(field, "");
         assert_eq!(ui.password_text(field), Some(""));
+    }
+
+    /// A trusted field holds its eye as an image inside it, as GTK's PasswordEntry its peek
+    /// icon, and its Caps Lock warning while it shows; its value stays its masks while its
+    /// characters show, and its placeholder is read as one.
+    #[test]
+    fn a_trusted_field_reads_its_aids_as_images_inside_it() {
+        let mut ui = Ui::new("Lock", Theme::default(), false);
+        let field = ui.trusted_password(Ui::ROOT, "Password");
+        ui.set_placeholder(field, "Password");
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.key(crate::Key::Text("pin".into()));
+        let named = |ui: &Ui| -> Vec<(NodeId, Role, Option<String>)> {
+            aids(ui, field, 1.0)
+                .into_iter()
+                .map(|(id, n)| (id, n.role(), n.label().map(str::to_owned)))
+                .collect()
+        };
+        let eye = (aid_id(field, 0), Role::Image, Some("Show Text".to_owned()));
+        assert_eq!(named(&ui), [eye]);
+        let n = node(&ui, field, 1.0);
+        assert!(n.children().contains(&aid_id(field, 0)));
+        assert_eq!(n.placeholder(), Some("Password"));
+        assert!(tree_update(&ui, 1.0).nodes.iter().any(|(id, _)| *id == aid_id(field, 0)));
+        ui.set_peek(field, true);
+        assert_eq!(named(&ui)[0].2.as_deref(), Some("Hide Text"));
+        assert_eq!(node(&ui, field, 1.0).value(), Some("\u{25CF}".repeat(3).as_str()));
+        ui.set_caps_lock(true);
+        let names: Vec<_> = named(&ui).into_iter().map(|(_, _, name)| name).collect();
+        assert_eq!(names, [Some("Hide Text".into()), Some("Caps Lock is on".into())]);
+        assert!(node(&ui, field, 1.0).children().contains(&aid_id(field, 1)));
+        // A plain field has none.
+        let plain = ui.password(Ui::ROOT, "Other");
+        ui.layout();
+        assert!(aids(&ui, plain, 1.0).is_empty());
     }
 
     #[test]

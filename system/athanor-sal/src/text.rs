@@ -199,6 +199,13 @@ pub struct TextField {
     /// Whether this is a trusted password field, which keeps no selection: its selection
     /// commands move the caret only.
     trusted: bool,
+    /// Whether a trusted password field shows its characters in place of its masks
+    /// ([`TextField::set_peek`]).
+    peek: bool,
+    /// Whether the base reading direction is right to left.
+    rtl: bool,
+    /// The text shown, dimmed, while the field is empty: see [`crate::Ui::set_placeholder`].
+    pub(crate) placeholder: String,
 }
 
 impl TextField {
@@ -218,6 +225,9 @@ impl TextField {
             multiline: false,
             hidden: None,
             trusted: false,
+            peek: false,
+            rtl,
+            placeholder: String::new(),
         }
     }
 
@@ -252,6 +262,56 @@ impl TextField {
         self.hidden.as_ref().map(Secret::as_str)
     }
 
+    /// Whether a trusted password field shows its characters ([`TextField::set_peek`]).
+    pub fn is_peeking(&self) -> bool {
+        self.peek
+    }
+
+    /// Shows a trusted password field's characters in place of its masks, or hides them again,
+    /// as GTK's PasswordEntry does with its peek icon; whether that changed anything. Only what
+    /// is drawn changes: the editor, and through it AT-SPI, the input method and the edit menu,
+    /// keeps the masks, and the characters are shaped from the secret when drawn or measured
+    /// and kept nowhere ([`TextField::peek_layout`]). Any other field never shows them.
+    pub(crate) fn set_peek(&mut self, on: bool) -> bool {
+        let on = on && self.trusted;
+        let changed = self.peek != on;
+        self.peek = on;
+        changed
+    }
+
+    /// Hides the characters again once the field is empty: a cleared field starts hidden.
+    fn settle_peek(&mut self) {
+        if self.password_text().is_some_and(str::is_empty) {
+            self.peek = false;
+        }
+    }
+
+    /// The layout of a trusted field's characters while it shows them, shaped from the secret
+    /// each time it is asked for; none while it shows its masks, or holds nothing. The caller
+    /// draws or measures it and drops it: it is never kept.
+    fn peek_layout(&self, cx: &mut TextContext) -> Option<Layout<Brush>> {
+        let shown = self.hidden.as_ref().filter(|s| self.peek && !s.as_str().is_empty())?;
+        let size = self.editor.get_font_size();
+        Some(cx.layout(shown.as_str(), size, self.rtl, &TextStyle::default()))
+    }
+
+    /// The byte of the secret the caret stands before: the editor's caret counts masks.
+    fn peek_caret_byte(&self) -> usize {
+        let shown = self.password_text().unwrap_or_default();
+        let caret = self.editor.raw_selection().focus().index();
+        let chars = self.editor.raw_text().get(..caret).map_or(0, |masks| masks.chars().count());
+        shown.char_indices().nth(chars).map_or(shown.len(), |(byte, _)| byte)
+    }
+
+    /// The layout drawn in the field: the characters while a trusted field shows them
+    /// ([`TextField::set_peek`]), else the editor's text, its masks for a password field.
+    pub(crate) fn drawn_layout(&mut self, cx: &mut TextContext) -> Layout<Brush> {
+        match self.peek_layout(cx) {
+            Some(layout) => layout,
+            None => self.layout(cx).clone(),
+        }
+    }
+
     /// Applies `edit` to a password field's masks, given one mask for each character of `text`
     /// the field keeps, and the same change to its hidden text: the characters inserted end at
     /// the caret, where every edit of a single-line field leaves it. A change the masks and the
@@ -281,6 +341,7 @@ impl TextField {
             hidden.set("");
             self.editor.set_text("");
         }
+        self.settle_peek();
     }
 
     /// A text area: a field whose text wraps at `width` logical pixels, `lines` of it shown.
@@ -404,6 +465,7 @@ impl TextField {
             let kept = printable(text, false);
             self.editor.set_text(&mask(kept.chars().count()));
             hidden.set(&kept);
+            self.settle_peek();
             return;
         }
         self.editor.set_text(&printable(text, self.multiline));
@@ -619,6 +681,13 @@ impl TextField {
 
     /// Puts the caret at the point of the layout nearest `(x, y)`, as a press does.
     pub(crate) fn press_at(&mut self, cx: &mut TextContext, x: f32, y: f32) {
+        if let Some(layout) = self.peek_layout(cx) {
+            // The point in the characters shown, as the masks before it.
+            let byte = parley::Cursor::from_point(&layout, x, y).index();
+            let shown = self.password_text().unwrap_or_default();
+            let chars = shown.get(..byte).map_or(0, |s| s.chars().count());
+            return self.driver(cx).move_to_byte(chars.saturating_mul(MASK.len_utf8()));
+        }
         self.driver(cx).move_to_point(x, y);
     }
 
@@ -648,7 +717,11 @@ impl TextField {
         rtl: bool,
     ) -> (f32, f32) {
         let (offset, multiline) = (self.offset, self.multiline);
-        let layout = self.layout(cx);
+        let peek = self.peek_layout(cx);
+        let layout = match &peek {
+            Some(layout) => layout,
+            None => self.layout(cx),
+        };
         let x = if rtl && !multiline {
             r.x + r.w - padding - layout.width()
         } else {
@@ -679,6 +752,14 @@ impl TextField {
         cx: &mut TextContext,
         width: f32,
     ) -> Option<parley::BoundingBox> {
+        if let Some(layout) = self.peek_layout(cx) {
+            let at = parley::Cursor::from_byte_index(
+                &layout,
+                self.peek_caret_byte(),
+                parley::Affinity::Downstream,
+            );
+            return Some(at.geometry(&layout, width));
+        }
         let (line, ranges) = self.caret_line(cx);
         // On an empty line (one that holds no more than its newline) the caret is at its start
         // edge: Parley 0.12 draws a right-to-left caret there on the line below.
@@ -701,6 +782,41 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While a trusted field shows its characters, its caret and a press are placed in them, not
+    /// in the masks, which are wider than an `i`; its masks stay its text.
+    #[test]
+    fn a_trusted_field_showing_its_characters_places_its_caret_in_them() {
+        let mut cx = TextContext::default();
+        let mut field = TextField::trusted_password("Password", 15.0, false);
+        field.insert(&mut cx, "iiii");
+        let masked = field.caret(&mut cx, 1.5).map(|b| b.x0);
+        assert!(field.set_peek(true));
+        let shown = field.caret(&mut cx, 1.5).map(|b| b.x0);
+        let width = field.drawn_layout(&mut cx).width();
+        assert!(shown < masked, "{shown:?} {masked:?}");
+        assert_eq!(field.text(), mask(4), "the masks stay");
+        // A press past the characters shown puts the caret after the last of them, where the
+        // masks would have put it after the second.
+        field.press_at(&mut cx, 0.0, 1.0);
+        assert_eq!(field.selection(), Some((0, 0)));
+        field.press_at(&mut cx, width + 1.0, 1.0);
+        let end = 4 * MASK.len_utf8();
+        assert_eq!(field.selection(), Some((end, end)));
+        assert!(field.set_peek(false));
+        assert_eq!(field.caret(&mut cx, 1.5).map(|b| b.x0), masked);
+    }
+
+    /// Only a trusted password field shows its characters.
+    #[test]
+    fn a_plain_password_field_never_shows_its_characters() {
+        let mut cx = TextContext::default();
+        let mut field = TextField::password("Password", 15.0, false);
+        field.insert(&mut cx, "abc");
+        assert!(!field.set_peek(true));
+        assert!(!field.is_peeking());
+        assert_eq!(field.drawn_layout(&mut cx).width(), field.layout(&mut cx).width());
+    }
 
     /// An edit the masks and the hidden text cannot agree on, here one that leaves the caret
     /// before what it inserted, empties both, in either direction: the field never keeps a

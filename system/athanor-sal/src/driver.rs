@@ -2414,6 +2414,8 @@ fn closes_run(dialog: bool, close_ends_run: bool) -> bool {
 enum Choice {
     /// A field's context menu: the edit of this key.
     Edit(Key),
+    /// A trusted password field's context menu: show its characters, or hide them.
+    Peek(bool),
     /// A drop-down's items: choose the one at this index.
     Item(usize),
 }
@@ -2515,7 +2517,7 @@ impl App {
     /// a press, under the field for a key.
     fn open_field_menu(&mut self, id: SurfaceId, widget: WidgetId) {
         let can_paste = self.can_paste();
-        let Some((menu, items)) = self
+        let Some((menu, items, peek)) = self
             .shell
             .ui(id)
             .and_then(|ui| ui.field_menu(widget, can_paste))
@@ -2530,7 +2532,8 @@ impl App {
         {
             Ok(surface) => {
                 let items = items.into_iter().map(|(item, key)| (item, Choice::Edit(key)));
-                self.own_menu = Some((surface, items.collect()));
+                let peek = peek.map(|(item, on)| (item, Choice::Peek(on)));
+                self.own_menu = Some((surface, items.chain(peek).collect()));
             }
             Err(error) => eprintln!("athanor-sal: no context menu for the field: {error}"),
         }
@@ -2589,6 +2592,10 @@ impl App {
                 let anchor = open.anchor_in(&parent.ui)?;
                 match choice {
                     Choice::Edit(key) => parent.ui.field_edit(anchor, key),
+                    Choice::Peek(on) => {
+                        parent.ui.set_peek(anchor, on);
+                        None
+                    }
                     Choice::Item(index) => parent.ui.choose(anchor, index),
                 }
             });
@@ -2815,6 +2822,12 @@ impl App {
     /// Closes a drop-down's menu whose items the application replaced, as Escape does, then
     /// draws the surfaces whose widgets changed.
     fn draw_dirty(&mut self) {
+        // Caps Lock as the keyboard last said, on every surface, one the application built since
+        // included: a trusted password field with the focus warns of it (Ui::caps_lock_shown).
+        let caps_lock = self.modifiers.caps_lock;
+        for surface in &mut self.shell.surfaces {
+            surface.dirty |= surface.ui.set_caps_lock(caps_lock);
+        }
         if let Some(open) = self.shell.popup {
             let stale = self
                 .shell
@@ -3610,6 +3623,8 @@ impl KeyboardHandler for App {
         group: u32,
     ) {
         self.modifiers = modifiers;
+        // A trusted password field with the focus shows Caps Lock's warning, or hides it.
+        self.draw_dirty();
         if self.shell.layouts.group(group) {
             self.application.layout_changed(&mut self.shell);
         }
