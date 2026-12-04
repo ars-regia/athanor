@@ -35,6 +35,7 @@
 #   rig.sh build-dock-toolkit   clippy, tests and release build of the toolkit dock into <out>/toolkit-dock/athanor-dock:
 #                           ATHANOR_DOCK_BIN=/out/toolkit-dock/athanor-dock runs it in the dock's scenes
 #   rig.sh build-launcher   clippy, tests (qalc required) and release build of athanor-launcher and athanor-preview-render into <out>/bin, with the DT_NEEDED check (no GTK)
+#   rig.sh build-library    clippy, tests and release build of athanor-library into <out>/bin, with the DT_NEEDED check (no GTK)
 #   rig.sh dock-roundtrip   the dock's surface off screen and back, three times, under cosmic-comp (BR7)
 #   rig.sh shelld-e2e       athanor-shelld on a session bus: names, notifications, refusal of the private interface, tray watcher, memory
 #   rig.sh bar-e2e          athanor-bar in a scene: READY, live layout, mandatory keys, running windows, the favourites import and pinning, the power menu against a fake logind, memory
@@ -49,15 +50,16 @@
 #   rig.sh layer-guard <greeter|dock>   the surface must refuse to run when the shim loads late
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
 #   rig.sh bar-preview      one capture of the bar per factory layout, for the eye
-#   rig.sh atspi <greeter|chooser|bar|bar-<popover>|bar-modules|dock|launcher|control-center|toolkit-chooser|gallery>   every interactive widget has a role and a name
-#   rig.sh atspi <greeter|chooser|bar|bar-<popover>|dock|launcher|control-center> it   the same in Italian, with the shipped catalog
+#   rig.sh atspi <greeter|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|control-center|toolkit-chooser|gallery>   every interactive widget has a role and a name
+#   rig.sh atspi <greeter|chooser|bar|bar-<popover>|dock|launcher|library|control-center> it   the same in Italian, with the shipped catalog
+#                           (library: RIG_COMPOSITOR=athanor only, after build-library and build-compositor)
 #   rig.sh atspi <bar|bar-<popover>|bar-modules|dock|launcher|control-center> --matrix   AX17: the walk in light, dark and both high-contrast
 #                           appearances at text scales 1.0, 1.25 and 1.5 (twelve runs), stopping at the first
 #                           problem with the variant's name; extents, password text and ring contrast included
 #                           bar: RIG_COMPOSITOR=athanor runs it under athanor-sulphur, as its unit (run build-compositor first)
 #   rig.sh atspi gallery [it]   each page's tree holds all of golden/atspi's, the GTK twin's; ATHANOR_GALLERY_BIN runs another gallery
 #                           chooser: the transcript must hold all of golden/atspi's; ATHANOR_CHOOSER_BIN runs another chooser
-#   rig.sh orca <chooser|dock|gallery|bar|bar-<popover>|launcher|greeter|control-center> [it]   Orca's speech for a scripted walk holds the GTK surface's (OS8; RIG_COMPOSITOR=athanor runs it under athanor-sulphur)
+#   rig.sh orca <chooser|dock|gallery|bar|bar-<popover>|launcher|library|greeter|control-center> [it]   Orca's speech for a scripted walk holds the GTK surface's (OS8; RIG_COMPOSITOR=athanor runs it under athanor-sulphur)
 #                           gallery: one walk per page, ATHANOR_GALLERY_BIN runs another gallery
 #                           control-center: the panel's walk, then one walk per detail page, against system_fixtures.py
 #                           ATHANOR_DOCK_BIN runs another dock in `atspi dock`, `orca dock`, `dock-e2e`, `dock-roundtrip`
@@ -77,7 +79,7 @@
 #                           RIG_COMPOSITOR=athanor runs them under athanor-sulphur, the launcher as its unit (run build-compositor first)
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail (RIG_COMPOSITOR=athanor: as launcher-e2e)
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
-#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery>  capture every case of a surface and compare with the goldens
+#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery>  capture every case of a surface and compare with the goldens
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   RIG_COMPOSITOR=athanor only: every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
@@ -695,6 +697,36 @@ capture_launcher() {
     done < <(python3 -B "$rig/cases.py" launcher)
 }
 
+# doc_launcher.md, LA11: the library shown at start on All, under athanor-sulphur, its unit's
+# grant being Sulphur's alone (LA12, Sulphur alone): the rig's applications and CC Window in the
+# grid, and the group "Work" in the sidebar. The rig has no usage, so Frequent is empty; the
+# library paints no time, so it runs without libfaketime as the launcher does.
+capture_library() {
+    in_rig "$(rig_image)" bash -c '
+        set -euo pipefail
+        mkdir -p /out/locale/library
+        msgfmt --check -o /out/locale/library/de.mo /repo/forge/test/shell/locale/library-de.po
+        python3 /repo/forge/test/shell/locale/make_pseudo_rtl.py \
+            /repo/forge/specs/athanor-library/athanor-library-1.0.0/po/athanor-library.pot /out/library-pseudo-rtl.po
+        msgfmt -o /out/locale/library/rtl.mo /out/library-pseudo-rtl.po'
+    while IFS=$'\t' read -r tag variant scale locale catalog; do
+        tags+=("$tag")
+        seed_bar "$out/seed-$tag" float top visible "$variant"
+        echo "org.gnome.desktop.interface cursor-blink-timeout 1" >> "$out/seed-$tag.gsettings"
+        override=()
+        if [ "$catalog" != - ]; then
+            override+=(ATHANOR_I18N_CATALOG="/out/locale/library/$catalog")
+        fi
+        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE="$locale" RIG_SETTLE=8 RIG_CONFIG_SEED="/out/seed-$tag" \
+            RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic \
+            ATHANOR_LIBRARY_SHOW= "${override[@]}" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
+            bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+                     && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library --log --unit"
+        RIG_COMPOSITOR=athanor surface_not_closed surface library "$tag"
+    done < <(python3 -B "$rig/cases.py" library)
+}
+
 # doc_control_center.md, CC13: the panel with every tile its fixtures provide, and each detail
 # page, against system_fixtures.py, opened by Show(page) as the bar's button and the shell do
 # (cc_show.py). The float layout puts the bar at the top, so the panel stands under it at the
@@ -734,6 +766,7 @@ capture_surface() { # capture_surface <surface>: every case of it, its tags appe
     bar | bar-power | bar-input | bar-calendar | bar-accessibility | bar-tiling | bar-popups | bar-notifications | bar-tray | bar-network | bar-bluetooth | bar-audio | bar-battery | bar-shield) capture_bar "$1" ;;
     dock) capture_dock ;;
     launcher) capture_launcher ;;
+    library) capture_library ;;
     control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) capture_control_center "$1" ;;
     toolkit-chooser) capture_toolkit_chooser ;;
     toolkit-gallery | gtk-gallery) capture_gallery "$1" ;;
@@ -771,6 +804,7 @@ require_for() { # require_for <surface>
     bar-tray) require athanor-bar build-bar && require athanor-shelld build-shelld ;;
     dock) require athanor-dock build-dock ;;
     launcher) require athanor-launcher build-launcher ;;
+    library) require athanor-library build-library && require athanor-sulphur build-compositor ;;
     control-center*) require athanor-control-center build-control-center ;;
     bar*) require athanor-bar build-bar ;;
     esac
@@ -1203,6 +1237,18 @@ build-launcher)
                  install -m 0755 /out/target/release/athanor-launcher /out/target/release/athanor-preview-render /out/bin/
                  python3 -B forge/scripts/check_shim_link_order.py --without-gtk /out/bin/athanor-launcher'
     ;;
+build-library)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'set -euo pipefail
+                 cargo clippy --locked -p athanor-library --all-targets -- -D warnings
+                 cargo test --locked -p athanor-library
+                 cargo build --release --locked -p athanor-library
+                 install -m 0755 /out/target/release/athanor-library /out/bin/
+                 python3 -B forge/scripts/check_shim_link_order.py --without-gtk /out/bin/athanor-library'
+    ;;
 dock-roundtrip)
     # BR7's knob none and the bar preset take the surface off screen, and visible brings it
     # back: cosmic-comp must keep the dock's connection across every round trip.
@@ -1445,6 +1491,7 @@ atspi)
             [bar-audio]="athanor-bar Audio" [bar-battery]="athanor-bar Batteria"
             [bar-network]="athanor-bar Modalità aereo" [bar-bluetooth]="athanor-bar Dispositivi vicini"
             [dock]="athanor-dock Avvio applicazioni" [launcher]="athanor-launcher Cerca"
+            [library]="athanor-library Cerca applicazioni"
             [control-center]="athanor-control-center Centro di controllo")
         key=${2:-}
         # A popover's own name where it has one, else the bar's, which its tree holds too.
@@ -1624,6 +1671,29 @@ atspi)
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-launcher${3:+-$3}.json" "/out/atspi-launcher${3:+-$3}.json"
         ;;
+    library)
+        # 1 interactive widget by atspi_check.py's list of roles: the search field, named
+        # "Search applications", focused at show. The sidebar ("Views"), the grid
+        # ("Applications") and their rows are lists, outside that list; the transcript holds them.
+        # It has no GTK version, so the reference is its own first run under athanor-sulphur
+        # (doc_launcher.md LA7, "Its reference transcript"): copy <out>/atspi-library[-it].json
+        # into golden/atspi/ to record it again.
+        if [ "${RIG_COMPOSITOR:-}" != athanor ]; then
+            echo "rig.sh atspi library: runs under athanor-sulphur only (RIG_COMPOSITOR=athanor; doc_launcher.md LA12, Sulphur alone)" >&2
+            exit 2
+        fi
+        seed_bar "$out/seed-atspi-library" float top visible light
+        atspi_variant "$out/seed-atspi-library" ring
+        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library \
+            ATHANOR_LIBRARY_SHOW= ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/atspi-library${3:+-$3}.json" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-library 1" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-library -- \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+                     && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library ${session_unit[*]}"
+        surface_not_closed atspi library atspi-library
+        in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
+            "/repo/forge/test/shell/golden/atspi/atspi-library${3:+-$3}.json" "/out/atspi-library${3:+-$3}.json"
+        ;;
     control-center)
         # One tree per page, read with the control center opened on it by Show(page) as the
         # bar's button and the shell do (cc_show.py), against system_fixtures.py: the panel
@@ -1686,9 +1756,10 @@ orca)
     gallery) component= ;;
     bar | bar-*) component=athanor-bar ;;
     launcher) component=athanor-launcher ;;
+    library) component=athanor-library ;;
     greeter) component=athanor-greeter-ui ;;
     control-center) component=athanor-control-center ;;
-    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'greeter' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
+    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'library', 'greeter' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
     esac
     unit=
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
@@ -1868,6 +1939,27 @@ orca)
             bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py \
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-launcher"
         surface_not_closed orca launcher orca-launcher
+        ;;
+    library)
+        # Shown on All with the focus in the search field: Down twice moves the grid's selection,
+        # which Orca says through the field's active descendant, the focus staying in the field;
+        # Up comes back; then Tab goes to the sidebar of views, and a second Tab to the grid
+        # (doc_launcher.md LA7, need 3, and its amendment of 2026-12-04). The reference is the
+        # library's own first transcript, as it has no GTK version (LA7, "Its reference
+        # transcript"): copy <out>/orca-library[-it].txt into golden/orca/ to record it again.
+        if [ "${RIG_COMPOSITOR:-}" != athanor ]; then
+            echo "rig.sh orca library: runs under athanor-sulphur only (RIG_COMPOSITOR=athanor; doc_launcher.md LA12, Sulphur alone)" >&2
+            exit 2
+        fi
+        require athanor-library build-library
+        seed_bar "$out/seed-orca-library" float top visible light
+        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library \
+            ATHANOR_LIBRARY_SHOW= \
+            RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Down*2 Up Tab*2" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-library -- \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+                     && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
+        surface_not_closed orca library orca-library
         ;;
     greeter)
         # The card of the rig's one account opens with the password focused. Seven controls are

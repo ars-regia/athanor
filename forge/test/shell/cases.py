@@ -60,9 +60,10 @@ SURFACES = {
     },
     # doc_bar.md, BR9: the dock (2c), vertical beside a bottom panel.
     "dock": {"variants": ("light", "dark"), "scales": ("1.0", "1.5")},
-    # doc_launcher.md, LA11: the launcher with a query and its preview (plan 3a); the
-    # library's 12 cases come with plan 3b.
+    # doc_launcher.md, LA11: the launcher with a query and its preview (plan 3a), and the
+    # library on All (plan 3b).
     "launcher": {"variants": ("light", "dark"), "scales": ("1.0", "1.5")},
+    "library": {"variants": ("light", "dark"), "scales": ("1.0", "1.5")},
     # doc_control_center.md, CC13: the panel with every tile its fixtures provide, and the
     # detail pages it has (CC5), against the same fixtures.
     **{
