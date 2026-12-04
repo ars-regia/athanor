@@ -335,12 +335,19 @@ jobs:
             exit 1
           fi
 
+      # cosign alone, at the version and SHA-256 install-tools.sh pins, with no virtual
+      # environment: bump.py verifies the signature of a new digest of a signed base image before
+      # it writes it (ADR-0152). Only the bump.py step puts it on PATH.
+      - name: Pinned cosign (scripts/ci/install-tools.sh --cosign-only)
+        if: ${{ steps.open.outputs.open == '' }}
+        run: bash scripts/ci/install-tools.sh --cosign-only "$RUNNER_TEMP/cosign"
+
       - name: Run bump.py apply --group system
         id: bump
         if: ${{ steps.open.outputs.open == '' }}
         run: |
           set -euo pipefail
-          python3 forge/specs/azoth/bump.py apply --group system > body.md
+          PATH="$RUNNER_TEMP/cosign/bin:$PATH" python3 forge/specs/azoth/bump.py apply --group system > body.md
           changed=false
           [[ -z $(git status --porcelain -- system/Containerfile system/nvidia/locks) ]] || changed=true
           echo "changed=${changed}" >> "$GITHUB_OUTPUT"

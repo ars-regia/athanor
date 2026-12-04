@@ -431,7 +431,7 @@ Applied with the approval of this document. Line numbers into code are those of 
   - F-bar-13 (`shell-features.md:43`): the indicator also shows and switches IBus engines (LN11).
   - F-osd-11 (`shell-features.md:297`): the interface is the compositor client's `KeyboardLayout` event (LN9).
   - F-lock-05 (`shell-features.md:315`) and F-settings-15 (`shell-features.md:363`): from `have` via cosmic-greeter and cosmic-settings to `missing` in the end state, owned by `doc_lock_and_prompts.md` and `doc_settings.md`.
-  - F-greeter-09 (`shell-features.md:424`): `partial` until LN19 step 4, then `have`.
+  - F-greeter-09 (`docs/architecture/shell-features.md:424`): `partial` until LN19 step 4, then `have`.
   - F-greeter-15 (`shell-features.md:430`): owned by `doc_accessibility.md` (`athanor-osk`). No input method runs in the greeter (LN10), so the slot rule of LN12 does not apply there.
   - The exclusions of LN18 are added as rows with their reasons.
 - **`doc_osd.md`** (the keyboard-layout row at `doc_osd.md:218`): subscribes to the compositor client's `KeyboardLayout` event and shows the layout's short and full name (LN9).

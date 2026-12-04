@@ -11,7 +11,9 @@ TRUSTED = WORKFLOWS + "call-dag-compile.yml@refs/heads/iso-v0"
 BUILDER_TRUSTED = WORKFLOWS + "call-build-builder.yml@refs/heads/iso-v0"
 DIGEST = "sha256:" + "0" * 64
 # cosign v3's answers, as system/tier-digests.sh classifies them: the verdict comes from the
-# signer file (absent: no signature), a cosign_error file is an outage of the trust root.
+# signer file (absent: no signature), a cosign_error file is an outage of the trust root. With
+# --key, an upstream image of ADR-0152, the signer file holds the claim's docker-reference, and
+# the answer is the claim cosign prints for the digest it verified, or the claims file verbatim.
 COSIGN_STUB = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$ANSWER_DIR/cosign.log"
 if [[ -f $ANSWER_DIR/cosign_error ]]; then
@@ -19,6 +21,13 @@ if [[ -f $ANSWER_DIR/cosign_error ]]; then
   exit 1
 fi
 [[ -f $ANSWER_DIR/signer ]] || { echo "Error: no signatures found" >&2; exit 10; }
+if [[ $1 == verify && $2 == --key ]]; then
+  [[ -f $ANSWER_DIR/claims ]] && { cat "$ANSWER_DIR/claims"; exit 0; }
+  ref=${!#}
+  printf '[{"critical":{"identity":{"docker-reference":"%s"},"image":{"docker-manifest-digest":"%s"},"type":"cosign container image signature"},"optional":null}]\n' \
+    "$(< "$ANSWER_DIR/signer")" "${ref#*@}"
+  exit 0
+fi
 while [[ $# -gt 1 ]]; do
   [[ $1 == --certificate-identity-regexp ]] && regex=$2
   shift

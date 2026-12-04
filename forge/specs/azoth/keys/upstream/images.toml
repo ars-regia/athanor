@@ -1,0 +1,17 @@
+# Every upstream image the bump bot pins (forge/specs/azoth/bump.py, GROUP_CONTAINERFILES), by
+# repository as its FROM lines spell it, with its trust anchor (ADR-0152): `key`, a public key
+# file in this directory that `cosign verify --key` checks each new digest against, with the
+# claim's docker-reference equal to the repository; or `unsigned`, the reason the image is
+# admitted without a signature. A FROM of an upstream image missing here fails the bump and
+# bot_merge.py. Stop and ask before changing a key or marking an image unsigned (AGENTS.md).
+
+# Fedora's ostree-desktops key (ECDSA P-256), from the root of the GitLab project
+# fedora/ostree/ci-test. SHA-256 of the PEM file
+# 16e8efd0da27327dc3bd6fc347822c6243dc0301a69ee43f931b00769baf8642, of its DER key
+# c2596e2746a3659bee4766205b82ac9b356c044f43415f878fc57506593484a8. It signs every image of the
+# namespace, hence the docker-reference check.
+["quay.io/fedora-ostree-desktops/base-atomic"]
+key = "quay.io-fedora-ostree-desktops.pub"
+
+["registry.fedoraproject.org/fedora"]
+unsigned = "Fedora publishes no sigstore signature for fedora:45, on registry.fedoraproject.org or quay.io/fedora; every new digest merges only with the maintainer's approval at the merge card's head (ADR-0152, decision 5)"
