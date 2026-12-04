@@ -16,6 +16,10 @@
                                           keys/upstream/images.toml (ADR-0153) and prints the
                                           manifest digest its FROM lines must pin: the check of a
                                           hand edit of the anchor or of those FROM lines
+    bump.py anchor --changed BASE         every FROM of a release-anchored image in the
+                                          Containerfiles changed since BASE pins its anchor's
+                                          verified digest, else exits non-zero naming each one
+                                          (pr.yml runs it on every pull request)
 
 Two groups, one pull request each, because they are verified differently
 (docs/architecture/doc_build_ordering.md, O7 and O8):
@@ -104,6 +108,8 @@ BODHI = "https://bodhi.fedoraproject.org/updates/"
 NVR_RE = re.compile(r"^kernel-(\d+\.\d+\.\d+)-(\d+)\.fc(\d+)$")
 CACHY_TAG_RE = re.compile(r"^cachyos-(\d+\.\d+\.\d+)-(\d+)$")
 FROM_RE = re.compile(r"^FROM (\S+?):(\S+?)@(sha256:[0-9a-f]{64})(?: AS \S+)?$", re.M)
+# The image of any FROM line, pinned or not, past its flags.
+FROM_ANY = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)", re.M | re.I)
 MANIFEST_ACCEPT = ", ".join(
     [
         "application/vnd.oci.image.index.v1+json",
@@ -582,6 +588,36 @@ def anchored_digest(repo):
         sys.exit(f"{repo}: the release anchor does not verify: {error}")
 
 
+def anchor_problems(containerfiles):
+    """One line per FROM in CONTAINERFILES of a release-anchored image that does not pin the
+    digest its anchor verifies to; each anchor is verified once, and a chain that does not hold
+    exits naming the image and the reason (anchored_digest)."""
+    problems, anchored = [], {}
+    for cf in containerfiles:
+        for m in FROM_ANY.finditer(Path(cf).read_text()):
+            image, _, digest = m.group(1).partition("@")
+            repo = re.sub(r":[^/:]*$", "", image)
+            if not is_release(upstream_entry(repo)):
+                continue
+            if repo not in anchored:
+                anchored[repo] = anchored_digest(repo)
+            if digest != anchored[repo]:
+                problems.append(f"{cf}: FROM {m.group(1)}: {repo} is admitted only at {anchored[repo]} (ADR-0153)")
+    return problems
+
+
+def changed_containerfiles(base):
+    """The Containerfiles that exist and differ between BASE and HEAD, as repository paths."""
+    root = HERE.parents[2]
+    names = subprocess.run(
+        ["git", "-C", str(root), "diff", "--name-only", "-z", "--diff-filter=d", base, "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\0")
+    return [root / n for n in names if n and "Containerfile" in Path(n).name]
+
+
 def upstream_problem(ref, digest=None):
     """None when the upstream image REF (`repository:tag`) may be pinned at DIGEST, else (kind,
     reason), kind one of LISTING, REFERENCE and SIGNATURE (ADR-0152). The repository must be
@@ -866,6 +902,14 @@ def main():
         if args[1:] == ["check"] or (len(args) == 3 and args[1] == "apply"):
             return cosmic_comp_main(*args[1:3])
         sys.exit(__doc__)
+    if len(args) == 3 and args[:2] == ["anchor", "--changed"]:
+        changed = changed_containerfiles(args[2])
+        print(f"Containerfiles changed since {args[2]}: {len(changed)}")
+        problems = anchor_problems(changed)
+        if problems:
+            sys.exit("\n".join(problems))
+        print("every FROM of a release-anchored image pins its verified digest")
+        return
     if len(args) == 2 and args[0] == "anchor":
         print(anchored_digest(args[1]))
         return

@@ -453,6 +453,39 @@ class ReleaseAnchor(unittest.TestCase):
     def test_a_missing_release_directory_is_refused(self):
         self.assertEqual(bump.upstream_problem(f"{self.FEDORA}:45", NEW)[0], bump.SIGNATURE)
 
+    def test_every_from_of_an_anchored_image_must_pin_the_verified_digest(self):
+        fedora_release(self.root, self.home, (NEW,))
+        good, bad = self.root / "good.Containerfile", self.root / "bad.Containerfile"
+        good.write_text(f"FROM {self.FEDORA}:45@{NEW} AS a\nFROM quay.io/other/image:1@{OLD}\nFROM a\n")
+        bad.write_text(f"FROM {self.FEDORA}:45@{OLD} AS a\nFROM --platform=linux/amd64 {self.FEDORA}:latest AS b\n")
+        self.assertEqual(bump.anchor_problems([good]), [])
+        problems = bump.anchor_problems([good, bad])
+        self.assertEqual(len(problems), 2)
+        self.assertIn(f"FROM {self.FEDORA}:45@{OLD}: {self.FEDORA} is admitted only at {NEW}", problems[0])
+        self.assertIn(f"FROM {self.FEDORA}:latest: {self.FEDORA} is admitted only at {NEW}", problems[1])
+
+    def test_the_changed_command_fails_on_a_changed_containerfile_off_the_anchor(self):
+        fedora_release(self.root, self.home, (NEW,))
+        cf = self.root / "x.Containerfile"
+        cf.write_text(f"FROM {self.FEDORA}:45@{OLD}\n")
+        argv = ["bump.py", "anchor", "--changed", "base"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "changed_containerfiles", lambda base: [cf]):
+            with self.assertRaises(SystemExit) as raised:
+                bump.main()
+        self.assertIn(f"is admitted only at {NEW}", raised.exception.code)
+        cf.write_text(f"FROM {self.FEDORA}:45@{NEW}\n")
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "changed_containerfiles", lambda base: [cf]):
+            bump.main()
+
+    def test_the_changed_containerfiles_come_from_git(self):
+        names = "forge/specs/azoth/builder/Containerfile\0README.md\0system/Containerfile\0"
+        done = subprocess.CompletedProcess([], 0, stdout=names, stderr="")
+        with mock.patch.object(bump.subprocess, "run", return_value=done) as run:
+            changed = bump.changed_containerfiles("base")
+        root = AZOTH.parents[2]
+        self.assertEqual(changed, [root / "forge/specs/azoth/builder/Containerfile", root / "system/Containerfile"])
+        self.assertEqual(run.call_args.args[0][-3:], ["--diff-filter=d", "base", "HEAD"])
+
     def test_a_short_transfer_is_fetched_again_and_then_refused(self):
         class Response:
             headers = {"Content-Length": "4"}
@@ -477,7 +510,6 @@ class ReleaseAnchor(unittest.TestCase):
             with self.assertRaises(OSError) as raised:
                 self.real_download("u", out)
         self.assertIn("3 of 4 bytes received, 3 times", str(raised.exception))
-
 
     def test_the_anchor_command_prints_the_verified_digest_or_fails(self):
         fedora_release(self.root, self.home, (NEW,))
