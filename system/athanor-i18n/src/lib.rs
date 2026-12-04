@@ -17,7 +17,7 @@
 //! time locale, read through a locale object of its own, never through `setlocale`.
 
 use std::collections::HashMap;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
 /// Where packages install catalogs.
@@ -458,6 +458,55 @@ fn first_weekday_of(name: &CStr) -> std::io::Result<u8> {
     }
 }
 
+/// `format`, a strftime(3) pattern, of the time `seconds` after the epoch in the local time zone
+/// (`TZ`, else `/etc/localtime`), with the names of the days and months of the calling thread's
+/// time locale ([`use_time_locale`]): what GLib's `g_date_time_format` gave a GTK program that
+/// set its process locale. `None` when the time cannot be broken down, or the text is empty, holds
+/// a NUL, is not UTF-8 or is longer than [`TIME_TEXT_MAX`] bytes.
+pub fn local_time_text(seconds: i64, format: &str) -> Option<String> {
+    time_text(seconds, format, true)
+}
+
+/// [`local_time_text`] in UTC, which no setting of the machine changes: for tests.
+pub fn utc_time_text(seconds: i64, format: &str) -> Option<String> {
+    time_text(seconds, format, false)
+}
+
+/// The longest text [`local_time_text`] gives, in bytes.
+pub const TIME_TEXT_MAX: usize = 256;
+
+fn time_text(seconds: i64, format: &str, local: bool) -> Option<String> {
+    let format = CString::new(format).ok()?;
+    let time = libc::time_t::try_from(seconds).ok()?;
+    let mut text = vec![0u8; TIME_TEXT_MAX];
+    // SAFETY: `tm` is a plain C struct for which all zeroes is a valid value, and localtime_r and
+    // gmtime_r only write it, from `time`, which outlives the call; a null result means they
+    // wrote nothing usable, and nothing reads `tm` then. strftime writes at most `text.len()`
+    // bytes into `text`, which it has to itself, reads `format`, NUL-terminated, and `tm`, and
+    // returns the bytes written without the NUL, or 0 when they did not fit. Neither touches a
+    // locale or a time zone that another thread changes: the time locale is the calling thread's,
+    // and the time zone is read once, by the first localtime_r. One block for the three calls,
+    // which share `tm`.
+    #[allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+    let written = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let broken = if local {
+            libc::localtime_r(&time, &mut tm)
+        } else {
+            libc::gmtime_r(&time, &mut tm)
+        };
+        if broken.is_null() {
+            return None;
+        }
+        libc::strftime(text.as_mut_ptr().cast(), text.len(), format.as_ptr(), &tm)
+    };
+    if written == 0 {
+        return None;
+    }
+    text.truncate(written);
+    String::from_utf8(text).ok()
+}
+
 /// An answer of `nl_langinfo`, read as a string or as a number, as glibc's own union.
 #[repr(C)]
 union LangInfo {
@@ -533,6 +582,27 @@ mod tests {
     #[test]
     fn a_missing_locale_is_an_error_not_sunday() {
         assert!(first_weekday_of(c"xx_NOWHERE.UTF-8").is_err());
+    }
+
+    #[test]
+    fn a_time_is_formatted_with_the_names_of_the_threads_time_locale() {
+        // Monday 2 November 2026, 09:05:00 UTC.
+        let morning = 1_793_610_300;
+        assert_eq!(utc_time_text(morning, "%H:%M").as_deref(), Some("09:05"));
+        assert_eq!(utc_time_text(morning, "%A %-d %B").as_deref(), Some("Monday 2 November"));
+        assert_eq!(utc_time_text(morning, ""), None, "an empty text is none");
+        assert_eq!(utc_time_text(morning, "a\0b"), None, "a NUL is refused");
+        if installed(c"it_IT.UTF-8").is_none() {
+            return;
+        }
+        // On a thread of its own: the locale stays with it.
+        let italian = std::thread::spawn(move || {
+            use_time_locale_of(c"it_IT.UTF-8")
+                .ok()
+                .and_then(|()| utc_time_text(morning, "%A %-d %B"))
+        })
+        .join();
+        assert_eq!(italian.ok().flatten().as_deref(), Some("lunedì 2 novembre"));
     }
 
     #[test]

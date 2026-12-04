@@ -121,93 +121,92 @@ msgstr "Nessun controllo degli aggiornamenti è riuscito negli ultimi 14 giorni"
 msgid "Signed with a key of the policy in force"
 msgstr "Firmata con una chiave della policy in vigore"
 
-#: src/ui.rs:190 src/ui.rs:892 src/ui.rs:934
+#: src/ui.rs:331 src/ui.rs:487 src/ui.rs:680
 msgid "Other user"
 msgstr "Altro utente"
 
-#: src/ui.rs:256
+#: src/ui.rs:474
+msgid "Accounts"
+msgstr "Account"
+
+#: src/ui.rs:528
+msgid "High contrast"
+msgstr "Contrasto elevato"
+
+#: src/ui.rs:544
+msgid "Suspend"
+msgstr "Sospendi"
+
+#: src/ui.rs:545
+msgid "Restart"
+msgstr "Riavvia"
+
+#: src/ui.rs:546
+msgid "Shut down"
+msgstr "Spegni"
+
+#: src/ui.rs:593
+msgid "Back to the list"
+msgstr "Torna all'elenco"
+
+#: src/ui.rs:601
+msgid "User name"
+msgstr "Nome utente"
+
+#: src/ui.rs:607
+msgid "Session"
+msgstr "Sessione"
+
+#: src/ui.rs:617
+msgid "Sign in"
+msgstr "Accedi"
+
+#: src/ui.rs:619
+msgid "Cancel"
+msgstr "Annulla"
+
+#: src/ui.rs:646
+msgid "%A %-d %B"
+msgstr "%A %-d %B"
+
+#: src/ui.rs:745
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr "Disposizione della tastiera: {layout}"
 
-#: src/ui.rs:310
-msgid "Session"
-msgstr "Sessione"
-
-#: src/ui.rs:323
-msgid "Athanor"
-msgstr "Athanor"
-
-#: src/ui.rs:326
-msgid "Athanor on cosmic-comp"
-msgstr "Athanor su cosmic-comp"
-
-#: src/ui.rs:327
-msgid "Workspace overview and Alt+Tab"
-msgstr "Panoramica degli spazi di lavoro e Alt+Tab"
-
-#: src/ui.rs:671
-msgid "%A %-d %B"
-msgstr "%A %-d %B"
-
-#: src/ui.rs:705
-msgid "Password"
-msgstr "Password"
-
-#: src/ui.rs:714 src/ui.rs:719 src/ui.rs:720
-msgid "User name"
-msgstr "Nome utente"
-
-#: src/ui.rs:733 src/ui.rs:736
-msgid "Back to the list"
-msgstr "Torna all'elenco"
-
-#: src/ui.rs:742
-msgid "Sign in"
-msgstr "Accedi"
-
-#: src/ui.rs:745 src/ui.rs:749
-msgid "Cancel"
-msgstr "Annulla"
-
-#: src/ui.rs:886
-#, rust-format
-msgid "Password for {name}"
-msgstr "Password di {name}"
-
-#: src/ui.rs:910
-msgid "Accounts"
-msgstr "Account"
-
-#: src/ui.rs:1070
+#: src/ui.rs:855
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Inserisci un nome utente di al massimo 256 byte, senza caratteri di controllo."
 
-#: src/ui.rs:1086
+#: src/ui.rs:872
 msgid "Signing in…"
 msgstr "Accesso in corso…"
 
-#: src/ui.rs:1101
+#: src/ui.rs:962
 msgid "Sign-in was cancelled."
 msgstr "Accesso annullato."
 
-#: src/ui.rs:1109
+#: src/ui.rs:971
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Accesso non riuscito: {reason}"
 
-#: src/ui.rs:1145 src/ui.rs:1146
-msgid "High contrast"
-msgstr "Contrasto elevato"
+#: src/ui.rs:1353
+#, rust-format
+msgid "Password for {name}"
+msgstr "Password di {name}"
 
-#: src/ui.rs:1166
-msgid "Suspend"
-msgstr "Sospendi"
+#: src/ui.rs:1359
+msgid "Athanor"
+msgstr "Athanor"
 
-#: src/ui.rs:1172
-msgid "Restart"
-msgstr "Riavvia"
+#: src/ui.rs:1360
+msgid "Athanor on cosmic-comp"
+msgstr "Athanor su cosmic-comp"
 
-#: src/ui.rs:1178
-msgid "Shut down"
-msgstr "Spegni"
+#: src/ui.rs:1368
+msgid "Workspace overview and Alt+Tab"
+msgstr "Panoramica degli spazi di lavoro e Alt+Tab"
+
+#~ msgid "Password"
+#~ msgstr "Password"

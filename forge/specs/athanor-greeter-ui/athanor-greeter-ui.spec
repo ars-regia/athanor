@@ -1,15 +1,15 @@
 %global debug_package %{nil}
 Name:           athanor-greeter-ui
 Version:        1.0.0
-Release:        16%{?athanor_content}%{?dist}
+Release:        17%{?athanor_content}%{?dist}
 Summary:        The Athanor greeter
 License:        GPL-3.0-only
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config gtk4-devel glib2-devel gtk4-layer-shell-devel binutils python3 gettext sqlite-devel
-Requires:       gtk4 gtk4-layer-shell greetd athanor-calmo cosmic-icon-theme
+BuildRequires:  rust cargo gcc pkgconf-pkg-config fontconfig-devel libxkbcommon-devel gettext sqlite-devel
+Requires:       greetd athanor-calmo adwaita-icon-theme
 
 %description
-The greeter of Athanor OS: one GTK4 layer-shell surface that talks to greetd. A program
+The greeter of Athanor OS: a layer surface drawn with Sal that talks to greetd. A program
 of its own, because it is the process that reads the password. It is started by
 /usr/libexec/athanor-greeter-client inside a bubblewrap sandbox and confines its own
 writes with Landlock before anything else.
@@ -33,16 +33,18 @@ mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
 rm -rf locale-build
 
-%check
-# doc_shell.md, SH4: the layer-shell shim must load before libwayland-client and GTK.
-python3 -B forge/scripts/check_shim_link_order.py target/release/athanor-greeter-ui
-
 %files
 /usr/bin/athanor-greeter-ui
 %lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-greeter-ui.mo
 %lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-greeter-ui.mo
 
 %changelog
+* Thu Dec 03 2026 Athanor Forge <forge@athanor.os> - 1.0.0-17
+- Drawn with Sal, Athanor's own toolkit, in place of GTK4 and gtk4-layer-shell (#1591):
+  the password is typed into Sal's trusted field, which zeroizes what it held, and the
+  icons are Adwaita's. The card stands on the prebuilt hearth picture, without a shadow.
+- The clock and the date are formatted by strftime in the time locale.
+
 * Wed Nov 11 2026 Athanor Forge <forge@athanor.os> - 1.0.0-16
 - Link rusqlite 0.41.1 and libsqlite3-sys 0.39.1 (RUSTSEC-2026-0459); still the
   system sqlite-libs, no bundled copy.

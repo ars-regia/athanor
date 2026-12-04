@@ -1,41 +1,66 @@
-//! The greeter: the first Athanor surface drawn on the Calmo tokens.
+//! The greeter's screen on Sal (doc_shell.md, section 3; the plan of 2026-11-26, P3).
 //!
-//! It reads nothing from COSMIC: the accent is the factory accent, and the variant comes
-//! from ATHANOR_GREETER_VARIANT and from the high-contrast toggle (doc_shell.md, SH5).
-//! Every interactive widget carries an accessible name and every string goes through
-//! gettext (SH13).
+//! Two layer surfaces on the output the compositor announces first: the hearth, the prebuilt
+//! picture the wallpaper draws (`athanor_wallpaper::HEARTH_DIR`), on the top layer, and the
+//! card over it on the overlay layer, with the keyboard exclusive. The colours are Calmo's for
+//! the variant ATHANOR_GREETER_VARIANT names and the high-contrast toggle (doc_shell.md, SH5);
+//! the greeter reads no user setting. Every interactive widget carries an accessible name and
+//! every string goes through gettext (SH13). Text from PAM, NSS and the seal is plain text,
+//! made one line or several by `athanor_unit::text` before it is shown.
+//!
+//! The greetd conversation runs on the tokio worker and reaches the screen through
+//! [`crate::bridge`]. The password is typed into Sal's trusted field, lent once into a
+//! `Zeroizing<String>` when it is sent, and the field cleared ([`take_password`]).
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use athanor_trust_state::{ReadError, State};
-
-use athanor_style::calmo::{self, Variant};
-use gtk4::accessible::Property;
-use gtk4::prelude::*;
-use gtk4::{
-    gdk, Align, Application, ApplicationWindow, Box, Button, CheckButton, Entry, Image, Label,
-    ListBox, ListBoxRow, MenuButton, Orientation, PasswordEntry, Popover, ScrolledWindow, Stack,
-    ToggleButton,
+use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
+use athanor_sal::{
+    Align, Application, Error, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions,
+    Priority, Rgba, Shell, Side, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId, Wrap,
 };
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-
+use athanor_style::appearance::Appearance;
+use athanor_style::sal;
+use athanor_style::variant::Variant;
+use athanor_trust_state::{ReadError, State};
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
 use crate::accounts::{typed_name_is_valid, Account};
-use crate::auth::{
-    authenticate_interactive, sessions_offered, Conversation, Outcome, Prompt, Session,
-};
+use crate::auth::{authenticate_interactive, Outcome, Prompt, Session};
+use crate::bridge::{Bridge, Checked, Screen, ToScreen};
 use crate::i18n::{tr, tr_with};
 use crate::model::{
-    checked_at_start, next_match, now_text, seal_retry, Notices, Turn, CLOCK_FORMAT,
+    next_match, now_text, seal_retry, until_next_minute, Notices, Turn, CLOCK_FORMAT,
     SEAL_AGAIN_SECS,
 };
 
-/// The icons come from the theme the image ships (doc_shell.md, SH5: cosmic-icon-theme
-/// stays in stage 1); the seal is ours, installed into hicolor, which every theme inherits.
-const ICON_THEME: &str = "Cosmic";
+/// The icon theme the image ships for release 1.0 (doc_software.md; the plan of 2026-11-26,
+/// section 1, item 6); the seal is ours, installed into hicolor, which every theme inherits.
+pub const ICON_THEME: &str = "Adwaita";
 
+/// Calmo's font, `[font] family` in athanor-style's `calmo/tokens.toml`.
+const FONT_FAMILY: &str = "Inter";
+/// Calmo's sizes (`[size]` in `calmo/tokens.toml`), in logical pixels.
+const BODY: f32 = 13.0;
+const CLOCK: f32 = 74.0;
+const DATE: f32 = 14.0;
+const TITLE: f32 = 16.0;
+const SMALL: f32 = 11.5;
+/// The avatar's initial, `.greeter-avatar` of the GTK screen.
+const INITIAL: f32 = 24.0;
+/// The card's least width with its padding, in logical pixels, `.greeter-card`'s of the GTK
+/// screen.
+const CARD_WIDTH: f32 = 320.0;
+/// The size of the buttons' icons and of the seal, in logical pixels.
+const ICON: u16 = 16;
+const SEAL_ICON: u16 = 24;
+/// The longest line kept of a text PAM, NSS or the seal gives.
+const TEXT_CHARS: usize = 1024;
+
+/// The variant ATHANOR_GREETER_VARIANT names; light otherwise.
 fn initial_variant() -> Variant {
     std::env::var("ATHANOR_GREETER_VARIANT")
         .ok()
@@ -43,210 +68,144 @@ fn initial_variant() -> Variant {
         .unwrap_or(Variant::Light)
 }
 
-fn named<W: IsA<gtk4::Widget> + IsA<gtk4::Accessible>>(widget: &W, id: &str, label: &str) {
-    widget.set_widget_name(id);
-    widget.update_property(&[Property::Label(label)]);
+/// Calmo's colours for `variant`, with the factory accent: the greeter reads no user setting.
+fn palette(variant: Variant) -> sal::Palette {
+    sal::palette(&Appearance {
+        dark: variant.is_dark(),
+        high_contrast: variant.is_high_contrast(),
+        ..Appearance::default()
+    })
 }
 
-fn icon_chip(id: &str, icon: &str, label: &str) -> Button {
-    let button = Button::builder()
-        .icon_name(icon)
-        .css_classes(["greeter-chip"])
-        .tooltip_text(label)
-        .build();
-    named(&button, id, label);
-    button
+/// The screen's colours and measures for `variant`: the card on Calmo's `surf`, its fields on
+/// `surf2`, over a transparent surface that shows the hearth.
+fn theme(variant: Variant) -> Theme {
+    let p = palette(variant);
+    let mut theme = Theme::default();
+    theme.background = Rgba([0, 0, 0, 0]);
+    theme.surface = Rgba(p.surf2);
+    theme.view = Rgba(p.surf2);
+    theme.text = Rgba(p.ink);
+    theme.accent = Rgba(p.acc);
+    theme.on_accent = Rgba(p.acc_ink);
+    theme.border = Rgba(p.line);
+    theme.focus = Rgba(p.acc_fg);
+    theme.warning = Rgba(p.bad);
+    theme.island = Rgba(p.surf);
+    theme.island_radius = sal::radius::CARD;
+    theme.island_padding = 22.0;
+    theme.font_family = Some(FONT_FAMILY.into());
+    theme.font_size = BODY;
+    theme.margin = 16.0;
+    theme
 }
 
-/// The seal of SH12 (package 1d): the badge the trust state backs, its header as words and
-/// accessible name, the reason as tooltip. The state is asked of the update service at
-/// start, every hour and soon again after no answer.
-fn seal_chip() -> Box {
-    let seal = Box::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .css_classes(["greeter-chip"])
-        .build();
-    seal.set_widget_name("greeter-seal");
-    let icon = Image::builder()
-        .css_classes(["athanor-seal"])
-        .pixel_size(24)
-        .build();
-    let words = Label::new(None);
-    seal.append(&icon);
-    seal.append(&words);
-    let show: Rc<ShowSeal> = {
-        let seal = seal.clone();
-        Rc::new(move |read| {
-            let now = crate::seal::now();
-            let badge = crate::seal::badge(read, now);
-            let header = crate::seal::header(badge);
-            icon.set_icon_name(Some(crate::seal::icon(badge)));
-            icon.update_property(&[Property::Label(&header)]);
-            words.set_label(&header);
-            seal.set_tooltip_text(Some(&crate::seal::detail(read, now)));
-        })
-    };
-    // Until the service answers, nothing backs the badge.
-    show(&Err(ReadError::Io(std::io::ErrorKind::NotConnected)));
-    let asked = Rc::new(Cell::new(0));
-    ask_seal(&show, &asked, 0);
-    glib::timeout_add_seconds_local(SEAL_AGAIN_SECS, move || {
-        ask_seal(&show, &asked, 0);
-        glib::ControlFlow::Continue
-    });
-    seal
-}
-
-/// Draws the seal for one answer of the update service.
-type ShowSeal = dyn Fn(&Result<State, ReadError>);
-
-/// Asks the state once and shows the answer, unless a newer question was asked meanwhile.
-/// After no answer the delay of `seal_retry` follows; `missed` counts them.
-fn ask_seal(show: &Rc<ShowSeal>, asked: &Rc<Cell<u64>>, missed: usize) {
-    let question = asked.get().wrapping_add(1);
-    asked.set(question);
-    let (show, asked) = (show.clone(), asked.clone());
-    glib::MainContext::default().spawn_local(async move {
-        let read = crate::seal::ask().await;
-        if asked.get() != question {
-            return;
-        }
-        show(&read);
-        if let Some(delay) = seal_retry(&read, missed) {
-            glib::timeout_add_seconds_local_once(delay, move || {
-                ask_seal(&show, &asked, missed + 1)
-            });
-        }
-    });
-}
-
-/// The avatar of a card: the initial of its name on the accent, or, for "Other user", a
-/// generic person. No picture: the greeter decodes no image an account supplied and reads
-/// no file under a home directory (doc_lock_and_prompts.md, LP19).
-#[derive(Clone)]
-struct Avatar {
-    disc: Box,
-    initial: Label,
-    anyone: Image,
-}
-
-impl Avatar {
-    fn new() -> Self {
-        let disc = Box::builder()
-            .css_classes(["greeter-avatar"])
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .build();
-        let initial = Label::builder()
-            .hexpand(true)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .build();
-        let anyone = Image::builder()
-            .icon_name("avatar-default-symbolic")
-            .pixel_size(28)
-            .hexpand(true)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .visible(false)
-            .build();
-        disc.append(&initial);
-        disc.append(&anyone);
-        Avatar {
-            disc,
-            initial,
-            anyone,
-        }
-    }
-
-    /// The initial of `account`, or the generic person when there is none.
-    fn show(&self, account: Option<&Account>) {
-        self.initial
-            .set_label(&account.map(Account::initial).unwrap_or_default());
-        self.initial.set_visible(account.is_some());
-        self.anyone.set_visible(account.is_none());
+/// The colours a symbolic icon is drawn in on `variant`.
+fn symbolic(variant: Variant) -> Symbolic {
+    let p = palette(variant);
+    Symbolic {
+        ink: Rgba(p.ink),
+        success: Rgba(p.ok),
+        warning: Rgba(p.warn),
+        error: Rgba(p.bad),
     }
 }
 
-/// One entry of the list: the avatar, the full name and, when another account has the same
-/// one, the user name; None is "Other user". A screen reader reads "Ada Lovelace, ada".
-fn account_row(account: Option<&Account>) -> ListBoxRow {
-    let avatar = Avatar::new();
-    avatar.show(account);
-    let (name, accessible) = match account {
-        Some(account) => (account.full_name.clone(), account.accessible_name()),
-        None => (tr("Other user"), tr("Other user")),
-    };
-    let lines = Box::builder()
-        .orientation(Orientation::Vertical)
-        .valign(Align::Center)
-        .build();
-    lines.append(
-        &Label::builder()
-            .label(&name)
-            .css_classes(["greeter-name"])
-            .halign(Align::Start)
-            .build(),
-    );
-    if let Some(account) = account.filter(|account| account.shows_user) {
-        lines.append(
-            &Label::builder()
-                .label(&account.user)
-                .css_classes(["greeter-status"])
-                .halign(Align::Start)
-                .build(),
-        );
+/// A text of `size` logical pixels at `weight`.
+fn style(size: f32, weight: u16) -> TextStyle {
+    TextStyle {
+        scale: size / BODY,
+        weight,
+        ..TextStyle::default()
     }
-    let content = Box::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(14)
-        .margin_top(4)
-        .margin_bottom(4)
-        .build();
-    content.append(&avatar.disc);
-    content.append(&lines);
-    let row = ListBoxRow::builder().child(&content).build();
-    row.update_property(&[Property::Label(&accessible)]);
-    row
 }
 
-/// The keyboard layout, read from the seat. Hidden when the seat names none: the chip
-/// never shows a constant.
-fn layout_chip(display: &gdk::Display) -> Label {
-    let chip = Label::builder()
-        .css_classes(["greeter-chip"])
-        .visible(false)
-        .build();
-    chip.set_widget_name("greeter-layout");
-    let Some(keyboard) = display.default_seat().and_then(|seat| seat.keyboard()) else {
-        return chip;
+/// The hearth for `variant`: the prebuilt picture, or none in high contrast, which has no
+/// hearth, only a flat fill (calmo's `generate.py`, `greeter_background`).
+fn hearth_image(variant: Variant) -> Option<Result<Image, Error>> {
+    if variant.is_high_contrast() {
+        return None;
+    }
+    let scheme = if variant.is_dark() {
+        athanor_wallpaper::ColorScheme::Dark
+    } else {
+        athanor_wallpaper::ColorScheme::Light
     };
-    let refresh = {
-        let chip = chip.clone();
-        move |keyboard: &gdk::Device| {
-            let names = keyboard.layout_names();
-            let active = usize::try_from(keyboard.active_layout_index())
-                .ok()
-                .and_then(|index| names.get(index));
-            match active {
-                Some(name) => {
-                    chip.set_label(name);
-                    chip.update_property(&[Property::Label(&tr_with(
-                        "Keyboard layout: {layout}",
-                        "layout",
-                        name,
-                    ))]);
-                    chip.set_visible(true);
-                }
-                None => chip.set_visible(false),
-            }
-        }
+    Some(decode_png(&athanor_wallpaper::hearth_path(scheme)))
+}
+
+/// A PNG the image ships under /usr: decoded at its own size, which Sal scales to the output.
+fn decode_png(path: &std::path::Path) -> Result<Image, Error> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info()?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("the picture is too large")?;
+    let mut pixels = vec![0; size];
+    let info = reader.next_frame(&mut pixels)?;
+    pixels.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => pixels,
+        png::ColorType::Rgb => pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
+            .collect(),
+        other => return Err(format!("{}: a {other:?} picture", path.display()).into()),
     };
-    refresh(&keyboard);
-    keyboard.connect_active_layout_index_notify(refresh.clone());
-    keyboard.connect_layout_names_notify(refresh);
-    chip
+    Image::from_rgba8(info.width, info.height, rgba)
+}
+
+/// The hearth's surface: the picture over the whole output, or Calmo's `bg1`.
+fn hearth_ui(variant: Variant, picture: Option<&Image>) -> Ui {
+    let mut theme = theme(variant);
+    theme.background = Rgba(palette(variant).bg1);
+    // Edge to edge: the picture covers the whole output.
+    theme.margin = 0.0;
+    let mut ui = Ui::new("", theme, crate::i18n::is_rtl());
+    if let Some(image) = picture {
+        ui.picture(Ui::ROOT, image.clone(), "");
+    }
+    ui
+}
+
+fn card_options() -> LayerOptions {
+    let mut options = LayerOptions::new(Layer::Overlay);
+    options.namespace = "greeter".into();
+    options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
+    options.keyboard = KeyboardInteractivity::Exclusive;
+    options
+}
+
+fn hearth_options() -> LayerOptions {
+    let mut options = LayerOptions::new(Layer::Top);
+    options.namespace = "greeter-background".into();
+    options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
+    options.exclusive_zone = -1;
+    options
+}
+
+/// The size of `output` in logical pixels, and the scale its icons are drawn at.
+fn measure(output: &OutputInfo) -> ((f32, f32), u16) {
+    let scale = u16::try_from(output.scale_factor.max(1)).unwrap_or(1);
+    if let Some((w, h)) = output.logical_size {
+        return ((w as f32, h as f32), scale);
+    }
+    let mode = output.modes.iter().find(|mode| mode.current);
+    let (w, h) = mode.map_or((1280, 800), |mode| mode.dimensions);
+    let scale_f = f32::from(scale);
+    ((w as f32 / scale_f, h as f32 / scale_f), scale)
+}
+
+/// The password typed in `field`, lent once into memory that is erased when dropped, and the
+/// field cleared: the only copy the greeter makes (the plan of 2026-11-26, section 3.4).
+pub fn take_password(ui: &mut Ui, field: WidgetId) -> Zeroizing<String> {
+    let secret = Zeroizing::new(ui.password_text(field).unwrap_or_default().to_owned());
+    ui.set_field_text(field, "");
+    secret
 }
 
 #[derive(Clone, Copy)]
@@ -256,10 +215,865 @@ enum Power {
     ShutDown,
 }
 
-fn power_chip(id: &str, icon: &str, label: &str, which: Power) -> Button {
-    let button = icon_chip(id, icon, label);
-    button.connect_clicked(move |_| {
-        glib::MainContext::default().spawn_local(async move {
+/// What the card's field asks for.
+#[derive(Clone, PartialEq)]
+enum Ask {
+    /// The password of the card's account, before the sign-in: "Password for {name}".
+    Password(String),
+    /// "Other user"'s name, sent to greetd as typed.
+    UserName,
+    /// A question of PAM's, in its words: hidden as it is typed when `true`, or shown.
+    Question(String, bool),
+}
+
+/// The widgets of the card's field row, built again at each question: a field's name is set
+/// when it is added.
+struct FieldRow {
+    back: WidgetId,
+    field: WidgetId,
+    /// Whether `field` is a password field, whose text [`take_password`] reads.
+    secret: bool,
+    session: Option<WidgetId>,
+    submit: WidgetId,
+    cancel: WidgetId,
+}
+
+/// The widgets the screen changes after it is built.
+struct Widgets {
+    seal_image: WidgetId,
+    seal_words: WidgetId,
+    clock: WidgetId,
+    date: WidgetId,
+    list_page: WidgetId,
+    list: Option<WidgetId>,
+    rows: Vec<WidgetId>,
+    card_page: WidgetId,
+    initial: WidgetId,
+    name: WidgetId,
+    user_line: WidgetId,
+    pam_info: WidgetId,
+    pam_error: WidgetId,
+    pam_error_text: WidgetId,
+    question: WidgetId,
+    row: WidgetId,
+    fields: FieldRow,
+    status: WidgetId,
+    error: WidgetId,
+    error_text: WidgetId,
+    layout: WidgetId,
+    contrast: WidgetId,
+    suspend: WidgetId,
+    restart: WidgetId,
+    shutdown: WidgetId,
+    /// The labels whose ink the variant sets, painted again when it changes: Calmo's `ink2`,
+    /// `bad`, `acc_fg` and `clock_ink`.
+    inks: [Vec<WidgetId>; 4],
+}
+
+/// The open session menu: its popup and its entries.
+struct Menu {
+    popup: SurfaceId,
+    entries: Vec<(WidgetId, Session)>,
+}
+
+/// The greeter: its surfaces, the sign-in under way and what the card shows.
+pub struct Greeter {
+    accounts: Vec<Account>,
+    /// The names type-ahead reads: each account's, then "Other user".
+    names: Vec<String>,
+    checked: Checked,
+    variant: Variant,
+    icons: IconTheme,
+    runtime: Handle,
+    screen: Screen,
+    messages: Receiver<ToScreen>,
+    /// The hearth decoded, for the light and the dark variant.
+    hearths: [Option<Image>; 2],
+    /// The output the card was asked for, and the card once it is open.
+    output: Option<u32>,
+    card: Option<SurfaceId>,
+    hearth: Option<SurfaceId>,
+    menu: Option<Menu>,
+    size: (f32, f32),
+    scale: u16,
+    widgets: Option<Widgets>,
+    /// What the run cannot go on without, which ends it at the turn.
+    failure: Option<Error>,
+    /// The account whose card is open, None for "Other user"; the list shows when `on_list`.
+    selected: Option<usize>,
+    on_list: bool,
+    ask: Ask,
+    waiting: bool,
+    turn: Turn,
+    notices: Notices,
+    /// Where the answer to PAM's open question goes, while one is open.
+    pending: Option<oneshot::Sender<Zeroizing<String>>>,
+    status: Option<String>,
+    error: Option<String>,
+    seal: Result<State, ReadError>,
+}
+
+impl Greeter {
+    /// A greeter for `accounts`, offering `sessions`, whose conversations and timers run on
+    /// `runtime` and reach the screen through `screen` and `messages`. The default card is the
+    /// first: the first key pressed is the first character of its password. Without a list,
+    /// "Other user"'s.
+    pub fn new(
+        accounts: Vec<Account>,
+        sessions: &'static [Session],
+        runtime: Handle,
+        screen: Screen,
+        messages: Receiver<ToScreen>,
+    ) -> Self {
+        let names = accounts
+            .iter()
+            .map(|account| account.full_name.clone())
+            .chain([tr("Other user")])
+            .collect();
+        let ask = match accounts.first() {
+            Some(account) => Ask::Password(password_name(account)),
+            None => Ask::UserName,
+        };
+        let selected = (!accounts.is_empty()).then_some(0);
+        Greeter {
+            accounts,
+            names,
+            checked: Checked::new(sessions),
+            variant: initial_variant(),
+            icons: IconTheme::system(ICON_THEME),
+            runtime,
+            screen,
+            messages,
+            hearths: [None, None],
+            output: None,
+            card: None,
+            hearth: None,
+            menu: None,
+            size: (1280.0, 800.0),
+            scale: 1,
+            widgets: None,
+            failure: None,
+            selected,
+            on_list: false,
+            ask,
+            waiting: false,
+            turn: Turn::default(),
+            notices: Notices::default(),
+            pending: None,
+            status: None,
+            error: None,
+            // Until the service answers, nothing backs the badge.
+            seal: Err(ReadError::Io(std::io::ErrorKind::NotConnected)),
+        }
+    }
+
+    /// Asks the seal's state at start, hourly, and sooner after no answer (doc_shell.md, SH12),
+    /// and wakes the clock when its minute changes, both on the worker.
+    pub fn start_timers(&self) {
+        let screen = self.screen.clone();
+        self.runtime.spawn(async move {
+            let mut missed = 0_usize;
+            loop {
+                let read = crate::seal::ask().await;
+                let delay = match seal_retry(&read, missed) {
+                    Some(delay) => {
+                        missed = missed.saturating_add(1);
+                        delay
+                    }
+                    None => {
+                        missed = 0;
+                        SEAL_AGAIN_SECS
+                    }
+                };
+                if !screen.send(ToScreen::Seal(Box::new(read))) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
+            }
+        });
+        let screen = self.screen.clone();
+        self.runtime.spawn(async move {
+            loop {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                tokio::time::sleep(Duration::from_secs(until_next_minute(now))).await;
+                if !screen.send(ToScreen::Tick) {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// The symbolic icon `name` at `size`; a missing one is a transparent pixel, logged, so that
+    /// its control keeps its name and its place.
+    fn icon(&self, name: &str, size: u16) -> Result<Image, Error> {
+        self.icons
+            .symbolic(name, size, self.scale, &symbolic(self.variant))
+            .or_else(|error| {
+                tracing::warn!(icon = name, %error, "an icon of the greeter is missing");
+                Image::from_rgba8(1, 1, vec![0; 4])
+            })
+    }
+
+    /// The card on a surface `self.size` large: every widget, then what the card shows. The card
+    /// is centred by the island's side margins, which leave it `CARD_WIDTH`; where its widgets
+    /// measure wider, the surface would grow past the output, so the card is built again with
+    /// the margins narrowed by what overflowed.
+    fn build(&mut self) -> Result<Ui, Error> {
+        let mut ui = self.build_trimmed(0.0)?;
+        let (width, _) = ui.layout();
+        let over = width - self.size.0;
+        if over > 0.0 {
+            ui = self.build_trimmed(over / 2.0)?;
+        }
+        Ok(ui)
+    }
+
+    /// `build`, with each side margin of the card's island `trim` narrower.
+    fn build_trimmed(&mut self, trim: f32) -> Result<Ui, Error> {
+        let rtl = crate::i18n::is_rtl();
+        let mut ui = Ui::new("Athanor", theme(self.variant), rtl);
+        (ui.min_width, ui.min_height) = self.size;
+        let mut inks: [Vec<WidgetId>; 4] = Default::default();
+        let [secondary, bad, accent, clock_ink] = &mut inks;
+
+        // Top: the wordmark at the start, the seal at the end.
+        let top = ui.add(Ui::ROOT, Kind::CenterBox);
+        let wordmark = ui.add(top, Kind::Label("Athanor".into()));
+        ui.set_text_style(wordmark, style(DATE, 600));
+        ui.inline(top, [0.0, 0.0]);
+        let seal = ui.inline(top, [0.0, 0.0]);
+        let badge = self.icon("athanor-seal-attention-symbolic", SEAL_ICON)?;
+        let seal_image = ui.image(seal, badge, f32::from(SEAL_ICON), "");
+        let seal_words = ui.add(seal, Kind::Label(String::new()));
+        ui.set_text_style(seal_words, style(SMALL, 600));
+
+        // The clock and the date, over the card.
+        let clock = centred(&mut ui, Ui::ROOT, Kind::Label(String::new()));
+        ui.set_text_style(clock, style(CLOCK, 300));
+        clock_ink.push(clock);
+        let date = centred(&mut ui, Ui::ROOT, Kind::Label(String::new()));
+        ui.set_text_style(date, style(DATE, 500));
+
+        // The card, centred in what the clock and the footer leave: an island takes the rest of
+        // its column and centres its children along it.
+        let inner = (self.size.0 - 2.0 * ui.theme.margin).max(0.0);
+        let side = ((inner - CARD_WIDTH) / 2.0 - ui.theme.island_padding - trim).max(0.0);
+        let island = ui.island(Ui::ROOT, true, [24.0, side, 24.0, side]);
+
+        // The list (doc_lock_and_prompts.md, LP19): one row per account, then "Other user".
+        // Never built when it is hidden, so that no account name reaches the accessibility
+        // tree. A row reads "full name" or, beside an account of the same name, "full name,
+        // user name". ponytail: no scroll; a list taller than the output overflows it, which
+        // a scroll view of the GTK list's 360 px fixes when a machine lists that many.
+        let list_page = ui.add(island, Kind::Column);
+        let (list, rows) = if self.accounts.is_empty() {
+            (None, Vec::new())
+        } else {
+            let list = ui.list(list_page, &tr("Accounts"));
+            let mut rows: Vec<WidgetId> = self
+                .accounts
+                .iter()
+                .map(|account| {
+                    let text = if account.shows_user {
+                        account.accessible_name()
+                    } else {
+                        account.full_name.clone()
+                    };
+                    ui.list_row(list, &athanor_unit::text::line(&text, TEXT_CHARS))
+                })
+                .collect();
+            rows.push(ui.list_row(list, &tr("Other user")));
+            (Some(list), rows)
+        };
+
+        // The card of the entry selected: its initial, its name, PAM's lines and the field.
+        // No picture: the greeter decodes no image an account supplied and reads no file under
+        // a home directory (doc_lock_and_prompts.md, LP19).
+        let card_page = ui.add(island, Kind::Column);
+        let initial = centred(&mut ui, card_page, Kind::Label(String::new()));
+        ui.set_text_style(initial, style(INITIAL, 600));
+        accent.push(initial);
+        let name = centred(&mut ui, card_page, Kind::Label(String::new()));
+        ui.set_text_style(name, style(TITLE, 600));
+        // The user name, under a full name that another listed account shares.
+        let user_line = centred(&mut ui, card_page, Kind::Label(String::new()));
+        ui.set_text_style(user_line, style(SMALL, 500));
+        secondary.push(user_line);
+        let pam_info = small(&mut ui, card_page, 500);
+        secondary.push(pam_info);
+        let pam_error = ui.alert(card_page, "");
+        let pam_error_text = small(&mut ui, pam_error, 600);
+        bad.push(pam_error_text);
+        // PAM's question after the password (a new password, a one-time code), in its words.
+        let question = small(&mut ui, card_page, 500);
+        secondary.push(question);
+        let row = ui.inline(card_page, [0.0, 0.0]);
+        ui.set_fill(row, true);
+        let fields = self.field_row(&mut ui, row)?;
+        let status = small(&mut ui, card_page, 500);
+        secondary.push(status);
+        // A failed sign-in is announced, not only painted.
+        let error = ui.alert(card_page, "");
+        let error_text = small(&mut ui, error, 600);
+        bad.push(error_text);
+
+        // Bottom, at the end: keyboard layout, accessibility, power.
+        let footer = ui.inline(Ui::ROOT, [0.0, 0.0]);
+        ui.set_align(footer, [Align::End, Align::End]);
+        let layout = ui.add(footer, Kind::Label(String::new()));
+        ui.set_text_style(layout, style(SMALL, 600));
+        ui.set_visible(layout, false);
+        let high_contrast = tr("High contrast");
+        let contrast_icon = self.icon("preferences-desktop-accessibility-symbolic", ICON)?;
+        let contrast = ui.icon_toggle(
+            footer,
+            &high_contrast,
+            contrast_icon,
+            f32::from(ICON),
+            self.variant.is_high_contrast(),
+        );
+        ui.set_tooltip(contrast, Some(&high_contrast));
+        let mut power = |icon: &str, label: &str| -> Result<WidgetId, Error> {
+            let image = self.icon(icon, ICON)?;
+            let button = ui.icon_button(footer, label, image, f32::from(ICON), None);
+            ui.set_tooltip(button, Some(label));
+            Ok(button)
+        };
+        let suspend = power("system-suspend-symbolic", &tr("Suspend"))?;
+        let restart = power("system-reboot-symbolic", &tr("Restart"))?;
+        let shutdown = power("system-shutdown-symbolic", &tr("Shut down"))?;
+
+        let focus = match rows.get(self.selected.unwrap_or(self.accounts.len())) {
+            Some(&row) if self.on_list => Some(row),
+            _ => Some(fields.field),
+        };
+        self.widgets = Some(Widgets {
+            seal_image,
+            seal_words,
+            clock,
+            date,
+            list_page,
+            list,
+            rows,
+            card_page,
+            initial,
+            name,
+            user_line,
+            pam_info,
+            pam_error,
+            pam_error_text,
+            question,
+            row,
+            fields,
+            status,
+            error,
+            error_text,
+            layout,
+            contrast,
+            suspend,
+            restart,
+            shutdown,
+            inks,
+        });
+        self.paint(&mut ui);
+        self.show_clock(&mut ui);
+        self.show_seal(&mut ui)?;
+        self.show_card(&mut ui);
+        ui.set_focus(focus);
+        ui.layout();
+        Ok(ui)
+    }
+
+    /// The field row under `row` for what the card asks now: back, the field, the session menu
+    /// where two sessions are offered (SN14, after the field in the focus chain), sign in, and
+    /// cancel, shown only while PAM's question is open.
+    fn field_row(&self, ui: &mut Ui, row: WidgetId) -> Result<FieldRow, Error> {
+        let back_label = tr("Back to the list");
+        let image = self.icon("go-previous-symbolic", ICON)?;
+        let back = ui.icon_button(row, &back_label, image, f32::from(ICON), None);
+        ui.set_tooltip(back, Some(&back_label));
+        let (field, secret) = match &self.ask {
+            Ask::Password(name) | Ask::Question(name, true) => {
+                (ui.trusted_password(row, name), true)
+            }
+            Ask::UserName => (ui.field(row, &tr("User name"), ""), false),
+            Ask::Question(text, false) => (ui.field(row, text, ""), false),
+        };
+        ui.set_fill(field, true);
+        let session = if self.checked.sessions().len() > 1 {
+            let image = self.icon("view-more-symbolic", ICON)?;
+            let menu = ui.icon_button(row, &tr("Session"), image, f32::from(ICON), None);
+            ui.set_has_popup(menu, true);
+            let title = session_title(self.checked.get());
+            ui.set_description(menu, Some(&title));
+            ui.set_tooltip(menu, Some(&title));
+            Some(menu)
+        } else {
+            None
+        };
+        let image = self.icon("go-next-symbolic", ICON)?;
+        let submit = ui.icon_button(row, &tr("Sign in"), image, f32::from(ICON), None);
+        // Ends an open question of PAM's, and with it the sign-in.
+        let cancel = ui.add(row, Kind::Button(tr("Cancel")));
+        Ok(FieldRow {
+            back,
+            field,
+            secret,
+            session,
+            submit,
+            cancel,
+        })
+    }
+
+    /// Paints the inks the variant sets by hand.
+    fn paint(&self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        let p = palette(self.variant);
+        for (ids, ink) in w.inks.iter().zip([p.ink2, p.bad, p.acc_fg, p.clock_ink]) {
+            for &id in ids {
+                ui.set_ink(id, Some(Rgba(ink)));
+            }
+        }
+    }
+
+    fn show_clock(&self, ui: &mut Ui) {
+        if let Some(w) = &self.widgets {
+            ui.set_text(w.clock, &now_text(CLOCK_FORMAT));
+            ui.set_text(w.date, &now_text(&tr("%A %-d %B")));
+        }
+    }
+
+    /// The seal of SH12 (package 1d): the badge the trust state backs, its header as words and
+    /// accessible name, the reason as tooltip.
+    fn show_seal(&self, ui: &mut Ui) -> Result<(), Error> {
+        let Some(w) = &self.widgets else {
+            return Ok(());
+        };
+        let now = crate::seal::now();
+        let badge = crate::seal::badge(&self.seal, now);
+        let header = crate::seal::header(badge);
+        ui.set_image(
+            w.seal_image,
+            Some(self.icon(crate::seal::icon(badge), SEAL_ICON)?),
+        );
+        ui.set_text(w.seal_image, &header);
+        ui.set_text(w.seal_words, &header);
+        let detail = athanor_unit::text::lines(&crate::seal::detail(&self.seal, now), TEXT_CHARS);
+        ui.set_tooltip(w.seal_words, Some(&detail));
+        Ok(())
+    }
+
+    /// The page and the card as the state has them.
+    fn show_card(&self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        ui.set_visible(w.list_page, self.on_list);
+        ui.set_visible(w.card_page, !self.on_list);
+        let account = self.selected.and_then(|index| self.accounts.get(index));
+        let (initial, name) = match account {
+            Some(account) => (account.initial(), account.full_name.clone()),
+            None => (String::new(), tr("Other user")),
+        };
+        ui.set_text(w.initial, &athanor_unit::text::line(&initial, TEXT_CHARS));
+        ui.set_visible(w.initial, account.is_some());
+        ui.set_text(w.name, &athanor_unit::text::line(&name, TEXT_CHARS));
+        let user = account.map(|a| a.user.as_str()).unwrap_or_default();
+        ui.set_text(w.user_line, &athanor_unit::text::line(user, TEXT_CHARS));
+        ui.set_visible(w.user_line, account.is_some_and(|a| a.shows_user));
+        let question = match &self.ask {
+            Ask::Question(text, _) => Some(text.as_str()),
+            _ => None,
+        };
+        ui.set_text(w.question, question.unwrap_or_default());
+        ui.set_visible(w.question, question.is_some());
+        let f = &w.fields;
+        ui.set_visible(f.back, w.list.is_some());
+        ui.set_sensitive(f.back, !self.waiting);
+        ui.set_sensitive(f.field, !self.waiting);
+        ui.set_sensitive(f.submit, !self.waiting);
+        self.show_notices(ui);
+        self.show_lines(ui);
+        ui.layout();
+    }
+
+    /// PAM's PAM_TEXT_INFO and PAM_ERROR_MSG lines, and cancel while its question is open.
+    fn show_notices(&self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        let info = athanor_unit::text::lines(&self.notices.info.join("\n"), TEXT_CHARS);
+        ui.set_text(w.pam_info, &info);
+        ui.set_visible(w.pam_info, !info.is_empty());
+        let error = athanor_unit::text::lines(&self.notices.error.join("\n"), TEXT_CHARS);
+        ui.set_text(w.pam_error, &error);
+        ui.set_text(w.pam_error_text, &error);
+        ui.set_visible(w.pam_error, !error.is_empty());
+        ui.set_visible(w.fields.cancel, self.notices.cancellable);
+        ui.layout();
+    }
+
+    /// The greeter's own lines: its progress, and the failure of a sign-in.
+    fn show_lines(&self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        ui.set_text(w.status, self.status.as_deref().unwrap_or_default());
+        ui.set_visible(w.status, self.status.is_some());
+        let error = self.error.as_deref().unwrap_or_default();
+        ui.set_text(w.error, error);
+        ui.set_text(w.error_text, error);
+        ui.set_visible(w.error, self.error.is_some());
+        ui.layout();
+    }
+
+    /// The keyboard layout, read from the seat; hidden when the seat names none: the chip never
+    /// shows a constant. Its text is its accessible name, "Keyboard layout: {layout}".
+    fn layout_chip(&self, ui: &mut Ui, layout: Option<(u32, String)>) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        match layout {
+            Some((_, name)) => {
+                let name = athanor_unit::text::line(&name, TEXT_CHARS);
+                ui.set_text(
+                    w.layout,
+                    &tr_with("Keyboard layout: {layout}", "layout", &name),
+                );
+                ui.set_visible(w.layout, true);
+            }
+            None => ui.set_visible(w.layout, false),
+        }
+        ui.layout();
+    }
+
+    /// The field row again, for what the card asks now, with the focus in its field.
+    fn rebuild_fields(&mut self, ui: &mut Ui) {
+        let Some(row) = self.widgets.as_ref().map(|w| w.row) else {
+            return;
+        };
+        ui.remove_children(row);
+        let fields = match self.field_row(ui, row) {
+            Ok(fields) => fields,
+            Err(error) => {
+                self.failure.get_or_insert(error);
+                return;
+            }
+        };
+        let field = fields.field;
+        if let Some(w) = self.widgets.as_mut() {
+            w.fields = fields;
+        }
+        self.show_card(ui);
+        ui.set_focus(Some(field));
+        ui.layout();
+    }
+
+    /// Opens the card of `index`, or "Other user"'s for None, with its field ready.
+    fn open(&mut self, ui: &mut Ui, index: Option<usize>) {
+        let account = index.and_then(|index| self.accounts.get(index));
+        self.selected = account.and(index);
+        self.on_list = false;
+        self.notices.start();
+        self.status = None;
+        self.error = None;
+        self.reset(ui);
+    }
+
+    /// The card as it was before the sign-in: the password field, ready, or on "Other user"'s
+    /// card the name field, empty, so that a password typed there by mistake stays neither on
+    /// screen nor in the accessibility tree.
+    fn reset(&mut self, ui: &mut Ui) {
+        self.pending = None;
+        self.waiting = false;
+        self.notices.close_question();
+        self.ask = match self.selected.and_then(|index| self.accounts.get(index)) {
+            Some(account) => Ask::Password(password_name(account)),
+            None => Ask::UserName,
+        };
+        self.rebuild_fields(ui);
+    }
+
+    /// Nothing can be typed while greetd has the turn.
+    fn wait(&mut self, ui: &mut Ui) {
+        self.waiting = true;
+        self.notices.close_question();
+        self.show_card(ui);
+    }
+
+    /// A question of PAM's, put on the card in its words; its answer goes to `reply`.
+    fn ask(&mut self, ui: &mut Ui, prompt: Prompt, reply: oneshot::Sender<Zeroizing<String>>) {
+        let (text, secret) = match prompt {
+            Prompt::Secret(text) => (text, true),
+            Prompt::Visible(text) => (text, false),
+        };
+        self.pending = Some(reply);
+        self.status = None;
+        self.waiting = false;
+        self.notices.ask();
+        self.ask = Ask::Question(athanor_unit::text::lines(&text, TEXT_CHARS), secret);
+        self.rebuild_fields(ui);
+    }
+
+    /// Signs in, or answers the question PAM has open.
+    fn sign_in(&mut self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        let (field, secret) = (w.fields.field, w.fields.secret);
+        if self.waiting {
+            return;
+        }
+        // A question of PAM's is open: this is its answer, not a new sign-in.
+        if let Some(reply) = self.pending.take() {
+            let answer = if secret {
+                take_password(ui, field)
+            } else {
+                let text = Zeroizing::new(ui.field_text(field).unwrap_or_default());
+                ui.set_field_text(field, "");
+                text
+            };
+            self.wait(ui);
+            if reply.send(answer).is_err() {
+                tracing::warn!("the sign-in ended before its question was answered");
+            }
+            return;
+        }
+        let account = self.selected.and_then(|index| self.accounts.get(index));
+        let other = account.is_none();
+        let username = match account {
+            Some(account) => account.user.clone(),
+            None => ui.field_text(field).unwrap_or_default(),
+        };
+        if other && !typed_name_is_valid(&username) {
+            ui.set_field_text(field, "");
+            self.error = Some(tr(
+                "Enter a user name of at most 256 bytes, without control characters.",
+            ));
+            self.show_lines(ui);
+            self.announce_error(ui);
+            return;
+        }
+        // The previous sign-in is still closing its session: never two at once.
+        let Some(attempt) = self.turn.begin() else {
+            return;
+        };
+        // "Other user" has typed no password yet: PAM asks for it in its own words.
+        let secret = (!other).then(|| take_password(ui, field));
+        if other {
+            ui.set_field_text(field, "");
+        }
+        self.notices.start();
+        self.error = None;
+        self.status = Some(tr("Signing in…"));
+        self.wait(ui);
+        let bridge = Bridge::new(attempt, self.screen.clone(), self.checked.clone());
+        let screen = self.screen.clone();
+        self.runtime.spawn(async move {
+            let password = secret.as_ref().map(|secret| secret.as_str());
+            let outcome = authenticate_interactive(&username, password, &bridge).await;
+            drop(secret);
+            screen.send(ToScreen::Ended(attempt, outcome));
+        });
+    }
+
+    /// Dropping the sender leaves the question unanswered: the conversation tells greetd to
+    /// cancel the session, and the card goes back as it was.
+    fn cancel(&mut self, ui: &mut Ui) {
+        if self.pending.take().is_some() {
+            self.wait(ui);
+        }
+    }
+
+    /// Back to the list: PAM's open question goes unanswered, so the conversation sends
+    /// CancelSession, and nothing the left sign-in says next is drawn.
+    fn go_back(&mut self, ui: &mut Ui) {
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        if w.list.is_none() || self.waiting {
+            return;
+        }
+        let field = w.fields.field;
+        let row = w
+            .rows
+            .get(self.selected.unwrap_or(self.accounts.len()))
+            .copied();
+        self.pending = None;
+        self.turn.leave();
+        ui.set_field_text(field, "");
+        self.on_list = true;
+        self.show_card(ui);
+        if let Some(row) = row {
+            ui.select_row(row);
+            ui.set_focus(Some(row));
+        }
+        ui.layout();
+    }
+
+    fn announce_error(&self, ui: &mut Ui) {
+        if let Some(error) = &self.error {
+            ui.announce(error, Priority::Assertive);
+        }
+    }
+
+    /// What the worker sent since the last turn.
+    fn receive(&mut self, shell: &mut Shell, card: SurfaceId) {
+        while let Ok(message) = self.messages.try_recv() {
+            let Some(ui) = shell.ui_mut(card) else {
+                return;
+            };
+            match message {
+                ToScreen::Progress(attempt, text) if self.turn.owns(attempt) => {
+                    self.status = Some(athanor_unit::text::line(&text, TEXT_CHARS));
+                    self.show_lines(ui);
+                }
+                ToScreen::Info(attempt, text) if self.turn.owns(attempt) => {
+                    self.notices.info.push(text);
+                    self.show_notices(ui);
+                }
+                ToScreen::Error(attempt, text) if self.turn.owns(attempt) => {
+                    self.notices.error.push(text);
+                    self.show_notices(ui);
+                }
+                ToScreen::Ask(attempt, prompt, reply) if self.turn.owns(attempt) => {
+                    self.ask(ui, prompt, reply);
+                }
+                // A sign-in the person left: its lines are not drawn, and its question is left
+                // unanswered, which cancels it.
+                ToScreen::Progress(..)
+                | ToScreen::Info(..)
+                | ToScreen::Error(..)
+                | ToScreen::Ask(..) => {}
+                ToScreen::Ended(attempt, outcome) => {
+                    // The person went back to the list meanwhile: the card is another's now.
+                    if !self.turn.end(attempt) {
+                        continue;
+                    }
+                    match outcome {
+                        Ok(Outcome::SignedIn) => return shell.quit(),
+                        // The person's own choice, not a failure: said plainly, not alerted.
+                        Ok(Outcome::Cancelled) => {
+                            self.reset(ui);
+                            self.status = Some(tr("Sign-in was cancelled."));
+                            self.show_lines(ui);
+                        }
+                        Err(reason) => {
+                            self.notices.fail(&reason);
+                            self.reset(ui);
+                            self.status = None;
+                            let reason = athanor_unit::text::lines(&reason, TEXT_CHARS);
+                            self.error =
+                                Some(tr_with("Sign-in failed: {reason}", "reason", &reason));
+                            self.show_lines(ui);
+                            self.announce_error(ui);
+                        }
+                    }
+                }
+                ToScreen::Tick => self.show_clock(ui),
+                ToScreen::Seal(read) => {
+                    self.seal = *read;
+                    if let Err(error) = self.show_seal(ui) {
+                        self.failure.get_or_insert(error);
+                    }
+                }
+            }
+            ui.layout();
+        }
+    }
+
+    /// The session menu (doc_session.md, SN14): its entries as a radio group, the checked one
+    /// checked, cosmic-comp's with its one line.
+    fn open_menu(&mut self, shell: &mut Shell, card: SurfaceId, anchor: WidgetId) {
+        let mut ui = Ui::new("", theme(self.variant), crate::i18n::is_rtl());
+        let menu = ui.add(Ui::ROOT, Kind::Menu);
+        let checked = self.checked.get();
+        let entries = self
+            .checked
+            .sessions()
+            .iter()
+            .map(|&session| {
+                let entry = ui.menu_radio(menu, &session_title(session), session == checked);
+                if let Some(line) = session_line(session) {
+                    ui.set_description(entry, Some(&line));
+                }
+                (entry, session)
+            })
+            .collect();
+        ui.layout();
+        match shell.open_popup(card, anchor, ui, Side::Bottom) {
+            Ok(popup) => self.menu = Some(Menu { popup, entries }),
+            Err(error) => tracing::warn!(%error, "the session menu cannot open"),
+        }
+    }
+
+    /// `entry` of the session menu was chosen: it is the one checked, and the others are not.
+    /// The choice goes to `checked` and nowhere else (SN14).
+    fn choose(&mut self, shell: &mut Shell, entry: WidgetId) {
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let Some(&(_, session)) = menu.entries.iter().find(|(id, _)| *id == entry) else {
+            return;
+        };
+        self.checked.set(session);
+        if let Some(ui) = shell.ui_mut(menu.popup) {
+            for &(id, other) in &menu.entries {
+                ui.set_active(id, other == session);
+            }
+        }
+        let title = session_title(session);
+        let button = self.widgets.as_ref().and_then(|w| w.fields.session);
+        if let (Some(ui), Some(button)) = (self.card.and_then(|c| shell.ui_mut(c)), button) {
+            ui.set_description(button, Some(&title));
+            ui.set_tooltip(button, Some(&title));
+        }
+    }
+
+    /// The variant with high contrast `on`: the card's colours, and the hearth's.
+    fn contrast(&mut self, shell: &mut Shell, on: bool) {
+        self.variant = self.variant.with_high_contrast(on);
+        if let Some(ui) = self.card.and_then(|card| shell.ui_mut(card)) {
+            ui.theme = theme(self.variant);
+            self.paint(ui);
+            ui.layout();
+        }
+        if let Some(hearth) = self.hearth {
+            let picture = self.hearth_picture();
+            if let Some(ui) = shell.ui_mut(hearth) {
+                *ui = hearth_ui(self.variant, picture.as_ref());
+            }
+        }
+    }
+
+    /// The hearth for the variant, decoded once; none in high contrast, or when it cannot be
+    /// read, which is logged and drawn as the flat fill.
+    fn hearth_picture(&mut self) -> Option<Image> {
+        let slot = usize::from(self.variant.is_dark());
+        let kept = self.hearths.get(slot).and_then(Option::as_ref);
+        if let Some(image) = kept.filter(|_| !self.variant.is_high_contrast()) {
+            return Some(image.clone());
+        }
+        match hearth_image(self.variant)? {
+            Ok(image) => {
+                if let Some(kept) = self.hearths.get_mut(slot) {
+                    *kept = Some(image.clone());
+                }
+                Some(image)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the hearth cannot be shown; the greeter draws a flat fill");
+                None
+            }
+        }
+    }
+
+    fn power(&self, which: Power) {
+        self.runtime.spawn(async move {
             let result = async {
                 let connection = zbus::Connection::system().await?;
                 let proxy = crate::power::LogindProxy::new(&connection).await?;
@@ -274,836 +1088,353 @@ fn power_chip(id: &str, icon: &str, label: &str, which: Power) -> Button {
                 tracing::error!(error = %err, "logind refused the power request");
             }
         });
-    });
-    button
-}
+    }
 
-/// The session menu (doc_session.md, SN14): a menu button named "Session" whose menu holds
-/// `sessions` as a radio group, the one in `checked` checked. Its accessible description and
-/// its tooltip name the checked entry; a choice goes to `checked` and nowhere else.
-fn session_menu(sessions: &[Session], checked: &Rc<Cell<Session>>) -> MenuButton {
-    let menu = MenuButton::builder()
-        .icon_name("view-more-symbolic")
-        .css_classes(["greeter-chip"])
-        .valign(Align::Center)
-        .build();
-    named(&menu, "greeter-session", &tr("Session"));
-    let describe = |menu: &MenuButton, title: &str| {
-        menu.set_tooltip_text(Some(title));
-        menu.update_property(&[Property::Description(title)]);
-    };
-    let entries = Box::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(6)
-        .build();
-    let mut first: Option<CheckButton> = None;
-    for &session in sessions {
-        // cosmic-comp's entry names, in one line, what it has that the default lacks yet.
-        let (id, title, gaps) = match session {
-            Session::Own => ("greeter-session-own", tr("Athanor"), None),
-            Session::CosmicComp => (
-                "greeter-session-cosmic-comp",
-                tr("Athanor on cosmic-comp"),
-                Some(tr("Workspace overview and Alt+Tab")),
-            ),
+    /// A key on the list: Enter opens the card of the row, the arrows move between the rows,
+    /// and a typed letter moves to the next entry whose name starts with it.
+    fn list_key(&mut self, ui: &mut Ui, key: &Key, modifiers: KeyModifiers) -> bool {
+        let Some(w) = &self.widgets else {
+            return false;
         };
-        let text = Box::builder().orientation(Orientation::Vertical).build();
-        text.append(&Label::builder().label(title.as_str()).xalign(0.0).build());
-        let entry = CheckButton::builder()
-            .child(&text)
-            .active(session == checked.get())
-            .build();
-        named(&entry, id, &title);
-        if let Some(gaps) = gaps {
-            text.append(
-                &Label::builder()
-                    .label(gaps.as_str())
-                    .xalign(0.0)
-                    .wrap(true)
-                    .css_classes(["greeter-status"])
-                    .build(),
-            );
-            entry.update_property(&[Property::Description(&gaps)]);
-        }
-        entry.set_group(first.as_ref());
-        if entry.is_active() {
-            describe(&menu, &title);
-        }
-        let (weak, checked) = (menu.downgrade(), checked.clone());
-        entry.connect_toggled(move |entry| {
-            if !entry.is_active() {
-                return;
+        let Some(at) = ui
+            .focus()
+            .and_then(|focus| w.rows.iter().position(|&r| r == focus))
+        else {
+            return false;
+        };
+        let last = w.rows.len().saturating_sub(1);
+        let to = match key {
+            Key::Enter => {
+                let index = (at < self.accounts.len()).then_some(at);
+                self.open(ui, index);
+                return true;
             }
-            checked.set(session);
-            if let Some(menu) = weak.upgrade() {
-                describe(&menu, &title);
+            Key::Up => at.saturating_sub(1),
+            Key::Down => at.saturating_add(1).min(last),
+            Key::Home => 0,
+            Key::End => last,
+            Key::Text(text) if !(modifiers.ctrl || modifiers.alt || modifiers.logo) => {
+                let letter = text.chars().next().filter(|c| c.is_alphanumeric());
+                match letter.and_then(|letter| next_match(&self.names, at, letter)) {
+                    Some(index) => index,
+                    None => return false,
+                }
             }
-        });
-        expose_choose_action(&entry);
-        entries.append(&entry);
-        if first.is_none() {
-            first = Some(entry);
+            _ => return false,
+        };
+        if let Some(&row) = w.rows.get(to) {
+            ui.select_row(row);
+            ui.set_focus(Some(row));
+            ui.layout();
+        }
+        true
+    }
+}
+
+impl Application for Greeter {
+    /// The card on the first output announced; the others show what the compositor shows.
+    fn output(&mut self, output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
+        if self.output.is_some() {
+            return None;
+        }
+        self.output = Some(output.id);
+        (self.size, self.scale) = measure(output);
+        match self.build() {
+            Ok(ui) => Some((ui, card_options())),
+            Err(error) => {
+                self.failure.get_or_insert(error);
+                None
+            }
         }
     }
-    menu.set_popover(Some(&Popover::builder().child(&entries).build()));
-    menu
-}
 
-/// GTK 4.20 gives a check button no AT-SPI action, so an assistive technology that acts
-/// through AT-SPI could not choose an entry: `radio.choose` checks it, as a click would
-/// (the same action as athanor-controls' `expose_choose_action`).
-fn expose_choose_action(button: &CheckButton) {
-    let choose = gtk4::gio::SimpleAction::new("choose", None);
-    let weak = button.downgrade();
-    choose.connect_activate(move |_, _| {
-        if let Some(button) = weak.upgrade() {
-            button.set_active(true);
+    /// The card opened, or its output changed: the hearth opens under it, and the card is laid
+    /// out again for another size, where an open question goes unanswered, which cancels it.
+    fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
+        if self.output != Some(output.id) {
+            return;
         }
-    });
-    let group = gtk4::gio::SimpleActionGroup::new();
-    group.add_action(&choose);
-    button.insert_action_group("radio", Some(&group));
-}
-
-/// Names a text field for a screen reader: the entry and the text widget inside it, which
-/// is the node a screen reader lands on.
-fn label_field<W: IsA<gtk4::Editable> + IsA<gtk4::Accessible>>(field: &W, label: &str) {
-    field.update_property(&[Property::Label(label)]);
-    if let Some(delegate) = field.delegate() {
-        delegate.update_property(&[Property::Label(label)]);
-    }
-}
-
-/// The card's fields as one sign-in sees them: PAM's messages are shown on it, and its
-/// further questions are put on it, each answered from the field its type calls for.
-#[derive(Clone)]
-struct SignInForm {
-    password: PasswordEntry,
-    password_label: Rc<RefCell<String>>,
-    /// "Other user"'s field, shown only on its card and only until PAM asks.
-    user_name: Entry,
-    /// The card is "Other user"'s.
-    other: Rc<Cell<bool>>,
-    /// Back to the list, beside the field; hidden when there is no list.
-    back: Button,
-    turn: Rc<RefCell<Turn>>,
-    answer: Entry,
-    question: Label,
-    submit: Button,
-    cancel: Button,
-    /// The greeter's own line of progress.
-    status: Label,
-    /// The greeter's line for a sign-in that failed.
-    error: Label,
-    /// PAM's PAM_TEXT_INFO and PAM_ERROR_MSG lines, drawn from `notices`.
-    pam_info: Label,
-    pam_error: Label,
-    notices: Rc<RefCell<Notices>>,
-    /// Where the answer to PAM's open question goes, while one is open.
-    pending: Rc<RefCell<Option<oneshot::Sender<zeroize::Zeroizing<String>>>>>,
-    /// The session checked in the session menu, the default when there is none (SN14).
-    session: Rc<Cell<Session>>,
-}
-
-impl SignInForm {
-    /// Nothing can be typed while greetd has the turn.
-    fn wait(&self) {
-        self.password.set_sensitive(false);
-        self.user_name.set_sensitive(false);
-        self.answer.set_sensitive(false);
-        self.submit.set_sensitive(false);
-        self.back.set_sensitive(false);
-        self.notices.borrow_mut().close_question();
-        self.show_notices();
-    }
-
-    /// A new sign-in starts: the messages of the previous one go.
-    fn start(&self) {
-        self.error.set_visible(false);
-        self.notices.borrow_mut().start();
-        self.show_notices();
-    }
-
-    /// Draws `notices` on the card.
-    fn show_notices(&self) {
-        let notices = self.notices.borrow();
-        for (label, lines) in [
-            (&self.pam_info, &notices.info),
-            (&self.pam_error, &notices.error),
-        ] {
-            label.set_label(&lines.join("\n"));
-            label.set_visible(!lines.is_empty());
+        self.card = Some(surface);
+        if self.hearth.is_none() {
+            let picture = self.hearth_picture();
+            let ui = hearth_ui(self.variant, picture.as_ref());
+            match shell.open_layer(ui, hearth_options(), output.name.as_deref()) {
+                Ok(hearth) => {
+                    self.hearth = Some(hearth);
+                    // A picture, not a control: the screen reader reads the card alone.
+                    if let Err(error) = shell.set_accessible(hearth, false) {
+                        tracing::warn!(%error, "the hearth stays in the accessibility tree");
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "the hearth cannot open"),
+            }
         }
-        self.cancel.set_visible(notices.cancellable);
+        let measured = measure(output);
+        if measured != (self.size, self.scale) {
+            (self.size, self.scale) = measured;
+            if self.pending.take().is_some() {
+                self.waiting = true;
+            }
+            match self.build() {
+                Ok(ui) => {
+                    if let Some(card) = shell.ui_mut(surface) {
+                        *card = ui;
+                    }
+                }
+                Err(error) => return shell.fail(error),
+            }
+        }
+        let layout = shell.keyboard_layout();
+        if let Some(ui) = shell.ui_mut(surface) {
+            self.layout_chip(ui, layout);
+        }
     }
 
-    /// The card as it was before the sign-in: the password field, ready, or on "Other
-    /// user"'s card the name field, emptied, so that a password typed there by mistake
-    /// stays neither on screen nor in the accessibility tree.
-    fn reset(&self) {
-        self.pending.take();
-        self.notices.borrow_mut().close_question();
-        self.show_notices();
-        self.question.set_visible(false);
-        self.answer.set_text("");
-        self.answer.set_visible(false);
-        self.password.set_text("");
-        label_field(&self.password, &self.password_label.borrow());
-        self.user_name.set_text("");
-        let other = self.other.get();
-        self.user_name.set_visible(other);
-        self.user_name.set_sensitive(true);
-        self.password.set_visible(!other);
-        self.password.set_sensitive(true);
-        self.submit.set_sensitive(true);
-        self.back.set_sensitive(true);
-        if other {
-            self.user_name.grab_focus();
+    fn layout_changed(&mut self, shell: &mut Shell) {
+        let layout = shell.keyboard_layout();
+        if let Some(ui) = self.card.and_then(|card| shell.ui_mut(card)) {
+            self.layout_chip(ui, layout);
+        }
+    }
+
+    fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        if self.menu.as_ref().is_some_and(|menu| menu.popup == surface) {
+            if let Event::Toggled(entry) = event {
+                self.choose(shell, entry);
+            }
+            return;
+        }
+        if Some(surface) != self.card {
+            return;
+        }
+        let Some(w) = &self.widgets else {
+            return;
+        };
+        let f = &w.fields;
+        let (back, field, session, submit, cancel) =
+            (f.back, f.field, f.session, f.submit, f.cancel);
+        let (contrast, suspend, restart, shutdown) = (w.contrast, w.suspend, w.restart, w.shutdown);
+        let row_index = |row| w.rows.iter().position(|&r| r == row);
+        let chosen = match &event {
+            Event::Selected(row) => row_index(*row),
+            _ => None,
+        };
+        match event {
+            Event::Clicked(id) if Some(id) == session => return self.open_menu(shell, surface, id),
+            Event::Clicked(id) if id == suspend => return self.power(Power::Suspend),
+            Event::Clicked(id) if id == restart => return self.power(Power::Restart),
+            Event::Clicked(id) if id == shutdown => return self.power(Power::ShutDown),
+            Event::Toggled(id) if id == contrast => {
+                let on = shell.ui(surface).is_some_and(|ui| ui.is_active(contrast));
+                return self.contrast(shell, on);
+            }
+            _ => {}
+        }
+        let Some(ui) = shell.ui_mut(surface) else {
+            return;
+        };
+        match event {
+            Event::Clicked(id) if id == back => self.go_back(ui),
+            Event::Clicked(id) if id == submit => self.sign_in(ui),
+            Event::Clicked(id) if id == cancel => self.cancel(ui),
+            Event::Activated(id) if id == field => self.sign_in(ui),
+            // A row chosen with the pointer opens its card; the keys are `list_key`'s.
+            Event::Selected(_) => {
+                if let Some(at) = chosen {
+                    let index = (at < self.accounts.len()).then_some(at);
+                    self.open(ui, index);
+                }
+            }
+            // Typing hides the greeter's own lines; PAM's stay until the next sign-in starts.
+            Event::Edited(id) if id == field && (self.status.is_some() || self.error.is_some()) => {
+                self.status = None;
+                self.error = None;
+                self.show_lines(ui);
+            }
+            _ => {}
+        }
+    }
+
+    /// Escape goes back to the list from a card; without a list it cancels an open question,
+    /// as the button does. The list takes its own keys.
+    fn key(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        key: &Key,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        if Some(surface) != self.card {
+            return false;
+        }
+        let Some(ui) = shell.ui_mut(surface) else {
+            return false;
+        };
+        if self.on_list {
+            return self.list_key(ui, key, modifiers);
+        }
+        if *key != Key::Escape {
+            return false;
+        }
+        let listed = self.widgets.as_ref().is_some_and(|w| w.list.is_some());
+        if listed && !self.waiting {
+            self.go_back(ui);
+            true
+        } else if self.notices.cancellable {
+            self.cancel(ui);
+            true
         } else {
-            self.password.grab_focus();
+            false
+        }
+    }
+
+    fn turn(&mut self, shell: &mut Shell) {
+        if let Some(failure) = self.failure.take() {
+            return shell.fail(failure);
+        }
+        if let Some(card) = self.card {
+            self.receive(shell, card);
+        }
+        if let Some(failure) = self.failure.take() {
+            shell.fail(failure);
+        }
+    }
+
+    fn closed(&mut self, _shell: &mut Shell, surface: SurfaceId) {
+        if self.menu.as_ref().is_some_and(|menu| menu.popup == surface) {
+            self.menu = None;
         }
     }
 }
 
-impl Conversation for SignInForm {
-    fn progress(&self, text: &str) {
-        self.status.set_label(text);
-        self.status.set_visible(true);
-    }
+/// Runs the greeter for `accounts`, offering `sessions`, until a sign-in succeeds: Sal's loop
+/// on this thread, the conversations and the timers on `runtime`. It ends with an error when
+/// the compositor offers no layer shell (doc_shell.md, SH4: the greeter is a layer surface or
+/// nothing), which replaces the GTK greeter's layer guard.
+pub fn run(
+    accounts: Vec<Account>,
+    sessions: &'static [Session],
+    runtime: Handle,
+) -> Result<(), Error> {
+    let (ping, source) = calloop::ping::make_ping()?;
+    let (sender, messages) = std::sync::mpsc::channel();
+    let greeter = Greeter::new(
+        accounts,
+        sessions,
+        runtime,
+        Screen::new(sender, ping),
+        messages,
+    );
+    greeter.start_timers();
+    athanor_sal::run_with(greeter, source)
+}
 
-    fn info(&self, text: &str) {
-        self.notices.borrow_mut().info.push(text.to_string());
-        self.show_notices();
-    }
+/// `kind` centred across `parent`, a column: in the middle of a centre box.
+fn centred(ui: &mut Ui, parent: WidgetId, kind: Kind) -> WidgetId {
+    let line = ui.add(parent, Kind::CenterBox);
+    ui.inline(line, [0.0, 0.0]);
+    let id = ui.add(line, kind);
+    ui.inline(line, [0.0, 0.0]);
+    id
+}
 
-    fn error(&self, text: &str) {
-        self.notices.borrow_mut().error.push(text.to_string());
-        self.show_notices();
-    }
+/// A wrapping line of small text at `weight` under `parent`: Calmo's `.greeter-status` and
+/// `.greeter-error`.
+fn small(ui: &mut Ui, parent: WidgetId, weight: u16) -> WidgetId {
+    let label = ui.add(parent, Kind::Label(String::new()));
+    ui.set_wrap(label, Some(Wrap::default()));
+    ui.set_text_style(label, style(SMALL, weight));
+    label
+}
 
-    fn ask(
-        &self,
-        prompt: Prompt,
-    ) -> impl std::future::Future<Output = Option<zeroize::Zeroizing<String>>> {
-        let (reply, answer) = oneshot::channel();
-        self.pending.replace(Some(reply));
-        self.status.set_visible(false);
-        let (text, secret) = match prompt {
-            Prompt::Secret(text) => (text, true),
-            Prompt::Visible(text) => (text, false),
-        };
-        self.question.set_label(&text);
-        self.question.set_visible(true);
-        self.user_name.set_visible(false);
-        self.back.set_sensitive(true);
-        self.password.set_visible(secret);
-        self.answer.set_visible(!secret);
-        let field: &gtk4::Widget = if secret {
-            label_field(&self.password, &text);
-            self.password.upcast_ref()
-        } else {
-            label_field(&self.answer, &text);
-            self.answer.upcast_ref()
-        };
-        field.set_sensitive(true);
-        self.submit.set_sensitive(true);
-        self.notices.borrow_mut().ask();
-        self.show_notices();
-        field.grab_focus();
-        async move { answer.await.ok() }
-    }
+/// The password field's accessible name on `account`'s card.
+fn password_name(account: &Account) -> String {
+    let name = athanor_unit::text::line(&account.full_name, TEXT_CHARS);
+    tr_with("Password for {name}", "name", &name)
+}
 
-    fn session_command(&self) -> String {
-        self.session.get().command()
+/// A session's entry in the menu.
+fn session_title(session: Session) -> String {
+    match session {
+        Session::Own => tr("Athanor"),
+        Session::CosmicComp => tr("Athanor on cosmic-comp"),
     }
 }
 
-pub fn build_ui(app: &Application, accounts: &[Account]) {
-    // The direction comes from the language of the catalog in use, not from a process
-    // locale, and has to be set before the first widget exists.
-    if crate::i18n::is_rtl() {
-        gtk4::Widget::set_default_direction(gtk4::TextDirection::Rtl);
+/// cosmic-comp's entry names, in one line, what it has that the default lacks yet.
+fn session_line(session: Session) -> Option<String> {
+    match session {
+        Session::Own => None,
+        Session::CosmicComp => Some(tr("Workspace overview and Alt+Tab")),
     }
+}
 
-    let window = ApplicationWindow::builder()
-        .application(app)
-        .title("Athanor")
-        .build();
-    window.add_css_class("athanor-surface");
-    window.add_css_class("athanor-greeter");
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    window.init_layer_shell();
-    if let Err(reason) = crate::layer_guard::require_layer_surface(&window) {
-        // No tracing subscriber may be listening this early in a failing start; stderr
-        // reaches the journal through the compositor's systemd-cat.
-        eprintln!("athanor-greeter-ui: not a layer surface: {reason}");
-        std::process::exit(1);
-    }
-    window.set_layer(Layer::Overlay);
-    window.set_keyboard_mode(KeyboardMode::Exclusive);
-    window.set_namespace(Some("greeter"));
-    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-        window.set_anchor(edge, true);
-    }
-
-    let display = gtk4::prelude::WidgetExt::display(&window);
-    if let Some(settings) = gtk4::Settings::default() {
-        settings.set_gtk_icon_theme_name(Some(ICON_THEME));
-    }
-    let variant = initial_variant();
-    calmo::load(&display, variant);
-
-    // Top: the wordmark on the left, the seal on the right.
-    let wordmark = Label::builder()
-        .label("Athanor")
-        .css_classes(["greeter-wordmark"])
-        .build();
-    let seal = seal_chip();
-    let top = gtk4::CenterBox::builder()
-        .margin_top(12)
-        .margin_start(20)
-        .margin_end(16)
-        .build();
-    top.set_start_widget(Some(&wordmark));
-    top.set_end_widget(Some(&seal));
-
-    // Centre: the clock, the date, the card.
-    let clock = Label::builder().css_classes(["greeter-clock"]).build();
-    let date = Label::builder()
-        .css_classes(["greeter-date"])
-        .margin_top(8)
-        .margin_bottom(34)
-        .build();
-    let tick = {
-        let (clock, date) = (clock.clone(), date.clone());
-        move || {
-            clock.set_label(&now_text(CLOCK_FORMAT));
-            date.set_label(&now_text(&tr("%A %-d %B")));
-        }
-    };
-    tick();
-    glib::timeout_add_seconds_local(1, move || {
-        tick();
-        glib::ControlFlow::Continue
-    });
-
-    // The cards (doc_lock_and_prompts.md, LP19): the list, when there is one, and the card
-    // of the entry selected, with its password field. Without a list, "Other user" alone.
-    let accounts: Rc<[Account]> = accounts.into();
-    let listed = !accounts.is_empty();
-    // The account whose card is open; None is "Other user".
-    let selected: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
-
-    let avatar = Avatar::new();
-    let name = Label::builder()
-        .css_classes(["greeter-name"])
-        .margin_top(10)
-        .build();
-    // The user name, under a full name that another listed account shares.
-    let user_line = Label::builder()
-        .css_classes(["greeter-status"])
-        .visible(false)
-        .build();
-    let name_lines = Box::builder()
-        .orientation(Orientation::Vertical)
-        .margin_bottom(14)
-        .build();
-    name_lines.append(&name);
-    name_lines.append(&user_line);
-
-    let password = PasswordEntry::builder()
-        .placeholder_text(tr("Password"))
-        .show_peek_icon(true)
-        .hexpand(true)
-        .css_classes(["greeter-field"])
-        .build();
-    // Its accessible name, "Password for {name}", is the open card's.
-    password.set_widget_name("greeter-password");
-    // "Other user"'s name, sent to greetd as typed.
-    let user_name = Entry::builder()
-        .placeholder_text(tr("User name"))
-        .hexpand(true)
-        .css_classes(["greeter-field"])
-        .visible(false)
-        .build();
-    named(&user_name, "greeter-user-name", &tr("User name"));
-    label_field(&user_name, &tr("User name"));
-    // The field for PAM's questions whose answer is shown as it is typed (a one-time code):
-    // hidden until PAM asks one.
-    let answer = Entry::builder()
-        .hexpand(true)
-        .css_classes(["greeter-field"])
-        .visible(false)
-        .build();
-    answer.set_widget_name("greeter-answer");
-    let back = Button::builder()
-        .icon_name("go-previous-symbolic")
-        .css_classes(["greeter-chip"])
-        .valign(Align::Center)
-        .tooltip_text(tr("Back to the list"))
-        .visible(listed)
-        .build();
-    named(&back, "greeter-back", &tr("Back to the list"));
-    let submit = Button::builder()
-        .icon_name("go-next-symbolic")
-        .css_classes(["greeter-submit"])
-        .valign(Align::Center)
-        .build();
-    named(&submit, "greeter-submit", &tr("Sign in"));
-    // Ends an open question of PAM's, and with it the sign-in: shown only while one is open.
-    let cancel = Button::builder()
-        .label(tr("Cancel"))
-        .valign(Align::Center)
-        .visible(false)
-        .build();
-    named(&cancel, "greeter-cancel", &tr("Cancel"));
-    // The first offered is checked at every start, and the choice is written nowhere (SN14).
-    // The menu is there only where the own compositor is installed, after the field in the
-    // focus chain.
-    let sessions = sessions_offered();
-    let session = Rc::new(Cell::new(checked_at_start(sessions)));
-    let session_menu = (sessions.len() > 1).then(|| session_menu(sessions, &session));
-    let field_row = Box::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .build();
-    field_row.append(&back);
-    field_row.append(&user_name);
-    field_row.append(&password);
-    field_row.append(&answer);
-    if let Some(menu) = &session_menu {
-        field_row.append(menu);
-    }
-    field_row.append(&submit);
-    field_row.append(&cancel);
-
-    // PAM's question after the password (a new password, a one-time code), in its words.
-    let question = Label::builder()
-        .css_classes(["greeter-status"])
-        .margin_bottom(8)
-        .wrap(true)
-        .visible(false)
-        .build();
-    let status = Label::builder()
-        .css_classes(["greeter-status"])
-        .margin_top(12)
-        .wrap(true)
-        .visible(false)
-        .build();
-    let error = Label::builder()
-        .css_classes(["greeter-error"])
-        .margin_top(12)
-        .wrap(true)
-        .visible(false)
-        .build();
-    // A failed sign-in is announced, not only painted.
-    error.set_accessible_role(gtk4::AccessibleRole::Alert);
-    let pam_info = Label::builder()
-        .css_classes(["greeter-status"])
-        .margin_bottom(8)
-        .wrap(true)
-        .visible(false)
-        .build();
-    let pam_error = Label::builder()
-        .css_classes(["greeter-error"])
-        .margin_bottom(8)
-        .wrap(true)
-        .visible(false)
-        .build();
-    pam_error.set_accessible_role(gtk4::AccessibleRole::Alert);
-
-    // Typing hides the greeter's own lines; PAM's stay until the next sign-in starts.
-    for field in [
-        password.upcast_ref::<gtk4::Editable>(),
-        user_name.upcast_ref(),
-        answer.upcast_ref(),
-    ] {
-        let (status, error) = (status.clone(), error.clone());
-        field.connect_changed(move |_| {
-            status.set_visible(false);
-            error.set_visible(false);
-        });
-    }
-
-    let form = SignInForm {
-        password: password.clone(),
-        password_label: Rc::new(RefCell::new(String::new())),
-        user_name: user_name.clone(),
-        other: Rc::new(Cell::new(false)),
-        back: back.clone(),
-        turn: Rc::new(RefCell::new(Turn::default())),
-        answer: answer.clone(),
-        question: question.clone(),
-        submit: submit.clone(),
-        cancel: cancel.clone(),
-        status: status.clone(),
-        error: error.clone(),
-        pam_info: pam_info.clone(),
-        pam_error: pam_error.clone(),
-        notices: Rc::new(RefCell::new(Notices::default())),
-        pending: Rc::new(RefCell::new(None)),
-        session,
-    };
-    {
-        let form = form.clone();
-        cancel.connect_clicked(move |_| {
-            // Dropping the sender leaves the question unanswered: the conversation tells
-            // greetd to cancel the session, and the card goes back as it was.
-            if form.pending.take().is_some() {
-                form.wait();
-            }
-        });
-    }
-
-    let card = Box::builder()
-        .orientation(Orientation::Vertical)
-        .halign(Align::Center)
-        .css_classes(["greeter-card"])
-        .build();
-    card.append(&avatar.disc);
-    card.append(&name_lines);
-    card.append(&pam_info);
-    card.append(&pam_error);
-    card.append(&question);
-    card.append(&field_row);
-    card.append(&status);
-    card.append(&error);
-
-    let pages = Stack::builder()
-        .hhomogeneous(false)
-        .vhomogeneous(false)
-        .build();
-    pages.add_named(&card, Some("card"));
-
-    // Opens the card of `index`, or "Other user"'s for None, with its field ready.
-    let open: Rc<dyn Fn(Option<usize>)> = Rc::new({
-        let (accounts, selected, form, pages) = (
-            accounts.clone(),
-            selected.clone(),
-            form.clone(),
-            pages.clone(),
+    /// A greeter listing one account, offering `sessions`, with no compositor.
+    fn greeter(
+        sessions: &'static [Session],
+    ) -> (Greeter, tokio::runtime::Runtime, calloop::ping::PingSource) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let (ping, source) = calloop::ping::make_ping().expect("a ping");
+        let (sender, messages) = std::sync::mpsc::channel();
+        let accounts = vec![Account {
+            user: "rig".into(),
+            full_name: "Rig".into(),
+            shows_user: false,
+        }];
+        let screen = Screen::new(sender, ping);
+        let greeter = Greeter::new(
+            accounts,
+            sessions,
+            runtime.handle().clone(),
+            screen,
+            messages,
         );
-        move |index| {
-            let account = index.and_then(|index| accounts.get(index));
-            selected.set(account.and(index));
-            avatar.show(account);
-            match account {
-                Some(account) => {
-                    name.set_label(&account.full_name);
-                    user_line.set_label(&account.user);
-                    user_line.set_visible(account.shows_user);
-                    form.password_label.replace(tr_with(
-                        "Password for {name}",
-                        "name",
-                        &account.full_name,
-                    ));
-                }
-                None => {
-                    name.set_label(&tr("Other user"));
-                    user_line.set_visible(false);
-                }
-            }
-            form.other.set(account.is_none());
-            form.start();
-            form.status.set_visible(false);
-            pages.set_visible_child_name("card");
-            form.reset();
-        }
-    });
+        (greeter, runtime, source)
+    }
 
-    // The list: one entry per account, then "Other user". Never built when it is hidden,
-    // so that no account name reaches the accessibility tree.
-    let list = listed.then(|| {
-        let list = ListBox::builder()
-            .css_classes(["navigation-sidebar"])
-            .build();
-        list.update_property(&[Property::Label(&tr("Accounts"))]);
-        for account in accounts.iter() {
-            list.append(&account_row(Some(account)));
-        }
-        list.append(&account_row(None));
-        list.connect_selected_rows_changed(|list| {
-            let mut index = 0;
-            while let Some(row) = list.row_at_index(index) {
-                row.update_state(&[gtk4::accessible::State::Selected(Some(row.is_selected()))]);
-                index += 1;
-            }
-        });
-        {
-            let open = open.clone();
-            let count = accounts.len();
-            list.connect_row_activated(move |_, row| {
-                let index = usize::try_from(row.index()).ok();
-                open(index.filter(|index| *index < count));
-            });
-        }
-        // A typed letter moves to the next entry whose name starts with it.
-        let names: Vec<String> = accounts
-            .iter()
-            .map(|account| account.full_name.clone())
-            .chain([tr("Other user")])
-            .collect();
-        let typing = gtk4::EventControllerKey::new();
-        {
-            let list = list.clone();
-            typing.connect_key_pressed(move |_, key, _, modifiers| {
-                let chord = gdk::ModifierType::CONTROL_MASK
-                    | gdk::ModifierType::ALT_MASK
-                    | gdk::ModifierType::SUPER_MASK;
-                let letter = key.to_unicode().filter(|letter| letter.is_alphanumeric());
-                let (Some(letter), false) = (letter, modifiers.intersects(chord)) else {
-                    return glib::Propagation::Proceed;
-                };
-                let from = list
-                    .selected_row()
-                    .and_then(|row| usize::try_from(row.index()).ok())
-                    .unwrap_or(names.len() - 1);
-                let row = next_match(&names, from, letter)
-                    .and_then(|index| i32::try_from(index).ok())
-                    .and_then(|index| list.row_at_index(index));
-                match row {
-                    Some(row) => {
-                        list.select_row(Some(&row));
-                        row.grab_focus();
-                        glib::Propagation::Stop
-                    }
-                    None => glib::Propagation::Proceed,
-                }
-            });
-        }
-        list.add_controller(typing);
-        let scroller = ScrolledWindow::builder()
-            .hscrollbar_policy(gtk4::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(360)
-            .child(&list)
-            .build();
-        let list_card = Box::builder()
-            .orientation(Orientation::Vertical)
-            .halign(Align::Center)
-            .css_classes(["greeter-card"])
-            .build();
-        list_card.append(&scroller);
-        pages.add_named(&list_card, Some("list"));
-        list
-    });
-
-    // Back to the list: PAM's open question goes unanswered, so the conversation sends
-    // CancelSession, and nothing the left sign-in says next is drawn.
-    let go_back: Rc<dyn Fn()> = Rc::new({
-        let (accounts, selected, form, pages) = (
-            accounts.clone(),
-            selected.clone(),
-            form.clone(),
-            pages.clone(),
+    #[test]
+    fn the_session_menu_follows_the_field_only_where_two_sessions_are_offered() {
+        let (mut two, _runtime, _ping) = greeter(&[Session::Own, Session::CosmicComp]);
+        let mut ui = two.build().expect("the card");
+        let fields = &two.widgets.as_ref().expect("the widgets").fields;
+        let menu = fields
+            .session
+            .expect("a menu where two sessions are offered");
+        assert_eq!(
+            ui.focus(),
+            Some(fields.field),
+            "the default card's field has the focus"
         );
-        move || {
-            // No list, or greetd has the turn.
-            let Some(list) = list.as_ref().filter(|_| form.back.is_sensitive()) else {
-                return;
-            };
-            form.pending.take();
-            form.turn.borrow_mut().leave();
-            form.password.set_text("");
-            form.answer.set_text("");
-            form.user_name.set_text("");
-            pages.set_visible_child_name("list");
-            let entry = selected.get().unwrap_or(accounts.len());
-            if let Some(row) = i32::try_from(entry)
-                .ok()
-                .and_then(|entry| list.row_at_index(entry))
-            {
-                list.select_row(Some(&row));
-                row.grab_focus();
-            }
-        }
-    });
-    {
-        let go_back = go_back.clone();
-        back.connect_clicked(move |_| go_back());
+        assert!(ui.password_text(fields.field).is_some(), "a password field");
+        ui.key(Key::Tab);
+        assert_eq!(ui.focus(), Some(menu), "the menu follows the field (SN14)");
+        assert!(ui.has_popup(menu), "a menu button");
+        assert_eq!(
+            ui.description(menu),
+            Some("Athanor"),
+            "the first entry is checked at start"
+        );
+
+        let (mut one, _one_runtime, _one_ping) = greeter(&[Session::CosmicComp]);
+        let _ui = one.build().expect("the card");
+        let fields = &one.widgets.as_ref().expect("the widgets").fields;
+        assert_eq!(fields.session, None, "no menu where one session is offered");
     }
 
-    // Escape goes back to the list from a card; without a list it cancels an open
-    // question, as the button does; otherwise it goes on its way.
-    let escape = gtk4::EventControllerKey::new();
-    escape.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    {
-        let (cancel, back, pages) = (cancel.clone(), back.clone(), pages.clone());
-        escape.connect_key_pressed(move |_, key, _, _| {
-            if key != gdk::Key::Escape {
-                return glib::Propagation::Proceed;
-            }
-            let on_card = pages.visible_child_name().as_deref() == Some("card");
-            if on_card && back.is_visible() && back.is_sensitive() {
-                go_back();
-                glib::Propagation::Stop
-            } else if cancel.is_visible() {
-                cancel.emit_clicked();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
+    #[test]
+    fn the_menu_names_each_session_and_the_line_of_cosmic_comps() {
+        assert_eq!(session_title(Session::Own), "Athanor");
+        assert_eq!(session_title(Session::CosmicComp), "Athanor on cosmic-comp");
+        assert_eq!(session_line(Session::Own), None);
+        assert_eq!(
+            session_line(Session::CosmicComp).as_deref(),
+            Some("Workspace overview and Alt+Tab")
+        );
     }
-    window.add_controller(escape);
-    let sign_in = Rc::new({
-        let app = app.clone();
-        move || {
-            // A question of PAM's is open: this is its answer, not a new sign-in.
-            if let Some(reply) = form.pending.take() {
-                let field: &gtk4::Editable = if WidgetExt::is_visible(&form.answer) {
-                    form.answer.upcast_ref()
-                } else {
-                    form.password.upcast_ref()
-                };
-                let text = zeroize::Zeroizing::new(field.text().to_string());
-                field.set_text("");
-                form.wait();
-                if reply.send(text).is_err() {
-                    tracing::warn!("the sign-in ended before its question was answered");
-                }
-                return;
-            }
-            let other = form.other.get();
-            let username = if other {
-                form.user_name.text().to_string()
-            } else {
-                let Some(account) = selected.get().and_then(|index| accounts.get(index)) else {
-                    return;
-                };
-                account.user.clone()
-            };
-            if other && !typed_name_is_valid(&username) {
-                // Cleared before the text is shown: clearing a field hides the messages.
-                form.user_name.set_text("");
-                form.error.set_label(&tr(
-                    "Enter a user name of at most 256 bytes, without control characters.",
-                ));
-                form.error.set_visible(true);
-                return;
-            }
-            // The previous sign-in is still closing its session: never two at once.
-            let Some(attempt) = form.turn.borrow_mut().begin() else {
-                return;
-            };
-            // "Other user" has typed no password yet: PAM asks for it in its own words.
-            let secret =
-                (!other).then(|| zeroize::Zeroizing::new(form.password.text().to_string()));
-            // Cleared before anything is shown: clearing a field hides the messages.
-            form.password.set_text("");
-            form.wait();
-            form.start();
-            form.status.set_label(&tr("Signing in…"));
-            form.status.set_visible(true);
-            let (app, form) = (app.clone(), form.clone());
-            glib::MainContext::default().spawn_local(async move {
-                let password = secret.as_ref().map(|secret| secret.as_str());
-                let outcome = authenticate_interactive(&username, password, &form).await;
-                // The person went back to the list meanwhile: the card is another's now.
-                if !form.turn.borrow_mut().end(attempt) {
-                    return;
-                }
-                match outcome {
-                    Ok(Outcome::SignedIn) => app.quit(),
-                    // The person's own choice, not a failure: said plainly, not alerted.
-                    Ok(Outcome::Cancelled) => {
-                        form.reset();
-                        form.status.set_label(&tr("Sign-in was cancelled."));
-                        form.status.set_visible(true);
-                    }
-                    Err(reason) => {
-                        form.notices.borrow_mut().fail(&reason);
-                        form.reset();
-                        form.status.set_visible(false);
-                        form.error.set_label(&tr_with(
-                            "Sign-in failed: {reason}",
-                            "reason",
-                            &reason,
-                        ));
-                        form.error.set_visible(true);
-                    }
-                }
-            });
-        }
-    });
-    {
-        let sign_in = sign_in.clone();
-        password.connect_activate(move |_| sign_in());
-    }
-    for field in [&user_name, &answer] {
-        let sign_in = sign_in.clone();
-        field.connect_activate(move |_| sign_in());
-    }
-    submit.connect_clicked(move |_| sign_in());
-
-    let centre = Box::builder()
-        .orientation(Orientation::Vertical)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .vexpand(true)
-        .build();
-    centre.append(&clock);
-    centre.append(&date);
-    centre.append(&pages);
-
-    // Bottom right: keyboard layout, accessibility, power.
-    let contrast = ToggleButton::builder()
-        .icon_name("preferences-desktop-accessibility-symbolic")
-        .css_classes(["greeter-chip"])
-        .active(variant.is_high_contrast())
-        .build();
-    named(&contrast, "greeter-contrast", &tr("High contrast"));
-    contrast.set_tooltip_text(Some(&tr("High contrast")));
-    {
-        let display = display.clone();
-        contrast.connect_toggled(move |toggle| {
-            calmo::load(&display, variant.with_high_contrast(toggle.is_active()))
-        });
-    }
-
-    let bottom = Box::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .margin_bottom(14)
-        .margin_end(16)
-        .build();
-    bottom.append(&layout_chip(&display));
-    bottom.append(&contrast);
-    bottom.append(&power_chip(
-        "greeter-suspend",
-        "system-suspend-symbolic",
-        &tr("Suspend"),
-        Power::Suspend,
-    ));
-    bottom.append(&power_chip(
-        "greeter-restart",
-        "system-reboot-symbolic",
-        &tr("Restart"),
-        Power::Restart,
-    ));
-    bottom.append(&power_chip(
-        "greeter-shutdown",
-        "system-shutdown-symbolic",
-        &tr("Shut down"),
-        Power::ShutDown,
-    ));
-
-    let root = Box::builder()
-        .orientation(Orientation::Vertical)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    root.append(&top);
-    root.append(&centre);
-    // Tab in a vertical box skips a child with no column in common with the focused one, so the
-    // row spans the window, or Tab would never leave the card for these buttons (AX7, #751).
-    let footer = gtk4::CenterBox::new();
-    footer.set_end_widget(Some(&bottom));
-    root.append(&footer);
-    window.set_child(Some(&root));
-
-    // The default card is the first: the first key pressed is the first character of its
-    // password. Without a list, of "Other user"'s name.
-    open(listed.then_some(0));
-    window.present();
 }

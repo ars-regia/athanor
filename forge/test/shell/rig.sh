@@ -46,7 +46,7 @@
 #                           RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the bar as its unit (run build-compositor first)
 #   rig.sh compositor-e2e   the compositor client against cosmic-comp, and against sway without the COSMIC globals
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit (run build-compositor first)
-#   rig.sh layer-guard <greeter|dock>   the surface must refuse to run when the shim loads late
+#   rig.sh layer-guard dock   the surface must refuse to run when the shim loads late
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
 #   rig.sh bar-preview      one capture of the bar per factory layout, for the eye
 #   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|control-center|toolkit-chooser|gallery>   every interactive widget has a role and a name
@@ -366,13 +366,27 @@ stage_greeter_icons() {
 # The greeter lists the accounts NSS returns (doc_lock_and_prompts.md, LP19), and the rig
 # image has none in the human range: each greeter run first adds `rig`, uid 1000, to the
 # container's /etc/passwd, so the default card is Rig's.
-with_account=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd && exec "$@"' with-account)
+# Each also installs the hearth stage_hearth made where the greeter reads it (HEARTH_DIR).
+with_account=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd &&
+    install -D -m 0644 -t /usr/share/backgrounds/athanor /out/hearth/hearth-light.png /out/hearth/hearth-dark.png &&
+    exec "$@"' with-account)
 # The greeter offers its session menu only where the own compositor's session script is
 # installed (doc_session.md SN14), which the rig image is not: the greeter-sessions scenes add,
 # besides the account, an empty /usr/bin/athanor-sulphur-session to the container, which the
 # greeter tests by its presence alone.
 with_sessions=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd &&
+    install -D -m 0644 -t /usr/share/backgrounds/athanor /out/hearth/hearth-light.png /out/hearth/hearth-dark.png &&
     install -m 0755 /dev/null /usr/bin/athanor-sulphur-session && exec "$@"' with-sessions)
+# The greeter draws the hearth under its card, the picture athanor-calmo's %build makes and installs
+# in /usr/share/backgrounds/athanor; the rig has no such package, so each greeter scene makes the
+# two pictures the same way into /out/hearth, which with_account and with_sessions install.
+stage_hearth() {
+    in_rig "$(rig_image)" bash -c 'set -euo pipefail
+        mkdir -p /out/hearth
+        for scheme in light dark; do
+            python3 -B /repo/system/athanor-style/calmo/generate.py wallpaper "$scheme" 3840 2160 "/out/hearth/hearth-$scheme.png"
+        done'
+}
 
 # Under athanor-sulphur a client runs as its unit (OS4): the flag of bar_session.py, and
 # unit_words <binary> [args...], which sets UNIT_CMD to the command that runs a binary the scene
@@ -399,6 +413,7 @@ capture_greeter() {
             /repo/forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/po/athanor-greeter-ui.pot /out/pseudo-rtl.po
         msgfmt -o /out/locale/rtl.mo /out/pseudo-rtl.po'
     stage_greeter_icons
+    stage_hearth
     # The password field's caret blinks, so a capture shows it or not by the moment it is taken
     # (#955): the seed holds GTK's cursor-blink off, and the caret stays steady in every case.
     mkdir -p "$out/seed-greeter"
@@ -935,11 +950,24 @@ build-greeter)
     podman run --rm --memory 6g --security-opt label=disable \
         -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
         -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
-        bash -c 'cargo clippy --locked -p athanor-greeter-ui -p athanor-style --all-targets -- -D warnings \
-                 && cargo test --locked -p athanor-greeter-ui -p athanor-style \
-                 && cargo build --release --locked -p athanor-greeter-ui \
-                 && install -m 0755 /out/target/release/athanor-greeter-ui /out/bin/ \
-                 && python3 -B forge/scripts/check_shim_link_order.py /out/bin/athanor-greeter-ui'
+        bash -c 'set -euo pipefail
+                 cargo clippy --locked -p athanor-greeter-ui -p athanor-i18n --all-targets -- -D warnings
+                 cargo clippy --locked -p athanor-style --no-default-features --all-targets -- -D warnings
+                 cargo test --locked -p athanor-greeter-ui -p athanor-i18n
+                 cargo build --release --locked -p athanor-greeter-ui
+                 install -m 0755 /out/target/release/athanor-greeter-ui /out/bin/
+                 # Drawn with Sal alone: no GTK, GLib or GIO crate in its tree, and no such library
+                 # among the binary'"'"'s DT_NEEDED (the plan of 2026-11-26, P3).
+                 tree=$(cargo tree --locked -p athanor-greeter-ui -e normal,build --prefix none --format "{p}")
+                 if grep -E "^(gtk4|gdk4|glib|gio|gobject|gtk4-layer-shell)[-a-z0-9]* " <<<"$tree"; then
+                     echo "build-greeter: the greeter still depends on the crates above" >&2
+                     exit 1
+                 fi
+                 needed=$(readelf -d /out/bin/athanor-greeter-ui | grep NEEDED)
+                 if grep -E "lib(gtk|gdk|glib|gio|gobject|gtk4-layer-shell)" <<<"$needed"; then
+                     echo "build-greeter: the greeter still links the libraries above" >&2
+                     exit 1
+                 fi'
     ;;
 build-layout)
     mkdir -p "$out/bin" "$out/target"
@@ -1366,9 +1394,8 @@ launcher-window-preview)
         /repo/forge/test/shell/golden/launcher-window-preview /out launcher-window-preview
     ;;
 layer-guard)
-    surface=${2:?usage: rig.sh layer-guard <greeter|dock>}
+    surface=${2:?usage: rig.sh layer-guard dock}
     case "$surface" in
-    greeter) binary=athanor-greeter-ui ;;
     dock) binary=athanor-dock ;;
     *)
         echo "rig.sh layer-guard: unknown surface '$surface'" >&2
@@ -1377,7 +1404,7 @@ layer-guard)
     esac
     rm -f "$out/layer-guard-$surface.status"
     # Preloading libwayland-client reproduces the wrong load order on purpose.
-    in_rig "$(rig_image)" "${with_account[@]}" env RIG_SETTLE=6 \
+    in_rig "$(rig_image)" env RIG_SETTLE=6 \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "layer-guard-$surface" -- \
         bash -c "LD_PRELOAD=/usr/lib64/libwayland-client.so.0 /out/bin/$binary; echo \$? > /out/layer-guard-$surface.status; sleep 60"
     # A surface that never exits writes no status file: report that, do not die on cat.
@@ -1390,6 +1417,7 @@ layer-guard)
     ;;
 greeter-preview)
     stage_greeter_icons
+    stage_hearth
     for variant in light dark light-hc dark-hc; do
         in_rig "$(rig_image)" "${with_account[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE=en_US.UTF-8 \
             RIG_DATA_OVERLAY=/out/greeter-icons \
@@ -1476,6 +1504,7 @@ atspi)
         if [ "$2" = greeter-sessions ]; then
             prefix=("${with_sessions[@]}") controls=8
         fi
+        stage_hearth
         in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             ATSPI_REQUIRED_NAME="${required:-System image verified}" ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
             RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-greeter-ui $controls" \
@@ -1897,6 +1926,7 @@ orca)
             prefix=("${with_sessions[@]}") keys="Tab Return Down"
         fi
         stage_greeter_icons
+        stage_hearth
         in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             RIG_DATA_OVERLAY=/out/greeter-icons \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript $keys" \
