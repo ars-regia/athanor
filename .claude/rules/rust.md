@@ -7,14 +7,11 @@ paths:
 
 ## Concurrency without panics
 
-`panic = "abort"` is set on **both dev and release** (`Cargo.toml`). A panic does not unwind
-and cannot be recovered: it ends the process. In a system daemon that means loss of service;
-in a shell component (shelld, bar, dock, launcher, greeter) it means a broken session.
+`panic = "abort"` and the budget of `verify.py panics` are in `AGENTS.md`. Here only what is
+specific to Rust code:
 
 - Never `.unwrap()` or `.expect()` on `RwLock` / `Mutex`: a poisoned lock takes down
   everything that depends on the daemon. Propagate with `anyhow::Result`.
-- Never `.unwrap()` on `Option` / `Result` in code that runs in a daemon or a shell
-  component. Tests may. `python3 scripts/verify.py panics` holds the budget.
 - Slice indexing and arithmetic: `release` has `overflow-checks = true`, so an overflow that
   passes silently elsewhere aborts here. Use `checked_*` / `saturating_*` where the input is
   not under your control.
