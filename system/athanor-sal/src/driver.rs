@@ -925,7 +925,7 @@ impl Shell {
 
     /// Opens `ui` as a layer surface on the output named `output`, as [`OutputInfo::name`]
     /// gives it (`DP-1`), or, for `None`, on the output the compositor picks: cosmic-comp's
-    /// active one, athanor-sulphur's first. The application may keep several on one output; it is
+    /// and athanor-sulphur's active one. The application may keep several on one output; it is
     /// not told of their output's changes, which their scale follows by itself. It is drawn at
     /// its first configure. An output not announced, or announced without a name, is refused.
     pub fn open_layer(

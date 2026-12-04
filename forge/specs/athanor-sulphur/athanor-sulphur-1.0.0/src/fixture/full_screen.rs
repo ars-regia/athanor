@@ -78,7 +78,7 @@ fn client_under(run: &Running, x: f64, y: f64) -> Option<ClientId> {
     Some(surface.client()?.id())
 }
 
-/// A surface of `OVERLAY` on the overlay layer of the first output, in the middle of it.
+/// A surface of `OVERLAY` on the overlay layer of the active output, the first here, in its middle.
 fn overlay(run: &mut Running) -> (Local, wl_surface::WlSurface) {
     use zwlr_layer_shell_v1::Layer;
     let mut local = Local::connect(run, None);
