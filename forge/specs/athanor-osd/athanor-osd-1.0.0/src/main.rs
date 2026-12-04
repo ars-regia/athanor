@@ -1,7 +1,9 @@
-//! athanor-osd: the on-screen display of doc_osd.md, steps 1 and 2 of OD17. It serves the
-//! volume, mute, microphone and brightness keys on `os.athanor.Osd1`, carries each out through
-//! the audio or the battery model of athanor-services and shows it on a Sal layer surface, as it
-//! shows a backlight change the battery model did not command (OD5).
+//! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 3 of OD17. It serves the
+//! volume, mute, microphone, brightness, airplane, touchpad and media keys on
+//! `os.athanor.Osd1`, carries each out through the audio, battery, network or media model of
+//! athanor-services, or cosmic-comp's touchpad override, and shows it on a Sal layer surface, as
+//! it shows a backlight change the battery model did not command, a radio block by a hardware
+//! switch, and the compositor's layout and touchpad changes (OD5).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
@@ -20,11 +22,13 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use athanor_osd::logic::{Core, Effect, Key};
+use athanor_osd::logic::{Compositor, Core, Effect, Key};
 use athanor_osd::{bus, confine, i18n};
 use athanor_sal::driver;
 use athanor_services::audio::{self, AudioCommand, AudioState};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
+use athanor_services::media::{self, MediaCommand, MediaState};
+use athanor_services::network::{self, NetworkCommand, NetworkState};
 use athanor_services::runtime::Buses;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
@@ -40,6 +44,8 @@ use surface::{Input, Osd};
 const AMPLIFY: bool = false;
 /// What the core may hand the surfaces ahead of the main thread: past it, the core waits.
 const VIEWS: usize = 16;
+/// The compositor client's events queued for the core at most: past it, one is dropped.
+const COMPOSITOR: usize = 16;
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
@@ -76,9 +82,14 @@ fn main() -> ExitCode {
         }
     };
     let (views, mut view_rx) = mpsc::channel::<Input>(VIEWS);
+    let (compositor, compositor_rx) = mpsc::channel::<Compositor>(COMPOSITOR);
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();
         let (state, commands) = audio::spawn(&handle);
+        // The secret agent stays the bar's: the overlay never sends `RegisterAgent`, so no
+        // password prompt reaches the dropped receiver.
+        let (network, network_commands, _) = network::spawn(&handle, Buses::new(handle.clone()));
+        let (media, media_commands) = media::spawn(&handle, Buses::new(handle.clone()));
         let lights = battery::spawn(
             &handle,
             Buses::new(handle.clone()),
@@ -102,10 +113,18 @@ fn main() -> ExitCode {
             commands,
             battery: lights.0,
             battery_commands: lights.1,
+            network,
+            network_commands,
+            media,
+            media_commands,
         };
-        drive(Core::new(AMPLIFY), key_rx, models, &views).await;
+        drive(Core::new(AMPLIFY), key_rx, compositor_rx, models, &views).await;
         // Without its core the overlay would take no key: it ends, and systemd restarts it.
-        if views.send(Input::Fail("the keys' core stopped".into())).await.is_err() {
+        if views
+            .send(Input::Fail("the keys' core stopped".into()))
+            .await
+            .is_err()
+        {
             tracing::error!("the overlay's loop ended before its core");
         }
     });
@@ -138,7 +157,7 @@ fn main() -> ExitCode {
             None
         }
     };
-    let result = driver::run_with(Osd::new(inputs, client), glib);
+    let result = driver::run_with(Osd::new(inputs, client, compositor), glib);
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -155,14 +174,21 @@ struct Models {
     commands: mpsc::UnboundedSender<AudioCommand>,
     battery: watch::Receiver<BatteryState>,
     battery_commands: mpsc::UnboundedSender<BatteryCommand>,
+    network: watch::Receiver<Option<NetworkState>>,
+    network_commands: mpsc::UnboundedSender<NetworkCommand>,
+    media: watch::Receiver<MediaState>,
+    media_commands: mpsc::UnboundedSender<MediaCommand>,
 }
 
-/// The keys' core: each key against the models' states, their changes, and the clock of the
-/// timeout and the announcement. Ends when the bus, the audio model or the surfaces do; without
-/// the battery model, which ends without the system bus, the brightness keys show nothing.
+/// The keys' core: each key against the models' states, their changes, the compositor's events,
+/// and the clock of the timeout and the announcement. Ends when the bus, the audio model or the
+/// surfaces do; without the battery model, which ends without the system bus, the brightness
+/// keys show nothing, and so do the airplane key without the network model and the media keys
+/// without the media model.
 async fn drive(
     mut core: Core,
     mut keys: mpsc::Receiver<Key>,
+    mut compositor: mpsc::Receiver<Compositor>,
     models: Models,
     views: &mpsc::Sender<Input>,
 ) {
@@ -171,8 +197,13 @@ async fn drive(
         commands,
         mut battery,
         battery_commands,
+        mut network,
+        network_commands,
+        mut media,
+        media_commands,
     } = models;
     let mut lit = true;
+    let (mut radios, mut players, mut client) = (true, true, true);
     loop {
         let deadline = core.deadline();
         // Never reached while `deadline` is `None`: the branch is off then.
@@ -212,13 +243,66 @@ async fn drive(
                     core.observe_battery(&BatteryState::default(), &seen, Instant::now())
                 }
             },
+            changed = network.changed(), if radios => match changed {
+                Ok(()) => {
+                    let seen = network.borrow_and_update().clone();
+                    core.observe_network(seen.as_ref(), Instant::now())
+                }
+                Err(_) => {
+                    tracing::warn!("the network model stopped; the airplane key shows nothing");
+                    radios = false;
+                    core.observe_network(None, Instant::now())
+                }
+            },
+            changed = media.changed(), if players => {
+                match changed {
+                    Ok(()) => core.observe_media(&media.borrow_and_update()),
+                    Err(_) => {
+                        tracing::warn!("the media model stopped; the media keys show nothing");
+                        players = false;
+                        core.observe_media(&MediaState::default());
+                    }
+                }
+                Vec::new()
+            }
+            event = compositor.recv(), if client => match event {
+                Some(event) => core.compositor(event, Instant::now()),
+                None => {
+                    tracing::info!("no compositor client; the layout and the touchpad show nothing");
+                    client = false;
+                    Vec::new()
+                }
+            },
             () = tokio::time::sleep_until(wake.into()), if deadline.is_some() => {
                 let seen = state.borrow().clone();
                 core.tick(&seen, Instant::now())
             }
         };
-        for effect in effects {
+        let mut effects = std::collections::VecDeque::from(effects);
+        while let Some(effect) = effects.pop_front() {
             match effect {
+                Effect::Airplane(on) => {
+                    if network_commands.send(NetworkCommand::Airplane(on)).is_err() {
+                        tracing::warn!("the network model stopped; the key is not carried out");
+                    }
+                }
+                Effect::Media(command) => {
+                    if media_commands.send(command).is_err() {
+                        tracing::warn!("the media model stopped; the key is not carried out");
+                    }
+                }
+                Effect::ToggleTouchpadOverride => {
+                    // Landlock and the unit's ProtectHome= grant no write beneath
+                    // ~/.config/cosmic, so this fails and is logged until OD17 step 5, the
+                    // retirement step, grants cosmic-comp's override file (OD12).
+                    match athanor_sulphur_client::toggle_touchpad_override() {
+                        Ok(on) => effects
+                            .extend(core.compositor(Compositor::Touchpad(on), Instant::now())),
+                        Err(error) => {
+                            tracing::warn!(%error, "cannot write cosmic-comp's touchpad override")
+                        }
+                    }
+                }
                 Effect::Command(command) => {
                     if commands.send(command).is_err() {
                         tracing::error!("the audio model stopped; the key is not carried out");

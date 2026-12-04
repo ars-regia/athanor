@@ -16,46 +16,91 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/logic.rs:95
+#: src/logic.rs:151
 msgid "Muted"
 msgstr ""
 
-#: src/logic.rs:96
+#: src/logic.rs:152
 #, rust-format
 msgid "Volume {percent} percent"
 msgstr ""
 
-#: src/logic.rs:97
+#: src/logic.rs:153
 msgid "Microphone muted"
 msgstr ""
 
-#: src/logic.rs:98
+#: src/logic.rs:154
 #, rust-format
 msgid "Microphone {percent} percent"
 msgstr ""
 
-#: src/logic.rs:99
+#: src/logic.rs:155
 #, rust-format
 msgid "Brightness {percent} percent"
 msgstr ""
 
-#: src/logic.rs:101
+#: src/logic.rs:157
 #, rust-format
 msgid "Keyboard brightness {percent} percent"
 msgstr ""
 
-#: src/surface.rs:174
+#: src/logic.rs:583
+#, rust-format
+msgid "Pause {player}"
+msgstr ""
+
+#: src/logic.rs:588
+#, rust-format
+msgid "Play {player}"
+msgstr ""
+
+#: src/logic.rs:593
+#, rust-format
+msgid "Next track in {player}"
+msgstr ""
+
+#: src/logic.rs:598
+#, rust-format
+msgid "Previous track in {player}"
+msgstr ""
+
+#: src/logic.rs:671
+#, rust-format
+msgid "Layout {number}"
+msgstr ""
+
+#: src/logic.rs:688
+msgid "Touchpad on"
+msgstr ""
+
+#: src/logic.rs:690
+msgid "Touchpad off"
+msgstr ""
+
+#: src/logic.rs:938
+msgid "Airplane mode on, by the hardware switch"
+msgstr ""
+
+#: src/logic.rs:940
+msgid "Airplane mode on"
+msgstr ""
+
+#: src/logic.rs:941
+msgid "Airplane mode off"
+msgstr ""
+
+#: src/surface.rs:215
 msgid "Volume"
 msgstr ""
 
-#: src/surface.rs:175
+#: src/surface.rs:216
 msgid "Microphone"
 msgstr ""
 
-#: src/surface.rs:176
+#: src/surface.rs:217
 msgid "Brightness"
 msgstr ""
 
-#: src/surface.rs:177
+#: src/surface.rs:218
 msgid "Keyboard brightness"
 msgstr ""

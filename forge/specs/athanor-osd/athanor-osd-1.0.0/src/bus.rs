@@ -1,6 +1,7 @@
-//! `os.athanor.Osd1` (doc_osd.md OD4), with the methods of steps 1 and 2: `VolumeUp`,
+//! `os.athanor.Osd1` (doc_osd.md OD4), with the methods of steps 1 to 3: `VolumeUp`,
 //! `VolumeDown`, `ToggleMute`, `ToggleMicMute`, `BrightnessUp`, `BrightnessDown`,
-//! `KeyboardBrightnessUp`, `KeyboardBrightnessDown` and `CycleKeyboardBrightness`. Any peer on
+//! `KeyboardBrightnessUp`, `KeyboardBrightnessDown`, `CycleKeyboardBrightness`,
+//! `ToggleAirplane`, `ToggleTouchpad`, `PlayPause`, `Next` and `Previous`. Any peer on
 //! the session bus may call; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A method only hands its key
@@ -80,6 +81,26 @@ impl Osd {
     fn cycle_keyboard_brightness(&mut self, #[zbus(header)] header: Header<'_>) {
         self.key(Key::CycleKeyboardBrightness, &header);
     }
+
+    fn toggle_airplane(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::ToggleAirplane, &header);
+    }
+
+    fn toggle_touchpad(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::ToggleTouchpad, &header);
+    }
+
+    fn play_pause(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::PlayPause, &header);
+    }
+
+    fn next(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::Next, &header);
+    }
+
+    fn previous(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::Previous, &header);
+    }
 }
 
 impl Osd {
@@ -103,13 +124,15 @@ impl Osd {
                 self.checked.clear();
             }
             self.checked.insert(sender.clone());
-            self.runtime
-                .spawn(log_caller(self.query.clone(), sender));
+            self.runtime.spawn(log_caller(self.query.clone(), sender));
         }
         match queue(&self.keys, key, &mut self.full) {
             Queued::Yes | Queued::Dropped { first: false } => {}
             Queued::Dropped { first: true } => {
-                tracing::warn!(limit = KEYS, "the core is behind; keys are dropped until it catches up");
+                tracing::warn!(
+                    limit = KEYS,
+                    "the core is behind; keys are dropped until it catches up"
+                );
             }
             Queued::Closed => tracing::error!(?key, "the overlay's core stopped; the key is lost"),
         }
@@ -121,7 +144,9 @@ impl Osd {
 enum Queued {
     Yes,
     /// The queue is full; `first` when the key before was queued.
-    Dropped { first: bool },
+    Dropped {
+        first: bool,
+    },
     Closed,
 }
 
@@ -201,11 +226,19 @@ mod tests {
             .collect();
         assert_eq!(
             found,
-            [Queued::Yes, Queued::Yes, Queued::Dropped { first: true }, Queued::Dropped { first: false }]
+            [
+                Queued::Yes,
+                Queued::Yes,
+                Queued::Dropped { first: true },
+                Queued::Dropped { first: false }
+            ]
         );
         assert_eq!(rx.try_recv(), Ok(Key::VolumeUp));
         assert_eq!(queue(&keys, Key::VolumeDown, &mut full), Queued::Yes);
-        assert_eq!(queue(&keys, Key::VolumeDown, &mut full), Queued::Dropped { first: true });
+        assert_eq!(
+            queue(&keys, Key::VolumeDown, &mut full),
+            Queued::Dropped { first: true }
+        );
         drop(rx);
         assert_eq!(queue(&keys, Key::ToggleMute, &mut full), Queued::Closed);
     }

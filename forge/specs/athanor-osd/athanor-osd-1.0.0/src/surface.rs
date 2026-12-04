@@ -2,6 +2,8 @@
 //! and kept. Hidden, it is 1×1 on the background layer with nothing drawn, no input and out of
 //! the accessibility tree; shown, it takes the overlay layer at the bottom of the output of the
 //! active workspace, rises in and fades out, and names itself with its content as a status.
+//! It shows a level (OD9) or a state, an icon and a short label; the compositor client's
+//! layout and touchpad events go from here to the keys' core (OD6).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -9,7 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use athanor_osd::i18n::{self, tr};
-use athanor_osd::logic::{Level, Source, View, CEILING};
+use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
     Application, Curve, Event, IconTheme, Image, Kind, LayerOptions, Motion, Pose, Rgba, RootRole,
@@ -18,6 +20,7 @@ use athanor_sal::{
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 use athanor_sulphur_client::{Client, Event as CompositorEvent};
+use tokio::sync::mpsc::{error::TrySendError, Sender};
 
 /// The layer shell's namespace of every overlay surface.
 const NAMESPACE: &str = "athanor-osd";
@@ -53,7 +56,14 @@ struct Widgets {
     number: WidgetId,
 }
 
-/// What a surface shows; a change of it builds the widgets again, a change of the value alone
+/// What a surface shows.
+#[derive(Clone, Copy)]
+enum Content {
+    Level(Shape, Widgets),
+    Notice,
+}
+
+/// What a level shows; a change of it builds the widgets again, a change of the value alone
 /// does not.
 #[derive(Clone, Copy, PartialEq)]
 struct Shape {
@@ -79,7 +89,7 @@ impl Shape {
 struct Surface {
     output: Option<String>,
     scale: u16,
-    shown: Option<(Shape, Widgets)>,
+    shown: Option<Content>,
     leaving: bool,
 }
 
@@ -106,15 +116,25 @@ pub struct Osd {
 }
 
 impl Osd {
-    pub fn new(inputs: Rc<RefCell<Vec<Input>>>, client: Option<Client>) -> Osd {
+    /// The surfaces, fed by `inputs`; the compositor client's layout and touchpad events go to
+    /// the keys' core through `compositor`.
+    pub fn new(
+        inputs: Rc<RefCell<Vec<Input>>>,
+        client: Option<Client>,
+        compositor: Sender<Compositor>,
+    ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
             let inputs = inputs.clone();
             let mut active = HashSet::new();
-            client.connect_events(move |_, event| {
-                if let CompositorEvent::WorkspaceAdded(workspace)
-                | CompositorEvent::WorkspaceChanged(workspace) = event
-                {
+            // The group the compositor reports with the layouts, when the client first follows
+            // them, is no change: group events count from the end of that delivery.
+            let settled = Rc::new(std::cell::Cell::new(false));
+            let mut armed = false;
+            let sender = compositor.clone();
+            client.connect_events(move |_, event| match event {
+                CompositorEvent::WorkspaceAdded(workspace)
+                | CompositorEvent::WorkspaceChanged(workspace) => {
                     // Activated now, not changed while active.
                     if workspace.active && active.insert(workspace.id) {
                         if let Some(output) = &workspace.output {
@@ -124,7 +144,30 @@ impl Osd {
                         active.remove(&workspace.id);
                     }
                 }
+                CompositorEvent::KeyboardLayouts(names) => {
+                    forward(&sender, Compositor::Layouts(names.clone()));
+                    if !std::mem::replace(&mut armed, true) {
+                        let settled = settled.clone();
+                        glib::idle_add_local_once(move || settled.set(true));
+                    }
+                }
+                CompositorEvent::KeyboardGroup(group) if settled.get() => {
+                    forward(&sender, Compositor::Group(*group));
+                }
+                CompositorEvent::Touchpad(on) => forward(&sender, Compositor::Touchpad(*on)),
+                _ => {}
             });
+            if let Err(error) = client.watch_keyboard_group() {
+                tracing::warn!(%error, "the layout is not followed; its changes show nothing");
+            }
+            // The switch's global, which athanor-sulphur grants the overlay, says which compositor
+            // owns the touchpad; `own_compositor` keys on a global only the shell is granted.
+            match client.watch_touchpad() {
+                Ok(own) => forward(&compositor, Compositor::Own(Some(own))),
+                Err(error) => {
+                    tracing::warn!(%error, "the touchpad is not followed; its changes show nothing");
+                }
+            }
         }
         {
             let inputs = inputs.clone();
@@ -215,12 +258,13 @@ impl Osd {
             .or_else(|| open.first().copied())
     }
 
-    fn show(&mut self, shell: &mut Shell, level: Level) {
+    /// The surface to show on, once another output's overlay left at once: one overlay at a
+    /// time (OD5).
+    fn target(&mut self, shell: &mut Shell) -> Option<SurfaceId> {
         let Some(target) = self.chosen(shell) else {
             tracing::info!("no output to show the overlay on");
-            return;
+            return None;
         };
-        // One overlay at a time (OD5): another output's leaves at once.
         let others: Vec<SurfaceId> = self
             .surfaces
             .iter()
@@ -230,6 +274,58 @@ impl Osd {
         for id in others {
             self.hide_now(shell, id);
         }
+        Some(target)
+    }
+
+    /// The widgets of a state (OD9): its icon and its label, at least [`WIDTH`] wide.
+    fn build_notice(&mut self, notice: &Notice, scale: u16) -> Ui {
+        let theme = theme(&self.appearance);
+        let tint = theme.text;
+        let mut ui = Ui::new("", theme, i18n::is_rtl());
+        ui.root_role = RootRole::Status;
+        ui.title = notice.text.clone();
+        let island = ui.island(Ui::ROOT, false, [0.0, 0.0, RISE, 0.0]);
+        ui.set_min_width(island, WIDTH);
+        if let Some(image) = self.image(notice.icon, scale, tint) {
+            ui.image(island, image, ICON_SIZE, "");
+        }
+        ui.add(island, Kind::Label(notice.text.clone()));
+        ui.layout();
+        ui
+    }
+
+    /// Shows a state in place of what is on screen (OD5).
+    fn show_notice(&mut self, shell: &mut Shell, notice: Notice) {
+        let Some(target) = self.target(shell) else {
+            return;
+        };
+        let Some(surface) = self.surfaces.get(&target) else {
+            return;
+        };
+        let (scale, entering) = (surface.scale, surface.shown.is_none() || surface.leaving);
+        let ui = self.build_notice(&notice, scale);
+        if self
+            .step
+            .as_ref()
+            .is_some_and(|step| step.surface == target)
+        {
+            self.step = None;
+        }
+        if let Some(slot) = shell.ui_mut(target) {
+            *slot = ui;
+        }
+        if let Some(surface) = self.surfaces.get_mut(&target) {
+            surface.shown = Some(Content::Notice);
+        }
+        if entering {
+            self.enter(shell, target);
+        }
+    }
+
+    fn show(&mut self, shell: &mut Shell, level: Level) {
+        let Some(target) = self.target(shell) else {
+            return;
+        };
         let shape = Shape::of(&level);
         let Some(surface) = self.surfaces.get(&target) else {
             return;
@@ -238,7 +334,7 @@ impl Osd {
         let entering = was.is_none() || surface.leaving;
         match was {
             // The same shape: the value moves, the number and the name change in place.
-            Some((old, widgets)) if old == shape => {
+            Some(Content::Level(old, widgets)) if old == shape => {
                 let Some(ui) = shell.ui_mut(target) else {
                     return;
                 };
@@ -249,9 +345,11 @@ impl Osd {
                 self.move_value(shell, target, widgets.level, from, level.percent);
             }
             _ => {
-                let value = was
-                    .and_then(|(_, w)| shell.ui(target).and_then(|ui| ui.value(w.level)))
-                    .unwrap_or(level.percent);
+                let value = match was {
+                    Some(Content::Level(_, w)) => shell.ui(target).and_then(|ui| ui.value(w.level)),
+                    _ => None,
+                }
+                .unwrap_or(level.percent);
                 let Some((ui, widgets)) = self.build(&level, value, scale) else {
                     return;
                 };
@@ -259,7 +357,7 @@ impl Osd {
                     *slot = ui;
                 }
                 if let Some(surface) = self.surfaces.get_mut(&target) {
-                    surface.shown = Some((shape, widgets));
+                    surface.shown = Some(Content::Level(shape, widgets));
                 }
                 self.move_value(shell, target, widgets.level, value, level.percent);
             }
@@ -384,7 +482,9 @@ impl Osd {
             }
             return;
         };
-        let Some((_, widgets)) = self.surfaces.get(&step.surface).and_then(|s| s.shown) else {
+        let Some(Content::Level(_, widgets)) =
+            self.surfaces.get(&step.surface).and_then(|s| s.shown)
+        else {
             self.step = None;
             return;
         };
@@ -454,6 +554,7 @@ impl Application for Osd {
         for input in inputs {
             match input {
                 Input::View(View::Show(level)) => self.show(shell, level),
+                Input::View(View::Notice(notice)) => self.show_notice(shell, notice),
                 Input::View(View::Hide) => self.leave(shell),
                 Input::View(View::Announce(text)) => {
                     let shown = self.surfaces.iter().find(|(_, s)| s.shown.is_some());
@@ -477,6 +578,23 @@ impl Application for Osd {
 
     fn closed(&mut self, _shell: &mut Shell, surface: SurfaceId) {
         self.surfaces.remove(&surface);
+    }
+}
+
+/// Hands `event` to the keys' core without waiting: the main thread never blocks on it, and a
+/// core that is behind loses the event, which only shows a notice.
+fn forward(core: &Sender<Compositor>, event: Compositor) {
+    match core.try_send(event) {
+        Ok(()) => {}
+        Err(TrySendError::Full(event)) => {
+            tracing::warn!(
+                ?event,
+                "the keys' core is behind; a compositor event is dropped"
+            );
+        }
+        Err(TrySendError::Closed(_)) => {
+            tracing::error!("the keys' core stopped; the compositor's events are lost");
+        }
     }
 }
 
@@ -557,6 +675,7 @@ fn theme(appearance: &Appearance) -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use athanor_osd::logic::{Topic, AIRPLANE_ICON};
 
     fn level(percent: f64, max: f64) -> Level {
         Level {
@@ -616,6 +735,23 @@ mod tests {
     }
 
     #[test]
+    fn a_state_is_its_icon_and_label_at_least_300_px_wide_and_named_by_its_text() {
+        let (core, _events) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core);
+        let notice = Notice {
+            topic: Topic::Airplane,
+            icon: AIRPLANE_ICON,
+            text: "Airplane mode on".into(),
+        };
+        let ui = osd.build_notice(&notice, 1);
+        assert_eq!(ui.title, "Airplane mode on");
+        assert_eq!(ui.root_role, RootRole::Status);
+        let (width, height) = ui.size();
+        assert!(width >= WIDTH, "{width}");
+        assert!(height >= RISE, "{height}");
+    }
+
+    #[test]
     fn the_theme_is_the_panel_of_the_visual_language() {
         let appearance = Appearance::default();
         let palette = sal::palette(&appearance);
@@ -629,7 +765,8 @@ mod tests {
 
     #[test]
     fn the_number_is_body_text_of_the_system_font_with_tabular_figures() {
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None);
+        let (core, _events) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core);
         osd.appearance = Appearance {
             font_size: 22.0,
             ..Appearance::default()
