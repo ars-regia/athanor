@@ -3,19 +3,22 @@
 //! the accessibility tree; shown, it takes the overlay layer at the bottom of the output of the
 //! active workspace, rises in and fades out, and names itself with its content as a status.
 //! It shows a level (OD9) or a state, an icon and a short label; the compositor client's
-//! layout and touchpad events go from here to the keys' core (OD6).
+//! layout and touchpad events go from here to the keys' core (OD6). The same surface draws the
+//! end-of-session dialogs (OD18): centred on the overlay layer, with the keyboard while open,
+//! Cancel focused; its answers go to the core.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use athanor_osd::dialog::{Answer, DialogView};
 use athanor_osd::i18n::{self, tr};
 use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Application, Curve, Event, IconTheme, Image, Kind, LayerOptions, Motion, Pose, Rgba, RootRole,
-    Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
+    Application, Curve, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions, Motion,
+    Pose, Rgba, RootRole, Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
@@ -38,6 +41,8 @@ const ICON_SIZE: f32 = 16.0;
 const ICON_THEME: &str = "Adwaita";
 /// How often the value's 100 ms step is drawn.
 const FRAME: Duration = Duration::from_millis(16);
+/// The dialog's padding (OD18).
+const DIALOG_PADDING: f32 = 24.0;
 
 /// What reaches the surfaces from outside the toolkit's loop.
 pub enum Input {
@@ -47,6 +52,15 @@ pub enum Input {
     Appearance(Appearance),
     /// A workspace became active on this output.
     Active(String),
+    /// Open or update the end-of-session dialog, or close it (`None`), with a text to announce.
+    Dialog(Option<DialogView>, Option<String>),
+}
+
+/// The dialog's buttons.
+struct Buttons {
+    cancel: WidgetId,
+    confirm: WidgetId,
+    firmware: Option<WidgetId>,
 }
 
 /// The widgets of a shown overlay, in place for an update of the same shape.
@@ -113,6 +127,9 @@ pub struct Osd {
     step: Option<Step>,
     /// The timer that draws the step, while one runs: at most one exists.
     timer: Option<glib::SourceId>,
+    answers: Sender<Answer>,
+    /// The dialog on screen, on that surface.
+    dialog: Option<(SurfaceId, Buttons)>,
 }
 
 impl Osd {
@@ -122,6 +139,7 @@ impl Osd {
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
         compositor: Sender<Compositor>,
+        answers: Sender<Answer>,
     ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -186,6 +204,77 @@ impl Osd {
             active: None,
             step: None,
             timer: None,
+            answers,
+            dialog: None,
+        }
+    }
+
+    /// Opens the dialog on the output of the active workspace, or updates the open one in
+    /// place, keeping the button that has the focus.
+    fn show_dialog(&mut self, shell: &mut Shell, view: &DialogView, announce: Option<String>) {
+        let (target, focused) = match &self.dialog {
+            Some((surface, open)) => {
+                let focused = shell.ui(*surface).and_then(Ui::focus).map(|focus| {
+                    if Some(focus) == open.firmware {
+                        Answer::Firmware
+                    } else if focus == open.confirm {
+                        Answer::Confirm
+                    } else {
+                        Answer::Cancel
+                    }
+                });
+                (*surface, focused)
+            }
+            None => {
+                let Some(target) = self.target(shell) else {
+                    return;
+                };
+                self.hide_now(shell, target);
+                (target, None)
+            }
+        };
+        let (mut ui, open) = dialog_ui(&self.appearance, view);
+        ui.set_focus(Some(match focused {
+            Some(Answer::Confirm) => open.confirm,
+            Some(Answer::Firmware) => open.firmware.unwrap_or(open.cancel),
+            _ => open.cancel,
+        }));
+        if let Some(text) = announce {
+            ui.announce(&text, athanor_sal::Priority::Polite);
+        }
+        if let Some(slot) = shell.ui_mut(target) {
+            *slot = ui;
+        }
+        if self.dialog.is_none() {
+            for result in [
+                shell.set_layer(target, &dialog_options()),
+                shell.set_accessible(target, true),
+            ] {
+                if let Err(error) = result {
+                    tracing::error!(%error, "the dialog cannot show");
+                }
+            }
+        }
+        self.dialog = Some((target, open));
+    }
+
+    /// Closes the dialog: its surface hides at once.
+    fn close_dialog(&mut self, shell: &mut Shell) {
+        if let Some((surface, _)) = self.dialog.take() {
+            self.hide_now(shell, surface);
+        }
+    }
+
+    /// Hands the person's answer to the core, which closes the dialog.
+    fn answer(&self, answer: Answer) {
+        match self.answers.try_send(answer) {
+            Ok(()) => {}
+            Err(TrySendError::Full(answer)) => {
+                tracing::warn!(?answer, "the keys' core is behind; the answer is dropped");
+            }
+            Err(TrySendError::Closed(_)) => {
+                tracing::error!("the keys' core stopped; the answer is lost");
+            }
         }
     }
 
@@ -544,7 +633,37 @@ impl Application for Osd {
         }
     }
 
-    fn event(&mut self, _shell: &mut Shell, _surface: SurfaceId, _event: Event) {}
+    fn event(&mut self, _shell: &mut Shell, surface: SurfaceId, event: Event) {
+        let Some((_, open)) = self.dialog.as_ref().filter(|(open, _)| *open == surface) else {
+            return;
+        };
+        if let Event::Clicked(id) = event {
+            let answer = if id == open.confirm {
+                Answer::Confirm
+            } else if Some(id) == open.firmware {
+                Answer::Firmware
+            } else {
+                Answer::Cancel
+            };
+            self.answer(answer);
+        }
+    }
+
+    /// Escape closes the dialog without a call (OD18, S5).
+    fn key(
+        &mut self,
+        _shell: &mut Shell,
+        surface: SurfaceId,
+        pressed: &Key,
+        _modifiers: KeyModifiers,
+    ) -> bool {
+        let escape = matches!(pressed, Key::Escape)
+            && self.dialog.as_ref().is_some_and(|(open, _)| *open == surface);
+        if escape {
+            self.answer(Answer::Cancel);
+        }
+        escape
+    }
 
     fn turn(&mut self, shell: &mut Shell) {
         if self.client.as_ref().is_some_and(Client::is_closed) {
@@ -554,6 +673,10 @@ impl Application for Osd {
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
         for input in inputs {
             match input {
+                // The dialog has the surface of its output, and the person's attention.
+                Input::View(_) if self.dialog.is_some() => {}
+                Input::Dialog(Some(view), announce) => self.show_dialog(shell, &view, announce),
+                Input::Dialog(None, _) => self.close_dialog(shell),
                 Input::View(View::Show(level)) => self.show(shell, level),
                 Input::View(View::Notice(notice)) => self.show_notice(shell, notice),
                 Input::View(View::Hide) => self.leave(shell),
@@ -579,6 +702,11 @@ impl Application for Osd {
 
     fn closed(&mut self, _shell: &mut Shell, surface: SurfaceId) {
         self.surfaces.remove(&surface);
+        if self.dialog.as_ref().is_some_and(|(open, _)| *open == surface) {
+            // Its output left: the dialog is cancelled, so nothing acts unseen.
+            self.dialog = None;
+            self.answer(Answer::Cancel);
+        }
     }
 }
 
@@ -621,6 +749,62 @@ fn options(shown: bool) -> LayerOptions {
     options.keyboard = KeyboardInteractivity::None;
     options.input_region = Some(Vec::new());
     options
+}
+
+/// The dialog's surface (OD18): centred on the output, on the overlay layer, with the keyboard
+/// while it is open and the pointer over all of it.
+fn dialog_options() -> LayerOptions {
+    let mut options = LayerOptions::new(Layer::Overlay);
+    options.namespace = NAMESPACE.to_owned();
+    options.anchor = Anchor::empty();
+    options.exclusive_zone = 0;
+    options.keyboard = KeyboardInteractivity::Exclusive;
+    options.input_region = None;
+    options
+}
+
+/// The dialog's widgets: the question, the countdown or the inhibitors that stop it, then
+/// Cancel, the firmware setup when offered, and the confirming button. An `alert-dialog` named
+/// by its question (OD11, S2), in the panel's radius with a 24 px padding (OD18).
+fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
+    let mut theme = theme(appearance);
+    theme.island_padding = DIALOG_PADDING;
+    let mut ui = Ui::new("", theme, i18n::is_rtl());
+    ui.root_role = RootRole::AlertDialog;
+    ui.title = view.question.clone();
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    ui.set_min_width(island, WIDTH);
+    ui.add(island, Kind::Label(view.question.clone()));
+    if let Some(countdown) = &view.countdown {
+        let label = ui.add(island, Kind::Label(countdown.clone()));
+        ui.set_text_style(
+            label,
+            TextStyle {
+                scale: sal::size::BODY.scale,
+                weight: sal::size::BODY.weight,
+                features: vec![*b"tnum"],
+            },
+        );
+    }
+    for blocker in &view.blockers {
+        ui.add(island, Kind::Label(blocker.clone()));
+    }
+    let row = ui.add(island, Kind::Row);
+    let cancel = ui.add(row, Kind::Button(view.cancel.clone()));
+    let firmware = view
+        .firmware
+        .as_ref()
+        .map(|text| ui.add(row, Kind::Button(text.clone())));
+    let confirm = ui.add(row, Kind::Button(view.confirm.clone()));
+    ui.layout();
+    (
+        ui,
+        Buttons {
+            cancel,
+            confirm,
+            firmware,
+        },
+    )
 }
 
 /// A hidden surface's widgets: none, 1×1.
@@ -738,7 +922,8 @@ mod tests {
     #[test]
     fn a_state_is_its_icon_and_label_at_least_300_px_wide_and_named_by_its_text() {
         let (core, _events) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core);
+        let (answers, _answered) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers);
         let notice = Notice {
             topic: Topic::Airplane,
             icon: AIRPLANE_ICON,
@@ -750,6 +935,29 @@ mod tests {
         let (width, height) = ui.size();
         assert!(width >= WIDTH, "{width}");
         assert!(height >= RISE, "{height}");
+    }
+
+    #[test]
+    fn a_dialog_is_a_centred_alert_dialog_named_by_its_question_that_takes_the_keyboard() {
+        let options = dialog_options();
+        assert_eq!(options.layer, Layer::Overlay);
+        assert_eq!(options.anchor, Anchor::empty(), "centred");
+        assert_eq!(options.keyboard, KeyboardInteractivity::Exclusive);
+        let view = DialogView {
+            ask: athanor_osd::dialog::Ask::Restart,
+            question: "Restart now?".into(),
+            confirm: "Restart".into(),
+            firmware: Some("Restart to Firmware Setup".into()),
+            cancel: "Cancel".into(),
+            countdown: Some("Restarting in 60 seconds".into()),
+            blockers: Vec::new(),
+        };
+        let (ui, open) = dialog_ui(&Appearance::default(), &view);
+        assert_eq!(ui.root_role, RootRole::AlertDialog);
+        assert_eq!(ui.title, "Restart now?");
+        assert!(open.firmware.is_some());
+        assert_ne!(open.cancel, open.confirm);
+        assert!(ui.size().0 >= WIDTH);
     }
 
     #[test]
@@ -767,7 +975,8 @@ mod tests {
     #[test]
     fn the_number_is_body_text_of_the_system_font_with_tabular_figures() {
         let (core, _events) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core);
+        let (answers, _answered) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers);
         osd.appearance = Appearance {
             font_size: 22.0,
             ..Appearance::default()

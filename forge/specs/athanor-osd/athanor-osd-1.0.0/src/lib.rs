@@ -3,5 +3,6 @@
 
 pub mod bus;
 pub mod confine;
+pub mod dialog;
 pub mod i18n;
 pub mod logic;

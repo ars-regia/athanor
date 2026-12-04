@@ -1,10 +1,12 @@
-//! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 3 of OD17. It serves the
+//! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 4 of OD17. It serves the
 //! volume, mute, microphone, brightness, airplane, touchpad and media keys on
 //! `os.athanor.Osd1`, carries each out through the audio, battery, network or media model of
 //! athanor-services, or cosmic-comp's touchpad override once OD17 step 5 grants its file, and
 //! shows it on a Sal layer surface, as it shows a backlight change the battery model did not
 //! command, a radio block by a hardware switch, and the compositor's layout and touchpad
-//! changes (OD5).
+//! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
+//! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
+//! (OD18).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
@@ -14,6 +16,7 @@
 //! for room in the surfaces' channel ([`VIEWS`]), so a stalled main thread holds the keys at
 //! the bus rather than a growing queue.
 
+mod session;
 mod surface;
 
 use std::cell::RefCell;
@@ -23,6 +26,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use athanor_osd::dialog::{Answer, Ask};
 use athanor_osd::logic::{Compositor, Core, Effect, Key};
 use athanor_osd::{bus, confine, i18n};
 use athanor_sal::driver;
@@ -38,6 +42,7 @@ use athanor_unit::{journal, sandbox};
 use tokio::sync::{mpsc, watch};
 use wayland_client::Connection;
 
+use session::Session;
 use surface::{Input, Osd};
 
 /// CC5's opt-in to amplify above 100 %. It has no store yet (doc_control_center.md CC5), so
@@ -47,6 +52,8 @@ const AMPLIFY: bool = false;
 const VIEWS: usize = 16;
 /// The compositor client's events queued for the core at most: past it, one is dropped.
 const COMPOSITOR: usize = 16;
+/// The dialog's answers queued for the core at most: a person answers once a dialog.
+const ANSWERS: usize = 4;
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
@@ -84,6 +91,7 @@ fn main() -> ExitCode {
     };
     let (views, mut view_rx) = mpsc::channel::<Input>(VIEWS);
     let (compositor, compositor_rx) = mpsc::channel::<Compositor>(COMPOSITOR);
+    let (answers, answer_rx) = mpsc::channel::<Answer>(ANSWERS);
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();
         let (state, commands) = audio::spawn(&handle);
@@ -119,7 +127,20 @@ fn main() -> ExitCode {
             media,
             media_commands,
         };
-        drive(Core::new(AMPLIFY), key_rx, compositor_rx, models, &views).await;
+        let session = Session::new(Buses::new(handle.clone()));
+        let from_surface = FromSurface {
+            compositor: compositor_rx,
+            answers: answer_rx,
+        };
+        drive(
+            Core::new(AMPLIFY),
+            key_rx,
+            from_surface,
+            models,
+            session,
+            &views,
+        )
+        .await;
         // Without its core the overlay would take no key: it ends, and systemd restarts it.
         if views.send(Input::Fail("the keys' core stopped".into())).await.is_err() {
             tracing::error!("the overlay's loop ended before its core");
@@ -154,7 +175,7 @@ fn main() -> ExitCode {
             None
         }
     };
-    let result = driver::run_with(Osd::new(inputs, client, compositor), glib);
+    let result = driver::run_with(Osd::new(inputs, client, compositor, answers), glib);
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -177,6 +198,22 @@ struct Models {
     media_commands: mpsc::UnboundedSender<MediaCommand>,
 }
 
+/// What the surfaces hand the core.
+struct FromSurface {
+    compositor: mpsc::Receiver<Compositor>,
+    answers: mpsc::Receiver<Answer>,
+}
+
+/// The dialog a method opens (OD18), or `None` for a method of the core.
+fn asked(method: Key) -> Option<Ask> {
+    match method {
+        Key::AskLogOut => Some(Ask::LogOut),
+        Key::AskRestart => Some(Ask::Restart),
+        Key::AskPowerOff => Some(Ask::PowerOff),
+        _ => None,
+    }
+}
+
 /// The keys' core: each key against the models' states, their changes, the compositor's events,
 /// and the clock of the timeout and the announcement. Ends when the bus, the audio model or the
 /// surfaces do; without the battery model, which ends without the system bus, the brightness
@@ -185,10 +222,15 @@ struct Models {
 async fn drive(
     mut core: Core,
     mut keys: mpsc::Receiver<Key>,
-    mut compositor: mpsc::Receiver<Compositor>,
+    from_surface: FromSurface,
     models: Models,
+    mut session: Session,
     views: &mpsc::Sender<Input>,
 ) {
+    let FromSurface {
+        mut compositor,
+        mut answers,
+    } = from_surface;
     let Models {
         mut state,
         commands,
@@ -200,17 +242,26 @@ async fn drive(
         media_commands,
     } = models;
     let mut lit = true;
-    let (mut radios, mut players, mut client) = (true, true, true);
+    let (mut radios, mut players, mut client, mut asking) = (true, true, true, true);
     loop {
         let deadline = core.deadline();
         // Never reached while `deadline` is `None`: the branch is off then.
         let wake = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+        let countdown = session.next();
+        let tick = countdown.unwrap_or(wake);
+        let mut dialog = None;
         let effects = tokio::select! {
             key = keys.recv() => match key {
-                Some(key) => {
-                    let seen = state.borrow().clone();
-                    core.key(key, &seen, Instant::now())
-                }
+                Some(key) => match asked(key) {
+                    Some(ask) => {
+                        dialog = session.ask(ask).await;
+                        Vec::new()
+                    }
+                    None => {
+                        let seen = state.borrow().clone();
+                        core.key(key, &seen, Instant::now())
+                    }
+                },
                 None => {
                     tracing::error!("the bus stopped; the overlay takes no more keys");
                     return;
@@ -270,11 +321,31 @@ async fn drive(
                     Vec::new()
                 }
             },
+            answer = answers.recv(), if asking => {
+                match answer {
+                    Some(answer) => dialog = session.answer(answer),
+                    None => {
+                        tracing::error!("the surfaces stopped answering; a dialog counts down alone");
+                        asking = false;
+                    }
+                }
+                Vec::new()
+            }
+            () = tokio::time::sleep_until(tick.into()), if countdown.is_some() => {
+                dialog = session.tick();
+                Vec::new()
+            }
             () = tokio::time::sleep_until(wake.into()), if deadline.is_some() => {
                 let seen = state.borrow().clone();
                 core.tick(&seen, Instant::now())
             }
         };
+        if let Some(input) = dialog {
+            if views.send(input).await.is_err() {
+                tracing::error!("the overlay's surfaces are gone");
+                return;
+            }
+        }
         let mut effects = std::collections::VecDeque::from(effects);
         while let Some(effect) = effects.pop_front() {
             match effect {

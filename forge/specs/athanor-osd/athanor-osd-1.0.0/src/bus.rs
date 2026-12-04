@@ -1,7 +1,8 @@
-//! `os.athanor.Osd1` (doc_osd.md OD4), with the methods of steps 1 to 3: `VolumeUp`,
+//! `os.athanor.Osd1` (doc_osd.md OD4), with the methods of steps 1 to 4: `VolumeUp`,
 //! `VolumeDown`, `ToggleMute`, `ToggleMicMute`, `BrightnessUp`, `BrightnessDown`,
 //! `KeyboardBrightnessUp`, `KeyboardBrightnessDown`, `CycleKeyboardBrightness`,
-//! `ToggleAirplane`, `ToggleTouchpad`, `PlayPause`, `Next` and `Previous`. Any peer on
+//! `ToggleAirplane`, `ToggleTouchpad`, `PlayPause`, `Next`, `Previous`, and the dialogs of
+//! OD18, `AskLogOut`, `AskRestart` and `AskPowerOff`. Any peer on
 //! the session bus may call; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A method only hands its key
@@ -100,6 +101,18 @@ impl Osd {
 
     fn previous(&mut self, #[zbus(header)] header: Header<'_>) {
         self.key(Key::Previous, &header);
+    }
+
+    fn ask_log_out(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::AskLogOut, &header);
+    }
+
+    fn ask_restart(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::AskRestart, &header);
+    }
+
+    fn ask_power_off(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::AskPowerOff, &header);
     }
 }
 

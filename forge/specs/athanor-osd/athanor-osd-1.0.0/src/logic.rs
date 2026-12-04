@@ -53,7 +53,7 @@ pub const TOUCHPAD_ICON: &str = "input-touchpad-symbolic";
 pub const TOUCHPAD_OFF_ICON: &str = "touchpad-disabled-symbolic";
 pub const LAYOUT_ICON: &str = "input-keyboard-symbolic";
 
-/// A method of `os.athanor.Osd1` that steps 1 to 3 serve (OD4, OD17).
+/// A method of `os.athanor.Osd1` that steps 1 to 4 serve (OD4, OD17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     VolumeUp,
@@ -70,6 +70,10 @@ pub enum Key {
     PlayPause,
     Next,
     Previous,
+    /// The dialogs of OD18, which the program opens beside the core (`crate::dialog`).
+    AskLogOut,
+    AskRestart,
+    AskPowerOff,
 }
 
 /// What reaches the core from the compositor client and the touchpad's override (OD6).
@@ -398,6 +402,7 @@ impl Core {
             Key::ToggleAirplane => return self.airplane(now),
             Key::ToggleTouchpad => return self.touchpad_key(),
             Key::PlayPause | Key::Next | Key::Previous => return self.media_key(key, now),
+            Key::AskLogOut | Key::AskRestart | Key::AskPowerOff => return Vec::new(),
             _ => {}
         }
         if matches!(
@@ -479,7 +484,10 @@ impl Core {
             | Key::ToggleTouchpad
             | Key::PlayPause
             | Key::Next
-            | Key::Previous => return Vec::new(),
+            | Key::Previous
+            | Key::AskLogOut
+            | Key::AskRestart
+            | Key::AskPowerOff => return Vec::new(),
         };
         let mut effects = Vec::new();
         if new_percent != percent {

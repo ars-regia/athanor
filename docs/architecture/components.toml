@@ -341,7 +341,7 @@ area = "shell"
 status = "specified"
 spec = "doc_osd.md"
 item = "OD17"
-purpose = "The Athanor on-screen display: the volume, microphone, brightness, airplane, touchpad, media and keyboard layout overlay on Sal"
+purpose = "The Athanor on-screen display: the volume, microphone, brightness, airplane, touchpad, media and keyboard layout overlay and the end-of-session dialogs on Sal"
 
 [[component]]
 path = "forge/specs/athanor-switcher"
