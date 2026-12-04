@@ -186,9 +186,11 @@ static ALLOCATOR: Searching = Searching;
 
 /// Takes the one-at-a-time lock and searches for `start` from now on, and, when `drawn` is
 /// the secret it starts, for the glyph ids of its runs. They are shaped on a thread of their
-/// own: shaped on this one, they would leave the secret's characters on its stack, which the
-/// `Ui` made next copies into the heap with the unused bytes of a widget's empty text, a copy
-/// the test would find and Sal never made.
+/// own, so that the test's own residue stays out of what it searches: shaped on this one, they
+/// left the secret's shaping context on its stack, which the next `Ui::new` copied into the
+/// heap with the uninitialised bytes of the root widget's empty text, and the search found it.
+/// Sal's own shaping of a password shown at the person's request can leave the same residue,
+/// a risk accepted outside the guarantee (`password.rs`, doc_lock_and_prompts.md LP1).
 fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'static, ()> {
     let one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut codes = [0; 5];
