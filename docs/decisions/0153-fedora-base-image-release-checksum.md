@@ -43,8 +43,9 @@ approval as a check.
   one manifest, `sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3`.
   `registry.fedoraproject.org/fedora` still serves that digest, untagged.
 - **The same key already anchors the kernel.** `FEDORA_KEY_FPR` in `forge/specs/azoth/pins.env`
-  is this fingerprint, and `build.sh` and `lock.sh` check the kernel SRPM and every RPM of the
-  toolchain locks against it.
+  is this fingerprint, against which `build.sh` and `lock.sh` check the kernel SRPM; each
+  `toolchain.lock` names it in its `# key:` header, which `lock.sh` checks every locked RPM
+  against, using the key file inside the base image.
 
 ## Decision
 
@@ -64,19 +65,23 @@ approval as a check.
    `4F50A6114CD5C6976A7F1179655A4B02F577861E` and the SHA-256 of the file
    `/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary` it copies is
    `846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425`. The check compares the
-   whole key file, not only its fingerprint: a v4 fingerprint is SHA-1, and colliding OpenPGP keys
-   have been produced. The maintainer confirms the fingerprint against Fedora's page before the
+   whole key file, not only its fingerprint, so the anchor does not rest on SHA-1. A revocation or
+   a new key from Fedora does not reach the pinned file: either is a reviewed change. The maintainer confirms the fingerprint against Fedora's page before the
    file is committed. Like the key of ADR-0152, it is stop-and-ask under `AGENTS.md`.
 
 3. **`images.toml` lists `registry.fedoraproject.org/fedora` with this anchor in place of
-   `unsigned`:** the pinned key, the release directory and the archive name. `bump.py` checks the
-   chain of decision 1 before it writes a digest. `bot_merge.py` checks it again from the archive,
-   on its own, so no bot run's word is the anchor. A failure stops the bump or refuses the merge,
-   with the image and the reason.
+   `unsigned`:** the pinned key, the release directory and the exact archive name. `bump.py`
+   checks the chain of decision 1 before it writes a digest. `bot_merge.py` checks it again from
+   the archive, on its own, reading `images.toml` and the key from the base branch, never from the
+   pull request's head, so no bot run's word is the anchor and a branch cannot change it. `gpgv`
+   and the extraction of the payload run on one download, with a keyring that holds only the
+   pinned key, and a payload that names the archive more than once is refused. A failure stops the
+   bump or refuses the merge, with the image and the reason.
 
-4. **The bump bot no longer follows the daily `fedora:45` tag.** A digest moves only when Fedora
-   publishes a new release container for the release, such as a respin, or when Athanor moves to
-   the next Fedora release. Each case takes the same check.
+4. **The bump bot no longer moves `fedora:45`.** `releases/45/` holds the release's compose and
+   does not change, so the digest stays until Athanor moves to the next Fedora release. That move,
+   or a new release container Fedora publishes for 45, is a hand edit of `images.toml`, asked
+   before it is made, and takes the same check.
 
 5. **Every `fedora:45` pin moves to the release digest:**
    - the four stages the bot moves (builder, boot, NVIDIA, and `nvidia-rpms` in
@@ -86,7 +91,8 @@ approval as a check.
      the signer is a signing area.
 
    `fedora-minimal` (`forge/build/Containerfile`) moves the same way, to the Base-Generic-Minimal
-   archive of the same checksum file.
+   archive of the same checksum file: the `runtime` stage, pinned today by digest, and the
+   `builder` stage, which today pulls `fedora-minimal:latest` without one.
 
 6. **Packages newer than the release come only from signed RPMs.** The release's packages are
    frozen at its date.
@@ -104,8 +110,8 @@ approval as a check.
 ## Consequences
 
 - This record amends decision 5 of ADR-0152, and its `status` reads `amended by ADR-0153`.
-  Decisions 1 to 4 and 6 of ADR-0152 stand, and decision 1's list gains an anchor kind beside `key`
-  and `unsigned`.
+  It also extends decision 1 of ADR-0152, whose list gains an anchor kind beside `key` and
+  `unsigned`. Decisions 2 to 4 and 6 of ADR-0152 stand.
 - The code pull request changes `bump.py`, `bot_merge.py`, `images.toml`, their tests, the
   Containerfiles of decision 5 and the toolchain locks their new base needs. Since the builder's
   base changes, the kernel is rebuilt, and that run needs the `signing-kernel` approval.
@@ -114,11 +120,14 @@ approval as a check.
   - Fedora's repository metadata is not signed (`repo_gpgcheck=0`), so a mirror can serve
     signed packages that are older than the newest. The metalink over HTTPS narrows this
     without closing it.
-  - An older checksum file signed by the same key also verifies. The anchor names the archive
-    and the release directory, so a bump reads only that release.
+  - An older checksum file signed by the same key also verifies. The anchor names the exact
+    archive and the release directory, so only that archive is accepted.
   - Fedora may stop serving the untagged digest. The pull then fails rather than taking another
     image, and the image would have to come from the archive itself.
-  - Stages with a lock keep the release's base packages until their lock moves.
+  - Stages with a lock keep the release's packages that their lock does not name, glibc,
+    OpenSSL and GnuPG among them, for the life of the release: `lock.sh` installs and never
+    upgrades. The signer is one of these stages. Today's daily image is fresher, so this trades
+    freshness for a verified base.
 
 Not taken:
 
