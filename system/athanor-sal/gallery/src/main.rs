@@ -114,6 +114,9 @@ fn tr(lang: usize, key: &str) -> Result<&'static str, String> {
 /// Fills `list` with the rows numbered from `first + 1`, which hold their name and a second line
 /// in a column, and a heading that opens each [`ROWS_PER_HEADING`] past the first ones: among
 /// the rows, not first, so that Tab enters the list at its first row, as in GTK's twin.
+/// The tiles of the lists page's grid.
+const TILES: u32 = 6;
+
 fn fill_rows(ui: &mut Ui, list: WidgetId, lang: usize, first: u32) -> Result<(), String> {
     let (row, rows, detail) = (tr(lang, "row")?, tr(lang, "rows")?, tr(lang, "row.detail")?);
     for n in first + 1..=first + ROWS {
@@ -160,6 +163,12 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             let scroll = ui.scroll(group, 200.0);
             let list = ui.list(scroll, t("list")?);
             fill_rows(ui, list, lang, 0)?;
+            // A grid of tiles without images, as the GTK twin's flow box: one more Tab stop.
+            let grid = ui.grid(group, t("grid")?);
+            let tile = t("tile")?;
+            for n in 1..=TILES {
+                ui.grid_tile(grid, &format!("{tile} {n}"), None, 0.0);
+            }
             return Ok(vec![replace, list]);
         }
         "text" => {

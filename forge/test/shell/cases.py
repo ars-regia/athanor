@@ -90,7 +90,7 @@ GALLERY_PAGES = {
     "buttons": 5,
     "choices": 4,
     "values": 1,
-    "lists": 2,
+    "lists": 3,
     "text": 1,
     "states": 1,
     "calendar": 5,

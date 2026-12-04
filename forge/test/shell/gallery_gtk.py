@@ -66,6 +66,8 @@ def group(title):
 # The rows of the lists page, a heading among them every ROWS_PER_HEADING, as the toolkit's.
 ROWS = 50
 ROWS_PER_HEADING = 25
+# The tiles of the lists page's grid, as the toolkit's.
+TILES = 6
 
 
 def fill_rows(rows, text, first):
@@ -218,6 +220,28 @@ def fill_page(page, container, text):
         replace.connect("clicked", again)
         scroll.set_child(rows)
         container.append(scroll)
+        # The toolkit's grid: a list box of options to assistive technologies, its tiles of
+        # at most twelve characters on two lines, every cell as large as the largest.
+        grid = Gtk.FlowBox(
+            accessible_role=Gtk.AccessibleRole.LIST,
+            homogeneous=True,
+            selection_mode=Gtk.SelectionMode.SINGLE,
+        )
+        grid.update_property([Gtk.AccessibleProperty.LABEL], [text["grid"]])
+        for n in range(1, TILES + 1):
+            name = f"{text['tile']} {n}"
+            label = Gtk.Label(
+                label=name,
+                max_width_chars=12,
+                lines=2,
+                wrap=True,
+                ellipsize=Pango.EllipsizeMode.END,
+                justify=Gtk.Justification.CENTER,
+            )
+            tile = Gtk.FlowBoxChild(accessible_role=Gtk.AccessibleRole.LIST_ITEM, child=label)
+            tile.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            grid.append(tile)
+        container.append(grid)
     elif page == "text":
         container.append(
             Gtk.Label(
