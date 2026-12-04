@@ -407,6 +407,7 @@ class ReleaseAnchor(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
+        self.real_download = bump.download
         self.home = release_anchor(self, self.root, bump)
 
     def problem(self, digest=NEW, home=None, manifests=(NEW,), **release):
@@ -451,6 +452,32 @@ class ReleaseAnchor(unittest.TestCase):
 
     def test_a_missing_release_directory_is_refused(self):
         self.assertEqual(bump.upstream_problem(f"{self.FEDORA}:45", NEW)[0], bump.SIGNATURE)
+
+    def test_a_short_transfer_is_fetched_again_and_then_refused(self):
+        class Response:
+            headers = {"Content-Length": "4"}
+
+            def __init__(self, body):
+                self.body = [body]
+
+            def read(self, _):
+                return self.body.pop() if self.body else b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        out = self.root / "file"
+        bodies = [b"abc", b"abcd"]
+        with mock.patch.object(bump.urllib.request, "urlopen", lambda url, timeout: Response(bodies.pop(0))):
+            self.assertEqual(self.real_download("u", out), hashlib.sha256(b"abcd").hexdigest())
+        with mock.patch.object(bump.urllib.request, "urlopen", lambda url, timeout: Response(b"abc")):
+            with self.assertRaises(OSError) as raised:
+                self.real_download("u", out)
+        self.assertIn("3 of 4 bytes received, 3 times", str(raised.exception))
+
 
     def test_the_anchor_command_prints_the_verified_digest_or_fails(self):
         fedora_release(self.root, self.home, (NEW,))

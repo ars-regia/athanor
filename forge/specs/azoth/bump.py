@@ -506,14 +506,21 @@ def dearmor(text):
     return base64.b64decode("".join(ln.strip() for ln in lines if not re.fullmatch(r"=[A-Za-z0-9+/]{4}", ln.strip())), validate=True)
 
 
-def download(url, out):
-    """URL into the file OUT; the SHA-256 of what was written."""
-    sha = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=RELEASE_TIMEOUT) as r, open(out, "wb") as f:
-        while chunk := r.read(1 << 20):
-            sha.update(chunk)
-            f.write(chunk)
-    return sha.hexdigest()
+def download(url, out, attempts=3):
+    """URL into the file OUT; the SHA-256 of what was written. A body shorter or longer than its
+    Content-Length is fetched again, ATTEMPTS times in all, then an OSError: a mirror that cuts a
+    transfer short is an outage, not a wrong archive. The hash, not the length, is the check."""
+    for _ in range(attempts):
+        sha, size = hashlib.sha256(), 0
+        with urllib.request.urlopen(url, timeout=RELEASE_TIMEOUT) as r, open(out, "wb") as f:
+            length = r.headers.get("Content-Length")
+            while chunk := r.read(1 << 20):
+                sha.update(chunk)
+                size += len(chunk)
+                f.write(chunk)
+        if length is None or int(length) == size:
+            return sha.hexdigest()
+    raise OSError(f"{url}: {size} of {length} bytes received, {attempts} times")
 
 
 def release_digest(entry):
