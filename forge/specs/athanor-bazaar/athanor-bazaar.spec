@@ -31,6 +31,10 @@ bazaar-daemon when the launcher queries its search provider.
 
 %build
 %set_build_flags
+# Bazaar's meson adds -Werror=format=2, which clang reads as -Werror=format-nonliteral: the
+# C that valac generates for bz-app-permissions.vala calls g_strdup_printf (subfolder_format, ...)
+# with a variable format. Only that diagnostic stays a warning; -Werror=format-security is kept.
+export CFLAGS="$CFLAGS -Wno-error=format-nonliteral"
 # The compiled-in path is the only main configuration Bazaar reads, so neither a user nor a
 # Flatpak override changes the hooks, blocklist or curated lists. Explicit meson commands:
 # the builder defines no %%meson, as in forge/specs/polkit.
