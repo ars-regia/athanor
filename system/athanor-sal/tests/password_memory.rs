@@ -1,10 +1,12 @@
 //! A password field's text leaves no copy in memory Sal frees, nor, once the field is cleared,
 //! in memory it still holds (doc_accessibility.md, AX4). This test binary's allocator hands out
 //! zeroed blocks, keeps a table of the blocks it has handed out, and searches every block it
-//! takes back, while the search is armed, for the start of the secret: as UTF-8, and as code
+//! takes back, while the search is armed, for the start of the secret: as UTF-8, as code
 //! points of four bytes at any stride up to 32 bytes, in order or reversed, as a shaper's
 //! records keep the characters they start from and its context keeps those before a run
-//! backwards. The tests run one at a time, so that one disarming does not blind another.
+//! backwards, and, for a secret drawn, as the glyph ids it is drawn with, which the font's
+//! character map turns back into it. The tests run one at a time, so that one disarming does
+//! not blind another.
 
 // A test-only allocator is the only way to see that no block holds a copy of the secret; it only
 // delegates to the system's allocator and reads the blocks it is handed.
@@ -12,7 +14,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use athanor_sal::{Key, Kind, PointerButton, Theme, Ui};
 
@@ -24,7 +26,25 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 static FOUND: AtomicUsize = AtomicUsize::new(0);
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// What is searched for: [`START`], or the start of the secret a test types.
-static NEEDLE: Mutex<&str> = Mutex::new(START);
+static NEEDLE: Mutex<Needle> = Mutex::new(Needle { text: START, codes: [0; 5], glyphs: None });
+
+/// The start of a secret, five characters long: its text, its code points and, when it is
+/// drawn, the glyph ids it is drawn with.
+#[derive(Clone, Copy)]
+struct Needle {
+    text: &'static str,
+    codes: [u32; 5],
+    glyphs: Option<[u32; 5]>,
+}
+
+/// The glyph ids [`START`] is drawn with, shaped once in the font Sal draws text in.
+fn start_glyphs() -> [u32; 5] {
+    static GLYPHS: OnceLock<[u32; 5]> = OnceLock::new();
+    *GLYPHS.get_or_init(|| {
+        let ids = athanor_sal::glyph_ids(START);
+        ids.try_into().expect("one glyph for each character of the start")
+    })
+}
 
 /// The blocks handed out and not yet taken back: an open-addressed table of their addresses,
 /// [`GONE`] where one was taken back, and of their sizes.
@@ -73,14 +93,20 @@ fn untrack(ptr: usize) {
     }
 }
 
-/// Whether `block` holds `needle`: as UTF-8 when `utf8`, and as code points of four bytes,
-/// little- or big-endian, in order or reversed, `stride` bytes apart for a stride of 4 to 32.
-fn holds(block: &[u8], needle: &str, utf8: bool) -> bool {
-    let bytes = needle.as_bytes();
+/// Whether `block` holds `needle`: as UTF-8 when `utf8`, and as code points, and glyph ids
+/// for one drawn, of four bytes each.
+fn holds(block: &[u8], needle: Needle, utf8: bool) -> bool {
+    let bytes = needle.text.as_bytes();
     if utf8 && block.windows(bytes.len()).any(|window| window == bytes) {
         return true;
     }
-    let count = needle.chars().count();
+    holds_values(block, &needle.codes) || needle.glyphs.is_some_and(|g| holds_values(block, &g))
+}
+
+/// Whether `block` holds `values` as numbers of four bytes, little- or big-endian, in order or
+/// reversed, `stride` bytes apart for a stride of 4 to 32.
+fn holds_values(block: &[u8], values: &[u32]) -> bool {
+    let count = values.len();
     (4..=32).step_by(4).any(|stride| {
         let span = stride * (count - 1) + 4;
         block.len() >= span
@@ -89,18 +115,15 @@ fn holds(block: &[u8], needle: &str, utf8: bool) -> bool {
                     let from = at + n * stride;
                     [block[from], block[from + 1], block[from + 2], block[from + 3]]
                 };
-                let is = |n: usize, c: char| {
-                    let c = u32::from(c);
-                    code(n) == c.to_le_bytes() || code(n) == c.to_be_bytes()
-                };
-                needle.chars().enumerate().all(|(n, c)| is(n, c))
-                    || needle.chars().rev().enumerate().all(|(n, c)| is(n, c))
+                let is = |n: usize, v: u32| code(n) == v.to_le_bytes() || code(n) == v.to_be_bytes();
+                values.iter().enumerate().all(|(n, &v)| is(n, v))
+                    || values.iter().rev().enumerate().all(|(n, &v)| is(n, v))
             })
     })
 }
 
 /// The needle, read without allocating.
-fn needle() -> &'static str {
+fn needle() -> Needle {
     *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -159,10 +182,17 @@ unsafe impl GlobalAlloc for Searching {
 #[global_allocator]
 static ALLOCATOR: Searching = Searching;
 
-/// Takes the one-at-a-time lock and searches for `start` from now on.
-fn begin(start: &'static str) -> std::sync::MutexGuard<'static, ()> {
+/// Takes the one-at-a-time lock and searches for `start` from now on, and for the glyph ids
+/// of [`START`] when `start` is it and is `drawn`.
+fn begin(start: &'static str, drawn: bool) -> std::sync::MutexGuard<'static, ()> {
     let one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = start;
+    let mut codes = [0; 5];
+    for (code, c) in codes.iter_mut().zip(start.chars()) {
+        *code = u32::from(c);
+    }
+    let glyphs = (drawn && start == START).then(start_glyphs);
+    *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Needle { text: start, codes, glyphs };
     FOUND.store(0, Ordering::SeqCst);
     one
 }
@@ -172,7 +202,7 @@ fn begin(start: &'static str) -> std::sync::MutexGuard<'static, ()> {
 /// freed meanwhile holds the start of any of them.
 #[test]
 fn a_password_typed_committed_or_set_leaves_no_copy_in_freed_memory() {
-    let _one = begin(START);
+    let _one = begin(START, false);
     let mut ui = Ui::new("Wi-Fi", Theme::default(), false);
     let field = ui.password(Ui::ROOT, "Password");
     ui.layout();
@@ -223,9 +253,10 @@ const SECRETS: [(&str, &str); 4] = [
 /// it, shows it with the eye halfway, typing the rest and drawing after each character, places
 /// the caret among the characters shown, hides them as `hide` says, then clears the field and
 /// drops the `Ui`. Returns how many live blocks held the start of the secret as code points
-/// once hidden, how many held it in any form once cleared, and how many freed blocks held it.
+/// or glyph ids once hidden, how many held it in any form once cleared, and how many freed
+/// blocks held it.
 fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize, usize) {
-    let _one = begin(start);
+    let _one = begin(start, true);
     let mut ui = Box::new(Ui::new("Lock", Theme::default(), false));
     let field = ui.trusted_password(Ui::ROOT, "Password");
     ui.layout();
@@ -277,8 +308,9 @@ fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize
 
 /// A trusted password shown by its eye, drawn, edited while shown and hidden again by the eye,
 /// by the focus leaving or by being cleared leaves no copy of its characters in memory: not in
-/// a block freed meanwhile, not in a live one once hidden, nor in any form once cleared. The
-/// characters are shaped in a context of their own, overwritten when they hide.
+/// a block freed meanwhile, not in a live one once hidden, nor in any form once cleared, the
+/// glyph ids of a Latin start included. The characters are shaped in a context of their own
+/// into one layout, both overwritten when they hide.
 #[test]
 fn a_trusted_password_shown_by_its_eye_leaves_no_copy_once_hidden() {
     assert_eq!(UNTRACKED.load(Ordering::SeqCst), 0, "every block is tracked");
@@ -296,4 +328,30 @@ fn a_trusted_password_shown_by_its_eye_leaves_no_copy_once_hidden() {
         copies.is_empty(),
         "copies (live once hidden, live once cleared, freed): {copies:#?}"
     );
+}
+
+/// The search finds what it is meant to: a copy of [`START`] left on purpose, as UTF-8, as code
+/// points and as the glyph ids it is drawn with, in a live block and once that block is freed.
+#[test]
+fn the_search_finds_a_copy_left_on_purpose() {
+    let _one = begin(START, true);
+    let glyphs = start_glyphs();
+    let copies: [(&str, Box<[u8]>); 3] = [
+        ("UTF-8", START.as_bytes().into()),
+        ("code points", START.chars().flat_map(|c| u32::from(c).to_le_bytes()).collect()),
+        ("glyph ids", glyphs.iter().flat_map(|g| g.to_be_bytes()).collect()),
+    ];
+    let before = live_holding(true);
+    let mut found = Vec::new();
+    for (what, copy) in copies {
+        let live = live_holding(true);
+        ARMED.store(true, Ordering::SeqCst);
+        let freed = FOUND.load(Ordering::SeqCst);
+        drop(copy);
+        ARMED.store(false, Ordering::SeqCst);
+        found.push((what, live, FOUND.load(Ordering::SeqCst) - freed));
+    }
+    let expected = [("UTF-8", before, 1), ("code points", before - 1, 1), ("glyph ids", before - 2, 1)];
+    assert_eq!(found, expected, "each copy found live, then freed, from {before} live");
+    assert_eq!(live_holding(true), before - 3, "none of them left");
 }

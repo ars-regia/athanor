@@ -41,6 +41,8 @@ pub use render::Error;
 pub use render::render;
 pub use shortcut::{Shortcut, ShortcutCapture};
 pub use text::TextStyle;
+#[doc(hidden)]
+pub use text::glyph_ids;
 pub use theme::{Rgba, Theme, TitleBarStyle};
 pub use tile::Tile;
 pub use wrap::Wrap;
