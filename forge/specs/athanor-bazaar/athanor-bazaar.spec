@@ -94,6 +94,7 @@ test "$fail" = 0
 %{_datadir}/dbus-1/services/io.github.kolunmi.Bazaar.service
 %{_datadir}/dbus-1/services/io.github.kolunmi.Bazaar.SearchProvider.service
 %{_datadir}/icons/hicolor/
+%dir %{_datadir}/athanor/bazaar
 %{_datadir}/athanor/bazaar/blocklist.yaml
 %{_datadir}/athanor/bazaar/config.yaml
 %{_datadir}/athanor/bazaar/curated.yaml
