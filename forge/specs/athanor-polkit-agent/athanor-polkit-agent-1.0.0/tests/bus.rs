@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 use std::{env, fs, process};
 
@@ -25,8 +25,6 @@ const AGENT: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 const LOCALE: &str = "it_IT.UTF-8";
 /// How long a report that must come may take.
 const WAIT: Duration = Duration::from_secs(10);
-/// How long the tests watch for a report that must not come.
-const QUIET: Duration = Duration::from_millis(300);
 
 const CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
 const FAILED: &str = "org.freedesktop.PolicyKit1.Error.Failed";
@@ -289,10 +287,38 @@ impl World {
         self.reports.recv_timeout(WAIT).expect("a report")
     }
 
-    /// No report comes.
-    fn quiet(&self) {
-        if let Ok(report) = self.reports.recv_timeout(QUIET) {
-            panic!("unexpected report: {report:?}");
+    /// polkitd cancels a cookie no request holds, and that cancel is the next report: nothing
+    /// that came before it reached the main loop. A positive signal in place of a wait for a
+    /// report that does not come.
+    fn probe(&self, agent: &str) {
+        assert_eq!(self.cancel(&self.polkitd, agent, "probe"), Ok(()));
+        match self.next() {
+            Report::Cancel(cookie) => assert_eq!(cookie.as_str(), "probe"),
+            other => panic!("unexpected report: {other:?}"),
+        }
+    }
+
+    /// logind's `LockedHint` turns `locked`, and that is the next report. Before the
+    /// registration, the probe that the thread has handled everything before it.
+    fn set_locked(&self, locked: bool) {
+        self.runtime.block_on(async {
+            let session = self
+                .logind
+                .object_server()
+                .interface::<_, FakeSession>(SESSION_PATH)
+                .await
+                .expect("session");
+            session.get_mut().await.locked = Some(locked);
+            session
+                .get()
+                .await
+                .locked_hint_changed(session.signal_emitter())
+                .await
+                .expect("PropertiesChanged");
+        });
+        match self.next() {
+            Report::Locked(hint) => assert_eq!(hint, locked),
+            other => panic!("unexpected report: {other:?}"),
         }
     }
 
@@ -309,6 +335,8 @@ impl World {
         assert!(self.agent().register());
         let seen = self.seen();
         assert_eq!(seen.method, "register");
+        // The hint again, then readiness.
+        assert!(matches!(self.next(), Report::Locked(_)));
         assert!(matches!(self.next(), Report::Registered));
         seen.agent
     }
@@ -320,29 +348,40 @@ impl World {
         agent: &str,
         cookie: &str,
     ) -> JoinHandle<zbus::Result<Message>> {
-        let from = from.clone();
-        let agent = agent.to_owned();
-        let cookie = cookie.to_owned();
         let identities = vec![
             identity("unix-user", "uid", 1000),
             identity("unix-group", "gid", 10),
             identity("unix-user", "uid", 0),
         ];
-        let details = HashMap::from([("polkit.subject-pid", "4242")]);
+        let details = HashMap::from([("polkit.subject-pid".to_owned(), "4242".to_owned())]);
+        let texts = [
+            "org.example.action",
+            "Authentication is required",
+            "dialog-password",
+            cookie,
+        ];
+        self.begin_with(from, agent, texts.map(str::to_owned), details, identities)
+    }
+
+    /// `BeginAuthentication` with the action id, message, icon name and cookie of `texts`.
+    fn begin_with(
+        &self,
+        from: &Connection,
+        agent: &str,
+        texts: [String; 4],
+        details: HashMap<String, String>,
+        identities: Vec<PolkitSubject>,
+    ) -> JoinHandle<zbus::Result<Message>> {
+        let from = from.clone();
+        let agent = agent.to_owned();
         self.runtime.spawn(async move {
+            let [action_id, message, icon_name, cookie] = texts;
             from.call_method(
                 Some(agent.as_str()),
                 OBJECT_PATH,
                 Some(AGENT),
                 "BeginAuthentication",
-                &(
-                    "org.example.action",
-                    "Authentication is required",
-                    "dialog-password",
-                    details,
-                    cookie.as_str(),
-                    identities,
-                ),
+                &(action_id, message, icon_name, details, cookie, identities),
             )
             .await
         })
@@ -389,6 +428,25 @@ impl Drop for World {
     }
 }
 
+/// Runs a test's body on a thread of its own and fails the test if the body has not ended within
+/// 30 s: a call that is never answered fails the test instead of holding the run.
+fn within_30s(body: impl FnOnce() + Send + 'static) {
+    let (done, ended) = channel();
+    let worker = std::thread::spawn(move || {
+        body();
+        let _ = done.send(());
+    });
+    match ended.recv_timeout(Duration::from_secs(30)) {
+        Ok(()) => {}
+        Err(RecvTimeoutError::Disconnected) => {
+            if let Err(panic) = worker.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Err(RecvTimeoutError::Timeout) => panic!("the test did not end within 30 s"),
+    }
+}
+
 fn identity(kind: &str, key: &str, id: u32) -> PolkitSubject {
     PolkitSubject {
         kind: kind.to_owned(),
@@ -409,180 +467,319 @@ fn error_name(error: zbus::Error) -> String {
 
 #[test]
 fn registration_waits_for_the_main_loop_and_names_the_session_the_locale_and_no_fallback() {
-    let world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    // Not dumpable yet, so not registered, and not ready.
-    assert!(
-        world.seen.recv_timeout(QUIET).is_err(),
-        "registered unasked"
-    );
-    world.quiet();
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        // Not dumpable yet, so not registered, and not ready: the thread has handled a later change
+        // of the hint, and polkitd has seen no registration.
+        world.set_locked(true);
+        assert!(world.seen.try_recv().is_err(), "registered unasked");
 
-    assert!(world.agent().register());
-    let seen = world.seen();
-    assert_eq!(seen.method, "register");
-    assert_eq!(seen.kind, "unix-session");
-    assert_eq!(seen.session_id.as_deref(), Some("c1"));
-    assert_eq!(seen.locale, LOCALE);
-    assert_eq!(seen.object_path, OBJECT_PATH);
-    assert_eq!(seen.options, vec!["fallback".to_owned()]);
-    assert_eq!(seen.fallback, Some(false));
-    // Ready only once polkitd has answered the registration.
-    assert!(matches!(world.next(), Report::Registered));
+        assert!(world.agent().register());
+        let seen = world.seen();
+        assert_eq!(seen.method, "register");
+        assert_eq!(seen.kind, "unix-session");
+        assert_eq!(seen.session_id.as_deref(), Some("c1"));
+        assert_eq!(seen.locale, LOCALE);
+        assert_eq!(seen.object_path, OBJECT_PATH);
+        assert_eq!(seen.options, vec!["fallback".to_owned()]);
+        assert_eq!(seen.fallback, Some(false));
+        // Ready only once polkitd has answered the registration, and after the hint read again.
+        assert!(matches!(world.next(), Report::Locked(true)));
+        assert!(matches!(world.next(), Report::Registered));
+    });
 }
 
 #[test]
 fn a_refused_registration_ends_the_agent_and_it_is_never_ready() {
-    let world = World::start(Some(false), true, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    assert!(world.agent().register());
-    assert_eq!(world.seen().method, "register");
-    assert!(matches!(world.next(), Report::Fatal(Fatal::NotRegistered)));
-    assert!(matches!(world.next(), Report::Fatal(Fatal::Ended)));
+    within_30s(|| {
+        let world = World::start(Some(false), true, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        assert!(world.agent().register());
+        assert_eq!(world.seen().method, "register");
+        assert!(matches!(world.next(), Report::Fatal(Fatal::NotRegistered)));
+        assert!(matches!(world.next(), Report::Fatal(Fatal::Ended)));
+    });
 }
 
 #[test]
 fn calls_in_flight_wait_for_their_own_answer_each_under_the_name_polkitd_reads() {
-    let world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    let agent = world.registered();
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
 
-    let calls: HashMap<&str, _> = ["a", "b", "c", "d"]
-        .into_iter()
-        .map(|cookie| (cookie, world.begin(&world.polkitd, &agent, cookie)))
-        .collect();
-    let mut begun: HashMap<String, Begin> = (0..4)
-        .map(|_| {
-            let begin = world.begun();
-            (begin.request.cookie.as_str().to_owned(), begin)
-        })
-        .collect();
+        let calls: HashMap<&str, _> = ["a", "b", "c", "d"]
+            .into_iter()
+            .map(|cookie| (cookie, world.begin(&world.polkitd, &agent, cookie)))
+            .collect();
+        let mut begun: HashMap<String, Begin> = (0..4)
+            .map(|_| {
+                let begin = world.begun();
+                (begin.request.cookie.as_str().to_owned(), begin)
+            })
+            .collect();
 
-    let a = &begun["a"].request;
-    assert_eq!(a.action_id, "org.example.action");
-    assert_eq!(a.message, "Authentication is required");
-    assert_eq!(a.icon_name, "dialog-password");
-    assert_eq!(
-        a.details.get("polkit.subject-pid").map(String::as_str),
-        Some("4242")
-    );
-    // The unix-group identity is not offered.
-    assert_eq!(a.identities, vec![1000, 0]);
+        let a = &begun["a"].request;
+        assert_eq!(a.action_id, "org.example.action");
+        assert_eq!(a.message, "Authentication is required");
+        assert_eq!(a.icon_name, "dialog-password");
+        assert_eq!(
+            a.details.get("polkit.subject-pid").map(String::as_str),
+            Some("4242")
+        );
+        // The unix-group identity is not offered.
+        assert_eq!(a.identities, vec![1000, 0]);
 
-    let mut take = |cookie: &str| begun.remove(cookie).expect("begun").reply;
-    let mut calls = calls;
-    let mut outcome = |cookie: &str| world.outcome(calls.remove(cookie).expect("call"));
-    // "b" completes while "a", begun first, still waits.
-    assert!(take("b").send(Answer::Completed));
-    assert_eq!(outcome("b"), Ok(()));
-    assert!(take("a").send(Answer::Cancelled));
-    assert_eq!(outcome("a"), Err(CANCELLED.to_owned()));
-    assert!(take("c").send(Answer::Failed));
-    assert_eq!(outcome("c"), Err(FAILED.to_owned()));
-    // A reply dropped unsent fails the request; it never completes it.
-    drop(take("d"));
-    assert_eq!(outcome("d"), Err(FAILED.to_owned()));
+        let mut take = |cookie: &str| begun.remove(cookie).expect("begun").reply;
+        let mut calls = calls;
+        let mut outcome = |cookie: &str| world.outcome(calls.remove(cookie).expect("call"));
+        // "b" completes while "a", begun first, still waits.
+        assert!(take("b").send(Answer::Completed));
+        assert_eq!(outcome("b"), Ok(()));
+        assert!(take("a").send(Answer::Cancelled));
+        assert_eq!(outcome("a"), Err(CANCELLED.to_owned()));
+        assert!(take("c").send(Answer::Failed));
+        assert_eq!(outcome("c"), Err(FAILED.to_owned()));
+        // A reply dropped unsent fails the request; it never completes it.
+        drop(take("d"));
+        assert_eq!(outcome("d"), Err(FAILED.to_owned()));
+    });
 }
 
 #[test]
 fn a_cancel_reaches_the_main_loop_while_its_request_waits() {
-    let world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    let agent = world.registered();
-    let call = world.begin(&world.polkitd, &agent, "a");
-    let begin = world.begun();
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let call = world.begin(&world.polkitd, &agent, "a");
+        let begin = world.begun();
 
-    assert_eq!(world.cancel(&world.polkitd, &agent, "a"), Ok(()));
-    match world.next() {
-        Report::Cancel(cookie) => assert_eq!(cookie.as_str(), "a"),
-        other => panic!("expected a CancelAuthentication, got {other:?}"),
-    }
-    assert!(begin.reply.send(Answer::Cancelled));
-    assert_eq!(world.outcome(call), Err(CANCELLED.to_owned()));
+        assert_eq!(world.cancel(&world.polkitd, &agent, "a"), Ok(()));
+        match world.next() {
+            Report::Cancel(cookie) => assert_eq!(cookie.as_str(), "a"),
+            other => panic!("expected a CancelAuthentication, got {other:?}"),
+        }
+        assert!(begin.reply.send(Answer::Cancelled));
+        assert_eq!(world.outcome(call), Err(CANCELLED.to_owned()));
+    });
 }
 
 #[test]
 fn a_call_from_another_sender_is_denied_and_reaches_nothing() {
-    let world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    let agent = world.registered();
-    let rogue = world.runtime.block_on(World::connect(&world.bus));
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let rogue = world.runtime.block_on(World::connect(&world.bus));
 
-    let call = world.begin(&rogue, &agent, "forged");
-    // Nothing reaches the main loop: checked before the reply is awaited, since a request that
-    // reached it would wait for an answer that never comes.
-    world.quiet();
-    assert_eq!(world.outcome(call), Err(ACCESS_DENIED.to_owned()));
-    assert_eq!(
-        world.cancel(&rogue, &agent, "forged"),
-        Err(ACCESS_DENIED.to_owned())
-    );
-    world.quiet();
+        let call = world.begin(&rogue, &agent, "forged");
+        // Nothing reaches the main loop: probed before the reply is awaited, since a request that
+        // reached it would wait for an answer that never comes.
+        world.probe(&agent);
+        assert_eq!(world.outcome(call), Err(ACCESS_DENIED.to_owned()));
+        assert_eq!(
+            world.cancel(&rogue, &agent, "forged"),
+            Err(ACCESS_DENIED.to_owned())
+        );
+        world.probe(&agent);
+    });
+}
+
+#[test]
+fn a_call_before_the_registration_is_denied_even_from_polkitd() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        // The agent's connections: the unique names that are not the fakes'.
+        let fakes =
+            [&world.logind, &world.polkitd].map(|c| c.unique_name().expect("name").to_string());
+        let names = world.runtime.block_on(async {
+            zbus::fdo::DBusProxy::new(&world.polkitd)
+                .await
+                .expect("bus proxy")
+                .list_names()
+                .await
+                .expect("ListNames")
+        });
+        let agents: Vec<String> = names
+            .iter()
+            .map(ToString::to_string)
+            .filter(|name| name.starts_with(':') && !fakes.contains(name))
+            .collect();
+        assert_eq!(agents.len(), 3, "{agents:?}");
+        // The connection that serves the object refuses; the other two run no object server, so
+        // zbus never answers them, and their calls are given up after a while.
+        let outcomes: Vec<Option<Result<(), String>>> = agents
+            .iter()
+            .map(|agent| {
+                let call = world.begin(&world.polkitd, agent, "early");
+                world
+                    .runtime
+                    .block_on(tokio::time::timeout(Duration::from_secs(2), call))
+                    .ok()
+                    .map(|joined| {
+                        joined
+                            .expect("the call's task")
+                            .map(drop)
+                            .map_err(error_name)
+                    })
+            })
+            .collect();
+        let denied = outcomes
+            .iter()
+            .filter(|outcome| **outcome == Some(Err(ACCESS_DENIED.to_owned())))
+            .count();
+        assert_eq!(denied, 1, "{outcomes:?}");
+        world.set_locked(true);
+    });
+}
+
+#[test]
+fn a_request_over_lp11s_bounds_is_refused_and_reaches_nothing() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let texts = ["org.example.action", "m", "i", "big"].map(str::to_owned);
+        let details = HashMap::from([("big".to_owned(), "x".repeat(512 * 1024))]);
+        let call = world.begin_with(
+            &world.polkitd,
+            &agent,
+            texts,
+            details,
+            vec![identity("unix-user", "uid", 1000)],
+        );
+        world.probe(&agent);
+        assert_eq!(world.outcome(call), Err(FAILED.to_owned()));
+    });
+}
+
+#[test]
+fn a_request_at_lp11s_bounds_passes_the_size_gate() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let text = |c: char| c.to_string().repeat(4096);
+        let texts = [text('a'), text('m'), text('i'), text('c')];
+        let details = (0..32)
+            .map(|n| (format!("{n:0>4096}"), text('v')))
+            .collect();
+        let identities = (0..32)
+            .map(|uid| identity("unix-user", "uid", uid))
+            .collect();
+        let call = world.begin_with(&world.polkitd, &agent, texts, details, identities);
+        let begin = world.begun();
+        assert_eq!(begin.request.identities.len(), 32);
+        assert!(begin.reply.send(Answer::Failed));
+        assert_eq!(world.outcome(call), Err(FAILED.to_owned()));
+    });
+}
+
+#[test]
+fn a_request_with_no_unix_user_is_refused_and_reaches_nothing() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let texts = ["org.example.action", "m", "i", "none"].map(str::to_owned);
+        let int32_uid = PolkitSubject {
+            kind: "unix-user".to_owned(),
+            details: HashMap::from([(
+                "uid".to_owned(),
+                OwnedVariant::try_from(Variant::from(1000_i32)).expect("variant"),
+            )]),
+        };
+        let identities = vec![identity("unix-group", "gid", 10), int32_uid];
+        let call = world.begin_with(&world.polkitd, &agent, texts, HashMap::new(), identities);
+        world.probe(&agent);
+        assert_eq!(world.outcome(call), Err(FAILED.to_owned()));
+    });
 }
 
 #[test]
 fn polkitd_losing_its_name_ends_the_agent() {
-    let world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    world.registered();
-    assert!(world
-        .runtime
-        .block_on(world.polkitd.release_name(POLKITD))
-        .expect("release"));
-    assert!(matches!(world.next(), Report::Fatal(Fatal::PolkitdChanged)));
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        world.registered();
+        assert!(world
+            .runtime
+            .block_on(world.polkitd.release_name(POLKITD))
+            .expect("release"));
+        assert!(matches!(world.next(), Report::Fatal(Fatal::PolkitdChanged)));
+    });
+}
+
+#[test]
+fn polkitd_passing_its_name_to_a_new_owner_ends_the_agent() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        world.registered();
+        let successor = world.runtime.block_on(async {
+            let successor = World::connect(&world.bus).await;
+            // zbus requests with ALLOW_REPLACEMENT and REPLACE_EXISTING by default, so the name
+            // passes from the fake polkitd straight to its successor.
+            successor
+                .request_name(POLKITD)
+                .await
+                .expect("polkitd's name");
+            successor
+        });
+        assert!(matches!(world.next(), Report::Fatal(Fatal::PolkitdChanged)));
+        drop(successor);
+    });
 }
 
 #[test]
 fn polkitd_taking_its_name_after_the_agent_started_ends_nothing() {
-    // As when the registration starts polkitd through bus activation.
-    let world = World::start(Some(false), false, false);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    world
-        .runtime
-        .block_on(world.polkitd.request_name(POLKITD))
-        .expect("polkitd's name");
-    world.quiet();
-    world.registered();
+    within_30s(|| {
+        // As when the registration starts polkitd through bus activation.
+        let world = World::start(Some(false), false, false);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        world
+            .runtime
+            .block_on(world.polkitd.request_name(POLKITD))
+            .expect("polkitd's name");
+        // The thread has handled a change after the name's, and is still running.
+        world.set_locked(true);
+        world.registered();
+    });
 }
 
 #[test]
 fn the_locked_hint_is_read_at_start_and_followed() {
-    let world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    world.runtime.block_on(async {
-        let session = world
-            .logind
-            .object_server()
-            .interface::<_, FakeSession>(SESSION_PATH)
-            .await
-            .expect("session");
-        session.get_mut().await.locked = Some(true);
-        session
-            .get()
-            .await
-            .locked_hint_changed(session.signal_emitter())
-            .await
-            .expect("PropertiesChanged");
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        world.set_locked(true);
+        world.set_locked(false);
     });
-    assert!(matches!(world.next(), Report::Locked(true)));
 }
 
 #[test]
 fn a_locked_hint_that_cannot_be_read_counts_as_locked() {
-    let world = World::start(None, false, true);
-    assert!(matches!(world.next(), Report::Locked(true)));
+    within_30s(|| {
+        let world = World::start(None, false, true);
+        assert!(matches!(world.next(), Report::Locked(true)));
+    });
 }
 
 #[test]
 fn closing_unregisters_the_agent() {
-    let mut world = World::start(Some(false), false, true);
-    assert!(matches!(world.next(), Report::Locked(false)));
-    let agent = world.registered();
-    world.agent.take().expect("the agent runs").close();
-    let seen = world.seen();
-    assert_eq!(seen.method, "unregister");
-    assert_eq!(seen.agent, agent);
-    assert_eq!(seen.kind, "unix-session");
-    assert_eq!(seen.session_id.as_deref(), Some("c1"));
-    assert_eq!(seen.object_path, OBJECT_PATH);
+    within_30s(|| {
+        let mut world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        world.agent.take().expect("the agent runs").close();
+        let seen = world.seen();
+        assert_eq!(seen.method, "unregister");
+        assert_eq!(seen.agent, agent);
+        assert_eq!(seen.kind, "unix-session");
+        assert_eq!(seen.session_id.as_deref(), Some("c1"));
+        assert_eq!(seen.object_path, OBJECT_PATH);
+    });
 }

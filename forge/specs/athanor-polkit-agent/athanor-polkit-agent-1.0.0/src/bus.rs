@@ -57,7 +57,7 @@ use zbus::names::{ErrorName, OwnedUniqueName};
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, Message, OwnedVariant, Variant};
 
-use crate::queue::{Cookie, Request};
+use crate::queue::{Cookie, Request, MAX_DETAILS, MAX_IDENTITIES, MAX_TEXT_BYTES};
 
 /// The system bus socket, fixed: `Builder::system()` would honour `DBUS_SYSTEM_BUS_ADDRESS`,
 /// which a process of the user can set for a unit through the user manager's environment, and
@@ -76,6 +76,28 @@ const SESSION: &str = "org.freedesktop.login1.Session";
 
 /// How long a call on the system bus may take, as the lock bounds its own.
 pub const ASK: Duration = Duration::from_secs(2);
+
+/// The bytes one identity of a `BeginAuthentication` may take on the wire. polkitd's largest,
+/// `("unix-user", {"uid": <uint32>})`, takes 40; one text bound each leaves room for any other
+/// kind polkit may send, which the agent drops.
+const MAX_IDENTITY_BYTES: usize = MAX_TEXT_BYTES;
+
+/// The longest body of a `BeginAuthentication` within LP11's bounds (`queue.rs`), with D-Bus's
+/// framing (signature `sssa{ss}sa(sa{sv})`): a string is its 4-byte length, its bytes, a NUL and
+/// at most 3 bytes of padding, so at most `MAX_TEXT_BYTES + 8`; an array adds its 4-byte length
+/// and at most 4 bytes of padding to the 8-byte alignment of its elements, and each dict entry
+/// or struct at most 7 bytes of padding before it, counted as 8:
+/// - the action id, the message, the icon name and the cookie: 4 × (4096 + 8) = 16,416;
+/// - the details: 8 + 32 × (8 + 2 × (4096 + 8)) = 262,920;
+/// - the identities: 8 + 32 × 4096 = 131,080;
+///
+/// 410,416 bytes in all. A longer body is refused with `Failed` before the agent keeps or hands
+/// on any of it (LP11). It is checked in the handler, which zbus calls once it has read the whole
+/// message and deserialised its arguments: the gate bounds what the agent holds and queues, not
+/// that transient read, which the system bus's own maximum message size bounds.
+const MAX_BEGIN_BODY: usize = 4 * (MAX_TEXT_BYTES + 8)
+    + (8 + MAX_DETAILS * (8 + 2 * (MAX_TEXT_BYTES + 8)))
+    + (8 + MAX_IDENTITIES * MAX_IDENTITY_BYTES);
 
 /// What the bus thread tells the main loop.
 #[derive(Debug)]
@@ -332,7 +354,12 @@ async fn run(
                         return Ok(Some(Fatal::NotRegistered));
                     }
                 }
-                if !outbox.send(Report::Registered) {
+                // The session's changes were not read while the registration was awaited: the
+                // hint is read again before the agent is ready, so that its first request is
+                // gated on the hint of now.
+                if !outbox.send(Report::Locked(locked_hint(&session).await))
+                    || !outbox.send(Report::Registered)
+                {
                     break;
                 }
             }
@@ -462,6 +489,25 @@ impl Agent {
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(), Refusal> {
         self.check(&header)?;
+        let body = header.primary().body_len();
+        if usize::try_from(body).map_or(true, |body| body > MAX_BEGIN_BODY) {
+            eprintln!(
+                "<4>athanor-polkit-agent: a request of {body} bytes, over LP11's bounds, refused"
+            );
+            return Err(Refusal::Failed);
+        }
+        let users = unix_users(&identities);
+        if users.len() < identities.len() {
+            eprintln!(
+                "<4>athanor-polkit-agent: {} of {} identities offered are not a unix-user with a uid, and are not offered",
+                identities.len().saturating_sub(users.len()),
+                identities.len()
+            );
+        }
+        if users.is_empty() {
+            eprintln!("<4>athanor-polkit-agent: a request with no unix-user identity, refused");
+            return Err(Refusal::Failed);
+        }
         let (reply, answer) = oneshot::channel();
         let request = Request {
             cookie: Cookie::new(cookie),
@@ -469,7 +515,7 @@ impl Agent {
             message,
             icon_name,
             details,
-            identities: unix_users(&identities),
+            identities: users,
         };
         if !self.outbox.send(Report::Begin(Begin {
             request,
@@ -485,6 +531,13 @@ impl Agent {
         }
     }
 
+    /// polkitd sends a cancel only for a request whose `BeginAuthentication` it sent earlier on
+    /// the same connection, and the bus keeps that order. zbus hands each call to a task of its
+    /// own, spawned in arrival order on this one-threaded runtime, and a `BeginAuthentication`
+    /// reports its request before its first wait; that a task spawned first runs first is how
+    /// Tokio's current-thread scheduler behaves, not a promise it documents. The main loop
+    /// therefore takes a cancel for a cookie its queue does not hold as one for a request that
+    /// has already ended, and drops it.
     async fn cancel_authentication(
         &self,
         cookie: String,
@@ -500,8 +553,8 @@ impl Agent {
 }
 
 /// The uids of the `unix-user` identities among `identities`. Any other identity, or one whose
-/// `uid` is not polkit's `uint32`, is not offered: the agent authenticates a user, whose name is
-/// the helper's first line.
+/// `uid` is not polkit's `uint32` (polkitd itself refuses another type), is not offered: the
+/// agent authenticates a user, whose name is the helper's first line.
 fn unix_users(identities: &[PolkitSubject]) -> Vec<u32> {
     identities
         .iter()
@@ -544,5 +597,16 @@ impl zbus::DBusError for Refusal {
 
     fn create_reply(&self, call: &Header<'_>) -> zbus::Result<Message> {
         Message::error(call, self.name()).build(&(self.text(),))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_begin_body_is_the_arithmetic_its_comment_shows() {
+        assert_eq!(MAX_BEGIN_BODY, 16_416 + 262_920 + 131_080);
+        assert_eq!(MAX_BEGIN_BODY, 410_416);
     }
 }
