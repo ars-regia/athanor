@@ -486,11 +486,26 @@ class ReleaseAnchor(unittest.TestCase):
                 self.assertEqual(len(self.problems(f"ARG B={self.FEDORA}:45@{OLD}\nFROM {ref}\n")), 1)
         self.assertEqual(self.problems(f"ARG B={self.FEDORA}:45@{NEW}\nFROM ${{B}}\n"), [])
 
-    def test_a_name_left_to_a_variable_is_refused(self):
-        for text in ("ARG B\nFROM ${B}\n", "ARG REG\nFROM ${REG}/fedora:45\n"):
+    def test_a_from_that_is_one_variable_with_no_default_is_the_build_script_s(self):
+        for text in ("ARG B\nFROM ${B}\n", "ARG B\nFROM $B AS b\n", "FROM ${B}\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(text), [])
+
+    def test_a_variable_inside_a_name_is_refused(self):
+        for text in ("ARG REG\nFROM ${REG}/fedora:45\n", "ARG REG\nFROM quay.io/${REG}:45\n", "ARG N\nFROM registry.fedoraproject.org/${N}\n"):
             with self.subTest(text=text):
                 self.assertEqual(len(self.problems(text)), 1)
         self.assertEqual(self.problems(f"ARG REG\nFROM ${{REG}}/athanor-forge-tier1-repo@{OLD}\n"), [])
+
+    def test_a_variable_whose_default_names_fedora_is_read(self):
+        for text in ("ARG B=fedora:45\nFROM ${B}\n", "ARG B=quay.io/fedora/fedora-minimal:45\nFROM $B\n", "FROM ${B:-fedora:45}\n"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.problems(text)), 1)
+
+    def test_an_unresolvable_reference_outside_from_is_refused(self):
+        for text in ("ARG B\nFROM scratch\nCOPY --from=${B} /a /b\n", "ARG B\nFROM scratch\nRUN --mount=type=bind,from=$B,target=/f true\n"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.problems(text)), 1)
 
     def test_copy_from_an_image_is_read(self):
         self.assertEqual(len(self.problems(f"FROM scratch\nCOPY --from={self.FEDORA}:45@{OLD} /etc/os-release /x\n")), 1)

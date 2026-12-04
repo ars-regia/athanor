@@ -601,7 +601,11 @@ def image_references(text):
     """Every image a build file pulls, lowercase: the image of each FROM that is not an earlier
     stage or scratch, of each COPY or ADD --from= and of each RUN --mount=...,from=, after line
     continuations are joined and the ARG defaults declared above it are substituted. A variable
-    with no default is left as it is, for the caller to refuse."""
+    with no default is left as it is, for the caller to refuse, except a FROM that is exactly one
+    such variable, `${VAR}` or `$VAR` (the maintainer's decision of 2026-12-04): its image is the
+    build script's to give, such as an image ID of an earlier build, and no text of the file
+    can name fedora in it. A variable inside a name, or one whose default names an image, is
+    still read."""
     args, stages, found = {}, {"scratch"}, []
 
     def substitute(word):
@@ -627,7 +631,8 @@ def image_references(text):
                 args[name] = substitute(default) if eq else args.get(name)
         elif word == "FROM":
             words = [w for w in words if not w.startswith("--")]
-            if words:
+            bare = words and re.fullmatch(r"\$\{[A-Za-z_]\w*\}|\$[A-Za-z_]\w*", words[0])
+            if words and not (bare and "$" in substitute(words[0])):
                 image(words[0])
             if len(words) == 3 and words[1].upper() == "AS":
                 stages.add(words[2].lower())
