@@ -29,19 +29,36 @@ WATCH_FILE = "upstream-watch.json"
 VERSION = re.compile(r"^\d+(\.\d+)*$")
 
 
+# The GitLab hosts a watch entry may name: the API answer decides the version a build takes.
+GITLAB_HOSTS = {"gitlab.com", "gitlab.gnome.org"}
+
+
+class _RedirectWithoutToken(urllib.request.HTTPRedirectHandler):
+    """urllib forwards Authorization to the host of a redirect: drop it off api.github.com."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlparse(newurl).hostname != "api.github.com":
+            new.remove_header("Authorization")
+        return new
+
+
 def fetch_json(url):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     token = os.environ.get("GH_TOKEN")
     # The GitHub token goes to GitHub only, never to a GitLab host a watch entry names.
     if token and urllib.parse.urlparse(url).hostname == "api.github.com":
         req.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(req, timeout=30) as response:
+    opener = urllib.request.build_opener(_RedirectWithoutToken)
+    with opener.open(req, timeout=30) as response:
         return json.load(response)
 
 
 def release_url(repo, host=None):
     """The API URL of the latest release; GitLab's permalink redirects to it."""
     if host:
+        if host not in GITLAB_HOSTS:
+            raise ValueError(f"{repo}: host {host!r} is not one of {sorted(GITLAB_HOSTS)}")
         project = urllib.parse.quote(repo, safe="")
         return f"https://{host}/api/v4/projects/{project}/releases/permalink/latest"
     return f"https://api.github.com/repos/{repo}/releases/latest"

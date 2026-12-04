@@ -63,7 +63,7 @@ class UpdaterTest(unittest.TestCase):
                 [
                     {
                         "repo": "World/demo",
-                        "host": "gitlab.example.org",
+                        "host": "gitlab.com",
                         "spec": "specs/athanor-demo/athanor-demo.spec",
                     }
                 ]
@@ -79,31 +79,49 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(
             urls,
             [
-                "https://gitlab.example.org/api/v4/projects/World%2Fdemo/releases/permalink/latest"
+                "https://gitlab.com/api/v4/projects/World%2Fdemo/releases/permalink/latest"
             ],
         )
         self.assertIn(
-            "https://gitlab.example.org/World/demo/-/releases/v1.4.0",
+            "https://gitlab.com/World/demo/-/releases/v1.4.0",
             self.report.read_text(),
         )
-        os.environ["GH_TOKEN"] = "secret"
-        try:
-            seen = []
 
-            def opener(req, timeout):
+    def test_unlisted_gitlab_host_fails(self):
+        with self.assertRaises(ValueError):
+            updater.release_url("World/demo", "gitlab.example.org")
+
+    def test_redirect_off_github_carries_no_token(self):
+        handler = updater._RedirectWithoutToken()
+        req = updater.urllib.request.Request(
+            "https://api.github.com/x", headers={"Authorization": "Bearer abc"}
+        )
+        for target, kept in (
+            ("https://gitlab.gnome.org/y", False),
+            ("https://api.github.com/y", True),
+        ):
+            new = handler.redirect_request(req, None, 302, "Found", {}, target)
+            self.assertEqual(new.has_header("Authorization"), kept, target)
+
+    def test_token_is_sent_to_github_only(self):
+        os.environ["GH_TOKEN"] = "abc"
+        seen = []
+
+        class Opener:
+            def open(self, req, timeout):
                 seen.append(req.get_header("Authorization"))
                 raise OSError("stop")
 
-            real = updater.urllib.request.urlopen
-            updater.urllib.request.urlopen = opener
-            try:
+        real = updater.urllib.request.build_opener
+        updater.urllib.request.build_opener = lambda *a: Opener()
+        try:
+            for url in ("https://gitlab.gnome.org/a", "https://api.github.com/a"):
                 with self.assertRaises(OSError):
-                    updater.fetch_json(urls[0])
-            finally:
-                updater.urllib.request.urlopen = real
-            self.assertEqual(seen, [None])
+                    updater.fetch_json(url)
         finally:
+            updater.urllib.request.build_opener = real
             del os.environ["GH_TOKEN"]
+        self.assertEqual(seen, [None, "Bearer abc"])
 
     def test_current_or_older_release_changes_nothing(self):
         for tag in ("v1.3.0", "1.2.9"):
