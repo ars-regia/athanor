@@ -8,7 +8,7 @@
 # build.sh then only checks with `dnf builddep` with every repository disabled. The same
 # RPMs at every build, so the same pins give the same kernel. lock.sh generate rewrites
 # the lock when this base or the pinned SRPM change. Build context: forge/specs/azoth.
-FROM registry.fedoraproject.org/fedora:45@sha256:9a25fbd290b867469a9da1ba235b81a41fdde57e007532efb25c34ccde0442ed
+FROM registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3
 
 # No weak dependencies and no cache: the image stays minimal.
 RUN printf 'install_weak_deps=False\nkeepcache=False\n' >> /etc/dnf/dnf.conf

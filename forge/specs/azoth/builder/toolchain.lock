@@ -1,4 +1,4 @@
-# base: registry.fedoraproject.org/fedora:45@sha256:9a25fbd290b867469a9da1ba235b81a41fdde57e007532efb25c34ccde0442ed
+# base: registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3
 # kernel: 7.3.6-300.fc45
 # inputs: b0cfec56625e7ce792b3f93d1e427f8a57c5b72b8bcb7f611471d8c796450762
 # key: 4f50a6114cd5c6976a7f1179655a4b02f577861e
@@ -42,7 +42,9 @@ e21025c75b8f568dba0697878b8d31244cf537516b136d83acb86016c9d44611  efivar-libs-39
 46c498fc255dada98dfb250cfde0cd9c46b0e3e3855df643879db3b04ed23c64  elfutils-0.197-1.fc45.x86_64.rpm  elfutils/0.197/1.fc45
 86ca56dc35a1ca90a60ae458f627dbb3f440425ac8d80fa185bb6ebb8ce249df  elfutils-debuginfod-client-0.197-1.fc45.x86_64.rpm  elfutils/0.197/1.fc45
 e3887d091bec0042d38db6b7cf3a4cab33b84834d9a06c653b64e9acd7b25265  elfutils-devel-0.197-1.fc45.x86_64.rpm  elfutils/0.197/1.fc45
+c74c8a9b5e0b9b4f7a07e0cada0be8fdddabf3718d50f2496f90a00f0f8748bd  elfutils-libelf-0.197-1.fc45.x86_64.rpm  elfutils/0.197/1.fc45
 99ed1ff46b36d18bc977cdc29df845f88403877903befe786b81b9c00eada561  elfutils-libelf-devel-0.197-1.fc45.x86_64.rpm  elfutils/0.197/1.fc45
+4a1196bc36a8ddae162d17d8158c52c137a027e7811d643b31da64ab04354bda  elfutils-libs-0.197-1.fc45.x86_64.rpm  elfutils/0.197/1.fc45
 2741c6b8b48512d305202307aaa0a6d739d16bc30df2ec63878c2bc62918c1a9  erlang-srpm-macros-0.4.2-1.fc45.noarch.rpm  erlang-rpm-macros/0.4.2/1.fc45
 8e94a14880241d9eff840418124dcee0f862bd18356c85a5212fea4abed93773  expat-2.9.0-1.fc45.x86_64.rpm  expat/2.9.0/1.fc45
 5acf10f9d7244f5e07b31eb0aeeaa3e8fe9037e5bfb510c6424ca6d2b4c55d90  file-5.48-3.fc45.x86_64.rpm  file/5.48/3.fc45
@@ -62,8 +64,11 @@ ba32e62acc048c6686d47157d34886fa5e5d6d535b4c5763cf84643f79e70d56  ghc-srpm-macro
 120efff9f0052f4e8f84a5e464491e0b8452c8031f64ec8a76e9e5ffe1b71065  git-2.56.1-1.fc45.x86_64.rpm  git/2.56.1/1.fc45
 eafa447ba78b1abc426c1b7c1b2971b8641216135c53c7df81885d2e6bd7088e  git-core-2.56.1-1.fc45.x86_64.rpm  git/2.56.1/1.fc45
 7a6a20cb68584ffe77163dc047ddec77f57951f05e67d4a9e69bc5323d1ed628  git-core-doc-2.56.1-1.fc45.noarch.rpm  git/2.56.1/1.fc45
+8d6ec366a92f423acdc112c722b6ee9f81723fbcc6d60615401a09ec7fd0b007  glibc-2.44-2.fc45.x86_64.rpm  glibc/2.44/2.fc45
+df314456af481691c0212028dfd000a51a8ee9c51a3ef2fc4e67d136ec457e5c  glibc-common-2.44-2.fc45.x86_64.rpm  glibc/2.44/2.fc45
 6be4a896d3b9ff68884de273758d0ee66a0c5bf46677fbac2d7f5945bc8db203  glibc-devel-2.44-2.fc45.x86_64.rpm  glibc/2.44/2.fc45
 7e9fac7dd85d15f70486c0f69d2df01df5d8ae065a2f1079fd5f40eee908e714  glibc-gconv-extra-2.44-2.fc45.x86_64.rpm  glibc/2.44/2.fc45
+a33df1c38aeaec9a07a16e3a762f77242086c8ecb8c17b493d4a83f8c2c481c2  glibc-minimal-langpack-2.44-2.fc45.x86_64.rpm  glibc/2.44/2.fc45
 400ce30100ddcae15c15184389a82875c4fcfab3823fe1a64fa9dc26f61c3185  glibc-static-2.44-2.fc45.x86_64.rpm  glibc/2.44/2.fc45
 1661266fa47f369bbe65321cd25b29a20b45c9f8313105f7a1d0d3c791e4fd55  gnat-srpm-macros-7-3.fc45.noarch.rpm  gnat-srpm-macros/7/3.fc45
 6961d447327ee77c549850822aff95e30a9298eb896ccc41bbc9bc5050031898  gnome-srpm-macros-1.0-2.fc45.noarch.rpm  gnome-srpm-macros/1.0/2.fc45
@@ -89,7 +94,9 @@ f60185f59fd07110c3cab4bfac145853191af5af12e3db8f1878b032299f1a42  libaio-0.3.111
 623c4e2284a3f4fd772b4f82a77ff5e57408013bd617cc93e17ff0f3e90831b3  libdwarves1-1.32-1.fc45.x86_64.rpm  dwarves/1.32/1.fc45
 90141313c7c0d632574ac138786c2a1fff7d9bbe70e881ff3ea858b58511fcbe  libedit-3.1-60.20260512cvs.fc45.x86_64.rpm  libedit/3.1/60.20260512cvs.fc45
 79b0936d99edc3929da67bee959d6b685aee14fede80979c7de11c0e7ec0f1a3  libfdisk-2.42.4-1.fc45.x86_64.rpm  util-linux/2.42.4/1.fc45
+57fc410c4b5939d5f85d42f90c5f0ab3514dbb74c965de1de7e3ac0d1374d606  libgcc-16.2.1-3.fc45.x86_64.rpm  gcc/16.2.1/3.fc45
 b751bc432c027f110d505993e3123e4150510c18298b28c595a786b37c066290  libgit2_1.9-1.9.7-3.fc45.x86_64.rpm  libgit2_1.9/1.9.7/3.fc45
+33fb75d8b41fe17386154e07ce4e1d181ef16ea59edef254e90a69ecfaf911e1  libgomp-16.2.1-3.fc45.x86_64.rpm  gcc/16.2.1/3.fc45
 d5167435ec8aa1f46a3b41c659ea9c4e856c0972e29566578237ad4b9ef9dfbc  libkcapi-1.5.1-2.fc45.x86_64.rpm  libkcapi/1.5.1/2.fc45
 61fd39248581807e2e012a291328283b03dcc7e3e91b736d8b6d3099fdc768db  libkcapi-hasher-1.5.1-2.fc45.x86_64.rpm  libkcapi/1.5.1/2.fc45
 ff25e757383e3ba7c4c2dbb651ac7888bb181df6df1e3afc65e247d0b8849700  libkcapi-hmaccalc-1.5.1-2.fc45.x86_64.rpm  libkcapi/1.5.1/2.fc45
@@ -102,10 +109,12 @@ a10e3b932cb5eb364ec5123af8cec38ae05a8b5bde9c620f1f631c88dcc71c27  libseccomp-2.6
 1a5aafb9d81997c4b03ea9af34070b1100177c5c6849279a43576b36f3d021d1  libselinux-utils-3.11-5.fc45.x86_64.rpm  libselinux/3.11/5.fc45
 df11bff2ee290db74fc8525d076d4d9287d993ce1fc59600c087607090859f35  libss-1.47.4-2.fc45.x86_64.rpm  e2fsprogs/1.47.4/2.fc45
 3c991b398068bf2a069919b95720e4d959f5610a8a2e4df4b23a29c9766345ed  libssh2-1.11.1-10.fc45.x86_64.rpm  libssh2/1.11.1/10.fc45
+c4256a01fab863cecadd3aaf24b015902ac4f3b841924550d788017e28aa2d9a  libstdc++-16.2.1-3.fc45.x86_64.rpm  gcc/16.2.1/3.fc45
 828b507f240cc46b11226d7edcbd5de63d5b8007337169a138fa4ac34cf05593  libstdc++-devel-16.2.1-3.fc45.x86_64.rpm  gcc/16.2.1/3.fc45
 3b6d7961c3f02338558a4666e9544af05c46f4bbfcce39be040b1ef997b5f1a6  libxcrypt-devel-4.5.2-4.fc45.x86_64.rpm  libxcrypt/4.5.2/4.fc45
 614f4cfef42f9989cf765d7f0b1eea9e615e5506139a7b55b3f7ae091b0ee0c9  libxcrypt-static-4.5.2-4.fc45.x86_64.rpm  libxcrypt/4.5.2/4.fc45
 c86a7e7df72ba81657ff838ec33af1ea2b52ad49f9ad1511407108685e9435f9  libxkbcommon-1.13.1-4.fc45.x86_64.rpm  libxkbcommon/1.13.1/4.fc45
+53be9e9c4553ab13559847b9582787452cc4b43eecda4cf891a81d641bcc9ab2  libzstd-1.6.0-1.fc45.x86_64.rpm  zstd/1.6.0/1.fc45
 773e6b6f5dc77934e904de96c098567e1902a175c38b0cef9b38f6074ea8f772  libzstd-devel-1.6.0-1.fc45.x86_64.rpm  zstd/1.6.0/1.fc45
 98559f70930cc1c414e4ea28f778bc1e7b21f0f87b321dc870a6a299f53ac4e2  linkdupes-0.7.3-3.fc45.x86_64.rpm  rust-add-determinism/0.7.3/3.fc45
 ad1aa4dae6b4039ca161d78ea8c97c8161f789a0113f05f1094419d877ef1f35  lld-23.1.6-1.fc45.x86_64.rpm  llvm/23.1.6/1.fc45
@@ -232,8 +241,8 @@ eb4285c084682a8cf0c1494ee9a95de59e59dfb999007e0ec958029352521c82  pesign-116-9.f
 86c81c3767c2c6e4e31717f2d7301fdac652f893408029b3efa3a4ddfa25f393  pkgconf-pkg-config-2.5.1-2.fc45.x86_64.rpm  pkgconf/2.5.1/2.fc45
 fb23bbe2b3ad4cb35c8de0bb3a69283d4c466d82709f65bd2a8fca8a9c1eca5c  policycoreutils-3.11-2.fc45.x86_64.rpm  policycoreutils/3.11/2.fc45
 aab3a268f588b61ad8ac7fd6d777b91f55ebc6b59796cec7859c19db9d7f5777  procps-ng-4.0.6-2.fc45.x86_64.rpm  procps-ng/4.0.6/2.fc45
-ec71320fe967e9940603ea4d142905014c953155ed52605c7ab8bced875a9323  pyproject-rpm-macros-1.24.0-1.fc45.noarch.rpm  pyproject-rpm-macros/1.24.0/1.fc45
-6411e0735fec28065ef7b08137c0354e90f124d4111b9dcc27f37df470ec8010  pyproject-srpm-macros-1.24.0-1.fc45.noarch.rpm  pyproject-rpm-macros/1.24.0/1.fc45
+70c3d58a1c90cc3a835b4b379f74183b3a674b1934720690e67f8cbe7daec585  pyproject-rpm-macros-1.24.1-1.fc45.noarch.rpm  pyproject-rpm-macros/1.24.1/1.fc45
+7bfea30f6f66794762c02a856f733ba674bae23a653a0d1c7b66080226c1d11c  pyproject-srpm-macros-1.24.1-1.fc45.noarch.rpm  pyproject-rpm-macros/1.24.1/1.fc45
 f93313670cd7a8116c52a828bffff6ff40a8861695ec53893e492155c08bbe2f  python-pip-wheel-26.1.2-5.fc45.noarch.rpm  python-pip/26.1.2/5.fc45
 34d41219b4210e7bc383e9dd2341ef37dfdbd8677fc2550ce4aad61b82d79dba  python-rpm-macros-3.15-2.fc45.noarch.rpm  python-rpm-macros/3.15/2.fc45
 de405f8e5f3f90b5bf6e787c19d9bbbbdf7e166281a06694f014a64293182d1c  python-srpm-macros-3.15-2.fc45.noarch.rpm  python-rpm-macros/3.15/2.fc45
@@ -272,10 +281,11 @@ fec5d3036c0592185ed8942b58d7735da8b4319ed2f5857ee1cd314e38171ca1  rust-src-1.100
 a58ce1036c27ac26fba581e590a1776cbfdaa4185ef08c6f36944ceb40b3bb66  rust-srpm-macros-28.5-2.fc45.noarch.rpm  cargo-rpm-macros/28.5/2.fc45
 35f58252e68cedeefffc3e6833195dcf18e70b28c54c3f490a3cf51d528eeb34  rust-std-static-1.100.0-1.fc45.x86_64.rpm  rust/1.100.0/1.fc45
 e3a75d3d20ef030677e0b4a83a97308c08cf68e8de0a431c490e61bceae0d62d  rustfmt-1.100.0-1.fc45.x86_64.rpm  rust/1.100.0/1.fc45
-4f23dbe6895417ef8745e7f6078b1c0875f572f1fb1002f1d89786aa1ed4b896  selinux-policy-45.26-1.fc45.noarch.rpm  selinux-policy/45.26/1.fc45
-65b85bcde392f2df58034a71df9b97a2ab169ac049efa3714d374247e207eb81  selinux-policy-targeted-45.26-1.fc45.noarch.rpm  selinux-policy/45.26/1.fc45
+0a16d760afc272dca434ebd0403353c63630a98bfe45598cf55f87fb6fa41f66  selinux-policy-45.27-1.fc45.noarch.rpm  selinux-policy/45.27/1.fc45
+a503254b209022e77a3a5213f34c00c41d975682f72cbcdcc2cd3ee29e03f9a2  selinux-policy-targeted-45.27-1.fc45.noarch.rpm  selinux-policy/45.27/1.fc45
 d11e0c6e73894bc42c04c22f608ad14b58bb191583523814b8505ff7f32f9170  systemd-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 812f650f28a9d3527e36884f5422a43bbeb2f858d411a837af5dc1f17434c4c0  systemd-boot-unsigned-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
+4bf1fbda6fb652a2fa8d55b1dab586a56a4653864fff1ed261f6ec0c7b1c0b7a  systemd-libs-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 2b50b33fd6dbf0dfe5d7dc64227444e7d8c7f19350dfcbcfcf0b8d3296a26b61  systemd-rpm-macros-262.2-1.fc45.noarch.rpm  systemd/262.2/1.fc45
 01103270d9eae009702a8d96069de6af9cbc351bb75bfc97214c82fd329c44fe  systemd-shared-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 dc2eb9ced2466c3f4b98df199c01b7aeaa7b0d3348d0c7c3a0e1de28d189c111  systemd-udev-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
@@ -283,6 +293,7 @@ e956e5ab1b295022a56c568d37a96451d687dae8116281b3205454dac6f79206  systemd-ukify-
 e925092ae63dea4810d1b98236af3ce060cc910b3524d1305868107c4db93abb  systemtap-sdt-devel-5.6-2.fc45.x86_64.rpm  systemtap/5.6/2.fc45
 de9c357c4a1cc91b904a64a7762cf98f70984568f06f3d4264ccceca5fa41be5  systemtap-sdt-dtrace-5.6-2.fc45.x86_64.rpm  systemtap/5.6/2.fc45
 dd8851d78a2c0a8df625353b515bc4a1d92a606bf184cd1b14adaaf3608ff79f  tpm2-tools-5.8-1.fc45.x86_64.rpm  tpm2-tools/5.8/1.fc45
+9ab26accf2d55ba2b08df16ec9244a57c61085cb3b2968d2c2164e67b37bf735  tpm2-tss-4.2.3-1.fc45.x86_64.rpm  tpm2-tss/4.2.3/1.fc45
 30547873ac0a4451b0e218431c5a4e4cbdbcaa6ddfe93b77f259954c60c4c5c0  tpm2-tss-fapi-4.2.3-1.fc45.x86_64.rpm  tpm2-tss/4.2.3/1.fc45
 59546a786f686d3d40749525b990e94872d97aa7de06964d27ab436f736d3410  tree-sitter-srpm-macros-0.4.6-2.fc45.noarch.rpm  tree-sitter-srpm-macros/0.4.6/2.fc45
 bcc959eb44aad1c77760ea27a217f559f2f0271a786206ca33a48da654bc1e2b  unzip-6.0-71.fc45.x86_64.rpm  unzip/6.0/71.fc45

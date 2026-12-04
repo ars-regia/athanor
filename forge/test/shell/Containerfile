@@ -11,9 +11,9 @@ ARG FORGE_REGISTRY
 ARG TIER2_DIGEST=sha256:165f5a375c258843596e78abbd7cde3cc5f2b7484e1734459b7713c07cda012c
 FROM ${FORGE_REGISTRY}/athanor-forge-tier2-repo@${TIER2_DIGEST} AS tier2-repo
 
-FROM registry.fedoraproject.org/fedora:45@sha256:01f161e3776a4032437618baff61192baf51c00a34d17577f9789fed59fc0fdc AS rig-fresh
+FROM registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3 AS rig-fresh
 
-RUN dnf5 -y install --setopt=install_weak_deps=False \
+RUN dnf5 -y upgrade && dnf5 -y install --setopt=install_weak_deps=False \
       cosmic-comp cosmic-panel cosmic-applets cosmic-settings cosmic-settings-daemon \
       cosmic-randr cosmic-icon-theme adwaita-icon-theme hicolor-icon-theme \
       mesa-dri-drivers mesa-libEGL mesa-libGL mesa-libgbm libxkbcommon \
