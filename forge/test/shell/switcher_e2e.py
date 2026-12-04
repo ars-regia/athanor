@@ -16,6 +16,9 @@ cc-probe as rig-cc-probe.service. Each expectation is printed; the script exits 
 - 100 calls more open and close the card 100 times: the switcher's WAYLAND_DEBUG trace holds a
   layer surface made and destroyed for each, no protocol error, and the switcher still owns its
   name (OV27 item 1, acceptance item 12).
+- The lock state, read from a fake logind on the rig's system bus (lock_e2e.py's address):
+  before the fake owns org.freedesktop.login1 a call is refused, as a failed read counts as
+  locked; with LockedHint true a call is refused and opens no card (OV24).
 - What it does not prove: a card held open by a held modifier, its AT-SPI rows, their selection
   and focus, and the release. Alt held through wtype's virtual keyboard did not reach the card:
   it closed as on a quick press. Proving them needs the nested scene's keyboard, sway's virtual
@@ -37,6 +40,37 @@ SWITCHER = "/out/bin/athanor-switcher"
 PROBE = "/out/bin/cc-probe"
 WINDOW = str(HERE / "cc_window.py")
 TRACE = Path("/out/switcher-e2e.trace")
+LOCKED = Path("/tmp/switcher-e2e.locked")
+# logind as the switcher reads it: the user's display session and its LockedHint, which is true
+# while LOCKED holds "true". It prints "ready" once it owns the name.
+FAKE_LOGIND = """
+import sys
+from gi.repository import Gio, GLib
+SESSION = "/org/freedesktop/login1/session/c1"
+NODE = Gio.DBusNodeInfo.new_for_xml(
+    '<node><interface name="org.freedesktop.login1.User">'
+    '<property name="Display" type="(so)" access="read"/></interface>'
+    '<interface name="org.freedesktop.login1.Session">'
+    '<property name="LockedHint" type="b" access="read"/></interface></node>')
+bus = Gio.DBusConnection.new_for_address_sync(
+    "unix:path=/run/dbus/system_bus_socket",
+    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+    None, None)
+def get(_connection, _sender, _path, _interface, name):
+    if name == "Display":
+        return GLib.Variant("(so)", ("c1", SESSION))
+    with open(sys.argv[1], encoding="utf-8") as state:
+        return GLib.Variant("b", state.read().strip() == "true")
+bus.register_object("/org/freedesktop/login1/user/self", NODE.interfaces[0], None, get, None)
+bus.register_object(SESSION, NODE.interfaces[1], None, get, None)
+reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "RequestName", GLib.Variant("(su)", ("org.freedesktop.login1", 4)),
+                      GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, -1, None)
+if reply.unpack()[0] != 1:
+    raise SystemExit("org.freedesktop.login1 is owned by another process")
+print("ready", flush=True)
+GLib.MainLoop().run()
+"""
 NAME = "os.athanor.Switcher1"
 failures = []
 
@@ -136,6 +170,13 @@ def main():
         switcher = subprocess.Popen([IN_UNIT, "athanor-switcher.service", SWITCHER], env=env,
                                     stdout=subprocess.DEVNULL, stderr=trace)
     expect("the switcher owns os.athanor.Switcher1", until(owned, 10))
+    code, error = call("Next")
+    expect("without logind a call is refused: a failed read counts as locked",
+           code != 0 and "locked" in error and layer_counts()[0] == 0, (code, error))
+    LOCKED.write_text("false", encoding="utf-8")
+    logind = subprocess.Popen(["python3", "-c", FAKE_LOGIND, str(LOCKED)],
+                              stdout=subprocess.PIPE, text=True)
+    expect("the fake logind owns org.freedesktop.login1", logind.stdout.readline().strip() == "ready")
     # A window that opens is not activated without a token: each is activated as a click would.
     for number in ("2", "3"):
         subprocess.Popen(["python3", WINDOW, number], stdout=subprocess.DEVNULL,
@@ -177,6 +218,16 @@ def main():
     expect(
         "the switcher still runs and owns its name", switcher.poll() is None and owned()
     )
+
+    LOCKED.write_text("true", encoding="utf-8")
+    made_before, _, _ = layer_counts()
+    code, error = call("Next")
+    time.sleep(1)
+    expect("while LockedHint is true a call is refused and opens no card",
+           code != 0 and "locked" in error and layer_counts()[0] == made_before, (code, error))
+    LOCKED.write_text("false", encoding="utf-8")
+    logind.terminate()
+    logind.wait(timeout=10)
 
     switcher.terminate()
     switcher.wait(timeout=10)
