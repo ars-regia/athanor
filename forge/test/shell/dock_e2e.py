@@ -24,6 +24,7 @@ and athanor-dock, and the dev VM, cover them.
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -90,9 +91,12 @@ def intellihide(apply, shows, gone):
     )
     apply(layout("float", "top", "visible"))
     cover = subprocess.Popen(["python3", WINDOW, "3", "maximized"])
+    # The window's button rebuilds the island, whose buttons leave the tree for a moment: a
+    # wait for the Launcher to go would catch that. Once the window is in, the dock is drawn.
+    time.sleep(5)
     check(
         "visible: a window over the dock leaves it drawn",
-        not wait_for(gone("Launcher"), 10),
+        wait_for(shows("Launcher"), 2),
     )
     apply(layout("float", "top", "auto-hide"))
     check(
