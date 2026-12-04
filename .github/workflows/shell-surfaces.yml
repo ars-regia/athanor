@@ -30,6 +30,7 @@ on:
       - "system/athanor-preview-render/**"
       - "system/athanor-wallpaper/**"
       - "forge/specs/athanor-launcher/**"
+      - "forge/specs/athanor-library/**"
       - "system/athanor-apps/**"
       - "system/athanor-controls/**"
       - "system/athanor-services/**"
@@ -658,6 +659,45 @@ jobs:
             .scratch/shell-rig/orca-*.txt
             .scratch/shell-rig/launcher-*.png
 
+  library:
+    # doc_launcher.md, LA11: the library under athanor-sulphur, the session the switch of LA12
+    # binds; its references are its own first runs, as it has no GTK version (LA7).
+    name: Library build, accessibility, Orca and surface cases
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RIG_COMPOSITOR: athanor
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rig image
+        run: bash forge/test/shell/rig.sh build-image
+      - name: Build and test the library and check the DT_NEEDED order
+        run: bash forge/test/shell/rig.sh build-library
+      - name: Build and test athanor-sulphur
+        run: bash forge/test/shell/rig.sh build-compositor
+      - name: Accessibility tree of the library
+        run: bash forge/test/shell/rig.sh atspi library
+      - name: Accessibility tree of the library in Italian
+        run: bash forge/test/shell/rig.sh atspi library it
+      - name: Library surface cases (12) against the goldens
+        run: bash forge/test/shell/rig.sh surface library
+      - name: Orca's speech on the library against its transcript
+        run: bash forge/test/shell/rig.sh orca library
+      - name: Orca's speech on the library in Italian against its transcript
+        run: bash forge/test/shell/rig.sh orca library it
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shell-rig-library
+          path: |
+            .scratch/shell-rig/*.log
+            .scratch/shell-rig/orca-*.txt
+            .scratch/shell-rig/atspi-library*.json
+            .scratch/shell-rig/library-*.png
+
   switcher:
     name: Window switcher build and end to end under athanor-sulphur
     needs: lint
@@ -690,7 +730,7 @@ jobs:
     # shell failure of the merged base is seen. A failed or cancelled job opens or updates its
     # ci-alert issue, and a success closes it (PL51). It never runs on a pull request or in the
     # merge queue, where pr.yml calls this workflow.
-    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher]
+    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, library]
     if: ${{ always() && !cancelled() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
