@@ -291,11 +291,20 @@ async fn drive(
                     // Landlock and the unit's ProtectHome= grant no write beneath
                     // ~/.config/cosmic, so this fails and is logged until OD17 step 5, the
                     // retirement step, grants cosmic-comp's override file (OD12).
-                    match athanor_sulphur_client::toggle_touchpad_override() {
-                        Ok(on) => effects
+                    // The read, the write and its fsync run on Tokio's blocking pool, not on
+                    // the thread that serves the keys.
+                    let toggled = tokio::task::spawn_blocking(
+                        athanor_sulphur_client::toggle_touchpad_override,
+                    )
+                    .await;
+                    match toggled {
+                        Ok(Ok(on)) => effects
                             .extend(core.compositor(Compositor::Touchpad(on), Instant::now())),
-                        Err(error) => {
+                        Ok(Err(error)) => {
                             tracing::warn!(%error, "cannot write cosmic-comp's touchpad override")
+                        }
+                        Err(error) => {
+                            tracing::error!(%error, "the touchpad override's task ended early")
                         }
                     }
                 }
