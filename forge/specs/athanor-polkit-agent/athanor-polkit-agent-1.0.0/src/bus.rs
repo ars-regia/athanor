@@ -95,7 +95,7 @@ const MAX_IDENTITY_BYTES: usize = MAX_TEXT_BYTES;
 /// on any of it (LP11). It is checked in the handler, which zbus calls once it has read the whole
 /// message and deserialised its arguments: the gate bounds what the agent holds and queues, not
 /// that transient read, which the system bus's own maximum message size bounds.
-const MAX_BEGIN_BODY: usize = 4 * (MAX_TEXT_BYTES + 8)
+pub const MAX_BEGIN_BODY: usize = 4 * (MAX_TEXT_BYTES + 8)
     + (8 + MAX_DETAILS * (8 + 2 * (MAX_TEXT_BYTES + 8)))
     + (8 + MAX_IDENTITIES * MAX_IDENTITY_BYTES);
 
@@ -535,9 +535,9 @@ impl Agent {
     /// the same connection, and the bus keeps that order. zbus hands each call to a task of its
     /// own, spawned in arrival order on this one-threaded runtime, and a `BeginAuthentication`
     /// reports its request before its first wait; that a task spawned first runs first is how
-    /// Tokio's current-thread scheduler behaves, not a promise it documents. The main loop
-    /// therefore takes a cancel for a cookie its queue does not hold as one for a request that
-    /// has already ended, and drops it.
+    /// Tokio's current-thread scheduler behaves, not a promise it documents; `tests/bus.rs`
+    /// sends fifty pairs back to back and checks it. The main loop therefore takes a cancel for a
+    /// cookie its queue does not hold as one for a request that has already ended, and drops it.
     async fn cancel_authentication(
         &self,
         cookie: String,
@@ -597,16 +597,5 @@ impl zbus::DBusError for Refusal {
 
     fn create_reply(&self, call: &Header<'_>) -> zbus::Result<Message> {
         Message::error(call, self.name()).build(&(self.text(),))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_longest_begin_body_is_the_arithmetic_its_comment_shows() {
-        assert_eq!(MAX_BEGIN_BODY, 16_416 + 262_920 + 131_080);
-        assert_eq!(MAX_BEGIN_BODY, 410_416);
     }
 }

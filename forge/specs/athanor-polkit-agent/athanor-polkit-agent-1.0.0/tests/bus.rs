@@ -9,12 +9,16 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs, process};
 
 use athanor_bus_api::polkit::PolkitSubject;
-use athanor_polkit_agent::bus::{Answer, Begin, Bus, Fatal, Report, OBJECT_PATH, POLKITD};
+use athanor_polkit_agent::bus::{
+    Answer, Begin, Bus, Fatal, Report, MAX_BEGIN_BODY, OBJECT_PATH, POLKITD,
+};
 use tokio::runtime::Runtime;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use zbus::message::Header;
 use zbus::{Connection, DBusError, Message, OwnedObjectPath, OwnedVariant, Variant};
@@ -173,6 +177,8 @@ impl Seen {
 struct FakeAuthority {
     seen: Sender<Seen>,
     refuse: bool,
+    /// When set, the reply to the registration waits for a permit.
+    hold: Option<Arc<Notify>>,
 }
 
 #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
@@ -190,6 +196,9 @@ impl FakeAuthority {
         seen.options = options.keys().cloned().collect();
         seen.fallback = options.get("fallback").and_then(|v| bool::try_from(v).ok());
         self.seen.send(seen).expect("the test listens");
+        if let Some(hold) = &self.hold {
+            hold.notified().await;
+        }
         if self.refuse {
             return Err(zbus::fdo::Error::AccessDenied("refused by the test".into()));
         }
@@ -215,6 +224,8 @@ struct World {
     seen: Receiver<Seen>,
     logind: Connection,
     polkitd: Connection,
+    /// Releases the fake polkitd's reply to a held registration.
+    release: Arc<Notify>,
     runtime: Runtime,
     bus: TestBus,
 }
@@ -223,6 +234,13 @@ impl World {
     /// `locked` is the session's `LockedHint`, `None` for none; `refuse` makes polkitd refuse
     /// the registration; `named` gives polkitd its name before the agent starts.
     fn start(locked: Option<bool>, refuse: bool, named: bool) -> World {
+        World::start_held(locked, refuse, named, false)
+    }
+
+    /// As `start`; with `hold`, polkitd answers the registration only once `release` is
+    /// notified.
+    fn start_held(locked: Option<bool>, refuse: bool, named: bool, hold: bool) -> World {
+        let release = Arc::new(Notify::new());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -254,6 +272,7 @@ impl World {
                     FakeAuthority {
                         seen: seen_tx,
                         refuse,
+                        hold: hold.then(|| Arc::clone(&release)),
                     },
                 )
                 .await
@@ -271,6 +290,7 @@ impl World {
             seen,
             logind,
             polkitd,
+            release,
             runtime,
             bus,
         }
@@ -301,6 +321,15 @@ impl World {
     /// logind's `LockedHint` turns `locked`, and that is the next report. Before the
     /// registration, the probe that the thread has handled everything before it.
     fn set_locked(&self, locked: bool) {
+        self.change_locked(locked);
+        match self.next() {
+            Report::Locked(hint) => assert_eq!(hint, locked),
+            other => panic!("unexpected report: {other:?}"),
+        }
+    }
+
+    /// logind's `LockedHint` turns `locked`, with its `PropertiesChanged`.
+    fn change_locked(&self, locked: bool) {
         self.runtime.block_on(async {
             let session = self
                 .logind
@@ -316,10 +345,6 @@ impl World {
                 .await
                 .expect("PropertiesChanged");
         });
-        match self.next() {
-            Report::Locked(hint) => assert_eq!(hint, locked),
-            other => panic!("unexpected report: {other:?}"),
-        }
     }
 
     fn seen(&self) -> Seen {
@@ -781,5 +806,130 @@ fn closing_unregisters_the_agent() {
         assert_eq!(seen.kind, "unix-session");
         assert_eq!(seen.session_id.as_deref(), Some("c1"));
         assert_eq!(seen.object_path, OBJECT_PATH);
+    });
+}
+
+#[test]
+fn a_lock_while_the_registration_is_answered_is_reported_before_readiness() {
+    within_30s(|| {
+        let world = World::start_held(Some(false), false, true, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        assert!(world.agent().register());
+        assert_eq!(world.seen().method, "register");
+        // polkitd holds its reply while the session locks.
+        world.change_locked(true);
+        world.release.notify_one();
+        assert!(matches!(world.next(), Report::Locked(true)));
+        assert!(matches!(world.next(), Report::Registered));
+    });
+}
+
+/// The texts, details and identities of a request whose one detail value is `filler` bytes.
+fn sized(
+    cookie: &str,
+    filler: usize,
+) -> ([String; 4], HashMap<String, String>, Vec<PolkitSubject>) {
+    let texts = ["org.example.action", "m", "i", cookie].map(str::to_owned);
+    let details = HashMap::from([("filler".to_owned(), "x".repeat(filler))]);
+    (texts, details, vec![identity("unix-user", "uid", 1000)])
+}
+
+/// The body length on the wire of `sized(cookie, filler)`'s `BeginAuthentication`.
+fn body_len(cookie: &str, filler: usize) -> usize {
+    let ([action_id, message, icon_name, cookie], details, identities) = sized(cookie, filler);
+    let body = &(action_id, message, icon_name, details, cookie, identities);
+    let message = Message::method_call(OBJECT_PATH, "BeginAuthentication")
+        .interface(AGENT)
+        .build(body)
+        .expect("message");
+    usize::try_from(message.primary_header().body_len()).expect("usize")
+}
+
+#[test]
+fn the_size_gate_accepts_a_body_at_its_bound_and_refuses_one_just_over() {
+    within_30s(|| {
+        // Both cookies have one length, so the filler alone sets the body's length.
+        let estimate = MAX_BEGIN_BODY - body_len("below", 0);
+        let fillers = (estimate - 16)..(estimate + 16);
+        let below = fillers
+            .clone()
+            .filter(|&f| body_len("below", f) <= MAX_BEGIN_BODY)
+            .max()
+            .expect("a filler within the bound");
+        let above = fillers
+            .filter(|&f| body_len("above", f) > MAX_BEGIN_BODY)
+            .min()
+            .expect("a filler over the bound");
+        assert!(body_len("below", below) > MAX_BEGIN_BODY - 8);
+        assert!(body_len("above", above) <= MAX_BEGIN_BODY + 8);
+
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+
+        let (texts, details, identities) = sized("above", above);
+        let call = world.begin_with(&world.polkitd, &agent, texts, details, identities);
+        world.probe(&agent);
+        assert_eq!(world.outcome(call), Err(FAILED.to_owned()));
+
+        let (texts, details, identities) = sized("below", below);
+        let call = world.begin_with(&world.polkitd, &agent, texts, details, identities);
+        let begin = world.begun();
+        assert_eq!(begin.request.cookie.as_str(), "below");
+        assert!(begin.reply.send(Answer::Failed));
+        assert_eq!(world.outcome(call), Err(FAILED.to_owned()));
+    });
+}
+
+#[test]
+fn a_cancel_sent_right_after_its_begin_reaches_the_main_loop_after_it() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        // Each pair goes out back to back on polkitd's connection, its Begin unanswered.
+        world.runtime.block_on(async {
+            for n in 0..50 {
+                let cookie = format!("c{n}");
+                let details: HashMap<&str, &str> = HashMap::new();
+                let begin = Message::method_call(OBJECT_PATH, "BeginAuthentication")
+                    .destination(agent.as_str())
+                    .interface(AGENT)
+                    .build(&(
+                        "org.example.action",
+                        "m",
+                        "i",
+                        details,
+                        cookie.as_str(),
+                        vec![identity("unix-user", "uid", 1000)],
+                    ))
+                    .expect("begin");
+                let cancel = Message::method_call(OBJECT_PATH, "CancelAuthentication")
+                    .destination(agent.as_str())
+                    .interface(AGENT)
+                    .build(&(cookie.as_str(),))
+                    .expect("cancel");
+                world.polkitd.send(&begin).await.expect("send begin");
+                world.polkitd.send(&cancel).await.expect("send cancel");
+            }
+        });
+        let mut begun = HashMap::new();
+        for _ in 0..100 {
+            match world.next() {
+                Report::Begin(begin) => {
+                    begun.insert(begin.request.cookie.as_str().to_owned(), begin);
+                }
+                Report::Cancel(cookie) => assert!(
+                    begun.contains_key(cookie.as_str()),
+                    "the cancel of {} overtook its begin",
+                    cookie.as_str()
+                ),
+                other => panic!("unexpected report: {other:?}"),
+            }
+        }
+        assert_eq!(begun.len(), 50);
+        for begin in begun.into_values() {
+            assert!(begin.reply.send(Answer::Cancelled));
+        }
     });
 }
