@@ -441,16 +441,32 @@ pub fn aid_id(id: WidgetId, n: usize) -> NodeId {
     text_run_id(id, AID_LINES.saturating_add(n))
 }
 
-/// The aids of trusted password field `id` as images inside it, as GTK's PasswordEntry holds
-/// its peek icon and its Caps Lock icon: the eye named Show Text, or Hide Text while the
-/// characters show, and the warning Caps Lock is on, GTK's names, untranslated as the edit
-/// menu's items (`Ui::field_aids`).
+/// The trusted password field whose eye `node` is ([`aid_id`]), while it shows it.
+fn eye_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
+    let field = widget_of(ui, NodeId(node.0 & ((1 << WIDGET_BITS) - 1)))?;
+    (aid_id(field, 0) == node && ui.is_trusted_field(field)).then_some(field)
+}
+
+/// The aids of trusted password field `id` inside it, where GTK's PasswordEntry holds its peek
+/// icon and its Caps Lock icon (`Ui::field_aids`). The eye is a toggle button, pressed while the
+/// characters show, named Show Text, or Hide Text then, and clicked as the pointer clicks it
+/// ([`Ui::do_action`]); like GTK's peek icon it is no stop of the Tab key, and the keyboard
+/// reaches it as the Show Text item of the field's menu. The warning is an image named Caps
+/// Lock is on. The names are GTK's, untranslated as the edit menu's items.
 fn aids(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
-    let eye = if ui.is_peeking(id) { "Hide Text" } else { "Show Text" };
+    let shown = ui.is_peeking(id);
+    let eye = if shown { "Hide Text" } else { "Show Text" };
     let names = [eye, "Caps Lock is on"];
     let aids = ui.field_aids(id).into_iter().zip(names).enumerate();
     aids.map(|(n, (r, name))| {
-        let mut image = Node::new(Role::Image);
+        let mut image = if n == 0 {
+            let mut eye = Node::new(Role::Button);
+            eye.set_toggled(if shown { Toggled::True } else { Toggled::False });
+            eye.add_action(Action::Click);
+            eye
+        } else {
+            Node::new(Role::Image)
+        };
         image.set_label(name);
         image.set_bounds(Rect {
             x0: f64::from(r.x) * scale,
@@ -685,6 +701,14 @@ impl Ui {
     /// hidden or insensitive. A request for a node of a widget since removed is refused, and
     /// logged: it never reaches the widget that took the slot ([`node_id`]).
     pub(crate) fn do_action(&mut self, request: &ActionRequest) -> Option<Event> {
+        if let Some(field) = eye_of(self, request.target_node) {
+            if request.action == Action::Click && self.is_visible(field) && self.is_sensitive(field)
+            {
+                let shown = self.is_peeking(field);
+                self.set_peek(field, !shown);
+            }
+            return None;
+        }
         let Some(id) = widget_of(self, request.target_node) else {
             let slot = request.target_node.0 & ((1 << SLOT_BITS) - 1);
             if request.target_node.0 >> WIDGET_BITS == 0 && (slot as usize) < self.len() {
@@ -1565,14 +1589,17 @@ mod tests {
                 .map(|(id, n)| (id, n.role(), n.label().map(str::to_owned)))
                 .collect()
         };
-        let eye = (aid_id(field, 0), Role::Image, Some("Show Text".to_owned()));
+        let eye = (aid_id(field, 0), Role::Button, Some("Show Text".to_owned()));
         assert_eq!(named(&ui), [eye]);
         let n = node(&ui, field, 1.0);
         assert!(n.children().contains(&aid_id(field, 0)));
         assert_eq!(n.placeholder(), Some("Password"));
         assert!(tree_update(&ui, 1.0).nodes.iter().any(|(id, _)| *id == aid_id(field, 0)));
+        let toggled = |ui: &Ui| aids(ui, field, 1.0)[0].1.toggled();
+        assert_eq!(toggled(&ui), Some(Toggled::False));
         ui.set_peek(field, true);
         assert_eq!(named(&ui)[0].2.as_deref(), Some("Hide Text"));
+        assert_eq!(toggled(&ui), Some(Toggled::True));
         assert_eq!(node(&ui, field, 1.0).value(), Some("\u{25CF}".repeat(3).as_str()));
         ui.set_caps_lock(true);
         let names: Vec<_> = named(&ui).into_iter().map(|(_, _, name)| name).collect();
@@ -1582,6 +1609,38 @@ mod tests {
         let plain = ui.password(Ui::ROOT, "Other");
         ui.layout();
         assert!(aids(&ui, plain, 1.0).is_empty());
+    }
+
+    #[test]
+    fn the_eye_of_a_trusted_field_is_a_toggle_button_its_click_shows_and_hides() {
+        let mut ui = Ui::new("Lock", Theme::default(), false);
+        let field = ui.trusted_password(Ui::ROOT, "Password");
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.key(crate::Key::Text("pin".into()));
+        let click = |node| ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: node,
+            data: None,
+        };
+        let eye = &aids(&ui, field, 1.0)[0].1;
+        assert!(eye.supports_action(Action::Click));
+        assert!(!eye.supports_action(Action::Focus), "no stop of the Tab key, as GTK's");
+        assert_eq!(ui.do_action(&click(aid_id(field, 0))), None);
+        assert!(ui.is_peeking(field), "the click showed the characters");
+        ui.do_action(&click(aid_id(field, 0)));
+        assert!(!ui.is_peeking(field), "a second hid them");
+        // Not the Caps Lock warning, nor another action.
+        ui.set_caps_lock(true);
+        ui.do_action(&click(aid_id(field, 1)));
+        let focus = ActionRequest { action: Action::Focus, ..click(aid_id(field, 0)) };
+        ui.do_action(&focus);
+        assert!(!ui.is_peeking(field));
+        // Nor the eye of a field that is not sensitive.
+        ui.set_sensitive(field, false);
+        ui.do_action(&click(aid_id(field, 0)));
+        assert!(!ui.is_peeking(field));
     }
 
     #[test]
