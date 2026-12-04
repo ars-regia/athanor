@@ -187,6 +187,42 @@ mod tests {
     }
 
     #[test]
+    fn at_scale_1_5_the_rectangle_is_in_logical_pixels_with_odd_halves_rounded_down() {
+        // 2560 x 1600 at 1.5 is 1707 x 1067 logical pixels; the surface's sizes are logical too.
+        let island = Rect {
+            x: 18,
+            y: 14,
+            w: 301,
+            h: 60,
+        };
+        assert_eq!(
+            rectangle(Anchor::Bottom, (1707, 1067), (337, 81), island),
+            Rect {
+                x: 853 - 168 + 18,
+                y: 1067 - 81 + 14,
+                w: 301,
+                h: 60,
+            }
+        );
+        // A right-hand dock, as right-to-left text places it (placement.rs), at the same scale.
+        let island = Rect {
+            x: 14,
+            y: 24,
+            w: 60,
+            h: 301,
+        };
+        assert_eq!(
+            rectangle(Anchor::Right, (1707, 1067), (81, 349), island),
+            Rect {
+                x: 1707 - 81 + 14,
+                y: 533 - 174 + 24,
+                w: 60,
+                h: 301,
+            }
+        );
+    }
+
+    #[test]
     fn a_surface_larger_than_its_output_is_clamped_as_the_compositor_clamps_it() {
         let island = Rect {
             x: 0,
