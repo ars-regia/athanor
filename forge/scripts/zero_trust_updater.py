@@ -2,7 +2,8 @@
 """Move the watched forge specs to their newest upstream release.
 
 Run from forge/. For each entry of upstream-watch.json ({"repo": "owner/name", "spec":
-"specs/<dir>/<file>.spec"}) the GitHub API gives the latest release; when it is newer than
+"specs/<dir>/<file>.spec"}, plus "host": "<gitlab host>" for a GitLab project) the GitHub or
+GitLab API gives the latest release; when it is newer than
 the spec's Version, the spec gets that Version and Release 1, and fetch_sources.sh --pin
 downloads the sources again and rewrites SOURCES/sources.sha256. The Source lines are never
 touched: they keep their %{version} URLs, so the build fetches exactly what was hashed.
@@ -21,6 +22,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 
 WATCH_FILE = "upstream-watch.json"
@@ -30,15 +32,30 @@ VERSION = re.compile(r"^\d+(\.\d+)*$")
 def fetch_json(url):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     token = os.environ.get("GH_TOKEN")
-    if token:
+    # The GitHub token goes to GitHub only, never to a GitLab host a watch entry names.
+    if token and urllib.parse.urlparse(url).hostname == "api.github.com":
         req.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=30) as response:
         return json.load(response)
 
 
-def latest_release(repo, fetch=fetch_json):
+def release_url(repo, host=None):
+    """The API URL of the latest release; GitLab's permalink redirects to it."""
+    if host:
+        project = urllib.parse.quote(repo, safe="")
+        return f"https://{host}/api/v4/projects/{project}/releases/permalink/latest"
+    return f"https://api.github.com/repos/{repo}/releases/latest"
+
+
+def release_page(repo, tag, host=None):
+    if host:
+        return f"https://{host}/{repo}/-/releases/{tag}"
+    return f"https://github.com/{repo}/releases/tag/{tag}"
+
+
+def latest_release(repo, fetch=fetch_json, host=None):
     """(version, tag) of the repository's latest release."""
-    tag = fetch(f"https://api.github.com/repos/{repo}/releases/latest")["tag_name"]
+    tag = fetch(release_url(repo, host))["tag_name"]
     version = tag[1:] if tag.startswith("v") else tag
     if not VERSION.match(version):
         raise ValueError(f"{repo}: latest release tag {tag!r} is not a plain version")
@@ -82,11 +99,11 @@ def main(report, fetch=fetch_json, pin=pin_sources):
         watch = json.load(f)
     rows = []
     for item in watch:
-        repo, spec = item["repo"], item["spec"]
+        repo, spec, host = item["repo"], item["spec"], item.get("host")
         with open(spec) as f:
             text = f.read()
         current = spec_version(text)
-        latest, tag = latest_release(repo, fetch)
+        latest, tag = latest_release(repo, fetch, host)
         if as_tuple(latest) <= as_tuple(current):
             print(f"{spec}: {current} is current (upstream {latest})")
             continue
@@ -95,7 +112,7 @@ def main(report, fetch=fetch_json, pin=pin_sources):
             f.write(bump(text, latest))
         pin(os.path.dirname(spec))
         rows.append(
-            f"| `{os.path.basename(spec)}` | {current} | {latest} | https://github.com/{repo}/releases/tag/{tag} |"
+            f"| `{os.path.basename(spec)}` | {current} | {latest} | {release_page(repo, tag, host)} |"
         )
     if rows:
         os.makedirs(os.path.dirname(report) or ".", exist_ok=True)

@@ -57,6 +57,54 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.pinned, ["specs/athanor-demo"])
         self.assertIn("releases/tag/v1.7.1", self.report.read_text())
 
+    def test_gitlab_entry_asks_its_host_and_never_sends_the_github_token(self):
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "repo": "World/demo",
+                        "host": "gitlab.example.org",
+                        "spec": "specs/athanor-demo/athanor-demo.spec",
+                    }
+                ]
+            )
+        )
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            return {"tag_name": "v1.4.0"}
+
+        updater.main(str(self.report), fetch=fetch, pin=self.pinned.append)
+        self.assertEqual(
+            urls,
+            [
+                "https://gitlab.example.org/api/v4/projects/World%2Fdemo/releases/permalink/latest"
+            ],
+        )
+        self.assertIn(
+            "https://gitlab.example.org/World/demo/-/releases/v1.4.0",
+            self.report.read_text(),
+        )
+        os.environ["GH_TOKEN"] = "secret"
+        try:
+            seen = []
+
+            def opener(req, timeout):
+                seen.append(req.get_header("Authorization"))
+                raise OSError("stop")
+
+            real = updater.urllib.request.urlopen
+            updater.urllib.request.urlopen = opener
+            try:
+                with self.assertRaises(OSError):
+                    updater.fetch_json(urls[0])
+            finally:
+                updater.urllib.request.urlopen = real
+            self.assertEqual(seen, [None])
+        finally:
+            del os.environ["GH_TOKEN"]
+
     def test_current_or_older_release_changes_nothing(self):
         for tag in ("v1.3.0", "1.2.9"):
             self.run_updater(tag)
