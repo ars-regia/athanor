@@ -230,7 +230,7 @@ impl Overlaps {
 
     /// The overlap object of the open surface `id`, drawn until the first answer.
     fn hide(&self, shell: &Shell, id: SurfaceId) -> Option<Hide> {
-        let surface = shell.wl_surface(id)?;
+        let surface = shell.layer_wl_surface(id)?;
         Some(Hide {
             object: self.manager.get_overlap(&surface, &self.queue.handle(), ()),
             sent: None,

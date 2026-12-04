@@ -2,6 +2,7 @@
 //! ([`super::Shell::bind_global`]): the one connection, and the one identity the compositor gave
 //! it, serve a protocol the toolkit does not speak.
 
+use smithay_client_toolkit::shell::WaylandSurface;
 use std::ops::RangeInclusive;
 use wayland_client::globals::{BindError, GlobalListContents};
 use wayland_client::protocol::wl_registry::WlRegistry;
@@ -45,14 +46,18 @@ impl Shell {
         bind(&self.registry, queue, version, data)
     }
 
-    /// The `wl_surface` of the open surface `id`, for a request of a global bound through
-    /// [`Shell::bind_global`] that names it; `None` once it is closed. The driver keeps its
+    /// The `wl_surface` of the open layer surface `id`, for a request of a global bound through
+    /// [`Shell::bind_global`] that names it; `None` once it is closed, and for a surface of any
+    /// other role: a lock surface's, above all, never leaves the driver. The driver keeps its
     /// role, its buffers and its state: a request that changes them goes through the driver.
-    pub fn wl_surface(&self, id: super::SurfaceId) -> Option<WlSurface> {
+    pub fn layer_wl_surface(&self, id: super::SurfaceId) -> Option<WlSurface> {
         self.surfaces
             .iter()
             .find(|s| s.id == id)
-            .map(|s| s.wl_surface().clone())
+            .and_then(|s| match &s.shown {
+                super::Shown::Layer(layer) => Some(layer.wl_surface().clone()),
+                _ => None,
+            })
     }
 }
 
