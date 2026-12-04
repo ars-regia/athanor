@@ -5,13 +5,15 @@ Release:        1%{?athanor_content}%{?dist}
 Summary:        The Athanor session lock
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config fontconfig-devel libxkbcommon-devel
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel
 
 %description
 The session lock of doc_lock_and_prompts.md (LP2), written in Athanor's own toolkit, Sal, and
 run as a guard of the session that restarts without limit (LP10). This release is LP18 step 2
-in progress: the program confines itself, talks to logind and runs Sal's loop, and locks
-nothing yet, which it says. The unit is installed and not enabled; LP18 step 3 adds its preset.
+in progress: the program confines itself, locks the session on logind's Lock and before sleep,
+shows the time and the date on every output and the password field on the first, and unlocks
+through athanor-unlockd or on logind's Unlock. The unit is installed and not enabled; LP18
+step 3 adds its preset.
 
 %prep
 

@@ -1,24 +1,32 @@
 //! The session lock of doc_lock_and_prompts.md (LP2). It installs athanor-unit's panic hook first,
 //! then starts in the order of LP15 and of the plan of LP18 step 2 (task 5): the locale, the confinement while the process has one thread,
 //! the logind thread, then Sal's loop, whose `start` makes the process non-dumpable once the
-//! compositor has identified it (maintainer decision, 2026-11-21). This build locks nothing yet: it does not drive the state
-//! machine, which waits for the screen (task 6), and says so. It ends non-zero on logind's fatal
-//! events, so the unit's restart brings it back (LP10).
+//! compositor has identified it (maintainer decision, 2026-11-21). In the loop it locks the session on
+//! logind's `Lock` and before sleep, and unlocks it through `athanor-unlockd` or on logind's
+//! `Unlock` (`athanor_lock::screen`). It ends non-zero on logind's fatal events, so the unit's
+//! restart brings it back, and locks again at start while the session's `LockedHint` is set
+//! (LP10).
 
 use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
 
 use athanor_lock::confine::confine;
-use athanor_lock::logind::{self, Call, Report};
-use athanor_lock::state::Event;
-use athanor_lock::unlock::Source;
-use athanor_sal::driver::Role;
+use athanor_lock::logind::{self, Report};
+use athanor_lock::screen::{Compositor, Screen};
+use athanor_lock::unlock::{Source, SOCKET};
+use athanor_sal::driver::{OutputInfo, Role};
 use athanor_sal::{Application, Shell, SurfaceId, Ui};
+use athanor_unit::{journal, notify};
 use calloop::ping::Ping;
-use tokio::sync::mpsc::UnboundedSender;
+
+/// How long the lock runs before it resets its unit's restart back-off (doc_session.md, SN6).
+const HEALTHY_RUN: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
+    // athanor-unit's helpers, notify's restart reset among them, warn through tracing.
+    journal::init();
     // The time locale of this thread, which draws the screen and formats its dates.
     if let Err(error) = athanor_i18n::use_time_locale() {
         eprintln!(
@@ -32,7 +40,7 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    let (source, ping, _watch) = match Source::new() {
+    let (source, ping, watch) = match Source::new() {
         Ok(source) => source,
         Err(error) => {
             eprintln!("<3>athanor-lock: cannot make the main loop's source: {error}");
@@ -48,12 +56,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    eprintln!(
-        "<4>athanor-lock: this build does not lock the session yet (doc_lock_and_prompts.md, LP18 step 2)"
-    );
+    // A guard that has run healthily resets its restart back-off (doc_session.md, SN6; LP10).
+    if let Err(error) = notify::spawn_restart_reset(HEALTHY_RUN) {
+        eprintln!("<4>athanor-lock: cannot arm RESTART_RESET=1: {error}");
+    }
     let lock = Lock {
         reports,
-        _calls: calls,
+        screen: Screen::new(calls, watch, SOCKET.into()),
         ping,
         failure: None,
     };
@@ -68,12 +77,40 @@ fn main() -> ExitCode {
 
 struct Lock {
     reports: Receiver<Report>,
-    /// Held for the life of the loop: dropping it ends the logind thread.
-    _calls: UnboundedSender<Call>,
+    /// Holds the sender of logind's calls for the life of the loop: dropping it ends the logind
+    /// thread.
+    screen: Screen<SurfaceId>,
     /// Wakes the loop, for a failure of `start` to reach the first turn at once.
     ping: Ping,
     /// What `start` could not do, which ends the run at the first turn.
     failure: Option<String>,
+}
+
+/// Sal's `Shell` as the screen asks it.
+struct Sal<'a>(&'a mut Shell);
+
+impl Compositor for Sal<'_> {
+    type Surface = SurfaceId;
+
+    fn lock(&mut self) -> Result<(), String> {
+        self.0.lock().map_err(|error| error.to_string())
+    }
+
+    fn unlock(&mut self) -> Result<(), String> {
+        self.0.unlock().map_err(|error| error.to_string())
+    }
+
+    fn fail(&mut self, error: String) {
+        self.0.fail(error.into());
+    }
+
+    fn ui(&self, surface: SurfaceId) -> Option<&Ui> {
+        self.0.ui(surface)
+    }
+
+    fn ui_mut(&mut self, surface: SurfaceId) -> Option<&mut Ui> {
+        self.0.ui_mut(surface)
+    }
 }
 
 impl Application for Lock {
@@ -89,17 +126,44 @@ impl Application for Lock {
         Vec::new()
     }
 
-    fn event(&mut self, _shell: &mut Shell, _surface: SurfaceId, _event: athanor_sal::Event) {}
+    fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: athanor_sal::Event) {
+        if let athanor_sal::Event::Activated(widget) = event {
+            self.screen.activated(&mut Sal(shell), surface, widget);
+        }
+    }
 
     fn turn(&mut self, shell: &mut Shell) {
         if let Some(failure) = self.failure.take() {
             return shell.fail(failure.into());
         }
-        for report in self.reports.try_iter() {
-            if let Report::Event(Event::Fatal(fatal)) = report {
-                shell.fail(format!("logind: {fatal:?}").into());
-            }
+        while let Ok(report) = self.reports.try_recv() {
+            self.screen.report(&mut Sal(shell), report);
         }
+        self.screen.turn(&mut Sal(shell), Instant::now());
+    }
+
+    fn lock_surface(&mut self, _output: &OutputInfo) -> Option<Ui> {
+        Some(self.screen.lock_surface())
+    }
+
+    fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, _output: &OutputInfo) {
+        self.screen.opened(&mut Sal(shell), surface);
+    }
+
+    fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.screen.closed(&mut Sal(shell), surface);
+    }
+
+    fn drawn(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        self.screen.drawn(&mut Sal(shell), surface);
+    }
+
+    fn locked(&mut self, shell: &mut Shell) {
+        self.screen.locked(&mut Sal(shell));
+    }
+
+    fn finished(&mut self, shell: &mut Shell) {
+        self.screen.finished(&mut Sal(shell));
     }
 }
 
@@ -113,10 +177,10 @@ mod tests {
     fn the_lock_is_not_dumpable_once_sal_has_connected() {
         let (_sender, reports) = channel();
         let (calls, _called) = tokio::sync::mpsc::unbounded_channel();
-        let (ping, _source) = calloop::ping::make_ping().expect("ping");
+        let (_source, ping, watch) = Source::new().expect("source");
         let mut lock = Lock {
             reports,
-            _calls: calls,
+            screen: Screen::new(calls, watch, SOCKET.into()),
             ping,
             failure: None,
         };

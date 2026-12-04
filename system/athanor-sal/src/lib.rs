@@ -42,7 +42,7 @@ pub use tile::Tile;
 pub use wrap::Wrap;
 pub use widget::{
     Calendar, CalendarText, Cell, Date, Event, Key, Kind, Level, Mark, PointerButton, Priority,
-    Rect, RootRole, Slider, Ui, Widget, WidgetId, WindowButton,
+    is_invisible_format, Rect, RootRole, Slider, Ui, Widget, WidgetId, WindowButton,
 };
 
 #[cfg(test)]

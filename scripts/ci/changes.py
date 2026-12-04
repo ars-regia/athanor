@@ -97,6 +97,8 @@ AREAS = {
         "forge/specs/athanor-settings/",
         "system/athanor-unit/",
         "system/athanor-trust-state/",
+        "forge/specs/athanor-lock/",
+        "system/athanor-auth/",
         "forge/test/shell/",
         "Cargo.toml",
         "Cargo.lock",

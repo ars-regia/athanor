@@ -303,7 +303,9 @@ impl Machine {
             Outcome::Unavailable | Outcome::EndOfStream => Notice::TryAgain,
         };
         // PAM's delay (`pam_faildelay`) runs before the helper sends its verdict, so the field
-        // was insensitive for all of it (LP6).
+        // was insensitive for all of it; the screen holds this FieldSensitive(true) until 2 s
+        // have passed since the submission, whatever PAM's delay was (LP6, amended 2026-11-25;
+        // screen::FLOOR).
         self.state = State::Locked;
         out.extend([
             Action::ClearField,

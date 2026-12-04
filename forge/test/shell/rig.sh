@@ -82,6 +82,8 @@
 #   rig.sh golden-report [surface...]   RIG_COMPOSITOR=athanor only: every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
 #                           fails on a difference without an explanation in golden/athanor-differences.toml, and on an explanation without a difference
+#   rig.sh build-lock       clippy, tests and release build of athanor-lock into <out>/bin
+#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one (lock_e2e.py; run build-lock and build-compositor first)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
 # RIG_COMPOSITOR=athanor runs a scene under athanor-sulphur on its headless backend, with
@@ -1968,6 +1970,31 @@ toolkit-lock)
     # output, under sway's headless backend, which adds and removes outputs.
     require athanor-sal-lock build-toolkit
     in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 python3 /repo/forge/test/shell/toolkit_lock_check.py
+    ;;
+build-lock)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --locked -p athanor-lock --all-targets -- -D warnings \
+                 && cargo test --locked -p athanor-lock \
+                 && cargo build --release --locked -p athanor-lock \
+                 && install -m 0755 /out/target/release/athanor-lock /out/bin/'
+    ;;
+lock-e2e)
+    # doc_lock_and_prompts.md LP18 step 2: the lock as the image runs it, under the compositor
+    # whose allow-list grants it the session lock (lock_e2e.py). The scene's own client only
+    # holds the scene open.
+    require athanor-lock build-lock
+    require athanor-sulphur build-compositor
+    RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-e2e -- sleep 600
+    # The two password steps: Sulphur nested in sway, whose keys it reads from its winit
+    # backend as physical, as it does not read a virtual keyboard's while locked.
+    RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 RIG_NESTED=1 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-e2e-nested -- sleep 600
     ;;
 toolkit-motion)
     # Sal's requirement S3 (doc_osd.md OD10): a motion advances on the surface's frame callbacks

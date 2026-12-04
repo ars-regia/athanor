@@ -898,8 +898,8 @@ mod tests {
     /// the dock lists windows, the launcher lists and captures them, the control center only
     /// draws on the overlay layer; athanor-idle blanks the outputs and draws its fade
     /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
-    /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 10] = [
+    /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; last the lock.
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 11] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -986,6 +986,11 @@ mod tests {
                 "ext_output_image_capture_source_manager_v1",
                 "ext_image_copy_capture_manager_v1",
             ],
+        ),
+        (
+            "athanor-lock",
+            "athanor-lock.service",
+            &["ext_session_lock_manager_v1"],
         ),
     ];
 
@@ -1107,11 +1112,13 @@ mod tests {
             })
             .collect();
         assert_eq!(shipped.0, expected);
-        // Only the locker locks the session (SN15).
+        // Only the lockers lock the session: cosmic-greeter's (SN15), and athanor-lock, which
+        // replaces it at LP18 step 3 (doc_lock_and_prompts.md, LP3).
         assert!(shipped.0.iter().all(|(path, unit, privileges)| {
             !privileges.contains(&Privilege::SessionLock)
                 || (path == Path::new("/usr/bin/cosmic-greeter")
                     && unit == "cosmic-greeter-locker.scope")
+                || (path == Path::new("/usr/bin/athanor-lock") && unit == "athanor-lock.service")
         }));
     }
 

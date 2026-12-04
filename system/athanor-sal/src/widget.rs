@@ -3840,7 +3840,7 @@ fn slider_fraction(r: Rect, rtl: bool, font: f32, x: f32) -> f32 {
 
 /// Bidirectional overrides, isolates and marks, and the line and paragraph separators: they
 /// change how text reads without being seen.
-fn is_invisible_format(c: char) -> bool {
+pub fn is_invisible_format(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 

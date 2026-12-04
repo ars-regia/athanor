@@ -3,5 +3,6 @@
 
 pub mod confine;
 pub mod logind;
+pub mod screen;
 pub mod state;
 pub mod unlock;
