@@ -619,28 +619,29 @@ impl Bar {
     /// Sets each module's stale buttons to their sources in place, or marks the surfaces to be
     /// drawn again where a button cannot be set so.
     fn update_buttons(&mut self, shell: &mut Shell) {
-        let top = self.layout.panel() == PanelEdge::Top;
-        for (id, out) in &self.outs {
-            let Some(ui) = shell.ui_mut(*id) else {
-                continue;
-            };
-            for (module, drawn) in &mut self.modules {
-                let mut cx = Cx {
-                    icons: &mut self.icons,
-                    theme: &self.look.popover,
-                    secondary: self.look.secondary,
-                    rtl: self.rtl,
-                    top,
+        // `set_buttons` sets the scale and the connector of each surface.
+        let mut cx = Cx {
+            icons: &mut self.icons,
+            theme: &self.look.popover,
+            secondary: self.look.secondary,
+            rtl: self.rtl,
+            top: self.layout.panel() == PanelEdge::Top,
+            scale: 1,
+            connector: None,
+        };
+        for (module, drawn) in &mut self.modules {
+            let surfaces: Vec<modules::Surface<SurfaceId>> = self
+                .outs
+                .iter()
+                .map(|(id, out)| modules::Surface {
+                    id: *id,
                     scale: out.scale(),
                     connector: out.connector.as_deref(),
-                };
-                if !drawn.stale(&cx) {
-                    continue;
-                }
-                match out.button(Act::Popover(*module)) {
-                    Some(button) if drawn.update(&mut cx, ui, button) => {}
-                    _ => self.modules_stale = true,
-                }
+                    button: out.button(Act::Popover(*module)),
+                })
+                .collect();
+            if !modules::set_buttons(drawn.as_mut(), &mut cx, &surfaces, shell, Shell::ui_mut) {
+                self.modules_stale = true;
             }
         }
     }
