@@ -2,12 +2,12 @@
 
 <!-- No paths: loaded in every session, as the merge is decided from any directory. -->
 
-The `product-review` ruleset requires the review of a code owner on `iso-v0`
-  and `main`, and no other approval, and dismisses it on every push (ADR-0107). Claude Code
-  opens, pushes and merges pull requests as the `athanor-agent` GitHub App (`athanor-agent <command>` runs the command with a one-hour
-  token of the App; commits keep the maintainer's git author). Claude never submits, edits
-  or dismisses a review under any account, the maintainer's included, and the App is never a
-  bypass actor of a ruleset.
+The `product-review` ruleset requires the review of a code owner on `iso-v0` and `main`,
+and no other approval, and dismisses it on every push (ADR-0107). Claude Code opens, pushes
+and merges pull requests as the `athanor-agent` GitHub App (`athanor-agent <command>` runs
+the command with a one-hour token of the App; commits keep the maintainer's git author).
+Claude never submits, edits or dismisses a review under any account, the maintainer's
+included, and the App is never a bypass actor of a ruleset.
 
 The review is proportionate to the risk *(maintainer decision, 2026-12-04)*. A pull
 request is heavy when it touches a security boundary: signing, keys, Secure Boot and MOK;
@@ -36,7 +36,7 @@ and a base with no required check is not merged on this rule; every other check 
 `mergeable` is `MERGEABLE`; `reviewDecision` is `REVIEW_REQUIRED`, `APPROVED` or empty
 (`required_approving_review_count` 0, ADR-0107, leaves it empty after an approval); no
 reviewer's latest review in `gh pr view <n> --json reviews` is `CHANGES_REQUESTED`; head sha equals the card's, and so does the base sha, except on a base with a `merge_queue` rule (`iso-v0`; the queue re-runs the required checks on the base each pull request lands on):
-there the base must be the same branch and may only have moved forward (the card's base sha an ancestor of the current one). `CODEOWNERS`, the categories table and the required checks are read for the current base. A new commit or a retarget voids the card and any approval on it, and a fix pushed to the branch of a pull request means it is audited again.
+there the base must be the same branch and may only have moved forward (the card's base sha an ancestor of the current one). `CODEOWNERS`, the categories table and the required checks are read for the current base. A new commit or a retarget voids the card and any approval on it, and a fix pushed to the branch is reviewed again as the review above requires.
 
 The authorisation depends on who opened the pull request (`gh pr view <n> --json author`).
 Every row needs the card and the reading above first.

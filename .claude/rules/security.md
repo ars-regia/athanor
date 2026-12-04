@@ -24,8 +24,12 @@ editing", apply: confirm with the contributor before editing them.
 - Hash with `sha2`, wipe secret material with `zeroize`, compare secrets in constant time
   with `subtle`. All three are workspace dependencies.
 
-## Keys
+## Polkit and keys
 
+- The polkit subject identifies **the caller**, not the bus connection, and every action the
+  code checks is declared in an installed `.policy` file. `verify.py polkit` enforces the
+  second; `verify.py polkit-subject` catches only `peer_creds` and uid-0 short-circuits, so
+  the first is the reviewer's.
 - Keys never enter the repository: `*.key` and `*.pem` are git-ignored except the public
   certificates under `forge/specs/azoth/keys/`, and `.claude/settings.json` denies reading
   them.
