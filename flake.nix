@@ -58,6 +58,11 @@
             url = "mirror://gnome/sources/libdex/${pkgs.lib.versions.majorMinor version}/libdex-${version}.tar.xz";
             hash = "sha256-afWyRMIfZAKDHDq4r4WgF3L3L7EYZ3OIQ28S8yv7Btk=";
           };
+          # nixpkgs' postPatch disables test-dbus by replacing a line of testsuite/meson.build that
+          # 1.2.0 changed, and --replace-fail would stop the build. The tests are off instead: that
+          # one reads /etc/machine-id, which the Nix sandbox lacks.
+          postPatch = "";
+          doCheck = false;
         });
         # curl (and its libssh2 and ngtcp2) on the OpenSSL of the target, and poppler on that
         # curl: the default ones propagate openssl 3, whose libssl.so and headers would sit in
@@ -89,7 +94,7 @@
           sqlite-target
           # athanor-bazaar: the libraries of its meson build; vala and libxml2 (xmllint) are tools
           libadwaita webkitgtk_6_0 libdex-target libglycin libglycin-gtk4 gtksourceview5 malcontent
-          libsecret flatpak appstream libxmlb libyaml libsoup_3 json-glib libproxy
+          libsecret md4c flatpak appstream libxmlb libyaml libsoup_3 json-glib libproxy
         ];
         system-lib-closure = pkgs.lib.closePropagation (map pkgs.lib.getDev system-libs);
         system-dev = map pkgs.lib.getDev system-lib-closure;
