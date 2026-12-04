@@ -115,7 +115,7 @@ impl Dispatch2<AthanorKeyboardGroupV1, State> for GroupObject {
     fn request(
         &self,
         state: &mut State,
-        _client: &Client,
+        client: &Client,
         object: &AthanorKeyboardGroupV1,
         request: athanor_keyboard_group_v1::Request,
         _dh: &DisplayHandle,
@@ -124,8 +124,18 @@ impl Dispatch2<AthanorKeyboardGroupV1, State> for GroupObject {
         use athanor_keyboard_group_v1::Request;
         match request {
             // An inert object switches nothing.
+            // Only a client also granted `keyboard-group-set`, the bar, switches the group;
+            // athanor-osd's `set_group` is ignored (doc_osd.md OD12, as amended at OD17 step 3).
             Request::SetGroup { group } if state.keyboard_groups.contains(object) => {
-                state.set_keyboard_group(group);
+                if granted(client, Privilege::KeyboardGroupSet) {
+                    state.set_keyboard_group(group);
+                } else {
+                    tracing::warn!(
+                        group,
+                        "a client not granted keyboard-group-set asked to switch the layout \
+                         group; ignored"
+                    );
+                }
             }
             Request::SetGroup { .. } | Request::Destroy => {}
         }

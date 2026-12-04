@@ -1209,6 +1209,9 @@ class AllowList(unittest.TestCase):
         mark = re.search(r'pub const MARK: &str = "([^"]+)";', source.read_text())
         self.assertIsNotNone(mark, "identity.rs names no MARK")
         self.assertEqual(mark.group(1), verify.TRUSTED_PROMPT)
+        group_set = re.search(r'pub const GROUP_SET: &str = "([^"]+)";', source.read_text())
+        self.assertIsNotNone(group_set, "identity.rs names no GROUP_SET")
+        self.assertEqual(group_set.group(1), verify.GROUP_SET)
 
 
 if __name__ == "__main__":

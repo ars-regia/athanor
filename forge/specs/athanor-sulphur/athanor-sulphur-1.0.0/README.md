@@ -264,7 +264,8 @@ could blank the session.
 on windows: the control center is granted the first, the bar, the dock and the launcher both.
 `athanor_keyboard_group_manager_v1` names the seat's layouts and follows and switches the
 keyboard's layout group: the bar is granted it, for its input-source switch, and the on-screen
-display, for its layout notice (`doc_osd.md` OD6).
+display, for its layout notice (`doc_osd.md` OD6). Only a line with the word
+`keyboard-group-set`, the bar's, switches the group; another client's `set_group` is ignored.
 `athanor_touchpad_switch_v1` (`athanor-touchpad-v1.xml`, `doc_osd.md` K2) sends the state of the
 touchpad key's switch when it is bound and at each change, and changes nothing: the on-screen
 display alone is granted it. The switch is the session's, so nested or headless, with no

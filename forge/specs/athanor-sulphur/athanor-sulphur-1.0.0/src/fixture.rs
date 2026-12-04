@@ -1473,8 +1473,8 @@ const FIXTURE_ALLOW_LIST: &str = "/usr/bin/athanor-bar athanor-bar.service zwlr_
     ext_output_image_capture_source_manager_v1 ext_image_copy_capture_manager_v1 \
     ext_session_lock_manager_v1 ext_workspace_manager_v1 zwp_virtual_keyboard_manager_v1 \
     zwlr_virtual_pointer_manager_v1 zwp_input_method_manager_v2 athanor_toplevel_manager_v1 \
-    athanor_toplevel_actions_v1 athanor_keyboard_group_manager_v1 athanor_a11y_manager_v1 \
-    zwlr_output_power_manager_v1 athanor_workspace_tiling_manager_v1 \
+    athanor_toplevel_actions_v1 athanor_keyboard_group_manager_v1 keyboard-group-set \
+    athanor_a11y_manager_v1 zwlr_output_power_manager_v1 athanor_workspace_tiling_manager_v1 \
     athanor_dock_overlap_manager_v1 athanor_material_manager_v1 athanor_workspace_manager_v1 \
     athanor_touchpad_switch_v1\n\
     /usr/bin/athanor-control-center athanor-control-center.service zwlr_layer_shell_v1 \
@@ -13972,3 +13972,36 @@ mod positions;
 // 2026-12-03).
 #[cfg(test)]
 mod active_output;
+
+/// Switching the layout group is a right of its own (doc_osd.md OD12, as amended at OD17 step
+/// 3): a client granted the manager without `keyboard-group-set`, as athanor-osd's line is,
+/// follows the group and its `set_group` is ignored; the bar, which holds the right, switches it.
+#[test]
+fn set_group_needs_its_own_right() {
+    let mut run = Running::start(None);
+    two_layouts(&mut run);
+    run.state.allow_list = AllowList::parse(&format!(
+        "{FIXTURE_ALLOW_LIST}{} athanor-control-center.service athanor_keyboard_group_manager_v1\n",
+        CONTROL_CENTER.0
+    ))
+    .expect("allow-list");
+    let mut bar = Local::connect(&mut run, None);
+    let (_bar_keyboard, setter) = bar.keyboard_group(&mut run);
+    let mut follower = Local::control_center(&mut run);
+    let (_keyboard, follows) = follower.keyboard_group(&mut run);
+    follows.set_group(1);
+    follower.roundtrip(&mut run);
+    bar.roundtrip(&mut run);
+    assert_eq!(follower.groups_of(&follows), [0], "ignored");
+    assert_eq!(bar.groups_of(&setter), [0], "nobody heard a switch");
+    setter.set_group(1);
+    bar.roundtrip(&mut run);
+    follower.roundtrip(&mut run);
+    assert_eq!(bar.groups_of(&setter), [0, 1], "the bar switches it");
+    assert_eq!(
+        follower.groups_of(&follows),
+        [0, 1],
+        "and the follower hears it"
+    );
+    run.stop();
+}

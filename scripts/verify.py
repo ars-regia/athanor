@@ -3646,9 +3646,9 @@ def build_flags(spec, package):
     return set(), True, False
 
 
-# The allow-list's mark of a trusted prompt, the one name of a line that is no interface
-# (doc_own_stack.md OS5, doc_accessibility.md AX11; identity.rs `MARK`).
-TRUSTED_PROMPT = "trusted-prompt"
+# The allow-list's marks, names of a line that are no interface: a trusted prompt (doc_own_stack.md
+# OS5, doc_accessibility.md AX11) and a switcher of the layout group (doc_osd.md OD12); identity.rs.
+TRUSTED_PROMPT, GROUP_SET = "trusted-prompt", "keyboard-group-set"
 
 
 def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
@@ -3697,7 +3697,7 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
             lines[words[0]].append(words[1:])
             problems += [f"{ALLOW_LIST}: the line of {words[0]} for {words[1]} "
                          f"names {name}, which is no privileged or layer-gated row of {GLOBALS_FILE}"
-                         for name in words[2:] if name not in grantable and name != TRUSTED_PROMPT]
+                         for name in words[2:] if name not in grantable and name not in (TRUSTED_PROMPT, GROUP_SET)]
 
     bins = {}
     for manifest_path in (p for d in RS_DIRS for p in walk(root / d, "Cargo.toml")):
