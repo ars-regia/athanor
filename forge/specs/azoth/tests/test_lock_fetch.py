@@ -86,7 +86,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# An rpm whose database is the file $RPMDB, one "NEVRA NAME EPOCH SOURCERPM" line per
+# An rpm whose database is the file $RPMDB, one "NEVRA NAME SOURCERPM" line per
 # package, the format behind() asks of rpm -qa; a dnf that records its arguments and, with
 # $UPGRADED set, replaces the database by that file.
 FAKE_RPM = """#!/usr/bin/env bash
@@ -98,12 +98,12 @@ printf '%s\\n' "$*" >> "$DNF_LOG"
 """
 
 BASE = [
-    "zstd-1.5.7-6.fc45.x86_64 zstd 0 zstd-1.5.7-6.fc45.src.rpm",
-    "libzstd-1.5.7-6.fc45.x86_64 libzstd 0 zstd-1.5.7-6.fc45.src.rpm",
-    "bash-5.3-1.fc45.x86_64 bash 0 bash-5.3-1.fc45.src.rpm",
+    "zstd-1.5.7-6.fc45.x86_64 zstd zstd-1.5.7-6.fc45.src.rpm",
+    "libzstd-1.5.7-6.fc45.x86_64 libzstd zstd-1.5.7-6.fc45.src.rpm",
+    "bash-5.3-1.fc45.x86_64 bash bash-5.3-1.fc45.src.rpm",
 ]
-LIBZSTD_NEW = "libzstd-1.6.0-1.fc45.x86_64 libzstd 0 zstd-1.6.0-1.fc45.src.rpm"
-ZSTD_NEW = "zstd-1.6.0-1.fc45.x86_64 zstd 0 zstd-1.6.0-1.fc45.src.rpm"
+LIBZSTD_NEW = "libzstd-1.6.0-1.fc45.x86_64 libzstd zstd-1.6.0-1.fc45.src.rpm"
+ZSTD_NEW = "zstd-1.6.0-1.fc45.x86_64 zstd zstd-1.6.0-1.fc45.src.rpm"
 
 
 class LockBehind(unittest.TestCase):
@@ -149,7 +149,7 @@ class LockBehind(unittest.TestCase):
     def test_a_sibling_already_newer_is_not_named(self):
         # The base holds zstd 1.6.0 and the stage installs an older libzstd build.
         before = [ZSTD_NEW, BASE[1], BASE[2]]
-        after = [ZSTD_NEW, "libzstd-1.5.8-1.fc45.x86_64 libzstd 0 zstd-1.5.8-1.fc45.src.rpm", BASE[2]]
+        after = [ZSTD_NEW, "libzstd-1.5.8-1.fc45.x86_64 libzstd zstd-1.5.8-1.fc45.src.rpm", BASE[2]]
         self.assertEqual(self.behind(before, after), [])
 
     def test_the_newest_installed_build_is_the_reference(self):
@@ -157,24 +157,25 @@ class LockBehind(unittest.TestCase):
         after = [
             BASE[0],
             LIBZSTD_NEW,
-            "libzstd-devel-1.5.9-1.fc45.x86_64 libzstd-devel 0 zstd-1.5.9-1.fc45.src.rpm",
+            "libzstd-devel-1.5.9-1.fc45.x86_64 libzstd-devel zstd-1.5.9-1.fc45.src.rpm",
             BASE[2],
         ]
         self.assertEqual(self.behind(BASE, after), ["libzstd-devel", "zstd"])
 
-    def test_the_epoch_orders_builds(self):
-        # 1:1.0 is newer than 0:9.0: a sibling at 0:9.0 is behind, one at 2:0.1 is not.
+    def test_the_source_build_orders_whatever_the_subpackage_epoch(self):
+        # perl-libs (epoch 4) from perl 5.40.0-1 stays behind a perl-Foo (epoch 0) the stage
+        # installs from perl 5.42.0-2; perl-Bar, already on 5.42.0-10, is newer, not behind.
         before = [
-            "perl-a-9.0-1.fc45.noarch perl-a 0 perl-9.0-1.fc45.src.rpm",
-            "perl-b-0.1-1.fc45.noarch perl-b 2 perl-0.1-1.fc45.src.rpm",
+            "perl-libs-5.40.0-1.fc45.x86_64 perl-libs perl-5.40.0-1.fc45.src.rpm",
+            "perl-Bar-1.0-10.fc45.noarch perl-Bar perl-5.42.0-10.fc45.src.rpm",
         ]
-        after = before + ["perl-c-1.0-1.fc45.noarch perl-c 1 perl-1.0-1.fc45.src.rpm"]
-        self.assertEqual(self.behind(before, after), ["perl-a"])
+        after = before + ["perl-Foo-1.0-2.fc45.noarch perl-Foo perl-5.42.0-2.fc45.src.rpm"]
+        self.assertEqual(self.behind(before, after), ["perl-libs"])
 
-    def test_subpackage_epochs_of_one_build_are_not_behind(self):
-        # perl-libs carries epoch 4 and perl-AutoLoader epoch 0 in the same perl build.
-        before = ["perl-AutoLoader-5.74-1.fc45.noarch perl-AutoLoader 0 perl-5.42.0-2.fc45.src.rpm"]
-        after = before + ["perl-libs-5.42.0-2.fc45.x86_64 perl-libs 4 perl-5.42.0-2.fc45.src.rpm"]
+    def test_subpackages_of_one_build_are_not_behind(self):
+        # perl-libs and perl-AutoLoader have their own versions in the same perl build.
+        before = ["perl-AutoLoader-5.74-1.fc45.noarch perl-AutoLoader perl-5.42.0-2.fc45.src.rpm"]
+        after = before + ["perl-libs-5.42.0-2.fc45.x86_64 perl-libs perl-5.42.0-2.fc45.src.rpm"]
         self.assertEqual(self.behind(before, after), [])
 
     def test_catch_up_upgrades_until_nothing_is_behind(self):

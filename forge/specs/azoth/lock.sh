@@ -76,22 +76,22 @@ os_release() { (. /etc/os-release && echo "$VERSION_ID"); }
 # A dependency the install upgrades leaves the base's other packages of its source RPM at
 # the base's version: libzstd 1.6.0 beside a zstd 1.5.7 that refuses it.
 behind() { # behind BEFORE: installed packages older than the newest build of their source RPM the stage installed
-    # One line per package, NEVRA NAME SOURCE EPOCH:VERSION-RELEASE of its source build, in
-    # ascending build order within each source (sort -V on the build): the last package the
-    # stage installed holds the newest build, and every package before it on another build
-    # is behind. A subpackage can carry its own epoch (perl-libs 4, perl-AutoLoader 0), so
-    # the epoch only orders builds, and one VERSION-RELEASE of a source is one build.
-    rpm -qa --qf '%{NEVRA} %{NAME} %{EPOCHNUM} %{SOURCERPM}\n' | grep -v '^gpg-pubkey-' |
-        sed 's/ \([0-9]*\) \(.*\)-\([^-]*-[^-]*\)\.src\.rpm$/ \2 \1:\3/' |
+    # One line per package, NEVRA NAME SOURCE VERSION-RELEASE of its source RPM, in ascending
+    # build order within each source: the last package the stage installed holds the newest
+    # build, and every package before it on another build is behind. The build is the source
+    # RPM's version-release, which carries no epoch: a subpackage can set its own (perl-libs 4,
+    # perl-AutoLoader 0), so a binary epoch does not order builds.
+    # ponytail: sort -V, not rpm's vercmp: the two disagree on ^ snapshots and on letters
+    # against digits; compare with rpm.vercmp through rpm --eval if a source ever needs it.
+    rpm -qa --qf '%{NEVRA} %{NAME} %{SOURCERPM}\n' | grep -v '^gpg-pubkey-' |
+        sed 's/-\([^-]*-[^-]*\)\.src\.rpm$/ \1/' |
         LC_ALL=C sort -k3,3 -k4,4V |
         awk 'NR == FNR { old[$1]; next }
             { name[FNR] = $2; source[FNR] = $3; build[FNR] = $4 }
             !($1 in old) { at[$3] = FNR; newest[$3] = $4 }
-            function release(b) { sub(/^[0-9]*:/, "", b); return b }
             END {
                 for (i = 1; i <= FNR; i++)
-                    if (source[i] in at && i < at[source[i]] && release(build[i]) != release(newest[source[i]]))
-                        print name[i]
+                    if (source[i] in at && i < at[source[i]] && build[i] != newest[source[i]]) print name[i]
             }' "$1" - |
         LC_ALL=C sort -u
 }
