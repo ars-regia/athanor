@@ -541,7 +541,8 @@ impl Greeter {
             ui.set_tooltip(button, Some(label));
             Ok(button)
         };
-        let suspend = power("system-suspend-symbolic", &tr("Suspend"))?;
+        // Adwaita 51 has no system-suspend-symbolic; its moon, as the Cosmic suspend icon was.
+        let suspend = power("weather-clear-night-symbolic", &tr("Suspend"))?;
         let restart = power("system-reboot-symbolic", &tr("Restart"))?;
         let shutdown = power("system-shutdown-symbolic", &tr("Shut down"))?;
 

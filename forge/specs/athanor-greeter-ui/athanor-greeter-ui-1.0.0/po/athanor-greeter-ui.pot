@@ -129,7 +129,7 @@ msgstr ""
 msgid "Signed with a key of the policy in force"
 msgstr ""
 
-#: src/ui.rs:331 src/ui.rs:487 src/ui.rs:680
+#: src/ui.rs:331 src/ui.rs:487 src/ui.rs:681
 msgid "Other user"
 msgstr ""
 
@@ -141,77 +141,77 @@ msgstr ""
 msgid "High contrast"
 msgstr ""
 
-#: src/ui.rs:544
+#: src/ui.rs:545
 msgid "Suspend"
 msgstr ""
 
-#: src/ui.rs:545
+#: src/ui.rs:546
 msgid "Restart"
 msgstr ""
 
-#: src/ui.rs:546
+#: src/ui.rs:547
 msgid "Shut down"
 msgstr ""
 
-#: src/ui.rs:593
+#: src/ui.rs:594
 msgid "Back to the list"
 msgstr ""
 
-#: src/ui.rs:601
+#: src/ui.rs:602
 msgid "User name"
 msgstr ""
 
-#: src/ui.rs:607
+#: src/ui.rs:608
 msgid "Session"
 msgstr ""
 
-#: src/ui.rs:617
+#: src/ui.rs:618
 msgid "Sign in"
 msgstr ""
 
-#: src/ui.rs:619
+#: src/ui.rs:620
 msgid "Cancel"
 msgstr ""
 
-#: src/ui.rs:646
+#: src/ui.rs:647
 msgid "%A %-d %B"
 msgstr ""
 
-#: src/ui.rs:745
+#: src/ui.rs:746
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr ""
 
-#: src/ui.rs:855
+#: src/ui.rs:856
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr ""
 
-#: src/ui.rs:872
+#: src/ui.rs:873
 msgid "Signing in…"
 msgstr ""
 
-#: src/ui.rs:962
+#: src/ui.rs:963
 msgid "Sign-in was cancelled."
 msgstr ""
 
-#: src/ui.rs:971
+#: src/ui.rs:972
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr ""
 
-#: src/ui.rs:1353
+#: src/ui.rs:1354
 #, rust-format
 msgid "Password for {name}"
 msgstr ""
 
-#: src/ui.rs:1359
+#: src/ui.rs:1360
 msgid "Athanor"
 msgstr ""
 
-#: src/ui.rs:1360
+#: src/ui.rs:1361
 msgid "Athanor on cosmic-comp"
 msgstr ""
 
-#: src/ui.rs:1368
+#: src/ui.rs:1369
 msgid "Workspace overview and Alt+Tab"
 msgstr ""
