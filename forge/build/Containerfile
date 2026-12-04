@@ -10,7 +10,7 @@
 # ------------------------------------------------------------------------------
 # STAGE 1: Rust Builder Stage
 # ------------------------------------------------------------------------------
-FROM registry.fedoraproject.org/fedora-minimal:latest AS builder
+FROM registry.fedoraproject.org/fedora-minimal:45@sha256:167898c92d28fd8874929c2d99bb0ac2c8ca00036ceb0def4afb7c4c95fd4f53 AS builder
 
 # Set build environment variables
 ENV CARGO_TERM_COLOR=always
@@ -46,7 +46,7 @@ RUN mkdir -p /out/bin && \
 # ------------------------------------------------------------------------------
 # STAGE 2: Minimal Runtime Target Image
 # ------------------------------------------------------------------------------
-FROM registry.fedoraproject.org/fedora-minimal:latest@sha256:3e69f7246838e5c0a98764201b77975d28daacb1987d22f62832cb56b387955e AS runtime
+FROM registry.fedoraproject.org/fedora-minimal:45@sha256:167898c92d28fd8874929c2d99bb0ac2c8ca00036ceb0def4afb7c4c95fd4f53 AS runtime
 
 LABEL org.opencontainers.image.title="Athanor OS Init Oracle Container" \
       org.opencontainers.image.description="Multistage container image for Athanor OS microservices" \
