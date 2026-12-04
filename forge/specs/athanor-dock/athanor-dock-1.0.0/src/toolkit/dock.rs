@@ -447,6 +447,8 @@ impl Dock {
             && placement.is_some_and(|p| {
                 p.auto_hide && intellihide::placeable(p.anchor, self.layout.panel())
             });
+        // The state outlives the rebuild, with the overlap object below.
+        let shown = !hides || out.shown();
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
         ui.theme.button_min = icon;
         let mut acts = Vec::new();
@@ -464,7 +466,7 @@ impl Dock {
         let vertical = placement.is_some_and(|p| p.anchor.vertical());
         let (width, height) = ui.layout();
         let depth = if vertical { width } else { height };
-        let options = edge::layer(placement, depth.ceil() as i32, hides);
+        let options = edge::layer(placement, depth.ceil() as i32, hides, shown);
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the dock surface");
         }
@@ -765,7 +767,7 @@ impl Application for Dock {
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
         ui.min_width = 1.0;
         ui.min_height = 1.0;
-        Some((ui, edge::layer(None, 0, false)))
+        Some((ui, edge::layer(None, 0, false, true)))
     }
 
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {

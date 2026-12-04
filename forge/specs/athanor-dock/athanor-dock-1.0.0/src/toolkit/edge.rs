@@ -10,10 +10,11 @@ use athanor_sal::driver::{Anchor as Edges, KeyboardInteractivity, Layer, LayerOp
 pub const NAMESPACE: &str = "athanor-dock";
 
 /// The layer surface of `placement`, `depth` logical pixels deep across its edge, which
-/// reserves its depth unless it `hides` by intellihide. An output without a dock keeps an empty
-/// surface that takes no input: cosmic-comp closes the connection of a client that unmaps a
-/// layer surface and maps it again (`ui/surface.rs`).
-pub fn layer(placement: Option<Placement>, depth: i32, hides: bool) -> LayerOptions {
+/// reserves its depth unless it `hides` by intellihide, and takes no input while it is not
+/// `shown`: `set_layer` commits, so a hidden dock rebuilt never takes the pointer for a frame.
+/// An output without a dock keeps an empty surface that takes no input: cosmic-comp closes the
+/// connection of a client that unmaps a layer surface and maps it again (`ui/surface.rs`).
+pub fn layer(placement: Option<Placement>, depth: i32, hides: bool, shown: bool) -> LayerOptions {
     let mut options = LayerOptions::new(Layer::Top);
     options.namespace = NAMESPACE.to_owned();
     options.anchor = Edges::BOTTOM;
@@ -27,7 +28,7 @@ pub fn layer(placement: Option<Placement>, depth: i32, hides: bool) -> LayerOpti
         Anchor::Left => Edges::LEFT,
         Anchor::Right => Edges::RIGHT,
     };
-    options.input_region = None;
+    options.input_region = if shown { None } else { Some(Vec::new()) };
     // Intellihide reserves nothing (doc_bar.md BR7), and -1 places the surface on the whole
     // output, where the dock can tell the compositor its rectangle (`intellihide::rectangle`).
     options.exclusive_zone = if hides { -1 } else { depth };
@@ -82,7 +83,7 @@ mod tests {
 
     #[test]
     fn a_dock_that_stays_shown_sits_on_its_edge_and_reserves_its_depth() {
-        let options = layer(placed(Anchor::Bottom, false), 60, false);
+        let options = layer(placed(Anchor::Bottom, false), 60, false, true);
         assert_eq!(options.anchor, Edges::BOTTOM);
         assert_eq!(options.exclusive_zone, 60);
         assert_eq!(options.namespace, NAMESPACE);
@@ -93,25 +94,32 @@ mod tests {
 
     #[test]
     fn an_intellihiding_dock_sits_on_its_edge_over_the_whole_output_and_reserves_nothing() {
-        let options = layer(placed(Anchor::Left, true), 76, true);
+        let options = layer(placed(Anchor::Left, true), 76, true, true);
         assert_eq!(options.anchor, Edges::LEFT);
         assert_eq!(options.exclusive_zone, -1);
         assert_eq!(options.input_region, None);
-        let options = layer(placed(Anchor::Bottom, true), 60, true);
+        let options = layer(placed(Anchor::Bottom, true), 60, true, true);
         assert_eq!(options.anchor, Edges::BOTTOM);
+    }
+
+    #[test]
+    fn a_hidden_dock_takes_no_input_from_the_commit_that_places_it() {
+        let options = layer(placed(Anchor::Bottom, true), 60, true, false);
+        assert_eq!(options.input_region, Some(Vec::new()));
+        assert_eq!(options.exclusive_zone, -1);
     }
 
     #[test]
     fn auto_hide_that_cannot_hide_keeps_the_dock_visible() {
         // Under a compositor without athanor_dock_overlap_v1 the dock keeps its zone (BR7).
-        let options = layer(placed(Anchor::Bottom, true), 60, false);
+        let options = layer(placed(Anchor::Bottom, true), 60, false, true);
         assert_eq!(options.anchor, Edges::BOTTOM);
         assert_eq!(options.exclusive_zone, 60);
     }
 
     #[test]
     fn an_output_without_a_dock_keeps_a_surface_that_takes_no_input() {
-        let options = layer(None, 0, false);
+        let options = layer(None, 0, false, true);
         assert_eq!(options.exclusive_zone, 0);
         assert_eq!(options.input_region, Some(Vec::new()));
     }
