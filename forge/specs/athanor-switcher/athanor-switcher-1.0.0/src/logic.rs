@@ -5,7 +5,7 @@
 
 use athanor_unit::text;
 
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{tr, tr_fill, tr_with};
 
 /// A call of `os.athanor.Switcher1` (OV20), and the keys that do the same while the card is
 /// shown: Tab and Down as `Next`, Shift+Tab and Up as `Previous` (OV24).
@@ -173,10 +173,9 @@ pub fn row_name(title: &str, application: &str, minimised: bool) -> String {
     let name = if title.is_empty() {
         application.to_owned()
     } else {
-        tr_with(
-            &tr_with("{title}, {application}", "title", title),
-            "application",
-            application,
+        tr_fill(
+            "{title}, {application}",
+            &[("title", title), ("application", application)],
         )
     };
     if minimised {
@@ -308,6 +307,18 @@ mod tests {
         );
         assert_eq!(row_name("", "Terminal", false), "Terminal");
         assert_eq!(row_name("a", "Files", true), "a, Files, minimised");
+    }
+
+    #[test]
+    fn a_title_that_looks_like_a_placeholder_is_read_as_it_is() {
+        assert_eq!(
+            row_name("{application}", "Files", false),
+            "{application}, Files"
+        );
+        assert_eq!(
+            row_name("{name}", "{title}", true),
+            "{name}, {title}, minimised"
+        );
     }
 
     #[test]

@@ -32,7 +32,35 @@ pub fn tr(msgid: &str) -> String {
 
 /// `msgid` translated, with `{key}` replaced by `value`.
 pub fn tr_with(msgid: &str, key: &str, value: &str) -> String {
-    tr(msgid).replace(&format!("{{{key}}}"), value)
+    tr_fill(msgid, &[(key, value)])
+}
+
+/// `msgid` translated, with each `{key}` of `values` replaced by its value in one pass over the
+/// translation: a value is never read again, so a title that holds `{application}` stays as
+/// it is.
+pub fn tr_fill(msgid: &str, values: &[(&str, &str)]) -> String {
+    let template = tr(msgid);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template.as_str();
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        let filled = values.iter().find_map(|(key, value)| {
+            let tail = after.strip_prefix(key)?.strip_prefix('}')?;
+            Some((value, tail))
+        });
+        match filled {
+            Some((value, tail)) => {
+                out.push_str(value);
+                rest = tail;
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn is_rtl() -> bool {

@@ -85,12 +85,12 @@ msgstr ""
 msgid "{title}, {application}"
 msgstr ""
 
-#: src/logic.rs:183
+#: src/logic.rs:182
 #, rust-format
 msgid "{name}, minimised"
 msgstr ""
 
-#: src/logic.rs:191
+#: src/logic.rs:190
 msgid "Minimised"
 msgstr ""
 

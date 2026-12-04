@@ -77,12 +77,12 @@ msgstr "Nuova finestra"
 msgid "{title}, {application}"
 msgstr "{title}, {application}"
 
-#: src/logic.rs:183
+#: src/logic.rs:182
 #, rust-format
 msgid "{name}, minimised"
 msgstr "{name}, ridotta a icona"
 
-#: src/logic.rs:191
+#: src/logic.rs:190
 msgid "Minimised"
 msgstr "Ridotta a icona"
 
