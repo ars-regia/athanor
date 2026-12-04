@@ -1,5 +1,5 @@
 //! A password field's text leaves no copy in memory Sal frees, nor, once the field is cleared,
-//! in memory it still holds (doc_accessibility.md, AX4). This test binary's allocator hands out
+//! in memory it still holds (doc_lock_and_prompts.md, LP1). This test binary's allocator hands out
 //! zeroed blocks, keeps a table of the blocks it has handed out, and searches every block it
 //! takes back, while the search is armed, for the start of the secret: as UTF-8, as code
 //! points of four bytes at any stride up to 32 bytes, in order or reversed, as a shaper's

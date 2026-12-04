@@ -167,7 +167,7 @@ impl TextContext {
     }
 
     /// Overwrites the scratch space and the layout that shaped a trusted field's characters,
-    /// once they hide or the field is cleared (doc_accessibility.md, AX4): the fill of
+    /// once they hide or the field is cleared (doc_lock_and_prompts.md, LP1): the fill of
     /// [`TextContext::fill_shown`] shaped over every buffer the characters filled, then a new
     /// space and a new layout written over the old in place, over what shaping does not reach,
     /// such as the shaper's context around a run. A buffer is freed as it is, so neither step
