@@ -1,0 +1,6 @@
+# doc_overview.md OV20: a call to os.athanor.Switcher1 starts the switcher's unit when it is
+# down. The bus never runs the program itself.
+[D-BUS Service]
+Name=os.athanor.Switcher1
+Exec=/bin/false
+SystemdService=athanor-switcher.service
