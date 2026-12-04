@@ -605,7 +605,12 @@ def image_references(text):
     such variable, `${VAR}` or `$VAR` (the maintainer's decision of 2026-12-04): its image is the
     build script's to give, such as an image ID of an earlier build, and no text of the file
     can name fedora in it. A variable inside a name, or one whose default names an image, is
-    still read."""
+    still read. Limit kept: a --build-arg overrides a FROM variable, default or none, and nothing
+    here reads what a build script passes: system/build-image.sh passes SYSTEM_IMAGE, the image
+    ID of the system stage it built; forge/test/shell/rig.sh passes RIG_BASE, the published rig
+    at the digest of rig-image.digest; scripts/devvm/acceptance/images.sh passes BASE, the
+    system image under test. Comment lines go first, as the builder drops them even inside a
+    continuation, and an ONBUILD instruction is read as the one it carries."""
     args, stages, found = {}, {"scratch"}, []
 
     def substitute(word):
@@ -621,11 +626,14 @@ def image_references(text):
         if word not in stages and not word.isdigit():
             found.append(word)
 
+    text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
     for line in re.sub(r"\\[ \t]*\r?\n", " ", text).splitlines():
         m = INSTRUCTION.match(line)
-        if not m or line.lstrip().startswith("#"):
+        if not m:
             continue
         word, words = m.group(1).upper(), m.group(2).split()
+        if word == "ONBUILD" and words:
+            word, words = words[0].upper(), words[1:]
         if word == "ARG":
             for name, eq, default in (w.partition("=") for w in words):
                 args[name] = substitute(default) if eq else args.get(name)

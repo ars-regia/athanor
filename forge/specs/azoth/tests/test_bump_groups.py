@@ -441,9 +441,10 @@ class ReleaseAnchor(unittest.TestCase):
         self.assertIn("on 2 lines, not one", reason)
 
     def test_the_hash_is_read_from_the_verified_payload_not_from_the_file(self):
-        kind, reason = self.problem(outside=True)
-        self.assertEqual(kind, bump.SIGNATURE)
-        self.assertIn("on 0 lines, not one", reason)
+        problem = self.problem(outside=True)
+        self.assertIsNotNone(problem, "the archive's line was read from unsigned text")
+        self.assertEqual(problem[0], bump.SIGNATURE)
+        self.assertIn("on 0 lines, not one", problem[1])
 
     def test_an_index_with_two_manifests_is_refused(self):
         kind, reason = self.problem(manifests=(NEW, OLD))
@@ -479,6 +480,13 @@ class ReleaseAnchor(unittest.TestCase):
 
     def test_a_from_split_by_a_continuation_is_read(self):
         self.assertEqual(len(self.problems(f"FROM \\\n  {self.FEDORA}:45@{OLD} \\\n  AS a\n")), 1)
+
+    def test_a_comment_inside_a_continuation_is_dropped(self):
+        self.assertEqual(len(self.problems(f"FROM \\\n# the base\n  {self.FEDORA}:45@{OLD}\n")), 1)
+
+    def test_onbuild_copy_from_an_image_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM scratch\nONBUILD COPY --from={self.FEDORA}:45@{OLD} /a /b\n")), 1)
+        self.assertEqual(len(self.problems(f"FROM scratch\nonbuild RUN --mount=type=bind,from={self.FEDORA}:45,target=/f true\n")), 1)
 
     def test_an_arg_default_is_substituted(self):
         for ref in ("${B}", "$B", "${C:-" + f"{self.FEDORA}:45@{OLD}" + "}"):
