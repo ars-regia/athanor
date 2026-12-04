@@ -14,7 +14,7 @@ BuildRequires:  gcc meson ninja-build vala blueprint-compiler gettext libxml2 pk
 BuildRequires:  gtk4-devel libadwaita-devel webkitgtk6.0-devel libdex-devel glycin-devel glycin-gtk4-devel
 BuildRequires:  gtksourceview5-devel malcontent-devel libsecret-devel libproxy-devel libsoup3-devel
 BuildRequires:  json-glib-devel md4c-devel flatpak-devel libappstream-devel libxmlb-devel libyaml-devel
-BuildRequires:  systemd-devel dbus-devel
+BuildRequires:  systemd-devel dbus-devel python3-babel python3-gobject
 Requires:       flatpak glycin-loaders
 Provides:       bazaar = %{version}-%{release}
 
