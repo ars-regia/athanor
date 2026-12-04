@@ -34,11 +34,12 @@ GITLAB_HOSTS = {"gitlab.com", "gitlab.gnome.org"}
 
 
 class _RedirectWithoutToken(urllib.request.HTTPRedirectHandler):
-    """urllib forwards Authorization to the host of a redirect: drop it off api.github.com."""
+    """urllib forwards Authorization to the host of a redirect: drop it unless the target is https://api.github.com."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlparse(newurl).hostname != "api.github.com":
+        target = urllib.parse.urlparse(newurl)
+        if new is not None and (target.scheme, target.hostname) != ("https", "api.github.com"):
             new.remove_header("Authorization")
         return new
 
