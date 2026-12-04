@@ -1,0 +1,112 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-library\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/ui/actions.rs:141
+msgid "New group"
+msgstr "Nuovo gruppo"
+
+#: src/ui/actions.rs:215
+#, rust-format
+msgid "{name} could not be opened"
+msgstr "Impossibile aprire {name}"
+
+#: src/ui/actions.rs:216
+msgid "The reason is in the system journal."
+msgstr "Il motivo è nel registro di sistema."
+
+#: src/ui/actions.rs:241
+msgid "Open"
+msgstr "Apri"
+
+#: src/ui/actions.rs:242
+msgid "New window"
+msgstr "Nuova finestra"
+
+#: src/ui/actions.rs:249
+msgid "Add to dock favourites"
+msgstr "Aggiungi ai preferiti del dock"
+
+#: src/ui/actions.rs:250
+#, rust-format
+msgid "Add to group {group}"
+msgstr "Aggiungi al gruppo {group}"
+
+#: src/ui/actions.rs:251
+msgid "Add to a new group"
+msgstr "Aggiungi a un nuovo gruppo"
+
+#: src/ui/mod.rs:193
+msgid "All"
+msgstr "Tutte"
+
+#: src/ui/mod.rs:194
+msgid "Frequent"
+msgstr "Frequenti"
+
+#: src/ui/mod.rs:197
+msgid "Sound and Video"
+msgstr "Audio e video"
+
+#: src/ui/mod.rs:198
+msgid "Development"
+msgstr "Sviluppo"
+
+#: src/ui/mod.rs:199
+msgid "Education"
+msgstr "Istruzione"
+
+#: src/ui/mod.rs:200
+msgid "Games"
+msgstr "Giochi"
+
+#: src/ui/mod.rs:201
+msgid "Graphics"
+msgstr "Grafica"
+
+#: src/ui/mod.rs:202
+msgid "Internet"
+msgstr "Internet"
+
+#: src/ui/mod.rs:203
+msgid "Office"
+msgstr "Ufficio"
+
+#: src/ui/mod.rs:204
+msgid "Science"
+msgstr "Scienza"
+
+#: src/ui/mod.rs:205
+msgid "Settings"
+msgstr "Impostazioni"
+
+#: src/ui/mod.rs:206
+msgid "System"
+msgstr "Sistema"
+
+#: src/ui/mod.rs:207
+msgid "Utilities"
+msgstr "Accessori"
+
+#: src/ui/mod.rs:221
+msgid "Search applications"
+msgstr "Cerca applicazioni"
+
+#: src/ui/mod.rs:224
+msgid "Views"
+msgstr "Viste"
+
+#: src/ui/mod.rs:227
+msgid "Applications"
+msgstr "Applicazioni"
+
+#: src/ui/mod.rs:442
+#, rust-format
+msgid "Applications: {count}"
+msgstr "Applicazioni: {count}"
