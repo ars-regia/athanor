@@ -10,7 +10,7 @@ mod dialog;
 mod layout;
 mod modifiers;
 
-pub use modifiers::KeyModifiers;
+pub use modifiers::{KeyModifiers, ModifierState};
 
 use crate::a11y::{leave, rejoining, tree_update, tree_updates};
 use crate::focus;
@@ -257,6 +257,14 @@ pub trait Application {
 
     /// The keyboard entered (`focused`) or left `surface`, a popup included.
     fn keyboard(&mut self, _shell: &mut Shell, _surface: SurfaceId, _focused: bool) {}
+
+    /// The keyboard's modifiers while `surface`, a popup included, has the keyboard: each
+    /// `wl_keyboard.modifiers` event, by how each modifier is held. The first comes right after
+    /// [`Application::keyboard`] tells that the keyboard entered, as the protocol sends one after
+    /// every `enter`, even when no modifier changed; until it comes, what the keyboard enters
+    /// with is not known. A modifier released while the surface has the keyboard comes as the
+    /// next event without it (doc_overview.md OV27, item 2).
+    fn modifiers(&mut self, _shell: &mut Shell, _surface: SurfaceId, _state: ModifierState) {}
 
     /// The primary button was pressed on `surface` at `at`, in logical pixels, after its widgets
     /// took the press: where a surface closes when the user presses beside its content, as the
@@ -3629,7 +3637,7 @@ impl KeyboardHandler for App {
         _: &wl_keyboard::WlKeyboard,
         _: u32,
         modifiers: Modifiers,
-        _: RawModifiers,
+        raw: RawModifiers,
         group: u32,
     ) {
         self.modifiers = modifiers;
@@ -3637,6 +3645,11 @@ impl KeyboardHandler for App {
         self.draw_dirty();
         if self.shell.layouts.group(group) {
             self.application.layout_changed(&mut self.shell);
+        }
+        if let Some(id) = self.keyboard_focus {
+            let state = self.shell.layouts.split([raw.depressed, raw.latched, raw.locked]);
+            self.application.modifiers(&mut self.shell, id, state);
+            self.draw_dirty();
         }
     }
 

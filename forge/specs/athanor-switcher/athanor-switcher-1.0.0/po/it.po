@@ -1,0 +1,95 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-switcher\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:249
+#: ../../../../system/athanor-apps/src/entries.rs:251 src/surface.rs:212
+msgid "Unknown application"
+msgstr "Applicazione sconosciuta"
+
+#: ../../../../system/athanor-apps/src/entries.rs:111
+#, rust-format
+msgid "{app}: {title}"
+msgstr "{app}: {title}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:117
+#, rust-format
+msgid "{app} ({count} windows)"
+msgstr "{app} ({count} finestre)"
+
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:307
+msgid "Untitled window"
+msgstr "Finestra senza titolo"
+
+#: ../../../../system/athanor-apps/src/entries.rs:144
+msgid "Launcher"
+msgstr "Avvio applicazioni"
+
+#: ../../../../system/athanor-apps/src/entries.rs:145
+msgid "Applications"
+msgstr "Applicazioni"
+
+#: ../../../../system/athanor-apps/src/entries.rs:146
+msgid "Workspaces"
+msgstr "Spazi di lavoro"
+
+#: ../../../../system/athanor-apps/src/entries.rs:196
+#, rust-format
+msgid "{name} could not start"
+msgstr "Impossibile avviare {name}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:197
+msgid "The reason is in the system journal."
+msgstr "Il motivo è nel registro di sistema."
+
+#: ../../../../system/athanor-apps/src/sal.rs:164
+msgid "Running"
+msgstr "In esecuzione"
+
+#: ../../../../system/athanor-apps/src/sal.rs:304
+#, rust-format
+msgid "Minimise {title}"
+msgstr "Riduci a icona {title}"
+
+#: ../../../../system/athanor-apps/src/sal.rs:315
+#, rust-format
+msgid "Close {title}"
+msgstr "Chiudi {title}"
+
+#: ../../../../system/athanor-apps/src/sal.rs:332
+msgid "Open"
+msgstr "Apri"
+
+#: ../../../../system/athanor-apps/src/sal.rs:334
+msgid "New Window"
+msgstr "Nuova finestra"
+
+#: src/logic.rs:177
+#, rust-format
+msgid "{title}, {application}"
+msgstr "{title}, {application}"
+
+#: src/logic.rs:182
+#, rust-format
+msgid "{name}, minimised"
+msgstr "{name}, ridotta a icona"
+
+#: src/logic.rs:190
+msgid "Minimised"
+msgstr "Ridotta a icona"
+
+#: src/surface.rs:199
+msgid "Window switcher"
+msgstr "Selettore delle finestre"
+
+#: src/surface.rs:202
+msgid "Windows"
+msgstr "Finestre"

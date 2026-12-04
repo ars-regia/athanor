@@ -5725,6 +5725,8 @@ SESSION_UNITS = {
     # Started by nothing until its bus service file comes with doc_osd.md's retirement step
     # (OD15, OD17 step 5).
     "athanor-osd.service": ("surface", True, "activated"),
+    # D-Bus-activated; nothing calls it until OV28 step 4 binds Alt+Tab (doc_overview.md OV20).
+    "athanor-switcher.service": ("surface", True, "activated"),
     "athanor-update-notify.service": ("surface", False, "preset"),
     "athanor-sessiond.service": ("guard", False, "preset"),
     # SN6 names no class for the Super+C oneshot (doc_control_center.md, CC9); it runs once
@@ -7346,7 +7348,7 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-90", None, 1):
+    ("doc_software.md", "forge/config/packages.json", "2-92", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
@@ -7385,10 +7387,7 @@ LINE_CITATIONS_AMBIGUOUS = {
     ("doc_osd.md", "power.rs"): 2,
     ("doc_osd.md", "src/keyboard_group.rs"): 1,
     ("doc_osd.md", "src/main.rs"): 2,
-    ("doc_osd.md", "src/render.rs"): 1,
     ("doc_osd.md", "src/shortcuts.rs"): 1,
-    ("doc_osd.md", "src/text.rs"): 1,
-    ("doc_osd.md", "src/theme.rs"): 1,
     ("doc_overview.md", "src/main.rs"): 3,
     ("doc_overview.md", "src/state.rs"): 1,
     ("doc_portal.md", "main.rs"): 1,
