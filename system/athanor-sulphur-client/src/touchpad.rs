@@ -21,23 +21,25 @@ pub(crate) struct Globals {
 
 impl Client {
     /// Follows the touchpad key's switch (`Event::Touchpad`) through athanor-sulphur's global,
-    /// bound here once, and returns whether the compositor offers it, so whether the compositor
-    /// owns the switch. Nothing to do under cosmic-comp, which offers no such global, nor where
-    /// the compositor does not grant it: the switch then stays unknown.
-    pub fn watch_touchpad(&self) -> Result<bool, Error> {
+    /// bound here once, and returns who owns the switch: `Some(true)`, the compositor, which
+    /// offers the global; `Some(false)`, cosmic-comp, known by its keyboard-layout manager,
+    /// whose switch is the override a client writes; `None`, unknown, where neither is offered,
+    /// as under athanor-sulphur for a client it does not grant the global.
+    pub fn watch_touchpad(&self) -> Result<Option<bool>, Error> {
         self.live()?;
         {
             let mut state = self.inner.state.borrow_mut();
+            let cosmic = state.globals.keyboard_layouts.is_some();
             let globals = &mut state.globals.touchpad;
             if globals.switch.is_some() {
-                return Ok(true);
+                return Ok(Some(true));
             }
             globals.switch = bind(&self.inner.registry, &self.inner.qh, 1..=1);
             if globals.switch.is_none() {
-                return Ok(false);
+                return Ok(cosmic.then_some(false));
             }
         }
-        self.flush().map(|()| true)
+        self.flush().map(|()| Some(true))
     }
 
     /// Whether the touchpads are on, as the compositor's switch last said; `None` before its
@@ -83,6 +85,25 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only an offered switch says the compositor owns it, and only cosmic-comp's manager says
+    /// the override is the switch: a client athanor-sulphur does not grant the global learns
+    /// nothing, so it never writes cosmic-comp's override there.
+    #[test]
+    fn who_owns_the_switch_is_unknown_without_the_global_or_cosmic_comp() {
+        let _context = crate::MAIN_CONTEXT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_connection, client, _bound) = crate::windows::tests::connect(&[]);
+        assert_eq!(client.watch_touchpad().expect("watch"), None, "not granted");
+        let (_connection, client, _bound) =
+            crate::windows::tests::connect(&["zcosmic_keyboard_layout_manager_v1"]);
+        assert_eq!(client.watch_touchpad().expect("watch"), Some(false));
+        let (_connection, client, _bound) =
+            crate::windows::tests::connect(&["athanor_touchpad_switch_v1"]);
+        assert_eq!(client.watch_touchpad().expect("watch"), Some(true));
+        assert_eq!(client.watch_touchpad().expect("again"), Some(true));
+    }
 
     #[test]
     fn the_first_state_is_kept_and_each_change_is_an_event() {

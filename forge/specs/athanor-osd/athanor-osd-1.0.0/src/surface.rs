@@ -162,8 +162,9 @@ impl Osd {
             }
             // The switch's global, which athanor-sulphur grants the overlay, says which compositor
             // owns the touchpad; `own_compositor` keys on a global only the shell is granted.
+            // Without the grant the owner stays unknown, and the touchpad key does nothing.
             match client.watch_touchpad() {
-                Ok(own) => forward(&compositor, Compositor::Own(Some(own))),
+                Ok(own) => forward(&compositor, Compositor::Own(own)),
                 Err(error) => {
                     tracing::warn!(%error, "the touchpad is not followed; its changes show nothing");
                 }
