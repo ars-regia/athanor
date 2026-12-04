@@ -185,7 +185,10 @@ unsafe impl GlobalAlloc for Searching {
 static ALLOCATOR: Searching = Searching;
 
 /// Takes the one-at-a-time lock and searches for `start` from now on, and, when `drawn` is
-/// the secret it starts, for the glyph ids of its runs.
+/// the secret it starts, for the glyph ids of its runs. They are shaped on a thread of their
+/// own: shaped on this one, they would leave the secret's characters on its stack, which the
+/// `Ui` made next copies into the heap with the unused bytes of a widget's empty text, a copy
+/// the test would find and Sal never made.
 fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'static, ()> {
     let one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut codes = [0; 5];
@@ -194,19 +197,24 @@ fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'sta
     }
     let mut glyphs = [[0; 5]; RUNS];
     let mut runs = 0;
-    for run in drawn.map(athanor_sal::glyph_runs).unwrap_or_default() {
+    let drawing = drawn.is_some();
+    let drawn = drawn.map(str::to_owned);
+    let shaped = std::thread::spawn(move || drawn.map(|text| athanor_sal::glyph_runs(&text)))
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    for run in shaped.unwrap_or_default() {
         if let (Some(slot), Some(first)) = (glyphs.get_mut(runs), run.get(..5)) {
             slot.copy_from_slice(first);
             runs += 1;
         }
     }
-    assert!(drawn.is_none() || runs > 0, "{drawn:?} is drawn in a run of five glyphs");
+    assert!(!drawing || runs > 0, "the secret is drawn in a run of five glyphs");
     // Letters in alphabetical order have glyph ids one apart in most fonts, as indices are in
     // memory everywhere: such a needle would be found where no copy is.
     for window in glyphs.get(..runs).unwrap_or_default() {
         let step = |n: usize| i64::from(window[n + 1]) - i64::from(window[n]);
         let even = (1..4).all(|n| step(n) == step(0));
-        assert!(!even, "{drawn:?}: the glyph ids {window:?} step evenly");
+        assert!(!even, "the glyph ids {window:?} step evenly");
     }
     *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Needle { text: start, codes, glyphs, runs };
@@ -326,26 +334,49 @@ fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize
 /// A trusted password shown by its eye, drawn, edited while shown and hidden again by the eye,
 /// by the focus leaving or by being cleared leaves no copy of its characters in memory: not in
 /// a block freed meanwhile, not in a live one once hidden, nor in any form once cleared, the
-/// glyph ids of each of its runs included: Latin, Greek and Hebrew, brackets in right-to-left
-/// text and a character with its combining marks. The characters are shaped in a context of their own
-/// into one layout, both overwritten when they hide.
-#[test]
-fn a_trusted_password_shown_by_its_eye_leaves_no_copy_once_hidden() {
+/// glyph ids of each of its runs included. The characters are shaped in a context of their own
+/// into one layout, both overwritten when they hide. One test for each of [`SECRETS`], so that
+/// none runs for long.
+fn shown_and_hidden(n: usize) {
+    let (start, secret) = SECRETS[n];
     assert_eq!(UNTRACKED.load(Ordering::SeqCst), 0, "every block is tracked");
     let mut copies = Vec::new();
-    for (start, secret) in SECRETS {
-        for hide in [Hide::Eye, Hide::Focus, Hide::Clear] {
-            let found = show_and_hide(start, secret, hide);
-            if found != (0, 0, 0) {
-                copies.push(format!("{hide:?} {secret:?}: {found:?}"));
-            }
+    for hide in [Hide::Eye, Hide::Focus, Hide::Clear] {
+        let found = show_and_hide(start, secret, hide);
+        // The secret is not in the report: a copy of it would be found by the next search.
+        if found != (0, 0, 0) {
+            copies.push((hide, found));
         }
     }
     assert_eq!(UNTRACKED.load(Ordering::SeqCst), 0, "every block is tracked");
     assert!(
         copies.is_empty(),
-        "copies (live once hidden, live once cleared, freed): {copies:#?}"
+        "secret {n}: copies (live once hidden, live once cleared, freed): {copies:?}"
     );
+}
+
+/// Latin text in one run.
+#[test]
+fn a_latin_password_shown_by_its_eye_leaves_no_copy_once_hidden() {
+    shown_and_hidden(0);
+}
+
+/// Greek, Latin and Hebrew runs, the start alone between them as their shaping context.
+#[test]
+fn a_password_in_three_scripts_shown_by_its_eye_leaves_no_copy_once_hidden() {
+    shown_and_hidden(1);
+}
+
+/// Paired brackets in right-to-left text, which the bidirectional algorithm records.
+#[test]
+fn brackets_in_right_to_left_text_shown_by_the_eye_leave_no_copy_once_hidden() {
+    shown_and_hidden(2);
+}
+
+/// A character with four combining marks, a cluster longer than a mask's.
+#[test]
+fn combining_marks_shown_by_the_eye_leave_no_copy_once_hidden() {
+    shown_and_hidden(3);
 }
 
 /// The search finds what it is meant to: a copy of [`START`] left on purpose, as UTF-8, as code
