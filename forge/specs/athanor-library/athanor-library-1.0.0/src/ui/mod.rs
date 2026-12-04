@@ -1,9 +1,8 @@
-//! The library's surfaces (doc_launcher.md, LA7 and LA8), drawn with Athanor's own toolkit: one
-//! layer surface per output, kept for the output's life. Hidden, it is a 1×1 background surface
-//! that takes no input and no keyboard and is out of the accessibility tree; at each Show the
-//! surface of the output becomes an overlay over the whole output, with a panel centred on it:
-//! the search field, the sidebar of views and the grid of applications. GLib's callbacks only
-//! queue a change, which `turn` applies with the shell in hand.
+//! The library's surface (doc_launcher.md, LA7 and LA8), drawn with Athanor's own toolkit. Each
+//! Show opens an overlay layer surface over a whole output, naming no output, so that the
+//! compositor puts it on its active one (maintainer decision, 2026-12-04), with a panel centred
+//! on it: the search field, the sidebar of views and the grid of applications. A hide closes it.
+//! GLib's callbacks only queue a change, which `turn` applies with the shell in hand.
 
 mod actions;
 mod icons;
@@ -76,11 +75,22 @@ struct Panel {
     size: (f32, f32),
 }
 
-/// The open menu of a tile.
+/// The open popup: a tile's menu, or a group's, which holds the field that renames it.
 struct Menu {
     popup: SurfaceId,
-    app: usize,
-    items: Vec<(WidgetId, athanor_library::menu::Choice)>,
+    open: Open,
+}
+
+enum Open {
+    App {
+        app: usize,
+        items: Vec<(WidgetId, athanor_library::menu::Choice)>,
+    },
+    Rename {
+        group: String,
+        field: WidgetId,
+        button: WidgetId,
+    },
 }
 
 pub struct Library {
@@ -95,8 +105,6 @@ pub struct Library {
     favorites_file: Option<PathBuf>,
     usage_path: PathBuf,
     usage: Usage,
-    /// The surfaces, in the order their outputs were announced, with their outputs.
-    outs: Vec<(SurfaceId, OutputInfo)>,
     shown: Option<SurfaceId>,
     panel: Option<Panel>,
     menu: Option<Menu>,
@@ -107,7 +115,8 @@ pub struct Library {
     tiles: Vec<(WidgetId, usize)>,
     /// The application a drag from the grid carries.
     dragging: Option<usize>,
-    /// A Show or a Search that came while no output was known, served at the first one.
+    /// A Show or a Search that came before the compositor announced an output, served once
+    /// it has.
     waiting: Option<Call>,
     /// When the Show being drawn was asked for, logged at its first frame.
     asked: Option<Instant>,
@@ -146,7 +155,8 @@ fn read_groups(file: Option<&PathBuf>) -> Vec<Group> {
     })
 }
 
-/// The size of `output` in logical pixels.
+/// The size of `output` in logical pixels: the panel's first layout, until the compositor
+/// configures the surface.
 fn logical_size(output: &OutputInfo) -> (f32, f32) {
     let (width, height) = output.logical_size.unwrap_or_else(|| {
         let scale = output.scale_factor.max(1);
@@ -154,21 +164,15 @@ fn logical_size(output: &OutputInfo) -> (f32, f32) {
             .modes
             .iter()
             .find(|mode| mode.current)
-            .map_or((0, 0), |mode| (mode.dimensions.0 / scale, mode.dimensions.1 / scale))
+            .map_or((0, 0), |mode| {
+                (mode.dimensions.0 / scale, mode.dimensions.1 / scale)
+            })
     });
     (width as f32, height as f32)
 }
 
 fn scale(output: &OutputInfo) -> u16 {
     u16::try_from(output.scale_factor.clamp(1, 16)).unwrap_or(1)
-}
-
-/// The hidden surface: a 1×1 background surface without input or keyboard.
-fn hidden() -> LayerOptions {
-    let mut options = LayerOptions::new(Layer::Background);
-    options.namespace = NAMESPACE.to_owned();
-    options.input_region = Some(Vec::new());
-    options
 }
 
 /// The shown surface: an overlay over the whole output that takes the keyboard.
@@ -178,13 +182,6 @@ fn shown() -> LayerOptions {
     options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
     options.keyboard = KeyboardInteractivity::Exclusive;
     options
-}
-
-fn empty(look: &Look, rtl: bool) -> Ui {
-    let mut ui = Ui::new("", look.panel.clone(), rtl);
-    ui.min_width = 1.0;
-    ui.min_height = 1.0;
-    ui
 }
 
 /// The name of a view in the sidebar.
@@ -225,8 +222,24 @@ fn skeleton(look: &Look, rtl: bool, size: (f32, f32), scroll: f32) -> (Ui, Panel
     let grid_view = ui.scroll(body, scroll);
     ui.set_fill(grid_view, true);
     let grid = ui.grid(grid_view, &tr("Applications"));
-    let panel = Panel { island, field, sidebar, grid, size };
+    let panel = Panel {
+        island,
+        field,
+        sidebar,
+        grid,
+        size,
+    };
     (ui, panel)
+}
+
+/// Whether `key` moves the grid's selection, from a tile or, for `on_tile` false, from the
+/// search field, whose caret keeps Left, Right, Home and End (LA7, amended on 2026-12-04).
+fn moves_grid(key: &Key, on_tile: bool) -> bool {
+    match key {
+        Key::Up | Key::Down | Key::PageUp | Key::PageDown => true,
+        Key::Left | Key::Right | Key::Home | Key::End => on_tile,
+        _ => false,
+    }
 }
 
 fn panel_size(size: (f32, f32)) -> (f32, f32) {
@@ -273,7 +286,6 @@ impl Library {
             favorites_file: options.favorites_file,
             usage: Usage::load(&options.usage_path),
             usage_path: options.usage_path,
-            outs: Vec::new(),
             shown: None,
             panel: None,
             menu: None,
@@ -289,13 +301,9 @@ impl Library {
         }
     }
 
-    fn output_of(&self, surface: SurfaceId) -> Option<&OutputInfo> {
-        self.outs.iter().find(|(id, _)| *id == surface).map(|(_, output)| output)
-    }
-
     /// Serves a call of the bus: `Show` toggles, `Search` shows with its query.
     fn call(&mut self, shell: &mut Shell, call: Call) {
-        if self.outs.is_empty() {
+        if shell.outputs().next().is_none() {
             // A second Show before any output cancels the first, as the hide after a show.
             self.waiting = match (self.waiting.take(), call) {
                 (Some(Call::Show), Call::Show) => None,
@@ -316,26 +324,33 @@ impl Library {
         }
     }
 
-    // ponytail: the first output, since the library reads no window to find the focused one
-    // (its allow-list line grants the layer shell alone, LA7); the choice is the maintainer's.
+    /// Opens the panel, naming no output: the compositor puts it on its active one. It is laid
+    /// out for the largest output until the compositor configures its size.
     fn show(&mut self, shell: &mut Shell, query: &str) {
         let asked = Instant::now();
-        let Some((surface, output)) = self.outs.first().cloned() else {
-            tracing::error!("no output to show the library on");
-            return;
-        };
+        let guess = shell.outputs().map(logical_size).fold((1.0, 1.0), |a, b| {
+            if b.0 * b.1 > a.0 * a.1 {
+                b
+            } else {
+                a
+            }
+        });
         self.usage = Usage::load(&self.usage_path);
         self.view = View::All;
+        let (mut ui, panel) = panel(&self.look, self.rtl, guess);
+        ui.set_focus(Some(panel.field));
+        let surface = match shell.open_layer(ui, shown(), None) {
+            Ok(surface) => surface,
+            Err(err) => {
+                tracing::error!(error = %err, "cannot show the library's surface");
+                return;
+            }
+        };
         self.shown = Some(surface);
-        self.build(shell, surface, logical_size(&output));
+        self.panel = Some(panel);
+        self.fill_sidebar(shell);
         self.set_query(shell, query);
-        if let Err(err) = shell.set_layer(surface, &shown()) {
-            tracing::error!(error = %err, "cannot show the library's surface");
-        }
         shell.report_next_frame(surface);
-        if let Err(err) = shell.set_accessible(surface, true) {
-            tracing::error!(error = %err, "the library's surface is not in the accessibility tree");
-        }
         self.asked = Some(asked);
     }
 
@@ -344,7 +359,9 @@ impl Library {
         self.close_menu(shell);
         let (mut ui, panel) = panel(&self.look, self.rtl, size);
         ui.set_focus(Some(panel.field));
-        let Some(current) = shell.ui_mut(surface) else { return };
+        let Some(current) = shell.ui_mut(surface) else {
+            return;
+        };
         *current = ui;
         self.panel = Some(panel);
         self.fill_sidebar(shell);
@@ -354,15 +371,7 @@ impl Library {
     pub(super) fn hide(&mut self, shell: &mut Shell) {
         let Some(surface) = self.shown else { return };
         self.forget_shown(shell);
-        if let Some(ui) = shell.ui_mut(surface) {
-            *ui = empty(&self.look, self.rtl);
-        }
-        if let Err(err) = shell.set_layer(surface, &hidden()) {
-            tracing::error!(error = %err, "cannot hide the library's surface");
-        }
-        if let Err(err) = shell.set_accessible(surface, false) {
-            tracing::error!(error = %err, "the hidden library stays in the accessibility tree");
-        }
+        shell.close(surface);
     }
 
     fn forget_shown(&mut self, shell: &mut Shell) {
@@ -384,7 +393,10 @@ impl Library {
     fn set_query(&mut self, shell: &mut Shell, query: &str) {
         if let Some((ui, panel)) = self.shown_ui(shell) {
             ui.set_field_text(panel.field, query);
-            ui.set_field_range(panel.field, (0, ui.field_text(panel.field).map_or(0, |t| t.len())));
+            ui.set_field_range(
+                panel.field,
+                (0, ui.field_text(panel.field).map_or(0, |t| t.len())),
+            );
         }
         self.fill_grid(shell);
     }
@@ -393,7 +405,10 @@ impl Library {
         let (Some(surface), Some(panel)) = (self.shown, self.panel) else {
             return String::new();
         };
-        shell.ui(surface).and_then(|ui| ui.field_text(panel.field)).unwrap_or_default()
+        shell
+            .ui(surface)
+            .and_then(|ui| ui.field_text(panel.field))
+            .unwrap_or_default()
     }
 
     fn fill_sidebar(&mut self, shell: &mut Shell) {
@@ -401,7 +416,9 @@ impl Library {
         if !views.contains(&self.view) {
             self.view = View::All;
         }
-        let Some((ui, panel)) = self.shown_ui(shell) else { return };
+        let Some((ui, panel)) = self.shown_ui(shell) else {
+            return;
+        };
         ui.remove_children(panel.sidebar);
         self.views = views
             .into_iter()
@@ -420,16 +437,31 @@ impl Library {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let shown = view::shown(&self.view, &query, &self.apps, &self.groups, &self.usage, now);
-        let Some(scale) = self.shown.and_then(|s| self.output_of(s)).map(scale) else { return };
+        let shown = view::shown(
+            &self.view,
+            &query,
+            &self.apps,
+            &self.groups,
+            &self.usage,
+            now,
+        );
+        // The largest scale of an output: the surface's output is the compositor's choice.
+        let scale = shell.outputs().map(scale).max().unwrap_or(1);
         let images: Vec<_> = shown.iter().map(|&i| self.image(i, scale)).collect();
         self.close_menu(shell);
-        let Some((ui, panel)) = self.shown_ui(shell) else { return };
+        let Some((ui, panel)) = self.shown_ui(shell) else {
+            return;
+        };
         ui.remove_children(panel.grid);
         self.tiles = shown
             .iter()
             .zip(images)
-            .map(|(&i, image)| (ui.grid_tile(panel.grid, &self.apps[i].entry.name, image, TILE_ICON), i))
+            .map(|(&i, image)| {
+                (
+                    ui.grid_tile(panel.grid, &self.apps[i].entry.name, image, TILE_ICON),
+                    i,
+                )
+            })
             .collect();
         ui.layout();
         let typing = !query.trim().is_empty();
@@ -439,7 +471,10 @@ impl Library {
         }
         if typing {
             let count = self.tiles.len().to_string();
-            ui.announce(&tr_with("Applications: {count}", "count", &count), Priority::Polite);
+            ui.announce(
+                &tr_with("Applications: {count}", "count", &count),
+                Priority::Polite,
+            );
         }
     }
 
@@ -458,23 +493,29 @@ impl Library {
     }
 
     fn app_of(&self, tile: WidgetId) -> Option<usize> {
-        self.tiles.iter().find(|(id, _)| *id == tile).map(|(_, app)| *app)
+        self.tiles
+            .iter()
+            .find(|(id, _)| *id == tile)
+            .map(|(_, app)| *app)
     }
 
     fn tile_of(&self, app: usize) -> Option<WidgetId> {
-        self.tiles.iter().find(|(_, a)| *a == app).map(|(id, _)| *id)
+        self.tiles
+            .iter()
+            .find(|(_, a)| *a == app)
+            .map(|(id, _)| *id)
     }
 
-    /// The arrows, Page Up and Page Down move the grid's selection while the keyboard stays
-    /// in the field or on a tile (LA7, need 3); on a tile Home and End too, and the focus
-    /// follows the selection.
+    /// Up, Down, Page Up and Page Down move the grid's selection while the keyboard stays in
+    /// the field, whose caret keeps Left and Right (maintainer decision, 2026-12-04); on a tile
+    /// all four arrows, Home and End move it, and the focus follows the selection (LA7, need 3).
     fn move_selection(&mut self, shell: &mut Shell, key: &Key) -> bool {
-        let Some((ui, panel)) = self.shown_ui(shell) else { return false };
+        let Some((ui, panel)) = self.shown_ui(shell) else {
+            return false;
+        };
         let focus = ui.focus();
         let on_tile = focus.is_some_and(|f| self.app_of(f).is_some());
-        let moves = matches!(key, Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown)
-            || (on_tile && matches!(key, Key::Home | Key::End));
-        if !moves || !(on_tile || focus == Some(panel.field)) {
+        if !moves_grid(key, on_tile) || !(on_tile || focus == Some(panel.field)) {
             return false;
         }
         if let Some(tile) = ui.grid_target(panel.grid, key) {
@@ -520,38 +561,40 @@ impl Library {
 }
 
 impl Application for Library {
-    /// Every output keeps a hidden surface for its life.
+    /// No surface per output: the panel opens at Show (LA7, amended on 2026-12-04).
     fn output(&mut self, _output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
-        Some((empty(&self.look, self.rtl), hidden()))
-    }
-
-    fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
-        match self.outs.iter_mut().find(|(id, _)| *id == surface) {
-            Some((_, known)) => *known = output.clone(),
-            None => {
-                self.outs.push((surface, output.clone()));
-                if let Err(err) = shell.set_accessible(surface, false) {
-                    tracing::warn!(error = %err, "the hidden library stays in the accessibility tree");
-                }
-            }
-        }
+        None
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if self.menu.as_ref().is_some_and(|menu| menu.popup == surface) {
-            if let Event::Clicked(item) = event {
-                self.choose(shell, item);
+        if let Some(menu) = self.menu.as_ref().filter(|menu| menu.popup == surface) {
+            match (&menu.open, event) {
+                (Open::App { .. }, Event::Clicked(item)) => self.choose(shell, item),
+                (Open::Rename { field, .. }, Event::Activated(at)) if at == *field => {
+                    self.rename(shell)
+                }
+                (Open::Rename { button, .. }, Event::Clicked(at)) if at == *button => {
+                    self.rename(shell)
+                }
+                _ => {}
             }
             return;
         }
-        let (Some(shown), Some(panel)) = (self.shown, self.panel) else { return };
+        let (Some(shown), Some(panel)) = (self.shown, self.panel) else {
+            return;
+        };
         if surface != shown {
             return;
         }
         match event {
             Event::Edited(field) if field == panel.field => self.fill_grid(shell),
             Event::Selected(row) => {
-                if let Some(view) = self.views.iter().find(|(id, _)| *id == row).map(|(_, v)| v.clone()) {
+                if let Some(view) = self
+                    .views
+                    .iter()
+                    .find(|(id, _)| *id == row)
+                    .map(|(_, v)| v.clone())
+                {
                     self.view = view;
                     self.fill_grid(shell);
                 } else if let Some(app) = self.app_of(row) {
@@ -559,9 +602,14 @@ impl Application for Library {
                     self.open(shell, app);
                 }
             }
-            Event::ContextMenu(tile) => {
-                if let Some(app) = self.app_of(tile) {
+            Event::ContextMenu(at) => {
+                if let Some(app) = self.app_of(at) {
                     self.open_menu(shell, app);
+                } else if let Some((_, View::Group(name))) =
+                    self.views.iter().find(|(id, _)| *id == at)
+                {
+                    let name = name.clone();
+                    self.open_rename(shell, at, name);
                 }
             }
             Event::DragStarted(tile) => self.dragging = self.app_of(tile),
@@ -581,7 +629,9 @@ impl Application for Library {
 
     /// A press beside the panel hides the library.
     fn pressed(&mut self, shell: &mut Shell, surface: SurfaceId, at: (f32, f32)) {
-        let (Some(shown), Some(panel)) = (self.shown, self.panel) else { return };
+        let (Some(shown), Some(panel)) = (self.shown, self.panel) else {
+            return;
+        };
         let inside = shell
             .ui(surface)
             .and_then(|ui| ui.island_fill(panel.island))
@@ -591,11 +641,19 @@ impl Application for Library {
         }
     }
 
-    fn key(&mut self, shell: &mut Shell, surface: SurfaceId, pressed: &Key, _modifiers: KeyModifiers) -> bool {
+    fn key(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        pressed: &Key,
+        _modifiers: KeyModifiers,
+    ) -> bool {
         if self.menu.as_ref().is_some_and(|menu| menu.popup == surface) {
             return false;
         }
-        let (Some(shown), Some(panel)) = (self.shown, self.panel) else { return false };
+        let (Some(shown), Some(panel)) = (self.shown, self.panel) else {
+            return false;
+        };
         if surface != shown {
             return false;
         }
@@ -623,11 +681,14 @@ impl Application for Library {
     fn turn(&mut self, shell: &mut Shell) {
         // The client reads its own connection: once it stops, no launch can go through the
         // security context. End, so that systemd restarts it.
-        if self.client.as_ref().is_some_and(|client| client.is_closed()) {
+        if self
+            .client
+            .as_ref()
+            .is_some_and(|client| client.is_closed())
+        {
             shell.fail("the compositor client's connection closed".into());
             return;
         }
-        self.outs.retain(|(id, _)| shell.ui(*id).is_some());
         if self.shown.is_some_and(|id| shell.ui(id).is_none()) {
             self.forget_shown(shell);
         }
@@ -635,7 +696,7 @@ impl Application for Library {
             self.menu = None;
             self.focus_field(shell);
         }
-        if !self.outs.is_empty() {
+        if shell.outputs().next().is_some() {
             if let Some(call) = self.waiting.take() {
                 self.call(shell, call);
             }
@@ -654,7 +715,11 @@ impl Application for Library {
         let resized = self
             .shown
             .zip(self.panel)
-            .and_then(|(s, panel)| shell.ui(s).map(|ui| (ui.min_width, ui.min_height) != panel.size))
+            .and_then(|(s, panel)| {
+                shell
+                    .ui(s)
+                    .map(|ui| (ui.min_width, ui.min_height) != panel.size)
+            })
             .unwrap_or(false);
         if resized {
             self.rebuild(shell);
@@ -672,7 +737,6 @@ impl Application for Library {
     }
 
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
-        self.outs.retain(|(id, _)| *id != surface);
         if self.shown == Some(surface) {
             self.forget_shown(shell);
         }
@@ -684,16 +748,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_field_keeps_left_and_right_and_a_tile_takes_every_arrow() {
+        for key in [Key::Up, Key::Down, Key::PageUp, Key::PageDown] {
+            assert!(moves_grid(&key, false), "{key:?} from the field");
+            assert!(moves_grid(&key, true), "{key:?} from a tile");
+        }
+        for key in [Key::Left, Key::Right, Key::Home, Key::End] {
+            assert!(!moves_grid(&key, false), "{key:?} stays with the caret");
+            assert!(moves_grid(&key, true), "{key:?} from a tile");
+        }
+        assert!(!moves_grid(&Key::Enter, true));
+    }
+
+    #[test]
     fn the_panel_is_centred_and_the_grid_takes_what_the_sidebar_leaves() {
         let look = look::look(&Appearance::default());
-        let (mut ui, panel) = panel(&look, false, (1280.0, 800.0), );
+        let (mut ui, panel) = panel(&look, false, (1280.0, 800.0));
         ui.list_row(panel.sidebar, "All");
         for name in ["Firefox", "Files", "Text Editor"] {
             ui.grid_tile(panel.grid, name, None, TILE_ICON);
         }
         ui.layout();
-        let Some(fill) = ui.island_fill(panel.island) else { panic!("an island") };
-        assert!((fill.x + fill.w / 2.0 - 640.0).abs() < 1.0, "centred across: {fill:?}");
+        let Some(fill) = ui.island_fill(panel.island) else {
+            panic!("an island")
+        };
+        assert!(
+            (fill.x + fill.w / 2.0 - 640.0).abs() < 1.0,
+            "centred across: {fill:?}"
+        );
         assert!(fill.h <= HEIGHT + 1.0, "{fill:?}");
         let (sidebar, grid) = (ui.widget(panel.sidebar).rect, ui.widget(panel.grid).rect);
         assert!(grid.w > sidebar.w, "{} against {}", grid.w, sidebar.w);

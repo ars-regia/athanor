@@ -8,13 +8,14 @@ use std::rc::Rc;
 use athanor_layout::favorites;
 use athanor_library::groups;
 use athanor_library::menu::{self, Choice};
+use athanor_library::view::View;
 use athanor_sal::driver::Shell;
-use athanor_sal::{Kind, Side, Ui, WidgetId};
+use athanor_sal::{Kind, Priority, Side, Ui, WidgetId};
 use athanor_sulphur_client::Client;
 use gio::glib;
 use gio::prelude::*;
 
-use super::{Change, Library, Menu};
+use super::{Change, Library, Menu, Open};
 use crate::i18n::{tr, tr_with};
 
 impl Library {
@@ -102,23 +103,33 @@ impl Library {
             .collect();
         let side = if self.rtl { Side::Left } else { Side::Right };
         match shell.open_popup(surface, tile, ui, side) {
-            Ok(popup) => self.menu = Some(Menu { popup, app, items }),
+            Ok(popup) => {
+                self.menu = Some(Menu {
+                    popup,
+                    open: Open::App { app, items },
+                })
+            }
             Err(err) => tracing::error!(error = %err, "cannot open the application's menu"),
         }
     }
 
     /// Runs the choice of menu item `item`.
     pub(super) fn choose(&mut self, shell: &mut Shell, item: WidgetId) {
-        let Some(menu) = &self.menu else { return };
-        let Some(choice) = menu
-            .items
+        let Some(Menu {
+            open: Open::App { app, items },
+            ..
+        }) = &self.menu
+        else {
+            return;
+        };
+        let Some(choice) = items
             .iter()
             .find(|(id, _)| *id == item)
             .map(|(_, c)| c.clone())
         else {
             return;
         };
-        let app = menu.app;
+        let app = *app;
         // Closed at the turn, once the click is served.
         self.queue.borrow_mut().push(Change::CloseMenu);
         let Some(id) = self.apps.get(app).map(|app| app.entry.id.clone()) else {
@@ -150,16 +161,15 @@ impl Library {
         else {
             return;
         };
-        // The file as it is now, so that a change made since start is kept.
-        let current = groups::read(file).unwrap_or_else(|err| {
-            tracing::error!(error = %err, "the groups are unavailable; nothing is added");
-            Vec::new()
-        });
-        let saved = groups::added(&current, name, id).and_then(|next| {
-            groups::save(file, &next)
-                .map(|()| next)
-                .map_err(|err| err.to_string())
-        });
+        // The file as it is now, so that a change made since start is kept; one that cannot be
+        // read is left as it is.
+        let saved = groups::read(file)
+            .and_then(|current| groups::added(&current, name, id))
+            .and_then(|next| {
+                groups::save(file, &next)
+                    .map(|()| next)
+                    .map_err(|err| err.to_string())
+            });
         match saved {
             Ok(next) => {
                 self.groups = next;
@@ -167,6 +177,84 @@ impl Library {
             }
             Err(err) => {
                 tracing::error!(error = %err, group = name, "the application was not added to the group")
+            }
+        }
+    }
+
+    /// Opens the menu of the group of sidebar row `row`: a field that renames it, filled with
+    /// its name and selected, and a button that does what Enter does.
+    pub(super) fn open_rename(&mut self, shell: &mut Shell, row: WidgetId, group: String) {
+        let Some(surface) = self.shown else { return };
+        if self.groups_file.is_none() {
+            return;
+        }
+        self.close_menu(shell);
+        let mut ui = Ui::new(&group, self.look.menu.clone(), self.rtl);
+        let field = ui.field(Ui::ROOT, &tr("Group name"), &group);
+        ui.set_field_range(field, (0, group.len()));
+        ui.set_focus(Some(field));
+        let button = ui.add(Ui::ROOT, Kind::Button(tr("Rename")));
+        let side = if self.rtl { Side::Left } else { Side::Right };
+        match shell.open_popup(surface, row, ui, side) {
+            Ok(popup) => {
+                self.menu = Some(Menu {
+                    popup,
+                    open: Open::Rename {
+                        group,
+                        field,
+                        button,
+                    },
+                })
+            }
+            Err(err) => tracing::error!(error = %err, "cannot open the group's menu"),
+        }
+    }
+
+    /// Renames the group of the open rename menu to its field's text, saves, and closes the
+    /// menu. A refused name keeps the menu open and says why.
+    pub(super) fn rename(&mut self, shell: &mut Shell) {
+        let Some(Menu {
+            popup,
+            open: Open::Rename { group, field, .. },
+        }) = &self.menu
+        else {
+            return;
+        };
+        let (popup, field, old) = (*popup, *field, group.clone());
+        let Some(file) = self.groups_file.clone() else {
+            return;
+        };
+        let Some(new) = shell.ui(popup).and_then(|ui| ui.field_text(field)) else {
+            return;
+        };
+        let saved = groups::read(&file).and_then(|current| {
+            let next = groups::renamed(&current, &old, &new)?;
+            groups::save(&file, &next).map_err(|err| err.to_string())?;
+            // The group keeps its place in the file: its new name is the one there.
+            let at = current.iter().position(|group| group.name == old);
+            let name = at
+                .and_then(|at| next.get(at))
+                .map(|group| group.name.clone());
+            Ok((next, name))
+        });
+        match saved {
+            Ok((next, name)) => {
+                if self.view == View::Group(old.clone()) {
+                    self.view = name.map_or(View::All, View::Group);
+                }
+                self.groups = next;
+                self.queue.borrow_mut().push(Change::CloseMenu);
+                self.fill_sidebar(shell);
+                self.fill_grid(shell);
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, group = old, "the group was not renamed");
+                if let Some(ui) = shell.ui_mut(popup) {
+                    ui.announce(
+                        &tr("The name is empty or another group's"),
+                        Priority::Assertive,
+                    );
+                }
             }
         }
     }

@@ -11,7 +11,7 @@ BuildRequires:  tinysparql-devel fontconfig-devel
 Requires:       athanor-calmo adwaita-icon-theme tinysparql
 
 %description
-One layer-shell surface per output, shown by os.athanor.Library1: every installed
+A layer-shell surface on the active output, opened by os.athanor.Library1: every installed
 application in a grid, alphabetical or ranked as the launcher ranks them while the user
 types, with a sidebar of All, Frequent, the main categories and the user's groups. Each
 application's menu opens it, a new window or one of its own actions, adds it to the

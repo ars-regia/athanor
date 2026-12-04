@@ -162,6 +162,26 @@ pub fn added(groups: &[Group], name: &str, id: &str) -> Result<Vec<Group>, Strin
 /// A name no group of `groups` has: `base`, or `base` and the first free number from 2.
 // ponytail: a new group takes a numbered name; a prompt for the name comes when groups can be
 // renamed, which LA7 does not specify.
+/// `groups` with the group `old` named `new`, cleaned as a name read from the file is. Refused
+/// when no group is named `old`, or when `new` is empty or another group's name. Unchanged when
+/// the name is the same.
+pub fn renamed(groups: &[Group], old: &str, new: &str) -> Result<Vec<Group>, String> {
+    let new = text::line(new, NAME_CHARS).trim().to_owned();
+    if new.is_empty() {
+        return Err("a group name cannot be empty".to_owned());
+    }
+    if new != old && groups.iter().any(|group| group.name == new) {
+        return Err(format!("the group name `{new}` is taken"));
+    }
+    let mut out = groups.to_vec();
+    let group = out
+        .iter_mut()
+        .find(|group| group.name == old)
+        .ok_or_else(|| format!("no group `{old}`"))?;
+    group.name = new;
+    Ok(out)
+}
+
 pub fn free_name(groups: &[Group], base: &str) -> String {
     let taken = |name: &str| groups.iter().any(|group| group.name == name);
     if !taken(base) {
@@ -215,6 +235,30 @@ mod tests {
         let groups = groups.expect("added");
         assert_eq!(free_name(&groups, "New group"), "New group 3");
         assert_eq!(free_name(&[], "New group"), "New group");
+    }
+
+    #[test]
+    fn a_group_is_renamed_only_to_a_free_clean_name() {
+        let groups = vec![
+            Group {
+                name: "Work".into(),
+                apps: vec!["a.desktop".into()],
+            },
+            Group {
+                name: "Games".into(),
+                apps: Vec::new(),
+            },
+        ];
+        let renamed = renamed(&groups, "Work", "  Office\u{202e}\n").expect("renamed");
+        assert_eq!(renamed[0].name, "Office");
+        assert_eq!(renamed[0].apps, groups[0].apps, "the applications stay");
+        assert!(super::renamed(&groups, "Work", "Games").is_err(), "taken");
+        assert!(super::renamed(&groups, "Work", " ").is_err(), "empty");
+        assert!(super::renamed(&groups, "Nope", "New").is_err(), "absent");
+        assert_eq!(
+            super::renamed(&groups, "Work", "Work").expect("same"),
+            groups
+        );
     }
 
     #[test]

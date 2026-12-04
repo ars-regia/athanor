@@ -8,105 +8,117 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/ui/actions.rs:141
+#: src/ui/actions.rs:152
 msgid "New group"
 msgstr ""
 
-#: src/ui/actions.rs:215
+#: src/ui/actions.rs:193
+msgid "Group name"
+msgstr ""
+
+#: src/ui/actions.rs:196
+msgid "Rename"
+msgstr ""
+
+#: src/ui/actions.rs:254
+msgid "The name is empty or another group's"
+msgstr ""
+
+#: src/ui/actions.rs:303
 #, rust-format
 msgid "{name} could not be opened"
 msgstr ""
 
-#: src/ui/actions.rs:216
+#: src/ui/actions.rs:304
 msgid "The reason is in the system journal."
 msgstr ""
 
-#: src/ui/actions.rs:241
+#: src/ui/actions.rs:329
 msgid "Open"
 msgstr ""
 
-#: src/ui/actions.rs:242
+#: src/ui/actions.rs:330
 msgid "New window"
 msgstr ""
 
-#: src/ui/actions.rs:249
+#: src/ui/actions.rs:337
 msgid "Add to dock favourites"
 msgstr ""
 
-#: src/ui/actions.rs:250
+#: src/ui/actions.rs:338
 #, rust-format
 msgid "Add to group {group}"
 msgstr ""
 
-#: src/ui/actions.rs:251
+#: src/ui/actions.rs:339
 msgid "Add to a new group"
 msgstr ""
 
-#: src/ui/mod.rs:193
+#: src/ui/mod.rs:190
 msgid "All"
 msgstr ""
 
-#: src/ui/mod.rs:194
+#: src/ui/mod.rs:191
 msgid "Frequent"
 msgstr ""
 
-#: src/ui/mod.rs:197
+#: src/ui/mod.rs:194
 msgid "Sound and Video"
 msgstr ""
 
-#: src/ui/mod.rs:198
+#: src/ui/mod.rs:195
 msgid "Development"
 msgstr ""
 
-#: src/ui/mod.rs:199
+#: src/ui/mod.rs:196
 msgid "Education"
 msgstr ""
 
-#: src/ui/mod.rs:200
+#: src/ui/mod.rs:197
 msgid "Games"
 msgstr ""
 
-#: src/ui/mod.rs:201
+#: src/ui/mod.rs:198
 msgid "Graphics"
 msgstr ""
 
-#: src/ui/mod.rs:202
+#: src/ui/mod.rs:199
 msgid "Internet"
 msgstr ""
 
-#: src/ui/mod.rs:203
+#: src/ui/mod.rs:200
 msgid "Office"
 msgstr ""
 
-#: src/ui/mod.rs:204
+#: src/ui/mod.rs:201
 msgid "Science"
 msgstr ""
 
-#: src/ui/mod.rs:205
+#: src/ui/mod.rs:202
 msgid "Settings"
 msgstr ""
 
-#: src/ui/mod.rs:206
+#: src/ui/mod.rs:203
 msgid "System"
 msgstr ""
 
-#: src/ui/mod.rs:207
+#: src/ui/mod.rs:204
 msgid "Utilities"
 msgstr ""
 
-#: src/ui/mod.rs:221
+#: src/ui/mod.rs:218
 msgid "Search applications"
 msgstr ""
 
-#: src/ui/mod.rs:224
+#: src/ui/mod.rs:221
 msgid "Views"
 msgstr ""
 
-#: src/ui/mod.rs:227
+#: src/ui/mod.rs:224
 msgid "Applications"
 msgstr ""
 
-#: src/ui/mod.rs:442
+#: src/ui/mod.rs:465
 #, rust-format
 msgid "Applications: {count}"
 msgstr ""
