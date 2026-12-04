@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(ui.grid_target(grid, &Key::End), Some(tiles[9]));
         assert_eq!(ui.grid_target(grid, &Key::Text("a".into())), None);
         // One row, nothing selected: Down still selects the first tile.
-        let (one_row, row_grid, row_tiles) = grid(2, 600.0, false);
+        let (one_row, row_grid, row_tiles) = self::grid(2, 600.0, false);
         assert_eq!(
             one_row.grid_target(row_grid, &Key::Down),
             Some(row_tiles[0])
