@@ -2,13 +2,14 @@ Screen reader on.
 Athanor
 Password for Rig password text
 tab
-Session toggle button not pressed
+Session collapsed button
 Athanor
 opens popup
 return
-pressed
-Athanor selected radio button
-Athanor on cosmic-comp selected radio button
+menu
+Athanor radio menu item selected
+Athanor on cosmic-comp radio menu item not selected
 Workspace overview and Alt+Tab
-Athanor on cosmic-comp
+return
+selected
 Screen reader off.

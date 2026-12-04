@@ -1919,11 +1919,11 @@ orca)
         # focusable: Back to the list, the password, Sign in, High contrast, Suspend, Restart,
         # Shut down (the seal and the layout chip take no focus), so seven Tabs end on the password.
         # greeter-sessions has the session menu after the password (doc_session.md SN14): Tab
-        # reaches it, Return opens it on its first entry and Down reads the second. The walk
-        # ends there: Escape on a card goes back to the list.
+        # reaches it, Return opens it on its first entry, Down reads the second and Return
+        # chooses it, as WAI-ARIA's menu button does (maintainer decision, 2026-12-04).
         prefix=("${with_account[@]}") keys=Tab*7
         if [ "$2" = greeter-sessions ]; then
-            prefix=("${with_sessions[@]}") keys="Tab Return Down"
+            prefix=("${with_sessions[@]}") keys="Tab Return Down Return"
         fi
         stage_greeter_icons
         stage_hearth

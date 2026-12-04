@@ -278,33 +278,9 @@
   "name": "Sessione",
   "description": "Athanor",
   "states": [
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 9,
-  "role": "toggle button",
-  "name": "Sessione",
-  "description": "Athanor",
-  "states": [
+   "expandable",
    "focusable",
    "has-popup",
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 10,
-  "role": "panel",
-  "name": "",
-  "description": "",
-  "states": [
-   "horizontal",
    "sensitive",
    "showing",
    "visible"
