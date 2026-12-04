@@ -7,9 +7,11 @@
 //! and while the session is locked a call is refused and logged at info (OV24, as OV10 refuses
 //! the OSD's `Show()`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{error::TrySendError, Sender};
+use tokio::sync::OnceCell;
 use zbus::proxy::CacheProperties;
 use zbus::{connection, fdo, interface, Connection, OwnedObjectPath};
 
@@ -89,29 +91,42 @@ fn counted(read: Option<zbus::Result<bool>>) -> bool {
 
 struct Switcher {
     calls: Sender<Call>,
-    /// The system bus, for the lock state; `None` when it could not be reached.
-    system: Option<Connection>,
+    /// The system bus, for the lock state, connected at the first call; a connection that
+    /// fails is tried again at the next call, which meanwhile fails closed.
+    system: OnceCell<Connection>,
     /// `Err` with the globals the compositor does not grant.
     grant: Result<(), String>,
     /// The queue was full at the last call: the drop was logged.
-    full: bool,
+    full: AtomicBool,
 }
 
 #[interface(name = "os.athanor.Switcher1")]
 impl Switcher {
-    async fn next(&mut self) -> fdo::Result<()> {
-        let locked = locked(self.system.as_ref()).await;
+    // `&self`: the lock state's round trips do not hold the interface, so a call never waits
+    // behind another one's read.
+    async fn next(&self) -> fdo::Result<()> {
+        let locked = locked(self.system().await).await;
         self.call(Call::Next, locked)
     }
 
-    async fn previous(&mut self) -> fdo::Result<()> {
-        let locked = locked(self.system.as_ref()).await;
+    async fn previous(&self) -> fdo::Result<()> {
+        let locked = locked(self.system().await).await;
         self.call(Call::Previous, locked)
     }
 }
 
 impl Switcher {
-    fn call(&mut self, call: Call, locked: bool) -> fdo::Result<()> {
+    async fn system(&self) -> Option<&Connection> {
+        match self.system.get_or_try_init(Connection::system).await {
+            Ok(system) => Some(system),
+            Err(error) => {
+                tracing::warn!(%error, "no system bus; it is tried again at the next call");
+                None
+            }
+        }
+    }
+
+    fn call(&self, call: Call, locked: bool) -> fdo::Result<()> {
         if let Err(missing) = &self.grant {
             return Err(fdo::Error::Failed(format!(
                 "the compositor does not grant the window switcher {missing}"
@@ -122,9 +137,9 @@ impl Switcher {
             return Err(fdo::Error::AccessDenied("the session is locked".into()));
         }
         match self.calls.try_send(call) {
-            Ok(()) => self.full = false,
+            Ok(()) => self.full.store(false, Ordering::Relaxed),
             Err(TrySendError::Full(_)) => {
-                if !std::mem::replace(&mut self.full, true) {
+                if !self.full.swap(true, Ordering::Relaxed) {
                     tracing::warn!(
                         limit = CALLS,
                         "the switcher is behind; calls are dropped until it catches up"
@@ -143,18 +158,11 @@ impl Switcher {
 /// Serves `os.athanor.Switcher1` and takes its name, which a second instance cannot
 /// (`zbus::Error::NameTaken`). The connection must live as long as the service.
 pub async fn serve(calls: Sender<Call>, grant: Result<(), String>) -> zbus::Result<Connection> {
-    let system = match Connection::system().await {
-        Ok(system) => Some(system),
-        Err(error) => {
-            tracing::warn!(%error, "no system bus: the lock state cannot be read, and every call is refused");
-            None
-        }
-    };
     let switcher = Switcher {
         calls,
-        system,
+        system: OnceCell::new(),
         grant,
-        full: false,
+        full: AtomicBool::new(false),
     };
     // The builder requests the name with DoNotQueue: taken, the build fails.
     connection::Builder::session()
@@ -176,9 +184,9 @@ mod tests {
         (
             Switcher {
                 calls,
-                system: None,
+                system: OnceCell::new(),
                 grant,
-                full: false,
+                full: AtomicBool::new(false),
             },
             rx,
         )
@@ -186,10 +194,10 @@ mod tests {
 
     #[test]
     fn a_call_reaches_the_surfaces_and_a_full_queue_drops_it() {
-        let (mut s, mut rx) = switcher(1, Ok(()));
+        let (s, mut rx) = switcher(1, Ok(()));
         assert!(s.call(Call::Next, false).is_ok());
         assert!(s.call(Call::Previous, false).is_ok(), "dropped, not refused");
-        assert!(s.full);
+        assert!(s.full.load(Ordering::Relaxed));
         assert_eq!(rx.try_recv(), Ok(Call::Next));
         assert!(rx.try_recv().is_err());
         drop(rx);
@@ -198,7 +206,7 @@ mod tests {
 
     #[test]
     fn without_the_grant_every_call_is_an_error_naming_the_global() {
-        let (mut s, mut rx) = switcher(4, Err("athanor_toplevel_actions_v1".into()));
+        let (s, mut rx) = switcher(4, Err("athanor_toplevel_actions_v1".into()));
         let Err(fdo::Error::Failed(text)) = s.call(Call::Next, false) else {
             panic!("refused");
         };
@@ -209,7 +217,7 @@ mod tests {
 
     #[test]
     fn while_the_session_is_locked_every_call_is_refused() {
-        let (mut s, mut rx) = switcher(4, Ok(()));
+        let (s, mut rx) = switcher(4, Ok(()));
         assert!(matches!(
             s.call(Call::Next, true),
             Err(fdo::Error::AccessDenied(_))
