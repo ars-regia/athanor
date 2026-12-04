@@ -82,6 +82,20 @@ fn target_for(code: char, fields: &Fields<'_>) -> Result<Option<String>, String>
     }
 }
 
+/// The `Exec` line of the desktop action `action` of `app`, which its `Actions` key declares.
+fn action_exec(app: &gio_unix::DesktopAppInfo, action: &str) -> Result<String, String> {
+    if !app.list_actions().iter().any(|declared| declared == action) {
+        return Err(format!("it declares no action {action}"));
+    }
+    let path = app.filename().ok_or("it has no file")?;
+    let file = glib::KeyFile::new();
+    file.load_from_file(&path, glib::KeyFileFlags::NONE)
+        .map_err(|err| err.to_string())?;
+    file.string(&format!("Desktop Action {action}"), "Exec")
+        .map(|exec| exec.to_string())
+        .map_err(|err| format!("its action {action} has no Exec line: {err}"))
+}
+
 /// The arguments of an `Exec` line, with its field codes expanded (Desktop Entry
 /// Specification, "The Exec key") in GLib's order: each code is replaced in the raw line by
 /// its value, and only then is the line split into words.
@@ -99,20 +113,6 @@ fn target_for(code: char, fields: &Fields<'_>) -> Result<Option<String>, String>
 /// A target that starts with `-` is refused wherever its code stands: the application could
 /// read it as an option. A target the line has no code for is refused: the application would
 /// start without it.
-/// The `Exec` line of the desktop action `action` of `app`, which its `Actions` key declares.
-fn action_exec(app: &gio_unix::DesktopAppInfo, action: &str) -> Result<String, String> {
-    if !app.list_actions().iter().any(|declared| declared == action) {
-        return Err(format!("it declares no action {action}"));
-    }
-    let path = app.filename().ok_or("it has no file")?;
-    let file = glib::KeyFile::new();
-    file.load_from_file(&path, glib::KeyFileFlags::NONE)
-        .map_err(|err| err.to_string())?;
-    file.string(&format!("Desktop Action {action}"), "Exec")
-        .map(|exec| exec.to_string())
-        .map_err(|err| format!("its action {action} has no Exec line: {err}"))
-}
-
 pub(crate) fn expand(exec: &str, fields: &Fields<'_>) -> Result<Vec<String>, String> {
     let mut line = String::with_capacity(exec.len());
     let mut used = false;
