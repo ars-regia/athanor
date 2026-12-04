@@ -10,7 +10,7 @@ athanor-bar 12
 athanor-bus-api 0
 athanor-control-center 5
 athanor-controls 12
-athanor-dock 9
+athanor-dock 7
 athanor-edid 2
 athanor-fuzz-entries 17
 athanor-greeter-ui 11
