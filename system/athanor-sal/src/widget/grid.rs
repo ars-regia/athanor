@@ -454,6 +454,7 @@ mod tests {
         };
         assert_eq!(list.role(), accesskit::Role::ListBox);
         assert_eq!(list.size_of_set(), Some(3));
+        assert_eq!(list.orientation(), Some(accesskit::Orientation::Horizontal));
         let Some(tile) = node(tiles[1]) else {
             panic!("the tile is in the tree")
         };

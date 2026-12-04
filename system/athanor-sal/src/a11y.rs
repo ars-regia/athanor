@@ -332,9 +332,11 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         Kind::List { name, grid, .. } => {
             let mut node = Node::new(Role::ListBox);
             node.set_label(name.as_str());
-            // A grid reflows: its tiles are read by their place in the set, not by a column.
+            // A grid reflows: its tiles are read by their place in the set, not by a column. Its
+            // tiles run along rows, as GTK's horizontal FlowBox says of its own.
             if grid.is_some() {
                 node.set_size_of_set(ui.visible_children(id).len());
+                node.set_orientation(Orientation::Horizontal);
             }
             node
         }
