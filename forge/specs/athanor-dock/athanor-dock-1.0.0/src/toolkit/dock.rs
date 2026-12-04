@@ -1,9 +1,10 @@
 //! The toolkit dock's surfaces (doc_bar.md, BR7), as `ui/` draws the GTK dock's: one layer
 //! surface per output, placed by `athanor_dock::placement::place`; the island with the
 //! openers, the favourites and the running applications; their menus; reordering by drag;
-//! auto-hide. Its inputs are the GTK dock's: the layout's layers and the favourites file,
-//! watched live, the appearance, the installed applications and the compositor's windows.
-//! GLib's callbacks only queue a change, which `turn` applies with the shell in hand.
+//! intellihide. Its inputs are the GTK dock's: the layout's layers and the favourites file,
+//! watched live, the appearance, the installed applications and the compositor's windows;
+//! under athanor-sulphur, also whether a window covers it. GLib's callbacks only queue a
+//! change, which `turn` applies with the shell in hand.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,20 +18,31 @@ use athanor_apps::i18n::tr;
 use athanor_apps::model;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
 use athanor_sulphur_client::{Client, Event as Compositor, Opener};
-use athanor_dock::autohide::{self, AutoHide, Event as Hide, Timer};
+use athanor_dock::autohide::Rect;
 use athanor_dock::i18n;
+use athanor_dock::intellihide::{self, Intellihide};
 use athanor_dock::placement::{self, Placement};
 use athanor_layout::favorites;
 use athanor_layout::loader::Source;
 use athanor_layout::placement::Output;
 use athanor_layout::preset::Layout;
 use athanor_style::appearance::{self, Appearance};
+use athanor_style::sal::motion;
 use athanor_sal::driver::{
     Anchor as Edges, Application, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Event, Rect, Ui, WidgetId};
+use athanor_sal::{Curve, Event, Motion, Pose, Ui, WidgetId};
+use athanor_sulphur_client::dock_overlap::athanor_dock_overlap_manager_v1::{
+    self as overlap_manager, AthanorDockOverlapManagerV1,
+};
+use athanor_sulphur_client::dock_overlap::athanor_dock_overlap_v1::{
+    self as overlap, AthanorDockOverlapV1,
+};
 use gio::glib;
 use gio::prelude::*;
+use wayland_client::backend::ObjectId;
+use wayland_client::globals::BindError;
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 
 use crate::edge;
 use crate::look::{self, Look};
@@ -41,6 +53,11 @@ const APP: &str = "athanor-dock";
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// The icon theme the GTK dock draws with.
 const ICON_THEME: &str = "Adwaita";
+/// A dock hidden by intellihide: transparent, in its place (VL9: it only fades).
+const HIDDEN: Pose = Pose {
+    opacity: 0.0,
+    offset: (0.0, 0.0),
+};
 
 /// What GLib's callbacks tell the dock, applied at the next turn.
 enum Change {
@@ -50,8 +67,6 @@ enum Change {
     Reload,
     Appearance(Appearance),
     Apps,
-    /// A surface's auto-hide timer ran out, with the generation it was started in.
-    Timer(SurfaceId, u64),
 }
 
 type Queue = Rc<RefCell<Vec<Change>>>;
@@ -120,16 +135,108 @@ impl Drop for Slot {
     }
 }
 
-/// An auto-hiding surface's state.
-struct Hider {
-    state: AutoHide,
-    timer: Slot,
-    /// Bumped at each start or cancel, so a timeout that fired before is ignored.
-    generation: u64,
-    /// Whether the island is drawn.
-    shown: bool,
-    /// The surface's depth with the island, which it keeps while the island hides.
-    depth: f32,
+/// The fade to `shown` or hidden from the pose `from`: the opacity alone moves, so the dock
+/// never slides, with reduced motion or without (VL9), and each fade ends within the 0.3 s of
+/// doc_shell_standard.md ST6.
+fn fade(from: Pose, shown: bool) -> Motion {
+    let (to, duration, curve) = if shown {
+        (Pose::REST, motion::NORMAL, motion::ENTER_CURVE)
+    } else {
+        (HIDDEN, motion::NORMAL.mul_f32(motion::EXIT_RATIO), motion::CURVE)
+    };
+    Motion {
+        from,
+        to,
+        duration,
+        curve: Curve(curve),
+        reduced: motion::REDUCED_FADE,
+    }
+}
+
+/// An intellihiding surface: its overlap object, the rectangle last sent and the answers.
+struct Hide {
+    object: AthanorDockOverlapV1,
+    /// None before the first `set_rectangle`.
+    sent: Option<Rect>,
+    state: Intellihide,
+}
+
+impl Drop for Hide {
+    fn drop(&mut self) {
+        self.object.destroy();
+    }
+}
+
+/// `athanor_dock_overlap_v1` (doc_own_stack.md decision 35), bound on the toolkit's connection,
+/// which owns the dock's surfaces. Its answers wait in `answers` for the next turn.
+struct Overlaps {
+    manager: AthanorDockOverlapManagerV1,
+    queue: EventQueue<Answers>,
+    answers: Answers,
+}
+
+/// The answers read since the last turn: overlap object, and whether a window covers it.
+#[derive(Default)]
+struct Answers(Vec<(ObjectId, bool)>);
+
+impl Dispatch<AthanorDockOverlapManagerV1, ()> for Answers {
+    fn event(
+        _: &mut Self,
+        _: &AthanorDockOverlapManagerV1,
+        _: overlap_manager::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<AthanorDockOverlapV1, ()> for Answers {
+    fn event(
+        answers: &mut Self,
+        object: &AthanorDockOverlapV1,
+        event: overlap::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let overlap::Event::Overlapped { overlapped } = event {
+            answers.0.push((object.id(), overlapped != 0));
+        }
+    }
+}
+
+impl Overlaps {
+    /// The manager, where the compositor offers it: athanor-sulphur, to the dock its allow-list
+    /// names. Elsewhere `auto-hide` keeps the dock visible (doc_bar.md BR7).
+    fn bind(shell: &Shell) -> Option<Overlaps> {
+        let queue = shell.event_queue::<Answers>();
+        match shell.bind_global(&queue.handle(), 1..=1, ()) {
+            Ok(manager) => Some(Overlaps {
+                manager,
+                queue,
+                answers: Answers::default(),
+            }),
+            Err(BindError::NotPresent) => {
+                tracing::info!("no athanor_dock_overlap_v1: auto-hide keeps the dock visible");
+                None
+            }
+            Err(err) => {
+                tracing::error!(error = %err, "cannot bind athanor_dock_overlap_v1: auto-hide keeps the dock visible");
+                None
+            }
+        }
+    }
+
+    /// The overlap object of the open surface `id`, drawn until the first answer.
+    fn hide(&self, shell: &Shell, id: SurfaceId) -> Option<Hide> {
+        let surface = shell.layer_wl_surface(id)?;
+        Some(Hide {
+            object: self.manager.get_overlap(&surface, &self.queue.handle(), ()),
+            sent: None,
+            state: Intellihide::default(),
+        })
+    }
 }
 
 /// What an opener of the island opens.
@@ -142,11 +249,10 @@ struct Out {
     island: Option<WidgetId>,
     acts: Vec<(WidgetId, Act)>,
     row: Row,
-    hider: Option<Hider>,
+    /// Under intellihide.
+    hide: Option<Hide>,
     /// The keyboard is on the surface; it says so only at its enter.
     keyboard: bool,
-    /// The input region last set under auto-hide.
-    region: Option<Vec<Rect>>,
 }
 
 impl Out {
@@ -161,27 +267,9 @@ impl Out {
         self.row.entry(widget)
     }
 
-    /// Shows or hides the island as the hider says, the surface keeping its depth.
-    fn follow(&mut self, shell: &mut Shell, id: SurfaceId) {
-        let (Some(hider), Some(island), Some(placement)) =
-            (&mut self.hider, self.island, self.placement)
-        else {
-            return;
-        };
-        let shown = hider.state.shown();
-        if shown == hider.shown {
-            return;
-        }
-        hider.shown = shown;
-        let Some(ui) = shell.ui_mut(id) else { return };
-        let depth = if shown { 0.0 } else { hider.depth };
-        if placement.anchor.vertical() {
-            ui.min_width = depth;
-        } else {
-            ui.min_height = depth;
-        }
-        ui.set_visible(island, shown);
-        ui.layout();
+    /// Whether the island is drawn: always, unless intellihide hides it.
+    fn shown(&self) -> bool {
+        self.hide.as_ref().is_none_or(|hide| hide.state.shown())
     }
 }
 
@@ -201,6 +289,8 @@ pub struct Dock {
     /// Dropped when the installed applications change, and read again when next needed.
     apps: Option<Apps>,
     look: Look,
+    /// GNOME's `enable-animations`: off is reduced motion (VL9).
+    animations: bool,
     rtl: bool,
     icons: Icons,
     outs: HashMap<SurfaceId, Out>,
@@ -212,6 +302,9 @@ pub struct Dock {
     /// The windows or the favourites changed while a menu or a drag held the rows.
     stale: bool,
     ready: bool,
+    /// Bound at the first output; `None` where the compositor does not offer it.
+    overlaps: Option<Overlaps>,
+    overlaps_asked: bool,
     _watches: Vec<gio::FileMonitor>,
     _apps_monitor: gio::AppInfoMonitor,
 }
@@ -259,7 +352,8 @@ impl Dock {
         let apps_monitor = gio::AppInfoMonitor::get();
         let watched = queue.clone();
         apps_monitor.connect_changed(move |_| watched.borrow_mut().push(Change::Apps));
-        let look = look::look(&Appearance::read());
+        let appearance = Appearance::read();
+        let look = look::look(&appearance);
         Dock {
             client,
             source,
@@ -268,6 +362,7 @@ impl Dock {
             apps: None,
             icons: Icons::new(ICON_THEME, look.dock.text),
             look,
+            animations: appearance.animations,
             rtl: i18n::is_rtl(),
             outs: HashMap::new(),
             queue,
@@ -276,6 +371,8 @@ impl Dock {
             dragging: None,
             stale: false,
             ready: false,
+            overlaps: None,
+            overlaps_asked: false,
             _watches: watches,
             _apps_monitor: apps_monitor,
         }
@@ -344,6 +441,14 @@ impl Dock {
         };
         let (placement, scale) = (out.placement, out.info.scale_factor.clamp(1, 16) as u16);
         let icon = look::icon_size(logical_size(&out.info).1);
+        let pose = shell.pose(id);
+        // Where the compositor offers the overlap and the dock can tell it its rectangle.
+        let hides = self.overlaps.is_some()
+            && placement.is_some_and(|p| {
+                p.auto_hide && intellihide::placeable(p.anchor, self.layout.panel())
+            });
+        // The state outlives the rebuild, with the overlap object below.
+        let shown = !hides || out.shown();
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
         ui.theme.button_min = icon;
         let mut acts = Vec::new();
@@ -361,14 +466,7 @@ impl Dock {
         let vertical = placement.is_some_and(|p| p.anchor.vertical());
         let (width, height) = ui.layout();
         let depth = if vertical { width } else { height };
-        let options = edge::layer(placement, depth.ceil() as i32);
-        let hider = placement.filter(|p| p.auto_hide).map(|_| Hider {
-            state: AutoHide::default(),
-            timer: Slot::default(),
-            generation: 0,
-            shown: true,
-            depth,
-        });
+        let options = edge::layer(placement, depth.ceil() as i32, hides, shown);
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the dock surface");
         }
@@ -392,13 +490,23 @@ impl Dock {
         out.island = island;
         out.acts = acts;
         out.row = row;
-        out.hider = hider;
-        out.region = None;
-        // A new auto-hiding island starts hidden, as the GTK dock's, unless it holds the keyboard.
-        if let (true, Some(hider)) = (out.keyboard, &mut out.hider) {
-            hider.state.feed(Hide::KeyboardIn);
+        // The overlap object, and with it the state, outlives a rebuild: the compositor sends
+        // an answer only when it changes. Starting in auto-hide and switching to it both make
+        // a new one here (ST6).
+        let had = out.hide.is_some();
+        if !hides {
+            out.hide = None;
+        } else if out.hide.is_none() {
+            out.hide = self.overlaps.as_ref().and_then(|o| o.hide(shell, id));
+            if let Some(hide) = &mut out.hide {
+                hide.state.keyboard(out.keyboard);
+            }
         }
-        out.follow(shell, id);
+        // New widgets are drawn at rest, and `set_layer` gave the surface all the input: a
+        // hidden dock goes on from where it was, and one that stopped hiding shows.
+        if !out.shown() || (had && out.hide.is_none()) {
+            self.fade(shell, id, pose);
+        }
     }
 
     /// Draws every surface again: the look or the placements changed.
@@ -462,80 +570,86 @@ impl Dock {
         self.rebuild_all(shell);
     }
 
-    /// A menu or a drag holds every auto-hiding surface: it never reveals a hidden one, and
-    /// keeps a shown one shown until released.
-    fn hold(&mut self, shell: &mut Shell, held: bool) {
-        let ids: Vec<SurfaceId> = self.outs.keys().copied().collect();
-        for id in ids {
-            self.feed(shell, id, Hide::Held(held));
-        }
-    }
-
-    fn feed(&mut self, shell: &mut Shell, id: SurfaceId, event: Hide) {
-        let Some(out) = self.outs.get_mut(&id) else {
+    /// Fades `id` to what intellihide says, from `from` (the pose now, when `None`). A hidden
+    /// dock lets the pointer through to the windows and leaves the accessibility tree, as the
+    /// GTK dock's hidden island does, and its menu and drag end with it.
+    fn fade(&mut self, shell: &mut Shell, id: SurfaceId, from: Option<Pose>) {
+        let Some(shown) = self.outs.get(&id).map(Out::shown) else {
             return;
         };
-        let Some(hider) = &mut out.hider else { return };
-        match hider.state.feed(event) {
-            Timer::Start(after) => {
-                hider.generation += 1;
-                let generation = hider.generation;
-                hider
-                    .timer
-                    .start(after, &self.queue, move || Change::Timer(id, generation));
+        if !shown {
+            if self.menu.as_ref().is_some_and(|menu| menu.parent == id) {
+                self.close_menu(shell);
             }
-            Timer::Cancel => {
-                hider.generation += 1;
-                hider.timer.cancel();
+            if self.dragging == Some(id) {
+                self.drop_drag(shell);
             }
-            Timer::Keep => {}
         }
-        out.follow(shell, id);
+        let region = if shown { None } else { Some(&[][..]) };
+        for result in [
+            shell.set_input_region(id, region),
+            shell.set_accessible(id, shown),
+        ] {
+            if let Err(err) = result {
+                tracing::error!(error = %err, "the dock cannot take or give up its place as it fades");
+            }
+        }
+        let from = from.or_else(|| shell.pose(id)).unwrap_or(Pose::REST);
+        if let Err(err) = shell.animate(id, fade(from, shown)) {
+            tracing::error!(error = %err, "the dock cannot fade");
+        }
     }
 
-    /// Under auto-hide the surface takes the pointer on the strip, and on the island while
-    /// shown; the rest lets it through to the windows below.
-    fn limit_input(&mut self, shell: &mut Shell) {
+    /// Takes the compositor's answers and fades each surface whose state they change, then
+    /// sends each intellihiding surface's rectangle where it changed: its island grew or moved,
+    /// or its output changed size (decision 35). Hiding leaves the layout, and so the
+    /// rectangle, as it was.
+    fn follow_overlaps(&mut self, shell: &mut Shell) {
+        let Some(overlaps) = &mut self.overlaps else {
+            return;
+        };
+        if let Err(err) = overlaps.queue.dispatch_pending(&mut overlaps.answers) {
+            tracing::error!(error = %err, "cannot read whether a window covers the dock");
+        }
+        let answers = std::mem::take(&mut overlaps.answers.0);
+        let mut changed = Vec::new();
+        for (object, overlapped) in answers {
+            for (id, out) in &mut self.outs {
+                if let Some(hide) = out.hide.as_mut().filter(|h| h.object.id() == object) {
+                    if hide.state.answer(overlapped) {
+                        changed.push(*id);
+                    }
+                }
+            }
+        }
+        for id in changed {
+            self.fade(shell, id, None);
+        }
         for (id, out) in &mut self.outs {
-            let (Some(hider), Some(placement), Some(ui)) =
-                (&out.hider, out.placement, shell.ui(*id))
+            let (Some(hide), Some(placement), Some(island), Some(ui)) =
+                (&mut out.hide, out.placement, out.island, shell.ui(*id))
             else {
                 continue;
             };
-            let (width, height) = ui.size();
-            let whole = autohide::Rect {
-                x: 0,
-                y: 0,
-                w: width.round() as i32,
-                h: height.round() as i32,
-            };
-            let island = out
-                .island
-                .filter(|_| hider.shown)
-                .and_then(|island| ui.island_fill(island))
-                .map(|r| autohide::Rect {
-                    x: r.x.round() as i32,
-                    y: r.y.round() as i32,
-                    w: r.w.round() as i32,
-                    h: r.h.round() as i32,
-                });
-            let region: Vec<Rect> = autohide::input_region(placement.anchor, whole, island)
-                .into_iter()
-                .map(|r| Rect {
-                    x: r.x as f32,
-                    y: r.y as f32,
-                    w: r.w as f32,
-                    h: r.h as f32,
-                })
-                .collect();
-            if out.region.as_ref() == Some(&region) {
+            let Some(fill) = ui.island_fill(island) else {
                 continue;
-            }
-            match shell.set_input_region(*id, Some(&region)) {
-                Ok(()) => out.region = Some(region),
-                Err(err) => {
-                    tracing::error!(error = %err, "cannot limit the dock's input to its strip")
-                }
+            };
+            let whole = |from: f32, length: f32| {
+                let start = from.floor() as i32;
+                (start, ((from + length).ceil() as i32).saturating_sub(start))
+            };
+            let ((x, w), (y, h)) = (whole(fill.x, fill.w), whole(fill.y, fill.h));
+            let (width, height) = ui.size();
+            let size = ((width.ceil() as i32).max(1), (height.ceil() as i32).max(1));
+            let rect = intellihide::rectangle(
+                placement.anchor,
+                logical_size(&out.info),
+                size,
+                Rect { x, y, w, h },
+            );
+            if hide.sent != Some(rect) {
+                hide.object.set_rectangle(rect.x, rect.y, rect.w, rect.h);
+                hide.sent = Some(rect);
             }
         }
     }
@@ -611,25 +725,37 @@ impl Dock {
                     popup,
                     rows,
                 });
-                self.hold(shell, true);
+                self.hold_for_menu(shell, surface, true);
             }
             Err(err) => tracing::error!(error = %err, "cannot open the entry's menu"),
         }
     }
 
-    /// Ends a drag: at its end, or when a rebuild or a closed surface takes away the
-    /// press that would have ended it, which would otherwise hold the row and auto-hide.
-    fn drop_drag(&mut self, shell: &mut Shell) {
+    /// Ends a drag: at its end, or when a rebuild, a closed surface or intellihide takes
+    /// away the press that would have ended it, which would otherwise hold the row.
+    fn drop_drag(&mut self, _shell: &mut Shell) {
         if self.dragging.take().is_some() {
-            self.hold(shell, false);
             self.stale = true;
         }
     }
 
     fn close_menu(&mut self, shell: &mut Shell) {
-        if self.menu.take().is_some() {
+        if let Some(menu) = self.menu.take() {
             shell.close_popup();
-            self.hold(shell, false);
+            self.hold_for_menu(shell, menu.parent, false);
+        }
+    }
+
+    /// The menu of `parent` opened or closed: an intellihidden dock stays shown while it is open
+    /// and, once it closes, hides unless it holds the keyboard or no window covers it.
+    fn hold_for_menu(&mut self, shell: &mut Shell, parent: SurfaceId, open: bool) {
+        let changed = self
+            .outs
+            .get_mut(&parent)
+            .and_then(|out| out.hide.as_mut())
+            .is_some_and(|hide| hide.state.menu(open));
+        if changed {
+            self.fade(shell, parent, None);
         }
     }
 
@@ -656,10 +782,14 @@ impl Application for Dock {
         let mut ui = Ui::new(&tr("Dock"), self.look.dock.clone(), self.rtl);
         ui.min_width = 1.0;
         ui.min_height = 1.0;
-        Some((ui, edge::layer(None, 0)))
+        Some((ui, edge::layer(None, 0, false, true)))
     }
 
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
+        if !self.overlaps_asked {
+            self.overlaps_asked = true;
+            self.overlaps = Overlaps::bind(shell);
+        }
         let placement = self.place(output);
         if let Some(out) = self.outs.get_mut(&surface) {
             let same = same_surface(
@@ -680,9 +810,8 @@ impl Application for Dock {
                     island: None,
                     acts: Vec::new(),
                     row: Row::default(),
-                    hider: None,
+                    hide: None,
                     keyboard: false,
-                    region: None,
                 },
             );
         }
@@ -725,7 +854,6 @@ impl Application for Dock {
             Event::DragStarted(button) => {
                 if self.pinned(surface, button).is_some() && self.dragging.is_none() {
                     self.dragging = Some(surface);
-                    self.hold(shell, true);
                 }
             }
             Event::DragEnded { from, to, .. } => {
@@ -744,31 +872,15 @@ impl Application for Dock {
         }
     }
 
-    fn pointer(&mut self, shell: &mut Shell, surface: SurfaceId, inside: bool) {
-        self.feed(
-            shell,
-            surface,
-            if inside {
-                Hide::PointerIn
-            } else {
-                Hide::PointerOut
-            },
-        );
-    }
-
+    /// The keyboard on a hidden dock shows it, and leaving it hides it again (AX7).
     fn keyboard(&mut self, shell: &mut Shell, surface: SurfaceId, focused: bool) {
-        if let Some(out) = self.outs.get_mut(&surface) {
-            out.keyboard = focused;
+        let Some(out) = self.outs.get_mut(&surface) else {
+            return;
+        };
+        out.keyboard = focused;
+        if out.hide.as_mut().is_some_and(|hide| hide.state.keyboard(focused)) {
+            self.fade(shell, surface, None);
         }
-        self.feed(
-            shell,
-            surface,
-            if focused {
-                Hide::KeyboardIn
-            } else {
-                Hide::KeyboardOut
-            },
-        );
     }
 
     fn drawn(&mut self, shell: &mut Shell, _surface: SurfaceId) {
@@ -793,13 +905,16 @@ impl Application for Dock {
             .as_ref()
             .is_some_and(|menu| shell.popup_parent() != Some(menu.parent))
         {
-            self.menu = None;
-            self.hold(shell, false);
+            if let Some(menu) = self.menu.take() {
+                self.hold_for_menu(shell, menu.parent, false);
+            }
         }
+        shell.set_reduced_motion(!self.animations);
         let changes = std::mem::take(&mut *self.queue.borrow_mut());
         for change in changes {
             if let Change::Appearance(current) = &change {
                 self.look = look::look(current);
+                self.animations = current.animations;
             }
             // After the look, whose ink tints the images anew.
             if reads_icons_again(&change) {
@@ -816,22 +931,12 @@ impl Application for Dock {
                     self.apps = None;
                     self.stale = true;
                 }
-                Change::Timer(id, generation) => {
-                    if self
-                        .outs
-                        .get(&id)
-                        .and_then(|out| out.hider.as_ref())
-                        .is_some_and(|h| h.generation == generation)
-                    {
-                        self.feed(shell, id, Hide::Timer);
-                    }
-                }
             }
         }
         if self.stale && self.menu.is_none() && self.dragging.is_none() {
             self.refresh(shell);
         }
-        self.limit_input(shell);
+        self.follow_overlaps(shell);
         self.notify_ready(shell);
     }
 }
@@ -857,5 +962,22 @@ mod tests {
         assert!(same_surface((None, 1, 800), (None, 1, 600)), "40 px icons stay");
         assert!(same_surface((None, 1, 801), (None, 1, 1080)), "48 px icons stay");
         assert!(!same_surface((None, 1, 1080), (None, 2, 1080)), "the scale changes");
+    }
+
+    #[test]
+    fn intellihide_only_fades_and_ends_within_the_scenarios_time() {
+        // doc_shell_standard.md ST6: within 0.3 s the dock is not drawn, or drawn at its place.
+        let limit = Duration::from_millis(300);
+        for (from, shown, end) in [(Pose::REST, false, HIDDEN), (HIDDEN, true, Pose::REST)] {
+            let motion = fade(from, shown);
+            for reduced in [false, true] {
+                assert!(motion.ended(limit, reduced), "over within 0.3 s");
+                assert_eq!(motion.at(limit, reduced), end);
+                for ms in [0, 50, 100, 150, 200] {
+                    let pose = motion.at(Duration::from_millis(ms), reduced);
+                    assert_eq!(pose.offset, (0.0, 0.0), "it never moves");
+                }
+            }
+        }
     }
 }

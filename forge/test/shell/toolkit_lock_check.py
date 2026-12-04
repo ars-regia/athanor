@@ -9,7 +9,8 @@ lock at once. After each step, the client's own trace must hold exactly one live
 buffer drawn at 1.5 times that size. A second client asking for the lock meanwhile must hear
 `finished`, answer it with `destroy`, close its lock surfaces and stay. Escape, from wtype's
 keyboard, must then end the first lock with `unlock_and_destroy` before any lock surface is
-destroyed, and leave the client running.
+destroyed, and leave the client running. Once locked, `Shell::layer_wl_surface` must give out
+none of its lock surfaces.
 """
 
 import json
@@ -141,6 +142,12 @@ def drawn_at(lines, scale):
     return False
 
 
+def given_out(text):
+    """(given, open) from the client's `lock surfaces given out: M of N`, or None before it."""
+    match = re.search(r"^lock surfaces given out: (\d+) of (\d+)$", text, re.M)
+    return (int(match[1]), int(match[2])) if match else None
+
+
 def unlocked_first(lines, outputs):
     """Whether unlock_and_destroy came once, while each of the `outputs` outputs still had its
     lock surface, and every lock surface was destroyed after it."""
@@ -201,6 +208,17 @@ def main():
             "the compositor did not confirm the lock",
             lambda: "locked" in STDOUT.read_text().splitlines(),
         )
+        # Shell::layer_wl_surface gives out a layer surface's wl_surface, never a lock surface's.
+        until(
+            "the client did not count its lock surfaces",
+            lambda: given_out(STDOUT.read_text()) is not None,
+        )
+        given, open_surfaces = given_out(STDOUT.read_text())
+        if given != 0 or open_surfaces == 0:
+            raise SystemExit(
+                f"toolkit_lock_check: {given} of {open_surfaces} lock surfaces given out"
+            )
+        print(f"none of {open_surfaces} lock surfaces given out by layer_wl_surface")
         steps = [
             ("start", []),
             ("an output added", ["create_output"]),
