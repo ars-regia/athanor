@@ -145,11 +145,45 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.spec.read_text(), SPEC)
 
     def test_prerelease_is_skipped_with_a_notice(self):
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(self.run_updater("v2.0.0-rc1"), 0)
-        self.assertIn("pre-release, skipped", out.getvalue())
-        self.assertEqual(self.spec.read_text(), SPEC)
-        self.assertEqual(self.pinned, [])
+        for tag in ("v0.11.0-rc1", "v2.0.0-beta.2", "1.9.dev0", "v2.0-alpha", "v2.0a1"):
+            with self.subTest(tag=tag):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(self.run_updater(tag), 0)
+                self.assertIn("pre-release, skipped", out.getvalue())
+                self.assertEqual(self.spec.read_text(), SPEC)
+                self.assertEqual(self.pinned, [])
+
+    def test_unknown_suffix_fails_the_entry_naming_the_tag(self):
+        for tag in ("v1.0.0-1", "v2.3-final", "v2.0.0-p1"):
+            with self.subTest(tag=tag):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(self.run_updater(tag), 1)
+                self.assertIn(repr(tag), err.getvalue())
+                self.assertEqual(self.spec.read_text(), SPEC)
+
+    def test_plain_tag_is_a_candidate(self):
+        self.assertEqual(self.run_updater("v1.2.3"), 0)
+        self.assertEqual(self.pinned, [])  # 1.2.3 < 1.3.0
+        self.assertEqual(self.run_updater("v1.3.1"), 0)
+        self.assertEqual(self.pinned, ["specs/athanor-demo"])
+
+    def test_failed_pin_restores_the_spec_and_the_manifest(self):
+        manifest = self.root / "specs/athanor-demo/SOURCES/sources.sha256"
+        manifest.parent.mkdir()
+        manifest.write_bytes(b"old\n")
+
+        def pin(spec_dir):
+            manifest.write_bytes(b"half\n")
+            raise OSError("download failed")
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = updater.main(
+                str(self.report), fetch=lambda url: {"tag_name": "v9.0.0"}, pin=pin
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(self.spec.read_bytes(), SPEC.encode())
+        self.assertEqual(manifest.read_bytes(), b"old\n")
+        self.assertFalse(self.report.exists())
 
     def test_api_failure_fails_the_run_naming_the_entry(self):
         def fetch(url):

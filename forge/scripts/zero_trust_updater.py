@@ -30,7 +30,11 @@ import urllib.request
 
 WATCH_FILE = "upstream-watch.json"
 VERSION = re.compile(r"^\d+(\.\d+)*$")
-PRERELEASE = re.compile(r"^\d+(\.\d+)*-[0-9A-Za-z][0-9A-Za-z.-]*$")
+# Only these markers make a tag a pre-release; any other suffix is not a plain version and
+# fails the entry, so a real release tagged v1.0.0-1 or -final cannot silently stop updates.
+PRERELEASE = re.compile(
+    r"^\d+(\.\d+)*[-._]?(?:(?:rc|alpha|beta|pre|dev)|[ab]\d)[0-9A-Za-z.-]*$", re.I
+)
 
 
 # The GitLab hosts a watch entry may name: the API answer decides the version a build takes.
@@ -121,6 +125,21 @@ def pin_sources(spec_dir):
         )
 
 
+def read_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def write_atomic(path, data):
+    tmp = f"{path}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
 def update_entry(item, fetch, pin):
     """Bump one watch entry; its report row, or None when there is nothing to report."""
     repo, spec, host = item["repo"], item["spec"], item.get("host")
@@ -136,9 +155,17 @@ def update_entry(item, fetch, pin):
         print(f"{spec}: {current} is current (upstream {latest})")
         return None
     print(f"{spec}: {current} -> {latest}", flush=True)
-    with open(spec, "w") as f:
-        f.write(bump(text, latest))
-    pin(os.path.dirname(spec))
+    # All or nothing: when the pin fails, the spec and the manifest return to their bytes.
+    manifest = os.path.join(os.path.dirname(spec), "SOURCES", "sources.sha256")
+    saved = {path: read_bytes(path) for path in (spec, manifest)}
+    write_atomic(spec, bump(text, latest).encode())
+    try:
+        pin(os.path.dirname(spec))
+    except BaseException:
+        for path, data in saved.items():
+            if data is not None:
+                write_atomic(path, data)
+        raise
     return f"| `{os.path.basename(spec)}` | {current} | {latest} | {release_page(repo, tag, host)} |"
 
 
