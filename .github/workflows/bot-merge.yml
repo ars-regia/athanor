@@ -48,6 +48,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # cosign alone, at the version and SHA-256 install-tools.sh pins: bot_merge.py verifies
+      # again the signature of a signed base image a system bump moves (ADR-0152). Before the App
+      # token, and only for a system bump; only the merge step puts it on PATH.
+      - name: Pinned cosign (scripts/ci/install-tools.sh --cosign-only)
+        if: ${{ github.event.workflow_run.name == 'System Image Check' }}
+        run: bash scripts/ci/install-tools.sh --cosign-only "$RUNNER_TEMP/cosign"
+
       # A bots App installation token, not the GITHUB_TOKEN: a merge made with the
       # GITHUB_TOKEN triggers no push workflow, and the Orchestrator must publish what merged.
       - id: app-token
@@ -71,5 +78,5 @@ jobs:
         run: |
           set -euo pipefail
           kind=spec
-          if [[ $WORKFLOW == "System Image Check" ]]; then kind=system; fi
+          if [[ $WORKFLOW == "System Image Check" ]]; then kind=system; PATH="$RUNNER_TEMP/cosign/bin:$PATH"; fi
           python3 forge/scripts/bot_merge.py "$kind" "$PR" "$SHA" "$BUILD"

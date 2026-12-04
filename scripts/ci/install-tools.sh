@@ -12,10 +12,20 @@
 #
 # cargo-mutants joins them when ATHANOR_INSTALL_MUTANTS=1.
 #
+# --cosign-only installs DIR/bin/cosign alone, verified the same way, with no virtual environment
+# and no other tool: the bump bot and Bot Merge verify upstream base images with it (ADR-0152), in
+# jobs that hold a bots App token.
+#
 # Usage: [ATHANOR_INSTALL_SEMGREP=1] [ATHANOR_INSTALL_MUTANTS=1] install-tools.sh DIR
+#        install-tools.sh --cosign-only DIR
 set -euo pipefail
 
-dir=${1:?usage: install-tools.sh DIR}
+cosign_only=0
+if [ "${1:-}" = --cosign-only ]; then
+    cosign_only=1
+    shift
+fi
+dir=${1:?usage: install-tools.sh [--cosign-only] DIR}
 here=$(dirname "$(realpath "$0")")
 
 JUST_URL=https://github.com/casey/just/releases/download/1.57.0/just-1.57.0-x86_64-unknown-linux-musl.tar.gz
@@ -55,6 +65,13 @@ fetch() {
     bash "$here/../../forge/scripts/retry.sh" curl -fsSL -o "$3" "$1"
     echo "$2  $3" | sha256sum -c -
 }
+
+if [ "$cosign_only" = 1 ]; then
+    mkdir -p "$dir/download" "$dir/bin"
+    fetch "$COSIGN_URL" "$COSIGN_SHA256" "$dir/download/cosign"
+    install -m 0755 "$dir/download/cosign" "$dir/bin/cosign"
+    exit 0
+fi
 
 python3 -m venv "$dir"
 # pykickstart is published only as a source archive: its build backend is installed first, by

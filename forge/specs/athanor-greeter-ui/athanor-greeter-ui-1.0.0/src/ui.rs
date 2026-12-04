@@ -27,14 +27,10 @@ use crate::auth::{
     authenticate_interactive, sessions_offered, Conversation, Outcome, Prompt, Session,
 };
 use crate::i18n::{tr, tr_with};
-
-/// The seal's state is asked again every hour: the badge ages ("checked within 14 days"
-/// turns false without the state changing).
-const SEAL_AGAIN_SECS: u32 = 3600;
-/// After no answer, the next questions come this many seconds later, then hourly: the
-/// greeter starts with the machine, and a service slow to start under the boot's load must
-/// not leave the seal unverified for an hour. The bar's delays (doc_bar.md, BR6).
-const SEAL_RETRY_SECS: [u32; 3] = [5, 30, 300];
+use crate::model::{
+    checked_at_start, next_match, now_text, seal_retry, Notices, Turn, CLOCK_FORMAT,
+    SEAL_AGAIN_SECS,
+};
 
 /// The icons come from the theme the image ships (doc_shell.md, SH5: cosmic-icon-theme
 /// stays in stage 1); the seal is ours, installed into hicolor, which every theme inherits.
@@ -106,7 +102,7 @@ fn seal_chip() -> Box {
 type ShowSeal = dyn Fn(&Result<State, ReadError>);
 
 /// Asks the state once and shows the answer, unless a newer question was asked meanwhile.
-/// After no answer the next of `SEAL_RETRY_SECS` follows; `missed` counts them.
+/// After no answer the delay of `seal_retry` follows; `missed` counts them.
 fn ask_seal(show: &Rc<ShowSeal>, asked: &Rc<Cell<u64>>, missed: usize) {
     let question = asked.get().wrapping_add(1);
     asked.set(question);
@@ -117,19 +113,12 @@ fn ask_seal(show: &Rc<ShowSeal>, asked: &Rc<Cell<u64>>, missed: usize) {
             return;
         }
         show(&read);
-        if let (Err(ReadError::Io(_)), Some(&delay)) = (&read, SEAL_RETRY_SECS.get(missed)) {
+        if let Some(delay) = seal_retry(&read, missed) {
             glib::timeout_add_seconds_local_once(delay, move || {
                 ask_seal(&show, &asked, missed + 1)
             });
         }
     });
-}
-
-fn now_text(format: &str) -> String {
-    glib::DateTime::now_local()
-        .and_then(|now| now.format(format))
-        .map(|text| text.to_string())
-        .unwrap_or_default()
 }
 
 /// The avatar of a card: the initial of its name on the accent, or, for "Other user", a
@@ -220,15 +209,6 @@ fn account_row(account: Option<&Account>) -> ListBoxRow {
     let row = ListBoxRow::builder().child(&content).build();
     row.update_property(&[Property::Label(&accessible)]);
     row
-}
-
-/// The entry a typed `letter` moves to: the next after `from` whose name starts with it,
-/// round the end of the list; None when no name does.
-fn next_match(names: &[String], from: usize, letter: char) -> Option<usize> {
-    let letter: String = letter.to_lowercase().collect();
-    (1..=names.len())
-        .map(|step| (from + step) % names.len())
-        .find(|&index| names[index].to_lowercase().starts_with(&letter))
 }
 
 /// The keyboard layout, read from the seat. Hidden when the seat names none: the chip
@@ -391,76 +371,6 @@ fn label_field<W: IsA<gtk4::Editable> + IsA<gtk4::Accessible>>(field: &W, label:
     field.update_property(&[Property::Label(label)]);
     if let Some(delegate) = field.delegate() {
         delegate.update_property(&[Property::Label(label)]);
-    }
-}
-
-/// What the card says of one sign-in besides its fields, kept free of GTK so that its rules
-/// are tested: PAM's PAM_TEXT_INFO and PAM_ERROR_MSG lines, apart from the greeter's own
-/// line, and whether a question of PAM's is open, which is when it can be cancelled.
-#[derive(Debug, Default, PartialEq)]
-struct Notices {
-    info: Vec<String>,
-    error: Vec<String>,
-    cancellable: bool,
-}
-
-impl Notices {
-    /// A new sign-in starts: nothing of the previous one is left on the card.
-    fn start(&mut self) {
-        *self = Notices::default();
-    }
-
-    /// PAM put a question: it can be cancelled until it is answered.
-    fn ask(&mut self) {
-        self.cancellable = true;
-    }
-
-    /// The question is answered, cancelled or gone with the sign-in; PAM's lines stay.
-    fn close_question(&mut self) {
-        self.cancellable = false;
-    }
-
-    /// The sign-in failed with `reason`. When PAM's error lines are that reason
-    /// (`auth::refusal`), the failure line shows them: they leave their own label, so they
-    /// are not shown twice. Any other reason leaves them where they are.
-    fn fail(&mut self, reason: &str) {
-        self.close_question();
-        if self.error.join("\n") == reason {
-            self.error.clear();
-        }
-    }
-}
-
-/// Which sign-in owns the card. The greeter never has two greetd sessions open: a sign-in
-/// starts only when the last one has finished talking to greetd. And a sign-in the person
-/// left, by going back to the list, never draws on the card of the next.
-#[derive(Debug, Default)]
-struct Turn {
-    attempt: u64,
-    conversing: bool,
-}
-
-impl Turn {
-    /// A sign-in starts: its number, or None while the previous one is still talking to
-    /// greetd (a cancelled one sends CancelSession on its way out).
-    fn begin(&mut self) -> Option<u64> {
-        if self.conversing {
-            return None;
-        }
-        self.conversing = true;
-        self.attempt += 1;
-        Some(self.attempt)
-    }
-
-    /// The person left the card: what the running sign-in says next is not drawn.
-    fn leave(&mut self) {
-        self.attempt += 1;
-    }
-
-    /// Sign-in `attempt` is over: whether its outcome is still the card's to draw.
-    fn end(&mut self, attempt: u64) -> bool {
-        self.conversing = false;
-        self.attempt == attempt
     }
 }
 
@@ -667,7 +577,7 @@ pub fn build_ui(app: &Application, accounts: &[Account]) {
     let tick = {
         let (clock, date) = (clock.clone(), date.clone());
         move || {
-            clock.set_label(&now_text("%H:%M"));
+            clock.set_label(&now_text(CLOCK_FORMAT));
             date.set_label(&now_text(&tr("%A %-d %B")));
         }
     };
@@ -751,7 +661,7 @@ pub fn build_ui(app: &Application, accounts: &[Account]) {
     // The menu is there only where the own compositor is installed, after the field in the
     // focus chain.
     let sessions = sessions_offered();
-    let session = Rc::new(Cell::new(sessions.first().copied().unwrap_or_default()));
+    let session = Rc::new(Cell::new(checked_at_start(sessions)));
     let session_menu = (sessions.len() > 1).then(|| session_menu(sessions, &session));
     let field_row = Box::builder()
         .orientation(Orientation::Horizontal)
@@ -1196,88 +1106,4 @@ pub fn build_ui(app: &Application, accounts: &[Account]) {
     // password. Without a list, of "Other user"'s name.
     open(listed.then_some(0));
     window.present();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{next_match, Notices, Turn};
-
-    #[test]
-    fn pams_lines_stay_through_the_sign_in_and_go_when_the_next_one_starts() {
-        let mut notices = Notices::default();
-        notices.info.push("Last login: yesterday".to_string());
-        notices
-            .error
-            .push("There were 2 failed login attempts".to_string());
-        assert!(!notices.cancellable, "no question, nothing to cancel");
-        notices.ask();
-        assert!(notices.cancellable, "an open question can be cancelled");
-        notices.close_question();
-        assert!(!notices.cancellable, "an answered question cannot");
-        assert_eq!(notices.info, ["Last login: yesterday"], "PAM's lines stay");
-        assert_eq!(notices.error, ["There were 2 failed login attempts"]);
-        notices.start();
-        assert_eq!(
-            notices,
-            Notices::default(),
-            "the next sign-in starts with none of the previous one's lines"
-        );
-    }
-
-    #[test]
-    fn a_failure_takes_pams_error_lines_into_its_reason_and_keeps_the_rest() {
-        let mut notices = Notices::default();
-        notices.info.push("Last login: yesterday".to_string());
-        notices.error.push("Your account has expired".to_string());
-        notices.ask();
-        notices.fail("Your account has expired");
-        assert!(
-            notices.error.is_empty(),
-            "the failure line shows them instead"
-        );
-        assert_eq!(notices.info, ["Last login: yesterday"]);
-        assert!(!notices.cancellable, "nothing is left to cancel");
-
-        notices.error.push("Your account has expired".to_string());
-        notices.fail("The login service refused the sign-in.");
-        assert_eq!(
-            notices.error,
-            ["Your account has expired"],
-            "a reason that is not PAM's lines leaves them on the card"
-        );
-    }
-
-    #[test]
-    fn one_sign_in_at_a_time_and_a_left_one_draws_nothing() {
-        let mut turn = Turn::default();
-        let first = turn.begin().expect("the first sign-in starts");
-        assert_eq!(
-            turn.begin(),
-            None,
-            "no second session while the first talks to greetd"
-        );
-        // The person goes back to the list: the first sign-in cancels and ends unseen.
-        turn.leave();
-        assert!(!turn.end(first), "a left sign-in does not draw on the card");
-        let second = turn
-            .begin()
-            .expect("the next sign-in starts once the first ended");
-        assert!(turn.end(second), "a sign-in nobody left draws its outcome");
-        let third = turn.begin().expect("and the next");
-        assert_ne!(third, second);
-    }
-
-    #[test]
-    fn a_typed_letter_moves_to_the_next_name_that_starts_with_it() {
-        let names: Vec<String> = ["Ada", "anna", "Bea", "Émile", "Other user"]
-            .map(str::to_string)
-            .into();
-        assert_eq!(next_match(&names, 4, 'a'), Some(0), "round the end");
-        assert_eq!(next_match(&names, 0, 'A'), Some(1), "the next, in any case");
-        assert_eq!(next_match(&names, 1, 'a'), Some(0));
-        assert_eq!(next_match(&names, 0, 'é'), Some(3));
-        assert_eq!(next_match(&names, 0, 'o'), Some(4));
-        assert_eq!(next_match(&names, 0, 'z'), None);
-        assert_eq!(next_match(&names, 2, 'b'), Some(2), "the only one stays");
-    }
 }

@@ -1769,7 +1769,7 @@ impl Shell {
         Ok(buffer)
     }
 
-    /// Maps a layer surface `height` high along the `anchor` edge of the first output.
+    /// Maps a layer surface `height` high along the `anchor` edge of the active output.
     fn layer(
         &mut self,
         namespace: &str,
@@ -13867,3 +13867,8 @@ mod settings;
 // Each output's position reaches its clients through xdg_output (doc_portal.md PT8).
 #[cfg(test)]
 mod positions;
+
+// A layer surface opened without an output goes to the active output (maintainer decision,
+// 2026-12-03).
+#[cfg(test)]
+mod active_output;

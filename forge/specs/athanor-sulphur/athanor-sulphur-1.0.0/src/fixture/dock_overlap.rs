@@ -33,7 +33,7 @@ fn window_at(run: &mut Running, x: i32, y: i32) -> (Local, Window) {
 }
 
 impl Local {
-    /// A dock: a layer surface on the top layer of `output`, or of the first output, anchored
+    /// A dock: a layer surface on the top layer of `output`, or of the active output, anchored
     /// at `anchor`, `DOCK` high, drawn black.
     fn dock(
         &mut self,
