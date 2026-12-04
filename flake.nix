@@ -58,11 +58,15 @@
             url = "mirror://gnome/sources/libdex/${pkgs.lib.versions.majorMinor version}/libdex-${version}.tar.xz";
             hash = "sha256-afWyRMIfZAKDHDq4r4WgF3L3L7EYZ3OIQ28S8yv7Btk=";
           };
-          # nixpkgs' postPatch disables test-dbus by replacing a line of testsuite/meson.build that
-          # 1.2.0 changed, and --replace-fail would stop the build. The tests are off instead: that
-          # one reads /etc/machine-id, which the Nix sandbox lacks.
-          postPatch = "";
-          doCheck = false;
+          # nixpkgs' postPatch disables test-dbus by replacing a line that 1.2.0 changed (it added
+          # 'is_parallel': false), and --replace-fail would stop the build. The same switch on the
+          # 1.2.0 line: test-dbus reads /etc/machine-id, which the Nix sandbox lacks. The rest of
+          # the suite runs.
+          postPatch = ''
+            substituteInPlace "testsuite/meson.build" --replace-fail \
+              "'test-dbus': {'extra-sources': dbus_foo, 'disable': not have_gdbus_codegen, 'is_parallel': false}," \
+              "'test-dbus': {'extra-sources': dbus_foo, 'disable': true, 'is_parallel': false},"
+          '';
         });
         # curl (and its libssh2 and ngtcp2) on the OpenSSL of the target, and poppler on that
         # curl: the default ones propagate openssl 3, whose libssl.so and headers would sit in
