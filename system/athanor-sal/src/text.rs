@@ -252,21 +252,22 @@ fn shape_into(
     builder.build_into(layout, text);
 }
 
-/// The glyph ids `text` is drawn with, in the order shaped: what a search of memory for text
-/// that was drawn looks for, since a font's character map turns them back into the text.
+/// The glyph ids `text` is drawn with in a field, one list for each run it is shaped in, in
+/// the order drawn: what a search of memory for text that was drawn looks for, since a font's
+/// character map turns them back into the text.
 #[doc(hidden)]
-pub fn glyph_ids(text: &str) -> Vec<u32> {
+pub fn glyph_runs(text: &str) -> Vec<Vec<u32>> {
     let mut cx = TextContext::default();
     let layout = cx.layout(text, 14.0, false, &TextStyle::default());
-    let mut ids = Vec::new();
+    let mut runs = Vec::new();
     for line in layout.lines() {
         for item in line.items() {
             if let parley::PositionedLayoutItem::GlyphRun(run) = item {
-                ids.extend(run.positioned_glyphs().map(|g| g.id));
+                runs.push(run.positioned_glyphs().map(|g| g.id).collect());
             }
         }
     }
-    ids
+    runs
 }
 
 fn base_direction(rtl: bool) -> BaseDirection {

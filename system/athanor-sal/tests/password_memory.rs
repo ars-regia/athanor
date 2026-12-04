@@ -4,8 +4,8 @@
 //! takes back, while the search is armed, for the start of the secret: as UTF-8, as code
 //! points of four bytes at any stride up to 32 bytes, in order or reversed, as a shaper's
 //! records keep the characters they start from and its context keeps those before a run
-//! backwards, and, for a secret drawn, as the glyph ids it is drawn with, which the font's
-//! character map turns back into it. The tests run one at a time, so that one disarming does
+//! backwards, and, for a secret drawn, as the first glyph ids of each run it is drawn in,
+//! which the font's character map turns back into it. The tests run one at a time, so that one disarming does
 //! not blind another.
 
 // A test-only allocator is the only way to see that no block holds a copy of the secret; it only
@@ -14,7 +14,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use athanor_sal::{Key, Kind, PointerButton, Theme, Ui};
 
@@ -26,24 +26,25 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 static FOUND: AtomicUsize = AtomicUsize::new(0);
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// What is searched for: [`START`], or the start of the secret a test types.
-static NEEDLE: Mutex<Needle> = Mutex::new(Needle { text: START, codes: [0; 5], glyphs: None });
+static NEEDLE: Mutex<Needle> = Mutex::new(Needle {
+    text: START,
+    codes: [0; 5],
+    glyphs: [[0; 5]; RUNS],
+    runs: 0,
+});
 
-/// The start of a secret, five characters long: its text, its code points and, when it is
-/// drawn, the glyph ids it is drawn with.
+/// The most runs of a secret whose glyph ids are searched for.
+const RUNS: usize = 4;
+
+/// The start of a secret, five characters long: its text and its code points; and, when the
+/// secret is drawn, the first five glyph ids of each of its first [`RUNS`] runs of five glyphs
+/// or more, as the field's font shapes it, the first `runs` of `glyphs`.
 #[derive(Clone, Copy)]
 struct Needle {
     text: &'static str,
     codes: [u32; 5],
-    glyphs: Option<[u32; 5]>,
-}
-
-/// The glyph ids [`START`] is drawn with, shaped once in the font Sal draws text in.
-fn start_glyphs() -> [u32; 5] {
-    static GLYPHS: OnceLock<[u32; 5]> = OnceLock::new();
-    *GLYPHS.get_or_init(|| {
-        let ids = athanor_sal::glyph_ids(START);
-        ids.try_into().expect("one glyph for each character of the start")
-    })
+    glyphs: [[u32; 5]; RUNS],
+    runs: usize,
 }
 
 /// The blocks handed out and not yet taken back: an open-addressed table of their addresses,
@@ -100,7 +101,8 @@ fn holds(block: &[u8], needle: Needle, utf8: bool) -> bool {
     if utf8 && block.windows(bytes.len()).any(|window| window == bytes) {
         return true;
     }
-    holds_values(block, &needle.codes) || needle.glyphs.is_some_and(|g| holds_values(block, &g))
+    let glyphs = needle.glyphs.get(..needle.runs).unwrap_or_default();
+    holds_values(block, &needle.codes) || glyphs.iter().any(|g| holds_values(block, g))
 }
 
 /// Whether `block` holds `values` as numbers of four bytes, little- or big-endian, in order or
@@ -182,17 +184,25 @@ unsafe impl GlobalAlloc for Searching {
 #[global_allocator]
 static ALLOCATOR: Searching = Searching;
 
-/// Takes the one-at-a-time lock and searches for `start` from now on, and for the glyph ids
-/// of [`START`] when `start` is it and is `drawn`.
-fn begin(start: &'static str, drawn: bool) -> std::sync::MutexGuard<'static, ()> {
+/// Takes the one-at-a-time lock and searches for `start` from now on, and, when `drawn` is
+/// the secret it starts, for the glyph ids of its runs.
+fn begin(start: &'static str, drawn: Option<&str>) -> std::sync::MutexGuard<'static, ()> {
     let one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut codes = [0; 5];
     for (code, c) in codes.iter_mut().zip(start.chars()) {
         *code = u32::from(c);
     }
-    let glyphs = (drawn && start == START).then(start_glyphs);
+    let mut glyphs = [[0; 5]; RUNS];
+    let mut runs = 0;
+    for run in drawn.map(athanor_sal::glyph_runs).unwrap_or_default() {
+        if let (Some(slot), Some(first)) = (glyphs.get_mut(runs), run.get(..5)) {
+            slot.copy_from_slice(first);
+            runs += 1;
+        }
+    }
+    assert!(drawn.is_none() || runs > 0, "{drawn:?} is drawn in a run of five glyphs");
     *NEEDLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-        Needle { text: start, codes, glyphs };
+        Needle { text: start, codes, glyphs, runs };
     FOUND.store(0, Ordering::SeqCst);
     one
 }
@@ -202,7 +212,7 @@ fn begin(start: &'static str, drawn: bool) -> std::sync::MutexGuard<'static, ()>
 /// freed meanwhile holds the start of any of them.
 #[test]
 fn a_password_typed_committed_or_set_leaves_no_copy_in_freed_memory() {
-    let _one = begin(START, false);
+    let _one = begin(START, None);
     let mut ui = Ui::new("Wi-Fi", Theme::default(), false);
     let field = ui.password(Ui::ROOT, "Password");
     ui.layout();
@@ -252,11 +262,11 @@ const SECRETS: [(&str, &str); 4] = [
 /// Types `secret` into a trusted field in a `Ui` on the heap, where the allocator sees all of
 /// it, shows it with the eye halfway, typing the rest and drawing after each character, places
 /// the caret among the characters shown, hides them as `hide` says, then clears the field and
-/// drops the `Ui`. Returns how many live blocks held the start of the secret as code points
-/// or glyph ids once hidden, how many held it in any form once cleared, and how many freed
-/// blocks held it.
+/// drops the `Ui`. Returns how many live blocks held the start of the secret as code points,
+/// or the glyph ids of any of its runs, once hidden, how many held either in any form once
+/// cleared, and how many freed blocks held either.
 fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize, usize) {
-    let _one = begin(start, true);
+    let _one = begin(start, Some(secret));
     let mut ui = Box::new(Ui::new("Lock", Theme::default(), false));
     let field = ui.trusted_password(Ui::ROOT, "Password");
     ui.layout();
@@ -309,7 +319,8 @@ fn show_and_hide(start: &'static str, secret: &str, hide: Hide) -> (usize, usize
 /// A trusted password shown by its eye, drawn, edited while shown and hidden again by the eye,
 /// by the focus leaving or by being cleared leaves no copy of its characters in memory: not in
 /// a block freed meanwhile, not in a live one once hidden, nor in any form once cleared, the
-/// glyph ids of a Latin start included. The characters are shaped in a context of their own
+/// glyph ids of each of its runs included: Latin, Greek and Hebrew, brackets in right-to-left
+/// text and a character with its combining marks. The characters are shaped in a context of their own
 /// into one layout, both overwritten when they hide.
 #[test]
 fn a_trusted_password_shown_by_its_eye_leaves_no_copy_once_hidden() {
@@ -334,8 +345,8 @@ fn a_trusted_password_shown_by_its_eye_leaves_no_copy_once_hidden() {
 /// points and as the glyph ids it is drawn with, in a live block and once that block is freed.
 #[test]
 fn the_search_finds_a_copy_left_on_purpose() {
-    let _one = begin(START, true);
-    let glyphs = start_glyphs();
+    let _one = begin(START, Some(START));
+    let glyphs = needle().glyphs[0];
     let copies: [(&str, Box<[u8]>); 3] = [
         ("UTF-8", START.as_bytes().into()),
         ("code points", START.chars().flat_map(|c| u32::from(c).to_le_bytes()).collect()),
