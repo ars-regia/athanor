@@ -288,6 +288,7 @@ d11e0c6e73894bc42c04c22f608ad14b58bb191583523814b8505ff7f32f9170  systemd-262.2-
 4bf1fbda6fb652a2fa8d55b1dab586a56a4653864fff1ed261f6ec0c7b1c0b7a  systemd-libs-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 2b50b33fd6dbf0dfe5d7dc64227444e7d8c7f19350dfcbcfcf0b8d3296a26b61  systemd-rpm-macros-262.2-1.fc45.noarch.rpm  systemd/262.2/1.fc45
 01103270d9eae009702a8d96069de6af9cbc351bb75bfc97214c82fd329c44fe  systemd-shared-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
+dd09d825d701c68642becee5fd7cf0e63c5aad17539d528918d3168ee6d99c29  systemd-standalone-sysusers-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 dc2eb9ced2466c3f4b98df199c01b7aeaa7b0d3348d0c7c3a0e1de28d189c111  systemd-udev-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 e956e5ab1b295022a56c568d37a96451d687dae8116281b3205454dac6f79206  systemd-ukify-262.2-1.fc45.noarch.rpm  systemd/262.2/1.fc45
 e925092ae63dea4810d1b98236af3ce060cc910b3524d1305868107c4db93abb  systemtap-sdt-devel-5.6-2.fc45.x86_64.rpm  systemtap/5.6/2.fc45
@@ -307,3 +308,4 @@ b90ee9cee39e37d4a25af07a1ee4ad39b0fb9d58a27e19cd4f8fa025f63346ae  xz-devel-5.8.3
 a3219b98bc197471d7a15fc7819b6863040d620a3e323187d6f3807dbf369975  zig-srpm-macros-1-9.fc45.noarch.rpm  zig-srpm-macros/1/9.fc45
 87285665962d766a6e40515a801646217b2ea746399411cb82a12b43ecc95083  zip-3.0-46.fc45.x86_64.rpm  zip/3.0/46.fc45
 ea3cf02979f8726e00f27b62e17d54668e5142bd8095be406f179380258f73fb  zlib-ng-compat-devel-2.3.3-6.fc45.x86_64.rpm  zlib-ng/2.3.3/6.fc45
+fdf4180106732a6a4689a47cb3ac6dbedff0234b6641a01336f188cbcd0ccb5d  zstd-1.6.0-1.fc45.x86_64.rpm  zstd/1.6.0/1.fc45

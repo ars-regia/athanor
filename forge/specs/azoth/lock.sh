@@ -73,6 +73,18 @@ release_key() { # release_key RELEASE: the primary key file of a Fedora release 
 
 os_release() { (. /etc/os-release && echo "$VERSION_ID"); }
 
+# A dependency the install upgrades leaves the base's other packages of its source RPM at
+# the base's version: libzstd 1.6.0 beside a zstd 1.5.7 that refuses it.
+behind() { # behind BEFORE: installed packages older than the build of their source RPM the stage moved to
+    rpm -qa --qf '%{NEVRA} %{NAME} %{SOURCERPM}\n' | grep -v '^gpg-pubkey-' |
+        sed 's/-\([^-]*-[^-]*\)\.src\.rpm$/ \1/' |
+        awk 'NR == FNR { old[$1]; next }
+            !($1 in old) { moved[$3] = $4 }
+            { source[$2] = $3; build[$2] = $4 }
+            END { for (n in source) if (source[n] in moved && build[n] != moved[source[n]]) print n }' "$1" - |
+        sort
+}
+
 splice() { # splice SIG RPM OUT: koji.splice_rpm_sighdr in coreutils
     # The signature header follows the 96-byte lead: a 16-byte preamble whose last two
     # big-endian words count the index entries and the data bytes, padded to 8 bytes.
@@ -167,6 +179,16 @@ resolve)
         rpm -i --define "_topdir $work/top" "$work/kernel-$FEDORA_KERNEL_NVR.src.rpm"
         dnf -y builddep "${DEFINES[@]}" "$work/top/SPECS/kernel.spec"
     fi
+    # Every package of a source RPM the stage moved moves with it, so no library is left
+    # beside a tool of another build; an upgrade can move further sources, hence the loop.
+    behind "$work/before" > "$work/behind"
+    while [[ -s $work/behind ]]; do
+        mapfile -t stale < "$work/behind"
+        dnf -y upgrade "${stale[@]}"
+        behind "$work/before" > "$work/behind.next"
+        [[ $(< "$work/behind.next") != "$(< "$work/behind")" ]] || die "cannot upgrade with their source RPM: ${stale[*]}"
+        mv "$work/behind.next" "$work/behind"
+    done
     rpm -qa --qf '%{NEVRA}\n' | grep -v '^gpg-pubkey-' | sort > "$work/after"
     # The packages come from the base's release, signed by its key, whatever release the
     # pinned SRPM is from.
