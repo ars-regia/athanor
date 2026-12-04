@@ -2828,8 +2828,10 @@ impl App {
         // Caps Lock as the keyboard last said, on every surface, one the application built since
         // included: a trusted password field with the focus warns of it (Ui::caps_lock_shown).
         let caps_lock = self.modifiers.caps_lock;
+        let keyboard = self.key_target();
         for surface in &mut self.shell.surfaces {
-            surface.dirty |= surface.ui.set_caps_lock(caps_lock);
+            let has = keyboard == Some(surface.id);
+            surface.dirty |= surface.ui.set_caps_lock(caps_lock, has);
         }
         if let Some(open) = self.shell.popup {
             let stale = self

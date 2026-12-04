@@ -1603,7 +1603,7 @@ mod tests {
         assert_eq!(named(&ui)[0].2.as_deref(), Some("Hide Text"));
         assert_eq!(toggled(&ui), Some(Toggled::True));
         assert_eq!(node(&ui, field, 1.0).value(), Some("\u{25CF}".repeat(3).as_str()));
-        ui.set_caps_lock(true);
+        ui.set_caps_lock(true, true);
         let names: Vec<_> = named(&ui).into_iter().map(|(_, _, name)| name).collect();
         assert_eq!(names, [Some("Hide Text".into()), Some("Caps Lock is on".into())]);
         assert!(node(&ui, field, 1.0).children().contains(&aid_id(field, 1)));
@@ -1625,7 +1625,7 @@ mod tests {
             caps_lock: "Bloc Maiusc attivo".into(),
             show_item: "Mostra testo".into(),
         });
-        ui.set_caps_lock(true);
+        ui.set_caps_lock(true, true);
         let names = |ui: &Ui| -> Vec<Option<String>> {
             let aids = aids(ui, field, 1.0).into_iter();
             aids.map(|(_, n)| n.label().map(str::to_owned)).collect()
@@ -1658,7 +1658,7 @@ mod tests {
         ui.do_action(&click(aid_id(field, 0)));
         assert!(!ui.is_peeking(field), "a second hid them");
         // Not the Caps Lock warning, nor another action.
-        ui.set_caps_lock(true);
+        ui.set_caps_lock(true, true);
         ui.do_action(&click(aid_id(field, 1)));
         let focus = ActionRequest { action: Action::Focus, ..click(aid_id(field, 0)) };
         ui.do_action(&focus);

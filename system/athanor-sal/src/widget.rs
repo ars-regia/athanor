@@ -1049,6 +1049,11 @@ pub struct Ui {
     pub(crate) caps_lock: bool,
     /// What a trusted password field's aids are named: see [`Ui::set_field_aid_names`].
     pub(crate) aid_names: FieldAidNames,
+    /// Whether this window has the keyboard, as the driver last told [`Ui::set_caps_lock`].
+    pub(crate) keyboard: bool,
+    /// Whether the Caps Lock warning was announced and still shows: see
+    /// [`Ui::announce_caps_lock`].
+    caps_lock_announced: bool,
     pub(crate) text: TextContext,
     pub(crate) title_bar: Option<WidgetId>,
     /// A modal dialog's widgets: see [`Ui::set_dialog`].
@@ -1119,6 +1124,8 @@ impl Ui {
             held_back: None,
             caps_lock: false,
             aid_names: FieldAidNames::default(),
+            keyboard: false,
+            caps_lock_announced: false,
             text: TextContext::default(),
             title_bar: None,
             modal: false,
@@ -1321,23 +1328,27 @@ impl Ui {
         }
     }
 
-    /// Caps Lock turned on or off, as the driver hears from the keyboard; whether a warning
-    /// shows or hides with it.
-    pub(crate) fn set_caps_lock(&mut self, on: bool) -> bool {
+    /// Caps Lock turned on or off, as the driver hears from the keyboard, told to every window,
+    /// with whether this one has the keyboard; whether a warning shows or hides with it.
+    pub(crate) fn set_caps_lock(&mut self, on: bool, keyboard: bool) -> bool {
         let changed = self.caps_lock != on;
         self.caps_lock = on;
-        let warned = changed && self.focus.is_some_and(|id| self.is_trusted_field(id));
-        if warned && on {
-            self.announce_caps_lock();
-        }
-        warned
+        self.keyboard = keyboard;
+        self.announce_caps_lock();
+        changed && self.focus.is_some_and(|id| self.is_trusted_field(id))
     }
 
-    /// Announces the Caps Lock warning as it appears, with Caps Lock turned on in a trusted
-    /// field or the focus moved into one with it on: an image that appears is not read.
+    /// Announces the Caps Lock warning once as it appears in the window with the keyboard:
+    /// Caps Lock turned on in its focused trusted field, the focus moved into one with it on, or
+    /// the keyboard come to the window. An image that appears is not read, and a window without
+    /// the keyboard is not the one being typed in.
     fn announce_caps_lock(&mut self) {
-        let warning = self.aid_names.caps_lock.clone();
-        self.announce(&warning, Priority::Polite);
+        let warns = self.keyboard && self.focus.is_some_and(|id| self.caps_lock_shown(id));
+        if warns && !self.caps_lock_announced {
+            let warning = self.aid_names.caps_lock.clone();
+            self.announce(&warning, Priority::Polite);
+        }
+        self.caps_lock_announced = warns;
     }
 
     /// Whether trusted password field `id` shows its Caps Lock warning: while it has the focus
@@ -2378,9 +2389,7 @@ impl Ui {
         self.hide_peek();
         self.focus = to;
         self.quiet_focus = None;
-        if self.caps_lock && to.is_some_and(|id| self.is_trusted_field(id)) {
-            self.announce_caps_lock();
-        }
+        self.announce_caps_lock();
     }
 
     /// Ends the input method's composition in the focused field, without its text, as when the
@@ -6066,7 +6075,7 @@ mod tests {
             assert!(ui.field_aids(id).is_empty());
             assert!(!ui.set_peek(id, true), "nothing to show");
             assert!(!ui.is_peeking(id));
-            assert!(!ui.set_caps_lock(!ui.caps_lock), "no warning to show");
+            assert!(!ui.set_caps_lock(!ui.caps_lock, true), "no warning to show");
             let (_, _, peek) = ui.field_menu(id, true).expect("a field's menu");
             assert_eq!(peek, None, "no Show Text item");
         }
@@ -6095,19 +6104,19 @@ mod tests {
     fn caps_lock_warns_in_the_focused_trusted_field_only() {
         let (mut ui, field, other) = trusted("ab");
         assert_eq!(ui.field_aids(field).len(), 1, "the eye alone");
-        assert!(ui.set_caps_lock(true), "the warning shows");
+        assert!(ui.set_caps_lock(true, true), "the warning shows");
         assert!(ui.caps_lock_shown(field));
         let aids = ui.field_aids(field);
         assert_eq!(aids.len(), 2);
         assert!(aids[1].x + aids[1].w <= aids[0].x, "the warning is inward of the eye");
-        assert!(!ui.set_caps_lock(true), "no change");
+        assert!(!ui.set_caps_lock(true, true), "no change");
         ui.set_focus(Some(other));
         assert!(!ui.caps_lock_shown(field), "only with the focus");
         assert_eq!(ui.field_aids(field).len(), 1);
-        assert!(!ui.set_caps_lock(false), "no trusted field has the focus");
+        assert!(!ui.set_caps_lock(false, true), "no trusted field has the focus");
         ui.set_focus(Some(field));
-        assert!(ui.set_caps_lock(true));
-        assert!(ui.set_caps_lock(false), "the warning hides");
+        assert!(ui.set_caps_lock(true, true));
+        assert!(ui.set_caps_lock(false, true), "the warning hides");
         assert_eq!(ui.field_aids(field).len(), 1);
     }
 
@@ -6117,16 +6126,24 @@ mod tests {
         ui.set_focus(Some(other));
         let announced = |ui: &Ui| (ui.announced, ui.announcement().map(|(t, p)| (t.to_owned(), p)));
         let warning = Some(("Caps Lock is on".to_owned(), Priority::Polite));
-        assert!(!ui.set_caps_lock(true));
+        assert!(!ui.set_caps_lock(true, true));
         assert_eq!(announced(&ui), (0, None), "no warning outside a trusted field");
         ui.set_focus(Some(field));
         assert_eq!(announced(&ui), (1, warning.clone()), "it appears with the focus");
         ui.set_focus(Some(field));
-        assert!(!ui.set_caps_lock(true));
-        assert!(ui.set_caps_lock(false));
+        assert!(!ui.set_caps_lock(true, true));
+        assert!(ui.set_caps_lock(false, true));
         assert_eq!(announced(&ui).0, 1, "nor again, nor as it hides");
-        assert!(ui.set_caps_lock(true));
-        assert_eq!(announced(&ui), (2, warning), "it appears with Caps Lock");
+        assert!(ui.set_caps_lock(true, true));
+        assert_eq!(announced(&ui), (2, warning.clone()), "it appears with Caps Lock");
+        // A window without the keyboard shows the warning without announcing it, until the
+        // keyboard comes to it: each window hears of Caps Lock, one is typed in.
+        let (mut away, field, _) = trusted("ab");
+        assert!(away.set_caps_lock(true, false));
+        assert!(away.caps_lock_shown(field));
+        assert_eq!(announced(&away), (0, None), "not without the keyboard");
+        assert!(!away.set_caps_lock(true, true));
+        assert_eq!(announced(&away), (1, warning), "once the keyboard comes");
     }
 
     #[test]
@@ -6138,7 +6155,7 @@ mod tests {
             caps_lock: "Bloc Maiusc attivo".into(),
             show_item: "_Mostra testo".into(),
         });
-        ui.set_caps_lock(true);
+        ui.set_caps_lock(true, true);
         assert_eq!(ui.announcement(), Some(("Bloc Maiusc attivo", Priority::Polite)));
         let (menu, _, peek) = ui.field_menu(field, true).expect("a field's menu");
         let (item, _) = peek.expect("a Show Text item");
