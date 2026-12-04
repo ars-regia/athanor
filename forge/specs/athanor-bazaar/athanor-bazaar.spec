@@ -94,7 +94,9 @@ test "$fail" = 0
 %{_datadir}/dbus-1/services/io.github.kolunmi.Bazaar.service
 %{_datadir}/dbus-1/services/io.github.kolunmi.Bazaar.SearchProvider.service
 %{_datadir}/icons/hicolor/
-%{athanor_dir}/
+%{_datadir}/athanor/bazaar/blocklist.yaml
+%{_datadir}/athanor/bazaar/config.yaml
+%{_datadir}/athanor/bazaar/curated.yaml
 
 %changelog
 * Fri Dec 04 2026 Athanor Forge <forge@athanor.os> - 0.10.1-1
