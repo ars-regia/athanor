@@ -725,6 +725,7 @@ impl Dock {
                     popup,
                     rows,
                 });
+                self.hold_for_menu(shell, surface, true);
             }
             Err(err) => tracing::error!(error = %err, "cannot open the entry's menu"),
         }
@@ -739,8 +740,22 @@ impl Dock {
     }
 
     fn close_menu(&mut self, shell: &mut Shell) {
-        if self.menu.take().is_some() {
+        if let Some(menu) = self.menu.take() {
             shell.close_popup();
+            self.hold_for_menu(shell, menu.parent, false);
+        }
+    }
+
+    /// The menu of `parent` opened or closed: an intellihidden dock stays shown while it is open
+    /// and, once it closes, hides unless it holds the keyboard or no window covers it.
+    fn hold_for_menu(&mut self, shell: &mut Shell, parent: SurfaceId, open: bool) {
+        let changed = self
+            .outs
+            .get_mut(&parent)
+            .and_then(|out| out.hide.as_mut())
+            .is_some_and(|hide| hide.state.menu(open));
+        if changed {
+            self.fade(shell, parent, None);
         }
     }
 
@@ -890,7 +905,9 @@ impl Application for Dock {
             .as_ref()
             .is_some_and(|menu| shell.popup_parent() != Some(menu.parent))
         {
-            self.menu = None;
+            if let Some(menu) = self.menu.take() {
+                self.hold_for_menu(shell, menu.parent, false);
+            }
         }
         shell.set_reduced_motion(!self.animations);
         let changes = std::mem::take(&mut *self.queue.borrow_mut());
