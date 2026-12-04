@@ -3577,7 +3577,14 @@ impl Ui {
                         field.insert(cx, "\n");
                         true
                     }
-                    Key::Enter => return Some(Event::Activated(id)),
+                    Key::Enter => {
+                        // Submitted, a trusted field's characters hide again: its window may
+                        // stay up, to show the answer, and nothing else hides them then.
+                        if field.set_peek(false) {
+                            cx.forget_shown();
+                        }
+                        return Some(Event::Activated(id));
+                    }
                     Key::Backspace => {
                         field.backspace(cx);
                         true
@@ -6140,6 +6147,15 @@ mod tests {
             entry,
             Kind::MenuEntry { label, .. } if label.as_str() == "_Mostra testo"
         ));
+    }
+
+    #[test]
+    fn enter_in_a_trusted_field_hides_its_characters() {
+        let (mut ui, field, _) = trusted("ab");
+        assert!(ui.set_peek(field, true));
+        assert_eq!(ui.key(Key::Enter), Some(Event::Activated(field)));
+        assert!(!ui.is_peeking(field), "submitted, they hide");
+        assert_eq!(ui.password_text(field), Some("ab"), "and stay typed");
     }
 
     #[test]

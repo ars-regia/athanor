@@ -2776,6 +2776,9 @@ impl App {
             let Some(surface) = self.shell.get_mut(parent) else {
                 continue;
             };
+            // Its keys go to the dialog now, with no leave from the compositor: a trusted
+            // field of it hides its characters, as when the keyboard leaves.
+            surface.dirty |= surface.ui.hide_peek();
             let event = surface.ui.pointer_leave();
             self.changed(parent, event);
         }
@@ -3324,6 +3327,11 @@ impl LayerShellHandler for App {
 
 impl SessionLockHandler for App {
     fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        // The outputs show only the lock surfaces now, whether or not the compositor tells the
+        // others that the keyboard left: a trusted field on any of them hides its characters.
+        for surface in &mut self.shell.surfaces {
+            surface.dirty |= surface.ui.hide_peek();
+        }
         self.application.locked(&mut self.shell);
     }
 
