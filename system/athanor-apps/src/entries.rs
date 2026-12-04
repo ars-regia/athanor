@@ -46,6 +46,12 @@ impl Apps {
         Apps { index, infos }
     }
 
+    /// The desktop entry a window's `app_id` resolves to, when one is installed: by stem,
+    /// then by `StartupWMClass`, as the entries match windows.
+    pub fn info(&self, app_id: &str) -> Option<&DesktopAppInfo> {
+        self.infos.get(&self.index.resolve(app_id)?)
+    }
+
     /// The entries of `favorites` and `windows`, each with its desktop entry.
     pub fn states(&self, favorites: &[String], windows: &[Open<WindowId>]) -> Vec<State> {
         model::entries(favorites, windows, &self.index)

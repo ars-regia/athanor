@@ -83,6 +83,8 @@
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
 #                           fails on a difference without an explanation in golden/athanor-differences.toml, and on an explanation without a difference
 #   rig.sh build-lock       clippy, tests and release build of athanor-lock into <out>/bin
+#   rig.sh build-switcher   clippy, tests and release build of athanor-switcher into <out>/bin
+#   rig.sh switcher-e2e     athanor-switcher under athanor-sulphur as its unit, called with gdbus: quick presses activate by the order of use, 100 openings make and destroy their layer surface without a protocol error, and a call is refused while a fake logind reports the session locked or before it answers (switcher_e2e.py; run build-switcher, build-compositor and build-compositor-client first)
 #   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one (lock_e2e.py; run build-lock and build-compositor first)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
@@ -1980,6 +1982,28 @@ build-lock)
                  && cargo test --locked -p athanor-lock \
                  && cargo build --release --locked -p athanor-lock \
                  && install -m 0755 /out/target/release/athanor-lock /out/bin/'
+    ;;
+build-switcher)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --locked -p athanor-switcher --all-targets -- -D warnings \
+                 && cargo test --locked -p athanor-switcher \
+                 && cargo build --release --locked -p athanor-switcher \
+                 && install -m 0755 /out/target/release/athanor-switcher /out/bin/'
+    ;;
+switcher-e2e)
+    # doc_overview.md OV28 step 3: the switcher as the image runs it, under the compositor whose
+    # allow-list grants it its globals (switcher_e2e.py). The scene's client is the first of the
+    # windows it switches between.
+    require athanor-switcher build-switcher
+    require athanor-sulphur build-compositor
+    require cc-probe build-compositor-client
+    RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/switcher_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 switcher-e2e -- \
+        python3 /repo/forge/test/shell/cc_window.py 1
     ;;
 lock-e2e)
     # doc_lock_and_prompts.md LP18 step 2: the lock as the image runs it, under the compositor

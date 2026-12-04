@@ -1,0 +1,172 @@
+//! The switcher's Landlock (doc_overview.md OV26), applied at start while the process has one
+//! thread, before the Tokio runtime and any GIO object:
+//!
+//! - read beneath `/usr` and `/etc`: the libraries, the icon themes, the fonts and the desktop
+//!   entries of the image, fontconfig's configuration, the GSettings schemas and dconf's
+//!   profile;
+//! - read the user's fonts, icon themes, desktop entries and fontconfig configuration, the
+//!   dconf database GSettings reads for the appearance (the style's configuration), and the
+//!   same directories of every entry of `XDG_DATA_DIRS`, Flatpak's exports among them;
+//! - write beneath its runtime directory alone, `$XDG_RUNTIME_DIR/dconf`, which the unit makes
+//!   and whose shared-memory flag dconf's client opens for writing to learn of a change,
+//!   granted only when it passes `dirs::private_dir` (not a link, a directory of the user, mode
+//!   0700), by the descriptor that check opened;
+//! - no TCP.
+//!
+//! Nothing beneath `/proc`, as for the on-screen display (maintainer decision, 2026-11-07).
+//! Connecting to the Wayland socket and the session bus is not a filesystem access Landlock
+//! mediates, so neither is granted.
+
+use std::error::Error;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use athanor_unit::dirs::{self, Checked, Dirs};
+use athanor_unit::sandbox;
+
+/// What the switcher reads and the directory it writes, held open.
+#[derive(Debug)]
+pub struct Grants {
+    pub read: Vec<PathBuf>,
+    pub write: Vec<Checked>,
+}
+
+/// The switcher's grants: dconf's runtime directory, when it passes `dirs::private_dir`, which
+/// creates it if missing; one that fails is not granted, and says so.
+pub fn switcher(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
+    let mut write = Vec::new();
+    match dirs::private_dir(&dirs.runtime, "dconf") {
+        Ok(dconf) => write.push(dconf),
+        Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
+    }
+    Grants::new(write, var)
+}
+
+/// `name` as an absolute path, or `None`.
+fn absolute(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
+    var(name).map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+impl Grants {
+    /// From the environment as `var` reads it and the write directories `write`.
+    pub fn new(write: Vec<Checked>, var: impl Fn(&str) -> Option<OsString>) -> Grants {
+        let home = absolute(&var, "HOME");
+        let config =
+            absolute(&var, "XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
+        let data = absolute(&var, "XDG_DATA_HOME")
+            .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+        let mut data_dirs: Vec<PathBuf> = var("XDG_DATA_DIRS")
+            .map(|value| {
+                std::env::split_paths(&value)
+                    .filter(|p| p.is_absolute())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if data_dirs.is_empty() {
+            data_dirs = vec!["/usr/local/share".into(), "/usr/share".into()];
+        }
+
+        let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
+        if let Some(config) = &config {
+            read.extend(["dconf", "fontconfig"].map(|d| config.join(d)));
+        }
+        if let Some(home) = &home {
+            read.extend([".fonts", ".icons"].map(|d| home.join(d)));
+        }
+        for dir in data.iter().chain(&data_dirs) {
+            read.extend(
+                ["applications", "fonts", "icons", "glib-2.0/schemas"].map(|d| dir.join(d)),
+            );
+        }
+        read.retain(|p| !p.starts_with("/usr") || p == Path::new("/usr"));
+        read.dedup();
+        Grants { read, write }
+    }
+
+    /// Restricts the calling thread and those it starts afterwards, and denies TCP. The caller
+    /// has proved the process single-threaded (`sandbox::ensure_single_threaded`).
+    pub fn apply(&self) -> Result<(), Box<dyn Error>> {
+        let read: Vec<&Path> = self.read.iter().map(PathBuf::as_path).collect();
+        sandbox::restrict(&read, &self.write)?;
+        sandbox::deny_tcp()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn the_grants_follow_the_environment() {
+        let grants = Grants::new(
+            Vec::new(),
+            env(&[
+                ("HOME", "/home/u"),
+                (
+                    "XDG_DATA_DIRS",
+                    "/usr/share:relative:/var/lib/flatpak/exports/share",
+                ),
+            ]),
+        );
+        let read: Vec<&str> = grants.read.iter().filter_map(|p| p.to_str()).collect();
+        assert_eq!(
+            read,
+            [
+                "/usr",
+                "/etc",
+                "/home/u/.config/dconf",
+                "/home/u/.config/fontconfig",
+                "/home/u/.fonts",
+                "/home/u/.icons",
+                "/home/u/.local/share/applications",
+                "/home/u/.local/share/fonts",
+                "/home/u/.local/share/icons",
+                "/home/u/.local/share/glib-2.0/schemas",
+                "/var/lib/flatpak/exports/share/applications",
+                "/var/lib/flatpak/exports/share/fonts",
+                "/var/lib/flatpak/exports/share/icons",
+                "/var/lib/flatpak/exports/share/glib-2.0/schemas",
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_beneath_the_home_without_an_absolute_home() {
+        let grants = Grants::new(Vec::new(), env(&[("HOME", "relative")]));
+        assert!(grants.read.iter().all(|p| !p.starts_with("relative")));
+        assert_eq!(grants.read[..2], [Path::new("/usr"), Path::new("/etc")]);
+    }
+
+    #[test]
+    fn a_runtime_directory_that_is_a_link_is_not_granted() {
+        let base =
+            std::env::temp_dir().join(format!("athanor-switcher-run-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        for dir in ["runtime", "elsewhere"] {
+            std::fs::create_dir_all(base.join(dir)).expect("mkdir");
+        }
+        let dirs = |runtime: &str| Dirs {
+            unit_runtime: base.join(runtime).join("athanor-switcher"),
+            failures: base.join(runtime).join("athanor-switcher/failures"),
+            config: base.join("config"),
+            cache: base.join("cache"),
+            runtime: base.join(runtime),
+        };
+        let fresh = switcher(&dirs("runtime"), env(&[])).write.len();
+        std::fs::create_dir_all(base.join("linked")).expect("mkdir");
+        std::os::unix::fs::symlink(base.join("elsewhere"), base.join("linked/dconf"))
+            .expect("link");
+        let linked = switcher(&dirs("linked"), env(&[])).write.len();
+        std::fs::remove_dir_all(&base).ok();
+        assert_eq!((fresh, linked), (1, 0), "created private, then a link");
+    }
+}
