@@ -29,7 +29,7 @@
         # Toolset POSIX di base incluso: rpmbuild, %autosetup e i Makefile upstream
         # danno per scontati grep, diff, patch, gzip, file, which, m4, gettext.
         # dbus: the %check of athanor-update runs its bus tests on a private dbus-daemon.
-        build-tools = with pkgs; [ rpm cpio dbus createrepo-target buildah skopeo jq git gnutar xz curl wget rsync flex bison bc zstd checkpolicy perl pkg-config meson ninja gobject-introspection glibc.bin autoconf automake libtool util-linux gnugrep diffutils patch which file gzip bzip2 unzip m4 gettext python3 go ];
+        build-tools = with pkgs; [ rpm cpio dbus createrepo-target buildah skopeo jq git gnutar xz curl wget rsync flex bison bc zstd checkpolicy perl pkg-config meson ninja vala blueprint-compiler libxml2 gobject-introspection glibc.bin autoconf automake libtool util-linux gnugrep diffutils patch which file gzip bzip2 unzip m4 gettext python3 go ];
         system-deps = with pkgs; [ zlib openssl_4_0 policycoreutils spdlog systemd nodejs_22 nlohmann_json fmt speechd gnupg ipxe ncurses iproute2 fio gtk4 pango cairo gtk4-layer-shell glib libpulseaudio pkg-config ];
         # Header e .pc delle librerie di sistema, cioè i -devel di Fedora: in nixpkgs
         # stanno nei dev output. closePropagation segue propagatedBuildInputs come fa
@@ -49,6 +49,15 @@
         # provides. --soname=legacy gives libsqlite3.so.0, the soname of Fedora's sqlite-libs.
         sqlite-target = pkgs.sqlite.overrideAttrs (old: {
           configureFlags = old.configureFlags ++ [ "--soname=legacy" ];
+        });
+        # libdex 1.2.0, the stable series Bazaar requires (libdex-1 >= 1.2.0); nixpkgs has the
+        # unstable 1.1.0.
+        libdex-target = pkgs.libdex.overrideAttrs (old: rec {
+          version = "1.2.0";
+          src = pkgs.fetchurl {
+            url = "mirror://gnome/sources/libdex/${pkgs.lib.versions.majorMinor version}/libdex-${version}.tar.xz";
+            hash = "sha256-afWyRMIfZAKDHDq4r4WgF3L3L7EYZ3OIQ28S8yv7Btk=";
+          };
         });
         # curl (and its libssh2 and ngtcp2) on the OpenSSL of the target, and poppler on that
         # curl: the default ones propagate openssl 3, whose libssl.so and headers would sit in
@@ -78,6 +87,9 @@
           tinysparql poppler-target libseccomp fontconfig
           # athanor-greeter-ui: rusqlite reads lastlog2 through the system libsqlite3
           sqlite-target
+          # athanor-bazaar: the libraries of its meson build; vala and libxml2 (xmllint) are tools
+          libadwaita webkitgtk_6_0 libdex-target libglycin libglycin-gtk4 gtksourceview5 malcontent
+          libsecret flatpak appstream libxmlb libyaml libsoup_3 json-glib libproxy
         ];
         system-lib-closure = pkgs.lib.closePropagation (map pkgs.lib.getDev system-libs);
         system-dev = map pkgs.lib.getDev system-lib-closure;
