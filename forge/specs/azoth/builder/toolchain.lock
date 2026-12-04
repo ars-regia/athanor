@@ -1,6 +1,6 @@
 # base: registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3
 # kernel: 7.3.6-300.fc45
-# inputs: b6d4e03ac6c836b79c9e48abeab10e96ab501bac3a82072123c67fc38358e22c
+# inputs: b0cfec56625e7ce792b3f93d1e427f8a57c5b72b8bcb7f611471d8c796450762
 # key: 4f50a6114cd5c6976a7f1179655a4b02f577861e
 e80b03dec2ffc525d92e8700ca9667d143db818117e99623db0a310067f9795a  R-srpm-macros-1.3.7-3.fc45.noarch.rpm  R-rpm-macros/1.3.7/3.fc45
 2494613e28f0f4410bd373ff25a8c84e3205e4bf6dea1bbff2e8d23c56c97670  add-determinism-0.7.3-3.fc45.x86_64.rpm  rust-add-determinism/0.7.3/3.fc45
