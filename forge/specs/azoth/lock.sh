@@ -10,8 +10,8 @@
 #   generate [--force] [ENV/NAME...]  on the host: resolve each lock (default: all) again
 #                       in a bare container of its base, unless its header already
 #                       matches its inputs (--force: anyway, to move the packages forward)
-#   check [ENV]         every lock header matches its inputs (base, packages, and for the
-#                       builder FEDORA_KERNEL_NVR and bconds.sh); with ENV, inside its image,
+#   check [ENV]         every lock header matches its inputs (base, packages, lock.sh, and
+#                       for the builder FEDORA_KERNEL_NVR and bconds.sh); with ENV, inside its image,
 #                       the image was built from ENV/toolchain.lock: build.sh runs it
 #   resolve ENV/NAME    inside that container: what generate runs
 #   install LOCK        in a Containerfile: fetch the locked RPMs from koji, which keeps
@@ -52,12 +52,12 @@ base() { # base ENV/NAME: the one image every stage of ENV/Containerfile starts 
 header() { # header ENV/NAME: the lines that tie the lock to its inputs
     local inputs
     if [[ $1 == "$SPEC_LOCK" ]]; then
-        inputs=$({ packages "$1"; cat "$HERE/bconds.sh"; } | sha256sum | cut -d' ' -f1)
+        inputs=$({ packages "$1"; cat "$HERE/bconds.sh" "$HERE/lock.sh"; } | sha256sum | cut -d' ' -f1)
         # shellcheck source=pins.env
         source "$HERE/pins.env"
         printf '# base: %s\n# kernel: %s\n# inputs: %s\n' "$(base "$1")" "$FEDORA_KERNEL_NVR" "$inputs"
     else
-        inputs=$(packages "$1" | sha256sum | cut -d' ' -f1)
+        inputs=$({ packages "$1"; cat "$HERE/lock.sh"; } | sha256sum | cut -d' ' -f1)
         printf '# base: %s\n# inputs: %s\n' "$(base "$1")" "$inputs"
     fi
 }
@@ -75,14 +75,38 @@ os_release() { (. /etc/os-release && echo "$VERSION_ID"); }
 
 # A dependency the install upgrades leaves the base's other packages of its source RPM at
 # the base's version: libzstd 1.6.0 beside a zstd 1.5.7 that refuses it.
-behind() { # behind BEFORE: installed packages older than the build of their source RPM the stage moved to
-    rpm -qa --qf '%{NEVRA} %{NAME} %{SOURCERPM}\n' | grep -v '^gpg-pubkey-' |
-        sed 's/-\([^-]*-[^-]*\)\.src\.rpm$/ \1/' |
+behind() { # behind BEFORE: installed packages older than the newest build of their source RPM the stage installed
+    # One line per package, NEVRA NAME SOURCE EPOCH:VERSION-RELEASE of its source build, in
+    # ascending build order within each source (sort -V on the build): the last package the
+    # stage installed holds the newest build, and every package before it on another build
+    # is behind. A subpackage can carry its own epoch (perl-libs 4, perl-AutoLoader 0), so
+    # the epoch only orders builds, and one VERSION-RELEASE of a source is one build.
+    rpm -qa --qf '%{NEVRA} %{NAME} %{EPOCHNUM} %{SOURCERPM}\n' | grep -v '^gpg-pubkey-' |
+        sed 's/ \([0-9]*\) \(.*\)-\([^-]*-[^-]*\)\.src\.rpm$/ \2 \1:\3/' |
+        LC_ALL=C sort -k3,3 -k4,4V |
         awk 'NR == FNR { old[$1]; next }
-            !($1 in old) { moved[$3] = $4 }
-            { source[$2] = $3; build[$2] = $4 }
-            END { for (n in source) if (source[n] in moved && build[n] != moved[source[n]]) print n }' "$1" - |
-        sort
+            { name[FNR] = $2; source[FNR] = $3; build[FNR] = $4 }
+            !($1 in old) { at[$3] = FNR; newest[$3] = $4 }
+            function release(b) { sub(/^[0-9]*:/, "", b); return b }
+            END {
+                for (i = 1; i <= FNR; i++)
+                    if (source[i] in at && i < at[source[i]] && release(build[i]) != release(newest[source[i]]))
+                        print name[i]
+            }' "$1" - |
+        LC_ALL=C sort -u
+}
+
+catch_up() { # catch_up DIR: upgrade what behind DIR/before names until nothing is behind
+    # An upgrade can move further sources, hence the loop; one that changes nothing stops it.
+    local stale
+    behind "$1/before" > "$1/behind"
+    while [[ -s $1/behind ]]; do
+        mapfile -t stale < "$1/behind"
+        dnf -y upgrade "${stale[@]}"
+        behind "$1/before" > "$1/behind.next"
+        [[ $(< "$1/behind.next") != "$(< "$1/behind")" ]] || die "cannot upgrade with their source RPM: ${stale[*]}"
+        mv "$1/behind.next" "$1/behind"
+    done
 }
 
 splice() { # splice SIG RPM OUT: koji.splice_rpm_sighdr in coreutils
@@ -180,15 +204,8 @@ resolve)
         dnf -y builddep "${DEFINES[@]}" "$work/top/SPECS/kernel.spec"
     fi
     # Every package of a source RPM the stage moved moves with it, so no library is left
-    # beside a tool of another build; an upgrade can move further sources, hence the loop.
-    behind "$work/before" > "$work/behind"
-    while [[ -s $work/behind ]]; do
-        mapfile -t stale < "$work/behind"
-        dnf -y upgrade "${stale[@]}"
-        behind "$work/before" > "$work/behind.next"
-        [[ $(< "$work/behind.next") != "$(< "$work/behind")" ]] || die "cannot upgrade with their source RPM: ${stale[*]}"
-        mv "$work/behind.next" "$work/behind"
-    done
+    # beside a tool of another build.
+    catch_up "$work"
     rpm -qa --qf '%{NEVRA}\n' | grep -v '^gpg-pubkey-' | sort > "$work/after"
     # The packages come from the base's release, signed by its key, whatever release the
     # pinned SRPM is from.
@@ -228,7 +245,7 @@ install)
 
 check)
     while read -r name; do
-        current "$name" || die "$name.lock does not match its base, $name.packages, FEDORA_KERNEL_NVR or bconds.sh: run lock.sh generate"
+        current "$name" || die "$name.lock does not match its base, $name.packages, lock.sh, FEDORA_KERNEL_NVR or bconds.sh: run lock.sh generate"
     done < <(names)
     [[ -z ${2:-} || ! -f $INSTALLED ]] || [[ $(<"$INSTALLED") == "$(<"$HERE/$2/toolchain.lock")" ]] ||
         die "the $2 image was built from another toolchain.lock: rebuild it"
