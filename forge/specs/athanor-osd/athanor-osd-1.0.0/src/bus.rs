@@ -124,15 +124,13 @@ impl Osd {
                 self.checked.clear();
             }
             self.checked.insert(sender.clone());
-            self.runtime.spawn(log_caller(self.query.clone(), sender));
+            self.runtime
+                .spawn(log_caller(self.query.clone(), sender));
         }
         match queue(&self.keys, key, &mut self.full) {
             Queued::Yes | Queued::Dropped { first: false } => {}
             Queued::Dropped { first: true } => {
-                tracing::warn!(
-                    limit = KEYS,
-                    "the core is behind; keys are dropped until it catches up"
-                );
+                tracing::warn!(limit = KEYS, "the core is behind; keys are dropped until it catches up");
             }
             Queued::Closed => tracing::error!(?key, "the overlay's core stopped; the key is lost"),
         }
@@ -144,9 +142,7 @@ impl Osd {
 enum Queued {
     Yes,
     /// The queue is full; `first` when the key before was queued.
-    Dropped {
-        first: bool,
-    },
+    Dropped { first: bool },
     Closed,
 }
 
@@ -226,19 +222,11 @@ mod tests {
             .collect();
         assert_eq!(
             found,
-            [
-                Queued::Yes,
-                Queued::Yes,
-                Queued::Dropped { first: true },
-                Queued::Dropped { first: false }
-            ]
+            [Queued::Yes, Queued::Yes, Queued::Dropped { first: true }, Queued::Dropped { first: false }]
         );
         assert_eq!(rx.try_recv(), Ok(Key::VolumeUp));
         assert_eq!(queue(&keys, Key::VolumeDown, &mut full), Queued::Yes);
-        assert_eq!(
-            queue(&keys, Key::VolumeDown, &mut full),
-            Queued::Dropped { first: true }
-        );
+        assert_eq!(queue(&keys, Key::VolumeDown, &mut full), Queued::Dropped { first: true });
         drop(rx);
         assert_eq!(queue(&keys, Key::ToggleMute, &mut full), Queued::Closed);
     }

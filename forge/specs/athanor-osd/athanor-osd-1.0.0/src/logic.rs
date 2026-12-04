@@ -1524,9 +1524,7 @@ mod tests {
     fn a_brightness_key_before_the_first_battery_state_waits_for_it_and_shows() {
         let mut core = Core::new(false);
         let now = Instant::now();
-        assert!(core
-            .key(Key::BrightnessUp, &state(50.0, false), now)
-            .is_empty());
+        assert!(core.key(Key::BrightnessUp, &state(50.0, false), now).is_empty());
         assert_eq!(core.deadline(), Some(now + SETTLE_WAIT));
         let effects = core.observe_battery(
             &lights(40, 0),
@@ -1542,7 +1540,9 @@ mod tests {
         assert!(core
             .key(Key::BrightnessUp, &state(50.0, false), now)
             .is_empty());
-        assert!(core.tick(&state(50.0, false), now + SETTLE_WAIT).is_empty());
+        assert!(core
+            .tick(&state(50.0, false), now + SETTLE_WAIT)
+            .is_empty());
         assert!(core.held_lights.is_empty());
         assert_eq!(core.deadline(), None);
         core.observe_battery(&lights(40, 0), &state(50.0, false), now + SETTLE_WAIT);

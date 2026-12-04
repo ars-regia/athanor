@@ -120,11 +120,7 @@ fn main() -> ExitCode {
         };
         drive(Core::new(AMPLIFY), key_rx, compositor_rx, models, &views).await;
         // Without its core the overlay would take no key: it ends, and systemd restarts it.
-        if views
-            .send(Input::Fail("the keys' core stopped".into()))
-            .await
-            .is_err()
-        {
+        if views.send(Input::Fail("the keys' core stopped".into())).await.is_err() {
             tracing::error!("the overlay's loop ended before its core");
         }
     });
