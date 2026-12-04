@@ -99,6 +99,8 @@ class UpdaterTest(unittest.TestCase):
         for target, kept in (
             ("https://gitlab.gnome.org/y", False),
             ("http://api.github.com/y", False),
+            ("https://api.github.com:8443/y", False),
+            ("https://api.github.com:443/y", True),
             ("https://api.github.com/y", True),
         ):
             new = handler.redirect_request(req, None, 302, "Found", {}, target)
