@@ -150,10 +150,18 @@ mod tests {
     use athanor_apps::sal::Icons;
     use athanor_sal::Theme;
 
-    /// The clock keeps what it drew once for all the surfaces: a new minute set on the first
-    /// output's button must not leave the second one's on the old minute, in either order.
+    /// The widgets of two outputs, and the outputs whose widgets were reached, in order.
+    struct Outputs {
+        uis: [Ui; 2],
+        reached: Vec<usize>,
+    }
+
+    /// The clock keeps what it drew once for all the outputs: a new minute set on one output's
+    /// button must not leave another's on the old minute. Only an output whose button is stale
+    /// is reached, since reaching its widgets marks the surface to be drawn again; a stale
+    /// output without the button asks for the surfaces to be drawn again.
     #[test]
-    fn a_new_minute_is_set_on_the_button_of_every_output_whatever_their_order() {
+    fn a_new_minute_is_set_on_every_output_and_an_output_at_rest_is_not_reached() {
         let texts = |minute: u8| (format!("10:{minute}"), format!("Thursday 10:{minute}"));
         let mut clock = Clock {
             texts: Texts::new(),
@@ -172,26 +180,41 @@ mod tests {
             scale: 1,
             connector: None,
         };
-        let mut uis = [(); 2].map(|()| Ui::new("Bar", Theme::default(), false));
-        let buttons = uis
+        let mut outputs = Outputs {
+            uis: [(); 2].map(|()| Ui::new("Bar", Theme::default(), false)),
+            reached: Vec::new(),
+        };
+        let buttons = outputs
+            .uis
             .each_mut()
             .map(|ui| clock.button(&mut cx, ui, Ui::ROOT).expect("the clock shows"));
-        let surface = |id: usize, connector| Surface {
+        let surface = |id: usize, button| Surface {
             id,
             scale: 1,
-            connector: Some(connector),
-            button: Some(buttons[id]),
+            connector: Some(["DP-1", "HDMI-A-1"][id]),
+            button,
         };
-        for (minute, order) in [(41, [0, 1]), (42, [1, 0])] {
-            clock.current = Some(texts(minute));
-            let surfaces = order.map(|id| surface(id, ["DP-1", "HDMI-A-1"][id]));
-            let reach: fn(&mut [Ui; 2], usize) -> Option<&mut Ui> = |uis, id| uis.get_mut(id);
-            assert!(set_buttons(&mut clock, &mut cx, &surfaces, &mut uis, reach));
-            let long = texts(minute).1;
-            for (ui, button) in uis.iter().zip(buttons) {
-                assert_eq!(ui.tooltip(button), Some(long.as_str()), "{order:?}");
-            }
+        let surfaces = [0, 1].map(|id| surface(id, Some(buttons[id])));
+        let reach: fn(&mut Outputs, usize) -> Option<&mut Ui> = |outputs, id| {
+            outputs.reached.push(id);
+            outputs.uis.get_mut(id)
+        };
+
+        assert!(set_buttons(&mut clock, &mut cx, &surfaces, &mut outputs, reach));
+        assert!(outputs.reached.is_empty(), "nothing is stale at rest");
+
+        clock.current = Some(texts(41));
+        assert!(set_buttons(&mut clock, &mut cx, &surfaces, &mut outputs, reach));
+        assert_eq!(outputs.reached, [0_usize, 1]);
+        for (ui, button) in outputs.uis.iter().zip(buttons) {
+            assert_eq!(ui.tooltip(button), Some("Thursday 10:41"));
         }
+
+        outputs.reached.clear();
+        clock.current = Some(texts(42));
+        let hidden = [surface(0, None), surface(1, Some(buttons[1]))];
+        assert!(!set_buttons(&mut clock, &mut cx, &hidden, &mut outputs, reach));
+        assert_eq!(outputs.uis[1].tooltip(buttons[1]), Some("Thursday 10:42"));
     }
 
     #[test]
