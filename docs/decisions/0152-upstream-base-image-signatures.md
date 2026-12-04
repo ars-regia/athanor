@@ -2,7 +2,7 @@
 id: ADR-0152
 title: "The bump bot verifies the signature of an upstream base image before it pins the image's digest"
 date: 2026-12-03
-status: accepted
+status: amended by ADR-0153
 issues: [1724]
 areas: [security, pipeline]
 ---
