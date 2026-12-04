@@ -1941,10 +1941,10 @@ orca)
         surface_not_closed orca launcher orca-launcher
         ;;
     library)
-        # Shown on All with the focus in the search field: Down twice moves the grid's selection,
+        # Shown on All with the focus in the search field: Down selects the grid's first tile,
         # which Orca says through the field's active descendant, the focus staying in the field;
-        # Up comes back; then Tab goes to the sidebar of views, and a second Tab to the grid
-        # (doc_launcher.md LA7, need 3, and its amendment of 2026-12-04). The reference is the
+        # then Tab goes to the sidebar of views, and a second Tab to the grid (doc_launcher.md
+        # LA7, need 3, and its amendment of 2026-12-04). The reference is the
         # library's own first transcript, as it has no GTK version (LA7, "Its reference
         # transcript"): copy <out>/orca-library[-it].txt into golden/orca/ to record it again.
         if [ "${RIG_COMPOSITOR:-}" != athanor ]; then
@@ -1955,7 +1955,7 @@ orca)
         seed_bar "$out/seed-orca-library" float top visible light
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library \
             ATHANOR_LIBRARY_SHOW= \
-            RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Down*2 Up Tab*2" \
+            RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Down Tab*2" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-library -- \
             bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
