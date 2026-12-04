@@ -13,7 +13,7 @@ started by bar_session.py --client athanor-dock --window --pinnable over the flo
 - the toolkit dock (ATHANOR_DOCK_TOOLKIT=1) takes auto-hide as intellihide (doc_bar.md BR7):
   under cosmic-comp, which has no athanor_dock_overlap_v1, it stays; under athanor-sulphur,
   the scenarios of doc_shell_standard.md ST6 that need no pointer, a hidden dock being out
-  of the accessibility tree;
+  of the accessibility tree, and Ctrl+Alt+Tab showing a hidden dock with its focus (AX7);
 - the dock stays within 48 MB PSS at rest (acceptance item 17).
 
 Dragging to reorder, the pointer on the auto-hide strip and the pointer resting on an
@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from atspi_check import find_application  # noqa: E402
+from atspi_check import collect, find_application  # noqa: E402
 from bar_e2e import (  # noqa: E402
     alive,
     buttons,
@@ -67,7 +67,22 @@ def upright(app, Atspi):
     return abs(first.x - last.x) <= 2 and last.y > first.y, detail
 
 
-def intellihide(apply, shows, gone):
+def focused(node, Atspi):
+    """Whether `node` is a button that holds the keyboard's focus."""
+    return node.get_role_name() == "button" and node.get_state_set().contains(
+        Atspi.StateType.FOCUSED
+    )
+
+
+def cycle():
+    """Ctrl+Alt+Tab, the keyboard's way between surfaces (AX7)."""
+    subprocess.run(
+        [*wtype(), "-M", "ctrl", "-M", "alt", "-k", "Tab", "-m", "alt", "-m", "ctrl"],
+        check=True,
+    )
+
+
+def intellihide(app, Atspi, apply, shows, gone):
     """The toolkit dock under auto-hide, just applied: intellihide (doc_bar.md BR7; ST6)."""
     if not under_athanor():
         check(
@@ -83,6 +98,22 @@ def intellihide(apply, shows, gone):
     # starts its own window. The window maps after Python and GTK start: 10 s to the hide.
     cover = subprocess.Popen(["python3", WINDOW, "3", "maximized"])
     check("intellihide: a window over the dock hides it", wait_for(gone("Launcher"), 10))
+    # The dock is the one on-demand surface of the top layer here (AX7, #828): the cycle's first
+    # step reaches it, hidden, and its second goes back to the window.
+    cycle()
+    check(
+        "intellihide: Ctrl+Alt+Tab on the hidden dock shows it",
+        wait_for(shows("Launcher"), 2),
+    )
+    check(
+        "and Orca has it to speak: a button of the dock holds the focus",
+        wait_for(lambda: bool(collect(app, lambda node: focused(node, Atspi))), 2),
+    )
+    cycle()
+    check(
+        "intellihide: the keyboard back on the window hides the dock",
+        wait_for(gone("Launcher"), 2),
+    )
     cover.terminate()
     cover.wait()
     check(
@@ -193,7 +224,7 @@ def main():
 
     apply(layout("float", "top", "auto-hide"))
     if os.environ.get("ATHANOR_DOCK_TOOLKIT") == "1":
-        intellihide(apply, shows, gone)
+        intellihide(app, Atspi, apply, shows, gone)
     else:
         check(
             "auto-hide: the island leaves for the strip within 2 s",
@@ -202,12 +233,6 @@ def main():
     if under_athanor() and os.environ.get("ATHANOR_DOCK_TOOLKIT") != "1":
         # The dock's strip is the one on-demand surface of the top layer here (AX7, #828), so
         # the cycle's first step reaches it and its second goes back to the window.
-        def cycle():
-            subprocess.run(
-                [*wtype(), "-M", "ctrl", "-M", "alt", "-k", "Tab", "-m", "alt", "-m", "ctrl"],
-                check=True,
-            )
-
         cycle()
         check(
             "auto-hide: the keyboard on the strip shows the island",

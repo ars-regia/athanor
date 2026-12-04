@@ -1,9 +1,10 @@
 //! Intellihide, the toolkit dock's `auto-hide` (doc_bar.md BR7; doc_visual_language.md VL7):
 //! the dock hides while a window covers it and shows while none does, as athanor-sulphur
-//! answers through `athanor_dock_overlap_v1` (doc_own_stack.md decision 35). The answer is the
-//! machine's only input: no timer, no pointer at the edge, no menu or drag holds it. While the
-//! session is locked the compositor sends nothing, so the dock keeps its state, and it takes the
-//! answer sent at unlock. A dock that starts in `auto-hide` and one switched to it while running
+//! answers through `athanor_dock_overlap_v1` (doc_own_stack.md decision 35). The keyboard on
+//! the dock shows it too, while it holds it: Ctrl+Alt+Tab (AX7) can reach a hidden dock, and
+//! where the focus is shows. Nothing else moves it: no timer, no pointer at the edge, no menu or
+//! drag holds it. While the session is locked the compositor sends nothing, so the dock keeps its
+//! state, and it takes the answer sent at unlock. A dock that starts in `auto-hide` and one switched to it while running
 //! both start from [`Intellihide::default`], drawn until the first answer (doc_shell_standard.md
 //! ST6).
 
@@ -12,24 +13,34 @@ use athanor_layout::preset::PanelEdge;
 use crate::autohide::Rect;
 use crate::placement::Anchor;
 
-/// The compositor's last answer for one dock surface.
+/// The compositor's last answer for one dock surface, and whether the keyboard is on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Intellihide {
     overlapped: bool,
+    keyboard: bool,
 }
 
 impl Intellihide {
-    /// Whether the dock is drawn: while no window covers it.
+    /// Whether the dock is drawn: while no window covers it, or while it holds the keyboard.
     pub fn shown(self) -> bool {
-        !self.overlapped
+        !self.overlapped || self.keyboard
     }
 
     /// The compositor's answer, `overlapped`; whether the dock is shown or hidden anew, and so
     /// fades. The answer sent again at unlock, unchanged, moves nothing.
     pub fn answer(&mut self, overlapped: bool) -> bool {
-        let changed = self.overlapped != overlapped;
-        self.overlapped = overlapped;
-        changed
+        self.set(|state| state.overlapped = overlapped)
+    }
+
+    /// The keyboard entered the dock (`true`) or left it; whether it is shown or hidden anew.
+    pub fn keyboard(&mut self, focused: bool) -> bool {
+        self.set(|state| state.keyboard = focused)
+    }
+
+    fn set(&mut self, change: impl FnOnce(&mut Self)) -> bool {
+        let shown = self.shown();
+        change(self);
+        shown != self.shown()
     }
 }
 
@@ -99,6 +110,27 @@ mod tests {
         assert!(!hide.shown());
         assert!(hide.answer(false), "the window left while locked: shown at unlock");
         assert!(hide.shown());
+    }
+
+    #[test]
+    fn the_keyboard_on_a_hidden_dock_shows_it_until_it_leaves() {
+        // AX7: Ctrl+Alt+Tab reaches the dock under a window; where the focus is shows.
+        let mut hide = Intellihide::default();
+        hide.answer(true);
+        assert!(hide.keyboard(true), "the keyboard came: the dock fades in");
+        assert!(hide.shown());
+        assert!(!hide.answer(true), "an answer while it holds the keyboard hides nothing");
+        assert!(hide.keyboard(false), "the keyboard left under the window: it fades out");
+        assert!(!hide.shown());
+    }
+
+    #[test]
+    fn the_keyboard_on_a_shown_dock_changes_nothing() {
+        let mut hide = Intellihide::default();
+        assert!(!hide.keyboard(true));
+        assert!(!hide.answer(true), "covered while it holds the keyboard: it stays");
+        assert!(hide.shown());
+        assert!(hide.keyboard(false), "and hides once the keyboard leaves");
     }
 
     #[test]

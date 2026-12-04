@@ -251,6 +251,8 @@ struct Out {
     row: Row,
     /// Under intellihide.
     hide: Option<Hide>,
+    /// The keyboard is on the surface; it says so only at its enter.
+    keyboard: bool,
 }
 
 impl Out {
@@ -494,6 +496,9 @@ impl Dock {
             out.hide = None;
         } else if out.hide.is_none() {
             out.hide = self.overlaps.as_ref().and_then(|o| o.hide(shell, id));
+            if let Some(hide) = &mut out.hide {
+                hide.state.keyboard(out.keyboard);
+            }
         }
         // New widgets are drawn at rest, and `set_layer` gave the surface all the input: a
         // hidden dock goes on from where it was, and one that stopped hiding shows.
@@ -789,6 +794,7 @@ impl Application for Dock {
                     acts: Vec::new(),
                     row: Row::default(),
                     hide: None,
+                    keyboard: false,
                 },
             );
         }
@@ -846,6 +852,17 @@ impl Application for Dock {
                 self.stale = true;
             }
             _ => {}
+        }
+    }
+
+    /// The keyboard on a hidden dock shows it, and leaving it hides it again (AX7).
+    fn keyboard(&mut self, shell: &mut Shell, surface: SurfaceId, focused: bool) {
+        let Some(out) = self.outs.get_mut(&surface) else {
+            return;
+        };
+        out.keyboard = focused;
+        if out.hide.as_mut().is_some_and(|hide| hide.state.keyboard(focused)) {
+            self.fade(shell, surface, None);
         }
     }
 
