@@ -202,26 +202,9 @@ def fill_page(page, container, text):
         # The button comes first: Tab steps through the list's rows, not past them.
         replace = Gtk.Button(label=text["replace"])
         container.append(replace)
-        scroll = Gtk.ScrolledWindow(
-            min_content_height=200,
-            max_content_height=200,
-            hscrollbar_policy=Gtk.PolicyType.NEVER,
-        )
-        rows = Gtk.ListBox()
-        rows.update_property([Gtk.AccessibleProperty.LABEL], [text["list"]])
-        first = [0]
-        fill_rows(rows, text, first[0])
-
-        def again(_):
-            first[0] = ROWS - first[0]
-            rows.remove_all()
-            fill_rows(rows, text, first[0])
-
-        replace.connect("clicked", again)
-        scroll.set_child(rows)
-        container.append(scroll)
-        # The toolkit's grid: a list box of options to assistive technologies, its tiles of
-        # at most twelve characters on two lines, every cell as large as the largest.
+        # The toolkit's grid, before the list: a list box of options to assistive
+        # technologies, its tiles of at most twelve characters on two lines, every cell as
+        # large as the largest.
         grid = Gtk.FlowBox(
             accessible_role=Gtk.AccessibleRole.LIST,
             homogeneous=True,
@@ -242,6 +225,24 @@ def fill_page(page, container, text):
             tile.update_property([Gtk.AccessibleProperty.LABEL], [name])
             grid.append(tile)
         container.append(grid)
+        scroll = Gtk.ScrolledWindow(
+            min_content_height=200,
+            max_content_height=200,
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+        )
+        rows = Gtk.ListBox()
+        rows.update_property([Gtk.AccessibleProperty.LABEL], [text["list"]])
+        first = [0]
+        fill_rows(rows, text, first[0])
+
+        def again(_):
+            first[0] = ROWS - first[0]
+            rows.remove_all()
+            fill_rows(rows, text, first[0])
+
+        replace.connect("clicked", again)
+        scroll.set_child(rows)
+        container.append(scroll)
     elif page == "text":
         container.append(
             Gtk.Label(
