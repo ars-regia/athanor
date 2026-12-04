@@ -122,7 +122,9 @@ impl Ui {
             .selected(grid)
             .and_then(|s| tiles.iter().position(|&t| t == s))
         else {
-            return matches!(self.grid_step(grid, &tiles, 0, key), Step::To(_)).then_some(first);
+            // Nothing selected yet: a key that moves selects the first tile, even in a grid of
+            // one row, where Down from it would leave.
+            return (!matches!(self.grid_step(grid, &tiles, 0, key), Step::Other)).then_some(first);
         };
         match self.grid_step(grid, &tiles, at, key) {
             Step::To(to) if to != at => tiles.get(to).copied(),
@@ -382,6 +384,13 @@ mod tests {
         assert_eq!(ui.grid_target(grid, &Key::Up), None, "the top edge");
         assert_eq!(ui.grid_target(grid, &Key::End), Some(tiles[9]));
         assert_eq!(ui.grid_target(grid, &Key::Text("a".into())), None);
+        // One row, nothing selected: Down still selects the first tile.
+        let (one_row, row_grid, row_tiles) = grid(2, 600.0, false);
+        assert_eq!(
+            one_row.grid_target(row_grid, &Key::Down),
+            Some(row_tiles[0])
+        );
+        assert_eq!(one_row.grid_target(row_grid, &Key::Text("a".into())), None);
         // With the focus on a tile.
         ui.set_focus(Some(tiles[0]));
         assert_eq!(ui.key(Key::Down), Some(Event::Selected(tiles[cols])));
