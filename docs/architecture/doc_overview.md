@@ -277,8 +277,8 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 **OV17. Retiring cosmic-workspaces.** In one change at the switch (OV19, step 5):
 
-- remove `cosmic-workspaces` from `forge/config/packages.json:133`;
-- point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs:511-515, 573-574`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
+- remove `cosmic-workspaces` from `forge/config/packages.json:135`;
+- point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs:550-554, 612-613`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
 - set the `WorkspaceOverview` entry of the `system_actions` file under `/usr/share/athanor/cosmic-defaults` (LN9's bullet "The `system_actions` file", the single owner by the ruling of 2026-10-05) to a `gdbus call` of `os.athanor.Overview1.Toggle`, written as LA8 writes the launcher's;
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
 - enable `athanor-overview.service` by preset.
@@ -507,7 +507,7 @@ Read on `origin/iso-v0` at 6e143d23 (2026-11-06) and, for COSMIC's files, on the
   - Surfaces open at start or one per output (`Application::start` and `output`, `:220-232`). When revision 3 was written, `Shell::open` and `close` were private, so no layer surface opened on a chosen output at run time; #1022 (2026-11-06) added the public `Shell::open_layer` (`:893`) and made `Shell::close` (`:914`) public.
   - The keyboard handler (`src/driver.rs#impl KeyboardHandler for App`) takes from the keys held at `enter` only whether there are any, leaves `release_key` empty and keeps the modifiers to itself.
   - `sync_window_focus` (`src/driver.rs:2807`) gives AccessKit window focus to the surface that holds the keys.
-  - `Kind::List` is a list of rows of text, one Tab stop; Up on its first row and Down on its last leave it, as Shift+Tab and Tab do (`src/widget.rs:156-171`). `Image` carries a description for AT-SPI, and `IconTheme` resolves icons with a fallback (`src/icon.rs`). The toolkit dock is the Sal client in the tree (`forge/specs/athanor-dock/athanor-dock-1.0.0/src/toolkit/`). *Amended on 2026-11-25 (#1482):* Up on the first row of a `Kind::List` and Down on its last leave it in `Ui::key` (`system/athanor-sal/src/widget.rs#Ui::key`); the range cited for them above names the slot allocator, not the list.
+  - `Kind::List` is a list of rows of text, one Tab stop; Up on its first row and Down on its last leave it, as Shift+Tab and Tab do (`src/widget.rs#Ui::key`). `Image` carries a description for AT-SPI, and `IconTheme` resolves icons with a fallback (`src/icon.rs`). The toolkit dock is the Sal client in the tree (`forge/specs/athanor-dock/athanor-dock-1.0.0/src/toolkit/`). *Amended on 2026-11-25 (#1482):* Up on the first row of a `Kind::List` and Down on its last leave it in `Ui::key` (`system/athanor-sal/src/widget.rs#Ui::key`); the range cited for them above names the slot allocator, not the list.
 - **Not verified.** The rule of OV4, that cosmic-comp drops a client that destroys a mapped layer surface, was observed with gtk4-layer-shell 1.3 and cosmic-comp 1.8.0; whether it holds for a Sal client is not known (OV27, item 1).
 
 ### Why not upstream, and owner (SH3, scope budget A2-14)
