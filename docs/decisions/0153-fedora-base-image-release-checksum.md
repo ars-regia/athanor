@@ -78,8 +78,9 @@ approval as a check.
    pinned key, and a payload that names the archive more than once is refused. A failure stops the
    bump or refuses the merge, with the image and the reason.
 
-4. **The bump bot no longer moves `fedora:45`.** `releases/45/` holds the release's compose and
-   does not change, so the digest stays until Athanor moves to the next Fedora release. That move,
+4. **The bump bot no longer moves `fedora:45`.** The anchor names one archive of
+   `releases/45/` (compose 1.4 on 2026-12-04), so the digest stays until Athanor moves to the next
+   Fedora release. That move,
    or a new release container Fedora publishes for 45, is a hand edit of `images.toml`, asked
    before it is made, and takes the same check.
 
@@ -125,8 +126,8 @@ approval as a check.
   - Fedora may stop serving the untagged digest. The pull then fails rather than taking another
     image, and the image would have to come from the archive itself.
   - Stages with a lock keep the release's packages that their lock does not name, glibc,
-    OpenSSL and GnuPG among them, for the life of the release: `lock.sh` installs and never
-    upgrades. The signer is one of these stages. Today's daily image is fresher, so this trades
+    OpenSSL and GnuPG among them, for the life of the release: `lock.sh` upgrades only the base
+    packages its install pulls in, never runs a general upgrade. The signer is one of these stages. Today's daily image is fresher, so this trades
     freshness for a verified base.
 
 Not taken:
