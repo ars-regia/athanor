@@ -144,7 +144,6 @@
     "pulseaudio-libs-glib2",
     "gtk-layer-shell",
     "jetbrains-mono-fonts",
-    "papirus-icon-theme",
     "qt5-qtwayland",
     "qt6-qtwayland",
     "rsms-inter-fonts",
@@ -153,7 +152,6 @@
     "wayland-utils",
     "xdg-terminal-exec",
     "xdg-user-dirs",
-    "xdg-user-dirs-gtk",
     "xwayland-satellite"
   ],
   "upstream_media": [
