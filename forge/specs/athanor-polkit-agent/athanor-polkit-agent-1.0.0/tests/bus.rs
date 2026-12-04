@@ -617,7 +617,7 @@ fn a_call_before_the_registration_is_denied_even_from_polkitd() {
                 let call = world.begin(&world.polkitd, agent, "early");
                 world
                     .runtime
-                    .block_on(tokio::time::timeout(Duration::from_secs(2), call))
+                    .block_on(async { tokio::time::timeout(Duration::from_secs(2), call).await })
                     .ok()
                     .map(|joined| {
                         joined
