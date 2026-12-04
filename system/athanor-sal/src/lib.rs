@@ -45,7 +45,7 @@ pub use theme::{Rgba, Theme, TitleBarStyle};
 pub use tile::Tile;
 pub use wrap::Wrap;
 pub use widget::{
-    Calendar, CalendarText, Cell, Date, Event, Key, Kind, Level, Mark, PointerButton, Priority,
+    Calendar, CalendarText, Cell, Date, Event, FieldAidNames, Key, Kind, Level, Mark, PointerButton, Priority,
     is_invisible_format, Rect, RootRole, Slider, Ui, Widget, WidgetId, WindowButton,
 };
 

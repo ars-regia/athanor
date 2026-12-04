@@ -452,11 +452,13 @@ fn eye_of(ui: &Ui, node: NodeId) -> Option<WidgetId> {
 /// characters show, named Show Text, or Hide Text then, and clicked as the pointer clicks it
 /// ([`Ui::do_action`]); like GTK's peek icon it is no stop of the Tab key, and the keyboard
 /// reaches it as the Show Text item of the field's menu. The warning is an image named Caps
-/// Lock is on. The names are GTK's, untranslated as the edit menu's items.
+/// Lock is on. The names are the application's ([`Ui::set_field_aid_names`]), GTK's English
+/// by default.
 fn aids(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
     let shown = ui.is_peeking(id);
-    let eye = if shown { "Hide Text" } else { "Show Text" };
-    let names = [eye, "Caps Lock is on"];
+    let names = &ui.aid_names;
+    let eye = if shown { &names.hide } else { &names.show };
+    let names = [eye, &names.caps_lock];
     let aids = ui.field_aids(id).into_iter().zip(names).enumerate();
     aids.map(|(n, (r, name))| {
         let mut image = if n == 0 {
@@ -1609,6 +1611,30 @@ mod tests {
         let plain = ui.password(Ui::ROOT, "Other");
         ui.layout();
         assert!(aids(&ui, plain, 1.0).is_empty());
+    }
+
+    #[test]
+    fn the_aids_read_the_names_the_application_sets() {
+        let mut ui = Ui::new("Lock", Theme::default(), false);
+        let field = ui.trusted_password(Ui::ROOT, "Password");
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.set_field_aid_names(crate::FieldAidNames {
+            show: "Mostra il testo".into(),
+            hide: "Nascondi il testo".into(),
+            caps_lock: "Bloc Maiusc attivo".into(),
+            show_item: "Mostra testo".into(),
+        });
+        ui.set_caps_lock(true);
+        let names = |ui: &Ui| -> Vec<Option<String>> {
+            let aids = aids(ui, field, 1.0).into_iter();
+            aids.map(|(_, n)| n.label().map(str::to_owned)).collect()
+        };
+        let name = |text: &str| Some(text.to_owned());
+        assert_eq!(names(&ui), [name("Mostra il testo"), name("Bloc Maiusc attivo")]);
+        ui.key(crate::Key::Text("pin".into()));
+        ui.set_peek(field, true);
+        assert_eq!(names(&ui)[0], name("Nascondi il testo"));
     }
 
     #[test]

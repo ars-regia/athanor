@@ -981,6 +981,32 @@ pub enum RootRole {
     Dialog,
 }
 
+/// The names of a trusted password field's aids and of the item of its menu that shows its
+/// characters, in the application's language ([`Ui::set_field_aid_names`]): by default GTK's
+/// English names, which its catalog translates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldAidNames {
+    /// The eye while the characters are hidden: GTK's "Show Text".
+    pub show: String,
+    /// The eye while they show: GTK's "Hide Text".
+    pub hide: String,
+    /// The Caps Lock warning, as it reads and is announced: GTK's "Caps Lock is on".
+    pub caps_lock: String,
+    /// The check item of the field's menu that shows and hides them: GTK's "Show Text".
+    pub show_item: String,
+}
+
+impl Default for FieldAidNames {
+    fn default() -> Self {
+        Self {
+            show: "Show Text".into(),
+            hide: "Hide Text".into(),
+            caps_lock: "Caps Lock is on".into(),
+            show_item: "Show Text".into(),
+        }
+    }
+}
+
 /// One window's widgets, theme, reading direction and keyboard focus.
 pub struct Ui {
     pub(crate) widgets: Widgets,
@@ -1021,6 +1047,8 @@ pub struct Ui {
     pub(crate) held_back: Option<u32>,
     /// Whether Caps Lock is on, as the driver last heard: see [`Ui::caps_lock_shown`].
     pub(crate) caps_lock: bool,
+    /// What a trusted password field's aids are named: see [`Ui::set_field_aid_names`].
+    pub(crate) aid_names: FieldAidNames,
     pub(crate) text: TextContext,
     pub(crate) title_bar: Option<WidgetId>,
     /// A modal dialog's widgets: see [`Ui::set_dialog`].
@@ -1090,6 +1118,7 @@ impl Ui {
             quiet_focus: None,
             held_back: None,
             caps_lock: false,
+            aid_names: FieldAidNames::default(),
             text: TextContext::default(),
             title_bar: None,
             modal: false,
@@ -1218,6 +1247,13 @@ impl Ui {
         }
     }
 
+    /// Names the aids of this `Ui`'s trusted password fields and the item of their menus that
+    /// shows their characters in the application's language, as its catalog translates GTK's
+    /// English names ([`FieldAidNames`]).
+    pub fn set_field_aid_names(&mut self, names: FieldAidNames) {
+        self.aid_names = names;
+    }
+
     /// The squares of trusted password field `id`'s aids, from its end edge in: the eye's, then
     /// the Caps Lock warning's while it shows ([`Ui::caps_lock_shown`]); none for any other
     /// widget. Each is as wide as the field is high.
@@ -1300,7 +1336,8 @@ impl Ui {
     /// Announces the Caps Lock warning as it appears, with Caps Lock turned on in a trusted
     /// field or the focus moved into one with it on: an image that appears is not read.
     fn announce_caps_lock(&mut self) {
-        self.announce("Caps Lock is on", Priority::Polite);
+        let warning = self.aid_names.caps_lock.clone();
+        self.announce(&warning, Priority::Polite);
     }
 
     /// Whether trusted password field `id` shows its Caps Lock warning: while it has the focus
@@ -3406,7 +3443,7 @@ impl Ui {
         let peek = field.is_trusted().then(|| {
             menu.add(list, Kind::Separator);
             let shown = field.is_peeking();
-            (menu.menu_check(list, "Show Text", shown), !shown)
+            (menu.menu_check(list, &self.aid_names.show_item, shown), !shown)
         });
         Some((menu, items, peek))
     }
@@ -6083,6 +6120,26 @@ mod tests {
         assert_eq!(announced(&ui).0, 1, "nor again, nor as it hides");
         assert!(ui.set_caps_lock(true));
         assert_eq!(announced(&ui), (2, warning), "it appears with Caps Lock");
+    }
+
+    #[test]
+    fn the_aids_and_the_menu_item_take_the_names_the_application_sets() {
+        let (mut ui, field, _) = trusted("ab");
+        ui.set_field_aid_names(FieldAidNames {
+            show: "Mostra il testo".into(),
+            hide: "Nascondi il testo".into(),
+            caps_lock: "Bloc Maiusc attivo".into(),
+            show_item: "_Mostra testo".into(),
+        });
+        ui.set_caps_lock(true);
+        assert_eq!(ui.announcement(), Some(("Bloc Maiusc attivo", Priority::Polite)));
+        let (menu, _, peek) = ui.field_menu(field, true).expect("a field's menu");
+        let (item, _) = peek.expect("a Show Text item");
+        let entry = &menu.widget(item).kind;
+        assert!(matches!(
+            entry,
+            Kind::MenuEntry { label, .. } if label.as_str() == "_Mostra testo"
+        ));
     }
 
     #[test]
