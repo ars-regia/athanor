@@ -52,8 +52,8 @@ impl WlrLayerShellHandler for State {
         &mut self.layer_shell_state
     }
 
-    /// Maps the surface on the output the client names, or on the first one when it names none;
-    /// one it names that is no longer shown closes it.
+    /// Maps the surface on the output the client names, or on the active one when it names none
+    /// (`State::active_output`); one it names that is no longer shown closes it.
     fn new_layer_surface(
         &mut self,
         surface: WlrLayerSurface,
@@ -63,7 +63,7 @@ impl WlrLayerShellHandler for State {
     ) {
         let output = match &output {
             Some(named) => self.shown_output(named),
-            None => self.space.outputs().next().cloned(),
+            None => self.active_output(),
         };
         let Some(output) = output else {
             // Nothing to show it on: the protocol's answer is `closed`.
@@ -400,4 +400,92 @@ struct Shown(Cell<bool>);
 /// Whether `surface` shows a buffer.
 pub(crate) fn mapped(surface: &WlSurface) -> bool {
     with_renderer_surface_state(surface, |state| state.buffer().is_some()).unwrap_or(false)
+}
+
+impl State {
+    /// Where a layer surface opened without an output goes (maintainer decision, 2026-12-03):
+    /// the active output, the output of the workspace of the window with the keyboard focus
+    /// (`focused_window`, a popup counting as its window), else the output under the pointer
+    /// (`output_nearest`), else the first output. A window across two outputs counts on its
+    /// workspace's, as `home_output` has it. A layer surface or a lock surface with the keyboard
+    /// is no window, so the pointer decides then. An output turned off (`OutputPower::is_on`)
+    /// is passed over while any output is on (`first_on`).
+    pub fn active_output(&self) -> Option<Output> {
+        let focused = self
+            .focused_window()
+            .and_then(|window| self.workspace_of(&window))
+            .and_then(|id| self.output_of_workspace(id))
+            .filter(|output| self.space.output_geometry(output).is_some());
+        let pointer = self
+            .seat
+            .get_pointer()
+            .and_then(|pointer| self.output_nearest(pointer.current_location()).cloned());
+        let candidates = focused
+            .into_iter()
+            .chain(pointer)
+            .chain(self.space.outputs().cloned());
+        first_on(candidates, |output| self.output_power.is_on(output))
+    }
+}
+
+/// The first of `candidates` that is `on`, else the first of them: an output that is off is
+/// passed over, and with every output off the surface still gets the one it would have had.
+fn first_on<T>(candidates: impl IntoIterator<Item = T>, on: impl Fn(&T) -> bool) -> Option<T> {
+    let mut first = None;
+    for candidate in candidates {
+        if on(&candidate) {
+            return Some(candidate);
+        }
+        first.get_or_insert(candidate);
+    }
+    first
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_on;
+
+    /// The candidates in the order `State::active_output` gives them: the focused window's
+    /// output, the pointer's, then every output.
+    fn choose(candidates: &[&'static str], off: &[&str]) -> Option<&'static str> {
+        first_on(candidates.iter().copied(), |output| !off.contains(output))
+    }
+
+    #[test]
+    fn the_focused_windows_output_comes_first() {
+        assert_eq!(choose(&["B", "A", "A", "B"], &[]), Some("B"));
+    }
+
+    #[test]
+    fn without_a_focused_window_the_pointers_output() {
+        assert_eq!(choose(&["B", "A", "B"], &[]), Some("B"));
+    }
+
+    #[test]
+    fn without_a_window_or_a_pointer_the_first_output() {
+        assert_eq!(choose(&["A", "B"], &[]), Some("A"));
+    }
+
+    #[test]
+    fn an_output_that_is_off_is_passed_over() {
+        assert_eq!(choose(&["B", "B", "A", "B"], &["B"]), Some("A"));
+        assert_eq!(choose(&["B", "A", "A", "B"], &["B"]), Some("A"));
+    }
+
+    /// The focused window's output off, the pointer's on, and a third output on that comes
+    /// first in the space: the pointer's.
+    #[test]
+    fn past_an_output_that_is_off_the_pointers_output_before_the_first() {
+        assert_eq!(choose(&["B", "C", "A", "B", "C"], &["B"]), Some("C"));
+    }
+
+    #[test]
+    fn with_every_output_off_the_first_candidate() {
+        assert_eq!(choose(&["B", "A", "A", "B"], &["A", "B"]), Some("B"));
+    }
+
+    #[test]
+    fn without_an_output_none() {
+        assert_eq!(choose(&[], &[]), None);
+    }
 }
