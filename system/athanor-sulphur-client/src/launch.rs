@@ -99,6 +99,20 @@ fn target_for(code: char, fields: &Fields<'_>) -> Result<Option<String>, String>
 /// A target that starts with `-` is refused wherever its code stands: the application could
 /// read it as an option. A target the line has no code for is refused: the application would
 /// start without it.
+/// The `Exec` line of the desktop action `action` of `app`, which its `Actions` key declares.
+fn action_exec(app: &gio_unix::DesktopAppInfo, action: &str) -> Result<String, String> {
+    if !app.list_actions().iter().any(|declared| declared == action) {
+        return Err(format!("it declares no action {action}"));
+    }
+    let path = app.filename().ok_or("it has no file")?;
+    let file = glib::KeyFile::new();
+    file.load_from_file(&path, glib::KeyFileFlags::NONE)
+        .map_err(|err| err.to_string())?;
+    file.string(&format!("Desktop Action {action}"), "Exec")
+        .map(|exec| exec.to_string())
+        .map_err(|err| format!("its action {action} has no Exec line: {err}"))
+}
+
 pub(crate) fn expand(exec: &str, fields: &Fields<'_>) -> Result<Vec<String>, String> {
     let mut line = String::with_capacity(exec.len());
     let mut used = false;
@@ -280,6 +294,36 @@ impl Client {
         app: &gio_unix::DesktopAppInfo,
         uri: Option<&str>,
     ) -> Result<String, LaunchError> {
+        // DBusActivatable is ignored on purpose: bus activation would start the
+        // application with the user manager's environment, on the main socket (BR2.5).
+        let exec = app.string("Exec").ok_or_else(|| LaunchError::Entry {
+            app: app.name().to_string(),
+            reason: "it has no Exec line".to_owned(),
+        })?;
+        self.launch_exec(app, &exec, uri).await
+    }
+
+    /// As [`Client::launch`], running the desktop action `action` the entry declares in its
+    /// `Actions` key: the `Exec` line of its `[Desktop Action]` group, started as the entry
+    /// itself is, under its desktop id (doc_launcher.md, LA7).
+    pub async fn launch_action(
+        &self,
+        app: &gio_unix::DesktopAppInfo,
+        action: &str,
+    ) -> Result<String, LaunchError> {
+        let exec = action_exec(app, action).map_err(|reason| LaunchError::Entry {
+            app: app.name().to_string(),
+            reason,
+        })?;
+        self.launch_exec(app, &exec, None).await
+    }
+
+    async fn launch_exec(
+        &self,
+        app: &gio_unix::DesktopAppInfo,
+        exec: &str,
+        uri: Option<&str>,
+    ) -> Result<String, LaunchError> {
         self.live()?;
         let name = app.name();
         let entry = |reason: &str| LaunchError::Entry {
@@ -287,11 +331,6 @@ impl Client {
             reason: reason.to_owned(),
         };
         let id = app.id().ok_or_else(|| entry("it has no desktop id"))?;
-        // DBusActivatable is ignored on purpose: bus activation would start the
-        // application with the user manager's environment, on the main socket (BR2.5).
-        let exec = app
-            .string("Exec")
-            .ok_or_else(|| entry("it has no Exec line"))?;
         let icon = app.string("Icon");
         let location = app
             .filename()
@@ -315,7 +354,7 @@ impl Client {
                 path: path.as_deref(),
             }),
         };
-        let mut argv = expand(&exec, &fields).map_err(|reason| entry(&reason))?;
+        let mut argv = expand(exec, &fields).map_err(|reason| entry(&reason))?;
         if app.boolean("Terminal") {
             argv.splice(0..0, [TERMINAL.to_owned(), "--".to_owned()]);
         }
@@ -706,6 +745,22 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn a_desktop_action_runs_its_own_exec_line_and_only_a_declared_one() {
+        let dir = std::env::temp_dir().join(format!("athanor-action-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("org.example.Editor.desktop");
+        let entry = "[Desktop Entry]\nType=Application\nName=Editor\nExec=true %U\nActions=new-window;\n\n\
+                     [Desktop Action new-window]\nName=New Window\nExec=true --new-window\n\n\
+                     [Desktop Action hidden]\nName=Hidden\nExec=undeclared-tool\n";
+        fs::write(&path, entry).expect("entry");
+        let app = gio_unix::DesktopAppInfo::from_filename(&path).expect("parsed");
+        assert_eq!(action_exec(&app, "new-window").as_deref(), Ok("true --new-window"));
+        assert!(action_exec(&app, "hidden").is_err(), "not in Actions");
+        assert!(action_exec(&app, "missing").is_err());
+        fs::remove_file(&path).expect("cleanup");
+    }
 
     #[test]
     fn settings_from_the_image_keeps_the_main_socket() {
