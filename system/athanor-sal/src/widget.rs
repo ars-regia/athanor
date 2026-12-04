@@ -1258,21 +1258,30 @@ impl Ui {
         if self.focus != Some(id) {
             return false;
         }
-        match self.widgets.get_mut(id).map(|w| &mut w.kind) {
+        let changed = match self.widgets.get_mut(id).map(|w| &mut w.kind) {
             Some(Kind::Field(field)) => field.set_peek(on),
             _ => false,
-        }
+        };
+        self.settle_shown();
+        changed
     }
 
     /// Hides the characters of the focused field, as when the focus or the keyboard leaves it;
     /// whether it showed them.
     pub(crate) fn hide_peek(&mut self) -> bool {
-        let Some(id) = self.focus else {
-            return false;
-        };
-        match self.widgets.get_mut(id).map(|w| &mut w.kind) {
-            Some(Kind::Field(field)) => field.set_peek(false),
+        let hidden = match self.focus.and_then(|id| self.widgets.get_mut(id)) {
+            Some(Widget { kind: Kind::Field(field), .. }) => field.set_peek(false),
             _ => false,
+        };
+        self.settle_shown();
+        hidden
+    }
+
+    /// Overwrites what shaped a trusted field's characters unless the focused field still
+    /// shows them ([`crate::text::TextContext::forget_shown`]): only the focused field can.
+    fn settle_shown(&mut self) {
+        if !self.focus.is_some_and(|id| self.is_peeking(id)) {
+            self.text.forget_shown();
         }
     }
 
@@ -3868,6 +3877,7 @@ impl Ui {
             field.move_to_end(&mut self.text);
         }
         field.scroll_to_caret(&mut self.text);
+        self.settle_shown();
         Some(Event::Edited(id))
     }
 }

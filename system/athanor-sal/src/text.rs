@@ -45,6 +45,12 @@ pub struct TextContext {
     pub fonts: FontContext,
     /// The scratch space shaping uses.
     pub layouts: LayoutContext<Brush>,
+    /// The scratch space that shapes the characters a trusted password field shows, and nothing
+    /// else, on the heap: [`TextContext::forget_shown`] overwrites all of it in place.
+    shown: Box<LayoutContext<Brush>>,
+    /// The size and direction `shown` last shaped characters at, while it holds them: until
+    /// [`TextContext::forget_shown`].
+    shown_at: Option<(f32, bool)>,
     /// The approximate character width of a wrapping label's `max_width_chars`, by font size and
     /// style: each pair is shaped once, for the family set.
     pub(crate) char_widths: Vec<(f32, TextStyle, f32)>,
@@ -89,6 +95,8 @@ impl TextContext {
         Self {
             fonts,
             layouts: LayoutContext::new(),
+            shown: Box::new(LayoutContext::new()),
+            shown_at: None,
             char_widths: Vec::new(),
             latin,
             family: None,
@@ -133,28 +141,82 @@ impl TextContext {
         style: &TextStyle,
         width: Option<f32>,
     ) -> Layout<Brush> {
-        let features: Vec<FontFeature> = style
-            .features
-            .iter()
-            .map(|tag| FontFeature::new(Tag::new(tag), 1))
-            .collect();
-        let mut builder = self
-            .layouts
-            .ranged_builder(&mut self.fonts, text, 1.0, true);
-        builder.push_default(GenericFamily::SansSerif);
-        builder.push_default(StyleProperty::FontSize(size * style.scale));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
-            style.weight,
-        ))));
-        builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
-            &features[..],
-        )));
-        builder.set_base_direction(base_direction(rtl));
-        let mut layout = builder.build(text);
-        layout.set_alignment(Alignment::Start, AlignmentOptions::default());
-        layout.break_all_lines(width);
-        layout
+        shape(&mut self.layouts, &mut self.fonts, text, size, rtl, style, width)
     }
+
+    /// Shapes the characters a trusted password field shows, at `size`, in the scratch space
+    /// that shapes nothing else. Before the first since [`TextContext::forget_shown`], the space
+    /// is filled as [`TextContext::fill_shown`] does, so that its buffers already have room for
+    /// them: a buffer that grew would free the smaller one, with the characters in it.
+    pub(crate) fn layout_shown(&mut self, text: &str, size: f32, rtl: bool) -> Layout<Brush> {
+        if self.shown_at.is_none() {
+            self.fill_shown(size, rtl);
+        }
+        self.shown_at = Some((size, rtl));
+        shape(&mut self.shown, &mut self.fonts, text, size, rtl, &TextStyle::default(), None)
+    }
+
+    /// Overwrites the scratch space that shaped a trusted field's characters, once they hide or
+    /// the field is cleared (doc_accessibility.md, AX4): the fill of
+    /// [`TextContext::fill_shown`] shaped over every buffer the characters filled, then a new
+    /// space written over the old in place, over what shaping does not reach, such as the
+    /// shaper's context around a run. A buffer is freed as it is, so neither step alone would
+    /// do.
+    pub(crate) fn forget_shown(&mut self) {
+        if let Some((size, rtl)) = self.shown_at.take() {
+            self.fill_shown(size, rtl);
+            *self.shown = LayoutContext::new();
+        }
+    }
+
+    /// Shapes, in the scratch space of the characters shown, as many characters as a field
+    /// holds, of the kinds that fill every buffer a field's characters can: a Hebrew letter,
+    /// which makes the bidirectional algorithm run, then paired brackets, which it records one
+    /// by one. Masks alone leave its record of brackets as it was.
+    fn fill_shown(&mut self, size: f32, rtl: bool) {
+        let pairs = crate::Ui::FIELD_MAX_CHARS / 2;
+        let fill: String = std::iter::once('\u{5D0}').chain("()".chars().cycle().take(pairs * 2)).collect();
+        let style = TextStyle::default();
+        drop(shape(&mut self.shown, &mut self.fonts, &fill, size, rtl, &style, None));
+    }
+}
+
+impl Drop for TextContext {
+    fn drop(&mut self) {
+        self.forget_shown();
+    }
+}
+
+/// Shapes one paragraph of `text` with `layouts` in the sans-serif font of `fonts`, as
+/// [`TextContext::layout_at`] describes.
+fn shape(
+    layouts: &mut LayoutContext<Brush>,
+    fonts: &mut FontContext,
+    text: &str,
+    size: f32,
+    rtl: bool,
+    style: &TextStyle,
+    width: Option<f32>,
+) -> Layout<Brush> {
+    let features: Vec<FontFeature> = style
+        .features
+        .iter()
+        .map(|tag| FontFeature::new(Tag::new(tag), 1))
+        .collect();
+    let mut builder = layouts.ranged_builder(fonts, text, 1.0, true);
+    builder.push_default(GenericFamily::SansSerif);
+    builder.push_default(StyleProperty::FontSize(size * style.scale));
+    builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
+        style.weight,
+    ))));
+    builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
+        &features[..],
+    )));
+    builder.set_base_direction(base_direction(rtl));
+    let mut layout = builder.build(text);
+    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
+    layout.break_all_lines(width);
+    layout
 }
 
 fn base_direction(rtl: bool) -> BaseDirection {
@@ -292,7 +354,7 @@ impl TextField {
     fn peek_layout(&self, cx: &mut TextContext) -> Option<Layout<Brush>> {
         let shown = self.hidden.as_ref().filter(|s| self.peek && !s.as_str().is_empty())?;
         let size = self.editor.get_font_size();
-        Some(cx.layout(shown.as_str(), size, self.rtl, &TextStyle::default()))
+        Some(cx.layout_shown(shown.as_str(), size, self.rtl))
     }
 
     /// The byte of the secret the caret stands before: the editor's caret counts masks.
@@ -342,6 +404,9 @@ impl TextField {
             self.editor.set_text("");
         }
         self.settle_peek();
+        if !self.peek {
+            cx.forget_shown();
+        }
     }
 
     /// A text area: a field whose text wraps at `width` logical pixels, `lines` of it shown.
