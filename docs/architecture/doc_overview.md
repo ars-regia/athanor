@@ -198,7 +198,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 **OV9. Typing hands off to the launcher** (F-overview-09). A printable key typed in the overview hides it and passes the text on, following cosmic-comp's `action_on_typing` as read through the compositor client (OV3):
 
-- `OpenLauncher` calls `os.athanor.Launcher1.Search(s query)`, and `OpenApplications` calls `os.athanor.Library1.Search(s query)`. Each opens the program with the text in its query field. Both methods are defined in `doc_launcher.md` (LA8, `:142`).
+- `OpenLauncher` calls `os.athanor.Launcher1.Search(s query)`, and `OpenApplications` calls `os.athanor.Library1.Search(s query)`. Each opens the program with the text in its query field. Both methods are defined in `doc_launcher.md` (LA8, `:143`).
 - `None` ignores the key.
 - Until those methods are built, the overview calls `Show()` and the first character is lost, as it is with cosmic-workspaces today (`src/main.rs:328-345`).
 
@@ -355,7 +355,7 @@ Applied with the approval of this document.
 
 - **`athanor-sulphur-client`** (owner: `doc_shell.md`, SH2): the additions of OV3.
 - **`athanor_sulphur_client::window_management`** (owner: `doc_settings.md`, section 3): read and watch of `workspace_layout` and `action_on_typing`.
-- **`os.athanor.Launcher1` and `os.athanor.Library1`** (owner: `doc_launcher.md`, LA8, `:142`): the method `Search(s query)` on each, already defined there, which shows the program with `query` in its field and selects the first result as typing would. Only `athanor-overview.service` needs it; the same toggle rules as `Show` apply to an already shown launcher, except that `Search` never hides.
+- **`os.athanor.Launcher1` and `os.athanor.Library1`** (owner: `doc_launcher.md`, LA8, `:143`): the method `Search(s query)` on each, already defined there, which shows the program with `query` in its field and selects the first result as typing would. Only `athanor-overview.service` needs it; the same toggle rules as `Show` apply to an already shown launcher, except that `Search` never hides.
 - **The `system_actions` file** (owner: `doc_languages.md` LN9, at `/usr/share/athanor/cosmic-defaults/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions`, by the ruling of 2026-10-05; no file is owned by two RPMs): a `WorkspaceOverview` entry calling `os.athanor.Overview1.Toggle`, added at OV19 step 5.
 - **The dock** (owner: `doc_bar.md`): a "Show all windows" entry in an application's menu, calling `ShowApplication` (OV11).
 - **The Settings app** (owner: `doc_settings.md`, SE14): a "Hot corner" switch on the Desktop page writing `org.gnome.desktop.interface enable-hot-corners` (decisions 6 and 8).
@@ -389,7 +389,7 @@ Applied with the approval of this document.
   - `docs/operations/release-1.0.md`: amended by ADR-0138 (`docs/decisions/0138-own-components-in-1-0.md`, pull request #1017) itself (row 12, section 3); nothing more is owed here.
   - `doc_own_stack.md`: the 1.1 placement of the window switcher at the lines ADR-0138 lists (about 423, 666, 778, 917 to 920, 940 and 1205), and OS13's list of default bindings, which gains Alt+Tab and Alt+Shift+Tab.
   - `doc_session.md` SN16, gap 8 (`:232`): split into the overview, still absent under athanor-sulphur, and Alt+Tab, closed at OV28 step 4. Revision 5 of that document, approved with revision 4 of this one, places both in release 1.0, the overview by section 9.
-  - `doc_launcher.md` LA12 (`:173`) and "Left for plan 3c" (`:254`): the switcher of this document exists in release 1.0, and the switch, with `athanor-launcher` rewritten in Sal and `athanor-library` (decisions 13 and 14), removes cosmic-launcher, pop-launcher and cosmic-app-library once OV28 steps 4, 5 and 6 have merged and section 8's acceptance holds.
+  - `doc_launcher.md` LA12 (`:174`) and "Left for plan 3c" (`:255`): the switcher of this document exists in release 1.0, and the switch, with `athanor-launcher` rewritten in Sal and `athanor-library` (decisions 13 and 14), removes cosmic-launcher, pop-launcher and cosmic-app-library once OV28 steps 4, 5 and 6 have merged and section 8's acceptance holds.
   - `doc_shell.md` SH3, the row of cosmic-launcher (`:70`): its condition is met by OV28 step 7.
   - `shell-features.md` F-overview-10 (`:399`): owned by this document, not by "the launcher's plan 3c"; its source becomes `athanor-switcher` at OV28 step 7.
   - `docs/architecture/components.toml`: an entry for `forge/specs/athanor-switcher`, status "specified", spec `doc_overview.md`, item OV20.
