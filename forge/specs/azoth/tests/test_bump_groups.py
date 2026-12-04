@@ -440,6 +440,11 @@ class ReleaseAnchor(unittest.TestCase):
         self.assertEqual(kind, bump.SIGNATURE)
         self.assertIn("on 2 lines, not one", reason)
 
+    def test_the_hash_is_read_from_the_verified_payload_not_from_the_file(self):
+        kind, reason = self.problem(outside=True)
+        self.assertEqual(kind, bump.SIGNATURE)
+        self.assertIn("on 0 lines, not one", reason)
+
     def test_an_index_with_two_manifests_is_refused(self):
         kind, reason = self.problem(manifests=(NEW, OLD))
         self.assertEqual(kind, bump.SIGNATURE)

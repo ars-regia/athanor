@@ -149,11 +149,12 @@ def release_anchor(test, root, bump):
     return home
 
 
-def fedora_release(root, home, manifests=(DIGEST,), claimed=None, duplicate=False, tamper=False):
+def fedora_release(root, home, manifests=(DIGEST,), claimed=None, duplicate=False, tamper=False, outside=False):
     """In ROOT/release: RELEASE_ARCHIVE, an OCI layout whose index.json names MANIFESTS, and
     RELEASE_CHECKSUM, clearsigned with the key of HOME, that gives the archive's SHA-256 or
     CLAIMED. DUPLICATE: a second line for the archive, with another hash. TAMPER: the signed
-    text changed after signing."""
+    text changed after signing. OUTSIDE: the archive's line only in unsigned text after the
+    signature, where a reader of the raw file would find it."""
     release = root / "release"
     index = json.dumps({
         "schemaVersion": 2,
@@ -167,8 +168,9 @@ def fedora_release(root, home, manifests=(DIGEST,), claimed=None, duplicate=Fals
     lines = [f"# {RELEASE_ARCHIVE}: 1 bytes", f"SHA256 ({RELEASE_ARCHIVE}) = {sha}"]
     if duplicate:
         lines.append(f"SHA256 ({RELEASE_ARCHIVE}) = {'f' * 64}")
+    tail = [lines.pop(1)] if outside else []
     (root / "payload").write_text("\n".join(lines) + "\n")
-    signed = gpg(home, "--clearsign", "--output", "-", str(root / "payload"))
+    signed = gpg(home, "--clearsign", "--output", "-", str(root / "payload")) + "".join(f"{ln}\n" for ln in tail).encode()
     if tamper:
         signed = signed.replace(b"1 bytes", b"2 bytes")
     (release / RELEASE_CHECKSUM).write_bytes(signed)
