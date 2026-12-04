@@ -1290,7 +1290,17 @@ impl Ui {
     pub(crate) fn set_caps_lock(&mut self, on: bool) -> bool {
         let changed = self.caps_lock != on;
         self.caps_lock = on;
-        changed && self.focus.is_some_and(|id| self.is_trusted_field(id))
+        let warned = changed && self.focus.is_some_and(|id| self.is_trusted_field(id));
+        if warned && on {
+            self.announce_caps_lock();
+        }
+        warned
+    }
+
+    /// Announces the Caps Lock warning as it appears, with Caps Lock turned on in a trusted
+    /// field or the focus moved into one with it on: an image that appears is not read.
+    fn announce_caps_lock(&mut self) {
+        self.announce("Caps Lock is on", Priority::Polite);
     }
 
     /// Whether trusted password field `id` shows its Caps Lock warning: while it has the focus
@@ -2331,6 +2341,9 @@ impl Ui {
         self.hide_peek();
         self.focus = to;
         self.quiet_focus = None;
+        if self.caps_lock && to.is_some_and(|id| self.is_trusted_field(id)) {
+            self.announce_caps_lock();
+        }
     }
 
     /// Ends the input method's composition in the focused field, without its text, as when the
@@ -6052,6 +6065,24 @@ mod tests {
         assert!(ui.set_caps_lock(true));
         assert!(ui.set_caps_lock(false), "the warning hides");
         assert_eq!(ui.field_aids(field).len(), 1);
+    }
+
+    #[test]
+    fn the_caps_lock_warning_is_announced_as_it_appears() {
+        let (mut ui, field, other) = trusted("ab");
+        ui.set_focus(Some(other));
+        let announced = |ui: &Ui| (ui.announced, ui.announcement().map(|(t, p)| (t.to_owned(), p)));
+        let warning = Some(("Caps Lock is on".to_owned(), Priority::Polite));
+        assert!(!ui.set_caps_lock(true));
+        assert_eq!(announced(&ui), (0, None), "no warning outside a trusted field");
+        ui.set_focus(Some(field));
+        assert_eq!(announced(&ui), (1, warning.clone()), "it appears with the focus");
+        ui.set_focus(Some(field));
+        assert!(!ui.set_caps_lock(true));
+        assert!(ui.set_caps_lock(false));
+        assert_eq!(announced(&ui).0, 1, "nor again, nor as it hides");
+        assert!(ui.set_caps_lock(true));
+        assert_eq!(announced(&ui), (2, warning), "it appears with Caps Lock");
     }
 
     #[test]
