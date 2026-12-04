@@ -1112,6 +1112,63 @@ class CheckPlan(Repo):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.state_file()["check_gpus"], self.state_file()["check_delta"]), ("", "false"))
 
+    def test_a_toolchain_move_without_a_pin_bump_is_a_rebuild(self):
+        # The builder, boot and nvidia stages moved to another base with their locks.
+        self.state("kernel-missing")
+        r = self.plan({
+            f"forge/specs/azoth/{name}": f"{name}\n"
+            for name in ("builder/Containerfile", "builder/toolchain.lock", "boot/Containerfile", "boot/toolchain.lock",
+                         "boot/schbench.lock", "nvidia/Containerfile", "nvidia/toolchain.lock")
+        })
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.state_file()["check_gpus"], self.state_file()["check_delta"]), ("", "false"))
+        self.assertIn("rebuild of the pinned version", r.stdout)
+
+    def test_a_toolchain_rebuild_mixed_with_other_changes_fails(self):
+        self.state("kernel-missing")
+        for name in ("lock.sh", "kernel-local", "patches.list", "SOURCES/sources.sha256"):
+            with self.subTest(name=name):
+                r = self.plan({"forge/specs/azoth/builder/Containerfile": f"FROM {name}\n", f"forge/specs/azoth/{name}": f"{name}\n"})
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("own pull request", r.stderr)
+
+    def test_a_toolchain_rebuild_needs_regular_files_at_the_head(self):
+        self.state("kernel-missing")
+        lock = self.work / "forge/specs/azoth/builder/toolchain.lock"
+        self.commit({
+            "forge/specs/azoth/builder/toolchain.lock": "l\n",
+            "forge/specs/azoth/builder/toolchain.packages": "p\n",
+            "forge/specs/azoth/nvidia/Containerfile": "FROM x\n",
+        })
+        with self.subTest("a deleted lock"):
+            lock.unlink()
+            r = self.plan({})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("own pull request", r.stderr)
+        with self.subTest("a lock turned into a symlink"):
+            lock.symlink_to("toolchain.packages")
+            r = self.plan({})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("own pull request", r.stderr)
+        with self.subTest("a builder change beside a deleted Containerfile"):
+            (self.work / "forge/specs/azoth/nvidia/Containerfile").unlink()
+            r = self.plan({"forge/specs/azoth/builder/Containerfile": "FROM y\n"})
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("own pull request", r.stderr)
+
+    def test_toolchain_files_that_are_not_kernel_inputs_are_no_rebuild(self):
+        # The boot stage is not an input of the kernel RPMs: it cannot explain a missing kernel.
+        self.state("kernel-missing")
+        r = self.plan({"forge/specs/azoth/boot/schbench.lock": "l\n"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("own pull request", r.stderr)
+
+    def test_a_toolchain_rebuild_beside_an_nvidia_pin_move_fails(self):
+        self.state("kernel-missing")
+        r = self.plan({**self.pin_change(NVIDIA_OPEN_VERSION=NVIDIA_OPEN_BUMP), "forge/specs/azoth/builder/toolchain.lock": "l\n"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("own pull request", r.stderr)
+
     def test_kernel_patches_without_a_kernel_pin_bump_fail(self):
         self.state("kernel-missing")
         r = self.plan({"forge/specs/azoth/kernel-local": "# CONFIG_X is not set\n"})
