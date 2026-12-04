@@ -136,6 +136,39 @@ pub fn save(path: &Path, groups: &[Group]) -> io::Result<()> {
     write_atomically(path, &to_toml(groups))
 }
 
+/// Why the groups file was left as it was.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unchanged {
+    /// The change itself is refused: an empty or taken name, a full group, too many groups.
+    Refused(String),
+    /// The file could not be read, parsed or written.
+    Unsaved(String),
+}
+
+/// Adds `id` to the group `name` of the file at `path`, read as it is now so that a change made
+/// since is kept, and saves it: the groups saved.
+pub fn add_in(path: &Path, name: &str, id: &str) -> Result<Vec<Group>, Unchanged> {
+    let current = read(path).map_err(Unchanged::Unsaved)?;
+    let next = added(&current, name, id).map_err(Unchanged::Refused)?;
+    save(path, &next).map_err(|err| Unchanged::Unsaved(err.to_string()))?;
+    Ok(next)
+}
+
+/// Renames the group `old` of the file at `path` to `new`, as [`renamed`] does, and saves it:
+/// the groups saved and the group's name in them, which keeps its place in the file.
+pub fn rename_in(path: &Path, old: &str, new: &str) -> Result<(Vec<Group>, String), Unchanged> {
+    let current = read(path).map_err(Unchanged::Unsaved)?;
+    let next = renamed(&current, old, new).map_err(Unchanged::Refused)?;
+    save(path, &next).map_err(|err| Unchanged::Unsaved(err.to_string()))?;
+    let name = current
+        .iter()
+        .position(|group| group.name == old)
+        .and_then(|at| next.get(at))
+        .map(|group| group.name.clone())
+        .ok_or_else(|| Unchanged::Refused(format!("no group `{old}`")))?;
+    Ok((next, name))
+}
+
 /// `groups` with `id` added to the group named `name`, which is created at the end when there
 /// is none. Unchanged when the group already holds it.
 pub fn added(groups: &[Group], name: &str, id: &str) -> Result<Vec<Group>, String> {
@@ -159,9 +192,6 @@ pub fn added(groups: &[Group], name: &str, id: &str) -> Result<Vec<Group>, Strin
     Ok(out)
 }
 
-/// A name no group of `groups` has: `base`, or `base` and the first free number from 2.
-// ponytail: a new group takes a numbered name; a prompt for the name comes when groups can be
-// renamed, which LA7 does not specify.
 /// `groups` with the group `old` named `new`, cleaned as a name read from the file is. Refused
 /// when no group is named `old`, or when `new` is empty or another group's name. Unchanged when
 /// the name is the same.
@@ -182,6 +212,10 @@ pub fn renamed(groups: &[Group], old: &str, new: &str) -> Result<Vec<Group>, Str
     Ok(out)
 }
 
+/// A name no group of `groups` has: `base`, or `base` and the first free number from 2.
+// ponytail: a new group takes a numbered name, which the user changes from the group's menu
+// (`renamed`, LA7 as amended on 2026-12-04); a prompt for the name at creation comes if users
+// ask for one.
 pub fn free_name(groups: &[Group], base: &str) -> String {
     let taken = |name: &str| groups.iter().any(|group| group.name == name);
     if !taken(base) {
@@ -271,5 +305,74 @@ mod tests {
         save(&path, &groups).expect("saved");
         assert_eq!(read(&path), Ok(groups));
         fs::remove_file(&path).expect("cleanup");
+    }
+
+    /// A scratch directory of its own for test `name`.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("athanor-library-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    #[test]
+    fn a_rename_tells_a_refused_name_from_a_file_it_cannot_read_or_write() {
+        let dir = scratch("rename");
+        let path = dir.join("groups.toml");
+        save(&path, &added(&[], "Work", A).expect("added")).expect("saved");
+        let (saved, name) = rename_in(&path, "Work", " Office ").expect("renamed");
+        assert_eq!(
+            (saved[0].name.as_str(), name.as_str()),
+            ("Office", "Office")
+        );
+        assert_eq!(read(&path), Ok(saved));
+        assert!(matches!(
+            rename_in(&path, "Office", " "),
+            Err(Unchanged::Refused(_))
+        ));
+        // A newer schema is left as it is, and the failure is not the name's.
+        fs::write(&path, "schema = 99\n").expect("written");
+        assert!(matches!(
+            rename_in(&path, "Office", "Home"),
+            Err(Unchanged::Unsaved(_))
+        ));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "schema = 99\n");
+        // A directory where the file should be: read fails, and nothing is written.
+        let blocked = dir.join("blocked");
+        fs::create_dir_all(blocked.join("groups.toml")).expect("blocked");
+        assert!(matches!(
+            rename_in(&blocked.join("groups.toml"), "Office", "Home"),
+            Err(Unchanged::Unsaved(_))
+        ));
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn adding_tells_a_full_group_list_from_a_file_it_cannot_save() {
+        let dir = scratch("add");
+        let path = dir.join("groups.toml");
+        let full: Vec<Group> = (0..MAX_GROUPS)
+            .map(|n| Group {
+                name: format!("G{n}"),
+                apps: Vec::new(),
+            })
+            .collect();
+        save(&path, &full).expect("saved");
+        assert!(matches!(
+            add_in(&path, "New", A),
+            Err(Unchanged::Refused(_))
+        ));
+        assert_eq!(
+            add_in(&path, "G0", A).map(|g| g[0].apps.clone()),
+            Ok(vec![A.to_owned()])
+        );
+        // A file where the directory should be: the groups can be neither read nor saved.
+        let file_as_dir = dir.join("plain");
+        fs::write(&file_as_dir, "").expect("written");
+        assert!(matches!(
+            add_in(&file_as_dir.join("groups.toml"), "Work", A),
+            Err(Unchanged::Unsaved(_))
+        ));
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

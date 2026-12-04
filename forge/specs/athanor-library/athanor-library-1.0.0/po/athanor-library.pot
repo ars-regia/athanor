@@ -20,45 +20,53 @@ msgstr ""
 msgid "New group"
 msgstr ""
 
-#: src/ui/actions.rs:193
+#: src/ui/actions.rs:174
+msgid "The application could not be added to the group"
+msgstr ""
+
+#: src/ui/actions.rs:192
 msgid "Group name"
 msgstr ""
 
-#: src/ui/actions.rs:196
+#: src/ui/actions.rs:195
 msgid "Rename"
 msgstr ""
 
-#: src/ui/actions.rs:254
+#: src/ui/actions.rs:241
 msgid "The name is empty or another group's"
 msgstr ""
 
-#: src/ui/actions.rs:303
+#: src/ui/actions.rs:270
+msgid "The groups could not be saved"
+msgstr ""
+
+#: src/ui/actions.rs:300
 #, rust-format
 msgid "{name} could not be opened"
 msgstr ""
 
-#: src/ui/actions.rs:304
+#: src/ui/actions.rs:301
 msgid "The reason is in the system journal."
 msgstr ""
 
-#: src/ui/actions.rs:329
+#: src/ui/actions.rs:326
 msgid "Open"
 msgstr ""
 
-#: src/ui/actions.rs:330
+#: src/ui/actions.rs:327
 msgid "New window"
 msgstr ""
 
-#: src/ui/actions.rs:337
+#: src/ui/actions.rs:334
 msgid "Add to dock favourites"
 msgstr ""
 
-#: src/ui/actions.rs:338
+#: src/ui/actions.rs:335
 #, rust-format
 msgid "Add to group {group}"
 msgstr ""
 
-#: src/ui/actions.rs:339
+#: src/ui/actions.rs:336
 msgid "Add to a new group"
 msgstr ""
 
@@ -126,7 +134,7 @@ msgstr ""
 msgid "Applications"
 msgstr ""
 
-#: src/ui/mod.rs:465
+#: src/ui/mod.rs:475
 #, rust-format
 msgid "Applications: {count}"
 msgstr ""

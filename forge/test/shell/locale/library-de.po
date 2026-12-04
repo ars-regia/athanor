@@ -11,6 +11,12 @@ msgstr ""
 msgid "New group"
 msgstr "Neue Gruppe"
 
+msgid "The application could not be added to the group"
+msgstr "Die Anwendung konnte der Gruppe nicht hinzugefügt werden"
+
+msgid "The groups could not be saved"
+msgstr "Die Gruppen konnten nicht gespeichert werden"
+
 msgid "Group name"
 msgstr "Gruppenname"
 

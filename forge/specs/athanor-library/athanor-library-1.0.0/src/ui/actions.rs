@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use athanor_layout::favorites;
-use athanor_library::groups;
+use athanor_library::groups::{self, Unchanged};
 use athanor_library::menu::{self, Choice};
 use athanor_library::view::View;
 use athanor_sal::driver::Shell;
@@ -161,22 +161,21 @@ impl Library {
         else {
             return;
         };
-        // The file as it is now, so that a change made since start is kept; one that cannot be
-        // read is left as it is.
-        let saved = groups::read(file)
-            .and_then(|current| groups::added(&current, name, id))
-            .and_then(|next| {
-                groups::save(file, &next)
-                    .map(|()| next)
-                    .map_err(|err| err.to_string())
-            });
-        match saved {
+        // A file that cannot be read is left as it is.
+        match groups::add_in(file, name, id) {
             Ok(next) => {
                 self.groups = next;
                 self.fill_sidebar(shell);
             }
-            Err(err) => {
-                tracing::error!(error = %err, group = name, "the application was not added to the group")
+            Err(unchanged) => {
+                tracing::error!(error = ?unchanged, group = name, "the application was not added to the group");
+                let said = failure(
+                    &unchanged,
+                    tr("The application could not be added to the group"),
+                );
+                if let Some((ui, _)) = self.shown_ui(shell) {
+                    ui.announce(&said, Priority::Assertive);
+                }
             }
         }
     }
@@ -227,33 +226,21 @@ impl Library {
         let Some(new) = shell.ui(popup).and_then(|ui| ui.field_text(field)) else {
             return;
         };
-        let saved = groups::read(&file).and_then(|current| {
-            let next = groups::renamed(&current, &old, &new)?;
-            groups::save(&file, &next).map_err(|err| err.to_string())?;
-            // The group keeps its place in the file: its new name is the one there.
-            let at = current.iter().position(|group| group.name == old);
-            let name = at
-                .and_then(|at| next.get(at))
-                .map(|group| group.name.clone());
-            Ok((next, name))
-        });
-        match saved {
+        match groups::rename_in(&file, &old, &new) {
             Ok((next, name)) => {
                 if self.view == View::Group(old.clone()) {
-                    self.view = name.map_or(View::All, View::Group);
+                    self.view = View::Group(name);
                 }
                 self.groups = next;
                 self.queue.borrow_mut().push(Change::CloseMenu);
                 self.fill_sidebar(shell);
                 self.fill_grid(shell);
             }
-            Err(err) => {
-                tracing::warn!(error = %err, group = old, "the group was not renamed");
+            Err(unchanged) => {
+                tracing::warn!(error = ?unchanged, group = old, "the group was not renamed");
+                let said = failure(&unchanged, tr("The name is empty or another group's"));
                 if let Some(ui) = shell.ui_mut(popup) {
-                    ui.announce(
-                        &tr("The name is empty or another group's"),
-                        Priority::Assertive,
-                    );
+                    ui.announce(&said, Priority::Assertive);
                 }
             }
         }
@@ -271,6 +258,16 @@ impl Library {
         if let Some((ui, panel)) = self.shown_ui(shell) {
             ui.set_focus(Some(panel.field));
         }
+    }
+}
+
+/// What the user is told when the groups file was left as it was: `refused` when the change
+/// itself is refused, and that the groups could not be saved when the file could not be read or
+/// written, whatever the change.
+fn failure(unchanged: &Unchanged, refused: String) -> String {
+    match unchanged {
+        Unchanged::Refused(_) => refused,
+        Unchanged::Unsaved(_) => tr("The groups could not be saved"),
     }
 }
 
@@ -337,5 +334,32 @@ fn label(choice: &Choice, info: Option<&gio_unix::DesktopAppInfo>) -> String {
         Choice::Pin => tr("Add to dock favourites"),
         Choice::AddTo(name) => tr_with("Add to group {group}", "group", name),
         Choice::NewGroup => tr("Add to a new group"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_keeps_its_message_and_a_failed_read_or_write_says_the_groups_were_not_saved() {
+        let refused = || "The name is empty or another group's".to_owned();
+        assert_eq!(
+            failure(&Unchanged::Refused("taken".into()), refused()),
+            "The name is empty or another group's"
+        );
+        assert_eq!(
+            failure(&Unchanged::Unsaved("no space left".into()), refused()),
+            "The groups could not be saved"
+        );
+        let added = || "The application could not be added to the group".to_owned();
+        assert_eq!(
+            failure(&Unchanged::Refused("full".into()), added()),
+            "The application could not be added to the group"
+        );
+        assert_eq!(
+            failure(&Unchanged::Unsaved("read-only".into()), added()),
+            "The groups could not be saved"
+        );
     }
 }
