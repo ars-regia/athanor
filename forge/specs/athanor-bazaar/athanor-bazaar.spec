@@ -13,7 +13,7 @@ Source0:        https://gitlab.gnome.org/World/bazaar/-/archive/v%{version}/baza
 BuildRequires:  gcc meson ninja-build vala blueprint-compiler gettext libxml2 pkgconf-pkg-config
 BuildRequires:  gtk4-devel libadwaita-devel webkitgtk6.0-devel libdex-devel glycin-devel glycin-gtk4-devel
 BuildRequires:  gtksourceview5-devel malcontent-devel libsecret-devel libproxy-devel libsoup3-devel
-BuildRequires:  json-glib-devel flatpak-devel libappstream-devel libxmlb-devel libyaml-devel
+BuildRequires:  json-glib-devel md4c-devel flatpak-devel libappstream-devel libxmlb-devel libyaml-devel
 BuildRequires:  systemd-devel dbus-devel
 Requires:       flatpak glycin-loaders
 Provides:       bazaar = %{version}-%{release}
@@ -47,6 +47,13 @@ for f in config blocklist curated; do
     install -Dpm 0644 %{_sourcedir}/usr/share/athanor/bazaar/$f.yaml %{buildroot}%{athanor_dir}/$f.yaml
 done
 
+# libbge is Bazaar's own GTK extension library: bazaar links it, so the shared object ships. Its
+# headers, bge.pc, the libbge.so development link and bge-demo have no user, and nothing builds
+# against them on the image, so they are removed here and not left to the unpackaged-files rule.
+rm -f %{buildroot}%{_includedir}/bge/* %{buildroot}%{_libdir}/pkgconfig/bge.pc \
+      %{buildroot}%{_libdir}/libbge.so %{buildroot}%{_bindir}/bge-demo
+rmdir --ignore-fail-on-non-empty %{buildroot}%{_includedir}/bge %{buildroot}%{_includedir} %{buildroot}%{_libdir}/pkgconfig
+
 # Upstream's user unit has no sandboxing and no [Install] section, and nothing starts it: the
 # D-Bus activation files start the daemon directly. Not shipping it keeps an unhardened unit
 # out of the image (doc_threat_model.md TM8).
@@ -78,6 +85,7 @@ test "$fail" = 0
 %{_bindir}/bazaar
 %{_bindir}/bazaar-daemon
 %{_bindir}/bazaar-dl-worker
+%{_libdir}/libbge.so.0*
 %{_libdir}/bazaar/
 %{_datadir}/applications/io.github.kolunmi.Bazaar.desktop
 %{_datadir}/metainfo/io.github.kolunmi.Bazaar.metainfo.xml
