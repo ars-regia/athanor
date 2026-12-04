@@ -258,6 +258,19 @@ mod tests {
     }
 
     #[test]
+    fn an_odd_surface_on_an_even_output_is_centred_with_its_half_rounded_down() {
+        // Smithay's arrange: 1000 / 2 - 337 / 2 = 500 - 168, not (1000 - 337) / 2 = 331.
+        let island = Rect {
+            x: 0,
+            y: 0,
+            w: 337,
+            h: 80,
+        };
+        let rect = rectangle(Anchor::Bottom, (1000, 600), (337, 80), island);
+        assert_eq!((rect.x, rect.y), (332, 520));
+    }
+
+    #[test]
     fn a_surface_larger_than_its_output_is_clamped_as_the_compositor_clamps_it() {
         let island = Rect {
             x: 0,
