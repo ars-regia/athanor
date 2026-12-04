@@ -12,6 +12,10 @@
                                           the repositories and exits non-zero naming each stale
                                           lock (a version gone is a note); the workflow runs it while a
                                           system bump PR is open, when check and apply do not
+    bump.py anchor REPOSITORY             verifies the release anchor of REPOSITORY in
+                                          keys/upstream/images.toml (ADR-0153) and prints the
+                                          manifest digest its FROM lines must pin: the check of a
+                                          hand edit of the anchor or of those FROM lines
 
 Two groups, one pull request each, because they are verified differently
 (docs/architecture/doc_build_ordering.md, O7 and O8):
@@ -36,15 +40,19 @@ Version and fedora_release; a difference rewrites the spec and the archive pin. 
 Outside the kernel: the NVIDIA versions (open from the GitHub tags, legacy from RPM Fusion)
 within the pinned branch, and the digest of the base image of each group's Containerfiles,
 each image listed with its trust anchor in keys/upstream/images.toml and a new digest of a
-signed one verified by `cosign verify --key` before it is written (ADR-0152).
+signed one verified by `cosign verify --key` before it is written (ADR-0152). An image anchored
+on a Fedora release (ADR-0153) is never moved: its digest is the release archive's, and only a
+hand edit of the list moves it.
 The system group verifies the NVIDIA locks in system/nvidia/locks against the repository
 metadata and regenerates a lock whose packages the repository republished; the kernel group
-regenerates the lock of a pin it moves. A ref pinned in both groups (fedora:<N>) may sit at
-two digests between the merges of the two pull requests: the groups build separately. The kernel hash manifests are not here: `build.sh --stage manifest` and `nvidia.sh manifest` write
+regenerates the lock of a pin it moves. A ref pinned in both groups may sit at two digests
+between the merges of the two pull requests: the groups build separately. The kernel hash manifests are not here: `build.sh --stage manifest` and `nvidia.sh manifest` write
 them. Standard library only: it runs on the GitHub runner with nothing installed but the cosign
-of scripts/ci/install-tools.sh, which a new digest of a signed base image needs.
+of scripts/ci/install-tools.sh, which a new digest of a signed base image needs, and the gpgv
+of the runner, which a release anchor needs.
 """
 
+import base64
 import datetime
 import hashlib
 import json
@@ -52,6 +60,8 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
 import urllib.parse
 import urllib.request
@@ -80,6 +90,10 @@ SYSTEM_CONTAINERFILE = HERE.parents[2] / "system" / "Containerfile"
 UPSTREAM = HERE / "keys" / "upstream"
 UPSTREAM_IMAGES = UPSTREAM / "images.toml"
 COSIGN_TIMEOUT = 120  # seconds: a hung registry or transparency log is a failure, not a wait
+RELEASE_TIMEOUT = 120  # seconds without a byte from the release mirror, or for gpgv
+# The fields of an image anchored on a Fedora release (ADR-0153): the pinned key file, the
+# release directory, the clearsigned checksum file in it and the exact archive name.
+RELEASE_ANCHOR = {"key", "release", "checksum", "archive"}
 # The kinds of problem upstream_problem reports: the list does not admit the image, a claim names
 # another repository (both a matter of policy), or the signature could not be shown to verify.
 LISTING, REFERENCE, SIGNATURE = "listing", "reference", "signature"
@@ -468,23 +482,130 @@ def base_images(containerfiles):
     return {ref: next(iter(digests)) for ref, digests in found.items()}
 
 
+def upstream_entry(repo):
+    """REPO's entry in UPSTREAM_IMAGES, None when it is not listed."""
+    with open(UPSTREAM_IMAGES, "rb") as f:
+        return tomllib.load(f).get(repo)
+
+
+def is_release(entry):
+    """ENTRY is a release anchor (ADR-0153): exactly its fields, every one a string, the key a
+    file name in UPSTREAM."""
+    return (
+        isinstance(entry, dict)
+        and set(entry) == RELEASE_ANCHOR
+        and all(isinstance(v, str) and v for v in entry.values())
+        and "/" not in entry["key"]
+    )
+
+
+def dearmor(text):
+    """The binary OpenPGP packets of an ASCII-armored key: what gpgv takes as a keyring."""
+    body = text.split("-----BEGIN PGP PUBLIC KEY BLOCK-----", 1)[1].split("-----END PGP PUBLIC KEY BLOCK-----", 1)[0]
+    lines = body.strip().split("\n\n", 1)[-1].splitlines()  # past the armor headers, if any
+    return base64.b64decode("".join(ln.strip() for ln in lines if not re.fullmatch(r"=[A-Za-z0-9+/]{4}", ln.strip())), validate=True)
+
+
+def download(url, out):
+    """URL into the file OUT; the SHA-256 of what was written."""
+    sha = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=RELEASE_TIMEOUT) as r, open(out, "wb") as f:
+        while chunk := r.read(1 << 20):
+            sha.update(chunk)
+            f.write(chunk)
+    return sha.hexdigest()
+
+
+def release_digest(entry):
+    """The manifest digest of the Fedora release container ENTRY anchors, by the chain of
+    ADR-0153, decision 1; ValueError with the reason when a link does not hold. The checksum file
+    verifies with gpgv against a keyring that holds only the pinned key, and the archive's
+    SHA-256 is read from the payload gpgv writes out of that same download, never from the
+    clearsigned text. The payload names the archive on exactly one line; the archive hashes to
+    it; its index.json names exactly one manifest."""
+    archive = entry["archive"]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "home").mkdir(mode=0o700)
+            keyring, checksum, payload = tmp / "keyring.gpg", tmp / "CHECKSUM", tmp / "payload"
+            keyring.write_bytes(dearmor((UPSTREAM / entry["key"]).read_text()))
+            download(entry["release"] + entry["checksum"], checksum)
+            try:
+                done = subprocess.run(
+                    ["gpgv", "--homedir", str(tmp / "home"), "--keyring", str(keyring), "--output", str(payload), str(checksum)],
+                    capture_output=True,
+                    text=True,
+                    timeout=RELEASE_TIMEOUT,
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise ValueError(f"gpgv could not run: {error}") from error
+            if done.returncode != 0:
+                raise ValueError(f"{entry['checksum']} does not verify against {entry['key']}: {done.stderr.strip()}")
+            lines = [ln for ln in payload.read_text().splitlines() if f"({archive})" in ln]
+            if len(lines) != 1:
+                raise ValueError(f"{entry['checksum']} names {archive} on {len(lines)} lines, not one")
+            m = re.fullmatch(rf"SHA256 \({re.escape(archive)}\) = ([0-9a-f]{{64}})", lines[0])
+            if not m:
+                raise ValueError(f"{entry['checksum']}: not a SHA256 line: {lines[0]!r}")
+            got = download(entry["release"] + archive, tmp / "archive")
+            if got != m.group(1):
+                raise ValueError(f"{archive} hashes to {got}, {entry['checksum']} says {m.group(1)}")
+            with tarfile.open(tmp / "archive", "r:xz") as tar:
+                index = json.load(tar.extractfile("index.json"))
+    except (OSError, KeyError, tarfile.TarError) as error:
+        raise ValueError(f"{archive}: {error}") from error
+    manifests = index.get("manifests") if isinstance(index, dict) else None
+    if not isinstance(manifests, list) or len(manifests) != 1:
+        raise ValueError(f"{archive}: index.json names {len(manifests) if isinstance(manifests, list) else 'no list of'} manifests, not one")
+    digest = manifests[0].get("digest") if isinstance(manifests[0], dict) else None
+    if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError(f"{archive}: index.json's manifest has no sha256 digest")
+    return digest
+
+
+def anchored_digest(repo):
+    """The verified digest of REPO's release anchor; exits naming the image and the reason."""
+    entry = upstream_entry(repo)
+    if not is_release(entry):
+        sys.exit(f"{repo}: no release anchor in {UPSTREAM_IMAGES.name}")
+    try:
+        return release_digest(entry)
+    except ValueError as error:
+        sys.exit(f"{repo}: the release anchor does not verify: {error}")
+
+
 def upstream_problem(ref, digest=None):
     """None when the upstream image REF (`repository:tag`) may be pinned at DIGEST, else (kind,
     reason), kind one of LISTING, REFERENCE and SIGNATURE (ADR-0152). The repository must be
     listed in UPSTREAM_IMAGES; without DIGEST only that is checked. An image listed with a key is
     verified by `cosign verify --key`, the transparency log included (cosign's default), and
     every claim must name the listed repository as its docker-reference, since the key signs
-    every image of the namespace. An `unsigned` entry is admitted as it is: the merge card is its
-    control."""
+    every image of the namespace. An image anchored on a Fedora release (ADR-0153) is admitted
+    only at the manifest digest of release_digest: a chain that does not hold is SIGNATURE, a
+    verified archive that names another digest is REFERENCE. An `unsigned` entry is admitted as
+    it is: the merge card is its control."""
     repo = ref.rsplit(":", 1)[0]
-    with open(UPSTREAM_IMAGES, "rb") as f:
-        entry = tomllib.load(f).get(repo)
+    entry = upstream_entry(repo)
     if entry is None:
         return LISTING, f"{repo} is not listed in {UPSTREAM_IMAGES.name}, the only place an upstream image is admitted"
     if list(entry) == ["unsigned"] and isinstance(entry["unsigned"], str) and entry["unsigned"].strip():
         return None
+    if is_release(entry):
+        if digest is None:
+            return None
+        try:
+            anchored = release_digest(entry)
+        except ValueError as error:
+            return SIGNATURE, f"the release anchor does not verify: {error}"
+        if anchored != digest:
+            return REFERENCE, f"the release archive {entry['archive']} names {anchored}, not {digest}"
+        return None
     if list(entry) != ["key"] or not isinstance(entry["key"], str) or "/" in entry["key"]:
-        return LISTING, f"{UPSTREAM_IMAGES.name}: {repo} needs either `key`, a file name in its directory, or `unsigned` with a reason"
+        return LISTING, (
+            f"{UPSTREAM_IMAGES.name}: {repo} needs either `key`, a file name in its directory, a release "
+            f"anchor ({', '.join(sorted(RELEASE_ANCHOR))}), or `unsigned` with a reason"
+        )
     if digest is None:
         return None
     try:
@@ -540,6 +661,8 @@ def compute(group):
         notes.append("NVIDIA pins move in a pull request of their own: the base images of the kernel's Containerfiles wait for the next run")
     else:
         for ref, pinned in pinned_images.items():
+            if is_release(upstream_entry(ref.rsplit(":", 1)[0])):
+                continue  # the release archive's digest, moved only by hand (ADR-0153, decision 4)
             digest = image_digest(*ref.rsplit(":", 1))
             if digest != pinned:
                 # Verified before it enters a file: a failure stops the bump (ADR-0152).
@@ -736,6 +859,9 @@ def main():
         if args[1:] == ["check"] or (len(args) == 3 and args[1] == "apply"):
             return cosmic_comp_main(*args[1:3])
         sys.exit(__doc__)
+    if len(args) == 2 and args[0] == "anchor":
+        print(anchored_digest(args[1]))
+        return
     if args == ["verify"]:
         notes = []
         problems = lock_problems(read_pins(), toolkit_version(), notes)

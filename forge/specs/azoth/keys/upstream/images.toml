@@ -1,9 +1,13 @@
 # Every upstream image the bump bot pins (forge/specs/azoth/bump.py, GROUP_CONTAINERFILES), by
 # repository as its FROM lines spell it, with its trust anchor (ADR-0152): `key`, a public key
 # file in this directory that `cosign verify --key` checks each new digest against, with the
-# claim's docker-reference equal to the repository; or `unsigned`, the reason the image is
-# admitted without a signature. A FROM of an upstream image missing here fails the bump and
-# bot_merge.py. Stop and ask before changing a key or marking an image unsigned (AGENTS.md).
+# claim's docker-reference equal to the repository; a release anchor (ADR-0153): `key`, an
+# OpenPGP key file in this directory, `release`, the release directory, `checksum`, the
+# clearsigned checksum file in it, and `archive`, the exact name of the OCI archive whose single
+# manifest is the only digest admitted (bump.py never moves it; `bump.py anchor REPOSITORY`
+# verifies the chain and prints it); or `unsigned`, the reason the image is admitted without a
+# signature. A FROM of an upstream image missing here fails the bump and bot_merge.py. Stop and
+# ask before changing a key, an anchor or marking an image unsigned (AGENTS.md).
 
 # Fedora's ostree-desktops key (ECDSA P-256), from the root of the GitLab project
 # fedora/ostree/ci-test. SHA-256 of the PEM file
@@ -13,5 +17,19 @@
 ["quay.io/fedora-ostree-desktops/base-atomic"]
 key = "quay.io-fedora-ostree-desktops.pub"
 
+# The Fedora 45 primary key (RSA 4096), a byte copy of
+# /usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary: fingerprint
+# 4F50A6114CD5C6976A7F1179655A4B02F577861E, SHA-256 of the file
+# 846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425. It clearsigns the checksum
+# file of the release containers, compose 1.4 (ADR-0153).
 ["registry.fedoraproject.org/fedora"]
-unsigned = "Fedora publishes no sigstore signature for fedora:45, on registry.fedoraproject.org or quay.io/fedora; every new digest merges only with the maintainer's approval at the merge card's head (ADR-0152, decision 5)"
+key = "fedora-45-primary.asc"
+release = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Container/x86_64/images/"
+checksum = "Fedora-Container-45-1.4-x86_64-CHECKSUM"
+archive = "Fedora-Container-Base-Generic-45-1.4.x86_64.oci.tar.xz"
+
+["registry.fedoraproject.org/fedora-minimal"]
+key = "fedora-45-primary.asc"
+release = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Container/x86_64/images/"
+checksum = "Fedora-Container-45-1.4-x86_64-CHECKSUM"
+archive = "Fedora-Container-Base-Generic-Minimal-45-1.4.x86_64.oci.tar.xz"
