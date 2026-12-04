@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{error::TrySendError, Sender};
-use tokio::sync::OnceCell;
+use tokio::sync::{Mutex, OnceCell};
 use zbus::proxy::CacheProperties;
 use zbus::{connection, fdo, interface, Connection, OwnedObjectPath};
 
@@ -47,30 +47,26 @@ trait Session {
 }
 
 /// The `LockedHint` of the user's display session, as athanor-idle reads it (SD4), on a
-/// system-bus connection that serves nothing. A read that fails counts as locked: the card
-/// shows window titles, so the switcher fails closed ([`counted`]).
-async fn locked(system: Option<&Connection>) -> bool {
-    let Some(system) = system else {
-        return counted(Some(Err(zbus::Error::Failure("no system bus".into()))));
-    };
-    let read = async {
-        let user = UserProxy::builder(system)
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await?;
-        let (id, path) = user.display().await?;
-        if id.is_empty() {
-            return Ok(false);
-        }
-        SessionProxy::builder(system)
-            .path(path)
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await?
-            .locked_hint()
-            .await
-    };
-    counted(tokio::time::timeout(ASK, read).await.ok())
+/// system-bus connection that serves nothing, connected at the first read. A connection that
+/// fails, or that a timeout drops while it is made, leaves `system` empty, and the next read
+/// connects again.
+async fn hint(system: &OnceCell<Connection>) -> zbus::Result<bool> {
+    let system = system.get_or_try_init(Connection::system).await?;
+    let user = UserProxy::builder(system)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let (id, path) = user.display().await?;
+    if id.is_empty() {
+        return Ok(false);
+    }
+    SessionProxy::builder(system)
+        .path(path)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?
+        .locked_hint()
+        .await
 }
 
 /// Whether a read of `LockedHint` counts as locked: `None` when it did not come in time. A
@@ -91,9 +87,12 @@ fn counted(read: Option<zbus::Result<bool>>) -> bool {
 
 struct Switcher {
     calls: Sender<Call>,
-    /// The system bus, for the lock state, connected at the first call; a connection that
-    /// fails is tried again at the next call, which meanwhile fails closed.
+    /// The system bus, for the lock state ([`hint`]).
     system: OnceCell<Connection>,
+    /// Held by a call from its arrival until it is handed over: Tokio's mutex is fair, so the
+    /// calls reach the surfaces in the order they came, whatever each read of the lock state
+    /// takes, and each waits at most the reads before it, two seconds apiece.
+    turn: Mutex<()>,
     /// `Err` with the globals the compositor does not grant.
     grant: Result<(), String>,
     /// The queue was full at the last call: the drop was logged.
@@ -102,28 +101,29 @@ struct Switcher {
 
 #[interface(name = "os.athanor.Switcher1")]
 impl Switcher {
-    // `&self`: the lock state's round trips do not hold the interface, so a call never waits
-    // behind another one's read.
+    // `&self`: the interface is not held across the lock state's round trips.
     async fn next(&self) -> fdo::Result<()> {
-        let locked = locked(self.system().await).await;
-        self.call(Call::Next, locked)
+        self.ordered(Call::Next, self.locked()).await
     }
 
     async fn previous(&self) -> fdo::Result<()> {
-        let locked = locked(self.system().await).await;
-        self.call(Call::Previous, locked)
+        self.ordered(Call::Previous, self.locked()).await
     }
 }
 
 impl Switcher {
-    async fn system(&self) -> Option<&Connection> {
-        match self.system.get_or_try_init(Connection::system).await {
-            Ok(system) => Some(system),
-            Err(error) => {
-                tracing::warn!(%error, "no system bus; it is tried again at the next call");
-                None
-            }
-        }
+    /// Whether the session counts as locked: one two-second bound over the connection and the
+    /// read; a read that fails or does not come in time counts as locked: the card shows window
+    /// titles, so the switcher fails closed ([`counted`]).
+    async fn locked(&self) -> bool {
+        counted(tokio::time::timeout(ASK, hint(&self.system)).await.ok())
+    }
+
+    /// Hands `call` over in its turn, once `locked` is read.
+    async fn ordered(&self, call: Call, locked: impl std::future::Future<Output = bool>) -> fdo::Result<()> {
+        let _turn = self.turn.lock().await;
+        let locked = locked.await;
+        self.call(call, locked)
     }
 
     fn call(&self, call: Call, locked: bool) -> fdo::Result<()> {
@@ -161,6 +161,7 @@ pub async fn serve(calls: Sender<Call>, grant: Result<(), String>) -> zbus::Resu
     let switcher = Switcher {
         calls,
         system: OnceCell::new(),
+        turn: Mutex::new(()),
         grant,
         full: AtomicBool::new(false),
     };
@@ -185,6 +186,7 @@ mod tests {
             Switcher {
                 calls,
                 system: OnceCell::new(),
+                turn: Mutex::new(()),
                 grant,
                 full: AtomicBool::new(false),
             },
@@ -237,7 +239,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_the_system_bus_the_session_counts_as_locked() {
-        assert!(locked(None).await);
+    async fn two_calls_reach_the_surfaces_in_the_order_they_came() {
+        let (s, mut rx) = switcher(4, Ok(()));
+        let slow = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            false
+        };
+        let (first, second) = tokio::join!(
+            s.ordered(Call::Next, slow),
+            s.ordered(Call::Previous, async { false })
+        );
+        assert!(first.is_ok() && second.is_ok());
+        assert_eq!(rx.try_recv(), Ok(Call::Next), "the slower read came first");
+        assert_eq!(rx.try_recv(), Ok(Call::Previous));
     }
 }
