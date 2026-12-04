@@ -36,6 +36,7 @@ athanor-shelld 29
 athanor-style 10
 athanor-sulphur 302
 athanor-sulphur-client 25
+athanor-switcher 7
 athanor-trust-state 0
 athanor-unit 1
 athanor-unlockd 3

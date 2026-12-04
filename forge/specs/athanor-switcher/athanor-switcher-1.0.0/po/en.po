@@ -1,0 +1,95 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-switcher\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=ASCII\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:249
+#: ../../../../system/athanor-apps/src/entries.rs:251 src/surface.rs:212
+msgid "Unknown application"
+msgstr "Unknown application"
+
+#: ../../../../system/athanor-apps/src/entries.rs:111
+#, rust-format
+msgid "{app}: {title}"
+msgstr "{app}: {title}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:117
+#, rust-format
+msgid "{app} ({count} windows)"
+msgstr "{app} ({count} windows)"
+
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:307
+msgid "Untitled window"
+msgstr "Untitled window"
+
+#: ../../../../system/athanor-apps/src/entries.rs:144
+msgid "Launcher"
+msgstr "Launcher"
+
+#: ../../../../system/athanor-apps/src/entries.rs:145
+msgid "Applications"
+msgstr "Applications"
+
+#: ../../../../system/athanor-apps/src/entries.rs:146
+msgid "Workspaces"
+msgstr "Workspaces"
+
+#: ../../../../system/athanor-apps/src/entries.rs:196
+#, rust-format
+msgid "{name} could not start"
+msgstr "{name} could not start"
+
+#: ../../../../system/athanor-apps/src/entries.rs:197
+msgid "The reason is in the system journal."
+msgstr "The reason is in the system journal."
+
+#: ../../../../system/athanor-apps/src/sal.rs:164
+msgid "Running"
+msgstr "Running"
+
+#: ../../../../system/athanor-apps/src/sal.rs:304
+#, rust-format
+msgid "Minimise {title}"
+msgstr "Minimise {title}"
+
+#: ../../../../system/athanor-apps/src/sal.rs:315
+#, rust-format
+msgid "Close {title}"
+msgstr "Close {title}"
+
+#: ../../../../system/athanor-apps/src/sal.rs:332
+msgid "Open"
+msgstr "Open"
+
+#: ../../../../system/athanor-apps/src/sal.rs:334
+msgid "New Window"
+msgstr "New Window"
+
+#: src/logic.rs:177
+#, rust-format
+msgid "{title}, {application}"
+msgstr "{title}, {application}"
+
+#: src/logic.rs:182
+#, rust-format
+msgid "{name}, minimised"
+msgstr "{name}, minimised"
+
+#: src/logic.rs:190
+msgid "Minimised"
+msgstr "Minimised"
+
+#: src/surface.rs:199
+msgid "Window switcher"
+msgstr "Window switcher"
+
+#: src/surface.rs:202
+msgid "Windows"
+msgstr "Windows"

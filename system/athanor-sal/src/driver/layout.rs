@@ -6,6 +6,8 @@
 
 use xkbcommon::xkb;
 
+use super::modifiers::{KeyModifiers, ModifierState};
+
 /// The keymap, the names of its layouts, and the group the compositor last made effective.
 #[derive(Default)]
 pub(crate) struct Layouts {
@@ -74,6 +76,40 @@ impl Layouts {
         match keymap.key_get_syms_by_level(key, self.group, 0) {
             [one] => *one,
             _ => keysym,
+        }
+    }
+
+    /// The masks of a `wl_keyboard.modifiers` event, `[depressed, latched, locked]`, read through
+    /// the keymap's indices of the real modifiers: Mod1 is Alt and Mod4 Super, as xkbcommon names
+    /// them. Before a keymap, none is held.
+    pub(crate) fn split(&self, masks: [u32; 3]) -> ModifierState {
+        let Some(keymap) = &self.keymap else {
+            return ModifierState::default();
+        };
+        let bit = |name: &str| match keymap.mod_get_index(name) {
+            xkb::MOD_INVALID => 0,
+            index => 1u32.checked_shl(index).unwrap_or(0),
+        };
+        let [ctrl, shift, alt, logo, caps] = [
+            xkb::MOD_NAME_CTRL,
+            xkb::MOD_NAME_SHIFT,
+            xkb::MOD_NAME_ALT,
+            xkb::MOD_NAME_LOGO,
+            xkb::MOD_NAME_CAPS,
+        ]
+        .map(bit);
+        let read = |mask: u32, caps_lock: bool| KeyModifiers {
+            ctrl: mask & ctrl != 0,
+            shift: mask & shift != 0,
+            alt: mask & alt != 0,
+            logo: mask & logo != 0,
+            caps_lock: caps_lock && mask & caps != 0,
+        };
+        let [depressed, latched, locked] = masks;
+        ModifierState {
+            depressed: read(depressed, false),
+            latched: read(latched, false),
+            locked: read(locked, true),
         }
     }
 
@@ -191,6 +227,27 @@ mod tests {
         let mut cleared = shifted();
         assert!(cleared.clear());
         assert_eq!(cleared.base(2, xkb::Keysym::exclam), xkb::Keysym::exclam);
+    }
+
+    /// Alt pressed and Super latched, as sticky keys' first tap of Super leaves them, with Caps
+    /// Lock locked: each mask is read apart, through xkb's real modifiers Mod1, Mod4 and Lock.
+    #[test]
+    fn the_modifiers_are_read_by_how_each_is_held() {
+        let (shift, lock, ctrl, alt, logo) = (1, 1 << 1, 1 << 2, 1 << 3, 1 << 6);
+        let state = shifted().split([alt | shift, logo, lock | ctrl]);
+        let held = |ctrl, shift, alt, logo, caps_lock| KeyModifiers {
+            ctrl,
+            shift,
+            alt,
+            logo,
+            caps_lock,
+        };
+        assert_eq!(state.depressed, held(false, true, true, false, false));
+        assert_eq!(state.latched, held(false, false, false, true, false));
+        assert_eq!(state.locked, held(true, false, false, false, true));
+        // Caps Lock counts only as a lock: pressed or latched, it is not reported.
+        assert!(!shifted().split([lock, lock, 0]).depressed.caps_lock);
+        assert_eq!(Layouts::default().split([alt, alt, alt]), ModifierState::default());
     }
 
     fn us_it() -> Layouts {

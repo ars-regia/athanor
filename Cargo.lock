@@ -882,6 +882,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-switcher"
+version = "1.0.0"
+dependencies = [
+ "athanor-apps",
+ "athanor-i18n",
+ "athanor-sal",
+ "athanor-style",
+ "athanor-sulphur-client",
+ "athanor-unit",
+ "gio",
+ "glib",
+ "tokio",
+ "tracing",
+ "wayland-client",
+ "zbus 6.2.1",
+]
+
+[[package]]
 name = "athanor-trust-state"
 version = "1.0.0"
 dependencies = [

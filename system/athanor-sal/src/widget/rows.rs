@@ -16,8 +16,12 @@ impl Ui {
         self.add(list, Kind::ListHeading(text.to_owned()))
     }
 
-    /// Makes `row` its list's selected row without moving the focus, and scrolls it into view
-    /// in the scrolls that hold it: what the arrows do in a field that drives a list. Returns
+    /// Makes `row` its list's selected row, and scrolls it into view in the scrolls that hold
+    /// it: what the arrows do in a field that drives a list, where the focus stays in the field.
+    /// While the focus is on another row of the list, it moves to `row`, as the arrows move it in
+    /// the list, so that assistive technologies read each selection an application makes, as a
+    /// window switcher's (doc_overview.md OV25, OV27 item 4); a focus not shown yet stays
+    /// unshown. Returns
     /// [`Event::Selected`] when the selection changed. `None`, and nothing changes, for a widget
     /// that is not a list's row, and for a hidden or insensitive row. Call it after
     /// [`Ui::layout`], so that the scrolls know where the row is.
@@ -34,6 +38,14 @@ impl Ui {
             return None;
         };
         let changed = selected.replace(row) != Some(row);
+        let on_list = self.focus.is_some_and(|f| self.list_of(f) == Some(list));
+        if on_list && self.focus != Some(row) {
+            let quiet = self.quiet_focus.is_some();
+            self.set_focus(Some(row));
+            if quiet {
+                self.quiet_focus = Some(row);
+            }
+        }
         self.reveal(row);
         changed.then_some(Event::Selected(row))
     }
@@ -287,6 +299,26 @@ mod tests {
         ui.set_sensitive(rows[3], false);
         assert_eq!(ui.select_row(rows[3]), None, "insensitive");
         assert_eq!(ui.selected(list), Some(last));
+    }
+
+    /// A window switcher's list holds the focus, and the application moves its selection: the
+    /// focus follows it, so each move is a focus change for AT-SPI, and the focus given at map,
+    /// with no ring yet, keeps none (doc_overview.md OV25, OV27 items 3 and 4).
+    #[test]
+    fn a_selection_the_application_moves_carries_the_focus_on_the_list() {
+        let mut ui = Ui::new("Window switcher", Theme::default(), false);
+        let list = ui.list(Ui::ROOT, "Windows");
+        let rows: Vec<WidgetId> = (1..=3).map(|n| ui.list_row(list, &format!("Window {n}"))).collect();
+        ui.layout();
+        ui.select_row(rows[1]);
+        ui.focus_quietly(crate::focus::on_enter(&ui).expect("a stop"));
+        assert_eq!(ui.focus(), Some(rows[1]), "the selected row takes the focus at map");
+        assert_eq!(tree_update(&ui, 1.0).focus, node_id(rows[1]));
+        assert_eq!(ui.select_row(rows[2]), Some(Event::Selected(rows[2])));
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(rows[2]), Some(rows[2])));
+        assert_eq!(tree_update(&ui, 1.0).focus, node_id(rows[2]));
+        ui.select_row(rows[0]);
+        assert_eq!(ui.focus(), Some(rows[0]), "the application wraps it, the focus follows");
     }
 
     #[test]

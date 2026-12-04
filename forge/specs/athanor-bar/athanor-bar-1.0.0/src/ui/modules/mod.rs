@@ -97,7 +97,9 @@ pub trait Module {
     fn button(&mut self, cx: &mut Cx, ui: &mut Ui, group: WidgetId) -> Option<WidgetId>;
 
     /// Whether this surface's button shows something other than its source now: polled at
-    /// every turn of the loop, so it reads only state already at hand.
+    /// every turn of the loop, so it reads only state already at hand. The bar asks every
+    /// surface before it sets any button ([`set_buttons`]), so a module may keep what it drew
+    /// once for all its surfaces, as the clock does.
     fn stale(&self, _cx: &Cx) -> bool {
         false
     }
@@ -188,6 +190,54 @@ pub trait Module {
     /// The token of a `Wakeup::Activation`, in the order they were asked for; `None` when the
     /// compositor offers no xdg-activation.
     fn activation_token(&mut self, _token: Option<String>) {}
+}
+
+/// A surface of the bar, as [`set_buttons`] sees it for one module.
+pub struct Surface<'a, S> {
+    pub id: S,
+    pub scale: u16,
+    /// The surface's output, by connector name.
+    pub connector: Option<&'a str>,
+    /// The module's button there; `None` where the surface does not show it.
+    pub button: Option<WidgetId>,
+}
+
+/// Sets the buttons of `module` that are stale on `surfaces` to its source, drawing with `cx`
+/// at each surface's scale and connector. Only a stale surface's widgets are reached, through
+/// `ui_mut`, which marks the surface to be drawn again; one `ui_mut` does not reach is skipped.
+/// False when a surface must be drawn again: a stale one without the button, or one whose
+/// button [`Module::update`] cannot set.
+pub fn set_buttons<'a, S: Copy, T>(
+    module: &mut dyn Module,
+    cx: &mut Cx<'a>,
+    surfaces: &[Surface<'a, S>],
+    shell: &mut T,
+    ui_mut: fn(&mut T, S) -> Option<&mut Ui>,
+) -> bool {
+    // Every surface is asked before any button is set: a module may keep what it drew once
+    // for all its surfaces, as the clock does, and a button set on one surface would make the
+    // others look drawn, which kept their old minute.
+    let stale: Vec<&Surface<'a, S>> = surfaces
+        .iter()
+        .filter(|surface| {
+            cx.scale = surface.scale;
+            cx.connector = surface.connector;
+            module.stale(cx)
+        })
+        .collect();
+    let mut set = true;
+    for surface in stale {
+        let Some(ui) = ui_mut(shell, surface.id) else {
+            continue;
+        };
+        cx.scale = surface.scale;
+        cx.connector = surface.connector;
+        match surface.button {
+            Some(button) if module.update(cx, ui, button) => {}
+            _ => set = false,
+        }
+    }
+    set
 }
 
 /// The module that draws `module`, or `None` for one without a popover or not ported yet.
