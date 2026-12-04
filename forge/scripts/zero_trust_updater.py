@@ -8,9 +8,12 @@ the spec's Version, the spec gets that Version and Release 1, and fetch_sources.
 downloads the sources again and rewrites SOURCES/sources.sha256. The Source lines are never
 touched: they keep their %{version} URLs, so the build fetches exactly what was hashed.
 
-releases/latest never returns a pre-release or a draft. A repository without releases, a
-tag that is not a plain version, an API or download failure: each one fails the run, so a
-broken watch entry is a red run and not a package that silently stops updating.
+releases/latest never returns a pre-release or a draft on GitHub, but GitLab's permalink can:
+a tag with a pre-release suffix (v0.11.0-rc1) is never a bump candidate, and is skipped with a
+notice. A repository without releases, a tag that is not a plain version, an API or download
+failure: each one fails its entry, the run goes on to the next entry, and ends non-zero naming
+every failed entry, so a broken watch entry is a red run and not a package that silently stops
+updating.
 
 Usage: zero_trust_updater.py REPORT. The bumps are listed in REPORT, which the workflow
 uses as the pull request body; no file means nothing to update.
@@ -27,6 +30,7 @@ import urllib.request
 
 WATCH_FILE = "upstream-watch.json"
 VERSION = re.compile(r"^\d+(\.\d+)*$")
+PRERELEASE = re.compile(r"^\d+(\.\d+)*-[0-9A-Za-z][0-9A-Za-z.-]*$")
 
 
 # The GitLab hosts a watch entry may name: the API answer decides the version a build takes.
@@ -75,9 +79,11 @@ def release_page(repo, tag, host=None):
 
 
 def latest_release(repo, fetch=fetch_json, host=None):
-    """(version, tag) of the repository's latest release."""
+    """(version, tag) of the repository's latest release; None when it is a pre-release."""
     tag = fetch(release_url(repo, host))["tag_name"]
     version = tag[1:] if tag.startswith("v") else tag
+    if PRERELEASE.match(version):
+        return None
     if not VERSION.match(version):
         raise ValueError(f"{repo}: latest release tag {tag!r} is not a plain version")
     return version, tag
@@ -115,26 +121,42 @@ def pin_sources(spec_dir):
         )
 
 
+def update_entry(item, fetch, pin):
+    """Bump one watch entry; its report row, or None when there is nothing to report."""
+    repo, spec, host = item["repo"], item["spec"], item.get("host")
+    with open(spec) as f:
+        text = f.read()
+    current = spec_version(text)
+    release = latest_release(repo, fetch, host)
+    if release is None:
+        print(f"{spec}: latest upstream release of {repo} is a pre-release, skipped")
+        return None
+    latest, tag = release
+    if as_tuple(latest) <= as_tuple(current):
+        print(f"{spec}: {current} is current (upstream {latest})")
+        return None
+    print(f"{spec}: {current} -> {latest}", flush=True)
+    with open(spec, "w") as f:
+        f.write(bump(text, latest))
+    pin(os.path.dirname(spec))
+    return f"| `{os.path.basename(spec)}` | {current} | {latest} | {release_page(repo, tag, host)} |"
+
+
 def main(report, fetch=fetch_json, pin=pin_sources):
     with open(WATCH_FILE) as f:
         watch = json.load(f)
     rows = []
+    failed = []
     for item in watch:
-        repo, spec, host = item["repo"], item["spec"], item.get("host")
-        with open(spec) as f:
-            text = f.read()
-        current = spec_version(text)
-        latest, tag = latest_release(repo, fetch, host)
-        if as_tuple(latest) <= as_tuple(current):
-            print(f"{spec}: {current} is current (upstream {latest})")
+        spec = item.get("spec", "?")
+        try:
+            row = update_entry(item, fetch, pin)
+        except Exception as error:  # one broken entry must not stop the others
+            print(f"{spec}: FAILED: {error}", file=sys.stderr, flush=True)
+            failed.append(f"{spec}: {error}")
             continue
-        print(f"{spec}: {current} -> {latest}", flush=True)
-        with open(spec, "w") as f:
-            f.write(bump(text, latest))
-        pin(os.path.dirname(spec))
-        rows.append(
-            f"| `{os.path.basename(spec)}` | {current} | {latest} | {release_page(repo, tag, host)} |"
-        )
+        if row:
+            rows.append(row)
     if rows:
         os.makedirs(os.path.dirname(report) or ".", exist_ok=True)
         with open(report, "w") as f:
@@ -147,6 +169,11 @@ def main(report, fetch=fetch_json, pin=pin_sources):
                 "when the leftmost non-zero version component is unchanged; any other bump "
                 "waits for a review.\n"
             )
+    if failed:
+        print(f"{len(failed)} watch entries failed:", file=sys.stderr)
+        for line in failed:
+            print(f"  {line}", file=sys.stderr)
+        return 1
     return 0
 
 
