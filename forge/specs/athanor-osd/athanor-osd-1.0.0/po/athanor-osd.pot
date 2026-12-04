@@ -76,91 +76,101 @@ msgstr ""
 msgid "{who}: {why}"
 msgstr ""
 
-#: src/logic.rs:155
-msgid "Muted"
-msgstr ""
-
-#: src/logic.rs:156
+#: src/identify.rs:40
 #, rust-format
-msgid "Volume {percent} percent"
-msgstr ""
-
-#: src/logic.rs:157
-msgid "Microphone muted"
+msgid "Displays: {list}"
 msgstr ""
 
 #: src/logic.rs:158
-#, rust-format
-msgid "Microphone {percent} percent"
+msgid "Muted"
 msgstr ""
 
 #: src/logic.rs:159
 #, rust-format
-msgid "Brightness {percent} percent"
+msgid "Volume {percent} percent"
+msgstr ""
+
+#: src/logic.rs:160
+msgid "Microphone muted"
 msgstr ""
 
 #: src/logic.rs:161
 #, rust-format
+msgid "Microphone {percent} percent"
+msgstr ""
+
+#: src/logic.rs:162
+#, rust-format
+msgid "Brightness {percent} percent"
+msgstr ""
+
+#: src/logic.rs:164
+#, rust-format
 msgid "Keyboard brightness {percent} percent"
 msgstr ""
 
-#: src/logic.rs:594
+#: src/logic.rs:603
 #, rust-format
 msgid "Pause {player}"
 msgstr ""
 
-#: src/logic.rs:599
+#: src/logic.rs:608
 #, rust-format
 msgid "Play {player}"
 msgstr ""
 
-#: src/logic.rs:604
+#: src/logic.rs:613
 #, rust-format
 msgid "Next track in {player}"
 msgstr ""
 
-#: src/logic.rs:609
+#: src/logic.rs:618
 #, rust-format
 msgid "Previous track in {player}"
 msgstr ""
 
-#: src/logic.rs:682
+#: src/logic.rs:691
 #, rust-format
 msgid "Layout {number}"
 msgstr ""
 
-#: src/logic.rs:699
+#: src/logic.rs:708
 msgid "Touchpad on"
 msgstr ""
 
-#: src/logic.rs:701
+#: src/logic.rs:710
 msgid "Touchpad off"
 msgstr ""
 
-#: src/logic.rs:949
+#: src/logic.rs:958
 msgid "Airplane mode on, by the hardware switch"
 msgstr ""
 
-#: src/logic.rs:951
+#: src/logic.rs:960
 msgid "Airplane mode on"
 msgstr ""
 
-#: src/logic.rs:952
+#: src/logic.rs:961
 msgid "Airplane mode off"
 msgstr ""
 
-#: src/surface.rs:306
+#: src/surface.rs:418
 msgid "Volume"
 msgstr ""
 
-#: src/surface.rs:307
+#: src/surface.rs:419
 msgid "Microphone"
 msgstr ""
 
-#: src/surface.rs:308
+#: src/surface.rs:420
 msgid "Brightness"
 msgstr ""
 
-#: src/surface.rs:309
+#: src/surface.rs:421
 msgid "Keyboard brightness"
+msgstr ""
+
+#: src/surface.rs:953
+#, rust-format
+msgid "Display {number}"
 msgstr ""

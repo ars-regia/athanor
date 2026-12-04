@@ -18,7 +18,8 @@ shows the level or the state at the bottom of the output of the active workspace
 a backlight change or a radio block the hardware made and each change of the keyboard layout
 or of the compositor's touchpad switch. The touchpad key writes cosmic-comp's override only
 once the step that retires cosmic-osd grants that file. It asks before a log out, a restart or
-a shut down, with a 60 second countdown and the inhibitors that would be interrupted. It is
+a shut down, with a 60 second countdown and the inhibitors that would be interrupted, and
+numbers the outputs when asked or when the enabled outputs change. It is
 confined with Landlock at start. The user unit is installed and started by nothing: its D-Bus activation
 comes with the step that retires cosmic-osd.
 

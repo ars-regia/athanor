@@ -74,6 +74,9 @@ pub enum Key {
     AskLogOut,
     AskRestart,
     AskPowerOff,
+    /// Monitor identification (OD19), which the surfaces carry out (`crate::identify`).
+    IdentifyOutputs,
+    DismissOutputIdentifiers,
 }
 
 /// What reaches the core from the compositor client and the touchpad's override (OD6).
@@ -402,7 +405,11 @@ impl Core {
             Key::ToggleAirplane => return self.airplane(now),
             Key::ToggleTouchpad => return self.touchpad_key(),
             Key::PlayPause | Key::Next | Key::Previous => return self.media_key(key, now),
-            Key::AskLogOut | Key::AskRestart | Key::AskPowerOff => return Vec::new(),
+            Key::AskLogOut
+            | Key::AskRestart
+            | Key::AskPowerOff
+            | Key::IdentifyOutputs
+            | Key::DismissOutputIdentifiers => return Vec::new(),
             _ => {}
         }
         if matches!(
@@ -487,7 +494,9 @@ impl Core {
             | Key::Previous
             | Key::AskLogOut
             | Key::AskRestart
-            | Key::AskPowerOff => return Vec::new(),
+            | Key::AskPowerOff
+            | Key::IdentifyOutputs
+            | Key::DismissOutputIdentifiers => return Vec::new(),
         };
         let mut effects = Vec::new();
         if new_percent != percent {

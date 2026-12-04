@@ -1,4 +1,4 @@
-//! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 4 of OD17. It serves the
+//! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 4b of OD17. It serves the
 //! volume, mute, microphone, brightness, airplane, touchpad and media keys on
 //! `os.athanor.Osd1`, carries each out through the audio, battery, network or media model of
 //! athanor-services, or cosmic-comp's touchpad override once OD17 step 5 grants its file, and
@@ -6,7 +6,9 @@
 //! command, a radio block by a hardware switch, and the compositor's layout and touchpad
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
-//! (OD18).
+//! (OD18). It numbers the outputs on `IdentifyOutputs` and when the set of enabled outputs
+//! changes (OD19). Started as `cosmic-osd`, a name nothing installs before OD17's retirement step,
+//! it is a one-shot client of its own interface instead (OD3, [`link`]).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
@@ -28,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use athanor_osd::dialog::{Answer, Ask};
 use athanor_osd::logic::{Compositor, Core, Effect, Key};
-use athanor_osd::{bus, confine, i18n};
+use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver;
 use athanor_services::audio::{self, AudioCommand, AudioState};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
@@ -57,6 +59,11 @@ const ANSWERS: usize = 4;
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
+    let mut args = env::args_os();
+    let named = args.next().map(PathBuf::from);
+    if named.as_deref().and_then(Path::file_name) == Some(std::ffi::OsStr::new(link::NAME)) {
+        return client(args.map(|arg| arg.to_string_lossy().into_owned()));
+    }
     journal::init();
     let Some(dirs) = Dirs::from_vars("athanor-osd", |name| env::var_os(name)) else {
         tracing::error!("no absolute XDG_RUNTIME_DIR, or no absolute HOME to place the cache");
@@ -198,6 +205,47 @@ struct Models {
     media_commands: mpsc::UnboundedSender<MediaCommand>,
 }
 
+/// Started as `cosmic-osd` (OD3): the call of `os.athanor.Osd1` the arguments name, then the
+/// exit; a refused argument exits with status 2 and one line on standard error.
+fn client(args: impl Iterator<Item = String>) -> ExitCode {
+    let call = match link::parse(args) {
+        Ok(call) => call,
+        Err(line) => {
+            eprintln!("{line}");
+            return ExitCode::from(2);
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("{}: cannot start: {error}", link::NAME);
+            return ExitCode::FAILURE;
+        }
+    };
+    let called = runtime.block_on(async {
+        let connection = zbus::Connection::session().await?;
+        connection
+            .call_method(
+                Some(bus::NAME),
+                bus::PATH,
+                Some(bus::NAME),
+                call.method(),
+                &(),
+            )
+            .await
+    });
+    match called {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{}: {} failed: {error}", link::NAME, call.method());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// What the surfaces hand the core.
 struct FromSurface {
     compositor: mpsc::Receiver<Compositor>,
@@ -249,12 +297,21 @@ async fn drive(
         let wake = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
         let countdown = session.next();
         let tick = countdown.unwrap_or(wake);
-        let mut dialog = None;
+        // What goes to the surfaces beside the core's views: a dialog, or the outputs' numbers.
+        let mut to_surfaces = None;
         let effects = tokio::select! {
             key = keys.recv() => match key {
+                Some(Key::IdentifyOutputs) => {
+                    to_surfaces = Some(Input::Identify(true));
+                    Vec::new()
+                }
+                Some(Key::DismissOutputIdentifiers) => {
+                    to_surfaces = Some(Input::Identify(false));
+                    Vec::new()
+                }
                 Some(key) => match asked(key) {
                     Some(ask) => {
-                        dialog = session.ask(ask).await;
+                        to_surfaces = session.ask(ask).await;
                         Vec::new()
                     }
                     None => {
@@ -323,7 +380,7 @@ async fn drive(
             },
             answer = answers.recv(), if asking => {
                 match answer {
-                    Some(answer) => dialog = session.answer(answer),
+                    Some(answer) => to_surfaces = session.answer(answer),
                     None => {
                         tracing::error!("the surfaces stopped answering; a dialog counts down alone");
                         asking = false;
@@ -332,7 +389,7 @@ async fn drive(
                 Vec::new()
             }
             () = tokio::time::sleep_until(tick.into()), if countdown.is_some() => {
-                dialog = session.tick();
+                to_surfaces = session.tick();
                 Vec::new()
             }
             () = tokio::time::sleep_until(wake.into()), if deadline.is_some() => {
@@ -340,7 +397,7 @@ async fn drive(
                 core.tick(&seen, Instant::now())
             }
         };
-        if let Some(input) = dialog {
+        if let Some(input) = to_surfaces {
             if views.send(input).await.is_err() {
                 tracing::error!("the overlay's surfaces are gone");
                 return;
