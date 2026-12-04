@@ -5,8 +5,8 @@
 # OpenPGP key file in this directory, `release`, the release directory, `checksum`, the
 # clearsigned checksum file in it, and `archive`, the exact name of the OCI archive whose single
 # manifest is the only digest admitted (bump.py never moves it; `bump.py anchor REPOSITORY`
-# verifies the chain and prints it, and pr.yml checks the FROM lines of every changed
-# Containerfile against it); or `unsigned`, the reason the image is admitted without a
+# verifies the chain and prints it, and pr.yml checks every reference of every Containerfile
+# and Dockerfile against it); or `unsigned`, the reason the image is admitted without a
 # signature. A FROM of an upstream image missing here fails the bump and bot_merge.py. Stop and
 # ask before changing a key, an anchor or marking an image unsigned (AGENTS.md).
 

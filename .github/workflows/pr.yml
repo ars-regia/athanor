@@ -12,9 +12,10 @@ name: Pull Request
 #   each so they run in parallel: check-static (lint, every verify.py check with
 #   scripts/ci/known-red.txt, kernel profile, Calmo), check-system and check-other (the Python
 #   test directories), check-rust (`cargo test` over the root workspace in the shell rig's build
-#   stage, and cargo-deny); tools pinned by digest. check-anchor: every FROM of a release-anchored
-#   image in the Containerfiles the change touches pins the digest its anchor verifies to
-#   (`bump.py anchor --changed`, ADR-0153); with no Containerfile changed it fetches nothing.
+#   stage, and cargo-deny); tools pinned by digest. check-anchor: when the change touches a
+#   Containerfile, a Dockerfile or keys/upstream, every reference of every build file of the tree
+#   to a release-anchored image pins the digest its anchor verifies to (`bump.py anchor
+#   --changed`, ADR-0153); otherwise it fetches nothing.
 # kernel:  the kernel check (call-kernel.yml) when changes.json selects the kernel.
 # specs:   Spec Build Check (spec-build-check.yml) when changes.json selects the specs.
 # shell:   the visual tests of the shell rig (shell-surfaces.yml) when changes.json selects shell.
@@ -150,7 +151,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Release anchors of the changed Containerfiles (forge/specs/azoth/bump.py)
+      - name: Release anchors of the build files (forge/specs/azoth/bump.py)
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$BASE"

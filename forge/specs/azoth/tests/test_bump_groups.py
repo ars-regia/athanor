@@ -453,38 +453,94 @@ class ReleaseAnchor(unittest.TestCase):
     def test_a_missing_release_directory_is_refused(self):
         self.assertEqual(bump.upstream_problem(f"{self.FEDORA}:45", NEW)[0], bump.SIGNATURE)
 
-    def test_every_from_of_an_anchored_image_must_pin_the_verified_digest(self):
+    def problems(self, text, name="x.Containerfile"):
         fedora_release(self.root, self.home, (NEW,))
-        good, bad = self.root / "good.Containerfile", self.root / "bad.Containerfile"
-        good.write_text(f"FROM {self.FEDORA}:45@{NEW} AS a\nFROM quay.io/other/image:1@{OLD}\nFROM a\n")
-        bad.write_text(f"FROM {self.FEDORA}:45@{OLD} AS a\nFROM --platform=linux/amd64 {self.FEDORA}:latest AS b\n")
-        self.assertEqual(bump.anchor_problems([good]), [])
-        problems = bump.anchor_problems([good, bad])
-        self.assertEqual(len(problems), 2)
-        self.assertIn(f"FROM {self.FEDORA}:45@{OLD}: {self.FEDORA} is admitted only at {NEW}", problems[0])
-        self.assertIn(f"FROM {self.FEDORA}:latest: {self.FEDORA} is admitted only at {NEW}", problems[1])
+        cf = self.root / name
+        cf.write_text(text)
+        return bump.anchor_problems([cf])
 
-    def test_the_changed_command_fails_on_a_changed_containerfile_off_the_anchor(self):
+    def test_a_from_at_the_anchor_digest_passes_and_stages_are_not_images(self):
+        text = f"FROM {self.FEDORA}:45@{NEW} AS a\nFROM quay.io/other/image:1@{OLD}\nFROM a\nCOPY --from=a /x /x\nCOPY --from=0 /y /y\n"
+        self.assertEqual(self.problems(text), [])
+
+    def test_a_from_off_the_anchor_or_unpinned_is_refused(self):
+        problems = self.problems(f"FROM {self.FEDORA}:45@{OLD} AS a\nFROM --platform=linux/amd64 {self.FEDORA}:latest AS b\n")
+        self.assertEqual(len(problems), 2)
+        self.assertIn(f"{self.FEDORA}:45@{OLD}: {self.FEDORA} is admitted only at {NEW}", problems[0])
+        self.assertIn(f"{self.FEDORA}:latest: {self.FEDORA} is admitted only at {NEW}", problems[1])
+
+    def test_an_indented_from_is_read(self):
+        self.assertEqual(len(self.problems(f"   from {self.FEDORA}:45@{OLD}\n")), 1)
+
+    def test_a_from_split_by_a_continuation_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM \\\n  {self.FEDORA}:45@{OLD} \\\n  AS a\n")), 1)
+
+    def test_an_arg_default_is_substituted(self):
+        for ref in ("${B}", "$B", "${C:-" + f"{self.FEDORA}:45@{OLD}" + "}"):
+            with self.subTest(ref=ref):
+                self.assertEqual(len(self.problems(f"ARG B={self.FEDORA}:45@{OLD}\nFROM {ref}\n")), 1)
+        self.assertEqual(self.problems(f"ARG B={self.FEDORA}:45@{NEW}\nFROM ${{B}}\n"), [])
+
+    def test_a_name_left_to_a_variable_is_refused(self):
+        for text in ("ARG B\nFROM ${B}\n", "ARG REG\nFROM ${REG}/fedora:45\n"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.problems(text)), 1)
+        self.assertEqual(self.problems(f"ARG REG\nFROM ${{REG}}/athanor-forge-tier1-repo@{OLD}\n"), [])
+
+    def test_copy_from_an_image_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM scratch\nCOPY --from={self.FEDORA}:45@{OLD} /etc/os-release /x\n")), 1)
+        self.assertEqual(len(self.problems(f"FROM scratch\nADD --chown=0 --from={self.FEDORA}:45 /a /b\n")), 1)
+
+    def test_run_mount_from_an_image_is_read(self):
+        text = f"FROM scratch\nRUN --mount=type=bind,from={self.FEDORA}:45@{OLD},target=/f true\n"
+        self.assertEqual(len(self.problems(text)), 1)
+
+    def test_a_repository_in_upper_case_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM {self.FEDORA.upper()}:45@{OLD}\n")), 1)
+
+    def test_fedora_from_another_registry_is_refused(self):
+        for ref in ("quay.io/fedora/fedora:45", "fedora:45", "docker.io/library/fedora-minimal:45"):
+            with self.subTest(ref=ref):
+                self.assertIn("is admitted only from", self.problems(f"FROM {ref}\n")[0])
+
+    def test_dockerfiles_and_suffixed_names_are_build_files(self):
+        for name in ("Dockerfile", "Containerfile", "Containerfile.rig", "x.containerfile", "a/b/y.Dockerfile"):
+            with self.subTest(name=name):
+                self.assertTrue(bump.is_build_file(name))
+        for name in ("test_containerfile_gpgcheck.py", "containerfiles.md"):
+            with self.subTest(name=name):
+                self.assertFalse(bump.is_build_file(name))
+
+    def files_to_check(self, changed):
+        tree = "Dockerfile\0forge/x.containerfile\0system/Containerfile\0README.md\0"
+        answers = {"diff": "\0".join(changed) + "\0", "ls-files": tree}
+
+        def run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, stdout=answers[argv[3]], stderr="")
+
+        with mock.patch.object(bump.subprocess, "run", side_effect=run):
+            return bump.build_files_to_check("base")
+
+    def test_every_build_file_is_checked_when_one_or_the_anchors_change(self):
+        root = AZOTH.parents[2]
+        every = [root / "Dockerfile", root / "forge/x.containerfile", root / "system/Containerfile"]
+        with mock.patch.object(bump, "UPSTREAM", root / "forge/specs/azoth/keys/upstream"):
+            self.assertEqual(self.files_to_check(["forge/x.containerfile"]), every)
+            self.assertEqual(self.files_to_check(["forge/specs/azoth/keys/upstream/images.toml"]), every)
+            self.assertEqual(self.files_to_check(["README.md"]), [])
+
+    def test_the_changed_command_fails_on_a_reference_off_the_anchor(self):
         fedora_release(self.root, self.home, (NEW,))
-        cf = self.root / "x.Containerfile"
+        cf = self.root / "Dockerfile"
         cf.write_text(f"FROM {self.FEDORA}:45@{OLD}\n")
         argv = ["bump.py", "anchor", "--changed", "base"]
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "changed_containerfiles", lambda base: [cf]):
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: [cf]):
             with self.assertRaises(SystemExit) as raised:
                 bump.main()
         self.assertIn(f"is admitted only at {NEW}", raised.exception.code)
         cf.write_text(f"FROM {self.FEDORA}:45@{NEW}\n")
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "changed_containerfiles", lambda base: [cf]):
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: [cf]):
             bump.main()
-
-    def test_the_changed_containerfiles_come_from_git(self):
-        names = "forge/specs/azoth/builder/Containerfile\0README.md\0system/Containerfile\0"
-        done = subprocess.CompletedProcess([], 0, stdout=names, stderr="")
-        with mock.patch.object(bump.subprocess, "run", return_value=done) as run:
-            changed = bump.changed_containerfiles("base")
-        root = AZOTH.parents[2]
-        self.assertEqual(changed, [root / "forge/specs/azoth/builder/Containerfile", root / "system/Containerfile"])
-        self.assertEqual(run.call_args.args[0][-3:], ["--diff-filter=d", "base", "HEAD"])
 
     def test_a_short_transfer_is_fetched_again_and_then_refused(self):
         class Response:

@@ -16,10 +16,12 @@
                                           keys/upstream/images.toml (ADR-0153) and prints the
                                           manifest digest its FROM lines must pin: the check of a
                                           hand edit of the anchor or of those FROM lines
-    bump.py anchor --changed BASE         every FROM of a release-anchored image in the
-                                          Containerfiles changed since BASE pins its anchor's
-                                          verified digest, else exits non-zero naming each one
-                                          (pr.yml runs it on every pull request)
+    bump.py anchor --changed BASE         when a Containerfile, a Dockerfile or keys/upstream
+                                          changed since BASE, every image reference of every
+                                          Containerfile and Dockerfile of the tree to a
+                                          release-anchored image pins its anchor's verified
+                                          digest, else exits non-zero naming each one (pr.yml
+                                          runs it on every pull request)
 
 Two groups, one pull request each, because they are verified differently
 (docs/architecture/doc_build_ordering.md, O7 and O8):
@@ -108,8 +110,9 @@ BODHI = "https://bodhi.fedoraproject.org/updates/"
 NVR_RE = re.compile(r"^kernel-(\d+\.\d+\.\d+)-(\d+)\.fc(\d+)$")
 CACHY_TAG_RE = re.compile(r"^cachyos-(\d+\.\d+\.\d+)-(\d+)$")
 FROM_RE = re.compile(r"^FROM (\S+?):(\S+?)@(sha256:[0-9a-f]{64})(?: AS \S+)?$", re.M)
-# The image of any FROM line, pinned or not, past its flags.
-FROM_ANY = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)", re.M | re.I)
+# A build-file instruction, and a variable of it: $NAME, ${NAME} or ${NAME:-default}.
+INSTRUCTION = re.compile(r"\s*([A-Za-z]+)\s+(.*)")
+VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?::-([^}]*))?\}|([A-Za-z_]\w*))")
 MANIFEST_ACCEPT = ", ".join(
     [
         "application/vnd.oci.image.index.v1+json",
@@ -588,34 +591,99 @@ def anchored_digest(repo):
         sys.exit(f"{repo}: the release anchor does not verify: {error}")
 
 
-def anchor_problems(containerfiles):
-    """One line per FROM in CONTAINERFILES of a release-anchored image that does not pin the
-    digest its anchor verifies to; each anchor is verified once, and a chain that does not hold
-    exits naming the image and the reason (anchored_digest)."""
+def is_build_file(name):
+    """NAME is a Containerfile or a Dockerfile, whatever its case: `Containerfile`,
+    `Containerfile.<x>` or `<x>.containerfile`."""
+    return re.fullmatch(r"(?:containerfile|dockerfile)(?:\..+)?|.+\.(?:containerfile|dockerfile)", Path(name).name.lower()) is not None
+
+
+def image_references(text):
+    """Every image a build file pulls, lowercase: the image of each FROM that is not an earlier
+    stage or scratch, of each COPY or ADD --from= and of each RUN --mount=...,from=, after line
+    continuations are joined and the ARG defaults declared above it are substituted. A variable
+    with no default is left as it is, for the caller to refuse."""
+    args, stages, found = {}, {"scratch"}, []
+
+    def substitute(word):
+        def value(m):
+            name = m.group(1) or m.group(3)
+            if args.get(name) is not None:
+                return args[name]
+            return m.group(2) if m.group(2) is not None else m.group(0)
+        return VARIABLE.sub(value, word).strip("\"'").lower()
+
+    def image(word):
+        word = substitute(word)
+        if word not in stages and not word.isdigit():
+            found.append(word)
+
+    for line in re.sub(r"\\[ \t]*\r?\n", " ", text).splitlines():
+        m = INSTRUCTION.match(line)
+        if not m or line.lstrip().startswith("#"):
+            continue
+        word, words = m.group(1).upper(), m.group(2).split()
+        if word == "ARG":
+            for name, eq, default in (w.partition("=") for w in words):
+                args[name] = substitute(default) if eq else args.get(name)
+        elif word == "FROM":
+            words = [w for w in words if not w.startswith("--")]
+            if words:
+                image(words[0])
+            if len(words) == 3 and words[1].upper() == "AS":
+                stages.add(words[2].lower())
+        for w in words:
+            if w.lower().startswith("--from=") and word in ("COPY", "ADD"):
+                image(w.split("=", 1)[1])
+            if w.lower().startswith("--mount=") and word == "RUN":
+                for option in w.split("=", 1)[1].split(","):
+                    key, _, val = option.partition("=")
+                    if key.lower() == "from":
+                        image(val)
+    return found
+
+
+def anchor_problems(build_files):
+    """One line per image reference in BUILD_FILES that may be a release-anchored image and does
+    not pin the digest its anchor verifies to (ADR-0153): an anchored repository at another
+    digest or none, a repository named like an anchored one (fedora, fedora-minimal) under a
+    registry the list does not anchor, and a reference whose name a variable with no default
+    leaves unresolved. Each anchor is verified once; a chain that does not hold exits naming the
+    image and the reason (anchored_digest)."""
+    with open(UPSTREAM_IMAGES, "rb") as f:
+        anchors = [repo for repo, entry in tomllib.load(f).items() if is_release(entry)]
+    names = {repo.rsplit("/", 1)[1] for repo in anchors}
     problems, anchored = [], {}
-    for cf in containerfiles:
-        for m in FROM_ANY.finditer(Path(cf).read_text()):
-            image, _, digest = m.group(1).partition("@")
+    for path in build_files:
+        for ref in image_references(Path(path).read_text()):
+            image, _, digest = ref.partition("@")
             repo = re.sub(r":[^/:]*$", "", image)
-            if not is_release(upstream_entry(repo)):
-                continue
-            if repo not in anchored:
-                anchored[repo] = anchored_digest(repo)
-            if digest != anchored[repo]:
-                problems.append(f"{cf}: FROM {m.group(1)}: {repo} is admitted only at {anchored[repo]} (ADR-0153)")
+            name = repo.rsplit("/", 1)[-1]
+            if "$" in name:
+                problems.append(f"{path}: {ref}: the image's name is a variable with no default, so it may be an anchored image (ADR-0153)")
+            elif repo in anchors:
+                if repo not in anchored:
+                    anchored[repo] = anchored_digest(repo)
+                if digest != anchored[repo]:
+                    problems.append(f"{path}: {ref}: {repo} is admitted only at {anchored[repo]} (ADR-0153)")
+            elif name in names:
+                problems.append(f"{path}: {ref}: {name} is admitted only from {', '.join(r for r in anchors if r.endswith('/' + name))} (ADR-0153)")
     return problems
 
 
-def changed_containerfiles(base):
-    """The Containerfiles that exist and differ between BASE and HEAD, as repository paths."""
+def build_files_to_check(base):
+    """Every tracked Containerfile and Dockerfile, as repository paths, when one of them or a file
+    of keys/upstream differs between BASE and HEAD; none otherwise."""
     root = HERE.parents[2]
-    names = subprocess.run(
-        ["git", "-C", str(root), "diff", "--name-only", "-z", "--diff-filter=d", base, "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split("\0")
-    return [root / n for n in names if n and "Containerfile" in Path(n).name]
+
+    def git(*args):
+        out = subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+        return [n for n in out.split("\0") if n]
+
+    upstream = UPSTREAM.relative_to(root).as_posix() + "/"
+    changed = git("diff", "--name-only", "-z", base, "HEAD")
+    if not any(is_build_file(n) or n.startswith(upstream) for n in changed):
+        return []
+    return [root / n for n in git("ls-files", "-z") if is_build_file(n)]
 
 
 def upstream_problem(ref, digest=None):
@@ -903,12 +971,12 @@ def main():
             return cosmic_comp_main(*args[1:3])
         sys.exit(__doc__)
     if len(args) == 3 and args[:2] == ["anchor", "--changed"]:
-        changed = changed_containerfiles(args[2])
-        print(f"Containerfiles changed since {args[2]}: {len(changed)}")
-        problems = anchor_problems(changed)
+        files = build_files_to_check(args[2])
+        print(f"build files checked: {len(files)} (none unless a build file or keys/upstream changed since {args[2]})")
+        problems = anchor_problems(files)
         if problems:
             sys.exit("\n".join(problems))
-        print("every FROM of a release-anchored image pins its verified digest")
+        print("every reference to a release-anchored image pins its verified digest")
         return
     if len(args) == 2 and args[0] == "anchor":
         print(anchored_digest(args[1]))
