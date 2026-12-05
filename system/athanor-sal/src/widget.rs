@@ -984,6 +984,32 @@ pub enum RootRole {
     Dialog,
 }
 
+/// The names of a trusted password field's aids and of the item of its menu that shows its
+/// characters, in the application's language ([`Ui::set_field_aid_names`]): by default GTK's
+/// English names, which its catalog translates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldAidNames {
+    /// The eye while the characters are hidden: GTK's "Show Text".
+    pub show: String,
+    /// The eye while they show: GTK's "Hide Text".
+    pub hide: String,
+    /// The Caps Lock warning, as it reads and is announced: GTK's "Caps Lock is on".
+    pub caps_lock: String,
+    /// The check item of the field's menu that shows and hides them: GTK's "Show Text".
+    pub show_item: String,
+}
+
+impl Default for FieldAidNames {
+    fn default() -> Self {
+        Self {
+            show: "Show Text".into(),
+            hide: "Hide Text".into(),
+            caps_lock: "Caps Lock is on".into(),
+            show_item: "Show Text".into(),
+        }
+    }
+}
+
 /// One window's widgets, theme, reading direction and keyboard focus.
 pub struct Ui {
     pub(crate) widgets: Widgets,
@@ -1022,6 +1048,15 @@ pub struct Ui {
     /// The key that ended a shortcut capture's combination, by its raw code, while it is held:
     /// it does not repeat into the widgets ([`Ui::record_repeat`]).
     pub(crate) held_back: Option<u32>,
+    /// Whether Caps Lock is on, as the driver last heard: see [`Ui::caps_lock_shown`].
+    pub(crate) caps_lock: bool,
+    /// What a trusted password field's aids are named: see [`Ui::set_field_aid_names`].
+    pub(crate) aid_names: FieldAidNames,
+    /// Whether this window has the keyboard, as the driver last told [`Ui::set_caps_lock`].
+    pub(crate) keyboard: bool,
+    /// Whether the Caps Lock warning was announced and still shows: see
+    /// [`Ui::announce_caps_lock`].
+    caps_lock_announced: bool,
     pub(crate) text: TextContext,
     pub(crate) title_bar: Option<WidgetId>,
     /// A modal dialog's widgets: see [`Ui::set_dialog`].
@@ -1090,6 +1125,10 @@ impl Ui {
             focus: None,
             quiet_focus: None,
             held_back: None,
+            caps_lock: false,
+            aid_names: FieldAidNames::default(),
+            keyboard: false,
+            caps_lock_announced: false,
             text: TextContext::default(),
             title_bar: None,
             modal: false,
@@ -1191,12 +1230,134 @@ impl Ui {
     /// technology's SetValue is refused; and it keeps no selection, its selection commands
     /// moving the caret only. [`Ui::set_field_text`] still clears it.
     ///
+    /// It has GTK's PasswordEntry's aids. An eye at its end edge, and the check item Show Text
+    /// of its context menu, show its characters in place of the masks until they are hidden
+    /// again, the field is cleared or emptied, or the focus or the keyboard leaves it; only the
+    /// drawing changes, and AT-SPI, the input method and the menu keep the masks. While it has
+    /// the focus and Caps Lock is on, a warning shows beside the eye. AT-SPI reads the eye as an
+    /// image named Show Text, or Hide Text while the characters show, and the warning as one
+    /// named Caps Lock is on, as GTK's; the names are GTK's English, as the edit menu's are.
+    ///
     /// # Panics
     ///
     /// When `parent` names no widget of this `Ui`.
     pub fn trusted_password(&mut self, parent: WidgetId, name: &str) -> WidgetId {
         let field = TextField::trusted_password(name, self.theme.font_size, self.rtl);
         self.add(parent, Kind::Field(Box::new(field)))
+    }
+
+    /// Shows `text`, dimmed, in field or text area `id` while it is empty, as GTK's entry shows
+    /// its placeholder text; AT-SPI reads it as the field's placeholder. An empty `text` shows
+    /// none. Nothing happens if `id` is not a field or a text area of this `Ui`.
+    pub fn set_placeholder(&mut self, id: WidgetId, text: &str) {
+        if let Some(Kind::Field(field) | Kind::TextArea(field)) =
+            self.widgets.get_mut(id).map(|w| &mut w.kind)
+        {
+            text.clone_into(&mut field.placeholder);
+        }
+    }
+
+    /// Names the aids of this `Ui`'s trusted password fields and the item of their menus that
+    /// shows their characters in the application's language, as its catalog translates GTK's
+    /// English names ([`FieldAidNames`]).
+    pub fn set_field_aid_names(&mut self, names: FieldAidNames) {
+        self.aid_names = names;
+    }
+
+    /// The squares of trusted password field `id`'s aids, from its end edge in: the eye's, then
+    /// the Caps Lock warning's while it shows ([`Ui::caps_lock_shown`]); none for any other
+    /// widget. Each is as wide as the field is high.
+    pub(crate) fn field_aids(&self, id: WidgetId) -> Vec<Rect> {
+        let trusted = self.widgets.get(id).filter(|_| self.is_trusted_field(id));
+        let Some(r) = trusted.map(|w| w.rect) else {
+            return Vec::new();
+        };
+        let count: u8 = if self.caps_lock_shown(id) { 2 } else { 1 };
+        (0..count)
+            .map(|n| {
+                let inward = r.h * f32::from(n);
+                let x = if self.rtl {
+                    r.x + inward
+                } else {
+                    r.x + r.w - r.h - inward
+                };
+                Rect { x, y: r.y, w: r.h, h: r.h }
+            })
+            .collect()
+    }
+
+    /// Whether `(x, y)` falls on the eye of trusted password field `id`.
+    fn on_peek(&self, id: WidgetId, x: f32, y: f32) -> bool {
+        self.field_aids(id).first().is_some_and(|eye| eye.contains(x, y))
+    }
+
+    /// Whether trusted password field `id` shows its characters ([`Ui::trusted_password`]).
+    pub(crate) fn is_peeking(&self, id: WidgetId) -> bool {
+        let kind = self.widgets.get(id).map(|w| &w.kind);
+        matches!(kind, Some(Kind::Field(field)) if field.is_peeking())
+    }
+
+    /// Shows trusted password field `id`'s characters, or hides them, with the focus on it, as
+    /// its eye and the Show Text item of its menu do; whether they changed.
+    pub(crate) fn set_peek(&mut self, id: WidgetId, on: bool) -> bool {
+        self.set_focus(Some(id));
+        if self.focus != Some(id) {
+            return false;
+        }
+        let changed = match self.widgets.get_mut(id).map(|w| &mut w.kind) {
+            Some(Kind::Field(field)) => field.set_peek(on),
+            _ => false,
+        };
+        self.settle_shown();
+        changed
+    }
+
+    /// Hides the characters of the focused field, as when the focus or the keyboard leaves it;
+    /// whether it showed them.
+    pub(crate) fn hide_peek(&mut self) -> bool {
+        let hidden = match self.focus.and_then(|id| self.widgets.get_mut(id)) {
+            Some(Widget { kind: Kind::Field(field), .. }) => field.set_peek(false),
+            _ => false,
+        };
+        self.settle_shown();
+        hidden
+    }
+
+    /// Overwrites what shaped a trusted field's characters unless the focused field still
+    /// shows them ([`crate::text::TextContext::forget_shown`]): only the focused field can.
+    fn settle_shown(&mut self) {
+        if !self.focus.is_some_and(|id| self.is_peeking(id)) {
+            self.text.forget_shown();
+        }
+    }
+
+    /// Caps Lock turned on or off, as the driver hears from the keyboard, told to every window,
+    /// with whether this one has the keyboard; whether a warning shows or hides with it.
+    pub(crate) fn set_caps_lock(&mut self, on: bool, keyboard: bool) -> bool {
+        let changed = self.caps_lock != on;
+        self.caps_lock = on;
+        self.keyboard = keyboard;
+        self.announce_caps_lock();
+        changed && self.focus.is_some_and(|id| self.is_trusted_field(id))
+    }
+
+    /// Announces the Caps Lock warning once as it appears in the window with the keyboard:
+    /// Caps Lock turned on in its focused trusted field, the focus moved into one with it on, or
+    /// the keyboard come to the window. An image that appears is not read, and a window without
+    /// the keyboard is not the one being typed in.
+    fn announce_caps_lock(&mut self) {
+        let warns = self.keyboard && self.focus.is_some_and(|id| self.caps_lock_shown(id));
+        if warns && !self.caps_lock_announced {
+            let warning = self.aid_names.caps_lock.clone();
+            self.announce(&warning, Priority::Polite);
+        }
+        self.caps_lock_announced = warns;
+    }
+
+    /// Whether trusted password field `id` shows its Caps Lock warning: while it has the focus
+    /// and Caps Lock is on, as GTK's PasswordEntry.
+    pub(crate) fn caps_lock_shown(&self, id: WidgetId) -> bool {
+        self.caps_lock && self.focus == Some(id) && self.is_trusted_field(id)
     }
 
     /// Whether `id` is a trusted password field ([`Ui::trusted_password`]); false for a widget
@@ -2227,8 +2388,11 @@ impl Ui {
         self.end_composition();
         // A shortcut capture the focus leaves stops recording, as at Escape.
         self.stop_recording();
+        // A trusted field the focus leaves hides its characters again.
+        self.hide_peek();
         self.focus = to;
         self.quiet_focus = None;
+        self.announce_caps_lock();
     }
 
     /// Ends the input method's composition in the focused field, without its text, as when the
@@ -3140,6 +3304,12 @@ impl Ui {
                 if id.is_none() && self.outside_children(x, y) {
                     return Some(Event::PressedOutside);
                 }
+                // The eye of a trusted password field shows or hides its characters, and
+                // moves no caret.
+                if let Some(id) = id.filter(|&id| self.on_peek(id, x, y)) {
+                    self.set_peek(id, !self.is_peeking(id));
+                    return None;
+                }
                 // A field puts its caret at the press; a slider takes its value from it, and
                 // from the drag that follows.
                 let id = id.filter(|&id| !self.point_in_field(id, x, y, false))?;
@@ -3258,12 +3428,14 @@ impl Ui {
     /// An item that does not apply is insensitive, as in GTK's: Cut, Copy and Delete without a
     /// selection, Paste without text on the clipboard (`can_paste`), Select All in an empty
     /// field, and every item while the input method composes, as the field then takes no edit
-    /// but the composition's.
+    /// but the composition's. A trusted password field's menu ends, as GTK's PasswordEntry's, in
+    /// the check item Show Text, given apart with the state choosing it asks for
+    /// ([`Ui::set_peek`]).
     pub(crate) fn field_menu(
         &self,
         id: WidgetId,
         can_paste: bool,
-    ) -> Option<(Ui, Vec<(WidgetId, Key)>)> {
+    ) -> Option<FieldMenu> {
         let (Kind::Field(field) | Kind::TextArea(field)) = &self.widgets.get(id)?.kind
         else {
             return None;
@@ -3291,7 +3463,12 @@ impl Ui {
             menu.set_sensitive(item, applies);
             items.push((item, key));
         }
-        Some((menu, items))
+        let peek = field.is_trusted().then(|| {
+            menu.add(list, Kind::Separator);
+            let shown = field.is_peeking();
+            (menu.menu_check(list, &self.aid_names.show_item, shown), !shown)
+        });
+        Some((menu, items, peek))
     }
 
     /// Does `key`, an item of field `id`'s context menu, in the field, which takes the focus
@@ -3324,6 +3501,11 @@ impl Ui {
     /// focus there; false if `id` is not a field. The caret stays while the input method
     /// composes, as it is the composition's.
     fn point_in_field(&mut self, id: WidgetId, x: f32, y: f32, extend: bool) -> bool {
+        // A press on a trusted field's eye leaves the caret where it is; a drag over it goes
+        // to the end of the text.
+        if !extend && self.on_peek(id, x, y) {
+            return true;
+        }
         let r = self.widgets[id].rect;
         let (Kind::Field(field) | Kind::TextArea(field)) = &mut self.widgets[id].kind else {
             return false;
@@ -3418,7 +3600,14 @@ impl Ui {
                         field.insert(cx, "\n");
                         true
                     }
-                    Key::Enter => return Some(Event::Activated(id)),
+                    Key::Enter => {
+                        // Submitted, a trusted field's characters hide again: its window may
+                        // stay up, to show the answer, and nothing else hides them then.
+                        if field.set_peek(false) {
+                            cx.forget_shown();
+                        }
+                        return Some(Event::Activated(id));
+                    }
                     Key::Backspace => {
                         field.backspace(cx);
                         true
@@ -3771,6 +3960,7 @@ impl Ui {
             field.move_to_end(&mut self.text);
         }
         field.scroll_to_caret(&mut self.text);
+        self.settle_shown();
         Some(Event::Edited(id))
     }
 }
@@ -3878,6 +4068,10 @@ impl Ui {
         self.set_description(id, Some(button.description()));
     }
 }
+
+/// A field's context menu ([`Ui::field_menu`]): the menu, its edit items with the key each
+/// does, and a trusted password field's Show Text item with the state choosing it asks for.
+pub(crate) type FieldMenu = (Ui, Vec<(WidgetId, Key)>, Option<(WidgetId, bool)>);
 
 #[cfg(test)]
 mod tests {
@@ -5733,7 +5927,7 @@ mod tests {
             None,
             "a cut of the masks deletes nothing"
         );
-        let (menu, items) = ui.field_menu(field, true).expect("a field's menu");
+        let (menu, items, _) = ui.field_menu(field, true).expect("a field's menu");
         for (item, key) in items {
             let enabled = menu.is_sensitive(item);
             match key {
@@ -5807,7 +6001,7 @@ mod tests {
     fn trusted_password_menu_paste_insensitive() {
         let (mut ui, field, _) = trusted("abc");
         ui.key(Key::SelectAll);
-        let (menu, items) = ui.field_menu(field, true).expect("a field's menu");
+        let (menu, items, _) = ui.field_menu(field, true).expect("a field's menu");
         for (item, key) in items {
             if matches!(key, Key::Paste | Key::Copy | Key::Cut) {
                 assert!(!menu.is_sensitive(item), "{key:?} is refused");
@@ -5828,6 +6022,174 @@ mod tests {
         // What is typed next is added at the end, and replaces nothing.
         ui.key(Key::Text("d".into()));
         assert_eq!(ui.password_text(field), Some("abcd"));
+    }
+
+    /// The middle of the eye of trusted password field `field`.
+    fn eye(ui: &Ui, field: WidgetId) -> (f32, f32) {
+        let eye = ui.field_aids(field)[0];
+        (eye.center_x(), eye.y + eye.h / 2.0)
+    }
+
+    #[test]
+    fn the_eye_shows_and_hides_the_characters_and_moves_no_caret() {
+        for rtl in [false, true] {
+            let mut ui = Ui::new("Lock", Theme::default(), rtl);
+            let field = ui.trusted_password(Ui::ROOT, "Password");
+            ui.layout();
+            ui.set_focus(Some(field));
+            ui.key(Key::Text("abc".into()));
+            ui.key(Key::Home);
+            let caret = ui.field_range(field);
+            let (x, y) = eye(&ui, field);
+            let r = ui.widget(field).rect;
+            assert!(r.contains(x, y), "rtl {rtl}: the eye is inside the field");
+            assert_eq!(x < r.center_x(), rtl, "the eye is at the end edge");
+            assert_eq!(ui.pointer_press(x, y, PointerButton::Primary), None);
+            ui.pointer_release(x, y, PointerButton::Primary);
+            assert!(ui.is_peeking(field), "rtl {rtl}: shown");
+            assert_eq!(ui.field_range(field), caret, "rtl {rtl}: the caret stays");
+            assert_eq!(ui.field_text(field), Some("\u{25CF}".repeat(3)), "the masks stay");
+            ui.pointer_press(x, y, PointerButton::Primary);
+            ui.pointer_release(x, y, PointerButton::Primary);
+            assert!(!ui.is_peeking(field), "rtl {rtl}: hidden again");
+        }
+    }
+
+    #[test]
+    fn the_characters_hide_again_when_cleared_emptied_or_left() {
+        let shown = |ui: &mut Ui, field| {
+            assert!(ui.set_peek(field, true));
+            assert!(ui.is_peeking(field));
+        };
+        let (mut ui, field, other) = trusted("ab");
+        shown(&mut ui, field);
+        ui.set_field_text(field, "");
+        assert!(!ui.is_peeking(field), "cleared by the application");
+        ui.key(Key::Text("ab".into()));
+        shown(&mut ui, field);
+        ui.key(Key::Backspace);
+        assert!(ui.is_peeking(field), "one character is left");
+        ui.key(Key::Backspace);
+        assert!(!ui.is_peeking(field), "emptied");
+        ui.key(Key::Text("ab".into()));
+        shown(&mut ui, field);
+        ui.set_focus(Some(other));
+        assert!(!ui.is_peeking(field), "the focus left");
+        shown(&mut ui, field);
+        assert!(ui.keyboard_left(), "the window redraws");
+        assert!(!ui.is_peeking(field), "the keyboard left");
+    }
+
+    #[test]
+    fn only_a_trusted_field_has_aids() {
+        let mut ui = Ui::new("Wi-Fi", Theme::default(), false);
+        let field = ui.password(Ui::ROOT, "Password");
+        let name = ui.field(Ui::ROOT, "Name", "");
+        ui.layout();
+        for id in [field, name] {
+            ui.set_focus(Some(id));
+            ui.key(Key::Text("ab".into()));
+            assert!(ui.field_aids(id).is_empty());
+            assert!(!ui.set_peek(id, true), "nothing to show");
+            assert!(!ui.is_peeking(id));
+            assert!(!ui.set_caps_lock(!ui.caps_lock, true), "no warning to show");
+            let (_, _, peek) = ui.field_menu(id, true).expect("a field's menu");
+            assert_eq!(peek, None, "no Show Text item");
+        }
+    }
+
+    #[test]
+    fn the_menu_of_a_trusted_field_ends_in_show_text() {
+        let (mut ui, field, _) = trusted("ab");
+        let (menu, _, peek) = ui.field_menu(field, true).expect("a field's menu");
+        let (item, on) = peek.expect("a Show Text item");
+        assert!(on, "choosing it shows the characters");
+        let entry = &menu.widget(item).kind;
+        assert!(matches!(
+            entry,
+            Kind::MenuEntry { label, mark: Mark::Check(false) } if label.as_str() == "Show Text"
+        ));
+        ui.set_peek(field, true);
+        let (menu, _, peek) = ui.field_menu(field, true).expect("a field's menu");
+        let (item, on) = peek.expect("a Show Text item");
+        assert!(!on, "choosing it hides them");
+        let entry = &menu.widget(item).kind;
+        assert!(matches!(entry, Kind::MenuEntry { mark: Mark::Check(true), .. }));
+    }
+
+    #[test]
+    fn caps_lock_warns_in_the_focused_trusted_field_only() {
+        let (mut ui, field, other) = trusted("ab");
+        assert_eq!(ui.field_aids(field).len(), 1, "the eye alone");
+        assert!(ui.set_caps_lock(true, true), "the warning shows");
+        assert!(ui.caps_lock_shown(field));
+        let aids = ui.field_aids(field);
+        assert_eq!(aids.len(), 2);
+        assert!(aids[1].x + aids[1].w <= aids[0].x, "the warning is inward of the eye");
+        assert!(!ui.set_caps_lock(true, true), "no change");
+        ui.set_focus(Some(other));
+        assert!(!ui.caps_lock_shown(field), "only with the focus");
+        assert_eq!(ui.field_aids(field).len(), 1);
+        assert!(!ui.set_caps_lock(false, true), "no trusted field has the focus");
+        ui.set_focus(Some(field));
+        assert!(ui.set_caps_lock(true, true));
+        assert!(ui.set_caps_lock(false, true), "the warning hides");
+        assert_eq!(ui.field_aids(field).len(), 1);
+    }
+
+    #[test]
+    fn the_caps_lock_warning_is_announced_as_it_appears() {
+        let (mut ui, field, other) = trusted("ab");
+        ui.set_focus(Some(other));
+        let announced = |ui: &Ui| (ui.announced, ui.announcement().map(|(t, p)| (t.to_owned(), p)));
+        let warning = Some(("Caps Lock is on".to_owned(), Priority::Polite));
+        assert!(!ui.set_caps_lock(true, true));
+        assert_eq!(announced(&ui), (0, None), "no warning outside a trusted field");
+        ui.set_focus(Some(field));
+        assert_eq!(announced(&ui), (1, warning.clone()), "it appears with the focus");
+        ui.set_focus(Some(field));
+        assert!(!ui.set_caps_lock(true, true));
+        assert!(ui.set_caps_lock(false, true));
+        assert_eq!(announced(&ui).0, 1, "nor again, nor as it hides");
+        assert!(ui.set_caps_lock(true, true));
+        assert_eq!(announced(&ui), (2, warning.clone()), "it appears with Caps Lock");
+        // A window without the keyboard shows the warning without announcing it, until the
+        // keyboard comes to it: each window hears of Caps Lock, one is typed in.
+        let (mut away, field, _) = trusted("ab");
+        assert!(away.set_caps_lock(true, false));
+        assert!(away.caps_lock_shown(field));
+        assert_eq!(announced(&away), (0, None), "not without the keyboard");
+        assert!(!away.set_caps_lock(true, true));
+        assert_eq!(announced(&away), (1, warning), "once the keyboard comes");
+    }
+
+    #[test]
+    fn the_aids_and_the_menu_item_take_the_names_the_application_sets() {
+        let (mut ui, field, _) = trusted("ab");
+        ui.set_field_aid_names(FieldAidNames {
+            show: "Mostra il testo".into(),
+            hide: "Nascondi il testo".into(),
+            caps_lock: "Bloc Maiusc attivo".into(),
+            show_item: "_Mostra testo".into(),
+        });
+        ui.set_caps_lock(true, true);
+        assert_eq!(ui.announcement(), Some(("Bloc Maiusc attivo", Priority::Polite)));
+        let (menu, _, peek) = ui.field_menu(field, true).expect("a field's menu");
+        let (item, _) = peek.expect("a Show Text item");
+        let entry = &menu.widget(item).kind;
+        assert!(matches!(
+            entry,
+            Kind::MenuEntry { label, .. } if label.as_str() == "_Mostra testo"
+        ));
+    }
+
+    #[test]
+    fn enter_in_a_trusted_field_hides_its_characters() {
+        let (mut ui, field, _) = trusted("ab");
+        assert!(ui.set_peek(field, true));
+        assert_eq!(ui.key(Key::Enter), Some(Event::Activated(field)));
+        assert!(!ui.is_peeking(field), "submitted, they hide");
+        assert_eq!(ui.password_text(field), Some("ab"), "and stay typed");
     }
 
     #[test]
@@ -5885,7 +6247,7 @@ mod tests {
         ui.layout();
         ui.set_focus(Some(field));
         assert!(!ui.is_trusted_field(field));
-        let (menu, items) = ui.field_menu(field, true).expect("a field's menu");
+        let (menu, items, _) = ui.field_menu(field, true).expect("a field's menu");
         let paste = items.iter().find(|(_, key)| *key == Key::Paste);
         assert!(paste.is_some_and(|(item, _)| menu.is_sensitive(*item)));
         assert_eq!(ui.key(Key::Paste), None);
@@ -6057,7 +6419,7 @@ mod tests {
 
     /// The items of field `id`'s context menu: its label, whether it applies, and its key.
     fn menu_items(ui: &Ui, id: WidgetId, can_paste: bool) -> Vec<(String, bool, Key)> {
-        let (menu, items) = ui
+        let (menu, items, _) = ui
             .field_menu(id, can_paste)
             .expect("a field has a context menu");
         let item = |(item, key): (WidgetId, Key)| match &menu.widget(item).kind {
@@ -6106,7 +6468,7 @@ mod tests {
         ui.compose("x", None);
         assert_eq!(applies(&ui, true), [false; 5]);
         // A separator comes before Select All, as in GTK's menu.
-        let (menu, items) = ui
+        let (menu, items, _) = ui
             .field_menu(name, true)
             .expect("a field has a context menu");
         let list = menu

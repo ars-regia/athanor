@@ -434,7 +434,7 @@ Applied with the approval of this document. Line numbers into code are those of 
   - F-greeter-09 (`docs/architecture/shell-features.md:424`): `partial` until LN19 step 4, then `have`.
   - F-greeter-15 (`shell-features.md:430`): owned by `doc_accessibility.md` (`athanor-osk`). No input method runs in the greeter (LN10), so the slot rule of LN12 does not apply there.
   - The exclusions of LN18 are added as rows with their reasons.
-- **`doc_osd.md`** (the keyboard-layout row at `doc_osd.md:218`): subscribes to the compositor client's `KeyboardLayout` event and shows the layout's short and full name (LN9).
+- **`doc_osd.md`** (the keyboard-layout row `F-osd-11` at `doc_osd.md:218`): subscribes to the compositor client's `KeyboardLayout` event and shows the layout's short and full name (LN9).
 - **`doc_lock_and_prompts.md`**:
   - shows and switches the layout through the compositor client (LN9), and restores at unlock the group that was active when the session locked (LP14, D14);
   - its acceptance (section 5, item 11 of `doc_lock_and_prompts.md`) adds the case of cosmic-comp#2702: "with an IBus engine enabled and holding the keyboard grab, the lock screen receives every key, the password included, and the input method none" (LN12). Its spike L2 and S2 here run the same check, and its spike L14 (switching while locked, LP14) runs with S6 here;

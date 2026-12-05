@@ -45,6 +45,16 @@ pub struct TextContext {
     pub fonts: FontContext,
     /// The scratch space shaping uses.
     pub layouts: LayoutContext<Brush>,
+    /// The scratch space that shapes the characters a trusted password field shows, and nothing
+    /// else, on the heap: [`TextContext::forget_shown`] overwrites all of it in place.
+    shown: Box<LayoutContext<Brush>>,
+    /// The one layout of those characters, shaped into again for every draw, measure and press
+    /// while they show, and overwritten with them: its glyphs name the characters through the
+    /// font, so no other layout of them is made.
+    shown_layout: Box<Layout<Brush>>,
+    /// The size and direction `shown` last shaped characters at, while it holds them: until
+    /// [`TextContext::forget_shown`].
+    shown_at: Option<(f32, bool)>,
     /// The approximate character width of a wrapping label's `max_width_chars`, by font size and
     /// style: each pair is shaped once, for the family set.
     pub(crate) char_widths: Vec<(f32, TextStyle, f32)>,
@@ -89,6 +99,9 @@ impl TextContext {
         Self {
             fonts,
             layouts: LayoutContext::new(),
+            shown: Box::new(LayoutContext::new()),
+            shown_layout: Box::default(),
+            shown_at: None,
             char_widths: Vec::new(),
             latin,
             family: None,
@@ -133,28 +146,128 @@ impl TextContext {
         style: &TextStyle,
         width: Option<f32>,
     ) -> Layout<Brush> {
-        let features: Vec<FontFeature> = style
-            .features
-            .iter()
-            .map(|tag| FontFeature::new(Tag::new(tag), 1))
-            .collect();
-        let mut builder = self
-            .layouts
-            .ranged_builder(&mut self.fonts, text, 1.0, true);
-        builder.push_default(GenericFamily::SansSerif);
-        builder.push_default(StyleProperty::FontSize(size * style.scale));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
-            style.weight,
-        ))));
-        builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
-            &features[..],
-        )));
-        builder.set_base_direction(base_direction(rtl));
-        let mut layout = builder.build(text);
-        layout.set_alignment(Alignment::Start, AlignmentOptions::default());
-        layout.break_all_lines(width);
+        shape(&mut self.layouts, &mut self.fonts, text, size, rtl, style, width)
+    }
+
+    /// Shapes the characters a trusted password field shows, at `size`, into their one layout,
+    /// in the scratch space that shapes nothing else. Before the first since
+    /// [`TextContext::forget_shown`], both are filled as [`TextContext::fill_shown`] does, so
+    /// that their buffers already have room for them: a buffer that grew would free the smaller
+    /// one, with the characters in it.
+    pub(crate) fn layout_shown(&mut self, text: &str, size: f32, rtl: bool) -> &Layout<Brush> {
+        if self.shown_at.is_none() {
+            self.fill_shown(size, rtl);
+        }
+        self.shown_at = Some((size, rtl));
+        let style = TextStyle::default();
+        let layout = &mut *self.shown_layout;
+        shape_into(&mut self.shown, &mut self.fonts, layout, text, size, rtl, &style);
+        finish(layout, None);
         layout
     }
+
+    /// Overwrites the scratch space and the layout that shaped a trusted field's characters,
+    /// once they hide or the field is cleared (doc_lock_and_prompts.md, LP1): the fill of
+    /// [`TextContext::fill_shown`] shaped over every buffer the characters filled, then a new
+    /// space and a new layout written over the old in place, over what shaping does not reach,
+    /// such as the shaper's context around a run. A buffer is freed as it is, so neither step
+    /// alone would do.
+    pub(crate) fn forget_shown(&mut self) {
+        if let Some((size, rtl)) = self.shown_at.take() {
+            self.fill_shown(size, rtl);
+            *self.shown_layout = Layout::default();
+            *self.shown = LayoutContext::new();
+        }
+    }
+
+    /// Shapes, in the scratch space of the characters shown, as many characters as a field
+    /// holds, of the kinds that fill every buffer a field's characters can: a Hebrew letter,
+    /// which makes the bidirectional algorithm run, then paired brackets, which it records one
+    /// by one. Masks alone leave its record of brackets as it was.
+    fn fill_shown(&mut self, size: f32, rtl: bool) {
+        let pairs = crate::Ui::FIELD_MAX_CHARS / 2;
+        let fill: String = std::iter::once('\u{5D0}').chain("()".chars().cycle().take(pairs * 2)).collect();
+        let style = TextStyle::default();
+        let layout = &mut *self.shown_layout;
+        shape_into(&mut self.shown, &mut self.fonts, layout, &fill, size, rtl, &style);
+        finish(layout, None);
+    }
+}
+
+impl Drop for TextContext {
+    fn drop(&mut self) {
+        self.forget_shown();
+    }
+}
+
+/// Shapes one paragraph of `text` with `layouts` in the sans-serif font of `fonts`, as
+/// [`TextContext::layout_at`] describes.
+fn shape(
+    layouts: &mut LayoutContext<Brush>,
+    fonts: &mut FontContext,
+    text: &str,
+    size: f32,
+    rtl: bool,
+    style: &TextStyle,
+    width: Option<f32>,
+) -> Layout<Brush> {
+    let mut layout = Layout::default();
+    shape_into(layouts, fonts, &mut layout, text, size, rtl, style);
+    finish(&mut layout, width);
+    layout
+}
+
+/// Aligns `layout` to its start edge and breaks its lines at `width`, as [`shape`] leaves it.
+fn finish(layout: &mut Layout<Brush>, width: Option<f32>) {
+    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
+    layout.break_all_lines(width);
+}
+
+/// Shapes `text` as [`shape`] does into `layout`, whose buffers are cleared and filled again in
+/// place while they have room: its lines are left to [`finish`].
+fn shape_into(
+    layouts: &mut LayoutContext<Brush>,
+    fonts: &mut FontContext,
+    layout: &mut Layout<Brush>,
+    text: &str,
+    size: f32,
+    rtl: bool,
+    style: &TextStyle,
+) {
+    let features: Vec<FontFeature> = style
+        .features
+        .iter()
+        .map(|tag| FontFeature::new(Tag::new(tag), 1))
+        .collect();
+    let mut builder = layouts.ranged_builder(fonts, text, 1.0, true);
+    builder.push_default(GenericFamily::SansSerif);
+    builder.push_default(StyleProperty::FontSize(size * style.scale));
+    builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
+        style.weight,
+    ))));
+    builder.push_default(StyleProperty::FontFeatures(FontFeatures::from(
+        &features[..],
+    )));
+    builder.set_base_direction(base_direction(rtl));
+    builder.build_into(layout, text);
+}
+
+/// The glyph ids `text` is drawn with in a field, one list for each run it is shaped in, in
+/// the order drawn: what a search of memory for text that was drawn looks for, since a font's
+/// character map turns them back into the text.
+#[doc(hidden)]
+pub fn glyph_runs(text: &str) -> Vec<Vec<u32>> {
+    let mut cx = TextContext::default();
+    let layout = cx.layout(text, 14.0, false, &TextStyle::default());
+    let mut runs = Vec::new();
+    for line in layout.lines() {
+        for item in line.items() {
+            if let parley::PositionedLayoutItem::GlyphRun(run) = item {
+                runs.push(run.positioned_glyphs().map(|g| g.id).collect());
+            }
+        }
+    }
+    runs
 }
 
 fn base_direction(rtl: bool) -> BaseDirection {
@@ -199,6 +312,13 @@ pub struct TextField {
     /// Whether this is a trusted password field, which keeps no selection: its selection
     /// commands move the caret only.
     trusted: bool,
+    /// Whether a trusted password field shows its characters in place of its masks
+    /// ([`TextField::set_peek`]).
+    peek: bool,
+    /// Whether the base reading direction is right to left.
+    rtl: bool,
+    /// The text shown, dimmed, while the field is empty: see [`crate::Ui::set_placeholder`].
+    pub(crate) placeholder: String,
 }
 
 impl TextField {
@@ -218,6 +338,9 @@ impl TextField {
             multiline: false,
             hidden: None,
             trusted: false,
+            peek: false,
+            rtl,
+            placeholder: String::new(),
         }
     }
 
@@ -252,6 +375,64 @@ impl TextField {
         self.hidden.as_ref().map(Secret::as_str)
     }
 
+    /// Whether a trusted password field shows its characters ([`TextField::set_peek`]).
+    pub fn is_peeking(&self) -> bool {
+        self.peek
+    }
+
+    /// Shows a trusted password field's characters in place of its masks, or hides them again,
+    /// as GTK's PasswordEntry does with its peek icon; whether that changed anything. Only what
+    /// is drawn changes: the editor, and through it AT-SPI, the input method and the edit menu,
+    /// keeps the masks, and the characters are shaped from the secret into one layout of the
+    /// text context, overwritten as they hide ([`TextField::peek_layout`]). Any other field
+    /// never shows them.
+    pub(crate) fn set_peek(&mut self, on: bool) -> bool {
+        let on = on && self.trusted;
+        let changed = self.peek != on;
+        self.peek = on;
+        changed
+    }
+
+    /// Hides the characters again once the field is empty: a cleared field starts hidden.
+    fn settle_peek(&mut self) {
+        if self.password_text().is_some_and(str::is_empty) {
+            self.peek = false;
+        }
+    }
+
+    /// The layout of a trusted field's characters while it shows them, shaped from the secret
+    /// each time it is asked for into the one layout of the text context that holds them,
+    /// overwritten as they hide ([`TextContext::forget_shown`]); none while it shows its masks,
+    /// or holds nothing.
+    fn peek_layout<'a>(&self, cx: &'a mut TextContext) -> Option<&'a Layout<Brush>> {
+        let shown = self.hidden.as_ref().filter(|s| self.peek && !s.as_str().is_empty())?;
+        let size = self.editor.get_font_size();
+        Some(cx.layout_shown(shown.as_str(), size, self.rtl))
+    }
+
+    /// The byte of the secret the caret stands before: the editor's caret counts masks.
+    fn peek_caret_byte(&self) -> usize {
+        let shown = self.password_text().unwrap_or_default();
+        let caret = self.editor.raw_selection().focus().index();
+        let chars = self.editor.raw_text().get(..caret).map_or(0, |masks| masks.chars().count());
+        shown.char_indices().nth(chars).map_or(shown.len(), |(byte, _)| byte)
+    }
+
+    /// The layout drawn in the field: the characters while a trusted field shows them
+    /// ([`TextField::set_peek`]), borrowed, never copied; else a copy of the editor's text, its
+    /// masks for a password field.
+    pub(crate) fn drawn_layout<'a>(
+        &mut self,
+        cx: &'a mut TextContext,
+    ) -> std::borrow::Cow<'a, Layout<Brush>> {
+        if self.is_peeking() && self.password_text().is_some_and(|s| !s.is_empty()) {
+            let size = self.editor.get_font_size();
+            let shown = self.password_text().unwrap_or_default();
+            return std::borrow::Cow::Borrowed(cx.layout_shown(shown, size, self.rtl));
+        }
+        std::borrow::Cow::Owned(self.layout(cx).clone())
+    }
+
     /// Applies `edit` to a password field's masks, given one mask for each character of `text`
     /// the field keeps, and the same change to its hidden text: the characters inserted end at
     /// the caret, where every edit of a single-line field leaves it. A change the masks and the
@@ -280,6 +461,10 @@ impl TextField {
         if !agreed || hidden.chars() != after {
             hidden.set("");
             self.editor.set_text("");
+        }
+        self.settle_peek();
+        if !self.peek {
+            cx.forget_shown();
         }
     }
 
@@ -404,6 +589,7 @@ impl TextField {
             let kept = printable(text, false);
             self.editor.set_text(&mask(kept.chars().count()));
             hidden.set(&kept);
+            self.settle_peek();
             return;
         }
         self.editor.set_text(&printable(text, self.multiline));
@@ -619,6 +805,13 @@ impl TextField {
 
     /// Puts the caret at the point of the layout nearest `(x, y)`, as a press does.
     pub(crate) fn press_at(&mut self, cx: &mut TextContext, x: f32, y: f32) {
+        if let Some(layout) = self.peek_layout(cx) {
+            // The point in the characters shown, as the masks before it.
+            let byte = parley::Cursor::from_point(layout, x, y).index();
+            let shown = self.password_text().unwrap_or_default();
+            let chars = shown.get(..byte).map_or(0, |s| s.chars().count());
+            return self.driver(cx).move_to_byte(chars.saturating_mul(MASK.len_utf8()));
+        }
         self.driver(cx).move_to_point(x, y);
     }
 
@@ -648,16 +841,22 @@ impl TextField {
         rtl: bool,
     ) -> (f32, f32) {
         let (offset, multiline) = (self.offset, self.multiline);
-        let layout = self.layout(cx);
+        let (width, height) = match self.peek_layout(cx) {
+            Some(layout) => (layout.width(), layout.height()),
+            None => {
+                let layout = self.layout(cx);
+                (layout.width(), layout.height())
+            }
+        };
         let x = if rtl && !multiline {
-            r.x + r.w - padding - layout.width()
+            r.x + r.w - padding - width
         } else {
             r.x + padding
         };
         let y = if multiline {
             r.y + padding / 2.0 - offset
         } else {
-            r.y + (r.h - layout.height()) / 2.0
+            r.y + (r.h - height) / 2.0
         };
         (x, y)
     }
@@ -679,6 +878,14 @@ impl TextField {
         cx: &mut TextContext,
         width: f32,
     ) -> Option<parley::BoundingBox> {
+        if let Some(layout) = self.peek_layout(cx) {
+            let at = parley::Cursor::from_byte_index(
+                layout,
+                self.peek_caret_byte(),
+                parley::Affinity::Downstream,
+            );
+            return Some(at.geometry(layout, width));
+        }
         let (line, ranges) = self.caret_line(cx);
         // On an empty line (one that holds no more than its newline) the caret is at its start
         // edge: Parley 0.12 draws a right-to-left caret there on the line below.
@@ -701,6 +908,41 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While a trusted field shows its characters, its caret and a press are placed in them, not
+    /// in the masks, which are wider than an `i`; its masks stay its text.
+    #[test]
+    fn a_trusted_field_showing_its_characters_places_its_caret_in_them() {
+        let mut cx = TextContext::default();
+        let mut field = TextField::trusted_password("Password", 15.0, false);
+        field.insert(&mut cx, "iiii");
+        let masked = field.caret(&mut cx, 1.5).map(|b| b.x0);
+        assert!(field.set_peek(true));
+        let shown = field.caret(&mut cx, 1.5).map(|b| b.x0);
+        let width = field.drawn_layout(&mut cx).width();
+        assert!(shown < masked, "{shown:?} {masked:?}");
+        assert_eq!(field.text(), mask(4), "the masks stay");
+        // A press past the characters shown puts the caret after the last of them, where the
+        // masks would have put it after the second.
+        field.press_at(&mut cx, 0.0, 1.0);
+        assert_eq!(field.selection(), Some((0, 0)));
+        field.press_at(&mut cx, width + 1.0, 1.0);
+        let end = 4 * MASK.len_utf8();
+        assert_eq!(field.selection(), Some((end, end)));
+        assert!(field.set_peek(false));
+        assert_eq!(field.caret(&mut cx, 1.5).map(|b| b.x0), masked);
+    }
+
+    /// Only a trusted password field shows its characters.
+    #[test]
+    fn a_plain_password_field_never_shows_its_characters() {
+        let mut cx = TextContext::default();
+        let mut field = TextField::password("Password", 15.0, false);
+        field.insert(&mut cx, "abc");
+        assert!(!field.set_peek(true));
+        assert!(!field.is_peeking());
+        assert_eq!(field.drawn_layout(&mut cx).width(), field.layout(&mut cx).width());
+    }
 
     /// An edit the masks and the hidden text cannot agree on, here one that leaves the caret
     /// before what it inserted, empties both, in either direction: the field never keeps a
