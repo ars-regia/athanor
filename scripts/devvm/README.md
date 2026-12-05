@@ -215,7 +215,12 @@ scripts/devvm/reset.sh             # back to the freshly installed system
 ### Resources
 
 The self-hosted runner guest takes 8 vCPUs and 12 GB (`scripts/runner/runner.env`), this
-VM 4 vCPUs and 8 GB: both together leave the desktop about 11 GB on a 31 GB host.
+VM 4 vCPUs and 8 GB: both together leave the desktop about 11 GB on a 31 GB host. On a host
+where `athanor-runner.service` is active, `start.sh` also starts `runner-watch.sh` in the user
+unit `athanor-devvm-runner-watch`: when a self-hosted runner takes a job, or the runners' state
+cannot be read three times in a row, it shuts the guest down through the QEMU monitor, and
+stops `athanor-devvm` if the guest is still up two minutes later (#1774). Its log is
+`journalctl --user -u athanor-devvm-runner-watch`.
 
 ### What the VM can and cannot show
 

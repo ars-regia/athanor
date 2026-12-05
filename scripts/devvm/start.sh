@@ -49,6 +49,15 @@ systemd-run --user --unit="$UNIT" --collect --quiet \
   -serial chardev:devvm-console \
   -monitor "unix:$STATE/monitor.sock,server,nowait"
 
+# A host with the runner unit also runs the runner guest: runner-watch.sh shuts this VM down
+# when a self-hosted runner takes a job, for the VM's whole life (#1774). BindsTo ends the
+# watch with the VM.
+if systemctl is-active --quiet athanor-runner.service; then
+  systemd-run --user --unit="${UNIT%.service}-runner-watch" --collect --quiet \
+    -p BindsTo="${UNIT%.service}.service" -p After="${UNIT%.service}.service" \
+    bash "$HERE/runner-watch.sh"
+fi
+
 echo "booting; serial console in $STATE/console.log, live at console.sh"
 for _ in $(seq 180); do
   systemctl --user -q is-active "$UNIT" || die "QEMU exited: journalctl --user -u $UNIT"

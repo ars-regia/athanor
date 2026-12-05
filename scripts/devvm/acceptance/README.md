@@ -11,7 +11,8 @@ throwaway registry and throwaway keys. Nothing here touches the project registry
 
 The 31 GB host does not run the CI runner guest (12 GB) and this VM (8 GB) together: on a
 host where `athanor-runner.service` is active, `run.sh` refuses to start while a job is busy
-on a self-hosted runner. Do not dispatch one meanwhile.
+on a self-hosted runner, and `start.sh`'s `runner-watch.sh` shuts the VM down if a job starts
+later (`../README.md`, Resources). Do not dispatch one meanwhile.
 
 The `probes` stage (issue #312) runs `probes.py` on the finished guest: listening sockets and
 firewall zones, `systemd-analyze security` ceilings, SELinux denials since boot, PAM, sysctl
