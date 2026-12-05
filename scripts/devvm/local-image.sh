@@ -16,10 +16,11 @@
 # A clean checkout already built for the same specs skips steps 1 to 3. The tag goes to
 # .scratch/local-image/tag. OWNER (default $REGISTRY_HOST/$GITHUB_REPOSITORY_OWNER, which
 # default to ghcr.io and ars-regia), BUILDER and TIER3 name the
-# published images; without BUILDER the builder is OWNER's latest, run by the digest
-# forge/scripts/resolve_builder_image.sh verified signed by a trusted run of GITHUB_REPOSITORY
-# (default ars-regia/athanor), resolved only when the RPMs are built (#1205). Needs podman,
-# rpm, skopeo, jq, cosign and, for --push-to-vm, gh and the VM.
+# published images; without BUILDER the builder is OWNER's built from this checkout's inputs,
+# run by the digest forge/scripts/check_idempotency.sh verified signed by a trusted run of
+# GITHUB_REPOSITORY (default ars-regia/athanor) (#1205), or, when none is published, the one
+# forge/scripts/builder_image.sh builds from this checkout's flake (#1772). Needs podman, rpm,
+# skopeo, jq, cosign, nix when the builder changed and, for --push-to-vm, gh and the VM.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -68,9 +69,7 @@ image=$REPO
 tag=switch-$(git -C "$ROOT" rev-parse --short HEAD)
 
 # The acceptance registry, as acceptance/images.sh runs it.
-podman container exists "$ACC_REGISTRY_NAME" ||
-    podman run -d --name "$ACC_REGISTRY_NAME" -p "127.0.0.1:$ACC_PORT:5000" docker.io/library/registry:2
-podman start "$ACC_REGISTRY_NAME" > /dev/null
+start_registry
 
 # A clean checkout whose image the registry already holds from the last run, for the same
 # specs, is not built again: the tag names the commit, and the RPMs stay for the notifier.
@@ -83,10 +82,19 @@ else
 
     # 1. The RPMs. A spec with a Source follows the ordinary path, %prep included; one without
     # builds the checkout in place (call-dag-compile.yml, "Compile").
+    # The builder of this checkout, as Spec Build Check picks it: the published one built from the
+    # same inputs, by the digest a trusted run of call-build-builder.yml signed (#1205), else the
+    # one this checkout's flake builds, when the branch changes the builder (#1772).
     if [[ -z $BUILDER ]]; then
-        BUILDER=$(bash "$ROOT/forge/scripts/resolve_builder_image.sh" "$OWNER" latest)
+        (cd "$ROOT/forge" && bash scripts/check_idempotency.sh --package builder --registry "${OWNER%%/*}" \
+            --owner "${OWNER#*/}" --image-name athanor-builder) > "$work/builder.out"
+        if grep -qx 'CACHE_HIT=true' "$work/builder.out"; then
+            BUILDER=$(sed -n 's/^IMAGE=//p' "$work/builder.out")
+        else
+            bash "$ROOT/forge/scripts/builder_image.sh" build "$work/athanor-builder.tar.gz"
+        fi
     fi
-    bash "$ROOT/forge/scripts/retry.sh" podman pull "$BUILDER"
+    BUILDER=$(bash "$ROOT/forge/scripts/builder_image.sh" resolve "$work/athanor-builder.tar.gz" "$BUILDER")
     for spec in "$@"; do
         podman run --rm --security-opt label=disable -e "SPEC_DIR=specs/$spec" \
             -v "$ROOT:/workspace" -w /workspace/forge "$BUILDER" bash -euo pipefail -c '
@@ -134,9 +142,10 @@ else
     mv "$work/tier-digests.new" "$work/tier-digests.json"
 
     # 3. The image. The Containerfile names tier3 in the published repository, by the overlay's
-    # digest: a registries.conf remap serves that repository from the overlay.
-    cp /etc/containers/registries.conf "$work/registries.conf"
-    printf '\n[[registry]]\nprefix = "%s"\nlocation = "%s"\ninsecure = true\n' "$TIER3" "$OVERLAY" >> "$work/registries.conf"
+    # digest: a registries.conf remap serves that repository from the overlay. The file is the
+    # whole configuration, not an addition to the host's, which may have none (#1772): every image
+    # the build reads is named in full.
+    printf '[[registry]]\nprefix = "%s"\nlocation = "%s"\ninsecure = true\n' "$TIER3" "$OVERLAY" > "$work/registries.conf"
     bash "$ROOT/system/kernel-artifacts.sh" require-ready
     CONTAINERS_REGISTRIES_CONF=$work/registries.conf \
         bash "$ROOT/system/build-image.sh" --gpu none --registry "$ACC_REGISTRY" --tag "$tag"
