@@ -15,8 +15,12 @@ failure: each one fails its entry, the run goes on to the next entry, and ends n
 every failed entry, so a broken watch entry is a red run and not a package that silently stops
 updating.
 
-Usage: zero_trust_updater.py REPORT. The bumps are listed in REPORT, which the workflow
-uses as the pull request body; no file means nothing to update.
+Usage: zero_trust_updater.py REPORT [--failures FILE]. The bumps are listed in REPORT, which
+the workflow uses as the pull request body; no file means nothing to update. With --failures
+(#1764), a failed entry does not hold back the bumps that succeeded: the failures are written to
+FILE, one per line, and named in REPORT too, and the run exits 0 so that the workflow opens its
+pull request; its last step, `zero_trust_updater.py --check-failures FILE`, then fails the job,
+naming every failed entry.
 """
 
 import json
@@ -169,7 +173,22 @@ def update_entry(item, fetch, pin):
     return f"| `{os.path.basename(spec)}` | {current} | {latest} | {release_page(repo, tag, host)} |"
 
 
-def main(report, fetch=fetch_json, pin=pin_sources):
+def check_failures(path):
+    """The workflow's last step: non-zero, naming each failed entry, when FILE lists any."""
+    try:
+        with open(path) as f:
+            failed = [line for line in f.read().splitlines() if line]
+    except FileNotFoundError:
+        return 0
+    if not failed:
+        return 0
+    print(f"{len(failed)} watch entries failed:", file=sys.stderr)
+    for line in failed:
+        print(f"  {line}", file=sys.stderr)
+    return 1
+
+
+def main(report, fetch=fetch_json, pin=pin_sources, failures=None):
     with open(WATCH_FILE) as f:
         watch = json.load(f)
     rows = []
@@ -196,6 +215,18 @@ def main(report, fetch=fetch_json, pin=pin_sources):
                 "when the leftmost non-zero version component is unchanged; any other bump "
                 "waits for a review.\n"
             )
+            if failed:
+                f.write(
+                    "\n## Failed entries\n\nThese watch entries failed in the same run and are not "
+                    "bumped here; the run that opened this pull request is red until they are "
+                    "fixed:\n\n"
+                )
+                f.write("".join(f"- `{line}`\n" for line in failed))
+    if failures is not None:
+        os.makedirs(os.path.dirname(failures) or ".", exist_ok=True)
+        with open(failures, "w") as f:
+            f.write("".join(f"{line}\n" for line in failed))
+        return 0
     if failed:
         print(f"{len(failed)} watch entries failed:", file=sys.stderr)
         for line in failed:
@@ -205,6 +236,13 @@ def main(report, fetch=fetch_json, pin=pin_sources):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: zero_trust_updater.py REPORT")
-    sys.exit(main(sys.argv[1]))
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--check-failures":
+        sys.exit(check_failures(args[1]))
+    if len(args) == 1:
+        sys.exit(main(args[0]))
+    if len(args) == 3 and args[1] == "--failures":
+        sys.exit(main(args[0], failures=args[2]))
+    sys.exit(
+        "usage: zero_trust_updater.py REPORT [--failures FILE] | --check-failures FILE"
+    )

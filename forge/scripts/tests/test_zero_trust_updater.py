@@ -221,6 +221,76 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.pinned, ["specs/athanor-two"])
         self.assertIn("athanor-demo.spec", err.getvalue())
 
+    def two_entries_one_failing(self):
+        second = self.root / "specs/athanor-two/athanor-two.spec"
+        second.parent.mkdir(parents=True)
+        second.write_text(SPEC.replace("demo", "two"))
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {"repo": "demo/demo", "spec": "specs/athanor-demo/athanor-demo.spec"},
+                    {"repo": "demo/two", "spec": "specs/athanor-two/athanor-two.spec"},
+                ]
+            )
+        )
+
+        def fetch(url):
+            if "demo/demo" in url:
+                raise OSError("boom")
+            return {"tag_name": "v9.0.0"}
+
+        return second, fetch
+
+    def test_deferred_failures_open_the_pull_request_and_end_red(self):
+        """#1764: the bump that succeeded is staged and reported, and the last step fails."""
+        second, fetch = self.two_entries_one_failing()
+        failures = self.root / "out/failures.txt"
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = updater.main(
+                str(self.report), fetch=fetch, pin=self.pinned.append, failures=str(failures)
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Version:        9.0.0\n", second.read_text())
+        self.assertEqual(self.spec.read_text(), SPEC)
+        report = self.report.read_text()
+        self.assertIn("athanor-two.spec", report)
+        self.assertIn("## Failed entries", report)
+        self.assertIn("specs/athanor-demo/athanor-demo.spec: boom", report)
+        self.assertEqual(
+            failures.read_text(), "specs/athanor-demo/athanor-demo.spec: boom\n"
+        )
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(updater.check_failures(str(failures)), 1)
+        self.assertIn("specs/athanor-demo/athanor-demo.spec: boom", err.getvalue())
+
+    def test_deferred_failures_without_a_bump_open_nothing_and_end_red(self):
+        failures = self.root / "failures.txt"
+
+        def fetch(url):
+            raise OSError("boom")
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = updater.main(
+                str(self.report), fetch=fetch, pin=self.pinned.append, failures=str(failures)
+            )
+        self.assertEqual(code, 0)
+        self.assertFalse(self.report.exists())
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(updater.check_failures(str(failures)), 1)
+
+    def test_no_failure_leaves_the_last_step_green(self):
+        failures = self.root / "failures.txt"
+        updater.main(
+            str(self.report),
+            fetch=lambda url: {"tag_name": "v1.7.1"},
+            pin=self.pinned.append,
+            failures=str(failures),
+        )
+        self.assertEqual(failures.read_text(), "")
+        self.assertNotIn("Failed entries", self.report.read_text())
+        self.assertEqual(updater.check_failures(str(failures)), 0)
+        self.assertEqual(updater.check_failures(str(self.root / "absent.txt")), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
