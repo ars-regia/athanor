@@ -117,9 +117,10 @@ fn confined(state_home: &Path, config_home: &Path) -> Result<Outcome, Box<dyn Er
 
 /// Moves each of [`STATE`] that `config` holds into a new directory beside the link, then
 /// exchanges the two names and removes the link. The link stays in place until every entry has
-/// moved, and a step that fails puts the entries back, so the account is then as it was. Only a
-/// run killed part way leaves entries in the staging directory, which the next run fills
-/// further.
+/// moved, and a step that fails puts the entries back. One whose name the configuration
+/// directory holds again is not put back: it stays in the staging directory, and the error
+/// says so. A run killed part way leaves its entries there too, and the next run fills the
+/// directory further.
 fn migrate(state_home: &Path, config: &Path) -> Result<usize, Box<dyn Error>> {
     let link = state_home.join(NAME);
     let staging = state_home.join(STAGING);
@@ -149,8 +150,14 @@ fn migrate(state_home: &Path, config: &Path) -> Result<usize, Box<dyn Error>> {
     let moved = match exchanged {
         Ok(moved) => moved,
         Err(err) => {
-            put_back(config, &staging);
-            return Err(err);
+            return Err(match put_back(config, &staging) {
+                0 => err,
+                left => format!(
+                    "{err}; {left} of the state entries stay in {}",
+                    staging.display()
+                )
+                .into(),
+            });
         }
     };
     // The staging name holds the link now, and the directory is in place whatever happens here.
@@ -186,22 +193,34 @@ fn stage(config: &Path, staging: &Path) -> Result<usize, Box<dyn Error>> {
 }
 
 /// After a step that failed: each entry in `staging` goes back where it was, and the empty
-/// staging directory is removed. An entry that cannot go back stays in `staging`, named in the
-/// journal, where the next run finds it.
-fn put_back(config: &Path, staging: &Path) {
-    for name in STATE {
-        let (from, to) = (staging.join(name), config.join(name));
-        match fs::rename(&from, &to) {
-            Ok(()) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::error!(%error, from = %from.display(), to = %to.display(), "a state entry could not be put back");
+/// staging directory is removed. An entry whose name the configuration directory holds again
+/// replaces nothing: it stays in `staging`, named in the journal, where the next run finds it.
+/// The number of entries left there.
+fn put_back(config: &Path, staging: &Path) -> usize {
+    let left = STATE
+        .iter()
+        .filter(|name| {
+            let (from, to) = (staging.join(name), config.join(name));
+            if from.symlink_metadata().is_err() {
+                return false;
             }
+            let back = if to.symlink_metadata().is_ok() {
+                Err(std::io::Error::from(ErrorKind::AlreadyExists))
+            } else {
+                fs::rename(&from, &to)
+            };
+            back.inspect_err(|error| {
+                tracing::error!(%error, from = %from.display(), to = %to.display(), "a state entry could not be put back");
+            })
+            .is_err()
+        })
+        .count();
+    if left == 0 {
+        if let Err(error) = fs::remove_dir(staging) {
+            tracing::warn!(%error, staging = %staging.display(), "the staging directory is left in place");
         }
     }
-    if let Err(error) = fs::remove_dir(staging) {
-        tracing::warn!(%error, staging = %staging.display(), "the staging directory is left in place");
-    }
+    left
 }
 
 #[cfg(test)]
@@ -372,6 +391,12 @@ mod tests {
         let refused = migrate(&state_home, &config).expect_err("a collision");
         assert!(
             refused.to_string().contains("both hold entries"),
+            "{refused}"
+        );
+        assert!(
+            refused
+                .to_string()
+                .contains("1 of the state entries stay in"),
             "{refused}"
         );
         assert!(state_home
