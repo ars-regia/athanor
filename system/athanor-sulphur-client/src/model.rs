@@ -169,6 +169,9 @@ pub enum Event {
     AidGesture(KeyboardAid),
     /// The compositor turned the aid off itself.
     AidOff(KeyboardAid),
+    /// The touchpad key turned the touchpads on (`true`) or off, under athanor-sulphur
+    /// (`Client::watch_touchpad`).
+    Touchpad(bool),
 }
 
 #[derive(Debug, PartialEq, Eq)]

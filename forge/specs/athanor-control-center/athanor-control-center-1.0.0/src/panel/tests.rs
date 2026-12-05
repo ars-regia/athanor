@@ -148,6 +148,7 @@ fn wifi_state() -> NetworkState {
         }),
         vpns: Vec::new(),
         airplane: false,
+        hardware_blocked: false,
         refused: 0,
     }
 }

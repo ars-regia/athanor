@@ -78,6 +78,52 @@ pub(crate) fn key_at(
     Ok(None)
 }
 
+/// cosmic-comp's component and its key of the touchpad's override (doc_osd.md OD2, M23).
+const COMPOSITOR: &str = "com.system76.CosmicComp";
+const TOUCHPAD_OVERRIDE: &str = "input_touchpad_override";
+/// cosmic-comp's `TouchpadOverride` values as cosmic-config writes them: `ForceDisable` while
+/// the touchpad is off, read from cosmic-comp's strings, so inferred (spike O8); `None`, as
+/// cosmic-osd writes, while it is not overridden.
+const FORCE_DISABLE: &str = "ForceDisable";
+const NOT_OVERRIDDEN: &str = "None";
+
+/// The touchpad key in cosmic-comp's session (doc_osd.md OD2, M23): reads cosmic-comp's
+/// `input_touchpad_override`, the user's copy first, then each `cosmic` directory of
+/// `XDG_DATA_DIRS`, writes the opposite value to the user's copy, as `cosmic-osd touchpad`
+/// does, and returns whether the touchpad is now on. A missing key is not overridden.
+pub fn toggle_touchpad_override() -> io::Result<bool> {
+    let user = user_dir().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "neither XDG_CONFIG_HOME nor HOME is set",
+        )
+    })?;
+    toggle_in(&user, &system_dirs())
+}
+
+/// [`toggle_touchpad_override`] with the user's and the system's `cosmic` directories.
+fn toggle_in(user: &Path, system: &[PathBuf]) -> io::Result<bool> {
+    let dirs: Vec<PathBuf> = std::iter::once(user.to_owned())
+        .chain(system.iter().cloned())
+        .collect();
+    let off = key(&dirs, COMPOSITOR, TOUCHPAD_OVERRIDE)?
+        .is_some_and(|value| value.trim() == FORCE_DISABLE);
+    let dir = component(user, COMPOSITOR);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(TOUCHPAD_OVERRIDE);
+    // A rename over a link would replace it with a file: a link the user made, such as a
+    // dotfile manager's, is left as it is and the key does nothing.
+    if std::fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: a symbolic link; left as it is", path.display()),
+        ));
+    }
+    let value = if off { NOT_OVERRIDDEN } else { FORCE_DISABLE };
+    athanor_layout::atomic::write_atomically(&path, value)?;
+    Ok(off)
+}
+
 /// Opened without blocking, so that a FIFO or a device never hangs the client.
 fn read(path: &Path) -> io::Result<String> {
     let file = OpenOptions::new()
@@ -104,6 +150,41 @@ fn read(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The touchpad key in cosmic-comp's session turns a missing override into the off value
+    /// and back, and reads the user's copy before the system's (doc_osd.md acceptance item 20).
+    #[test]
+    fn the_touchpad_override_toggles_from_the_users_copy_first() {
+        let root =
+            std::env::temp_dir().join(format!("athanor-touchpad-override-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (user, system) = (root.join("config/cosmic"), root.join("data/cosmic"));
+        let user_key = component(&user, COMPOSITOR).join(TOUCHPAD_OVERRIDE);
+        let read = |path: &Path| std::fs::read_to_string(path).expect("the user's copy");
+        let system_dirs = [system.clone()];
+        assert!(!toggle_in(&user, &system_dirs).expect("toggle"), "a missing key: off");
+        assert_eq!(read(&user_key), FORCE_DISABLE);
+        assert!(toggle_in(&user, &system_dirs).expect("toggle"), "and on again");
+        assert_eq!(read(&user_key), NOT_OVERRIDDEN);
+        // The system's copy says off; the user's, read first, says not overridden.
+        let system_key = component(&system, COMPOSITOR).join(TOUCHPAD_OVERRIDE);
+        std::fs::create_dir_all(system_key.parent().expect("parent")).expect("system");
+        std::fs::write(&system_key, FORCE_DISABLE).expect("system key");
+        assert!(!toggle_in(&user, &system_dirs).expect("toggle"), "the user's copy wins");
+        std::fs::remove_file(&user_key).expect("remove the user's copy");
+        assert!(toggle_in(&user, &system_dirs).expect("toggle"), "the system's copy, off");
+        assert_eq!(read(&user_key), NOT_OVERRIDDEN);
+        // A user's copy that is a link is neither followed for the write nor replaced.
+        let target = root.join("dotfiles-override");
+        std::fs::write(&target, NOT_OVERRIDDEN).expect("target");
+        std::fs::remove_file(&user_key).expect("remove the user's copy");
+        std::os::unix::fs::symlink(&target, &user_key).expect("link");
+        assert!(toggle_in(&user, &system_dirs).is_err(), "a link is refused");
+        let kept = std::fs::symlink_metadata(&user_key).expect("link");
+        assert!(kept.file_type().is_symlink(), "the link is kept");
+        assert_eq!(read(&target), NOT_OVERRIDDEN);
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     /// Only a missing copy lets a lower directory answer; any other failure is the caller's.
     #[test]

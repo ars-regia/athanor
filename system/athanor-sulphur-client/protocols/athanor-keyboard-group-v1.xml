@@ -93,7 +93,8 @@
       <description summary="change the active layout group">
         Makes group the active layout group. Every keyboard group object of the keyboard is
         then sent the group event, and the client with the keyboard focus wl_keyboard.modifiers
-        with the new group. A group at or beyond the number of groups of the keymap is ignored.
+        with the new group. A group at or beyond the number of groups of the keymap is ignored,
+        and so is the request of a client the compositor does not let switch the group.
       </description>
       <arg name="group" type="uint"/>
     </request>
