@@ -332,9 +332,15 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             node.set_scroll_y_max(f64::from((ui.content_height(id) - height).max(0.0)));
             node
         }
-        Kind::List { name, .. } => {
+        Kind::List { name, grid, .. } => {
             let mut node = Node::new(Role::ListBox);
             node.set_label(name.as_str());
+            // A grid reflows: its tiles are read by their place in the set, not by a column. Its
+            // tiles run along rows, as GTK's horizontal FlowBox says of its own.
+            if grid.is_some() {
+                node.set_size_of_set(ui.visible_children(id).len());
+                node.set_orientation(Orientation::Horizontal);
+            }
             node
         }
         Kind::ListRow(text) => {
@@ -345,6 +351,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             let in_list = |&list: &WidgetId| matches!(ui.widget(list).kind, Kind::List { .. });
             if let Some(list) = widget.parent.filter(in_list) {
                 node.set_selected(ui.selected(list) == Some(id));
+            }
+            if let Some((at, _)) = ui.grid_position(id) {
+                node.set_position_in_set(at);
             }
             node.add_action(Action::Click);
             node

@@ -1,0 +1,60 @@
+[Unit]
+Description=Athanor application library
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_launcher.md
+# Enabled by hand until the switch (doc_launcher.md, LA12): systemctl --user enable --now
+# athanor-library. The session bus also starts it through os.athanor.Library1 (LA8).
+After=graphical-session.target athanor-desktop.service
+Requisite=athanor-desktop.service
+PartOf=graphical-session.target
+# The library counts its own failures and runs without groups, favourites and usage after
+# five in ten minutes (doc_shell.md, SH8); this is only the outer backstop.
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=notify
+BusName=os.athanor.Library1
+ExecStart=/usr/bin/athanor-library
+ExecStopPost=/usr/bin/athanor-library --record-exit
+TimeoutStartSec=20s
+Restart=on-failure
+# A surface (doc_session.md, SN6), as the launcher.
+RestartSec=100ms
+Slice=session.slice
+Environment=XDG_CACHE_HOME=%C/athanor-library
+CacheDirectory=athanor-library
+# Budget 64 MB PSS at rest (doc_launcher.md, open doubt 4). MemoryHigh throttles well above
+# it; MemoryMax is the hard cap for an icon theme loaded at once.
+MemoryHigh=128M
+MemoryMax=256M
+
+# The failure record survives a stop, and "athanor" holds the launch sockets of BR2 under
+# ProtectSystem=strict. "dconf" because the library reads the appearance through GSettings,
+# as the launcher does.
+RuntimeDirectory=athanor-library athanor dconf
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# ~/.local/state/athanor/search/usage.json, the launcher's usage, which Frequent reads and a
+# launch from the library records (LA3, LA7).
+StateDirectory=athanor/search
+# ~/.config/athanor: the dock's favourites (BR7) and the library's groups under library/.
+ConfigurationDirectory=athanor
+
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+SystemCallFilter=@system-service
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Wayland, D-Bus and journald over Unix sockets; the library never reaches the network (LA9),
+# and Landlock says so again.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=athanor-session.target

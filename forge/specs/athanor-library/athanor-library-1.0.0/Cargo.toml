@@ -1,0 +1,25 @@
+[package]
+name = "athanor-library"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The Athanor application library: every application in a grid, by view and by group, on one layer-shell surface (doc_launcher.md, LA7)"
+authors = ["Athanor Forge <forge@athanor.os>"]
+
+[dependencies]
+athanor-sal = { path = "../../../../system/athanor-sal" }
+# The compositor's client without its GTK half, only to launch: its socket in Sal's loop.
+athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop"] }
+athanor-i18n = { path = "../../../../system/athanor-i18n" }
+athanor-layout = { path = "../../../../system/athanor-layout" }
+athanor-search = { path = "../../../../system/athanor-search" }
+athanor-style = { path = "../../../../system/athanor-style", default-features = false }
+athanor-unit = { path = "../../../../system/athanor-unit" }
+gio = { workspace = true }
+gio-unix = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+wayland-client = { workspace = true }
+
+[lints]
+workspace = true

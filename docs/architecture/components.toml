@@ -265,6 +265,15 @@ item = "LA1"
 purpose = "The Athanor launcher"
 
 [[component]]
+path = "forge/specs/athanor-library"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_launcher.md"
+item = "LA7"
+purpose = "The Athanor application library"
+
+[[component]]
 path = "forge/specs/athanor-sulphur"
 kind = "rpm spec"
 area = "shell"
