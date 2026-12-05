@@ -184,6 +184,8 @@ if $push; then
     # plain-HTTP registry, and each later upgrade reads from it. The signature stays required.
     guest_ssh "printf '[[registry]]\nlocation = \"${ACC_REGISTRY%%/*}\"\ninsecure = true\n' | sudo tee /etc/containers/registries.conf.d/50-acceptance.conf > /dev/null"
     trust_tag "$tag" "$keys/switch.pub"
+    # The link that keeps sshd on across the switch, as upgrade.sh adds it (#1677).
+    guest_ssh sudo systemctl add-wants graphical.target sshd.service
     guest_ssh sudo bootc switch --enforce-container-sigpolicy --transport registry "$REPO:$tag"
     # Before the reboot: ostree merges /etc into the staged deployment on the way down.
     restore_policy

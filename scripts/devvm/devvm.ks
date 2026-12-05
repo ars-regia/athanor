@@ -46,6 +46,10 @@ echo '@USER@ ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/90-devvm
 # ssh.sh arrives from slirp's gateway, 10.0.2.2. The public zone has no ssh (ADR-0089), so the
 # host is bound to the home zone, which keeps it (ADR-0116).
 firewall-offline-cmd --zone=home --add-source=10.0.2.2
+# sshd stays on across a switch to an image whose preset turns it off: bootc's /etc merge keeps
+# a link the image's default /etc lacks, not the multi-user.target one `services` writes (ADR-0142
+# point 3, #1677). The product image's default is unchanged.
+systemctl add-wants graphical.target sshd.service
 chmod 0440 /etc/sudoers.d/90-devvm
 if [ -c /dev/ttyS0 ]; then
     echo "Athanor devvm kickstart finished" > /dev/ttyS0
