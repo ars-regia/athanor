@@ -5720,6 +5720,7 @@ SESSION_UNITS = {
     "athanor-polkit-agent.service": ("guard", True, "preset"),
     "athanor-wallpaper.service": ("surface", True, "preset"),
     "athanor-launcher.service": ("surface", True, "activated"),
+    "athanor-library.service": ("surface", True, "activated"),
     "athanor-control-center.service": ("surface", True, "activated"),
     "athanor-settings.service": ("surface", True, "activated"),
     # Started by nothing until its bus service file comes with doc_osd.md's retirement step
@@ -5803,6 +5804,8 @@ SESSION_EXEMPT = {
     ("athanor-polkit-agent.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
         "installed and not enabled until its preset in cosmic-osd's retirement (doc_lock_and_prompts.md, LP11 and LP18 step 5)",
     ("athanor-launcher.service", ACTIVATED_INSTALL):
+        "enabled by hand until the switch (doc_launcher.md, LA12)",
+    ("athanor-library.service", ACTIVATED_INSTALL):
         "enabled by hand until the switch (doc_launcher.md, LA12)",
     ("athanor-control-center.service", ACTIVATED_INSTALL):
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
@@ -7348,7 +7351,7 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-92", None, 1):
+    ("doc_software.md", "forge/config/packages.json", "2-94", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each

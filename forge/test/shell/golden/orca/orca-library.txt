@@ -1,0 +1,12 @@
+Screen reader on.
+Search applications entry
+opens popup
+Applications List with 2 items
+CC Window
+tab
+Views List with 3 items
+All
+tab
+Applications List with 2 items
+CC Window
+Screen reader off.

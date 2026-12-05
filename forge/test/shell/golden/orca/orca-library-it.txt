@@ -1,0 +1,12 @@
+Lettore schermo attivo.
+Cerca applicazioni campo inserimento
+apre un popup
+Applicazioni Elenco con 2 voci
+CC Window
+tabulazione
+Viste Elenco con 3 voci
+Tutte
+tabulazione
+Applicazioni Elenco con 2 voci
+CC Window
+Lettore schermo disattivato.
