@@ -602,6 +602,13 @@ impl Greeter {
             Ask::UserName => (ui.field(row, &tr("User name"), ""), false),
             Ask::Question(text, false) => (ui.field(row, text, ""), false),
         };
+        // The GTK greeter's placeholders, in its catalog. The trusted field's aids keep GTK's
+        // own names (Sal's default), as the GTK greeter, which loads no GTK catalog, said them.
+        match &self.ask {
+            Ask::Password(_) => ui.set_placeholder(field, &tr("Password")),
+            Ask::UserName => ui.set_placeholder(field, &tr("User name")),
+            Ask::Question(..) => {}
+        }
         ui.set_fill(field, true);
         let session = if self.checked.sessions().len() > 1 {
             let image = self.icon("view-more-symbolic", ICON)?;

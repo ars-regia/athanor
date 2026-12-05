@@ -129,7 +129,7 @@ msgstr ""
 msgid "Signed with a key of the policy in force"
 msgstr ""
 
-#: src/ui.rs:331 src/ui.rs:487 src/ui.rs:681
+#: src/ui.rs:331 src/ui.rs:487 src/ui.rs:688
 msgid "Other user"
 msgstr ""
 
@@ -157,61 +157,65 @@ msgstr ""
 msgid "Back to the list"
 msgstr ""
 
-#: src/ui.rs:602
+#: src/ui.rs:602 src/ui.rs:609
 msgid "User name"
 msgstr ""
 
 #: src/ui.rs:608
+msgid "Password"
+msgstr ""
+
+#: src/ui.rs:615
 msgid "Session"
 msgstr ""
 
-#: src/ui.rs:618
+#: src/ui.rs:625
 msgid "Sign in"
 msgstr ""
 
-#: src/ui.rs:620
+#: src/ui.rs:627
 msgid "Cancel"
 msgstr ""
 
-#: src/ui.rs:647
+#: src/ui.rs:654
 msgid "%A %-d %B"
 msgstr ""
 
-#: src/ui.rs:746
+#: src/ui.rs:753
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr ""
 
-#: src/ui.rs:856
+#: src/ui.rs:863
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr ""
 
-#: src/ui.rs:873
+#: src/ui.rs:880
 msgid "Signing in…"
 msgstr ""
 
-#: src/ui.rs:963
+#: src/ui.rs:970
 msgid "Sign-in was cancelled."
 msgstr ""
 
-#: src/ui.rs:972
+#: src/ui.rs:979
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr ""
 
-#: src/ui.rs:1354
+#: src/ui.rs:1361
 #, rust-format
 msgid "Password for {name}"
 msgstr ""
 
-#: src/ui.rs:1360
+#: src/ui.rs:1367
 msgid "Athanor"
 msgstr ""
 
-#: src/ui.rs:1361
+#: src/ui.rs:1368
 msgid "Athanor on cosmic-comp"
 msgstr ""
 
-#: src/ui.rs:1369
+#: src/ui.rs:1376
 msgid "Workspace overview and Alt+Tab"
 msgstr ""
