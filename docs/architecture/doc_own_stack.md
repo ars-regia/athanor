@@ -2130,7 +2130,7 @@ compositor and that the own compositor did not yet offer:
     section 7, and decisions 7, 10 and 11; proposed on 2026-11-18, approved by the maintainer on 2026-11-21
     with the pull request that records it). This decision specifies the part of OS11's stage 2 that the file
     manager and its chooser need; the rest of stage 2 stays a direction. Sal as it is at
-    `89753530b`: a retained tree of widgets under generational ids (`system/athanor-sal/src/widget.rs:36`),
+    `89753530b`: a retained tree of widgets under generational ids (`system/athanor-sal/src/widget.rs#WidgetId`),
     one focused widget walked in tree order and by the arrows over laid-out boxes
     (`system/athanor-sal/src/focus.rs:10`, `:132`), a vertical scroll that measures every child
     (`system/athanor-sal/src/widget.rs#Ui::measure`), a list that chooses one row, a clipboard of

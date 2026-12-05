@@ -1,0 +1,7 @@
+# Applications Bazaar never shows in search or browsing (the image's Flatpak is untouched).
+blocklists:
+  - priority: 0
+    block:
+      # The image ships Bazaar as an RPM; the Flathub build is the not-sandboxed channel that
+      # A2-28 excluded and would be a second copy with its own update path.
+      - io.github.kolunmi.Bazaar

@@ -2291,13 +2291,13 @@ def image_policy_problems(root=None):
 # Packages the image no longer ships (maintainer decision A2-10, issue #149). The check
 # reads what the image would contain: the manifest, every install and enable in the
 # Containerfile and the kickstart, the preset files, and the Requires of shipped specs.
-# cosmic-store is not listed: it stays until Software ships, as the only graphical way to
-# install an application (doc_software.md, decision 5). QEMU is not listed either: the
+# cosmic-store left with Bazaar, which replaced it (doc_software.md, section 10.1); no
+# other package requires it. QEMU is not listed either: the
 # self-hosted runner and the development VM run it from the image (ADR-0091), but the
 # qemu-kvm metapackage stays out.
 REMOVED_PACKAGES = {
     "antigravity", "astro-toolchain", "cargo-tools", "ide-bootstrap", "qa",
-    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player",
+    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player", "cosmic-store",
     "foot", "swaybg", "swaylock", "Thunar", "thunar-archive-plugin", "thunar-volman",
     "virt-manager", "qemu-kvm", "compiler-rt",
 }
@@ -5177,6 +5177,7 @@ OWN_LICENCE = "GPL-3.0-or-later"
 # other spec, every Cargo.toml and every nfpm `license:` field is our own code and
 # must say OWN_LICENCE.
 UPSTREAM_SPECS = {
+    "forge/specs/athanor-bazaar/athanor-bazaar.spec",
     "forge/specs/athanor-cliphist/athanor-cliphist.spec",
     "forge/specs/athanor-dart-sass/athanor-dart-sass.spec",
     "forge/specs/athanor-matugen/athanor-matugen.spec",
@@ -5726,6 +5727,7 @@ SESSION_UNITS = {
     "athanor-polkit-agent.service": ("guard", True, "preset"),
     "athanor-wallpaper.service": ("surface", True, "preset"),
     "athanor-launcher.service": ("surface", True, "activated"),
+    "athanor-library.service": ("surface", True, "activated"),
     "athanor-control-center.service": ("surface", True, "activated"),
     "athanor-settings.service": ("surface", True, "activated"),
     # Started by nothing until its bus service file comes with doc_osd.md's retirement step
@@ -5809,6 +5811,8 @@ SESSION_EXEMPT = {
     ("athanor-polkit-agent.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
         "installed and not enabled until its preset in cosmic-osd's retirement (doc_lock_and_prompts.md, LP11 and LP18 step 5)",
     ("athanor-launcher.service", ACTIVATED_INSTALL):
+        "enabled by hand until the switch (doc_launcher.md, LA12)",
+    ("athanor-library.service", ACTIVATED_INSTALL):
         "enabled by hand until the switch (doc_launcher.md, LA12)",
     ("athanor-control-center.service", ACTIVATED_INSTALL):
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
@@ -7354,7 +7358,7 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-92", None, 1):
+    ("doc_software.md", "forge/config/packages.json", "2-96", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
@@ -7393,10 +7397,7 @@ LINE_CITATIONS_AMBIGUOUS = {
     ("doc_osd.md", "power.rs"): 2,
     ("doc_osd.md", "src/keyboard_group.rs"): 1,
     ("doc_osd.md", "src/main.rs"): 2,
-    ("doc_osd.md", "src/render.rs"): 1,
     ("doc_osd.md", "src/shortcuts.rs"): 1,
-    ("doc_osd.md", "src/text.rs"): 1,
-    ("doc_osd.md", "src/theme.rs"): 1,
     ("doc_overview.md", "src/main.rs"): 3,
     ("doc_overview.md", "src/state.rs"): 1,
     ("doc_portal.md", "main.rs"): 1,
@@ -10754,6 +10755,59 @@ def workspace_dep_problems(root):
 def check_workspace_deps():
     r = Result()
     for problem in workspace_dep_problems(ROOT):
+        r.fail(problem)
+    return r
+
+
+# Tracked files that carry merge-conflict markers as data, by path, with the issue that keeps them
+# (#1766): the list only shrinks. Empty: no tracked file needs one.
+CONFLICT_MARKERS_ALLOWED = {}
+# Seven characters by default, more under a `conflict-marker-size` attribute; git writes a space
+# before the label, and a tab is accepted too.
+CONFLICT_OPEN_CLOSE = re.compile(r"^(<{7,}|>{7,}|\|{7,})([ \t]|$)")
+CONFLICT_SEPARATOR = re.compile(r"^={7,}$")
+
+
+def conflict_marker_problems(root=None):
+    """#1766: no tracked text file holds a line git writes for a merge conflict: `<<<<<<<`,
+    `|||||||` (diff3) or `>>>>>>>`, of seven characters or more, alone or followed by a space or a
+    tab, and, in a file that holds one of those, a bare `=======`. A bare `=======` alone is a
+    setext heading or a rule, not a conflict. Lines are counted on `\n` alone, as git and editors
+    count them, with a trailing `\r` and a leading byte-order mark ignored. Binary files (a NUL
+    byte, which UTF-16 text also holds) are skipped; CONFLICT_MARKERS_ALLOWED lists the files that
+    carry markers as data, and an entry whose file no longer does is stale."""
+    root = Path(root or ROOT)
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    if listed.returncode:
+        return [f"git ls-files failed: {listed.stderr.decode(errors='replace').strip()}"]
+    problems, carrying = [], set()
+    # An unmerged path is listed once per stage: each is read once.
+    for rel in sorted({p.decode() for p in listed.stdout.split(b"\0") if p}):
+        try:
+            data = (root / rel).read_bytes()
+        except OSError:
+            continue  # a tracked file deleted in the worktree holds no marker
+        if b"\0" in data:
+            continue
+        text = data.decode(errors="replace").removeprefix("\ufeff")
+        lines = [line.removesuffix("\r") for line in text.split("\n")]
+        hits = [n for n, line in enumerate(lines, 1) if CONFLICT_OPEN_CLOSE.match(line)]
+        if not hits:
+            continue
+        hits += [n for n, line in enumerate(lines, 1) if CONFLICT_SEPARATOR.match(line)]
+        carrying.add(rel)
+        if rel in CONFLICT_MARKERS_ALLOWED:
+            continue
+        problems += [f"{rel}:{n}: a merge-conflict marker; resolve the conflict" for n in sorted(hits)]
+    problems += [f"CONFLICT_MARKERS_ALLOWED: {rel} no longer carries a conflict marker; remove its entry"
+                 for rel in sorted(set(CONFLICT_MARKERS_ALLOWED) - carrying)]
+    return problems
+
+
+@check("conflict-markers", "No tracked file holds a merge-conflict marker")
+def check_conflict_markers():
+    r = Result()
+    for problem in conflict_marker_problems():
         r.fail(problem)
     return r
 

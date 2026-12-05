@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the facts of the merge card of a pull request and print it (CLAUDE.md, "Merging").
+"""Read the facts of the merge card of a pull request and print it (.claude/rules/merging.md).
 
 Usage: merge_card.py [-R OWNER/REPO] PR
        merge_card.py [-R OWNER/REPO] PR --verify-approval CARD_TIME --head SHA --base NAME
@@ -14,7 +14,7 @@ and backslashes escaped, so no name can forge a line of the card. A 404 on the b
 --verify-approval is the re-check just before the merge: it repeats the reading and adds that
 the head is the card's, the base branch is the card's (--base) and that a code owner approved at the card's head after
 CARD_TIME (ISO 8601 with a time zone): the `card time:` line the card printed. The approver is `hr-mes` (the
-rule of CLAUDE.md, "Merging") unless --approver names others; the last `*` line of
+rule of .claude/rules/merging.md) unless --approver names others; the last `*` line of
 .github/CODEOWNERS at the base sha must list each approver, else the script refuses.
 The base head must also be the card's, except on a base with a merge_queue rule: the queue
 re-runs the required checks on the base each pull request lands on, so a base that has only
@@ -51,7 +51,7 @@ CATEGORIES = pathlib.Path(__file__).with_name("merge_card_categories.json")
 FIELDS = (
     "number,state,baseRefName,headRefOid,isDraft,mergeable,reviewDecision,changedFiles"
 )
-APPROVER = "hr-mes"  # the code owner whose approval CLAUDE.md ("Merging") requires
+APPROVER = "hr-mes"  # the code owner whose approval .claude/rules/merging.md requires
 FILE_CAP = 3000  # the pulls/<n>/files API lists at most this many files
 SLASH_COMMENT = (".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".js", ".ts")
 # The only docs directories whose unnamed Markdown collapses into one list: prose, not decisions.
@@ -62,7 +62,7 @@ PROSE_DIRS = (
     "docs/shell-bench/",
     "docs/releases/",
 )
-# The categories CLAUDE.md ("Merging") and the stop-and-ask list of AGENTS.md name.
+# The categories .claude/rules/merging.md and the stop-and-ask list of AGENTS.md name.
 REQUIRED = (
     "process launch",
     "files",

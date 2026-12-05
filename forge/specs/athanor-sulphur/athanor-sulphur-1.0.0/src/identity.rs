@@ -922,12 +922,12 @@ mod tests {
     /// The shell clients the shipped allow-list grants, by crate under `forge/specs`, with the
     /// interfaces each uses (doc_session.md, SN12; #683, widened). `Client::connect` binds every
     /// privileged global the compositor offers it; a client is granted only the ones it uses:
-    /// the dock lists windows, the launcher lists and captures them, the control center only
-    /// draws on the overlay layer; athanor-idle blanks the outputs and draws its fade
+    /// the dock lists windows, the launcher lists and captures them, the library and the control
+    /// center only draw on the overlay layer; athanor-idle blanks the outputs and draws its fade
     /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
     /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; then the
     /// window switcher, which lists and activates windows (doc_overview.md, OV26); last the lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 12] = [
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 13] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1009,6 +1009,11 @@ mod tests {
             "cosmic-randr",
             "app-athanor-com.system76.CosmicSettings*@.service",
             &["zwlr_output_manager_v1"],
+        ),
+        (
+            "athanor-library",
+            "athanor-library.service",
+            &["zwlr_layer_shell_v1"],
         ),
         (
             "athanor-xdg-desktop-portal-athanor",

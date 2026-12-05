@@ -2,7 +2,9 @@
 pins the sources, and never downgrades or accepts a tag that is not a version
 (python3 -B -m unittest discover -s forge/scripts/tests -v)."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -57,6 +59,75 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.pinned, ["specs/athanor-demo"])
         self.assertIn("releases/tag/v1.7.1", self.report.read_text())
 
+    def test_gitlab_entry_asks_its_host_and_never_sends_the_github_token(self):
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "repo": "World/demo",
+                        "host": "gitlab.com",
+                        "spec": "specs/athanor-demo/athanor-demo.spec",
+                    }
+                ]
+            )
+        )
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            return {"tag_name": "v1.4.0"}
+
+        updater.main(str(self.report), fetch=fetch, pin=self.pinned.append)
+        self.assertEqual(
+            urls,
+            [
+                "https://gitlab.com/api/v4/projects/World%2Fdemo/releases/permalink/latest"
+            ],
+        )
+        self.assertIn(
+            "https://gitlab.com/World/demo/-/releases/v1.4.0",
+            self.report.read_text(),
+        )
+
+    def test_unlisted_gitlab_host_fails(self):
+        with self.assertRaises(ValueError):
+            updater.release_url("World/demo", "gitlab.example.org")
+
+    def test_redirect_off_github_carries_no_token(self):
+        handler = updater._RedirectWithoutToken()
+        req = updater.urllib.request.Request(
+            "https://api.github.com/x", headers={"Authorization": "Bearer abc"}
+        )
+        for target, kept in (
+            ("https://gitlab.gnome.org/y", False),
+            ("http://api.github.com/y", False),
+            ("https://api.github.com:8443/y", False),
+            ("https://api.github.com:443/y", True),
+            ("https://api.github.com/y", True),
+        ):
+            new = handler.redirect_request(req, None, 302, "Found", {}, target)
+            self.assertEqual(new.has_header("Authorization"), kept, target)
+
+    def test_token_is_sent_to_github_only(self):
+        os.environ["GH_TOKEN"] = "abc"
+        seen = []
+
+        class Opener:
+            def open(self, req, timeout):
+                seen.append(req.get_header("Authorization"))
+                raise OSError("stop")
+
+        real = updater.urllib.request.build_opener
+        updater.urllib.request.build_opener = lambda *a: Opener()
+        try:
+            for url in ("https://gitlab.gnome.org/a", "https://api.github.com/a"):
+                with self.assertRaises(OSError):
+                    updater.fetch_json(url)
+        finally:
+            updater.urllib.request.build_opener = real
+            del os.environ["GH_TOKEN"]
+        self.assertEqual(seen, [None, "Bearer abc"])
+
     def test_current_or_older_release_changes_nothing(self):
         for tag in ("v1.3.0", "1.2.9"):
             self.run_updater(tag)
@@ -69,17 +140,86 @@ class UpdaterTest(unittest.TestCase):
         self.run_updater("v1.10.0")
         self.assertIn("Version:        1.10.0\n", self.spec.read_text())
 
-    def test_tag_that_is_not_a_version_fails(self):
-        with self.assertRaises(ValueError):
-            self.run_updater("v2.0.0-rc1")
+    def test_tag_that_is_not_a_version_fails_the_run(self):
+        self.assertEqual(self.run_updater("nightly"), 1)
         self.assertEqual(self.spec.read_text(), SPEC)
 
-    def test_api_failure_fails(self):
+    def test_prerelease_is_skipped_with_a_notice(self):
+        for tag in ("v0.11.0-rc1", "v2.0.0-beta.2", "1.9.dev0", "v2.0-alpha", "v2.0a1"):
+            with self.subTest(tag=tag):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(self.run_updater(tag), 0)
+                self.assertIn("pre-release, skipped", out.getvalue())
+                self.assertEqual(self.spec.read_text(), SPEC)
+                self.assertEqual(self.pinned, [])
+
+    def test_unknown_suffix_fails_the_entry_naming_the_tag(self):
+        for tag in ("v1.0.0-1", "v2.3-final", "v2.0.0-p1"):
+            with self.subTest(tag=tag):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(self.run_updater(tag), 1)
+                self.assertIn(repr(tag), err.getvalue())
+                self.assertEqual(self.spec.read_text(), SPEC)
+
+    def test_plain_tag_is_a_candidate(self):
+        self.assertEqual(self.run_updater("v1.2.3"), 0)
+        self.assertEqual(self.pinned, [])  # 1.2.3 < 1.3.0
+        self.assertEqual(self.run_updater("v1.3.1"), 0)
+        self.assertEqual(self.pinned, ["specs/athanor-demo"])
+
+    def test_failed_pin_restores_the_spec_and_the_manifest(self):
+        manifest = self.root / "specs/athanor-demo/SOURCES/sources.sha256"
+        manifest.parent.mkdir()
+        manifest.write_bytes(b"old\n")
+
+        def pin(spec_dir):
+            manifest.write_bytes(b"half\n")
+            raise OSError("download failed")
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = updater.main(
+                str(self.report), fetch=lambda url: {"tag_name": "v9.0.0"}, pin=pin
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(self.spec.read_bytes(), SPEC.encode())
+        self.assertEqual(manifest.read_bytes(), b"old\n")
+        self.assertFalse(self.report.exists())
+
+    def test_api_failure_fails_the_run_naming_the_entry(self):
         def fetch(url):
             raise OSError("HTTP Error 403: rate limit exceeded")
 
-        with self.assertRaises(OSError):
-            updater.main(str(self.report), fetch=fetch, pin=self.pinned.append)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(
+                updater.main(str(self.report), fetch=fetch, pin=self.pinned.append), 1
+            )
+        self.assertIn("specs/athanor-demo/athanor-demo.spec", err.getvalue())
+        self.assertIn("rate limit", err.getvalue())
+
+    def test_one_failing_entry_does_not_stop_the_next(self):
+        second = self.root / "specs/athanor-two/athanor-two.spec"
+        second.parent.mkdir(parents=True)
+        second.write_text(SPEC.replace("demo", "two"))
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {"repo": "demo/demo", "spec": "specs/athanor-demo/athanor-demo.spec"},
+                    {"repo": "demo/two", "spec": "specs/athanor-two/athanor-two.spec"},
+                ]
+            )
+        )
+
+        def fetch(url):
+            if "demo/demo" in url:
+                raise OSError("boom")
+            return {"tag_name": "v9.0.0"}
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = updater.main(str(self.report), fetch=fetch, pin=self.pinned.append)
+        self.assertEqual(code, 1)
+        self.assertIn("Version:        9.0.0\n", second.read_text())
+        self.assertEqual(self.pinned, ["specs/athanor-two"])
+        self.assertIn("athanor-demo.spec", err.getvalue())
 
 
 if __name__ == "__main__":
