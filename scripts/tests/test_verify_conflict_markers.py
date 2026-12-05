@@ -55,6 +55,30 @@ class ConflictMarkers(unittest.TestCase):
             ["a.txt:2: a merge-conflict marker; resolve the conflict"],
         )
 
+    def test_bare_long_tabbed_and_crlf_markers_fail(self):
+        self.track("bare.txt", "a\n<<<<<<<\nb\n")
+        self.track("long.txt", "a\n<<<<<<<<< HEAD\nb\n")
+        self.track("tab.txt", "a\n>>>>>>>\tbranch\n")
+        self.track("crlf.txt", "\ufeffa\r\n<<<<<<< HEAD\r\nb\r\n")
+        self.assertEqual(
+            verify.conflict_marker_problems(self.root),
+            [
+                f"{rel}:2: a merge-conflict marker; resolve the conflict"
+                for rel in ("bare.txt", "crlf.txt", "long.txt", "tab.txt")
+            ],
+        )
+
+    def test_a_separator_and_a_closing_marker_alone_fail(self):
+        self.track("half.md", "x\n=======\ny\n>>>>>>> theirs\n")
+        self.assertEqual(len(verify.conflict_marker_problems(self.root)), 2)
+
+    def test_a_line_is_counted_on_newlines_alone(self):
+        self.track("ff.txt", "a\x0cb\u2028c\n<<<<<<< HEAD\n")
+        self.assertEqual(
+            verify.conflict_marker_problems(self.root),
+            ["ff.txt:2: a merge-conflict marker; resolve the conflict"],
+        )
+
     def test_a_setext_heading_alone_passes(self):
         self.track("README.md", "Title\n=======\n\ntext >>>>>>> inline is fine\n")
         self.assertEqual(verify.conflict_marker_problems(self.root), [])
