@@ -52,8 +52,7 @@ mkdir -p "$ACC_STATE"
 # a self-hosted runner, the guest on this host, counts: jobs on GitHub's hosted runners use
 # none of its memory (maintainer, 2026-10-15). This checks the start; start.sh's
 # runner-watch.sh shuts the VM down if a job starts later (#1774). A host without the runner
-# unit, such
-# as a laptop, runs no runner guest, and the check does not apply there.
+# unit, such as a laptop, runs no runner guest, and the check does not apply there.
 guard_no_ci() {
   local busy
   systemctl is-active --quiet athanor-runner.service || return 0

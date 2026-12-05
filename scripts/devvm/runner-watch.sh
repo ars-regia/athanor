@@ -23,6 +23,7 @@ stop_vm() {
   echo "runner-watch: $1; shutting the dev VM down" >&2
   if ! python3 -I -c 'import socket, sys
 s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
 s.connect(sys.argv[1])
 s.sendall(b"system_powerdown\n")' "$STATE/monitor.sock"; then
     echo "runner-watch: the QEMU monitor did not take the request; stopping $UNIT" >&2
@@ -42,9 +43,10 @@ s.sendall(b"system_powerdown\n")' "$STATE/monitor.sock"; then
   exit 0
 }
 
+# A read that hangs counts as a failed one: timeout ends it.
 unread=0
 while vm_up; do
-  if busy=$(gh api "repos/$repo/actions/runners" --jq '[.runners[] | select(.busy)] | length') &&
+  if busy=$(timeout 20 gh api "repos/$repo/actions/runners" --jq '[.runners[] | select(.busy)] | length') &&
     [[ $busy =~ ^[0-9]+$ ]]; then
     unread=0
     [[ $busy -eq 0 ]] || stop_vm "$busy self-hosted runner(s) busy"
@@ -55,3 +57,16 @@ while vm_up; do
   fi
   sleep "$interval"
 done
+
+# The loop ends when the VM's unit is no longer active. A state that is neither inactive nor
+# failed is an error of the user manager, not a stopped VM: the watch fails, and says so.
+if state=$(systemctl --user is-active "$UNIT"); then
+  state=active
+fi
+case $state in
+  inactive | failed) echo "runner-watch: $UNIT is $state; the watch ends" >&2 ;;
+  *)
+    echo "runner-watch: $UNIT is '$state', not stopped; the VM may be running unwatched" >&2
+    exit 1
+    ;;
+esac

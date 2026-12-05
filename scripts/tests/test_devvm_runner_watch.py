@@ -24,13 +24,19 @@ echo $((n + 1)) > "$T/gh.n"
 line=$(sed -n "$((n + 1))p" "$T/gh.answers")
 [[ -n $line ]] || line=0
 [[ $line == fail ]] && { echo "HTTP 502" >&2; exit 1; }
+[[ $line == empty ]] && exit 0
+[[ $line == hang ]] && exec sleep 60
 echo "$line"
 """
 SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$T/systemctl.log"
 case "$*" in
-  *is-active*) [[ $(cat "$T/vm") == up ]] ;;
-  *stop*) echo down > "$T/vm" ;;
+  *is-active*)
+    s=$(cat "$T/vm")
+    [[ $s == up ]] && { echo active; exit 0; }
+    echo "$s"
+    exit 3 ;;
+  *stop*) echo inactive > "$T/vm" ;;
 esac
 """
 
@@ -73,7 +79,7 @@ class RunnerWatch(unittest.TestCase):
             with conn:
                 got.append(conn.recv(64))
             if shuts_down:
-                (self.tmp / "vm").write_text("down\n")
+                (self.tmp / "vm").write_text("inactive\n")
 
         threading.Thread(target=serve, daemon=True).start()
         return got
@@ -127,17 +133,46 @@ class RunnerWatch(unittest.TestCase):
         self.assertIn("could not be read three times in a row", run.stderr)
         self.assertEqual((self.tmp / "gh.n").read_text().strip(), "6")
 
+    def test_an_empty_answer_counts_as_unread(self):
+        self.answers("empty", "null", "empty")
+        got = self.monitor(shuts_down=True)
+        run = self.run_watch()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(got, [b"system_powerdown\n"])
+        self.assertIn("could not be read three times in a row", run.stderr)
+
+    def test_a_hung_read_counts_as_unread(self):
+        self.answers("hang", "hang", "hang")
+        (self.tmp / "bin" / "timeout").write_text(
+            '#!/bin/bash\nshift\n"$@" &\nsleep 0.2\nkill $!\nexit 124\n'
+        )
+        (self.tmp / "bin" / "timeout").chmod(0o755)
+        got = self.monitor(shuts_down=True)
+        run = self.run_watch()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(got, [b"system_powerdown\n"])
+        self.assertIn("could not be read three times in a row", run.stderr)
+
+    def test_an_unknown_unit_state_fails_the_watch(self):
+        (self.tmp / "vm").write_text("unknown\n")
+        run = self.run_watch()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("may be running unwatched", run.stderr)
+
     def test_idle_runners_leave_the_guest_alone(self):
         self.answers(0, 0)
         (self.tmp / "bin" / "gh").write_text(
             GH.replace(
-                'echo "$line"', 'echo "$line"; [[ $n -lt 1 ]] || echo down > "$T/vm"'
+                'echo "$line"',
+                'echo "$line"; [[ $n -lt 1 ]] || echo inactive > "$T/vm"',
             )
         )
         run = self.run_watch()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.stops(), [])
         self.assertNotIn("shutting", run.stderr)
+        self.assertIn("athanor-devvm is inactive; the watch ends", run.stderr)
+        self.assertEqual((self.tmp / "gh.n").read_text().strip(), "2")
 
 
 if __name__ == "__main__":

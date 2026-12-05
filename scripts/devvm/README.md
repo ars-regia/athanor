@@ -220,7 +220,8 @@ where `athanor-runner.service` is active, `start.sh` also starts `runner-watch.s
 unit `athanor-devvm-runner-watch`: when a self-hosted runner takes a job, or the runners' state
 cannot be read three times in a row, it shuts the guest down through the QEMU monitor, and
 stops `athanor-devvm` if the guest is still up two minutes later (#1774). Its log is
-`journalctl --user -u athanor-devvm-runner-watch`.
+`journalctl --user -u athanor-devvm-runner-watch`. A runner unit started after the VM is not
+watched: start the runner first, or restart the VM.
 
 ### What the VM can and cannot show
 
