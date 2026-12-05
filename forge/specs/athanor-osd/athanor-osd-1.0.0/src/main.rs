@@ -1,9 +1,10 @@
 //! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 3 of OD17. It serves the
 //! volume, mute, microphone, brightness, airplane, touchpad and media keys on
 //! `os.athanor.Osd1`, carries each out through the audio, battery, network or media model of
-//! athanor-services, or cosmic-comp's touchpad override, and shows it on a Sal layer surface, as
-//! it shows a backlight change the battery model did not command, a radio block by a hardware
-//! switch, and the compositor's layout and touchpad changes (OD5).
+//! athanor-services, or cosmic-comp's touchpad override once OD17 step 5 grants its file, and
+//! shows it on a Sal layer surface, as it shows a backlight change the battery model did not
+//! command, a radio block by a hardware switch, and the compositor's layout and touchpad
+//! changes (OD5).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's

@@ -110,8 +110,17 @@ fn toggle_in(user: &Path, system: &[PathBuf]) -> io::Result<bool> {
         .is_some_and(|value| value.trim() == FORCE_DISABLE);
     let dir = component(user, COMPOSITOR);
     std::fs::create_dir_all(&dir)?;
+    let path = dir.join(TOUCHPAD_OVERRIDE);
+    // A rename over a link would replace it with a file: a link the user made, such as a
+    // dotfile manager's, is left as it is and the key does nothing.
+    if std::fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: a symbolic link; left as it is", path.display()),
+        ));
+    }
     let value = if off { NOT_OVERRIDDEN } else { FORCE_DISABLE };
-    athanor_layout::atomic::write_atomically(&dir.join(TOUCHPAD_OVERRIDE), value)?;
+    athanor_layout::atomic::write_atomically(&path, value)?;
     Ok(off)
 }
 
@@ -165,6 +174,15 @@ mod tests {
         std::fs::remove_file(&user_key).expect("remove the user's copy");
         assert!(toggle_in(&user, &system_dirs).expect("toggle"), "the system's copy, off");
         assert_eq!(read(&user_key), NOT_OVERRIDDEN);
+        // A user's copy that is a link is neither followed for the write nor replaced.
+        let target = root.join("dotfiles-override");
+        std::fs::write(&target, NOT_OVERRIDDEN).expect("target");
+        std::fs::remove_file(&user_key).expect("remove the user's copy");
+        std::os::unix::fs::symlink(&target, &user_key).expect("link");
+        assert!(toggle_in(&user, &system_dirs).is_err(), "a link is refused");
+        let kept = std::fs::symlink_metadata(&user_key).expect("link");
+        assert!(kept.file_type().is_symlink(), "the link is kept");
+        assert_eq!(read(&target), NOT_OVERRIDDEN);
         std::fs::remove_dir_all(&root).ok();
     }
 
