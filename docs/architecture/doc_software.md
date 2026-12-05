@@ -18,7 +18,7 @@ Checked in the repository at `27378de3`, and, where the repository cannot answer
 
 **Applications.**
 
-- `flatpak` is installed by the image build (`system/Containerfile:212`, `forge/config/packages.json:107`), on the base `quay.io/fedora-ostree-desktops/base-atomic:45`, the `system` stage of `system/Containerfile`, whose digest the bump bot moves.
+- `flatpak` is installed by the image build (`system/Containerfile:212`, `forge/config/packages.json:109`), on the base `quay.io/fedora-ostree-desktops/base-atomic:45`, the `system` stage of `system/Containerfile`, whose digest the bump bot moves.
 - `cosmic-store` shipped in `upstream_desktop` of `forge/config/packages.json` and was the only graphical way to install an application *(amended on 2026-12-04, proposed, to be approved by the maintainer with the pull request that records it: it left the image with the change that added Bazaar, section 10.1)*.
 - **No Flathub remote is configured.** The only remote on the desktop is `fedora` (system, OCI), which Fedora's `flatpak-add-fedora-repos.service` adds (enabled by Fedora's `90-default.preset:374`, desktop). The one script that adds Flathub and installs the `flatpaks` list of `forge/config/packages.json` (and the script `system/scripts/provision_flatpak.sh` that read it) were removed on 2026-10-08 (ADR-0089): no unit, kickstart or script ran them, so the list installed nothing, as the `upstream_*` lists once did.
 - The system helper's polkit defaults (Flatpak 1.16.6, desktop): install and uninstall are `auth_admin_keep` for an active session, update and AppStream refresh are `yes` for an active session and `auth_admin` otherwise. Fedora's `org.freedesktop.Flatpak.rules` lets an active local member of `wheel` install and uninstall without a password.
@@ -34,7 +34,7 @@ Checked in the repository at `27378de3`, and, where the repository cannot answer
 
 **Nix.**
 
-- `nix` and `nix-daemon` are in `upstream_core` (`forge/config/packages.json:97-99`); the `nix` meta-package does not pull the daemon.
+- `nix` and `nix-daemon` are in `upstream_core` (`forge/config/packages.json:99-101`); the `nix` meta-package does not pull the daemon.
 - `/nix` is a bind mount of `/var/nix` (`forge/specs/athanor-nix-support/SOURCES/usr/lib/systemd/system/nix.mount:26-30`), ordered after `systemd-tmpfiles-setup` with `DefaultDependencies=no` (`nix.mount:18-24`), with the store skeleton seeded by tmpfiles (`usr/lib/tmpfiles.d/10-athanor-nix.conf:15-21`) and the daemon socket directory by `etc/tmpfiles.d/nix-daemon.conf:9-10`.
 - `nix.mount` and `nix-daemon.socket` are enabled by preset (`80-athanor-nix.preset:13-14`; `nix-daemon.socket` again in `80-athanor-system.preset:7`). An SELinux module in CIL labels the daemon socket `nix_socket_t` and lets PID 1 create it (`forge/specs/athanor-selinux/SOURCES/athanor_nix_daemon.cil:64-65, 84-85`); Fedora's policy has no Nix type.
 - Users are multi-user Nix clients through the daemon. `/etc/nix/nix.conf` enables `nix-command flakes` and sets `nixpkgs=flake:nixpkgs`, so `nixpkgs` resolves through the flake registry over the network (desktop).

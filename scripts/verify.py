@@ -5752,6 +5752,7 @@ SESSION_TARGET = "athanor-session.target"
 # Shipped user units that are not session units, and why.
 NOT_SESSION_UNITS = {
     "athanor-launcher-rates.service": "the launcher's exchange-rate job, started by its timer",
+    "athanor-state-migrate.service": "the move of a linked state directory out of the configuration directory, under basic.target of the user manager and before every unit of a session (doc_session.md, SN3, #1380)",
     "athanor-launcher-rates.timer": "the launcher's exchange-rate timer, under timers.target",
     "athanor-wallpaper-decode.socket": "the wallpaper decoder's static socket, wanted by athanor-wallpaper.service (doc_session_daemons.md, SD17)",
     "athanor-wallpaper-decode@.service": "the wallpaper decoder, one instance per connection to its socket",

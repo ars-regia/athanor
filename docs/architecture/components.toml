@@ -249,6 +249,15 @@ item = "decision 38"
 purpose = "The preference import's package: the binary, its one-shot user unit run before athanor-sulphur.service, and its preset (ADR-0150)"
 
 [[component]]
+path = "forge/specs/athanor-state-migrate"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_session.md"
+item = "SN3"
+purpose = "The state move's package: the binary, its one-shot user unit run before basic.target of the user manager, and its preset (#1380)"
+
+[[component]]
 path = "forge/specs/athanor-kernel-profile"
 kind = "rpm spec"
 area = "kernel"
@@ -811,6 +820,15 @@ status = "specified"
 spec = "doc_shell.md"
 item = "SH5"
 purpose = "Calmo tokens and the generator of the shell's style"
+
+[[component]]
+path = "system/athanor-state-migrate"
+kind = "crate"
+area = "shell"
+status = "specified"
+spec = "doc_session.md"
+item = "SN3"
+purpose = "The one-shot move of the shell's state out of ~/.config/athanor into a real ~/.local/state/athanor, on accounts where systemd linked the two (#1380)"
 
 [[component]]
 path = "system/athanor-sal"
