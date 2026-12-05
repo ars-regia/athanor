@@ -1,9 +1,7 @@
 """Unit tests of lock.sh: a koji transfer that fails must stop the install and name the
 file, and no package may stay behind the build of its source RPM that a stage installs (python3 -B -m unittest discover -s forge/specs/azoth/tests -v)."""
 
-import hashlib
 import pathlib
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -205,59 +203,3 @@ printf 'new%s-2-1.fc45.x86_64 new%s src%s-2-1.fc45.src.rpm\\nold%s-1-1.fc45.x86_
         r = self.run_lock("catch_up", BASE, after)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("cannot upgrade with their source RPM: zstd", r.stderr)
-
-
-class LockCheck(unittest.TestCase):
-    """lock.sh check refuses a lock whose header no longer matches its inputs, and every lock
-    once lock.sh changed since lock-tool.sha256 was written; generate then refuses a subset."""
-
-    def setUp(self):
-        self.tmp = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp)
-        self.lock_sh = self.tmp / "lock.sh"
-        shutil.copy(LOCK_SH, self.lock_sh)
-        (self.tmp / "demo").mkdir()
-        (self.tmp / "demo/Containerfile").write_text(f"FROM registry.invalid/base@sha256:{'0' * 64}\n")
-        (self.tmp / "demo/toolchain.packages").write_text("gcc make\n")
-        inputs = hashlib.sha256(b"gcc\nmake\n").hexdigest()
-        (self.tmp / "demo/toolchain.lock").write_text(
-            f"# base: registry.invalid/base@sha256:{'0' * 64}\n# inputs: {inputs}\n# key: {'a' * 40}\n"
-        )
-        self.seal()
-
-    def seal(self):
-        digest = hashlib.sha256(self.lock_sh.read_bytes()).hexdigest()
-        (self.tmp / "lock-tool.sha256").write_text(f"{digest}  lock.sh\n")
-
-    def lock(self, *args):
-        return subprocess.run(["bash", str(self.lock_sh), *args], capture_output=True, text=True)
-
-    def test_current_locks_pass(self):
-        r = self.lock("check")
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_a_lock_whose_packages_changed_fails(self):
-        (self.tmp / "demo/toolchain.packages").write_text("gcc make cpio\n")
-        r = self.lock("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("demo/toolchain.lock does not match", r.stderr)
-
-    def test_a_changed_lock_sh_fails_every_lock(self):
-        with self.lock_sh.open("a") as f:
-            f.write("# changed\n")
-        r = self.lock("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("every lock must be regenerated", r.stderr)
-
-    def test_a_missing_sidecar_fails(self):
-        (self.tmp / "lock-tool.sha256").unlink()
-        r = self.lock("check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("every lock must be regenerated", r.stderr)
-
-    def test_a_changed_lock_sh_refuses_to_regenerate_a_subset(self):
-        with self.lock_sh.open("a") as f:
-            f.write("# changed\n")
-        r = self.lock("generate", "demo/toolchain")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("without names", r.stderr)

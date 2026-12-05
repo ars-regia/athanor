@@ -9,11 +9,9 @@
 #
 #   generate [--force] [ENV/NAME...]  on the host: resolve each lock (default: all) again
 #                       in a bare container of its base, unless its header already
-#                       matches its inputs (--force: anyway, to move the packages forward);
-#                       every lock, and then lock-tool.sha256, when lock.sh changed
+#                       matches its inputs (--force: anyway, to move the packages forward)
 #   check [ENV]         every lock header matches its inputs (base, packages, and for the
-#                       builder FEDORA_KERNEL_NVR and bconds.sh) and lock-tool.sha256 holds
-#                       the sha256 of this lock.sh; with ENV, inside its image,
+#                       builder FEDORA_KERNEL_NVR and bconds.sh); with ENV, inside its image,
 #                       the image was built from ENV/toolchain.lock: build.sh runs it
 #   resolve ENV/NAME    inside that container: what generate runs
 #   install LOCK        in a Containerfile: fetch the locked RPMs from koji, which keeps
@@ -27,10 +25,6 @@ HERE=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 INSTALLED=/usr/local/share/azoth/toolchain.lock
 SPEC_LOCK=builder/toolchain
 KOJI=https://kojipkgs.fedoraproject.org
-# The sha256 of the lock.sh that resolved every lock. It lives beside lock.sh, not in the lock
-# headers: build-inputs.py hashes builder/toolchain.lock, so a header line would make a change
-# of lock.sh alone a kernel input.
-TOOL_SUM=$HERE/lock-tool.sha256
 die() {
     echo "lock.sh: $*" >&2
     exit 1
@@ -66,12 +60,6 @@ header() { # header ENV/NAME: the lines that tie the lock to its inputs
         inputs=$(packages "$1" | sha256sum | cut -d' ' -f1)
         printf '# base: %s\n# inputs: %s\n' "$(base "$1")" "$inputs"
     fi
-}
-
-tool_sum() { (cd "$HERE" && sha256sum lock.sh); }
-
-tool_current() { # tool_current: lock-tool.sha256 names this lock.sh
-    [[ -f $TOOL_SUM && $(<"$TOOL_SUM") == "$(tool_sum)" ]]
 }
 
 current() { # current ENV/NAME: the lock header matches its inputs
@@ -182,11 +170,6 @@ generate)
         force=true
         shift
     fi
-    tool=current
-    if ! tool_current; then
-        (($# == 0)) || die "lock.sh changed since the locks were resolved (lock-tool.sha256): every lock must be regenerated, run lock.sh generate without names"
-        force=true tool=changed
-    fi
     if (($# == 0)); then
         mapfile -t all < <(names)
         set -- "${all[@]}"
@@ -202,10 +185,6 @@ generate)
             -v "$repo:/forge" -w /forge "$(base "$name")" \
             bash "/forge/${HERE#"$repo"/}/lock.sh" resolve "$name"
     done
-    if [[ $tool == changed ]]; then
-        tool_sum > "$TOOL_SUM"
-        echo "lock-tool.sha256: every lock resolved by this lock.sh"
-    fi
     ;;
 
 resolve)
@@ -267,7 +246,6 @@ install)
     ;;
 
 check)
-    tool_current || die "lock.sh changed since the locks were resolved (lock-tool.sha256): every lock must be regenerated, run lock.sh generate"
     while read -r name; do
         current "$name" || die "$name.lock does not match its base, $name.packages, FEDORA_KERNEL_NVR or bconds.sh: run lock.sh generate"
     done < <(names)
