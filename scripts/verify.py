@@ -10752,6 +10752,59 @@ def check_workspace_deps():
     return r
 
 
+# Tracked files that carry merge-conflict markers as data, by path, with the issue that keeps them
+# (#1766): the list only shrinks. Empty: no tracked file needs one.
+CONFLICT_MARKERS_ALLOWED = {}
+# Seven characters by default, more under a `conflict-marker-size` attribute; git writes a space
+# before the label, and a tab is accepted too.
+CONFLICT_OPEN_CLOSE = re.compile(r"^(<{7,}|>{7,}|\|{7,})([ \t]|$)")
+CONFLICT_SEPARATOR = re.compile(r"^={7,}$")
+
+
+def conflict_marker_problems(root=None):
+    """#1766: no tracked text file holds a line git writes for a merge conflict: `<<<<<<<`,
+    `|||||||` (diff3) or `>>>>>>>`, of seven characters or more, alone or followed by a space or a
+    tab, and, in a file that holds one of those, a bare `=======`. A bare `=======` alone is a
+    setext heading or a rule, not a conflict. Lines are counted on `\n` alone, as git and editors
+    count them, with a trailing `\r` and a leading byte-order mark ignored. Binary files (a NUL
+    byte, which UTF-16 text also holds) are skipped; CONFLICT_MARKERS_ALLOWED lists the files that
+    carry markers as data, and an entry whose file no longer does is stale."""
+    root = Path(root or ROOT)
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    if listed.returncode:
+        return [f"git ls-files failed: {listed.stderr.decode(errors='replace').strip()}"]
+    problems, carrying = [], set()
+    # An unmerged path is listed once per stage: each is read once.
+    for rel in sorted({p.decode() for p in listed.stdout.split(b"\0") if p}):
+        try:
+            data = (root / rel).read_bytes()
+        except OSError:
+            continue  # a tracked file deleted in the worktree holds no marker
+        if b"\0" in data:
+            continue
+        text = data.decode(errors="replace").removeprefix("\ufeff")
+        lines = [line.removesuffix("\r") for line in text.split("\n")]
+        hits = [n for n, line in enumerate(lines, 1) if CONFLICT_OPEN_CLOSE.match(line)]
+        if not hits:
+            continue
+        hits += [n for n, line in enumerate(lines, 1) if CONFLICT_SEPARATOR.match(line)]
+        carrying.add(rel)
+        if rel in CONFLICT_MARKERS_ALLOWED:
+            continue
+        problems += [f"{rel}:{n}: a merge-conflict marker; resolve the conflict" for n in sorted(hits)]
+    problems += [f"CONFLICT_MARKERS_ALLOWED: {rel} no longer carries a conflict marker; remove its entry"
+                 for rel in sorted(set(CONFLICT_MARKERS_ALLOWED) - carrying)]
+    return problems
+
+
+@check("conflict-markers", "No tracked file holds a merge-conflict marker")
+def check_conflict_markers():
+    r = Result()
+    for problem in conflict_marker_problems():
+        r.fail(problem)
+    return r
+
+
 def main(argv):
     argv = list(argv)
     try:
