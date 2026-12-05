@@ -1428,10 +1428,10 @@ mod tests {
         ui.set_accessible_name(row, Some("Ada Lovelace, ada"));
         ui.layout();
         let update = tree_update(&ui, 1.0);
-        let label = |update: &TreeUpdate, id: NodeId| {
+        fn label(update: &TreeUpdate, id: NodeId) -> Option<(Role, Option<&str>, Option<&str>)> {
             let found = update.nodes.iter().find(|(n, _)| *n == id);
             found.map(|(_, node)| (node.role(), node.label(), node.value()))
-        };
+        }
         assert_eq!(
             label(&update, node_id(row)),
             Some((Role::ListBoxOption, Some("Ada Lovelace, ada"), None))
