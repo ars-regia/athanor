@@ -69,7 +69,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            tracing::error!("the state directory is still a link: {err}");
+            tracing::error!("the move of the state directory did not finish: {err}");
             ExitCode::FAILURE
         }
     }
@@ -117,8 +117,9 @@ fn confined(state_home: &Path, config_home: &Path) -> Result<Outcome, Box<dyn Er
 
 /// Moves each of [`STATE`] that `config` holds into a new directory beside the link, then
 /// exchanges the two names and removes the link. The link stays in place until every entry has
-/// moved, so a run that stops part way leaves the account as it was, plus the staging
-/// directory, which the next run fills further.
+/// moved, and a step that fails puts the entries back, so the account is then as it was. Only a
+/// run killed part way leaves entries in the staging directory, which the next run fills
+/// further.
 fn migrate(state_home: &Path, config: &Path) -> Result<usize, Box<dyn Error>> {
     let link = state_home.join(NAME);
     let staging = state_home.join(STAGING);
@@ -127,45 +128,80 @@ fn migrate(state_home: &Path, config: &Path) -> Result<usize, Box<dyn Error>> {
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
         Err(err) => return Err(format!("{}: {err}", staging.display()).into()),
     }
+    let exchanged = stage(config, &staging).and_then(|moved| {
+        // A filesystem without RENAME_EXCHANGE refuses here, and the account keeps its link.
+        renameat2(
+            AT_FDCWD,
+            &staging,
+            AT_FDCWD,
+            &link,
+            RenameFlags::RENAME_EXCHANGE,
+        )
+        .map_err(|errno| {
+            format!(
+                "{} and {} cannot change places: {errno}",
+                staging.display(),
+                link.display()
+            )
+        })?;
+        Ok(moved)
+    });
+    let moved = match exchanged {
+        Ok(moved) => moved,
+        Err(err) => {
+            put_back(config, &staging);
+            return Err(err);
+        }
+    };
+    // The staging name holds the link now, and the directory is in place whatever happens here.
+    fs::remove_file(&staging).map_err(|err| {
+        format!("the state directory is a directory now, but the old link, at {}, was not removed: {err}", staging.display())
+    })?;
+    Ok(moved)
+}
+
+/// Moves the entries into `staging`, and counts those it holds afterwards.
+fn stage(config: &Path, staging: &Path) -> Result<usize, Box<dyn Error>> {
     for name in STATE {
         let (from, to) = (config.join(name), staging.join(name));
         match fs::rename(&from, &to) {
             Ok(()) => {}
             Err(err) if err.kind() == ErrorKind::NotFound => {}
-            // An earlier run moved this directory, and a unit made it again through the link.
-            // An empty one is dropped; one that holds files is the user's to merge.
-            Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty => fs::remove_dir(&from)
-                .map_err(|_| {
-                    format!(
-                        "{} and {} both hold files; merge them by hand",
-                        from.display(),
-                        to.display()
-                    )
-                })?,
+            // A run that was killed moved this directory, and a unit made it again through the
+            // link. An empty one is dropped; one that holds entries is the user's to merge.
+            Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty => fs::remove_dir(&from).map_err(|removal| {
+                format!(
+                    "{} and {} both hold entries, and the first cannot be dropped ({removal}); merge them by hand",
+                    from.display(),
+                    to.display()
+                )
+            })?,
             Err(err) => return Err(format!("{} to {}: {err}", from.display(), to.display()).into()),
         }
     }
-    let moved = STATE
+    Ok(STATE
         .iter()
         .filter(|name| staging.join(name).symlink_metadata().is_ok())
-        .count();
-    renameat2(
-        AT_FDCWD,
-        &staging,
-        AT_FDCWD,
-        &link,
-        RenameFlags::RENAME_EXCHANGE,
-    )
-    .map_err(|errno| {
-        format!(
-            "{} and {} cannot change places: {errno}",
-            staging.display(),
-            link.display()
-        )
-    })?;
-    // The staging name holds the link now.
-    fs::remove_file(&staging).map_err(|err| format!("{}: {err}", staging.display()))?;
-    Ok(moved)
+        .count())
+}
+
+/// After a step that failed: each entry in `staging` goes back where it was, and the empty
+/// staging directory is removed. An entry that cannot go back stays in `staging`, named in the
+/// journal, where the next run finds it.
+fn put_back(config: &Path, staging: &Path) {
+    for name in STATE {
+        let (from, to) = (staging.join(name), config.join(name));
+        match fs::rename(&from, &to) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::error!(%error, from = %from.display(), to = %to.display(), "a state entry could not be put back");
+            }
+        }
+    }
+    if let Err(error) = fs::remove_dir(staging) {
+        tracing::warn!(%error, staging = %staging.display(), "the staging directory is left in place");
+    }
 }
 
 #[cfg(test)]
@@ -334,7 +370,10 @@ mod tests {
         fs::create_dir_all(staging.join("search")).expect("staging");
         fs::write(staging.join("search/usage.json"), "old").expect("moved earlier");
         let refused = migrate(&state_home, &config).expect_err("a collision");
-        assert!(refused.to_string().contains("both hold files"), "{refused}");
+        assert!(
+            refused.to_string().contains("both hold entries"),
+            "{refused}"
+        );
         assert!(state_home
             .join(NAME)
             .symlink_metadata()
@@ -347,6 +386,32 @@ mod tests {
         assert_eq!(
             fs::read_to_string(config.join("search/usage.json")).expect("new"),
             "{}"
+        );
+        // What the run had moved before the collision is back in the configuration directory.
+        assert!(config.join("layout-first-session").exists());
+        assert!(!staging.join("layout-first-session").exists());
+        fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn an_exchange_that_fails_puts_every_entry_back() {
+        let (base, state_home, config_home) = home("no-exchange");
+        let config = config_home.join(NAME);
+        let before = names(&config);
+        // No link to change places with: the exchange fails after the entries have moved.
+        let refused = migrate(&state_home, &config).expect_err("no exchange");
+        assert!(
+            refused.to_string().contains("cannot change places"),
+            "{refused}"
+        );
+        assert_eq!(names(&config), before);
+        assert_eq!(
+            fs::read_to_string(config.join("search/usage.json")).expect("usage"),
+            "{}"
+        );
+        assert!(
+            names(&state_home).is_empty(),
+            "no staging directory is left"
         );
         fs::remove_dir_all(base).expect("cleanup");
     }
