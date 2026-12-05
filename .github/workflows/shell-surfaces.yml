@@ -300,7 +300,7 @@ jobs:
     name: Bar, build and end to end
     needs: [lint, build-bar]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -333,6 +333,10 @@ jobs:
         run: bash forge/test/shell/rig.sh shield-e2e
       - name: Tray host and menus against athanor-shelld
         run: bash forge/test/shell/rig.sh tray-e2e
+      - name: Build and test athanor-sulphur
+        run: bash forge/test/shell/rig.sh build-compositor
+      - name: The bar at rest commits at most once a second under athanor-sulphur
+        run: bash forge/test/shell/rig.sh bar-idle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

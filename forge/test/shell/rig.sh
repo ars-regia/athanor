@@ -45,6 +45,7 @@
 #   rig.sh shield-e2e       athanor-bar's trust shield against trust_state.py's files and a fake os.athanor.Update1: seal, sheet, Restart to update, Go back, refusals, hostile strings
 #   rig.sh tray-e2e         athanor-bar as the tray host of athanor-shelld (run build-shelld first): items, dbusmenu menu, activation, the refused List, the watcher's restart, memory;
 #                           RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the bar as its unit (run build-compositor first)
+#   rig.sh bar-idle         athanor-bar at rest on two outputs of athanor-sulphur commits at most once a second (#1765; run build-compositor first)
 #   rig.sh compositor-e2e   the compositor client against cosmic-comp, and against sway without the COSMIC globals
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit (run build-compositor first)
 #   rig.sh layer-guard <greeter|dock>   the surface must refuse to run when the shim loads late
@@ -1339,6 +1340,19 @@ tray-e2e)
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 tray-e2e -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
                  && exec python3 /repo/forge/test/shell/bar_session.py $unit --tray --respawn"
+    ;;
+bar-idle)
+    # #1765: a bar that redraws at every frame callback commits about 60 times a second and
+    # keeps a CPU busy all day. athanor-sulphur counts each client's commits (bar_idle.py).
+    require athanor-sulphur build-compositor
+    stage_greeter_icons
+    seed_bar "$out/seed-bar-idle" float top visible light
+    in_rig "$(rig_image)" env RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 RIG_LOCALE=en_US.UTF-8 \
+        RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-bar-idle RIG_DATA_OVERLAY="$bar_overlay" \
+        RIG_HOLD="python3 /repo/forge/test/shell/bar_idle.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 bar-idle -- \
+        bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
+                 && exec python3 /repo/forge/test/shell/bar_session.py --unit"
     ;;
 compositor-e2e)
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
