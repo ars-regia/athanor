@@ -2291,13 +2291,13 @@ def image_policy_problems(root=None):
 # Packages the image no longer ships (maintainer decision A2-10, issue #149). The check
 # reads what the image would contain: the manifest, every install and enable in the
 # Containerfile and the kickstart, the preset files, and the Requires of shipped specs.
-# cosmic-store is not listed: it stays until Software ships, as the only graphical way to
-# install an application (doc_software.md, decision 5). QEMU is not listed either: the
+# cosmic-store left with Bazaar, which replaced it (doc_software.md, section 10.1); no
+# other package requires it. QEMU is not listed either: the
 # self-hosted runner and the development VM run it from the image (ADR-0091), but the
 # qemu-kvm metapackage stays out.
 REMOVED_PACKAGES = {
     "antigravity", "astro-toolchain", "cargo-tools", "ide-bootstrap", "qa",
-    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player",
+    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player", "cosmic-store",
     "foot", "swaybg", "swaylock", "Thunar", "thunar-archive-plugin", "thunar-volman",
     "virt-manager", "qemu-kvm", "compiler-rt",
 }
@@ -5171,6 +5171,7 @@ OWN_LICENCE = "GPL-3.0-or-later"
 # other spec, every Cargo.toml and every nfpm `license:` field is our own code and
 # must say OWN_LICENCE.
 UPSTREAM_SPECS = {
+    "forge/specs/athanor-bazaar/athanor-bazaar.spec",
     "forge/specs/athanor-cliphist/athanor-cliphist.spec",
     "forge/specs/athanor-dart-sass/athanor-dart-sass.spec",
     "forge/specs/athanor-matugen/athanor-matugen.spec",
@@ -7351,7 +7352,7 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-94", None, 1):
+    ("doc_software.md", "forge/config/packages.json", "2-96", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
