@@ -680,6 +680,9 @@ pub struct Widget {
     pub(crate) expanded: Option<bool>,
     pub(crate) tooltip: Option<String>,
     pub(crate) description: Option<String>,
+    /// The name assistive technologies read in place of the one its kind gives: see
+    /// [`Ui::set_accessible_name`].
+    pub(crate) name: Option<String>,
     /// Whether the widget itself takes input, as GTK's `sensitive` property: see
     /// [`Ui::set_sensitive`].
     pub(crate) sensitive: bool,
@@ -724,6 +727,7 @@ impl Widget {
             expanded: None,
             tooltip: None,
             description: None,
+            name: None,
             sensitive: true,
             align: [crate::Align::Fill; 2],
             wrap: None,
@@ -2228,6 +2232,18 @@ impl Ui {
     /// When `id` names no widget of this `Ui`.
     pub fn tooltip(&self, id: WidgetId) -> Option<&str> {
         self.widgets[id].tooltip.as_deref()
+    }
+
+    /// Sets the accessible name of widget `id`, which assistive technologies read in place of the
+    /// name its kind gives, its text for a list row, as GTK's accessible label; `None` gives that
+    /// name back. What the widget shows does not change: a list row shown as "Ada Lovelace" is
+    /// read "Ada Lovelace, ada" and still holds its text as a label inside it.
+    ///
+    /// # Panics
+    ///
+    /// When `id` names no widget of this `Ui`.
+    pub fn set_accessible_name(&mut self, id: WidgetId, name: Option<&str>) {
+        self.widgets[id].name = name.map(str::to_owned);
     }
 
     /// Sets the accessible description of widget `id`, which assistive technologies read after

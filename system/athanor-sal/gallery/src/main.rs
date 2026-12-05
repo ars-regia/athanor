@@ -126,6 +126,8 @@ fn fill_rows(ui: &mut Ui, list: WidgetId, lang: usize, first: u32) -> Result<(),
         }
         let name = format!("{row} {n}");
         let item = ui.list_row(list, &name);
+        // Named by its first line, as GTK's twin names its row with an accessible label.
+        ui.set_accessible_name(item, Some(name.as_str()));
         let column = ui.add(item, Kind::Column);
         ui.add(column, Kind::Label(name));
         ui.add(column, Kind::Label(detail.into()));
