@@ -153,6 +153,17 @@ KERNEL_CONFIG_FILES=(forge/specs/azoth/kernel-local forge/specs/azoth/build.sh)
 # boots them, so check-plan accepts them next to the pins when the kernel is not published.
 KERNEL_TREE_FILES=(forge/specs/azoth/patches.list 'forge/specs/azoth/patches/*' forge/specs/azoth/kernel-local forge/specs/azoth/microvm/kernel-local
   forge/specs/azoth/derived.config forge/specs/azoth/cachyos-protected.sha256 forge/specs/azoth/cachyos-files.list)
+# The kernel's toolchain: the Containerfiles of its build stages and their locks. The builder's
+# two are inputs of the kernel RPMs (build-inputs.py: builder_base, containerfile_sha256,
+# toolchain_lock_sha256). A pull request that changes one of those two, only files of this list
+# and no pin rebuilds the pinned version with a new toolchain (the stages moved to another base):
+# Kernel Build on the pull request builds and boots it, and the merge builds, signs and publishes
+# it like a pin bump (maintainer decision, 2026-12-04). Configuration and patches without a pin
+# move stay refused, and so does a toolchain file that the head deletes, renames or turns into
+# anything but a regular file.
+KERNEL_TOOLCHAIN_FILES=(forge/specs/azoth/builder/Containerfile forge/specs/azoth/builder/toolchain.lock forge/specs/azoth/boot/Containerfile
+  forge/specs/azoth/boot/schbench.lock forge/specs/azoth/boot/toolchain.lock forge/specs/azoth/nvidia/Containerfile forge/specs/azoth/nvidia/toolchain.lock)
+KERNEL_TOOLCHAIN_INPUTS=(forge/specs/azoth/builder/Containerfile forge/specs/azoth/builder/toolchain.lock)
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -568,7 +579,7 @@ moved_pins() { # moved_pins BASE HEAD: the keys of pins.env the diff changes, on
 }
 
 check_plan() {
-  local base='' head='' state nvr files file keys key only_kernel_pins=true only_nvidia_pins=true nvidia_moved=false other_moved=false gpus delta
+  local base='' head='' state nvr files file keys key only_kernel_pins=true only_nvidia_pins=true nvidia_moved=false other_moved=false only_toolchain=true rebuilt=false gpus delta
   while [[ $# -gt 0 ]]; do
     [[ $# -ge 2 ]] || usage
     case $1 in
@@ -586,6 +597,10 @@ check_plan() {
     [[ -n $file ]] || continue
     matches_any "$file" "${KERNEL_PIN_FILES[@]}" "${KERNEL_CONFIG_FILES[@]}" "${KERNEL_TREE_FILES[@]}" || only_kernel_pins=false
     matches_any "$file" "${NVIDIA_PIN_FILES[@]}" "${NVIDIA_PIN_COMPANIONS[@]}" || only_nvidia_pins=false
+    if ! matches_any "$file" "${KERNEL_TOOLCHAIN_FILES[@]}" || [[ $(git ls-tree --full-tree "$head" -- "$file" | cut -d' ' -f1) != 100644 ]]; then
+      only_toolchain=false
+    fi
+    if matches_any "$file" "${KERNEL_TOOLCHAIN_INPUTS[@]}"; then rebuilt=true; fi
   done <<< "$files"
   keys=$(moved_pins "$base" "$head")
   while IFS= read -r key; do
@@ -597,11 +612,15 @@ check_plan() {
       gpus='none nvidia nvidia-legacy' delta=true
       ;;
     kernel-missing)
-      # only_kernel_pins alone would also be true when the diff moves NVIDIA pins alone: that
-      # never explains a missing kernel, so this row requires an actual kernel pin to move too.
-      [[ $only_kernel_pins == true && $other_moved == true ]] || die "azoth:$nvr is not published: a pin bump mixed with changes outside the kernel's pins, patches and configuration cannot be checked, move the pins in their own pull request"
       gpus='' delta=false
-      annotate warning "azoth:$nvr is not published yet: Kernel Build on this pull request proves the kernel and the modules build and boot; the images are built after the merge"
+      if [[ -z $keys && $only_toolchain == true && $rebuilt == true ]]; then
+        annotate warning "azoth:$nvr is not published for this toolchain: a rebuild of the pinned version, which Kernel Build on this pull request proves builds and boots; the images are built after the merge"
+      else
+        # only_kernel_pins alone would also be true when the diff moves NVIDIA pins alone: that
+        # never explains a missing kernel, so this row requires an actual kernel pin to move too.
+        [[ $only_kernel_pins == true && $other_moved == true ]] || die "azoth:$nvr is not published: a pin bump mixed with changes outside the kernel's pins, patches and configuration, or a toolchain rebuild mixed with any other change, cannot be checked, move them in their own pull request"
+        annotate warning "azoth:$nvr is not published yet: Kernel Build on this pull request proves the kernel and the modules build and boot; the images are built after the merge"
+      fi
       ;;
     modules-missing)
       if legacy_only && [[ $nvidia_moved == false ]]; then

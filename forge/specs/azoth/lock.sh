@@ -73,6 +73,44 @@ release_key() { # release_key RELEASE: the primary key file of a Fedora release 
 
 os_release() { (. /etc/os-release && echo "$VERSION_ID"); }
 
+# A dependency the install upgrades leaves the base's other packages of its source RPM at
+# the base's version: libzstd 1.6.0 beside a zstd 1.5.7 that refuses it.
+behind() { # behind BEFORE: installed packages older than the newest build of their source RPM the stage installed
+    # One line per package, NEVRA NAME SOURCE VERSION-RELEASE of its source RPM, in ascending
+    # build order within each source: the last package the stage installed holds the newest
+    # build, and every package before it on another build is behind. The build is the source
+    # RPM's version-release, which carries no epoch: a subpackage can set its own (perl-libs 4,
+    # perl-AutoLoader 0), so a binary epoch does not order builds.
+    # ponytail: sort -V, not rpm's vercmp: the two disagree on ^ snapshots and on letters
+    # against digits; compare with rpm.vercmp through rpm --eval if a source ever needs it.
+    rpm -qa --qf '%{NEVRA} %{NAME} %{SOURCERPM}\n' | grep -v '^gpg-pubkey-' |
+        sed 's/-\([^-]*-[^-]*\)\.src\.rpm$/ \1/' |
+        LC_ALL=C sort -k3,3 -k4,4V |
+        awk 'NR == FNR { old[$1]; next }
+            { name[FNR] = $2; source[FNR] = $3; build[FNR] = $4 }
+            !($1 in old) { at[$3] = FNR; newest[$3] = $4 }
+            END {
+                for (i = 1; i <= FNR; i++)
+                    if (source[i] in at && i < at[source[i]] && build[i] != newest[source[i]]) print name[i]
+            }' "$1" - |
+        LC_ALL=C sort -u
+}
+
+catch_up() { # catch_up DIR: upgrade what behind DIR/before names until nothing is behind
+    # An upgrade can move further sources, hence the loop; one that changes nothing stops it,
+    # and so does a tenth pass: sources that keep moving are not a toolchain to lock.
+    local stale passes=0
+    behind "$1/before" > "$1/behind"
+    while [[ -s $1/behind ]]; do
+        mapfile -t stale < "$1/behind"
+        ((++passes <= 10)) || die "source RPMs still split after 10 upgrades: ${stale[*]}"
+        dnf -y upgrade "${stale[@]}"
+        behind "$1/before" > "$1/behind.next"
+        [[ $(< "$1/behind.next") != "$(< "$1/behind")" ]] || die "cannot upgrade with their source RPM: ${stale[*]}"
+        mv "$1/behind.next" "$1/behind"
+    done
+}
+
 splice() { # splice SIG RPM OUT: koji.splice_rpm_sighdr in coreutils
     # The signature header follows the 96-byte lead: a 16-byte preamble whose last two
     # big-endian words count the index entries and the data bytes, padded to 8 bytes.
@@ -167,6 +205,9 @@ resolve)
         rpm -i --define "_topdir $work/top" "$work/kernel-$FEDORA_KERNEL_NVR.src.rpm"
         dnf -y builddep "${DEFINES[@]}" "$work/top/SPECS/kernel.spec"
     fi
+    # Every package of a source RPM the stage moved moves with it, so no library is left
+    # beside a tool of another build.
+    catch_up "$work"
     rpm -qa --qf '%{NEVRA}\n' | grep -v '^gpg-pubkey-' | sort > "$work/after"
     # The packages come from the base's release, signed by its key, whatever release the
     # pinned SRPM is from.
