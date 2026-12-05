@@ -91,6 +91,7 @@ AREAS = {
         "system/athanor-preview-render/",
         "system/athanor-wallpaper/",
         "forge/specs/athanor-launcher/",
+        "forge/specs/athanor-library/",
         "system/athanor-apps/",
         "system/athanor-controls/",
         "system/athanor-services/",

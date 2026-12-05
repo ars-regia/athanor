@@ -3,9 +3,18 @@
 //! A password field's editor holds one [`MASK`] for each character typed, never the characters:
 //! what the field draws, what AT-SPI reads (its name, value, text and text-changed events), what
 //! a selection offers and what the edit menu copies all come from the editor, so none of them
-//! can hold the secret. The secret lives here alone, follows each edit of the editor, never
-//! leaves through `Debug`, and is overwritten with zeros when it changes, is cleared or is
-//! dropped.
+//! can hold the secret. The one exception is what a trusted field draws while it shows its
+//! characters at the person's request (`TextField::set_peek`): those are shaped from the secret
+//! into one layout and scratch space of the text context, overwritten as they hide
+//! (`TextContext::forget_shown`). What drawing derives from that layout is not: the pixels, and
+//! the glyph cache vello_cpu keeps for one frame, keyed by the glyph ids drawn, and frees with
+//! it, as vello_gpu's lasts as long as its window. Nor is what the thread that shapes them
+//! keeps: their code points and glyph ids can stay on its stack and in its registers, and a
+//! later move or reallocation can copy them into the heap through the uninitialised padding of
+//! a moved value, where neither hiding nor clearing reaches. These residues are outside the
+//! guarantee, an accepted risk (doc_lock_and_prompts.md LP1). The secret lives here alone,
+//! follows each edit of the editor, never leaves through `Debug`, and is overwritten with zeros
+//! when it changes, is cleared or is dropped.
 
 use std::fmt;
 

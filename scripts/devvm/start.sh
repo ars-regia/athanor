@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # start.sh: boots dev.qcow2 in the transient user unit athanor-devvm, waits for SSH and
-# reports what the guest got for graphics. The guest outlives this script and the
-# terminal; stop it with `ssh.sh sudo poweroff` (clean) or
+# reports what the guest got for graphics. On a host with the runner unit it also starts
+# runner-watch.sh, which shuts the guest down when a self-hosted runner takes a job (#1774).
+# The guest outlives this script and the terminal; stop it with `ssh.sh sudo poweroff` (clean) or
 # `systemctl --user stop athanor-devvm` (power cut). Serial console: STATE/console.log,
 # also reachable live at STATE/console.sock (console.sh) when SSH is not, and a QEMU
 # monitor at STATE/monitor.sock (`socat - unix:$STATE/monitor.sock` or any client that
@@ -48,6 +49,24 @@ systemd-run --user --unit="$UNIT" --collect --quiet \
   -chardev "socket,id=devvm-console,path=$STATE/console.sock,server=on,wait=off,logfile=$STATE/console.log,logappend=on" \
   -serial chardev:devvm-console \
   -monitor "unix:$STATE/monitor.sock,server,nowait"
+
+# A host with the runner unit also runs the runner guest: runner-watch.sh shuts this VM down
+# when a self-hosted runner takes a job, for the VM's whole life (#1774). BindsTo ends the
+# watch with the VM, and a watch that fails is started again. The user manager does not pass
+# this shell's environment on: the variables the watch reads are handed over by name. A VM
+# whose watch cannot start does not stay up.
+if systemctl is-active --quiet athanor-runner.service; then
+  watch_env=()
+  for var in GH_TOKEN GITHUB_TOKEN GITHUB_REPOSITORY RUNNER_WATCH_INTERVAL RUNNER_WATCH_GRACE; do
+    [[ -z ${!var:-} ]] || watch_env+=(--setenv="$var")
+  done
+  if ! systemd-run --user --unit="${UNIT%.service}-runner-watch" --collect --quiet "${watch_env[@]}" \
+    -p BindsTo="${UNIT%.service}.service" -p After="${UNIT%.service}.service" \
+    -p Restart=on-failure -p RestartSec=10 bash "$HERE/runner-watch.sh"; then
+    systemctl --user stop "$UNIT"
+    die "cannot start ${UNIT%.service}-runner-watch beside the VM: the VM is stopped"
+  fi
+fi
 
 echo "booting; serial console in $STATE/console.log, live at console.sh"
 for _ in $(seq 180); do

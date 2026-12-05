@@ -1,7 +1,7 @@
 //! Drawing: the whole window as one scene, at any scale. [`render`] rasterises it with vello_cpu
 //! into a premultiplied RGBA pixmap; `gpu.rs` hands the same scene to vello_gpu.
 
-use crate::text::Brush;
+use crate::text::{Brush, TextStyle};
 use crate::driver::Side;
 use crate::theme::{Rgba, Theme, TitleBarStyle};
 use crate::widget::{
@@ -221,6 +221,50 @@ fn draw_tick<C: Canvas>(ctx: &mut C, t: &Theme, mark: WRect) {
         let line = Line::new((x + from.0 * s, y + from.1 * s), (x + to.0 * s, y + to.1 * s));
         ctx.stroke_path(&line.to_path(0.1));
     }
+}
+
+/// The eye of a trusted password field in `square`, as GTK's PasswordEntry's peek icon: open
+/// while the masks show, struck through while the characters show (`view-reveal-symbolic` and
+/// `view-conceal-symbolic`). Drawn, not taken from an icon theme, so that every program with
+/// the field has it.
+fn draw_eye<C: Canvas>(ctx: &mut C, t: &Theme, square: WRect, struck: bool) {
+    let (x, y) = (f64::from(square.center_x()), f64::from(square.y + square.h / 2.0));
+    let s = f64::from(t.font_size);
+    let (half_w, half_h) = (s * 0.5, s * 0.3);
+    let mut lids = BezPath::new();
+    lids.move_to((x - half_w, y));
+    lids.quad_to((x, y - 2.0 * half_h), (x + half_w, y));
+    lids.quad_to((x, y + 2.0 * half_h), (x - half_w, y));
+    lids.close_path();
+    ctx.set_paint(color(t.text));
+    ctx.set_stroke(Stroke::new(1.5));
+    ctx.stroke_path(&lids);
+    ctx.fill_path(&Circle::new((x, y), half_h * 0.7).to_path(0.1));
+    if struck {
+        let line = Line::new((x - half_w, y + half_w), (x + half_w, y - half_w));
+        ctx.stroke_path(&line.to_path(0.1));
+    }
+}
+
+/// The Caps Lock warning of a trusted password field in `square`, as GTK's PasswordEntry's
+/// `caps-lock-symbolic`, which Adwaita does not have: an upward arrow over a bar.
+fn draw_caps_lock<C: Canvas>(ctx: &mut C, t: &Theme, square: WRect) {
+    let (x, y) = (f64::from(square.center_x()), f64::from(square.y + square.h / 2.0));
+    let s = f64::from(t.font_size);
+    let (head, stem) = (s * 0.4, s * 0.18);
+    let mut arrow = BezPath::new();
+    arrow.move_to((x, y - s * 0.45));
+    arrow.line_to((x + head, y));
+    arrow.line_to((x + stem, y));
+    arrow.line_to((x + stem, y + s * 0.15));
+    arrow.line_to((x - stem, y + s * 0.15));
+    arrow.line_to((x - stem, y));
+    arrow.line_to((x - head, y));
+    arrow.close_path();
+    ctx.set_paint(color(t.text));
+    ctx.set_stroke(Stroke::new(1.5));
+    ctx.stroke_path(&arrow);
+    ctx.fill_rect(&Rect::new(x - stem, y + s * 0.28, x + stem, y + s * 0.4));
 }
 
 /// A radio's ring in `mark`, as GTK's radio check button: the chosen one's ring and the dot in it
@@ -535,6 +579,8 @@ pub fn paint<C: Canvas>(
             .switch_line(id)
             .and_then(|_| ui.visible_children(id).first().copied());
         let second_line = second_line.and_then(|line| ui.widgets.get(line)).map(|w| w.rect.y);
+        // A trusted password field's eye and Caps Lock warning (Ui::field_aids).
+        let aids = ui.field_aids(id);
         let widget = &mut ui.widgets[id];
         let r = widget.rect;
         match &mut widget.kind {
@@ -1060,15 +1106,35 @@ pub fn paint<C: Canvas>(
                 // A text area's lines are laid out at its width, which aligns them to the start
                 // edge; it shows them from its scroll offset down.
                 let (x, y) = field.origin(&mut ui.text, r, t.padding, ui.rtl);
-                let layout = field.layout(&mut ui.text).clone();
-                // Text longer than the field stays inside it; the selection is filled under it.
-                ctx.push_clip_path(&rounded(r, 0.0, t.radius));
+                let layout = field.drawn_layout(&mut ui.text);
+                // Text longer than the field stays inside it, and out of the squares of its
+                // aids at the end edge; the selection is filled under it.
+                let taken = aids.len() as f32 * r.h;
+                let text_rect = WRect {
+                    x: if ui.rtl { r.x + taken } else { r.x },
+                    w: (r.w - taken).max(0.0),
+                    ..r
+                };
+                ctx.push_clip_path(&rounded(text_rect, 0.0, t.radius));
                 ctx.set_paint(color(mix(t.view, t.accent, SELECTED_TEXT)));
                 for b in field.selection_boxes() {
                     let (x, y) = (f64::from(x), f64::from(y));
                     ctx.fill_rect(&Rect::new(b.x0 + x, b.y0 + y, b.x1 + x, b.y1 + y));
                 }
                 draw_text(ctx, resources, &layout, (x, y), t.text)?;
+                // The placeholder, dimmed, in an empty field, where its text would start.
+                let empty = field.shown().is_empty() && !field.is_composing();
+                if empty && !field.placeholder.is_empty() {
+                    let style = TextStyle::default();
+                    let hint = ui.text.layout(&field.placeholder, t.font_size, ui.rtl, &style);
+                    let hint_x = if ui.rtl {
+                        r.x + r.w - t.padding - hint.width()
+                    } else {
+                        r.x + t.padding
+                    };
+                    let dim = mix(t.view, t.text, INSENSITIVE);
+                    draw_text(ctx, resources, &hint, (hint_x, y), dim)?;
+                }
                 if focus == Some(id) {
                     if let Some(c) = field.caret(&mut ui.text, 1.5) {
                         let (x, y) = (f64::from(x), f64::from(y));
@@ -1077,6 +1143,12 @@ pub fn paint<C: Canvas>(
                     }
                 }
                 ctx.pop_clip();
+                if let Some(&eye) = aids.first() {
+                    draw_eye(ctx, &t, eye, field.is_peeking());
+                }
+                if let Some(&caps) = aids.get(1) {
+                    draw_caps_lock(ctx, &t, caps);
+                }
             }
         }
         if focus == Some(id) && ui.quiet_focus != Some(id) {
