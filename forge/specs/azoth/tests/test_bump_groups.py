@@ -16,7 +16,7 @@ sys.path.insert(0, str(AZOTH))
 import bump  # noqa: E402
 
 sys.path.insert(0, str(AZOTH.parents[1] / "scripts" / "tests"))
-from signed_registry import stub_cosign  # noqa: E402
+from signed_registry import RELEASE_ARCHIVE, fedora_release, release_anchor, release_key, stub_cosign  # noqa: E402
 
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 FEDORA = "registry.fedoraproject.org/fedora:43"
@@ -65,7 +65,8 @@ class ClosedAdvisories(unittest.TestCase):
 class BumpGroups(unittest.TestCase):
     """A fake checkout: the open lock was republished at its pin (a system change), the legacy
     pin moves to a packaged release (a kernel change), the kernel pair moves to 7.2.8 and
-    every base image has a new digest."""
+    every base image has a new digest. fedora, anchored on its release (ADR-0153), never moves
+    and is never fetched."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -105,8 +106,9 @@ class BumpGroups(unittest.TestCase):
             "maintained_series": lambda: {"7.2", "6.18"},
             "nvidia_open": lambda current: (current, "0" * 40),
             "toolkit_version": lambda: "1.20.1",
-            "image_digest": lambda image, tag: NEW,
+            "image_digest": self.image_digest,
             "closed_advisories": lambda pins, new: [],
+            "download": self.download,
         }
         for name, value in patches.items():
             patcher = mock.patch.object(bump, name, value)
@@ -122,6 +124,13 @@ class BumpGroups(unittest.TestCase):
         env = mock.patch.dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", ANSWER_DIR=str(self.answers))
         env.start()
         self.addCleanup(env.stop)
+
+    def image_digest(self, image, tag):
+        self.assertNotEqual(image, "registry.fedoraproject.org/fedora")
+        return NEW
+
+    def download(self, url, out):
+        raise AssertionError(f"the bump fetched {url}")
 
     def lock_py(self, command, branch, *rest, allowed=(0,)):
         code, stdout = 0, ""
@@ -148,7 +157,8 @@ class BumpGroups(unittest.TestCase):
 
     def test_kernel_group_touches_only_its_files(self):
         result, touched = self.apply("kernel")
-        self.assertEqual(touched, {self.pins, self.kernel_md, *self.kernel_cfs})
+        self.assertEqual(touched, {self.pins, self.kernel_md})
+        self.assertEqual(result["images"], {})
         self.assertIn("FEDORA_KERNEL_NVR=7.2.8-100.fc43", self.pins.read_text())
         self.assertEqual(result["locks"], {"legacy": "580.190.01"})
         self.assertEqual(self.generated, [("legacy", "580.190.01")])
@@ -263,7 +273,7 @@ class BumpGroups(unittest.TestCase):
     def test_system_group_touches_only_its_files(self):
         result, touched = self.apply("system")
         self.assertEqual(touched, {self.system_cf})
-        self.assertEqual(self.system_cf.read_text().count(NEW), 2)
+        self.assertEqual(self.system_cf.read_text(), f"FROM {FEDORA}@{OLD} AS nvidia-rpms\nFROM {ATOMIC}@{NEW} AS system\n")
         self.assertEqual(result["new"], {})
         self.assertEqual(result["locks"], {"open": "615.71.09"})
         self.assertEqual(self.generated, [("open", "615.71.09")])
@@ -296,7 +306,7 @@ class BumpGroups(unittest.TestCase):
     def test_a_new_digest_of_a_signed_image_is_verified_by_its_key_first(self):
         self.apply("system")
         key = bump.UPSTREAM / "quay.io-fedora-ostree-desktops.pub"
-        # The transparency log stays on: no flag but the key. The unsigned fedora runs no cosign.
+        # The transparency log stays on: no flag but the key. The release-anchored fedora runs no cosign.
         self.assertEqual(self.cosign_calls(), [f"verify --key {key} {ATOMIC_REPO}@{NEW}"])
 
     def test_a_signature_that_does_not_verify_stops_the_bump(self):
@@ -338,10 +348,10 @@ class BumpGroups(unittest.TestCase):
         self.assertEqual(self.cosign_calls(), [])
 
     def test_a_ref_at_two_digests_across_groups_is_not_an_error(self):
-        self.apply("kernel")
-        # fedora:43 is now at NEW in the kernel group and still at OLD in the system group.
-        result = bump.compute("system")
-        self.assertEqual(result["images"][FEDORA], {"old": OLD, "new": NEW})
+        for cf in self.kernel_cfs:
+            cf.write_text(f"FROM {FEDORA}@{NEW}\n")
+        # fedora:43 is at NEW in the kernel group and at OLD in the system group.
+        self.assertEqual(bump.compute("system")["images"], {ATOMIC: {"old": OLD, "new": NEW}})
 
     def test_a_ref_at_two_digests_within_a_group_is_an_error(self):
         self.kernel_cfs[0].write_text(f"FROM {FEDORA}@{NEW}\n")
@@ -369,13 +379,232 @@ class UpstreamImages(unittest.TestCase):
                 with self.subTest(group=group, ref=ref):
                     self.assertIsNone(bump.upstream_problem(ref))
 
-    def test_base_atomic_has_the_confirmed_key_and_fedora_is_unsigned(self):
+    def test_base_atomic_has_the_confirmed_key_and_fedora_its_release_anchor(self):
         with open(bump.UPSTREAM_IMAGES, "rb") as f:
             images = bump.tomllib.load(f)
         self.assertEqual(images[ATOMIC_REPO], {"key": "quay.io-fedora-ostree-desktops.pub"})
-        self.assertEqual(list(images["registry.fedoraproject.org/fedora"]), ["unsigned"])
         pem = (bump.UPSTREAM / images[ATOMIC_REPO]["key"]).read_bytes()
         self.assertEqual(hashlib.sha256(pem).hexdigest(), "16e8efd0da27327dc3bd6fc347822c6243dc0301a69ee43f931b00769baf8642")
+        release = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Container/x86_64/images/"
+        minimal = "Fedora-Container-Base-Generic-Minimal-45-1.4.x86_64.oci.tar.xz"
+        for repo, archive in (("fedora", RELEASE_ARCHIVE), ("fedora-minimal", minimal)):
+            entry = images[f"registry.fedoraproject.org/{repo}"]
+            self.assertTrue(bump.is_release(entry))
+            self.assertEqual(entry, {"key": "fedora-45-primary.asc", "release": release,
+                                     "checksum": "Fedora-Container-45-1.4-x86_64-CHECKSUM", "archive": archive})
+        # The whole key file, not its SHA-1 fingerprint, is the anchor (ADR-0153, decision 2).
+        key = (bump.UPSTREAM / "fedora-45-primary.asc").read_bytes()
+        self.assertEqual(hashlib.sha256(key).hexdigest(), "846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425")
+
+
+class ReleaseAnchor(unittest.TestCase):
+    """fedora is admitted only at the single manifest of the release archive that Fedora's
+    clearsigned checksum file names (ADR-0153, decision 1), against a release directory on disk."""
+
+    FEDORA = "registry.fedoraproject.org/fedora"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.real_download = bump.download
+        self.home = release_anchor(self, self.root, bump)
+
+    def problem(self, digest=NEW, home=None, manifests=(NEW,), **release):
+        fedora_release(self.root, home or self.home, manifests, **release)
+        return bump.upstream_problem(f"{self.FEDORA}:45", digest)
+
+    def test_the_release_digest_is_admitted(self):
+        self.assertIsNone(self.problem())
+        self.assertIsNone(bump.upstream_problem(f"{self.FEDORA}:45"))
+
+    def test_a_checksum_file_changed_after_signing_is_refused(self):
+        kind, reason = self.problem(tamper=True)
+        self.assertEqual(kind, bump.SIGNATURE)
+        self.assertIn("does not verify against fedora-45-primary.asc", reason)
+
+    def test_a_checksum_file_signed_by_another_key_is_refused(self):
+        other = self.root / "other"
+        release_key(self, other)
+        kind, reason = self.problem(home=other)
+        self.assertEqual(kind, bump.SIGNATURE)
+        self.assertIn("does not verify against fedora-45-primary.asc", reason)
+
+    def test_an_archive_that_does_not_hash_to_the_signed_value_is_refused(self):
+        kind, reason = self.problem(claimed="e" * 64)
+        self.assertEqual(kind, bump.SIGNATURE)
+        self.assertIn(f"{RELEASE_ARCHIVE} hashes to", reason)
+
+    def test_a_payload_that_names_the_archive_twice_is_refused(self):
+        kind, reason = self.problem(duplicate=True)
+        self.assertEqual(kind, bump.SIGNATURE)
+        self.assertIn("on 2 lines, not one", reason)
+
+    def test_the_hash_is_read_from_the_verified_payload_not_from_the_file(self):
+        problem = self.problem(outside=True)
+        self.assertIsNotNone(problem, "the archive's line was read from unsigned text")
+        self.assertEqual(problem[0], bump.SIGNATURE)
+        self.assertIn("on 0 lines, not one", problem[1])
+
+    def test_an_index_with_two_manifests_is_refused(self):
+        kind, reason = self.problem(manifests=(NEW, OLD))
+        self.assertEqual(kind, bump.SIGNATURE)
+        self.assertIn("index.json names 2 manifests, not one", reason)
+
+    def test_a_digest_other_than_the_archive_manifest_is_refused(self):
+        kind, reason = self.problem(digest=OLD)
+        self.assertEqual(kind, bump.REFERENCE)
+        self.assertIn(f"names {NEW}, not {OLD}", reason)
+
+    def test_a_missing_release_directory_is_refused(self):
+        self.assertEqual(bump.upstream_problem(f"{self.FEDORA}:45", NEW)[0], bump.SIGNATURE)
+
+    def problems(self, text, name="x.Containerfile"):
+        fedora_release(self.root, self.home, (NEW,))
+        cf = self.root / name
+        cf.write_text(text)
+        return bump.anchor_problems([cf])
+
+    def test_a_from_at_the_anchor_digest_passes_and_stages_are_not_images(self):
+        text = f"FROM {self.FEDORA}:45@{NEW} AS a\nFROM quay.io/other/image:1@{OLD}\nFROM a\nCOPY --from=a /x /x\nCOPY --from=0 /y /y\n"
+        self.assertEqual(self.problems(text), [])
+
+    def test_a_from_off_the_anchor_or_unpinned_is_refused(self):
+        problems = self.problems(f"FROM {self.FEDORA}:45@{OLD} AS a\nFROM --platform=linux/amd64 {self.FEDORA}:latest AS b\n")
+        self.assertEqual(len(problems), 2)
+        self.assertIn(f"{self.FEDORA}:45@{OLD}: {self.FEDORA} is admitted only at {NEW}", problems[0])
+        self.assertIn(f"{self.FEDORA}:latest: {self.FEDORA} is admitted only at {NEW}", problems[1])
+
+    def test_an_indented_from_is_read(self):
+        self.assertEqual(len(self.problems(f"   from {self.FEDORA}:45@{OLD}\n")), 1)
+
+    def test_a_from_split_by_a_continuation_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM \\\n  {self.FEDORA}:45@{OLD} \\\n  AS a\n")), 1)
+
+    def test_a_comment_inside_a_continuation_is_dropped(self):
+        self.assertEqual(len(self.problems(f"FROM \\\n# the base\n  {self.FEDORA}:45@{OLD}\n")), 1)
+
+    def test_onbuild_copy_from_an_image_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM scratch\nONBUILD COPY --from={self.FEDORA}:45@{OLD} /a /b\n")), 1)
+        self.assertEqual(len(self.problems(f"FROM scratch\nonbuild RUN --mount=type=bind,from={self.FEDORA}:45,target=/f true\n")), 1)
+
+    def test_an_arg_default_is_substituted(self):
+        for ref in ("${B}", "$B", "${C:-" + f"{self.FEDORA}:45@{OLD}" + "}"):
+            with self.subTest(ref=ref):
+                self.assertEqual(len(self.problems(f"ARG B={self.FEDORA}:45@{OLD}\nFROM {ref}\n")), 1)
+        self.assertEqual(self.problems(f"ARG B={self.FEDORA}:45@{NEW}\nFROM ${{B}}\n"), [])
+
+    def test_a_from_that_is_one_variable_with_no_default_is_the_build_script_s(self):
+        for text in ("ARG B\nFROM ${B}\n", "ARG B\nFROM $B AS b\n", "FROM ${B}\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(text), [])
+
+    def test_a_variable_inside_a_name_is_refused(self):
+        for text in ("ARG REG\nFROM ${REG}/fedora:45\n", "ARG REG\nFROM quay.io/${REG}:45\n", "ARG N\nFROM registry.fedoraproject.org/${N}\n"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.problems(text)), 1)
+        self.assertEqual(self.problems(f"ARG REG\nFROM ${{REG}}/athanor-forge-tier1-repo@{OLD}\n"), [])
+
+    def test_a_variable_whose_default_names_fedora_is_read(self):
+        for text in ("ARG B=fedora:45\nFROM ${B}\n", "ARG B=quay.io/fedora/fedora-minimal:45\nFROM $B\n", "FROM ${B:-fedora:45}\n"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.problems(text)), 1)
+
+    def test_an_unresolvable_reference_outside_from_is_refused(self):
+        for text in ("ARG B\nFROM scratch\nCOPY --from=${B} /a /b\n", "ARG B\nFROM scratch\nRUN --mount=type=bind,from=$B,target=/f true\n"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.problems(text)), 1)
+
+    def test_copy_from_an_image_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM scratch\nCOPY --from={self.FEDORA}:45@{OLD} /etc/os-release /x\n")), 1)
+        self.assertEqual(len(self.problems(f"FROM scratch\nADD --chown=0 --from={self.FEDORA}:45 /a /b\n")), 1)
+
+    def test_run_mount_from_an_image_is_read(self):
+        text = f"FROM scratch\nRUN --mount=type=bind,from={self.FEDORA}:45@{OLD},target=/f true\n"
+        self.assertEqual(len(self.problems(text)), 1)
+
+    def test_a_repository_in_upper_case_is_read(self):
+        self.assertEqual(len(self.problems(f"FROM {self.FEDORA.upper()}:45@{OLD}\n")), 1)
+
+    def test_fedora_from_another_registry_is_refused(self):
+        for ref in ("quay.io/fedora/fedora:45", "fedora:45", "docker.io/library/fedora-minimal:45"):
+            with self.subTest(ref=ref):
+                self.assertIn("is admitted only from", self.problems(f"FROM {ref}\n")[0])
+
+    def test_dockerfiles_and_suffixed_names_are_build_files(self):
+        for name in ("Dockerfile", "Containerfile", "Containerfile.rig", "x.containerfile", "a/b/y.Dockerfile"):
+            with self.subTest(name=name):
+                self.assertTrue(bump.is_build_file(name))
+        for name in ("test_containerfile_gpgcheck.py", "containerfiles.md"):
+            with self.subTest(name=name):
+                self.assertFalse(bump.is_build_file(name))
+
+    def files_to_check(self, changed):
+        tree = "Dockerfile\0forge/x.containerfile\0system/Containerfile\0README.md\0"
+        answers = {"diff": "\0".join(changed) + "\0", "ls-files": tree}
+
+        def run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, stdout=answers[argv[3]], stderr="")
+
+        with mock.patch.object(bump.subprocess, "run", side_effect=run):
+            return bump.build_files_to_check("base")
+
+    def test_every_build_file_is_checked_when_one_or_the_anchors_change(self):
+        root = AZOTH.parents[2]
+        every = [root / "Dockerfile", root / "forge/x.containerfile", root / "system/Containerfile"]
+        with mock.patch.object(bump, "UPSTREAM", root / "forge/specs/azoth/keys/upstream"):
+            self.assertEqual(self.files_to_check(["forge/x.containerfile"]), every)
+            self.assertEqual(self.files_to_check(["forge/specs/azoth/keys/upstream/images.toml"]), every)
+            self.assertEqual(self.files_to_check(["README.md"]), [])
+
+    def test_the_changed_command_fails_on_a_reference_off_the_anchor(self):
+        fedora_release(self.root, self.home, (NEW,))
+        cf = self.root / "Dockerfile"
+        cf.write_text(f"FROM {self.FEDORA}:45@{OLD}\n")
+        argv = ["bump.py", "anchor", "--changed", "base"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: [cf]):
+            with self.assertRaises(SystemExit) as raised:
+                bump.main()
+        self.assertIn(f"is admitted only at {NEW}", raised.exception.code)
+        cf.write_text(f"FROM {self.FEDORA}:45@{NEW}\n")
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: [cf]):
+            bump.main()
+
+    def test_a_short_transfer_is_fetched_again_and_then_refused(self):
+        class Response:
+            headers = {"Content-Length": "4"}
+
+            def __init__(self, body):
+                self.body = [body]
+
+            def read(self, _):
+                return self.body.pop() if self.body else b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        out = self.root / "file"
+        bodies = [b"abc", b"abcd"]
+        with mock.patch.object(bump.urllib.request, "urlopen", lambda url, timeout: Response(bodies.pop(0))):
+            self.assertEqual(self.real_download("u", out), hashlib.sha256(b"abcd").hexdigest())
+        with mock.patch.object(bump.urllib.request, "urlopen", lambda url, timeout: Response(b"abc")):
+            with self.assertRaises(OSError) as raised:
+                self.real_download("u", out)
+        self.assertIn("3 of 4 bytes received, 3 times", str(raised.exception))
+
+    def test_the_anchor_command_prints_the_verified_digest_or_fails(self):
+        fedora_release(self.root, self.home, (NEW,))
+        with mock.patch.object(sys, "argv", ["bump.py", "anchor", self.FEDORA]), mock.patch("builtins.print") as printed:
+            bump.main()
+        printed.assert_called_once_with(NEW)
+        fedora_release(self.root, self.home, (NEW,), tamper=True)
+        with mock.patch.object(sys, "argv", ["bump.py", "anchor", self.FEDORA]):
+            with self.assertRaises(SystemExit) as raised:
+                bump.main()
+        self.assertIn(f"{self.FEDORA}: the release anchor does not verify", raised.exception.code)
 
 
 if __name__ == "__main__":

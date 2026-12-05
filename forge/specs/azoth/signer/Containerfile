@@ -8,7 +8,7 @@
 # script that drives them, ../sign-kernel.sh, is part of the image, so the digest pins it too
 # and signer/run.sh mounts no part of the checkout.
 # Build context: forge/specs/azoth. Published by .github/workflows/azoth-signer.yml.
-FROM registry.fedoraproject.org/fedora:45@sha256:7b6d9048825950573e58b7185631f6bd38f7c24f5c0e68ae902870aedebb86e0
+FROM registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3
 
 RUN printf 'install_weak_deps=False\nkeepcache=False\n' >> /etc/dnf/dnf.conf
 

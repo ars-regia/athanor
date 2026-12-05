@@ -23,7 +23,10 @@ system — branch bump/system-* with label system-bump (kernel-bump.yml, system 
          modified system/Containerfile and system/nvidia/locks/*.lock; only new digests on
          the existing FROM lines, each of an image bump.py's list admits and, for a signed one,
          whose signature verifies again here (ADR-0152; one that does not, or a cosign that
-         cannot run, fails the run), and lock entries whose URL is an RPM
+         cannot run, fails the run), and for one anchored on a Fedora release, the single
+         manifest of the release archive, whose chain is verified again here from the archive
+         (ADR-0153; a chain that does not hold fails the run, another digest stays for a
+         person), and lock entries whose URL is an RPM
          directly under the lock's own `# repository` line.
 
 Usage: bot_merge.py spec|system PR HEAD_SHA BUILD_RESULT
@@ -39,7 +42,8 @@ head or merges by hand: nothing else wakes the script.
 
 A pull request of another shape, or a build that is not `success`, is reported in the log and
 the job summary and the script exits 0. A failing gh call, a failing required check, a
-signed base image whose signature cannot be verified or a refused merge exits non-zero.
+signed base image whose signature cannot be verified, a release-anchored one whose chain does
+not hold or a refused merge exits non-zero.
 """
 
 import json
@@ -49,8 +53,9 @@ import subprocess
 import sys
 import time
 
-# The list of upstream images and its verification are bump.py's, read from this checkout
-# (the default branch), never from the pull request's head.
+# The list of upstream images, their keys and their verification are bump.py's, read from this
+# checkout (the default branch, the base of a scheduled bump), never from the pull request's
+# head.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "specs", "azoth"))
 import bump  # noqa: E402
 
