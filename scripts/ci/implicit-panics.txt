@@ -17,6 +17,7 @@ athanor-greeter-ui 11
 athanor-i18n 2
 athanor-idle 36
 athanor-launcher 13
+athanor-library 13
 athanor-layout 1
 athanor-layout-chooser 0
 athanor-lock 1
@@ -36,6 +37,7 @@ athanor-shelld 29
 athanor-style 10
 athanor-sulphur 302
 athanor-sulphur-client 25
+athanor-switcher 7
 athanor-trust-state 0
 athanor-unit 1
 athanor-unlockd 3

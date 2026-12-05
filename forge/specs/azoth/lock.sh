@@ -109,11 +109,13 @@ behind() { # behind BEFORE: installed packages older than the newest build of th
 }
 
 catch_up() { # catch_up DIR: upgrade what behind DIR/before names until nothing is behind
-    # An upgrade can move further sources, hence the loop; one that changes nothing stops it.
-    local stale
+    # An upgrade can move further sources, hence the loop; one that changes nothing stops it,
+    # and so does a tenth pass: sources that keep moving are not a toolchain to lock.
+    local stale passes=0
     behind "$1/before" > "$1/behind"
     while [[ -s $1/behind ]]; do
         mapfile -t stale < "$1/behind"
+        ((++passes <= 10)) || die "source RPMs still split after 10 upgrades: ${stale[*]}"
         dnf -y upgrade "${stale[@]}"
         behind "$1/before" > "$1/behind.next"
         [[ $(< "$1/behind.next") != "$(< "$1/behind")" ]] || die "cannot upgrade with their source RPM: ${stale[*]}"

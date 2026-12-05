@@ -23,9 +23,14 @@
 # Settings waits at start-up on cosmic-randr, which waits for this global (#880); the launcher
 # starts Settings and each of its pages in a unit of its own. The line leaves with cosmic-settings.
 /usr/bin/cosmic-randr app-athanor-com.system76.CosmicSettings*@.service zwlr_output_manager_v1
+# The application library (doc_launcher.md, LA7): its panel on the overlay layer, and nothing else.
+/usr/bin/athanor-library athanor-library.service zwlr_layer_shell_v1
 # The portal's backend (doc_portal.md, PT8): every output's picture for a screenshot. No line
 # marks it a trusted prompt (PT15).
 /usr/libexec/xdg-desktop-portal-athanor xdg-desktop-portal-athanor.service ext_output_image_capture_source_manager_v1 ext_image_copy_capture_manager_v1
+# The window switcher (doc_overview.md OV26): the overlay layer, the windows and their
+# activation, and neither capture nor the workspace manager.
+/usr/bin/athanor-switcher athanor-switcher.service zwlr_layer_shell_v1 ext_foreign_toplevel_list_v1 athanor_toplevel_manager_v1 athanor_toplevel_actions_v1
 # The session lock (doc_lock_and_prompts.md, LP3), installed beside cosmic-greeter's locker and
 # inert until LP18 step 3 enables its unit and drops the locker's line.
 /usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1

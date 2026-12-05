@@ -112,11 +112,11 @@ class LockBehind(unittest.TestCase):
     """behind() names the packages older than the newest build of their source RPM that
     the stage installed; catch_up() upgrades them until none is left, or dies."""
 
-    def run_lock(self, call, before, after, upgraded=None):
+    def run_lock(self, call, before, after, upgraded=None, dnf=FAKE_DNF):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             (tmp / "bin").mkdir()
-            for tool, text in (("rpm", FAKE_RPM), ("dnf", FAKE_DNF)):
+            for tool, text in (("rpm", FAKE_RPM), ("dnf", dnf)):
                 (tmp / "bin" / tool).write_text(text)
                 (tmp / "bin" / tool).chmod(0o755)
             (tmp / "before").write_text("".join(line.split()[0] + "\n" for line in before))
@@ -185,6 +185,20 @@ class LockBehind(unittest.TestCase):
         r = self.run_lock("catch_up", BASE, after, upgraded=[ZSTD_NEW, LIBZSTD_NEW, BASE[2]])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.dnf, "-y upgrade zstd\n")
+
+    def test_catch_up_that_keeps_moving_stops_after_ten_passes(self):
+        # Every upgrade leaves another source split: progress, but no end.
+        moving = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$DNF_LOG"
+n=$(grep -c . "$DNF_LOG")
+printf 'new%s-2-1.fc45.x86_64 new%s src%s-2-1.fc45.src.rpm\\nold%s-1-1.fc45.x86_64 old%s src%s-1-1.fc45.src.rpm\\n' \\
+    "$n" "$n" "$n" "$n" "$n" "$n" > "$RPMDB"
+"""
+        after = [BASE[0], LIBZSTD_NEW, BASE[2]]
+        r = self.run_lock("catch_up", BASE, after, dnf=moving)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("still split after 10 upgrades: old10", r.stderr)
+        self.assertEqual(len(r.dnf.splitlines()), 10)
 
     def test_catch_up_without_progress_dies(self):
         after = [BASE[0], LIBZSTD_NEW, BASE[2]]

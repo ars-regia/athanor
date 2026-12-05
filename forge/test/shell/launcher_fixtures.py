@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""launcher_fixtures.py [--frozen] [--hostile] - what athanor-launcher finds in the rig,
-written before it starts: the CC Window desktop entry the surface cases search for, with
+"""launcher_fixtures.py [--frozen] [--hostile] [--group] - what athanor-launcher and
+athanor-library find in the rig, written before they start: the CC Window desktop entry the
+surface cases search for, with --group the library's group "Work" holding it, with
 --frozen a search provider that never answers (Review Focus 2), with --hostile a desktop
 entry whose name carries a right-to-left override and markup (Review Focus 3). It returns
 once the fixtures are in place; the frozen provider keeps running in its own session."""
@@ -37,6 +38,13 @@ def main():
     entry("org.athanor.CcWindow1.desktop", "CC Window", "A window of the shell rig")
     if "--hostile" in sys.argv:
         entry("org.athanor.Hostile.desktop", HOSTILE_NAME, HOSTILE_NAME)
+    if "--group" in sys.argv:
+        library = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "library"
+        library.mkdir(parents=True, exist_ok=True)
+        (library / "groups.toml").write_text(
+            'schema = 1\n\n[[group]]\nname = "Work"\napps = ["org.athanor.CcWindow1.desktop"]\n',
+            encoding="utf-8",
+        )
     if "--frozen" in sys.argv:
         entry("org.athanor.Frozen.desktop", "Frozen Provider")
         # A system data directory of the scene's XDG_DATA_DIRS: the launcher reads providers

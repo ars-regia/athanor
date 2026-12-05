@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 mod alert;
 mod calendar;
 mod exact_value;
+mod grid;
 mod horizontal;
 mod spacing;
 mod natural;
@@ -391,6 +392,8 @@ pub enum Kind {
         name: String,
         /// The row chosen, if any; see [`Ui::selected`].
         selected: Option<WidgetId>,
+        /// `Some` for a grid of tiles ([`Ui::grid`]), whose rows wrap with its width.
+        grid: Option<grid::Grid>,
     },
     /// A row of a [`Kind::List`], with its text at the start edge. The pointer chooses it; the
     /// keyboard reaches it only through its list. A row may hold widgets of its own, added under
@@ -1824,7 +1827,7 @@ impl Ui {
     /// When `parent` names no widget of this `Ui`.
     pub fn list(&mut self, parent: WidgetId, name: &str) -> WidgetId {
         let name = name.to_owned();
-        self.add(parent, Kind::List { name, selected: None })
+        self.add(parent, Kind::List { name, selected: None, grid: None })
     }
 
     /// Adds a row showing `text` at the end of the list `list`.
@@ -2432,6 +2435,7 @@ impl Ui {
             let w = Some(widget.rect.w);
             let given = match &mut widget.kind {
                 Kind::Tile(tile) => Some(&mut tile.placed),
+                Kind::List { grid: Some(grid), .. } => Some(&mut grid.placed),
                 _ => widget.wrap.as_mut().map(|(_, given, _)| given),
             };
             if let Some(given) = given.filter(|given| **given != w) {
@@ -2464,6 +2468,7 @@ impl Ui {
         let bar_first = id == Self::ROOT && self.title_bar.is_some();
         let is_switch = matches!(self.widgets[id].kind, Kind::Switch { .. });
         let second_line = self.switch_line(id).is_some();
+        let tile = self.in_grid(id);
         let children = self.visible_children(id);
         let sizes: Vec<(f32, f32)> = children.iter().map(|&c| self.measure(c)).collect();
         let spacing = gap * children.len().saturating_sub(1) as f32;
@@ -2478,6 +2483,7 @@ impl Ui {
         let style = widget.style.clone();
         let (w, h) = match &mut widget.kind {
             Kind::Menu => (pages, sizes.iter().map(|s| s.1).sum::<f32>()),
+            Kind::List { grid: Some(grid), .. } => grid::measure(&sizes, grid.placed, gap),
             Kind::List { .. } => {
                 let w = sizes.iter().map(|s| s.0).fold(0.0, f32::max);
                 (w, sizes.iter().map(|s| s.1).sum::<f32>())
@@ -2622,6 +2628,12 @@ impl Ui {
                 widget.text = Some(layout);
                 wh
             }
+            // A tile's image above its label, inside the padding on every side.
+            Kind::ListRow(_) if tile && !sizes.is_empty() => {
+                widget.text = None;
+                let w = sizes.iter().map(|s| s.0).fold(0.0, f32::max);
+                (w + 2.0 * pad, sizes.iter().map(|s| s.1).sum::<f32>() + spacing + 2.0 * pad)
+            }
             // Its widgets side by side, inside the padding a row of text has.
             Kind::ListRow(_) if !sizes.is_empty() => {
                 widget.text = None;
@@ -2747,6 +2759,8 @@ impl Ui {
                     self.place(c, cx, y);
                 }
             }
+            Kind::List { grid: Some(_), .. } => self.place_grid(id, x, y, outer.w),
+            Kind::ListRow(_) if self.in_grid(id) => self.place_tile(id, x, y, outer.w),
             Kind::Menu | Kind::List { .. } | Kind::Scroll { .. } => {
                 let mut cy = match self.widgets[id].kind {
                     Kind::Scroll { offset, .. } => y - offset,
@@ -3517,6 +3531,9 @@ impl Ui {
                     key => self.navigate(key),
                 };
             }
+        }
+        if let Some((grid, id)) = focused.and_then(|id| Some((self.list_of(id)?, id))).filter(|&(l, _)| self.is_grid(l)) {
+            return self.grid_key(grid, id, key);
         }
         if let Some((list, id)) = focused.and_then(|id| Some((self.list_of(id)?, id))) {
             // The arrows skip an insensitive row and a heading, as GTK's ListBox does.

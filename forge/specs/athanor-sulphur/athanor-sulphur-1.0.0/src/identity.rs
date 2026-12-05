@@ -660,10 +660,10 @@ mod tests {
         assert!(!shipped.grants(&bar(), BAR_PID, &Files).all().is_empty());
     }
 
-    /// The shipped allow-list lets the bar, the dock, the launcher and the control center read
-    /// every window's state, and all but the control center act on windows.
+    /// The shipped allow-list lets the bar, the dock, the launcher, the control center and the
+    /// window switcher read every window's state, and all but the control center act on windows.
     #[test]
-    fn only_the_bar_the_dock_and_the_launcher_act_on_windows() {
+    fn only_the_bar_the_dock_the_launcher_and_the_switcher_act_on_windows() {
         /// Every path is the file of every process.
         struct Any;
         impl Process for Any {
@@ -687,6 +687,7 @@ mod tests {
             ("athanor-control-center", false),
             ("athanor-dock", true),
             ("athanor-launcher", true),
+            ("athanor-switcher", true),
         ] {
             let client = Identity {
                 executable: format!("/usr/bin/{name}").into(),
@@ -895,11 +896,12 @@ mod tests {
     /// The shell clients the shipped allow-list grants, by crate under `forge/specs`, with the
     /// interfaces each uses (doc_session.md, SN12; #683, widened). `Client::connect` binds every
     /// privileged global the compositor offers it; a client is granted only the ones it uses:
-    /// the dock lists windows, the launcher lists and captures them, the control center only
-    /// draws on the overlay layer; athanor-idle blanks the outputs and draws its fade
+    /// the dock lists windows, the launcher lists and captures them, the library and the control
+    /// center only draw on the overlay layer; athanor-idle blanks the outputs and draws its fade
     /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
-    /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; last the lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 11] = [
+    /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; then the
+    /// window switcher, which lists and activates windows (doc_overview.md, OV26); last the lock.
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 13] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -980,11 +982,26 @@ mod tests {
             &["zwlr_output_manager_v1"],
         ),
         (
+            "athanor-library",
+            "athanor-library.service",
+            &["zwlr_layer_shell_v1"],
+        ),
+        (
             "athanor-xdg-desktop-portal-athanor",
             "xdg-desktop-portal-athanor.service",
             &[
                 "ext_output_image_capture_source_manager_v1",
                 "ext_image_copy_capture_manager_v1",
+            ],
+        ),
+        (
+            "athanor-switcher",
+            "athanor-switcher.service",
+            &[
+                "zwlr_layer_shell_v1",
+                "ext_foreign_toplevel_list_v1",
+                "athanor_toplevel_manager_v1",
+                "athanor_toplevel_actions_v1",
             ],
         ),
         (

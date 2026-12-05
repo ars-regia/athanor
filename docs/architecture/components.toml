@@ -265,6 +265,15 @@ item = "LA1"
 purpose = "The Athanor launcher"
 
 [[component]]
+path = "forge/specs/athanor-library"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_launcher.md"
+item = "LA7"
+purpose = "The Athanor application library"
+
+[[component]]
 path = "forge/specs/athanor-sulphur"
 kind = "rpm spec"
 area = "shell"
@@ -315,6 +324,15 @@ status = "specified"
 spec = "doc_osd.md"
 item = "OD17"
 purpose = "The Athanor on-screen display: the volume, microphone and brightness keys' overlay on Sal"
+
+[[component]]
+path = "forge/specs/athanor-switcher"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_overview.md"
+item = "OV20"
+purpose = "The window switcher on Alt+Tab, in Sal: the windows in order of use on os.athanor.Switcher1"
 
 [[component]]
 path = "forge/specs/athanor-polkit-agent"
