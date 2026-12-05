@@ -1,4 +1,6 @@
-//! The modifiers held with a key, which an application reads in [`super::Application::key`].
+//! The modifiers held with a key, which an application reads in [`super::Application::key`],
+//! and the keyboard's modifiers by how each is held, which it reads in
+//! [`super::Application::modifiers`].
 
 use smithay_client_toolkit::seat::keyboard::Modifiers;
 
@@ -30,6 +32,22 @@ impl From<Modifiers> for KeyModifiers {
             caps_lock: held.caps_lock,
         }
     }
+}
+
+/// The modifiers of a `wl_keyboard.modifiers` event, by how each is held: pressed, latched by
+/// sticky keys for the next key, or locked until pressed again (doc_overview.md OV27, item 2).
+/// A window switcher stays open while its modifier is pressed or locked, and reads a latched
+/// one as already used by the key that opened it. `caps_lock` is read in `locked` only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModifierState {
+    /// The modifiers whose keys are pressed.
+    pub depressed: KeyModifiers,
+    /// The modifiers sticky keys hold for the next key.
+    pub latched: KeyModifiers,
+    /// The modifiers held until their key is pressed again: Caps Lock, or sticky keys' second
+    /// tap.
+    pub locked: KeyModifiers,
 }
 
 #[cfg(test)]

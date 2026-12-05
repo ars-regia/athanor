@@ -14,6 +14,8 @@ athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-sal = { path = "../../../../system/athanor-sal" }
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind"] }
 calloop = { workspace = true }
+# The time and the date in the thread's time locale, as the greeter and the bar format them (LP6).
+glib = { workspace = true }
 # prctl(PR_SET_DUMPABLE) and RLIMIT_CORE (LP15).
 nix = { workspace = true, features = ["process", "resource"] }
 tokio = { workspace = true, features = ["full"] }

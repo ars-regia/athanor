@@ -1,0 +1,6 @@
+# doc_launcher.md, LA8: a call to os.athanor.Library1 starts the library's unit when it is
+# down. The bus never runs the program itself.
+[D-BUS Service]
+Name=os.athanor.Library1
+Exec=/bin/false
+SystemdService=athanor-library.service

@@ -10,7 +10,7 @@ mod dialog;
 mod layout;
 mod modifiers;
 
-pub use modifiers::KeyModifiers;
+pub use modifiers::{KeyModifiers, ModifierState};
 
 use crate::a11y::{leave, rejoining, tree_update, tree_updates};
 use crate::focus;
@@ -257,6 +257,14 @@ pub trait Application {
 
     /// The keyboard entered (`focused`) or left `surface`, a popup included.
     fn keyboard(&mut self, _shell: &mut Shell, _surface: SurfaceId, _focused: bool) {}
+
+    /// The keyboard's modifiers while `surface`, a popup included, has the keyboard: each
+    /// `wl_keyboard.modifiers` event, by how each modifier is held. The first comes right after
+    /// [`Application::keyboard`] tells that the keyboard entered, as the protocol sends one after
+    /// every `enter`, even when no modifier changed; until it comes, what the keyboard enters
+    /// with is not known. A modifier released while the surface has the keyboard comes as the
+    /// next event without it (doc_overview.md OV27, item 2).
+    fn modifiers(&mut self, _shell: &mut Shell, _surface: SurfaceId, _state: ModifierState) {}
 
     /// The primary button was pressed on `surface` at `at`, in logical pixels, after its widgets
     /// took the press: where a surface closes when the user presses beside its content, as the
@@ -2414,6 +2422,8 @@ fn closes_run(dialog: bool, close_ends_run: bool) -> bool {
 enum Choice {
     /// A field's context menu: the edit of this key.
     Edit(Key),
+    /// A trusted password field's context menu: show its characters, or hide them.
+    Peek(bool),
     /// A drop-down's items: choose the one at this index.
     Item(usize),
 }
@@ -2515,7 +2525,7 @@ impl App {
     /// a press, under the field for a key.
     fn open_field_menu(&mut self, id: SurfaceId, widget: WidgetId) {
         let can_paste = self.can_paste();
-        let Some((menu, items)) = self
+        let Some((menu, items, peek)) = self
             .shell
             .ui(id)
             .and_then(|ui| ui.field_menu(widget, can_paste))
@@ -2530,7 +2540,8 @@ impl App {
         {
             Ok(surface) => {
                 let items = items.into_iter().map(|(item, key)| (item, Choice::Edit(key)));
-                self.own_menu = Some((surface, items.collect()));
+                let peek = peek.map(|(item, on)| (item, Choice::Peek(on)));
+                self.own_menu = Some((surface, items.chain(peek).collect()));
             }
             Err(error) => eprintln!("athanor-sal: no context menu for the field: {error}"),
         }
@@ -2589,6 +2600,10 @@ impl App {
                 let anchor = open.anchor_in(&parent.ui)?;
                 match choice {
                     Choice::Edit(key) => parent.ui.field_edit(anchor, key),
+                    Choice::Peek(on) => {
+                        parent.ui.set_peek(anchor, on);
+                        None
+                    }
                     Choice::Item(index) => parent.ui.choose(anchor, index),
                 }
             });
@@ -2769,6 +2784,9 @@ impl App {
             let Some(surface) = self.shell.get_mut(parent) else {
                 continue;
             };
+            // Its keys go to the dialog now, with no leave from the compositor: a trusted
+            // field of it hides its characters, as when the keyboard leaves.
+            surface.dirty |= surface.ui.hide_peek();
             let event = surface.ui.pointer_leave();
             self.changed(parent, event);
         }
@@ -2815,6 +2833,14 @@ impl App {
     /// Closes a drop-down's menu whose items the application replaced, as Escape does, then
     /// draws the surfaces whose widgets changed.
     fn draw_dirty(&mut self) {
+        // Caps Lock as the keyboard last said, on every surface, one the application built since
+        // included: a trusted password field with the focus warns of it (Ui::caps_lock_shown).
+        let caps_lock = self.modifiers.caps_lock;
+        let keyboard = self.key_target();
+        for surface in &mut self.shell.surfaces {
+            let has = keyboard == Some(surface.id);
+            surface.dirty |= surface.ui.set_caps_lock(caps_lock, has);
+        }
         if let Some(open) = self.shell.popup {
             let stale = self
                 .shell
@@ -3311,6 +3337,11 @@ impl LayerShellHandler for App {
 
 impl SessionLockHandler for App {
     fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        // The outputs show only the lock surfaces now, whether or not the compositor tells the
+        // others that the keyboard left: a trusted field on any of them hides its characters.
+        for surface in &mut self.shell.surfaces {
+            surface.dirty |= surface.ui.hide_peek();
+        }
         self.application.locked(&mut self.shell);
     }
 
@@ -3606,12 +3637,19 @@ impl KeyboardHandler for App {
         _: &wl_keyboard::WlKeyboard,
         _: u32,
         modifiers: Modifiers,
-        _: RawModifiers,
+        raw: RawModifiers,
         group: u32,
     ) {
         self.modifiers = modifiers;
+        // A trusted password field with the focus shows Caps Lock's warning, or hides it.
+        self.draw_dirty();
         if self.shell.layouts.group(group) {
             self.application.layout_changed(&mut self.shell);
+        }
+        if let Some(id) = self.keyboard_focus {
+            let state = self.shell.layouts.split([raw.depressed, raw.latched, raw.locked]);
+            self.application.modifiers(&mut self.shell, id, state);
+            self.draw_dirty();
         }
     }
 

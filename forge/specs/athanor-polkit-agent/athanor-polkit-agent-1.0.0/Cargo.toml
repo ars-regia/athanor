@@ -6,17 +6,30 @@ license = "GPL-3.0-or-later"
 description = "The Athanor polkit authentication agent, written in Sal (doc_lock_and_prompts.md, LP11)"
 authors = ["Athanor Forge <forge@athanor.os>"]
 
-# LP18 step 5, P2: the toolkit-free core. Each dependency arrives with the module that uses it;
-# zbus and Sal follow with the bus and the screen.
+# LP18 step 5: the toolkit-free core, the helper client and the system bus. Each dependency
+# arrives with the module that uses it; Sal follows with the screen.
 [dependencies]
 # `helper`: the line reader, the parser and the zeroising buffer of polkit's helper protocol (LP8).
 athanor-auth = { path = "../../../../system/athanor-auth" }
-# `subject`: the program's description made safe to show (text::line, T14).
-athanor-unit = { path = "../../../../system/athanor-unit" }
+# `bus`: polkit's `(sa{sv})` subject, used as it is (plan, section 6, A1).
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
+# `subject`: the program's description made safe to show (text::line, T14); `bus`: the session
+# found as the lock finds it (LP2).
+athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind"] }
 # `subject`: open(2)'s flags for .flatpak-info; `identity`: the passwd lookup through NSS.
 nix = { workspace = true, features = ["fs", "user"] }
+# `bus`: the system bus thread's current-thread runtime, its select over the main loop's calls and
+# the bus's signals, and the oneshot each `BeginAuthentication` is answered from.
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+# `bus`: the system bus, polkitd and logind (LP11).
+zbus = { workspace = true }
 # `queue`: polkitd's cookie, the request's capability within the user, zeroized on drop.
 zeroize = { workspace = true }
+
+[dev-dependencies]
+# tests/bus.rs: a runtime that serves the fake logind and polkitd while the test thread waits on
+# the bus thread's reports.
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true

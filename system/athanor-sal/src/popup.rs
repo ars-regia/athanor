@@ -608,7 +608,7 @@ mod tests {
         let name = parent.field(Ui::ROOT, "Name", "abc");
         parent.layout();
         // No selection: Paste and Select All apply.
-        let (mut menu, items) = parent.field_menu(name, true).expect("a field has a menu");
+        let (mut menu, items, _) = parent.field_menu(name, true).expect("a field has a menu");
         menu.layout();
         let item = |n: usize| Some(items[n].0);
         let open = OpenPopup::opened(1, name, 2, &mut parent, &mut menu, true);
@@ -633,7 +633,7 @@ mod tests {
         // Nothing applies: no item takes the focus, and Escape still closes the menu.
         let mut empty = Ui::new("Text", Theme::default(), false);
         let name = empty.field(Ui::ROOT, "Name", "");
-        let (mut menu, _) = empty.field_menu(name, false).expect("a field has a menu");
+        let (mut menu, _, _) = empty.field_menu(name, false).expect("a field has a menu");
         let open = OpenPopup::opened(1, name, 2, &mut empty, &mut menu, true);
         assert_eq!(menu.focus(), None);
         assert_eq!(menu.key(Key::Enter), None);

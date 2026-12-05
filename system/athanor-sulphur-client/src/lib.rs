@@ -1,7 +1,7 @@
 //! The shell's client of the compositor (doc_shell.md, package 2a): windows, workspaces,
 //! outputs, the actions on them, and the launch of applications behind a security
-//! context (doc_bar.md, BR2). Wayland and COSMIC types stay inside this crate; the shell
-//! sees only the types of [`model`].
+//! context (doc_bar.md, BR2). Wayland and COSMIC types stay inside this crate, but for
+//! [`dock_overlap`]; the shell sees only the types of [`model`].
 
 mod a11y;
 mod actions;
@@ -43,6 +43,9 @@ pub use actions::WindowActions;
 pub use capture::{OutputPicture, Picture, PixelFormat};
 pub use connection::{Client, Error};
 pub use launch::{LaunchError, Opener};
+/// `athanor_dock_overlap_v1` (doc_own_stack.md decision 35), the one protocol whose types leave
+/// the crate: the dock binds it on its toolkit's connection, which owns the dock's layer surface.
+pub use protocols::dock_overlap::client as dock_overlap;
 pub use shortcuts::SETTINGS_PAGE_PREFIX;
 pub use model::{
     Accessibility, Event, KeyboardAid, KeyboardAids, Modifier, ScreenFilter, Tiling, Window,

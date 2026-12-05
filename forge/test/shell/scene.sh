@@ -15,7 +15,7 @@ settle=${RIG_SETTLE:-4}
 # from its start (session.sh): headless-0, headless-1 and so on, left to right. The capture
 # goes through the compositor itself, with grim run as its rig unit (in-unit.sh,
 # rig-privileged-clients); RIG_CAPTURE_OUTPUT names the first output for the clients that
-# capture on their own.
+# capture on their own. With RIG_NESTED=1 it runs nested in sway instead, as cosmic-comp does.
 export RIG_TAG=$tag RIG_SCALE=$scale
 
 export XDG_RUNTIME_DIR=/run/user/1000
@@ -134,7 +134,7 @@ if [ "${RIG_OUTPUTS:-1}" = 2 ]; then
         cosmic-randr mode --scale "$scale" "$output" "$width" "$height" &>> "/out/$tag-randr.txt"
     done
     sleep 1
-elif [ "${RIG_COMPOSITOR:-cosmic}" = athanor ]; then
+elif [ "${RIG_COMPOSITOR:-cosmic}" = athanor ] && [ -z "${RIG_NESTED:-}" ]; then
     count=${RIG_HEADLESS_OUTPUTS:-1}
     if ! [[ $count =~ ^[1-9][0-9]*$ ]]; then
         echo "scene.sh: RIG_HEADLESS_OUTPUTS must be a positive number, not '$count'" >&2
@@ -197,11 +197,22 @@ else
     wait_for 30 cosmic_display > /dev/null
     WAYLAND_DISPLAY=$(cosmic_display)
     export WAYLAND_DISPLAY
-    wait_for 20 cosmic-randr list > /dev/null
+    if [ "${RIG_COMPOSITOR:-cosmic}" = athanor ]; then
+        # RIG_NESTED=1: athanor-sulphur on its winit backend in place of cosmic-comp, at the
+        # size of sway's output. RIG_PARENT_DISPLAY names sway, whose keys the nested
+        # compositor reads as its backend's; the capture is sway's.
+        export RIG_PARENT_DISPLAY=$sway_display
+        outputs=(HEADLESS-1)
+        grim=(env WAYLAND_DISPLAY="$sway_display" grim)
+        wait_for 20 timeout 5 wayland-info > /dev/null
+        sleep 1
+    else
+        wait_for 20 cosmic-randr list > /dev/null
 
-    # 3. Size and fractional scale of the nested output.
-    cosmic-randr mode --scale "$scale" WINIT-0 "$width" "$height" &> "/out/$tag-randr.txt"
-    sleep 1
+        # 3. Size and fractional scale of the nested output.
+        cosmic-randr mode --scale "$scale" WINIT-0 "$width" "$height" &> "/out/$tag-randr.txt"
+        sleep 1
+    fi
 fi
 
 # 4. The scene: the client under test.

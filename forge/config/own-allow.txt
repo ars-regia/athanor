@@ -21,7 +21,6 @@ rpm cosmic-workspaces #1292
 rpm gtk4-layer-shell #1292
 rpm gtk-layer-shell #1292
 rpm pop-launcher #1292
-rpm xdg-user-dirs-gtk #1292
 crate athanor-apps #1292
 crate athanor-dock #1292
 crate athanor-style #1292

@@ -38,7 +38,7 @@ Automate the class, audit the delta, probe the runtime.
 
 | Audit | When | Who runs it |
 | --- | --- | --- |
-| Reviewer on the pull request | every pull request, before merge | an agent (the reviewer) |
+| Reviewer on the pull request | every pull request, before merge, in proportion to its risk (`.claude/rules/merging.md`) | an agent (the reviewer) |
 | Delta audit: security, pipeline, packages, decisions | weekly, or every 15 to 20 merged pull requests, whichever comes first | agents |
 | Runtime audit: the documented promises checked on a booted VM | every image that is a promotion candidate, and at least monthly on the booted signed image (exposed services, `systemd-analyze security`, SELinux denials, PAM, update and trust state) | agents; the mechanical part moves into the ISO acceptance |
 | Coherence of open pull requests | when two or more open pull requests touch the same area | an agent |

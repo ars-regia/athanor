@@ -1,8 +1,9 @@
 //! The session lock: one lock surface on each output, naming it, as outputs come and go: the rig's
 //! check of the driver's lock role (doc_lock_and_prompts.md LP18, the Sal prerequisites;
 //! `toolkit_lock_check.py`). Asks for the lock at its first turn and prints `locked` when the
-//! compositor confirms it, or `finished` when it refuses or ends it. Escape on a lock surface ends
-//! the lock and prints `unlocked`; the client then stays, as a lock between locks does.
+//! compositor confirms it, or `finished` when it refuses or ends it. Locked, it prints once how many
+//! of its lock surfaces [`Shell::layer_wl_surface`] gives out, which must be none. Escape on a lock
+//! surface ends the lock and prints `unlocked`; the client then stays, as a lock between locks does.
 
 use athanor_sal::driver::{self, Application, OutputInfo, Shell, SurfaceId};
 use athanor_sal::{Event, Kind, Theme, Ui};
@@ -11,6 +12,8 @@ use std::process::ExitCode;
 #[derive(Default)]
 struct Lock {
     asked: bool,
+    locked: bool,
+    counted: bool,
 }
 
 impl Application for Lock {
@@ -28,9 +31,16 @@ impl Application for Lock {
                 shell.fail(error);
             }
         }
+        let open: Vec<SurfaceId> = shell.surfaces().collect();
+        if self.locked && !self.counted && !open.is_empty() {
+            self.counted = true;
+            let given = open.iter().filter(|id| shell.layer_wl_surface(**id).is_some());
+            println!("lock surfaces given out: {} of {}", given.count(), open.len());
+        }
     }
 
     fn locked(&mut self, _: &mut Shell) {
+        self.locked = true;
         println!("locked");
     }
 

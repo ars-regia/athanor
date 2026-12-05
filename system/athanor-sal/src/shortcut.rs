@@ -147,7 +147,9 @@ impl Ui {
     /// ended a combination no longer repeats into it. Whether anything changed.
     pub(crate) fn keyboard_left(&mut self) -> bool {
         self.held_back = None;
-        self.stop_recording()
+        // A trusted field whose window loses the keyboard hides its characters again.
+        let hidden = self.hide_peek();
+        self.stop_recording() | hidden
     }
 
     /// A key pressed, with the modifiers the compositor says are held, while a shortcut

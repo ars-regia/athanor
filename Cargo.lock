@@ -615,6 +615,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-library"
+version = "1.0.0"
+dependencies = [
+ "athanor-i18n",
+ "athanor-layout",
+ "athanor-sal",
+ "athanor-search",
+ "athanor-style",
+ "athanor-sulphur-client",
+ "athanor-unit",
+ "gio",
+ "gio-unix",
+ "toml",
+ "tracing",
+ "wayland-client",
+]
+
+[[package]]
 name = "athanor-lock"
 version = "1.0.0"
 dependencies = [
@@ -623,6 +641,7 @@ dependencies = [
  "athanor-sal",
  "athanor-unit",
  "calloop",
+ "glib",
  "nix 0.32.0",
  "tokio",
  "zbus 6.2.1",
@@ -650,8 +669,11 @@ name = "athanor-polkit-agent"
 version = "1.0.0"
 dependencies = [
  "athanor-auth",
+ "athanor-bus-api",
  "athanor-unit",
  "nix 0.32.0",
+ "tokio",
+ "zbus 6.2.1",
  "zeroize",
 ]
 
@@ -876,6 +898,24 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+]
+
+[[package]]
+name = "athanor-switcher"
+version = "1.0.0"
+dependencies = [
+ "athanor-apps",
+ "athanor-i18n",
+ "athanor-sal",
+ "athanor-style",
+ "athanor-sulphur-client",
+ "athanor-unit",
+ "gio",
+ "glib",
+ "tokio",
+ "tracing",
+ "wayland-client",
+ "zbus 6.2.1",
 ]
 
 [[package]]
