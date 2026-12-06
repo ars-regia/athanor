@@ -7,7 +7,7 @@ use crate::policy::{InForce, PolicyPaths};
 use crate::sigobj;
 use crate::store::Store;
 use crate::tools::{Candidate, Deployed, Failure, Status, Tools};
-use athanor_trust_state::{Deployment, ErrorCode, Reason, State, UpdateState, SCHEMA};
+use athanor_trust_state::{Deployment, ErrorCode, Reason, State, UpdateState, SCHEMA, STABLE_EXPIRY_SECS};
 use p256::ecdsa::VerifyingKey;
 use std::path::PathBuf;
 
@@ -325,9 +325,31 @@ fn downloaded(ctx: &Context<'_, impl Tools>, status: &Status, staged: &str) -> O
     }
 }
 
+/// True when `build_time` is known (`> 0`) and `now` is more than `STABLE_EXPIRY_SECS` after it.
+/// A missing build time (`<= 0`) or a clock set back before `build_time` never triggers the notice.
+fn promotion_expired(build_time: i64, now: i64) -> bool {
+    build_time > 0 && now.saturating_sub(build_time) > STABLE_EXPIRY_SECS
+}
+
+/// True when the booted deployment enforces the policy and follows a moving channel.
+fn channel_enforced(policy: &InForce, booted: &Deployed) -> bool {
+    enforced(policy, booted)
+        && follows_a_channel(&booted.image[sigobj::repository_of(&booted.image).len()..])
+}
+
+/// Replaces `UpdateState::None` with `NoRecentPromotion` when a followed channel has seen no
+/// promotion within `STABLE_EXPIRY_SECS` of `build_time`.
+fn none_or_expired(policy: &InForce, booted: &Deployed, build_time: i64, now: i64) -> UpdateState {
+    if channel_enforced(policy, booted) && promotion_expired(build_time, now) {
+        UpdateState::NoRecentPromotion
+    } else {
+        UpdateState::None
+    }
+}
+
 /// The check with the network. `automatic` is the opt-out of UT13 as read from the store, and
 /// `lineage` the lineage the run persists.
-fn online_update<T: Tools>(ctx: &Context<'_, T>, policy: &InForce, status: &mut Status, automatic: bool, lineage: &Lineage) -> (UpdateState, Option<Failure>) {
+fn online_update<T: Tools>(ctx: &Context<'_, T>, policy: &InForce, status: &mut Status, automatic: bool, lineage: &Lineage, newest: i64) -> (UpdateState, Option<Failure>) {
     let local = match local_update(ctx, status) {
         Ok(local) => local,
         Err(failure) => return (UpdateState::None, Some(failure)),
@@ -335,24 +357,42 @@ fn online_update<T: Tools>(ctx: &Context<'_, T>, policy: &InForce, status: &mut 
     if !enforced(policy, &status.booted) || local == UpdateState::WillApplyAtNextShutdown {
         return (local, None);
     }
+    let fallback = |local| {
+        if local == UpdateState::None {
+            none_or_expired(policy, &status.booted, newest, ctx.now)
+        } else {
+            local
+        }
+    };
     let candidate = match ctx.tools.candidate(&status.booted.image) {
         Ok(Some(candidate)) => candidate,
         // The followed tag has no manifest: a registry answer, but nothing to offer.
-        Ok(None) => return (local, Some(Failure { code: ErrorCode::Registry, host: crate::tools::host_of(&status.booted.image) })),
-        Err(failure) => return (local, Some(failure)),
+        Ok(None) => return (fallback(local), Some(Failure { code: ErrorCode::Registry, host: crate::tools::host_of(&status.booted.image) })),
+        Err(failure) => return (fallback(local), Some(failure)),
     };
     // The registry answered: that is a successful check, whatever it said.
     if let Err(err) = ctx.store.set_last_success(ctx.now) {
         tracing::error!(%err, "cannot record the successful check");
-        return (local, Some(Failure { code: ErrorCode::Storage, host: None }));
+        return (fallback(local), Some(Failure { code: ErrorCode::Storage, host: None }));
     }
     let copy = signed_copy(ctx, policy, &status.booted, &candidate);
     let verdict = match offerable(ctx.store, &status.booted, &candidate.digest, candidate.build_time, copy) {
         Ok(verdict) => verdict,
-        Err(failure) => return (local, Some(failure)),
+        Err(failure) => return (fallback(local), Some(failure)),
     };
     if verdict != UpdateState::Available {
-        return (if verdict == UpdateState::None { local } else { verdict }, None);
+        return (
+            if verdict == UpdateState::None {
+                if local == UpdateState::None {
+                    none_or_expired(policy, &status.booted, candidate.build_time, ctx.now)
+                } else {
+                    local
+                }
+            } else {
+                verdict
+            },
+            None,
+        );
     }
     if copy {
         return move_to_signed_copy(ctx, status, &candidate);
@@ -579,9 +619,12 @@ pub fn run<T: Tools>(ctx: &Context<'_, T>, offline: bool) -> Result<State, Failu
                 Ok(UpdateState::Downloaded) if status.staged.as_ref().is_some_and(|staged| matches!(stored_class(ctx, &policy, sigobj::repository_of(&staged.image), &staged.digest), Class::Security { .. })) => {
                     settled_security(settle_security(ctx, &status, lineage, *automatic), None)
                 }
-                local => settle(local, None),
+                local => match local {
+                    Ok(UpdateState::None) => (none_or_expired(&policy, &status.booted, newest, ctx.now), None),
+                    other => settle(other, None),
+                },
             },
-            (Ok(automatic), Ok(lineage)) => online_update(ctx, &policy, &mut status, *automatic, lineage),
+            (Ok(automatic), Ok(lineage)) => online_update(ctx, &policy, &mut status, *automatic, lineage, newest),
             // The unreadable file is the failure published below.
             _ => settle(local_update(ctx, &status), None),
         }
@@ -2134,5 +2177,60 @@ pub(crate) mod tests {
                 (false, Reason::KeyNotInPolicy, Class::Feature)
             );
         }
+    }
+
+    #[test]
+    fn no_recent_promotion_at_180_day_boundary() {
+        let machine = Machine::new("promo-boundary", &["real/k1.pub"]);
+        machine.store_signature(SIGNED, "real");
+        let built = 1_780_000_000;
+        let tools = Fake::booted(deployed(SIGNED, built)).offering(SIGNED, built);
+
+        let at_limit = built + STABLE_EXPIRY_SECS;
+        for offline in [false, true] {
+            let state = run(&machine.ctx(&tools, at_limit), offline).expect("check");
+            assert_eq!((state.verified.value, state.verified.reason, state.update), (true, Reason::Signature, UpdateState::None), "at limit offline={offline}");
+        }
+
+        let past_limit = built + STABLE_EXPIRY_SECS + 1;
+        for offline in [false, true] {
+            let state = run(&machine.ctx(&tools, past_limit), offline).expect("check");
+            assert_eq!((state.verified.value, state.verified.reason, state.update, state.last_error), (true, Reason::Signature, UpdateState::NoRecentPromotion, ErrorCode::None), "past limit offline={offline}");
+        }
+    }
+
+    #[test]
+    fn no_recent_promotion_with_set_back_clock() {
+        let machine = Machine::new("promo-setback-clock", &["real/k1.pub"]);
+        machine.store_signature(SIGNED, "real");
+        let built = 1_790_000_000;
+        let tools = Fake::booted(deployed(SIGNED, built)).offering(SIGNED, built);
+
+        // Clock set back before the digest's build time (by more than 180 days): never triggers.
+        for now in [1_000, built - STABLE_EXPIRY_SECS - 1] {
+            for offline in [false, true] {
+                let state = run(&machine.ctx(&tools, now), offline).expect("check");
+                assert_eq!(state.update, UpdateState::None, "now={now} offline={offline}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_recent_promotion_with_missing_build_time() {
+        let machine = Machine::new("promo-missing-build-time", &["real/k1.pub"]);
+        machine.store_signature(SIGNED, "real");
+
+        // Missing build time (0) on both booted and candidate: never triggers.
+        let unlabelled = Fake::booted(deployed(SIGNED, 0)).offering(SIGNED, 0);
+        for offline in [false, true] {
+            let state = run(&machine.ctx(&unlabelled, NOW), offline).expect("check");
+            assert_eq!(state.update, UpdateState::None, "both missing offline={offline}");
+        }
+
+        // Missing build time on candidate alone: online check sees 0 and does not trigger.
+        let old_booted = NOW - STABLE_EXPIRY_SECS - 86_400;
+        let candidate_unlabelled = Fake::booted(deployed(SIGNED, old_booted)).offering(SIGNED, 0);
+        let state = run(&machine.ctx(&candidate_unlabelled, NOW), false).expect("check");
+        assert_eq!(state.update, UpdateState::None);
     }
 }

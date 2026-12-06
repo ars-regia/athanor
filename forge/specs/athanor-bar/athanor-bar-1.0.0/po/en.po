@@ -8,46 +8,46 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../../../system/athanor-apps/src/entries.rs:89
-#: ../../../../system/athanor-apps/src/entries.rs:243
-#: ../../../../system/athanor-apps/src/entries.rs:245
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:249
+#: ../../../../system/athanor-apps/src/entries.rs:251
 #: src/ui/modules/notifications.rs:663
 msgid "Unknown application"
 msgstr "Unknown application"
 
-#: ../../../../system/athanor-apps/src/entries.rs:105
+#: ../../../../system/athanor-apps/src/entries.rs:111
 #, rust-format
 msgid "{app}: {title}"
 msgstr "{app}: {title}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:111
+#: ../../../../system/athanor-apps/src/entries.rs:117
 #, rust-format
 msgid "{app} ({count} windows)"
 msgstr "{app} ({count} windows)"
 
-#: ../../../../system/athanor-apps/src/entries.rs:121
-#: ../../../../system/athanor-apps/src/entries.rs:301
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:307
 msgid "Untitled window"
 msgstr "Untitled window"
 
-#: ../../../../system/athanor-apps/src/entries.rs:138
+#: ../../../../system/athanor-apps/src/entries.rs:144
 msgid "Launcher"
 msgstr "Launcher"
 
-#: ../../../../system/athanor-apps/src/entries.rs:139
+#: ../../../../system/athanor-apps/src/entries.rs:145
 msgid "Applications"
 msgstr "Applications"
 
-#: ../../../../system/athanor-apps/src/entries.rs:140
+#: ../../../../system/athanor-apps/src/entries.rs:146
 msgid "Workspaces"
 msgstr "Workspaces"
 
-#: ../../../../system/athanor-apps/src/entries.rs:190
+#: ../../../../system/athanor-apps/src/entries.rs:196
 #, rust-format
 msgid "{name} could not start"
 msgstr "{name} could not start"
 
-#: ../../../../system/athanor-apps/src/entries.rs:191
+#: ../../../../system/athanor-apps/src/entries.rs:197
 msgid "The reason is in the system journal."
 msgstr "The reason is in the system journal."
 
@@ -56,30 +56,30 @@ msgid "Running applications"
 msgstr "Running applications"
 
 #: ../../../../system/athanor-apps/src/row.rs:160
-#: ../../../../system/athanor-apps/src/sal.rs:163
+#: ../../../../system/athanor-apps/src/sal.rs:164
 msgid "Running"
 msgstr "Running"
 
 #: ../../../../system/athanor-apps/src/row.rs:388
-#: ../../../../system/athanor-apps/src/sal.rs:303
+#: ../../../../system/athanor-apps/src/sal.rs:304
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
 #: ../../../../system/athanor-apps/src/row.rs:392
-#: ../../../../system/athanor-apps/src/sal.rs:314
+#: ../../../../system/athanor-apps/src/sal.rs:315
 #: src/ui/modules/notifications.rs:899
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
 
 #: ../../../../system/athanor-apps/src/row.rs:419
-#: ../../../../system/athanor-apps/src/sal.rs:331
+#: ../../../../system/athanor-apps/src/sal.rs:332
 msgid "Open"
 msgstr "Open"
 
 #: ../../../../system/athanor-apps/src/row.rs:421
-#: ../../../../system/athanor-apps/src/sal.rs:333
+#: ../../../../system/athanor-apps/src/sal.rs:334
 msgid "New Window"
 msgstr "New Window"
 
@@ -166,7 +166,7 @@ msgstr "Play"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:765
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
-#: ../../../../system/athanor-controls/src/sal/network.rs:1114
+#: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -198,7 +198,7 @@ msgstr "Nearby devices"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
 #: ../../../../system/athanor-controls/src/sal/network.rs:430
-#: src/ui/modules/power.rs:108 src/ui/modules/shield.rs:714
+#: src/ui/modules/power.rs:108 src/ui/modules/shield.rs:715
 msgid "Cancel"
 msgstr "Cancel"
 
@@ -227,7 +227,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr "Type this code on {device}, then press Enter there."
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1396
+#: ../../../../system/athanor-controls/src/sal/network.rs:1397
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connected"
@@ -305,19 +305,19 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/ui/bar.rs:451
+#: src/ui/bar.rs:459
 msgid "Control center"
 msgstr "Control center"
 
-#: src/ui/bar.rs:490 src/ui/bar.rs:1100
+#: src/ui/bar.rs:498 src/ui/bar.rs:1109
 msgid "Bar"
 msgstr "Bar"
 
-#: src/ui/bar.rs:1040
+#: src/ui/bar.rs:1049
 msgid "Unpin from Bar"
 msgstr "Unpin from Bar"
 
-#: src/ui/bar.rs:1042
+#: src/ui/bar.rs:1051
 msgid "Pin to Bar"
 msgstr "Pin to Bar"
 
@@ -529,12 +529,12 @@ msgstr "Shut Down"
 msgid "Shut down now?"
 msgstr "Shut down now?"
 
-#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:528
+#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:529
 msgid "Restart and install the update now?"
 msgstr "Restart and install the update now?"
 
-#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:528
-#: src/ui/modules/shield.rs:694
+#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:529
+#: src/ui/modules/shield.rs:695
 msgid "Restart to update"
 msgstr "Restart to update"
 
@@ -622,204 +622,208 @@ msgstr "The offered version is held back: you went back from it, or it did not s
 msgid "This version is older than one this machine has run"
 msgstr "This version is older than one this machine has run"
 
-#: src/ui/modules/shield.rs:380
+#: src/ui/modules/shield.rs:374
+msgid "No stable update has been promoted for 180 days"
+msgstr "No stable update has been promoted for 180 days"
+
+#: src/ui/modules/shield.rs:381
 msgid "The last check failed: network error"
 msgstr "The last check failed: network error"
 
-#: src/ui/modules/shield.rs:381
+#: src/ui/modules/shield.rs:382
 msgid "The last check failed: registry error"
 msgstr "The last check failed: registry error"
 
-#: src/ui/modules/shield.rs:382
+#: src/ui/modules/shield.rs:383
 msgid "The last check failed: refused by the policy"
 msgstr "The last check failed: refused by the policy"
 
-#: src/ui/modules/shield.rs:383
+#: src/ui/modules/shield.rs:384
 msgid "The last check failed: storage error"
 msgstr "The last check failed: storage error"
 
-#: src/ui/modules/shield.rs:384
+#: src/ui/modules/shield.rs:385
 msgid "The last check failed: internal error"
 msgstr "The last check failed: internal error"
 
-#: src/ui/modules/shield.rs:390
+#: src/ui/modules/shield.rs:391
 msgid "No trust state yet: the first check has not run"
 msgstr "No trust state yet: the first check has not run"
 
-#: src/ui/modules/shield.rs:392
+#: src/ui/modules/shield.rs:393
 msgid "The trust state file is not owned by the system and was ignored"
 msgstr "The trust state file is not owned by the system and was ignored"
 
-#: src/ui/modules/shield.rs:394
+#: src/ui/modules/shield.rs:395
 msgid "The trust state file could not be read"
 msgstr "The trust state file could not be read"
 
-#: src/ui/modules/shield.rs:395 src/ui/modules/shield.rs:413
+#: src/ui/modules/shield.rs:396 src/ui/modules/shield.rs:414
 msgid "The update service did not answer"
 msgstr "The update service did not answer"
 
-#: src/ui/modules/shield.rs:401
+#: src/ui/modules/shield.rs:402
 msgid "Not authorised"
 msgstr "Not authorised"
 
-#: src/ui/modules/shield.rs:402
+#: src/ui/modules/shield.rs:403
 msgid "Another update request is running"
 msgstr "Another update request is running"
 
-#: src/ui/modules/shield.rs:404
+#: src/ui/modules/shield.rs:405
 msgid "Nothing is downloaded yet; the update downloads at the next check"
 msgstr "Nothing is downloaded yet; the update downloads at the next check"
 
-#: src/ui/modules/shield.rs:406
+#: src/ui/modules/shield.rs:407
 msgid "There is no previous version to go back to"
 msgstr "There is no previous version to go back to"
 
-#: src/ui/modules/shield.rs:407
+#: src/ui/modules/shield.rs:408
 msgid "A program is blocking the restart; close it and try again"
 msgstr "A program is blocking the restart; close it and try again"
 
-#: src/ui/modules/shield.rs:408
+#: src/ui/modules/shield.rs:409
 msgid "The request failed; the system journal says why"
 msgstr "The request failed; the system journal says why"
 
-#: src/ui/modules/shield.rs:410
+#: src/ui/modules/shield.rs:411
 msgid "This security update was already postponed once, or can no longer be"
 msgstr "This security update was already postponed once, or can no longer be"
 
-#: src/ui/modules/shield.rs:412
+#: src/ui/modules/shield.rs:413
 msgid "Only security updates can be postponed"
 msgstr "Only security updates can be postponed"
 
-#: src/ui/modules/shield.rs:434
+#: src/ui/modules/shield.rs:435
 msgid "January"
 msgstr "January"
 
-#: src/ui/modules/shield.rs:435
+#: src/ui/modules/shield.rs:436
 msgid "February"
 msgstr "February"
 
-#: src/ui/modules/shield.rs:436
+#: src/ui/modules/shield.rs:437
 msgid "March"
 msgstr "March"
 
-#: src/ui/modules/shield.rs:437
+#: src/ui/modules/shield.rs:438
 msgid "April"
 msgstr "April"
 
-#: src/ui/modules/shield.rs:438
+#: src/ui/modules/shield.rs:439
 msgid "May"
 msgstr "May"
 
-#: src/ui/modules/shield.rs:439
+#: src/ui/modules/shield.rs:440
 msgid "June"
 msgstr "June"
 
-#: src/ui/modules/shield.rs:440
+#: src/ui/modules/shield.rs:441
 msgid "July"
 msgstr "July"
 
-#: src/ui/modules/shield.rs:441
+#: src/ui/modules/shield.rs:442
 msgid "August"
 msgstr "August"
 
-#: src/ui/modules/shield.rs:442
+#: src/ui/modules/shield.rs:443
 msgid "September"
 msgstr "September"
 
-#: src/ui/modules/shield.rs:443
+#: src/ui/modules/shield.rs:444
 msgid "October"
 msgstr "October"
 
-#: src/ui/modules/shield.rs:444
+#: src/ui/modules/shield.rs:445
 msgid "November"
 msgstr "November"
 
-#: src/ui/modules/shield.rs:445
+#: src/ui/modules/shield.rs:446
 msgid "December"
 msgstr "December"
 
-#: src/ui/modules/shield.rs:478
+#: src/ui/modules/shield.rs:479
 #, rust-format
 msgid "Version {version}"
 msgstr "Version {version}"
 
-#: src/ui/modules/shield.rs:479
+#: src/ui/modules/shield.rs:480
 #, rust-format
 msgid "Built on {date}"
 msgstr "Built on {date}"
 
-#: src/ui/modules/shield.rs:482
+#: src/ui/modules/shield.rs:483
 #, rust-format
 msgid "Last checked on {date}"
 msgstr "Last checked on {date}"
 
-#: src/ui/modules/shield.rs:483
+#: src/ui/modules/shield.rs:484
 msgid "Never checked"
 msgstr "Never checked"
 
-#: src/ui/modules/shield.rs:490
+#: src/ui/modules/shield.rs:491
 #, rust-format
 msgid "Host: {host}"
 msgstr "Host: {host}"
 
-#: src/ui/modules/shield.rs:494
+#: src/ui/modules/shield.rs:495
 msgid "Signature policy in force"
 msgstr "Signature policy in force"
 
-#: src/ui/modules/shield.rs:496
+#: src/ui/modules/shield.rs:497
 msgid "Signature policy not in force"
 msgstr "Signature policy not in force"
 
-#: src/ui/modules/shield.rs:499
+#: src/ui/modules/shield.rs:500
 msgid "The policy is the one Athanor ships"
 msgstr "The policy is the one Athanor ships"
 
-#: src/ui/modules/shield.rs:501
+#: src/ui/modules/shield.rs:502
 msgid "The policy was changed on this machine"
 msgstr "The policy was changed on this machine"
 
-#: src/ui/modules/shield.rs:504
+#: src/ui/modules/shield.rs:505
 msgid "Secure Boot on"
 msgstr "Secure Boot on"
 
-#: src/ui/modules/shield.rs:506
+#: src/ui/modules/shield.rs:507
 msgid "Secure Boot off: this machine runs in the declared degraded mode"
 msgstr "Secure Boot off: this machine runs in the declared degraded mode"
 
-#: src/ui/modules/shield.rs:510
+#: src/ui/modules/shield.rs:511
 msgid "Automatic security updates are off: security fixes wait until someone installs them."
 msgstr "Automatic security updates are off: security fixes wait until someone installs them."
 
-#: src/ui/modules/shield.rs:515
+#: src/ui/modules/shield.rs:516
 #, rust-format
 msgid "The security update is postponed, at most until {time}; then it installs at the next shutdown or restart."
 msgstr "The security update is postponed, at most until {time}; then it installs at the next shutdown or restart."
 
-#: src/ui/modules/shield.rs:530
+#: src/ui/modules/shield.rs:531
 msgid "Go back to the previous version and restart? This asks for an administrator's password."
 msgstr "Go back to the previous version and restart? This asks for an administrator's password."
 
-#: src/ui/modules/shield.rs:531
+#: src/ui/modules/shield.rs:532
 msgid "Go back"
 msgstr "Go back"
 
-#: src/ui/modules/shield.rs:534
+#: src/ui/modules/shield.rs:535
 msgid "Turn off automatic security updates? Security fixes will then wait until someone installs them, and this computer stays exposed until then. This applies to every user of this computer."
 msgstr "Turn off automatic security updates? Security fixes will then wait until someone installs them, and this computer stays exposed until then. This applies to every user of this computer."
 
-#: src/ui/modules/shield.rs:535
+#: src/ui/modules/shield.rs:536
 msgid "Turn Off"
 msgstr "Turn Off"
 
-#: src/ui/modules/shield.rs:689
+#: src/ui/modules/shield.rs:690
 msgid "Automatic security updates"
 msgstr "Automatic security updates"
 
-#: src/ui/modules/shield.rs:693
+#: src/ui/modules/shield.rs:694
 msgid "Postpone"
 msgstr "Postpone"
 
-#: src/ui/modules/shield.rs:697
+#: src/ui/modules/shield.rs:698
 msgid "Go back to the previous version"
 msgstr "Go back to the previous version"
 
