@@ -27,6 +27,7 @@ mod protocols;
 pub mod shortcuts;
 pub mod store;
 pub mod theme;
+mod touchpad;
 mod unit;
 mod windows;
 pub mod window_management;
@@ -42,6 +43,7 @@ pub use actions::WindowActions;
 #[cfg(feature = "capture")]
 pub use capture::{OutputPicture, Picture, PixelFormat};
 pub use connection::{Client, Error};
+pub use cosmic_config::toggle_touchpad_override;
 pub use launch::{LaunchError, Opener};
 /// `athanor_dock_overlap_v1` (doc_own_stack.md decision 35), the one protocol whose types leave
 /// the crate: the dock binds it on its toolkit's connection, which owns the dock's layer surface.

@@ -140,6 +140,10 @@ pub struct NetworkState {
     pub wifi: Option<Wifi>,
     pub vpns: Vec<Vpn>,
     pub airplane: bool,
+    /// A hardware switch blocks the radios (NetworkManager's `WirelessHardwareEnabled` is
+    /// false): the on-screen display shows the block (doc_osd.md OD5, OD6). Beyond the plan's
+    /// fields.
+    pub hardware_blocked: bool,
     /// Counts the commands of the person that NetworkManager refused or did not answer: the
     /// state is published again after each, so a reader that sees this change knows its last
     /// action did not complete. Beyond the plan's fields, so the bar keeps its "action did
@@ -286,6 +290,8 @@ pub fn state(
     let manager = props::lookup(objects, NM_PATH, NM)?;
     let wireless_enabled = props::get_bool(manager, "WirelessEnabled").unwrap_or(false);
     let wwan_enabled = props::get_bool(manager, "WwanEnabled").unwrap_or(false);
+    // Without the property no switch is known to block the radios.
+    let hardware_enabled = props::get_bool(manager, "WirelessHardwareEnabled").unwrap_or(true);
     let devices = props::get_paths(manager, "Devices").unwrap_or_default();
     let active = active_connections(objects, manager);
     let wired: Vec<bool> = devices
@@ -333,6 +339,7 @@ pub fn state(
         wifi,
         vpns,
         airplane: !wireless_enabled && !wwan_enabled,
+        hardware_blocked: !hardware_enabled,
         refused: 0,
     })
 }
@@ -1936,6 +1943,8 @@ mod tests {
     struct FakeManager {
         wireless: bool,
         wwan: bool,
+        /// The hardware switch lets the radios on.
+        hardware: bool,
         log: Shared,
     }
 
@@ -2012,6 +2021,10 @@ mod tests {
         #[zbus(property)]
         fn wwan_enabled(&self) -> bool {
             self.wwan
+        }
+        #[zbus(property)]
+        fn wireless_hardware_enabled(&self) -> bool {
+            self.hardware
         }
         #[zbus(property)]
         fn set_wwan_enabled(&mut self, on: bool) {
@@ -2176,6 +2189,7 @@ mod tests {
                 FakeManager {
                     wireless: true,
                     wwan: true,
+                    hardware: true,
                     log: log.clone(),
                 },
             )
@@ -2763,6 +2777,37 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rig.states, |state| state.refused == 1).await;
         assert!(state.airplane);
+    }
+
+    /// NetworkManager's hardware switch is in the state, as the switch moves (doc_osd.md OD6,
+    /// OD16).
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_hardware_switch_is_part_of_the_state() {
+        let mut rig = rig(REPLY_TIMEOUT).await;
+        let state = wait_for(&mut rig.states, |state| state.wifi.is_some()).await;
+        assert!(!state.hardware_blocked);
+        let set = |on: bool| {
+            let nm = rig.nm.clone();
+            async move {
+                let object = nm
+                    .object_server()
+                    .interface::<_, FakeManager>(NM_PATH)
+                    .await
+                    .expect("manager object");
+                object.get_mut().await.hardware = on;
+                object
+                    .get()
+                    .await
+                    .wireless_hardware_enabled_changed(object.signal_emitter())
+                    .await
+                    .expect("PropertiesChanged");
+            }
+        };
+        set(false).await;
+        let state = wait_for(&mut rig.states, |state| state.hardware_blocked).await;
+        assert!(!state.airplane, "the software switches are untouched");
+        set(true).await;
+        wait_for(&mut rig.states, |state| !state.hardware_blocked).await;
     }
 
     #[tokio::test(flavor = "current_thread")]

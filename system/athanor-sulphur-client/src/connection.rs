@@ -823,6 +823,8 @@ pub(crate) struct Globals {
     pub(crate) actions: crate::actions::Globals,
     /// athanor-sulphur's keyboard group, bound at the first watch.
     pub(crate) keyboard_group: crate::keyboard_group::Globals,
+    /// athanor-sulphur's touchpad switch, bound at the first watch.
+    pub(crate) touchpad: crate::touchpad::Globals,
     /// athanor-sulphur's tiling of the workspaces, bound at the first watch.
     pub(crate) workspace_tiling: crate::workspace_tiling::Globals,
     /// The workspaces, bound at connect unless the client connects without them.
@@ -914,6 +916,7 @@ impl State {
             toplevel_manager: bind(globals, qh, 1..=4),
             actions: crate::actions::Globals::default(),
             keyboard_group: crate::keyboard_group::Globals::default(),
+            touchpad: crate::touchpad::Globals::default(),
             workspace_tiling: crate::workspace_tiling::Globals::default(),
             cosmic_workspaces: bind(globals, qh, 2..=2),
             keyboard_layouts: bind(globals, qh, 1..=1),

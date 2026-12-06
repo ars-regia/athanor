@@ -19,12 +19,13 @@ def grants(path):
 
 
 def grantable():
-    """The interfaces the allow-list may name: the privileged and layer-gated rows of data/globals."""
+    """The names the allow-list may hold: the privileged and layer-gated rows of data/globals,
+    and the two marks that are no interface (identity.rs `MARK` and `GROUP_SET`)."""
     return {
         interface
         for interface, kind in grants(DATA / "globals")
         if kind in ("privileged", "layer-gated")
-    }
+    } | {"trusted-prompt", "keyboard-group-set"}
 
 
 def outside_the_rig(paths):

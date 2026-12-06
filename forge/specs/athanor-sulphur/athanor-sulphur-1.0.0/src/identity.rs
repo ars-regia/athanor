@@ -42,8 +42,12 @@ pub enum Privilege {
     ToplevelState,
     /// `athanor_toplevel_actions_v1`: every window activated, minimised, restored or closed.
     ToplevelActions,
-    /// `athanor_keyboard_group_manager_v1`: the keyboard's layout group, followed and switched.
+    /// `athanor_keyboard_group_manager_v1`: the keyboard's layout group, followed; switched
+    /// only with [`Privilege::KeyboardGroupSet`].
     KeyboardGroup,
+    /// `keyboard-group-set`, a mark and no global: the client's `set_group` switches the layout
+    /// group, which without it is ignored (doc_osd.md OD12, as amended at OD17 step 3).
+    KeyboardGroupSet,
     /// `athanor_workspace_tiling_manager_v1`: whether each workspace is tiled, read and set.
     WorkspaceTiling,
     /// `athanor_workspace_manager_v1`: each workspace pinned and moved, each window's workspace
@@ -56,6 +60,9 @@ pub enum Privilege {
     /// `athanor_material_manager_v1`: each output's material tier, the shell surfaces'
     /// (doc_own_stack.md decision 35, doc_visual_language.md VL13).
     Material,
+    /// `athanor_touchpad_switch_v1`: the state of the touchpad key's switch, the on-screen
+    /// display's (doc_osd.md K2).
+    TouchpadSwitch,
     /// `athanor_a11y_manager_v1`: the magnifier and the colour filters switched, and the
     /// keyboard aids configured (doc_accessibility.md AX10, AX11).
     A11y,
@@ -72,7 +79,7 @@ pub enum Privilege {
 }
 
 impl Privilege {
-    const ALL: [(Self, &'static str); 23] = [
+    const ALL: [(Self, &'static str); 25] = [
         (Self::TopLayers, "zwlr_layer_shell_v1"),
         (Self::ToplevelList, "ext_foreign_toplevel_list_v1"),
         (
@@ -104,7 +111,9 @@ impl Privilege {
         (Self::WorkspaceControls, "athanor_workspace_manager_v1"),
         (Self::DockOverlap, "athanor_dock_overlap_manager_v1"),
         (Self::Material, "athanor_material_manager_v1"),
+        (Self::TouchpadSwitch, "athanor_touchpad_switch_v1"),
         (Self::TrustedPrompt, MARK),
+        (Self::KeyboardGroupSet, GROUP_SET),
     ];
 
     fn named(interface: &str) -> Option<Self> {
@@ -115,8 +124,12 @@ impl Privilege {
     }
 }
 
-/// The allow-list's mark of a trusted prompt, the one name of a line that is no interface.
+/// The allow-list's mark of a trusted prompt, a name of a line that is no interface.
 pub const MARK: &str = "trusted-prompt";
+
+/// The allow-list's mark of a client that may switch the keyboard's layout group, the other
+/// name of a line that is no interface.
+pub const GROUP_SET: &str = "keyboard-group-set";
 
 /// The interface of every privileged global, as the allow-list names it.
 #[cfg(test)]
@@ -124,7 +137,7 @@ pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     Privilege::ALL
         .iter()
         .map(|(_, name)| *name)
-        .filter(|name| *name != MARK)
+        .filter(|name| ![MARK, GROUP_SET].contains(name))
 }
 
 /// A process, as the compositor reads it at connect.
@@ -703,11 +716,12 @@ mod tests {
         }
     }
 
-    /// The shipped allow-list lets the bar alone follow and switch the keyboard group and the
-    /// accessibility features: the dock, the launcher and the control center never call
-    /// `watch_keyboard_group`, `set_magnifier` or `set_screen_filter`.
+    /// The shipped allow-list lets the bar alone switch the accessibility features, and the bar
+    /// and the on-screen display alone follow the keyboard group (doc_osd.md OD6): the dock,
+    /// the launcher and the control center never call `watch_keyboard_group`, `set_magnifier`
+    /// or `set_screen_filter`. The on-screen display alone follows the touchpad switch (K2).
     #[test]
-    fn only_the_bar_follows_the_keyboard_group_and_the_a11y_manager() {
+    fn only_the_bar_and_the_osd_follow_the_keyboard_group() {
         /// Every path is the file of every process.
         struct Any;
         impl Process for Any {
@@ -726,12 +740,14 @@ mod tests {
         }
         let shipped =
             AllowList::parse(include_str!("../data/privileged-clients")).expect("allow-list");
-        for (name, follows) in [
-            ("athanor-bar", true),
-            ("athanor-control-center", false),
-            ("athanor-dock", false),
-            ("athanor-launcher", false),
-            ("athanor-osd", false),
+        // Only the bar switches the group: the on-screen display follows it (OD12, as amended at
+        // OD17 step 3).
+        for (name, follows, switches, a11y, touchpad) in [
+            ("athanor-bar", true, true, true, false),
+            ("athanor-control-center", false, false, false, false),
+            ("athanor-dock", false, false, false, false),
+            ("athanor-launcher", false, false, false, false),
+            ("athanor-osd", true, false, false, true),
         ] {
             let client = Identity {
                 executable: format!("/usr/bin/{name}").into(),
@@ -744,9 +760,19 @@ mod tests {
                 "{name} follows the keyboard group"
             );
             assert_eq!(
+                granted.contains(&Privilege::KeyboardGroupSet),
+                switches,
+                "{name} switches the keyboard group"
+            );
+            assert_eq!(
                 granted.contains(&Privilege::A11y),
-                follows,
+                a11y,
                 "{name} binds the accessibility manager"
+            );
+            assert_eq!(
+                granted.contains(&Privilege::TouchpadSwitch),
+                touchpad,
+                "{name} follows the touchpad switch"
             );
         }
     }
@@ -912,6 +938,7 @@ mod tests {
                 "athanor_toplevel_manager_v1",
                 "athanor_toplevel_actions_v1",
                 "athanor_keyboard_group_manager_v1",
+                "keyboard-group-set",
                 "athanor_a11y_manager_v1",
                 "athanor_workspace_tiling_manager_v1",
                 "athanor_material_manager_v1",
@@ -963,6 +990,8 @@ mod tests {
                 "zwlr_layer_shell_v1",
                 "ext_workspace_manager_v1",
                 "athanor_material_manager_v1",
+                "athanor_keyboard_group_manager_v1",
+                "athanor_touchpad_switch_v1",
             ],
         ),
         (
