@@ -815,7 +815,7 @@ require_for() { # require_for <surface>
 # The subcommands this skips are pinned by forge/test/shell/tests/test_rig_v3_guard.py.
 case "${1:-}" in
 build-image | build-image-ref | build-inputs) ;;
-build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | toolkit-* | dock-roundtrip | layer-guard | greeter-preview | bar-preview | launcher-window-preview | atspi | orca | measure-chooser | input-method | surface | update-goldens | golden-report | cosmic-preview)
+build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | toolkit-* | dock-roundtrip | layer-guard | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | input-method | surface | update-goldens | golden-report | cosmic-preview)
     bash "$root/scripts/ci/check-x86-64-v3.sh"
     ;;
 esac
@@ -1347,7 +1347,7 @@ bar-idle)
     require athanor-sulphur build-compositor
     stage_greeter_icons
     seed_bar "$out/seed-bar-idle" float top visible light
-    in_rig "$(rig_image)" env RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 RIG_LOCALE=en_US.UTF-8 \
+    RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 \
         RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-bar-idle RIG_DATA_OVERLAY="$bar_overlay" \
         RIG_HOLD="python3 /repo/forge/test/shell/bar_idle.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 bar-idle -- \
