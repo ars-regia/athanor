@@ -341,7 +341,7 @@ Revision 3 adds, applied with its approval:
 Revision 4 adds, applied with its approval:
 
 - `doc_session_daemons.md`, section 3: the amendment owed to OD4 and OD15 is met by this revision; nothing changes there.
-- `doc_own_stack.md` and Sulphur's README, owed (proposed, revision 4): Sulphur's outputs report make, model and serial from the connector's EDID through the shared parser, in place of `Athanor`, `DRM` and an empty serial. No specification states that identity normatively: `doc_own_stack.md` (OS4, `:208`; OS14, `:437`) and `doc_session_daemons.md` SD23 name wlr-output-management only for its grants and its configuration requests. The pull request that applies the parser records the rule where the maintainer places it.
+- `doc_own_stack.md` and Sulphur's README, owed (proposed, revision 4): Sulphur's outputs report make, model and serial from the connector's EDID through the shared parser, in place of `Athanor`, `DRM` and an empty serial. No specification states that identity normatively: `doc_own_stack.md` (OS4, `:216`; OS14, `:437`) and `doc_session_daemons.md` SD23 name wlr-output-management only for its grants and its configuration requests. The pull request that applies the parser records the rule where the maintainer places it.
 - `doc_control_center.md`: its External monitors row (`Osd1`, `:108`) and the Display page's slider (`Osd1`, `:80`) move to OD4's two methods; spike S4's udev rule is merged with the scope of SD2, role 12; the control center holds no i2c-dev grant; CC8's backlight row is unchanged. The same pull request amends that document.
 
 ## 4. Open doubts

@@ -7360,6 +7360,8 @@ LINE_CITATIONS_KEPT = {
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
     ("doc_software.md", "forge/config/packages.json", "2-96", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
+    ("doc_osd.md", "docs/architecture/doc_lock_and_prompts.md", "123", None, 1):
+        "the clause, \"following LP8\", names only the rule; the cgroup check it follows is in the next sentence",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
 # (document, path as written) with the project it belongs to: the path resolves to no file, sets no
@@ -7813,6 +7815,40 @@ def symbol_definitions(path, body):
     return None
 
 
+# The words a clause shares with the lines it cites carry no sense of their own (#1771).
+CITATION_STOP_WORDS = frozenset("""
+a about above after again against all also an and any are as at be because been before being below
+between both but by can cannot could did do does doing done down during each either else every few
+for from further had has have having here how if in into is it its itself just less may more most
+must no nor not now of off on once one only or other our out over own per same shall should so some
+such than that the their them then there these they this those through to too under until up upon
+very was we were what when where whether which while who whom why will with within without would
+yet you your section sections line lines see says said named names name cited cites
+""".split())
+CITATION_WORD = re.compile(r"[A-Za-z]+")
+# A citation in backticks (`doc_x.md`, `a/b.rs:3`, `#anchor`, `:12`): its words name the place, not
+# what the cited lines say.
+CLAUSE_CITATION_SPAN = re.compile(r"`(?:[^`]*\.md\b[^`]*|[^`]*/[^`]*|[#:][^`]*)`")
+
+
+def citation_words(text):
+    """The content words of `text`, lowercased and cut to their first five letters, so `dialog` and
+    `dialogs`, or `interrupt` and `interrupted`, meet: no stop word, no word of under three letters
+    and no section id. A hyphenated or possessive word counts by its parts (`log-out`, `Software's`)."""
+    return {w.lower()[:5] for w in CITATION_WORD.findall(text)
+            if len(w) >= 3 and w.lower() not in CITATION_STOP_WORDS and not SECTION_ID.fullmatch(w)}
+
+
+def citing_clause(line, start, span):
+    """The clause of `line` that holds the citation at `span`: from `start` (where its sentence begins)
+    to the next `. ` after it, or the end of the line, without the citations in it. It runs past a `; `,
+    since an amendment entry (`SW2 (:82): unchanged; the target is added for Software's link`) says
+    what the cited lines hold after one."""
+    after = line[span.end():]
+    end = after.find(". ")
+    return CLAUSE_CITATION_SPAN.sub(" ", line[start + 1:span.start()] + " " + (after[:end] if end >= 0 else after))
+
+
 def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", lines_kept=None, cited=None,
                       base_file=None, upstream=None, placed=None):
     """The citations of the document's `text` that no longer name what they cite, as
@@ -7836,6 +7872,11 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     sentence that names a table row (`the Archives row`) names a word the cited lines must hold,
     and the section ids of the sentence (`BR2`) that the document has as a `**BR2.` line fix the
     sections the cited lines lie in (or name the id themselves, as a list of other documents does).
+    A citation accepted by its section that names no token must also share a content word
+    (citation_words) with the clause that cites it (citing_clause), or hold an id the clause names
+    (`SD3`, the section or another: an id is more specific than a word), so it cannot slide to a line of the section about something else (#1771). Limit: a word
+    test, not a reading; a line of the same section that shares any word with the clause passes,
+    as `doc_osd.md:269` and `:270` do for the clause of OD18 at `doc_portal.md:246`.
 
     The token is the nearest code token before the citation in its sentence (after the last `. `,
     `; `, `: `, `), ` or ` | `) that the cited file holds as a whole word; the cited lines must
@@ -8168,7 +8209,15 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 block_seen[block, path, spec] += 1
             authored = bool(hunks) and not symbol and line not in unchanged and (
                 block is None or block_seen[block, path, spec] > block_held[block][path, spec])
-            if listed and not tokens:
+            clause = citing_clause(line, start, span) if path.endswith(".md") and spans and not tokens else ""
+            if clause and not (citation_words(clause) & citation_words(held)
+                               or any(holds_token(held, i) for i in set(SECTION_ID.findall(clause)))):
+                # Section membership alone lets a citation slide to any line of the section (#1771):
+                # the cited lines must also share a word with the clause that cites them.
+                out.append((number, path, spec, None, f"{doc}:{number}: `{path}{sep}{spec}` shares no word "
+                            "with its sentence, though it is in the section the sentence names: the lines "
+                            "moved, or name what it cites in backticks"))
+            elif listed and not tokens:
                 out.append((number, path, spec, None, f"{doc}:{number}: `{path}{sep}{spec}` names no token "
                             "that the file holds: put the entry's name in backticks, or hyphenated, "
                             "in its sentence"))

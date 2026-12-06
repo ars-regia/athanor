@@ -450,7 +450,7 @@ Applied with the approval of this document. Line numbers into code are those of 
   - the polkit rule that lets first run call `SetLocale` and `SetX11Keyboard` sorts before `40-athanor-locale1.rules` and names first run's own subject (LN5). It is a polkit change the maintainer approves.
 - **`doc_software.md`** (revision 3):
   - SW5's feature file (`doc_software.md:103`) gains the `gettext_domain` key;
-  - SW14's "gettext from the first commit" (`doc_software.md:196`) gains "through `gettext-rs` with glibc's gettext (`doc_languages.md`, LN1)";
+  - SW14's "gettext from the first commit" (`doc_software.md:197`) gains "through `gettext-rs` with glibc's gettext (`doc_languages.md`, LN1)";
   - Software applies the Chromium input-method override (LN11);
   - Software extends Flatpak's `extra-languages` if spike S3 requires it (LN14).
 - **`forge/specs/athanor-base-config/`:** adds `SOURCES/usr/share/polkit-1/rules.d/40-athanor-locale1.rules` and its `%files` line in `athanor-base-config.spec` (LN5, LN19 step 3).

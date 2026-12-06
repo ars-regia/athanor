@@ -347,7 +347,7 @@ Applied with the approval of this document.
 
 - `doc_osd.md` (`#OD14`), F-osd-12: workspace feedback belongs to the overview. Met by OV12 (decision 3, the overview's own card). F-osd-12 moves from the on-screen display's table to the overview's entries.
 - `doc_settings.md` (`#SE14`), SE14: hot corners belong to the overview specification. Met by OV14 (decisions 6 and 8).
-- `doc_shell.md` SH3 (`:72`): stage 7, "our overview". Met by OV1 and OV17.
+- `doc_shell.md` SH3 (`:74`): stage 7, "our overview". Met by OV1 and OV17.
 - `doc_bar.md` (`#BR3`): the Workspaces module opens cosmic-workspaces until stage 7. Met by OV17, which repoints `Opener::Workspaces`.
 - `doc_launcher.md` LA6: the window preview could not show a window's workspace. OV3 adds `Window.workspaces`, which the launcher may use; this is not required of it.
 
