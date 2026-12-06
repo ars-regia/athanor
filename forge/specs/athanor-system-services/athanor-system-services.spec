@@ -15,6 +15,9 @@ Requires:       athanor-bar athanor-dock athanor-shelld
 Requires:       wayland-utils
 # The reset of COSMIC's appearance values since SD22 step 3 (doc_session_daemons.md).
 Requires:       athanor-sessiond
+# The move of a linked state directory out of the configuration directory (#1380), beside
+# the tmpfiles entry below that keeps new accounts from the link.
+Requires:       athanor-state-migrate
 
 %description
 Provides the session target, the COSMIC desktop units it gathers and skeleton

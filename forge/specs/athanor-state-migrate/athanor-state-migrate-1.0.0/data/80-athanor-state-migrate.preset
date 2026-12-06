@@ -1,0 +1,2 @@
+# #1380: the move runs for every user whose state directory is still a link.
+enable athanor-state-migrate.service

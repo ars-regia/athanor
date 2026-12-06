@@ -5758,6 +5758,7 @@ SESSION_TARGET = "athanor-session.target"
 # Shipped user units that are not session units, and why.
 NOT_SESSION_UNITS = {
     "athanor-launcher-rates.service": "the launcher's exchange-rate job, started by its timer",
+    "athanor-state-migrate.service": "the move of a linked state directory out of the configuration directory, under basic.target of the user manager and before every unit of a session (doc_session.md, SN3, #1380)",
     "athanor-launcher-rates.timer": "the launcher's exchange-rate timer, under timers.target",
     "athanor-wallpaper-decode.socket": "the wallpaper decoder's static socket, wanted by athanor-wallpaper.service (doc_session_daemons.md, SD17)",
     "athanor-wallpaper-decode@.service": "the wallpaper decoder, one instance per connection to its socket",
@@ -7358,7 +7359,7 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-96", None, 1):
+    ("doc_software.md", "forge/config/packages.json", "2-98", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
     ("doc_osd.md", "docs/architecture/doc_lock_and_prompts.md", "123", None, 1):
         "the clause, \"following LP8\", names only the rule; the cgroup check it follows is in the next sentence",
