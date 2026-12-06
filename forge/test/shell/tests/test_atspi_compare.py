@@ -718,6 +718,39 @@ class HiddenTest(unittest.TestCase):
         )
 
 
+class FieldAidTranslationTest(unittest.TestCase):
+    """#1780: a non-English AT-SPI reference of a Sal surface fails when it names a trusted
+    password field's aid with an untranslated English label."""
+
+    def test_non_english_reference_fails_on_untranslated_field_aid(self):
+        for english in sorted(compare.ENGLISH_FIELD_AID_NAMES):
+            tree = [{"depth": 0, "role": "push button", "name": english, "states": []}]
+            problems = compare.untranslated_field_aid_problems(tree, "atspi-lock-it.json")
+            self.assertEqual(len(problems), 1, english)
+            self.assertIn(english, problems[0])
+
+    def test_non_english_reference_passes_on_translated_field_aid(self):
+        tree = [
+            {"depth": 0, "role": "push button", "name": "Mostra testo", "states": []},
+            {"depth": 0, "role": "push button", "name": "Nascondi testo", "states": []},
+            {"depth": 0, "role": "image", "name": "Bloc Maiusc attivato", "states": []},
+        ]
+        self.assertEqual(compare.untranslated_field_aid_problems(tree, "atspi-lock-it.json"), [])
+
+    def test_golden_non_english_sal_references_translate_field_aids(self):
+        problems = []
+        for path in sorted(GOLDEN.glob("atspi-*-*.json")):
+            # Only files ending with a 2-letter language code (e.g. -it, -de).
+            lang = path.stem.rsplit("-", 1)[-1]
+            if len(lang) != 2 or lang == "en":
+                continue
+            if path.name in compare.GTK_NON_ENGLISH_REFERENCES:
+                continue
+            tree = json.loads(path.read_text(encoding="utf-8"))
+            problems.extend(compare.untranslated_field_aid_problems(tree, path.name))
+        self.assertEqual(problems, [])
+
+
 # The CI run's trust environment must not reach the scripts under test (#1257).
 import os as _os  # noqa: E402
 from unittest import mock as _mock  # noqa: E402
