@@ -97,7 +97,7 @@ class BudgetTest(unittest.TestCase):
         self.assertIn("athanor-unit", budget)
         with (
             mock.patch.dict(os.environ, {verify.MISSING_DOCS_CARGO: ""}),
-            mock.patch.object(verify, "BASE_REF", "origin/iso-v0"),
+            mock.patch.object(verify, "BASE_REF", None),
         ):
             res = verify.check_missing_docs()
         self.assertEqual(res.problems, [])
