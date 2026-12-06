@@ -13,6 +13,9 @@ source "$HERE/devvm.env"
 
 # Verified against the project key, with the signed origin recorded, as a shipped install
 # does: `--transport registry` recorded an unverified origin that every later pull inherited.
+# A guest installed before devvm.ks added it lacks the link that keeps sshd on across the switch
+# to an image whose preset turns it off (ADR-0142 point 3, #1677): added before the switch.
+guest_ssh sudo systemctl add-wants graphical.target sshd.service
 guest_ssh sudo bash -s -- "$SYSTEM_IMAGE:latest" < "$HERE/../switch-verified.sh"
 guest_ssh sudo systemctl reboot
 echo "rebooting; waiting for SSH"
