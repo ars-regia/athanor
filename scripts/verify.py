@@ -484,18 +484,24 @@ def alert_jobs(jobs):
 def alert_job_problems(name, jobs, event):
     """What keeps the alert jobs of workflow NAME from reporting every job of a run of EVENT: none
     uses the action, one has an `if` other than `always() && !cancelled() && github.event_name ==
-    '<event>'` (a superseded run is cancelled and is not a failure), one is not on a hosted
-    runner, one sets continue-on-error or puts an `if` on its alert step, or a job is needed by none of them."""
+    '<event>'` (or the combined schedule-or-push form when a workflow alerts on both), one is not
+    on a hosted runner, one sets continue-on-error or puts an `if` on its alert step, or a job
+    is needed by none of them."""
     alerts = alert_jobs(jobs)
     if not alerts:
         return [f"{name}: no job uses {ALERT_ACTION}, which a run on {event} needs (PL51)"]
     problems = []
     covered = set(alerts)
+    allowed_single = f"always() && !cancelled() && github.event_name == '{event}'"
+    allowed = {
+        allowed_single,
+        "always() && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push')",
+        "always() && !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule')",
+    }
     for job_id, job in alerts.items():
         condition = re.sub(r"\s+", " ", re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(job.get("if", "")))).strip()
-        allowed = f"always() && !cancelled() && github.event_name == '{event}'"
-        if condition != allowed:
-            problems.append(f"{name}: alert job {job_id} has the if {condition!r}, not {allowed!r} (PL51)")
+        if condition not in allowed:
+            problems.append(f"{name}: alert job {job_id} has the if {condition!r}, not {allowed_single!r} (PL51)")
         if not GITHUB_HOSTED.match(str(job.get("runs-on", ""))):
             problems.append(f"{name}: alert job {job_id} is not on a GitHub-hosted runner (PL51)")
         if "continue-on-error" in job:
@@ -518,8 +524,9 @@ def alert_job_problems(name, jobs, event):
 # ADR-0146: each build the merge queue skips (QUEUE_SKIPS of scripts/ci/changes.py) names the
 # workflow whose push run on iso-v0 covers it and alerts on failure, or None with the reason.
 QUEUE_COVERED_BY = {
-    "kernel": (None, "built once at the pull request head and published from that build on the "
-                     "push (ADR-0110); the Orchestrator has no push alert yet (#1353 follow-up)"),
+    "kernel": ("athanor-forge-orchestrator.yml",
+               "built once at the pull request head and published from that build on the push "
+               "(ADR-0110); the Orchestrator's push run alerts on failure"),
     "shell": ("shell-surfaces.yml", "the push run on iso-v0 builds the merged base and alerts"),
 }
 

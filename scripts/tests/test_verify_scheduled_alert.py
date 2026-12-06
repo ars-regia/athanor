@@ -108,6 +108,9 @@ def queue_problems(workflow, covered_by=None):
     (root / ".github/workflows").mkdir(parents=True)
     (root / "scripts/ci").mkdir(parents=True)
     (root / "scripts/ci/changes.py").write_text((ROOT / "scripts/ci/changes.py").read_text())
+    (root / ".github/workflows/athanor-forge-orchestrator.yml").write_text(
+        (ROOT / ".github/workflows/athanor-forge-orchestrator.yml").read_text()
+    )
     if workflow is not None:
         (root / ".github/workflows/shell-surfaces.yml").write_text(workflow)
     saved = dict(verify.QUEUE_COVERED_BY)
@@ -154,6 +157,16 @@ class QueueSkipTest(unittest.TestCase):
     def test_a_skip_nobody_covers_fails(self):
         found = queue_problems(None, {"shell": None})
         self.assertIn("says nothing", " ".join(found))
+
+    def test_an_alert_for_schedule_and_push_passes(self):
+        text = (
+            "on:\n  schedule:\n    - cron: '0 0 * * *'\n  push:\njobs:\n  a:\n    runs-on: x\n"
+            + ALERT.format(needs="a", runner="ubuntu-24.04", event="schedule").replace(
+                "github.event_name == 'schedule'",
+                "(github.event_name == 'schedule' || github.event_name == 'push')",
+            )
+        )
+        self.assertEqual([], problems(text))
 
     def test_every_skip_of_the_repository_is_covered(self):
         self.assertEqual([], verify.queue_skip_problems(ROOT))
