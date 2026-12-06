@@ -37,8 +37,8 @@ RuntimeDirectoryPreserve=yes
 # ~/.local/state/athanor/search/usage.json, the launcher's usage, which Frequent reads and a
 # launch from the library records (LA3, LA7).
 StateDirectory=athanor/search
-# ~/.config/athanor: the dock's favourites (BR7) and the library's groups under library/.
-ConfigurationDirectory=athanor
+# ~/.config/athanor/bar: the dock's favourites (BR7); ~/.config/athanor/library: the library's groups.
+ConfigurationDirectory=athanor/bar athanor/library
 
 ProtectSystem=strict
 ProtectHome=read-only

@@ -83,22 +83,23 @@ fn main() -> glib::ExitCode {
     let usage_dir = usage_path
         .parent()
         .map_or_else(|| dirs.unit_runtime.clone(), Path::to_path_buf);
-    // The favourites (BR7) and the groups both live under ~/.config/athanor. A favourites file
-    // that links elsewhere is written where it points, so that directory is granted.
-    let config_dir = dirs.config.join("athanor");
+    // The favourites (BR7) live under ~/.config/athanor/bar and the groups under
+    // ~/.config/athanor/library. A favourites file that links elsewhere is written where it
+    // points, so that directory is granted.
+    let bar_dir = dirs.config.join("athanor/bar");
     let favorites_dir = match write_target(&favorites::user_file(&dirs.config)) {
         Ok(target) => target
             .parent()
-            .map_or_else(|| config_dir.clone(), Path::to_path_buf),
+            .map_or_else(|| bar_dir.clone(), Path::to_path_buf),
         Err(err) => {
             tracing::warn!(error = %err, "cannot resolve the favourites file; it is written in place");
-            config_dir.clone()
+            bar_dir
         }
     };
     let groups_file = athanor_library::groups::file(&dirs.config);
     let groups_dir = groups_file
         .parent()
-        .map_or_else(|| config_dir.clone(), Path::to_path_buf);
+        .map_or_else(|| dirs.config.join("athanor/library"), Path::to_path_buf);
     // Created before the ruleset, so each grant has a directory to hold on to.
     for dir in [&usage_dir, &favorites_dir, &groups_dir] {
         if let Err(err) = std::fs::create_dir_all(dir) {

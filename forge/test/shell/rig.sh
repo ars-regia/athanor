@@ -410,11 +410,11 @@ capture_greeter() {
 
 # The seed of a layout case: the user document, as a user who picked it would have it.
 seed_layout() { # seed_layout <dir> <preset> <panel> <dock or ->
-    mkdir -p "$1/athanor"
+    mkdir -p "$1/athanor/bar"
     {
         printf 'schema = 1\n\n[output."*"]\npreset = "%s"\npanel = "%s"\n' "$2" "$3"
         if [ "$4" != - ]; then printf 'dock = "%s"\n' "$4"; fi
-    } > "$1/athanor/layout.toml"
+    } > "$1/athanor/bar/layout.toml"
 }
 
 # The seed of a bar case: the layout document, two keyboard layouts so the input source
@@ -465,7 +465,7 @@ seed_bar() { # seed_bar <dir> <preset> <panel> <dock or -> <light|dark>
     printf '(rules: "", model: "pc105", layout: "us,it", variant: ",", options: None, repeat_delay: 600, repeat_rate: 25)' \
         > "$1/cosmic/com.system76.CosmicComp/v1/xkb_config"
     seed_scheme "$1" "$5"
-    printf 'schema = 1\nfavorites = ["com.system76.CosmicSettings.desktop"]\n' > "$1/athanor/favorites.toml"
+    printf 'schema = 1\nfavorites = ["com.system76.CosmicSettings.desktop"]\n' > "$1/athanor/bar/favorites.toml"
 }
 
 # The layout cases: the bar and the dock as the session runs them, drawing the seeded preset.
@@ -1269,7 +1269,7 @@ bar-e2e)
     stage_greeter_icons
     seed_bar "$out/seed-bar-e2e" float top visible light
     # No favourites file: the first start imports the favourites and saves them (BR7).
-    rm "$out/seed-bar-e2e/athanor/favorites.toml"
+    rm "$out/seed-bar-e2e/athanor/bar/favorites.toml"
     rm -f "$out/bar-e2e-logind.log"
     in_rig "$(rig_image)" env GTK_A11Y=atspi RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-bar-e2e \
         RIG_DATA_OVERLAY="$bar_overlay" \

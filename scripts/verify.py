@@ -4615,6 +4615,8 @@ STORE_NAMERS = {
         "ConfigurationDirectory= of the import's unit, which makes the directory (ADR-0150 point 6)",
     "forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service":
         "ConfigurationDirectory= of the control center's unit, which makes the directory its appearance writes to (ADR-0150, CC2)",
+    "forge/specs/athanor-bar/athanor-bar-1.0.0/data/athanor-bar.service":
+        "ConfigurationDirectory= of the bar's unit, which makes the directory its appearance writes to (ADR-0150, BR1)",
 }
 # A file of the store a writer module of the client names: `pub const FILE: &str = "input.toml";`.
 STORE_WRITER_FILE = re.compile(r'^pub const (\w+): &str = "([\w-]+\.toml)";', re.M)

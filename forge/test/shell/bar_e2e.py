@@ -272,7 +272,7 @@ def switch_until(app, Atspi, label, reached):
 
 
 def favorites_file():
-    return Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "favorites.toml"
+    return Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "bar" / "favorites.toml"
 
 
 def favorites_text():
@@ -300,7 +300,7 @@ def main():
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 
-    user = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "layout.toml"
+    user = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "bar" / "layout.toml"
     log = Path("/out") / f"{os.environ['RIG_TAG']}-logind.log"
     client_log = Path("/out") / f"{os.environ['RIG_TAG']}-client.log"
 

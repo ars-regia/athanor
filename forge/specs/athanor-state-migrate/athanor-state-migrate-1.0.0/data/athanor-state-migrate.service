@@ -8,8 +8,6 @@ Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture
 DefaultDependencies=no
 Conflicts=shutdown.target
 Before=systemd-tmpfiles-setup.service basic.target shutdown.target
-# Accounts made after the tmpfiles entry of #1239, and migrated ones, never start it.
-ConditionPathIsSymbolicLink=%S/athanor
 
 [Service]
 Type=oneshot
