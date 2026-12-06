@@ -15,10 +15,17 @@ failure: each one fails its entry, the run goes on to the next entry, and ends n
 every failed entry, so a broken watch entry is a red run and not a package that silently stops
 updating.
 
-Usage: zero_trust_updater.py REPORT. The bumps are listed in REPORT, which the workflow
-uses as the pull request body; no file means nothing to update.
+Usage:
+  zero_trust_updater.py REPORT [--failures-file PATH]
+  zero_trust_updater.py --check-failures PATH
+
+The bumps are listed in REPORT, which the workflow uses as the pull request body; no file
+means nothing to update. With --failures-file, failed entries are written to PATH and the
+command exits 0 when at least one bump succeeded, so the workflow can open the pull request
+before --check-failures fails the job naming every failed entry.
 """
 
+import argparse
 import json
 import os
 import re
@@ -169,7 +176,26 @@ def update_entry(item, fetch, pin):
     return f"| `{os.path.basename(spec)}` | {current} | {latest} | {release_page(repo, tag, host)} |"
 
 
-def main(report, fetch=fetch_json, pin=pin_sources):
+def _report_failures(failed):
+    print(f"{len(failed)} watch entries failed:", file=sys.stderr)
+    for line in failed:
+        print(f"  {line}", file=sys.stderr)
+
+
+def check_failures(failures_file):
+    """Fail non-zero naming every failed entry recorded in FAILURES_FILE."""
+    try:
+        with open(failures_file) as f:
+            failed = [line.rstrip("\n") for line in f if line.strip()]
+    except FileNotFoundError:
+        return 0
+    if not failed:
+        return 0
+    _report_failures(failed)
+    return 1
+
+
+def main(report, fetch=fetch_json, pin=pin_sources, failures_file=None):
     with open(WATCH_FILE) as f:
         watch = json.load(f)
     rows = []
@@ -197,14 +223,47 @@ def main(report, fetch=fetch_json, pin=pin_sources):
                 "waits for a review.\n"
             )
     if failed:
-        print(f"{len(failed)} watch entries failed:", file=sys.stderr)
-        for line in failed:
-            print(f"  {line}", file=sys.stderr)
+        _report_failures(failed)
+        if failures_file:
+            os.makedirs(os.path.dirname(failures_file) or ".", exist_ok=True)
+            write_atomic(failures_file, ("\n".join(failed) + "\n").encode())
+            if rows:
+                return 0
         return 1
+    if failures_file:
+        try:
+            os.remove(failures_file)
+        except FileNotFoundError:
+            pass
     return 0
 
 
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Move the watched forge specs to their newest upstream release."
+    )
+    parser.add_argument("report", nargs="?", help="Path to write the markdown bump report")
+    parser.add_argument(
+        "--failures-file",
+        help="Write failed entries to PATH and exit 0 when at least one bump succeeded",
+    )
+    parser.add_argument(
+        "--check-failures",
+        metavar="PATH",
+        help="Exit non-zero naming every failed entry recorded in PATH",
+    )
+    args = parser.parse_args(argv)
+    if args.check_failures:
+        if args.report or args.failures_file:
+            parser.error("--check-failures cannot be combined with REPORT or --failures-file")
+        return args
+    if not args.report:
+        parser.error("REPORT is required unless --check-failures is used")
+    return args
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: zero_trust_updater.py REPORT")
-    sys.exit(main(sys.argv[1]))
+    args = parse_args()
+    if args.check_failures:
+        sys.exit(check_failures(args.check_failures))
+    sys.exit(main(args.report, failures_file=args.failures_file))
