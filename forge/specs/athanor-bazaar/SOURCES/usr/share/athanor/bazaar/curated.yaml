@@ -1,0 +1,9 @@
+# The Curated page: the applications of doc_software.md decision 7 that come from Flathub.
+# PLACEHOLDER: the maintainer chooses the real list in a later pull request.
+rows:
+  - section:
+      title: "Recommended"
+      appids:
+        list:
+          - org.mozilla.firefox
+          - org.gnome.Papers

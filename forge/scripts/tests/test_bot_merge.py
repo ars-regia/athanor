@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from signed_registry import stub_cosign
+from signed_registry import fedora_release, release_anchor, stub_cosign
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "bot_merge.py"
 spec = importlib.util.spec_from_file_location("bot_merge", SCRIPT)
@@ -99,6 +99,10 @@ class BotMergeTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", ANSWER_DIR=str(self.answers))
         env.start()
         self.addCleanup(env.stop)
+        # Fedora's release directory on disk, whose archive's single manifest is the digest the
+        # system bumps of these tests move fedora to (ADR-0153).
+        self.release_home = release_anchor(self, root, bot.bump)
+        fedora_release(root, self.release_home, (f"sha256:{H2}",))
 
     def tearDown(self):
         os.chdir(self.cwd)
@@ -400,10 +404,24 @@ class BotMergeTest(unittest.TestCase):
         key = bot.bump.UPSTREAM / "quay.io-fedora-ostree-desktops.pub"
         self.assertEqual(cosign, [f"verify --key {key} {ATOMIC_REPO}@sha256:{H2}"])
 
-    def test_an_unsigned_base_merges_without_cosign(self):
+    def test_a_release_anchored_base_merges_once_its_chain_verifies_again_without_cosign(self):
         merges, _, cosign = self.base_bump(FEDORA)
         self.assertNotEqual(merges, [])
         self.assertEqual(cosign, [])
+
+    def test_a_release_anchored_base_at_another_digest_stays(self):
+        fedora_release(self.root, self.release_home, (f"sha256:{H1}",))
+        merges, printed, _ = self.base_bump(FEDORA)
+        self.assertEqual(merges, [])
+        self.assertIn(f"names sha256:{H1}, not sha256:{H2}", printed)
+
+    def test_a_release_anchored_base_whose_checksum_does_not_verify_fails_the_run(self):
+        fedora_release(self.root, self.release_home, (f"sha256:{H2}",), tamper=True)
+        files = [modified("system/Containerfile", [f"FROM {FEDORA}@sha256:{H1} AS system"], [f"FROM {FEDORA}@sha256:{H2} AS system"])]
+        with self.assertRaises(SystemExit) as raised:
+            self.system(files=files)
+        self.assertEqual([c for c in self.calls if c[:2] == ("pr", "merge")], [])
+        self.assertIn(f"{FEDORA}@sha256:{H2}: the release anchor does not verify", raised.exception.code)
 
     def test_a_signed_base_that_does_not_verify_fails_the_run(self):
         (self.answers / "signer").unlink()

@@ -789,6 +789,7 @@ mod tests {
             }),
             vpns,
             airplane: false,
+            hardware_blocked: false,
             refused: 0,
         }
     }

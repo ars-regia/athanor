@@ -66,18 +66,18 @@ FROM ${FORGE_REGISTRY}/athanor-forge-tier3-repo@${TIER3_DIGEST} AS tier3-repo
 # reaches an image. KERNEL_REGISTRY locates the mirror of the locked RPMs (lock.py). The two RPMs
 # built here carry SOURCE_DATE_EPOCH as their build time and file times, which the rpm database of
 # the NVIDIA variants records.
-FROM registry.fedoraproject.org/fedora:45@sha256:e61010c2e5b14f0805903f20f7f91d336c1a9fd9ecd064b9bc0821a4f2e968e3 AS nvidia-rpms
+FROM registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3 AS nvidia-rpms
 ARG KERNEL_REGISTRY
 ARG SOURCE_DATE_EPOCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY forge/specs/azoth/pins.env /src/forge/specs/azoth/pins.env
 COPY system/nvidia/ /src/system/nvidia/
-RUN dnf5 install -y --setopt=install_weak_deps=False rpm-build python3 && \
+RUN dnf5 upgrade -y && dnf5 install -y --setopt=install_weak_deps=False rpm-build python3 && \
     bash /src/system/nvidia/build-rpms.sh /out
 
 # Fedora's atomic desktop base (S1): the bootc base of Silverblue and Kinoite, pinned by
 # digest and moved by the bump bot.
-FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:15904a050a5f38683e3c35ad6ca1f944900e9c18280af66292cb32704a7d8c24 AS system
+FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:31ad7f6b3b504c6219e7f6e8e94d1a510862a881416239fc40940c2fe29b582e AS system
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG FEDORA_VERSION=45
 ENV FEDORA_VERSION=$FEDORA_VERSION

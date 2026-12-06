@@ -23,6 +23,7 @@ ext_output_image_capture_source_manager_v1 privileged
 ext_foreign_toplevel_image_capture_source_manager_v1 privileged
 athanor_toplevel_actions_v1 privileged
 athanor_keyboard_group_manager_v1 privileged
+athanor_touchpad_switch_v1 privileged
 athanor_a11y_manager_v1 privileged
 athanor_workspace_tiling_manager_v1 privileged
 athanor_toplevel_manager_v1 privileged
@@ -83,7 +84,8 @@ class AllowList(unittest.TestCase):
         """A path dependency that binds a privileged global at connect (the toplevel list
         stands for the workspace manager), the image copy capture at the first `capture`, the
         window actions at the first action of `window_actions`, the keyboard group at the first
-        `watch_keyboard_group`, the accessibility manager at the first `watch_accessibility`,
+        `watch_keyboard_group`, the touchpad switch at the first `watch_touchpad`, the
+        accessibility manager at the first `watch_accessibility`,
         the tiling manager at the first `watch_tiling` and athanor-sulphur's toplevel manager at
         the first `watch_windows`, as athanor-sulphur-client does."""
         self.write(
@@ -92,7 +94,7 @@ class AllowList(unittest.TestCase):
         self.write(
             f"{CLIENT}/src/lib.rs",
             "mod a11y;\nmod actions;\nmod capture;\nmod connection;\nmod keyboard_group;\n"
-            "mod windows;\nmod workspace_tiling;\nmod workspaces;\npub fn connect() {}\n",
+            "mod touchpad;\nmod windows;\nmod workspace_tiling;\nmod workspaces;\npub fn connect() {}\n",
         )
         self.write(f"{CLIENT}/src/connection.rs", "pub struct Client;\n")
         self.write(
@@ -116,6 +118,10 @@ class AllowList(unittest.TestCase):
         self.write(
             f"{CLIENT}/src/keyboard_group.rs",
             'fn set_group() { Unavailable("athanor_keyboard_group_manager_v1") }\n',
+        )
+        self.write(
+            f"{CLIENT}/src/touchpad.rs",
+            'fn watch_touchpad() { Unavailable("athanor_touchpad_switch_v1") }\n',
         )
         self.write(
             f"{CLIENT}/src/a11y.rs",
@@ -1203,6 +1209,9 @@ class AllowList(unittest.TestCase):
         mark = re.search(r'pub const MARK: &str = "([^"]+)";', source.read_text())
         self.assertIsNotNone(mark, "identity.rs names no MARK")
         self.assertEqual(mark.group(1), verify.TRUSTED_PROMPT)
+        group_set = re.search(r'pub const GROUP_SET: &str = "([^"]+)";', source.read_text())
+        self.assertIsNotNone(group_set, "identity.rs names no GROUP_SET")
+        self.assertEqual(group_set.group(1), verify.GROUP_SET)
 
 
 if __name__ == "__main__":

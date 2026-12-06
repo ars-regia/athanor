@@ -293,6 +293,10 @@ pub struct State {
     pub keyboard_groups: Vec<AthanorKeyboardGroupV1>,
     /// The group the live objects were last sent (`State::send_keyboard_group`).
     pub sent_group: u32,
+    /// Whether the touchpad key has turned the touchpads off, for the session (D16).
+    pub touchpads_off: bool,
+    /// The live objects of athanor-touchpad-v1 (doc_osd.md K2).
+    pub touchpad_switches: Vec<crate::touchpad_switch::protocol::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1>,
     /// The magnifier and the colour filters, and the managers of athanor-a11y-v1.
     pub a11y: crate::a11y::A11y,
     pub focus_theme: crate::focus_theme::FocusTheme,
@@ -417,6 +421,7 @@ impl State {
         crate::workspace::global(&dh);
         crate::toplevel_state::global(&dh);
         crate::keyboard_group::global(&dh);
+        crate::touchpad_switch::global(&dh);
         crate::workspace_tiling::global(&dh);
         crate::workspace_manager::global(&dh);
         crate::dock_overlap::global(&dh);
@@ -555,6 +560,8 @@ impl State {
             toplevel_states: Vec::new(),
             keyboard_groups: Vec::new(),
             sent_group: 0,
+            touchpads_off: false,
+            touchpad_switches: Vec::new(),
             a11y: crate::a11y::A11y::default(),
             focus_theme: crate::focus_theme::FocusTheme::default(),
             user_bindings: crate::user_bindings::UserBindings::default(),

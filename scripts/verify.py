@@ -2291,13 +2291,13 @@ def image_policy_problems(root=None):
 # Packages the image no longer ships (maintainer decision A2-10, issue #149). The check
 # reads what the image would contain: the manifest, every install and enable in the
 # Containerfile and the kickstart, the preset files, and the Requires of shipped specs.
-# cosmic-store is not listed: it stays until Software ships, as the only graphical way to
-# install an application (doc_software.md, decision 5). QEMU is not listed either: the
+# cosmic-store left with Bazaar, which replaced it (doc_software.md, section 10.1); no
+# other package requires it. QEMU is not listed either: the
 # self-hosted runner and the development VM run it from the image (ADR-0091), but the
 # qemu-kvm metapackage stays out.
 REMOVED_PACKAGES = {
     "antigravity", "astro-toolchain", "cargo-tools", "ide-bootstrap", "qa",
-    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player",
+    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player", "cosmic-store",
     "foot", "swaybg", "swaylock", "Thunar", "thunar-archive-plugin", "thunar-volman",
     "virt-manager", "qemu-kvm", "compiler-rt",
 }
@@ -3323,11 +3323,12 @@ COPY = {"cp", "%{__cp}", "%__cp", "/usr/bin/cp"}
 # code outside that crate makes the call, written as a method or as a path: athanor-sulphur-
 # client binds the capture globals of a window at the first `Client::capture` or `Client::capture_pixels`, those of the outputs at the first `Client::capture_outputs`, the window actions at the
 # first action of `Client::window_actions`, the keyboard group at the first
-# `Client::watch_keyboard_group`, athanor-sulphur's accessibility manager at the first
+# `Client::watch_keyboard_group`, athanor-sulphur's touchpad switch at the first
+# `Client::watch_touchpad`, its accessibility manager at the first
 # `Client::watch_accessibility`, its tiling manager at the first `Client::watch_tiling`, and the
 # toplevel list and athanor-sulphur's toplevel manager at the first `Client::watch_windows`;
-# capture.rs, capture/outputs.rs, actions.rs, keyboard_group.rs, a11y.rs, workspace_tiling.rs and
-# windows.rs hold every name of them in the crate. workspaces.rs binds the workspace manager when a client
+# capture.rs, capture/outputs.rs, actions.rs, keyboard_group.rs, touchpad.rs, a11y.rs,
+# workspace_tiling.rs and windows.rs hold every name of them in the crate. workspaces.rs binds the workspace manager when a client
 # connects with `Client::connect` or `Client::connect_wayland`, so it counts for a target only
 # when the target's files outside the crate, taken together, name `Client`, under any alias,
 # and call a `::connect` or `::connect_wayland`, in the same file or in another, as an alias
@@ -3351,6 +3352,9 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
              "system/athanor-sulphur-client/src/keyboard_group.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_keyboard_group\b|::\s*watch_keyboard_group\b(?!\s*::)")),
+             "system/athanor-sulphur-client/src/touchpad.rs":
+             ("system/athanor-sulphur-client",
+              re.compile(r"\.\s*watch_touchpad\b|::\s*watch_touchpad\b(?!\s*::)")),
              "system/athanor-sulphur-client/src/a11y.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_accessibility\b|::\s*watch_accessibility\b(?!\s*::)")),
@@ -3366,7 +3370,7 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
 CLIENT_CRATE = "system/athanor-sulphur-client"
 # Where athanor-sulphur-client names the privileged globals it binds at connect, at the
 # first capture, at the first capture of the outputs, at the first window action, at the first watch of the keyboard group, at the
-# first watch of the accessibility state, at the first watch of the tiling and at the first watch
+# first watch of the touchpad switch, at the first watch of the accessibility state, at the first watch of the tiling and at the first watch
 # of the windows. Each names at least one, or the check no longer sees what the client binds.
 CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/capture.rs": "at the first capture",
@@ -3375,6 +3379,8 @@ CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/actions.rs": "at the first window action",
                 "system/athanor-sulphur-client/src/keyboard_group.rs":
                 "at the first watch of the keyboard group",
+                "system/athanor-sulphur-client/src/touchpad.rs":
+                "at the first watch of the touchpad switch",
                 "system/athanor-sulphur-client/src/a11y.rs":
                 "at the first watch of the accessibility state",
                 "system/athanor-sulphur-client/src/workspace_tiling.rs":
@@ -3640,9 +3646,9 @@ def build_flags(spec, package):
     return set(), True, False
 
 
-# The allow-list's mark of a trusted prompt, the one name of a line that is no interface
-# (doc_own_stack.md OS5, doc_accessibility.md AX11; identity.rs `MARK`).
-TRUSTED_PROMPT = "trusted-prompt"
+# The allow-list's marks, names of a line that are no interface: a trusted prompt (doc_own_stack.md
+# OS5, doc_accessibility.md AX11) and a switcher of the layout group (doc_osd.md OD12); identity.rs.
+TRUSTED_PROMPT, GROUP_SET = "trusted-prompt", "keyboard-group-set"
 
 
 def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
@@ -3691,7 +3697,7 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
             lines[words[0]].append(words[1:])
             problems += [f"{ALLOW_LIST}: the line of {words[0]} for {words[1]} "
                          f"names {name}, which is no privileged or layer-gated row of {GLOBALS_FILE}"
-                         for name in words[2:] if name not in grantable and name != TRUSTED_PROMPT]
+                         for name in words[2:] if name not in grantable and name not in (TRUSTED_PROMPT, GROUP_SET)]
 
     bins = {}
     for manifest_path in (p for d in RS_DIRS for p in walk(root / d, "Cargo.toml")):
@@ -5171,6 +5177,7 @@ OWN_LICENCE = "GPL-3.0-or-later"
 # other spec, every Cargo.toml and every nfpm `license:` field is our own code and
 # must say OWN_LICENCE.
 UPSTREAM_SPECS = {
+    "forge/specs/athanor-bazaar/athanor-bazaar.spec",
     "forge/specs/athanor-cliphist/athanor-cliphist.spec",
     "forge/specs/athanor-dart-sass/athanor-dart-sass.spec",
     "forge/specs/athanor-matugen/athanor-matugen.spec",
@@ -7351,7 +7358,7 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-94", None, 1):
+    ("doc_software.md", "forge/config/packages.json", "2-96", None, 1):
         "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
     ("doc_osd.md", "docs/architecture/doc_lock_and_prompts.md", "123", None, 1):
         "the clause, \"following LP8\", names only the rule; the cgroup check it follows is in the next sentence",

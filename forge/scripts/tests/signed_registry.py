@@ -1,8 +1,17 @@
 """A registry whose package images are signed, or not, as a test decides: the stub cosign that
 forge tests put on PATH next to a stub skopeo, so that verify_image.sh, retry.sh,
-registry_probe.sh and system/tier-digests.sh all run (issue #1176)."""
+registry_probe.sh and system/tier-digests.sh all run (issue #1176). And Fedora's release
+directory of the container images, its checksum file clearsigned by a throwaway key, behind a
+copy of keys/upstream whose release anchors point at it (ADR-0153), with no network."""
 
+import hashlib
+import io
+import json
 import os
+import shutil
+import subprocess
+import tarfile
+from unittest import mock
 
 # The signer a package image needs: call-dag-compile.yml run on a trusted branch.
 WORKFLOWS = "https://github.com/ars-regia/athanor/.github/workflows/"
@@ -88,3 +97,80 @@ def signed_registry_env(bin_dir, answer_dir):
     env = {k: v for k, v in os.environ.items() if k not in TRUST_ENV}
     env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", ANSWER_DIR=str(answer_dir), RETRY_ATTEMPTS="1")
     return env
+
+
+# The release anchor of registry.fedoraproject.org/fedora in keys/upstream/images.toml.
+RELEASE_ARCHIVE = "Fedora-Container-Base-Generic-45-1.4.x86_64.oci.tar.xz"
+RELEASE_CHECKSUM = "Fedora-Container-45-1.4-x86_64-CHECKSUM"
+RELEASE_KEY = "fedora-45-primary.asc"
+
+
+def gpg(home, *args):
+    """gpg on the keyring of HOME, with no passphrase and no prompt."""
+    return subprocess.run(
+        ["gpg", "--homedir", str(home), "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", "", *args],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
+def release_key(test, home):
+    """A throwaway signing key in the new directory HOME, its agent stopped when TEST ends; its
+    armored public key."""
+    home.mkdir(mode=0o700)
+    test.addCleanup(subprocess.run, ["gpgconf", "--homedir", str(home), "--kill", "all"], check=True)
+    gpg(home, "--quick-gen-key", "Test release <release@example.invalid>", "ed25519", "sign", "never")
+    return gpg(home, "--armor", "--export")
+
+
+def release_anchor(test, root, bump):
+    """A copy of bump's keys/upstream in ROOT/upstream whose release anchors name the directory
+    ROOT/release and whose Fedora key is a throwaway one; bump reads it for the rest of TEST, and
+    fetches nothing outside ROOT/release. The GnuPG home of the key."""
+    upstream, release = root / "upstream", root / "release"
+    shutil.copytree(bump.UPSTREAM, upstream)
+    release.mkdir()
+    home = root / "gnupg"
+    (upstream / RELEASE_KEY).write_bytes(release_key(test, home))
+    text = bump.UPSTREAM_IMAGES.read_text()
+    url = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Container/x86_64/images/"
+    assert url in text, "images.toml: the release directory moved"
+    (upstream / "images.toml").write_text(text.replace(url, release.as_uri() + "/"))
+    download = bump.download
+
+    def local(url, out):
+        assert url.startswith(release.as_uri() + "/"), url
+        return download(url, out)
+
+    for name, value in (("UPSTREAM", upstream), ("UPSTREAM_IMAGES", upstream / "images.toml"), ("download", local)):
+        patcher = mock.patch.object(bump, name, value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    return home
+
+
+def fedora_release(root, home, manifests=(DIGEST,), claimed=None, duplicate=False, tamper=False, outside=False):
+    """In ROOT/release: RELEASE_ARCHIVE, an OCI layout whose index.json names MANIFESTS, and
+    RELEASE_CHECKSUM, clearsigned with the key of HOME, that gives the archive's SHA-256 or
+    CLAIMED. DUPLICATE: a second line for the archive, with another hash. TAMPER: the signed
+    text changed after signing. OUTSIDE: the archive's line only in unsigned text after the
+    signature, where a reader of the raw file would find it."""
+    release = root / "release"
+    index = json.dumps({
+        "schemaVersion": 2,
+        "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": d, "size": 572} for d in manifests],
+    }).encode()
+    with tarfile.open(release / RELEASE_ARCHIVE, "w:xz") as tar:
+        info = tarfile.TarInfo("index.json")
+        info.size = len(index)
+        tar.addfile(info, io.BytesIO(index))
+    sha = claimed or hashlib.sha256((release / RELEASE_ARCHIVE).read_bytes()).hexdigest()
+    lines = [f"# {RELEASE_ARCHIVE}: 1 bytes", f"SHA256 ({RELEASE_ARCHIVE}) = {sha}"]
+    if duplicate:
+        lines.append(f"SHA256 ({RELEASE_ARCHIVE}) = {'f' * 64}")
+    tail = [lines.pop(1)] if outside else []
+    (root / "payload").write_text("\n".join(lines) + "\n")
+    signed = gpg(home, "--clearsign", "--output", "-", str(root / "payload")) + "".join(f"{ln}\n" for ln in tail).encode()
+    if tamper:
+        signed = signed.replace(b"1 bytes", b"2 bytes")
+    (release / RELEASE_CHECKSUM).write_bytes(signed)
