@@ -386,6 +386,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
     if let Some(description) = ui.description(id).filter(|_| !second_line) {
         node.set_description(description);
     }
+    if let Some(name) = &widget.name {
+        node.set_label(name.as_str());
+    }
     node.set_bounds(bounds(ui, id, scale));
     let shown = widget.children.iter().filter(|&&c| ui.shown(c));
     let mut children: Vec<NodeId> = shown.map(|&c| node_id(c)).collect();
@@ -1415,6 +1418,35 @@ mod tests {
         ui.set_focus(None);
         assert_eq!(ui.do_action(&request(list, Action::Focus)), None);
         assert_eq!(ui.focus(), Some(rows[0]));
+    }
+
+    #[test]
+    fn a_row_named_apart_from_its_text_still_shows_its_text() {
+        let mut ui = Ui::new("Accounts", Theme::default(), false);
+        let list = ui.list(Ui::ROOT, "Accounts");
+        let row = ui.list_row(list, "Ada Lovelace");
+        ui.set_accessible_name(row, Some("Ada Lovelace, ada"));
+        ui.layout();
+        let update = tree_update(&ui, 1.0);
+        fn label(update: &TreeUpdate, id: NodeId) -> Option<(Role, Option<&str>, Option<&str>)> {
+            let found = update.nodes.iter().find(|(n, _)| *n == id);
+            found.map(|(_, node)| (node.role(), node.label(), node.value()))
+        }
+        assert_eq!(
+            label(&update, node_id(row)),
+            Some((Role::ListBoxOption, Some("Ada Lovelace, ada"), None))
+        );
+        // The text it shows stays the label inside it, as GTK's row keeps its GtkLabel.
+        assert_eq!(
+            label(&update, row_label_id(row)),
+            Some((Role::Label, None, Some("Ada Lovelace")))
+        );
+        ui.set_accessible_name(row, None);
+        let update = tree_update(&ui, 1.0);
+        assert_eq!(
+            label(&update, node_id(row)),
+            Some((Role::ListBoxOption, Some("Ada Lovelace"), None))
+        );
     }
 
     #[test]
