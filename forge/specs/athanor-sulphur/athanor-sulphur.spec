@@ -5,6 +5,7 @@
 # repo-input: system/athanor-sulphur-client/protocols/athanor-workspace-v1.xml
 # repo-input: system/athanor-sulphur-client/protocols/athanor-dock-overlap-v1.xml
 # repo-input: system/athanor-sulphur-client/protocols/athanor-material-v1.xml
+# repo-input: system/athanor-sulphur-client/protocols/athanor-touchpad-v1.xml
 %global debug_package %{nil}
 Name:           athanor-sulphur
 Version:        1.0.0
