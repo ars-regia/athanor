@@ -597,6 +597,66 @@ def is_build_file(name):
     return re.fullmatch(r"(?:containerfile|dockerfile)(?:\..+)?|.+\.(?:containerfile|dockerfile)", Path(name).name.lower()) is not None
 
 
+def is_build_arg_source(name):
+    """NAME is a shell script or a GitHub workflow that may pass `--build-arg` to a build."""
+    p = Path(name)
+    return p.suffix == ".sh" or (p.parts[:2] == (".github", "workflows") and p.suffix in (".yml", ".yaml"))
+
+
+# Scripts whose `--build-arg` sets a bare `FROM` variable dynamically for an internal image,
+# never Fedora (#1767). The list only shrinks.
+BUILD_ARG_ALLOWED = {
+    ("system/build-image.sh", "SYSTEM_IMAGE"): "64-hex local image ID validated in the script, never a registry image",
+    ("forge/test/shell/rig.sh", "RIG_BASE"): "internal athanor-shell-rig image pinned by rig-image.digest",
+    ("scripts/devvm/acceptance/images.sh", "BASE"): "devvm acceptance test image (ACC_BASE), not Fedora",
+}
+BUILD_ARG = re.compile(
+    r"""--build-arg["']?(?:\s+|=)(?:"([A-Za-z_]\w*)=([^"]*)"|'([A-Za-z_]\w*)=([^']*)'|([A-Za-z_]\w*)=([^\s"'\\]+))"""
+)
+
+
+def _instructions(text):
+    """Yield `(word, words)` for each Containerfile instruction after stripping `#` comments,
+    joining line continuations, and unwrapping `ONBUILD`."""
+    text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    for line in re.sub(r"\\[ \t]*\r?\n", " ", text).splitlines():
+        m = INSTRUCTION.match(line)
+        if not m:
+            continue
+        word, words = m.group(1).upper(), m.group(2).split()
+        if word == "ONBUILD" and words:
+            word, words = words[0].upper(), words[1:]
+        yield word, words
+
+
+def from_variables(text):
+    """Variable names appearing in the image-name component of a `FROM` instruction in TEXT."""
+    found = set()
+    for word, words in _instructions(text):
+        if word != "FROM":
+            continue
+        words = [w for w in words if not w.startswith("--")]
+        if not words:
+            continue
+        name = words[0].rsplit("/", 1)[-1].partition("@")[0].partition(":")[0]
+        for m in VARIABLE.finditer(name):
+            found.add(m.group(1) or m.group(3))
+    return found
+
+
+def build_arg_references(text, from_vars):
+    """Yield `(var, value)` for every `--build-arg` in TEXT whose variable is in FROM_VARS,
+    ignoring `#` comment lines."""
+    if not from_vars:
+        return
+    stripped = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    for m in BUILD_ARG.finditer(stripped):
+        var = m.group(1) or m.group(3) or m.group(5)
+        val = m.group(2) if m.group(1) is not None else (m.group(4) if m.group(3) is not None else m.group(6))
+        if var in from_vars:
+            yield var, val
+
+
 def image_references(text):
     """Every image a build file pulls, lowercase: the image of each FROM that is not an earlier
     stage or scratch, of each COPY or ADD --from= and of each RUN --mount=...,from=, after line
@@ -626,14 +686,7 @@ def image_references(text):
         if word not in stages and not word.isdigit():
             found.append(word)
 
-    text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-    for line in re.sub(r"\\[ \t]*\r?\n", " ", text).splitlines():
-        m = INSTRUCTION.match(line)
-        if not m:
-            continue
-        word, words = m.group(1).upper(), m.group(2).split()
-        if word == "ONBUILD" and words:
-            word, words = words[0].upper(), words[1:]
+    for word, words in _instructions(text):
         if word == "ARG":
             for name, eq, default in (w.partition("=") for w in words):
                 args[name] = substitute(default) if eq else args.get(name)
@@ -655,37 +708,68 @@ def image_references(text):
     return found
 
 
-def anchor_problems(build_files):
-    """One line per image reference in BUILD_FILES that may be a release-anchored image and does
-    not pin the digest its anchor verifies to (ADR-0153): an anchored repository at another
-    digest or none, a repository named like an anchored one (fedora, fedora-minimal) under a
-    registry the list does not anchor, and a reference whose name a variable with no default
-    leaves unresolved. Each anchor is verified once; a chain that does not hold exits naming the
-    image and the reason (anchored_digest)."""
+def _ref_problem(path, ref, anchors, names, anchored):
+    """One problem string when REF may be a release-anchored image and does not pin the digest
+    its anchor verifies to (ADR-0153), or None."""
+    image, _, digest = ref.partition("@")
+    repo = re.sub(r":[^/:]*$", "", image)
+    name = repo.rsplit("/", 1)[-1]
+    if "$" in name:
+        return f"{path}: {ref}: the image's name is a variable with no default, so it may be an anchored image (ADR-0153)"
+    if repo in anchors:
+        if repo not in anchored:
+            anchored[repo] = anchored_digest(repo)
+        if digest != anchored[repo]:
+            return f"{path}: {ref}: {repo} is admitted only at {anchored[repo]} (ADR-0153)"
+    elif name in names:
+        return f"{path}: {ref}: {name} is admitted only from {', '.join(r for r in anchors if r.endswith('/' + name))} (ADR-0153)"
+    return None
+
+
+def anchor_problems(build_files, script_files=(), root=None):
+    """One line per image reference in BUILD_FILES (and `--build-arg` in SCRIPT_FILES setting a
+    `FROM` variable) that may be a release-anchored image and does not pin the digest its anchor
+    verifies to (ADR-0153): an anchored repository at another digest or none, a repository named
+    like an anchored one (fedora, fedora-minimal) under a registry the list does not anchor, a
+    reference whose name a variable with no default leaves unresolved, and a `--build-arg` for a
+    `FROM` variable whose value cannot be resolved statically or is not anchored (#1767). Each
+    anchor is verified once; a chain that does not hold exits naming the image and the reason
+    (anchored_digest)."""
     with open(UPSTREAM_IMAGES, "rb") as f:
         anchors = [repo for repo, entry in tomllib.load(f).items() if is_release(entry)]
     names = {repo.rsplit("/", 1)[1] for repo in anchors}
     problems, anchored = [], {}
+    from_vars = set()
     for path in build_files:
-        for ref in image_references(Path(path).read_text()):
-            image, _, digest = ref.partition("@")
-            repo = re.sub(r":[^/:]*$", "", image)
-            name = repo.rsplit("/", 1)[-1]
-            if "$" in name:
-                problems.append(f"{path}: {ref}: the image's name is a variable with no default, so it may be an anchored image (ADR-0153)")
-            elif repo in anchors:
-                if repo not in anchored:
-                    anchored[repo] = anchored_digest(repo)
-                if digest != anchored[repo]:
-                    problems.append(f"{path}: {ref}: {repo} is admitted only at {anchored[repo]} (ADR-0153)")
-            elif name in names:
-                problems.append(f"{path}: {ref}: {name} is admitted only from {', '.join(r for r in anchors if r.endswith('/' + name))} (ADR-0153)")
+        text = Path(path).read_text()
+        from_vars.update(from_variables(text))
+        for ref in image_references(text):
+            problem = _ref_problem(path, ref, anchors, names, anchored)
+            if problem:
+                problems.append(problem)
+    base_root = Path(root) if root is not None else HERE.parents[2]
+    for path in script_files:
+        p = Path(path)
+        try:
+            rel = p.relative_to(base_root).as_posix()
+        except ValueError:
+            rel = p.as_posix()
+        for var, val in build_arg_references(p.read_text(), from_vars):
+            if (rel, var) in BUILD_ARG_ALLOWED:
+                continue
+            if "$" in val or "`" in val:
+                problems.append(f"{path}: --build-arg {var}={val}: the value cannot be resolved statically (ADR-0153)")
+                continue
+            problem = _ref_problem(path, val.lower(), anchors, names, anchored)
+            if problem:
+                problems.append(problem)
     return problems
 
 
 def build_files_to_check(base):
-    """Every tracked Containerfile and Dockerfile, as repository paths, when one of them or a file
-    of keys/upstream differs between BASE and HEAD; none otherwise."""
+    """Every tracked `(build_files, script_files)` as repository paths when a Containerfile,
+    Dockerfile, `keys/upstream` file, or `--build-arg` script/workflow differs between BASE and
+    HEAD; `([], [])` otherwise."""
     root = HERE.parents[2]
 
     def git(*args):
@@ -694,9 +778,10 @@ def build_files_to_check(base):
 
     upstream = UPSTREAM.relative_to(root).as_posix() + "/"
     changed = git("diff", "--name-only", "-z", base, "HEAD")
-    if not any(is_build_file(n) or n.startswith(upstream) for n in changed):
-        return []
-    return [root / n for n in git("ls-files", "-z") if is_build_file(n)]
+    if not any(is_build_file(n) or is_build_arg_source(n) or n.startswith(upstream) for n in changed):
+        return [], []
+    tracked = git("ls-files", "-z")
+    return [root / n for n in tracked if is_build_file(n)], [root / n for n in tracked if is_build_arg_source(n)]
 
 
 def upstream_problem(ref, digest=None):
@@ -984,9 +1069,9 @@ def main():
             return cosmic_comp_main(*args[1:3])
         sys.exit(__doc__)
     if len(args) == 3 and args[:2] == ["anchor", "--changed"]:
-        files = build_files_to_check(args[2])
-        print(f"build files checked: {len(files)} (none unless a build file or keys/upstream changed since {args[2]})")
-        problems = anchor_problems(files)
+        files, scripts = build_files_to_check(args[2])
+        print(f"build files checked: {len(files)}, scripts/workflows checked: {len(scripts)} (none unless a build file, script/workflow, or keys/upstream changed since {args[2]})")
+        problems = anchor_problems(files, scripts)
         if problems:
             sys.exit("\n".join(problems))
         print("every reference to a release-anchored image pins its verified digest")
