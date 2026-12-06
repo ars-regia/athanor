@@ -90,6 +90,8 @@ GALLERY_PAGES = {
     "buttons": 5,
     "choices": 4,
     "values": 1,
+    # Sal's grid (doc_launcher.md LA7) and list are each one Tab stop; the GTK twin's FlowBox
+    # and ListBox step Tab through their items by design (#1768).
     "lists": 3,
     "text": 1,
     "states": 1,

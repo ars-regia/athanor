@@ -204,7 +204,9 @@ def fill_page(page, container, text):
         container.append(replace)
         # The toolkit's grid, before the list: a list box of options to assistive
         # technologies, its tiles of at most twelve characters on two lines, every cell as
-        # large as the largest.
+        # large as the largest. GTK's FlowBox steps Tab through its tiles, differing by
+        # design from Sal's single-Tab-stop grid (doc_launcher.md LA7; maintainer decision,
+        # 2026-12-06, #1768).
         grid = Gtk.FlowBox(
             accessible_role=Gtk.AccessibleRole.LIST,
             homogeneous=True,

@@ -1818,8 +1818,9 @@ orca)
         # The toolkit's walks make one Tab more, which leaves the page for its title bar's
         # Minimize, where every walk must end (orca_compare.py --walks): a control added to a
         # page without its count, or a count without its control, ends a walk elsewhere. The
-        # GTK twin's cannot: Tab steps through its list's rows, and wraps to the first page
-        # toggle, whose state is read with it.
+        # GTK twin's cannot: Tab steps through its flow box's tiles (differing by design from
+        # Sal's single-Tab-stop grid, doc_launcher.md LA7, #1768) and its list's rows, and wraps
+        # to the first page toggle, whose state is read with it.
         bin=${ATHANOR_GALLERY_BIN:-/out/bin/athanor-sal-gallery}
         extra=0
         if [ -z "${ATHANOR_GALLERY_BIN:-}" ]; then
