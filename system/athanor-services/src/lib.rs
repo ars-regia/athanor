@@ -11,6 +11,7 @@
 pub mod audio;
 pub mod battery;
 pub mod bluetooth;
+pub mod logind;
 pub mod media;
 pub mod mirror;
 pub mod network;

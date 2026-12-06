@@ -3,19 +3,24 @@
 //! the accessibility tree; shown, it takes the overlay layer at the bottom of the output of the
 //! active workspace, rises in and fades out, and names itself with its content as a status.
 //! It shows a level (OD9) or a state, an icon and a short label; the compositor client's
-//! layout and touchpad events go from here to the keys' core (OD6).
+//! layout and touchpad events go from here to the keys' core (OD6). The same surface draws the
+//! end-of-session dialogs (OD18): centred on the overlay layer, with the keyboard while open,
+//! Cancel focused; its answers go to the core. Each output also gets a surface of its own for
+//! its number (OD19), opened hidden and kept like the overlay's.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use athanor_osd::i18n::{self, tr};
+use athanor_osd::dialog::{Answer, DialogView};
+use athanor_osd::i18n::{self, tr, tr_with};
+use athanor_osd::identify::{Change, Identify};
 use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Application, Curve, Event, IconTheme, Image, Kind, LayerOptions, Motion, Pose, Rgba, RootRole,
-    Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
+    Application, Curve, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions, Motion,
+    Pose, Rgba, RootRole, Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
@@ -38,6 +43,12 @@ const ICON_SIZE: f32 = 16.0;
 const ICON_THEME: &str = "Adwaita";
 /// How often the value's 100 ms step is drawn.
 const FRAME: Duration = Duration::from_millis(16);
+/// The dialog's padding (OD18).
+const DIALOG_PADDING: f32 = 24.0;
+/// From the top edge to an output's number (OD19).
+const NUMBER_MARGIN: i32 = 48;
+/// The width of an output's number (OD19).
+const NUMBER_SIDE: f32 = 96.0;
 
 /// What reaches the surfaces from outside the toolkit's loop.
 pub enum Input {
@@ -47,6 +58,17 @@ pub enum Input {
     Appearance(Appearance),
     /// A workspace became active on this output.
     Active(String),
+    /// Open or update the end-of-session dialog, or close it (`None`), with a text to announce.
+    Dialog(Option<DialogView>, Option<String>),
+    /// `IdentifyOutputs` (`true`) or `DismissOutputIdentifiers` (`false`), OD19.
+    Identify(bool),
+}
+
+/// The dialog's buttons.
+struct Buttons {
+    cancel: WidgetId,
+    confirm: WidgetId,
+    firmware: Option<WidgetId>,
 }
 
 /// The widgets of a shown overlay, in place for an update of the same shape.
@@ -113,6 +135,15 @@ pub struct Osd {
     step: Option<Step>,
     /// The timer that draws the step, while one runs: at most one exists.
     timer: Option<glib::SourceId>,
+    answers: Sender<Answer>,
+    /// The dialog on screen, on that surface.
+    dialog: Option<(SurfaceId, Buttons)>,
+    /// Monitor identification (OD19), and each output's number surface by output name.
+    identify: Identify,
+    numbers: HashMap<String, SurfaceId>,
+    /// The outputs whose number surface was closed or refused: none opens there again until
+    /// the output leaves and comes back, as for the overlay's own surface.
+    refused: HashSet<String>,
 }
 
 impl Osd {
@@ -122,6 +153,7 @@ impl Osd {
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
         compositor: Sender<Compositor>,
+        answers: Sender<Answer>,
     ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -186,6 +218,195 @@ impl Osd {
             active: None,
             step: None,
             timer: None,
+            answers,
+            dialog: None,
+            identify: Identify::default(),
+            numbers: HashMap::new(),
+            refused: HashSet::new(),
+        }
+    }
+
+    /// Shows the outputs' numbers, opening a surface on an output that has none, or hides them.
+    fn identify(&mut self, shell: &mut Shell, change: Change) {
+        let Change::Show(numbers, text) = change else {
+            let shown: Vec<SurfaceId> = self.numbers.values().copied().collect();
+            for id in shown {
+                self.hide_number(shell, id);
+            }
+            return;
+        };
+        for (output, number) in &numbers {
+            // An output without its surface, refused or not yet opened, shows nothing.
+            let Some(&id) = self.numbers.get(output) else {
+                continue;
+            };
+            if let Some(slot) = shell.ui_mut(id) {
+                *slot = number_ui(&self.appearance, *number);
+            }
+            for result in [
+                shell.set_layer(id, &number_options(true)),
+                shell.set_accessible(id, true),
+            ] {
+                if let Err(error) = result {
+                    tracing::warn!(%error, output, "an output's number cannot show");
+                }
+            }
+        }
+        let gone: Vec<SurfaceId> = self
+            .numbers
+            .iter()
+            .filter(|(output, _)| !numbers.iter().any(|(name, _)| name == *output))
+            .map(|(_, id)| *id)
+            .collect();
+        for id in gone {
+            self.hide_number(shell, id);
+        }
+        // One announcement for all of them, from the active output's number.
+        let speaker = self
+            .active
+            .as_ref()
+            .and_then(|active| self.numbers.get(active))
+            .or_else(|| {
+                numbers
+                    .first()
+                    .and_then(|(output, _)| self.numbers.get(output))
+            });
+        if let Some(ui) = speaker.and_then(|id| shell.ui_mut(*id)) {
+            ui.announce(&text, athanor_sal::Priority::Polite);
+        }
+    }
+
+    fn hide_number(&mut self, shell: &mut Shell, id: SurfaceId) {
+        if let Some(slot) = shell.ui_mut(id) {
+            *slot = hidden(&self.appearance);
+        }
+        for result in [
+            shell.set_layer(id, &number_options(false)),
+            shell.set_accessible(id, false),
+        ] {
+            if let Err(error) = result {
+                tracing::warn!(%error, "an output's number cannot hide");
+            }
+        }
+    }
+
+    /// The outputs' numbers: the calls, the settled changes of the enabled outputs and the
+    /// timeout (OD19).
+    fn identify_turn(&mut self, shell: &mut Shell, calls: Vec<bool>) {
+        let now = Instant::now();
+        let before = self.identify.deadline();
+        let outputs: Vec<String> = shell
+            .outputs()
+            .filter_map(|output| output.name.clone())
+            .collect();
+        self.refused.retain(|output| outputs.contains(output));
+        for output in &outputs {
+            if self.numbers.contains_key(output) || self.refused.contains(output) {
+                continue;
+            }
+            let opened = shell.open_layer(
+                hidden(&self.appearance),
+                number_options(false),
+                Some(output),
+            );
+            match opened.and_then(|id| shell.set_accessible(id, false).map(|()| id)) {
+                Ok(id) => {
+                    self.numbers.insert(output.clone(), id);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, output, "no surface for this output's number");
+                    self.refused.insert(output.clone());
+                }
+            }
+        }
+        self.identify.outputs(outputs, now);
+        let mut changes: Vec<Change> = calls
+            .into_iter()
+            .filter_map(|call| {
+                if call {
+                    self.identify.call(now)
+                } else {
+                    self.identify.dismiss()
+                }
+            })
+            .collect();
+        changes.extend(self.identify.tick(now));
+        for change in changes {
+            self.identify(shell, change);
+        }
+        if let Some(at) = self.identify.deadline().filter(|at| Some(*at) != before) {
+            // ponytail: a timer per new deadline, never removed; a stale one only turns the
+            // loop once more.
+            glib::timeout_add_local_once(at.saturating_duration_since(now), || {});
+        }
+    }
+
+    /// Opens the dialog on the output of the active workspace, or updates the open one in
+    /// place, keeping the button that has the focus.
+    fn show_dialog(&mut self, shell: &mut Shell, view: &DialogView, announce: Option<String>) {
+        let (target, focused) = match &self.dialog {
+            Some((surface, open)) => {
+                let focused = shell.ui(*surface).and_then(Ui::focus).map(|focus| {
+                    if Some(focus) == open.firmware {
+                        Answer::Firmware
+                    } else if focus == open.confirm {
+                        Answer::Confirm
+                    } else {
+                        Answer::Cancel
+                    }
+                });
+                (*surface, focused)
+            }
+            None => {
+                let Some(target) = self.target(shell) else {
+                    return;
+                };
+                self.hide_now(shell, target);
+                (target, None)
+            }
+        };
+        let (mut ui, open) = dialog_ui(&self.appearance, view);
+        ui.set_focus(Some(match focused {
+            Some(Answer::Confirm) => open.confirm,
+            Some(Answer::Firmware) => open.firmware.unwrap_or(open.cancel),
+            _ => open.cancel,
+        }));
+        if let Some(text) = announce {
+            ui.announce(&text, athanor_sal::Priority::Polite);
+        }
+        if let Some(slot) = shell.ui_mut(target) {
+            *slot = ui;
+        }
+        if self.dialog.is_none() {
+            for result in [
+                shell.set_layer(target, &dialog_options()),
+                shell.set_accessible(target, true),
+            ] {
+                if let Err(error) = result {
+                    tracing::error!(%error, "the dialog cannot show");
+                }
+            }
+        }
+        self.dialog = Some((target, open));
+    }
+
+    /// Closes the dialog: its surface hides at once.
+    fn close_dialog(&mut self, shell: &mut Shell) {
+        if let Some((surface, _)) = self.dialog.take() {
+            self.hide_now(shell, surface);
+        }
+    }
+
+    /// Hands the person's answer to the core, which closes the dialog.
+    fn answer(&self, answer: Answer) {
+        match self.answers.try_send(answer) {
+            Ok(()) => {}
+            Err(TrySendError::Full(answer)) => {
+                tracing::warn!(?answer, "the keys' core is behind; the answer is dropped");
+            }
+            Err(TrySendError::Closed(_)) => {
+                tracing::error!("the keys' core stopped; the answer is lost");
+            }
         }
     }
 
@@ -544,7 +765,37 @@ impl Application for Osd {
         }
     }
 
-    fn event(&mut self, _shell: &mut Shell, _surface: SurfaceId, _event: Event) {}
+    fn event(&mut self, _shell: &mut Shell, surface: SurfaceId, event: Event) {
+        let Some((_, open)) = self.dialog.as_ref().filter(|(open, _)| *open == surface) else {
+            return;
+        };
+        if let Event::Clicked(id) = event {
+            let answer = if id == open.confirm {
+                Answer::Confirm
+            } else if Some(id) == open.firmware {
+                Answer::Firmware
+            } else {
+                Answer::Cancel
+            };
+            self.answer(answer);
+        }
+    }
+
+    /// Escape closes the dialog without a call (OD18, S5).
+    fn key(
+        &mut self,
+        _shell: &mut Shell,
+        surface: SurfaceId,
+        pressed: &Key,
+        _modifiers: KeyModifiers,
+    ) -> bool {
+        let escape = matches!(pressed, Key::Escape)
+            && self.dialog.as_ref().is_some_and(|(open, _)| *open == surface);
+        if escape {
+            self.answer(Answer::Cancel);
+        }
+        escape
+    }
 
     fn turn(&mut self, shell: &mut Shell) {
         if self.client.as_ref().is_some_and(Client::is_closed) {
@@ -552,8 +803,14 @@ impl Application for Osd {
             self.client = None;
         }
         let inputs = std::mem::take(&mut *self.inputs.borrow_mut());
+        let mut calls = Vec::new();
         for input in inputs {
             match input {
+                Input::Identify(call) => calls.push(call),
+                // The dialog has the surface of its output, and the person's attention.
+                Input::View(_) if self.dialog.is_some() => {}
+                Input::Dialog(Some(view), announce) => self.show_dialog(shell, &view, announce),
+                Input::Dialog(None, _) => self.close_dialog(shell),
                 Input::View(View::Show(level)) => self.show(shell, level),
                 Input::View(View::Notice(notice)) => self.show_notice(shell, notice),
                 Input::View(View::Hide) => self.leave(shell),
@@ -568,6 +825,7 @@ impl Application for Osd {
                 Input::Active(output) => self.active = Some(output),
             }
         }
+        self.identify_turn(shell, calls);
         self.draw_step(shell);
     }
 
@@ -579,6 +837,21 @@ impl Application for Osd {
 
     fn closed(&mut self, _shell: &mut Shell, surface: SurfaceId) {
         self.surfaces.remove(&surface);
+        if let Some(output) = self
+            .numbers
+            .iter()
+            .find(|(_, id)| **id == surface)
+            .map(|(output, _)| output.clone())
+        {
+            tracing::warn!(output, "an output's number was closed; it shows nothing there");
+            self.numbers.remove(&output);
+            self.refused.insert(output);
+        }
+        if self.dialog.as_ref().is_some_and(|(open, _)| *open == surface) {
+            // Its output left: the dialog is cancelled, so nothing acts unseen.
+            self.dialog = None;
+            self.answer(Answer::Cancel);
+        }
     }
 }
 
@@ -621,6 +894,108 @@ fn options(shown: bool) -> LayerOptions {
     options.keyboard = KeyboardInteractivity::None;
     options.input_region = Some(Vec::new());
     options
+}
+
+/// The dialog's surface (OD18): centred on the output, on the overlay layer, with the keyboard
+/// while it is open and the pointer over all of it.
+fn dialog_options() -> LayerOptions {
+    let mut options = LayerOptions::new(Layer::Overlay);
+    options.namespace = NAMESPACE.to_owned();
+    options.anchor = Anchor::empty();
+    options.exclusive_zone = 0;
+    options.keyboard = KeyboardInteractivity::Exclusive;
+    options.input_region = None;
+    options
+}
+
+/// The dialog's widgets: the question, the countdown or the inhibitors that stop it, then
+/// Cancel, the firmware setup when offered, and the confirming button. An `alert-dialog` named
+/// by its question (OD11, S2), in the panel's radius with a 24 px padding (OD18).
+fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
+    let mut theme = theme(appearance);
+    theme.island_padding = DIALOG_PADDING;
+    let mut ui = Ui::new("", theme, i18n::is_rtl());
+    ui.root_role = RootRole::AlertDialog;
+    ui.title = view.question.clone();
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    ui.set_min_width(island, WIDTH);
+    ui.add(island, Kind::Label(view.question.clone()));
+    if let Some(countdown) = &view.countdown {
+        let label = ui.add(island, Kind::Label(countdown.clone()));
+        ui.set_text_style(
+            label,
+            TextStyle {
+                scale: sal::size::BODY.scale,
+                weight: sal::size::BODY.weight,
+                features: vec![*b"tnum"],
+            },
+        );
+    }
+    for blocker in &view.blockers {
+        ui.add(island, Kind::Label(blocker.clone()));
+    }
+    let row = ui.add(island, Kind::Row);
+    let cancel = ui.add(row, Kind::Button(view.cancel.clone()));
+    let firmware = view
+        .firmware
+        .as_ref()
+        .map(|text| ui.add(row, Kind::Button(text.clone())));
+    let confirm = ui.add(row, Kind::Button(view.confirm.clone()));
+    ui.layout();
+    (
+        ui,
+        Buttons {
+            cancel,
+            confirm,
+            firmware,
+        },
+    )
+}
+
+/// An output's number shown or hidden (OD19): at the top, centred, [`NUMBER_MARGIN`] from the
+/// edge on the overlay layer, over any bar or dock; or 1×1 on the background layer. Never the
+/// keyboard, never the pointer.
+fn number_options(shown: bool) -> LayerOptions {
+    let mut options = LayerOptions::new(if shown {
+        Layer::Overlay
+    } else {
+        Layer::Background
+    });
+    options.namespace = NAMESPACE.to_owned();
+    options.anchor = Anchor::TOP;
+    options.margin = [if shown { NUMBER_MARGIN } else { 0 }, 0, 0, 0];
+    options.exclusive_zone = -1;
+    options.keyboard = KeyboardInteractivity::None;
+    options.input_region = Some(Vec::new());
+    options
+}
+
+/// An output's number (OD19): the numeral in the on-accent colour at the display size with
+/// tabular figures, on an accent square in the panel radius, a status named "Display 2".
+fn number_ui(appearance: &Appearance, number: u32) -> Ui {
+    let palette = sal::palette(appearance);
+    let mut theme = theme(appearance);
+    theme.island = Rgba(palette.acc);
+    theme.text = Rgba(palette.acc_ink);
+    let mut ui = Ui::new("", theme, i18n::is_rtl());
+    ui.root_role = RootRole::Status;
+    let numeral = number.to_string();
+    ui.title = tr_with("Display {number}", "number", &numeral);
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    // ponytail: Sal gives a widget a minimum width and none for its height, so the island is
+    // 96 px wide and as tall as the numeral and its padding; step 5's measurement settles it.
+    ui.set_min_width(island, NUMBER_SIDE);
+    let label = ui.add(island, Kind::Label(numeral));
+    ui.set_text_style(
+        label,
+        TextStyle {
+            scale: sal::size::DISPLAY.scale,
+            weight: sal::size::DISPLAY.weight,
+            features: vec![*b"tnum"],
+        },
+    );
+    ui.layout();
+    ui
 }
 
 /// A hidden surface's widgets: none, 1×1.
@@ -738,7 +1113,8 @@ mod tests {
     #[test]
     fn a_state_is_its_icon_and_label_at_least_300_px_wide_and_named_by_its_text() {
         let (core, _events) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core);
+        let (answers, _answered) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers);
         let notice = Notice {
             topic: Topic::Airplane,
             icon: AIRPLANE_ICON,
@@ -750,6 +1126,50 @@ mod tests {
         let (width, height) = ui.size();
         assert!(width >= WIDTH, "{width}");
         assert!(height >= RISE, "{height}");
+    }
+
+    #[test]
+    fn a_dialog_is_a_centred_alert_dialog_named_by_its_question_that_takes_the_keyboard() {
+        let options = dialog_options();
+        assert_eq!(options.layer, Layer::Overlay);
+        assert_eq!(options.anchor, Anchor::empty(), "centred");
+        assert_eq!(options.keyboard, KeyboardInteractivity::Exclusive);
+        let view = DialogView {
+            ask: athanor_osd::dialog::Ask::Restart,
+            question: "Restart now?".into(),
+            confirm: "Restart".into(),
+            firmware: Some("Restart to Firmware Setup".into()),
+            cancel: "Cancel".into(),
+            countdown: Some("Restarting in 60 seconds".into()),
+            blockers: Vec::new(),
+        };
+        let (ui, open) = dialog_ui(&Appearance::default(), &view);
+        assert_eq!(ui.root_role, RootRole::AlertDialog);
+        assert_eq!(ui.title, "Restart now?");
+        assert!(open.firmware.is_some());
+        assert_ne!(open.cancel, open.confirm);
+        assert!(ui.size().0 >= WIDTH);
+    }
+
+    #[test]
+    fn an_output_number_is_an_accent_status_at_the_top_over_bars_and_docks() {
+        let ui = number_ui(&Appearance::default(), 2);
+        assert_eq!(ui.root_role, RootRole::Status);
+        assert_eq!(ui.title, "Display 2");
+        let palette = sal::palette(&Appearance::default());
+        assert_eq!(ui.theme.island, Rgba(palette.acc));
+        assert_eq!(ui.theme.text, Rgba(palette.acc_ink));
+        let shown = number_options(true);
+        assert_eq!(shown.layer, Layer::Overlay);
+        assert_eq!(shown.anchor, Anchor::TOP);
+        assert_eq!(shown.margin, [NUMBER_MARGIN, 0, 0, 0]);
+        assert_eq!(
+            shown.exclusive_zone, -1,
+            "on the output whatever sits there"
+        );
+        assert_eq!(shown.keyboard, KeyboardInteractivity::None);
+        assert_eq!(shown.input_region, Some(Vec::new()));
+        assert_eq!(number_options(false).layer, Layer::Background);
     }
 
     #[test]
@@ -767,7 +1187,8 @@ mod tests {
     #[test]
     fn the_number_is_body_text_of_the_system_font_with_tabular_figures() {
         let (core, _events) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core);
+        let (answers, _answered) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers);
         osd.appearance = Appearance {
             font_size: 22.0,
             ..Appearance::default()

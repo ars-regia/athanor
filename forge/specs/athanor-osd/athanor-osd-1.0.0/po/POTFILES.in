@@ -1,2 +1,4 @@
+src/dialog.rs
+src/identify.rs
 src/logic.rs
 src/surface.rs

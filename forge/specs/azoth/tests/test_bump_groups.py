@@ -540,7 +540,7 @@ class ReleaseAnchor(unittest.TestCase):
                 self.assertFalse(bump.is_build_file(name))
 
     def files_to_check(self, changed):
-        tree = "Dockerfile\0forge/x.containerfile\0system/Containerfile\0README.md\0"
+        tree = "Dockerfile\0forge/x.containerfile\0system/Containerfile\0system/build.sh\0.github/workflows/pr.yml\0README.md\0"
         answers = {"diff": "\0".join(changed) + "\0", "ls-files": tree}
 
         def run(argv, **kw):
@@ -552,23 +552,70 @@ class ReleaseAnchor(unittest.TestCase):
     def test_every_build_file_is_checked_when_one_or_the_anchors_change(self):
         root = AZOTH.parents[2]
         every = [root / "Dockerfile", root / "forge/x.containerfile", root / "system/Containerfile"]
+        scripts = [root / "system/build.sh", root / ".github/workflows/pr.yml"]
         with mock.patch.object(bump, "UPSTREAM", root / "forge/specs/azoth/keys/upstream"):
-            self.assertEqual(self.files_to_check(["forge/x.containerfile"]), every)
-            self.assertEqual(self.files_to_check(["forge/specs/azoth/keys/upstream/images.toml"]), every)
-            self.assertEqual(self.files_to_check(["README.md"]), [])
+            self.assertEqual(self.files_to_check(["forge/x.containerfile"]), (every, scripts))
+            self.assertEqual(self.files_to_check(["system/build.sh"]), (every, scripts))
+            self.assertEqual(self.files_to_check([".github/workflows/pr.yml"]), (every, scripts))
+            self.assertEqual(self.files_to_check(["forge/specs/azoth/keys/upstream/images.toml"]), (every, scripts))
+            self.assertEqual(self.files_to_check(["README.md"]), ([], []))
 
     def test_the_changed_command_fails_on_a_reference_off_the_anchor(self):
         fedora_release(self.root, self.home, (NEW,))
         cf = self.root / "Dockerfile"
         cf.write_text(f"FROM {self.FEDORA}:45@{OLD}\n")
         argv = ["bump.py", "anchor", "--changed", "base"]
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: [cf]):
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: ([cf], [])):
             with self.assertRaises(SystemExit) as raised:
                 bump.main()
         self.assertIn(f"is admitted only at {NEW}", raised.exception.code)
         cf.write_text(f"FROM {self.FEDORA}:45@{NEW}\n")
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: [cf]):
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(bump, "build_files_to_check", lambda base: ([cf], [])):
             bump.main()
+
+    def test_build_arg_for_a_from_variable_is_checked(self):
+        fedora_release(self.root, self.home, (NEW,))
+        cf = self.root / "Containerfile"
+        cf.write_text("ARG BASE\nFROM ${BASE}\n")
+        script = self.root / "build.sh"
+
+        def check(body):
+            script.write_text(body)
+            return bump.anchor_problems([cf], [script], root=self.root)
+
+        self.assertEqual(check(f'podman build --build-arg "BASE={self.FEDORA}:45@{NEW}" .\n'), [])
+        self.assertEqual(check('podman build --build-arg "OTHER=$FROM_ENV" .\n'), [])
+        self.assertEqual(check('# podman build --build-arg "BASE=fedora:45"\n'), [])
+        for bad in (
+            f'podman build --build-arg "BASE={self.FEDORA}:45" .\n',
+            f'podman build --build-arg=BASE={self.FEDORA}:45@{OLD} .\n',
+            "podman build --build-arg 'BASE=fedora:45' .\n",
+            'podman build --build-arg "BASE=$ACC_BASE" .\n',
+            'podman build --build-arg BASE=${ENV_IMAGE} .\n',
+            'podman build "--build-arg" "BASE=$(cat image.txt)" .\n',
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(len(check(bad)), 1)
+
+    def test_build_arg_allow_list_has_no_stale_entry_and_only_shrinks(self):
+        self.assertLessEqual(len(bump.BUILD_ARG_ALLOWED), 3)
+        root = AZOTH.parents[2]
+        tracked = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split("\0")
+        from_vars = set()
+        for name in tracked:
+            if name and bump.is_build_file(name):
+                from_vars.update(bump.from_variables((root / name).read_text()))
+        found = set()
+        for name in tracked:
+            if name and bump.is_build_arg_source(name):
+                for var, _ in bump.build_arg_references((root / name).read_text(), from_vars):
+                    found.add((name, var))
+        self.assertEqual(sorted(set(bump.BUILD_ARG_ALLOWED) - found), [])
 
     def test_a_short_transfer_is_fetched_again_and_then_refused(self):
         class Response:

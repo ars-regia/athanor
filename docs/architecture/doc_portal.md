@@ -243,7 +243,7 @@ Applied with the approval of this document. Requests met, by the rule that made 
 - `doc_visual_language.md` VL5 (`:105-111`), `#VL9` and acceptance `#5-acceptance-criteria`: met by PT5. `color-scheme` 0 for light is served as VL5 fixes it.
 - `doc_accessibility.md` AX2 (the paragraph at `:56` and the bullet at `:76`): `text-scaling-factor`, `enable-animations`, `cursor-size` and `org.gnome.desktop.a11y.interface high-contrast` are served by PT5.
 - `doc_languages.md` LN15 (`:341`, `:443`): `clock-format` is served by PT5.
-- `doc_osd.md` OD18 (`:266`, `:273`): applications' log-out inhibitions reach `athanor-osd` through `SessionInhibitors` (PT10, PT11). Amendment to OD18, accepted on 2026-10-05: the restart and shut-down dialogs list them too, since both end the session.
+- `doc_osd.md` OD18 (`:267`, `:274`): applications' log-out inhibitions reach `athanor-osd` through `SessionInhibitors` (PT10, PT11). Amendment to OD18, accepted on 2026-10-05: the restart and shut-down dialogs list them too, since both end the session.
 - `doc_lock_and_prompts.md` (`#LP12`, `#LP16`, F-lock-30): the application permission prompt is PT6.
 - `doc_files.md` FM17 (`:173`, `:236`); and its Context (`#1-context`): the chooser of PT7 reuses `athanor-files-view` within the confinement of PT3, and replaces the `athanor-shell-rs` chooser.
 - `doc_disks.md` DK14 (`:158`, `:182`): images are picked through PT7; the disk utility follows the appearance through PT5.
