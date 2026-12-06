@@ -273,23 +273,7 @@ impl State {
                     .is_some()
             })
         });
-        let pointer_output = || {
-            let at = self.seat.get_pointer()?.current_location();
-            self.space.output_under(at).next().cloned()
-        };
-        // A window across two outputs: the one under the pointer, if the window is on it.
-        let window_output = || {
-            let window = self.window_for(focus.as_ref()?)?;
-            let outputs = self.space.outputs_for_element(&window);
-            pointer_output()
-                .filter(|output| outputs.contains(output))
-                .or_else(|| outputs.into_iter().next())
-        };
-        let output = on_layer
-            .cloned()
-            .or_else(window_output)
-            .or_else(pointer_output)
-            .or_else(|| self.space.outputs().next().cloned());
+        let output = on_layer.cloned().or_else(|| self.active_output());
         let Some(output) = output else {
             return;
         };
