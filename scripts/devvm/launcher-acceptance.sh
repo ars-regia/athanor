@@ -52,7 +52,6 @@ HTTPS_ID=os.athanor.LauncherAcceptanceHttps
 HTTPS_OUT=/tmp/athanor-launcher-acceptance-https
 # Globals only the main socket offers: an application behind the context sees none of them.
 mapfile -t PRIVILEGED < "$ROOT/forge/test/shell/forbidden-globals.txt"
-DCONF_GAP='dconf will not work properly'
 
 # Runs a command as the session user, with the session's bus and compositor.
 in_session() {
@@ -173,12 +172,6 @@ launcher_journal() { in_session "journalctl --user -u athanor-launcher --since @
 decoder_journal() { in_session "journalctl --user -t systemd --since @$1 --no-pager -o cat -u 'athanor-preview-*'"; }
 shown_count() { launcher_journal "$1" | awk '/: shown ms=/ { n++ } END { print n + 0 }'; }
 shown_ms() { launcher_journal "$1" | sed -n 's/^.*: shown ms=\([0-9]*\).*/\1/p'; }
-# A known gap the bar and the dock share: reported, never fixed here.
-note_dconf() {
-    if launcher_journal "$1" | grep -qF "$DCONF_GAP"; then
-        echo "note: '$DCONF_GAP' is in the launcher's journal (RuntimeDirectory gap shared with the bar and the dock)"
-    fi
-}
 
 # Writes stdin to a file of the guest, as the session user.
 guest_put() { # guest_put PATH
@@ -342,7 +335,6 @@ stage_activation() {
     ms=$(shown_ms "$since" | tail -n 1)
     echo "show time: Super ${ms} ms"
     ((ms <= SHOW_LIMIT_MS)) || fail "shown ms=$ms is above $SHOW_LIMIT_MS after Super (item 1)"
-    note_dconf "$since"
     close_launcher || fail "the launcher does not close"
 }
 
@@ -396,7 +388,6 @@ stage_calc() {
     type_keys @up
     wait_until 10 has_region_text '^Exchange rates of .*[0-9]' ||
         fail "the preview's facts do not start with 'Exchange rates of <date>': $(rows | section 3 | tr '\n' '|')"
-    note_dconf "$since"
     close_launcher || fail "the launcher does not close"
 }
 
@@ -587,7 +578,6 @@ stage_localsearch() {
         fail "the launcher started localsearch-3.service again: $(in_session systemctl --user is-active localsearch-3.service)"
     [[ -z $(in_session "journalctl --user -u athanor-launcher --since @$since -p err --no-pager -o cat") ]] ||
         fail "err priority lines since the stop (item 7): $(in_session "journalctl --user -u athanor-launcher --since @$since -p err --no-pager -o cat")"
-    note_dconf "$since"
     close_launcher || fail "the launcher does not close"
     in_session systemctl --user start localsearch-3.service || fail "systemctl --user start localsearch-3.service"
 }
@@ -809,7 +799,6 @@ decode_one() { # decode_one QUERY NAME KIND
     echo "decoder $3 ($2): unit journal:"
     decoder_journal "$since" | sed 's/^/    /'
     [[ -n $(decoder_journal "$since") ]] || fail "$2: the journal shows no decoder unit: the preview never started its decoder"
-    note_dconf "$since"
     close_launcher || fail "the launcher does not close"
 }
 
@@ -890,7 +879,6 @@ stage_decoder() {
     stopped=$(decoder_journal "$since" | grep -c '^Stopped athanor-preview-')
     ((stopped >= 2)) || fail "the held key stopped $stopped decoder units, want at least 2: $(decoder_journal "$since" | tr '\n' '|')"
     echo "decoder: held key, $stopped units ended by stop; at most $(in_session cat "$SAMPLES.max") unit(s) at once, none left after 6 s"
-    note_dconf "$since"
     close_launcher || fail "the launcher does not close"
 }
 
