@@ -286,6 +286,54 @@ class Kinds(unittest.TestCase):
             messages(f"The `cosign` step, `{path}#jobs.build.steps[name=Sign]`."), []
         )
 
+    def test_json_keys_and_packages_json(self):
+        pkg_json = (
+            '{\n'
+            '  "custom_packages": [\n'
+            '    "cliphist",\n'
+            '    "greenboot-rs"\n'
+            '  ],\n'
+            '  "cachyos_addons": [],\n'
+            '  "upstream_core": [\n'
+            '    "nix"\n'
+            '  ],\n'
+            '  "cross_compile_targets": {\n'
+            '    "aarch64": "aarch64-unknown-linux-gnu"\n'
+            '  }\n'
+            '}\n'
+        )
+        extra = {"forge/config/packages.json": pkg_json}
+        self.assertEqual(lines("forge/config/packages.json", "custom_packages", extra), [(2, 5)])
+        self.assertEqual(lines("forge/config/packages.json", "cachyos_addons", extra), [(6, 6)])
+        self.assertEqual(lines("forge/config/packages.json", "upstream_core", extra), [(7, 9)])
+        self.assertEqual(lines("forge/config/packages.json", "cross_compile_targets", extra), [(10, 12)])
+        self.assertEqual(lines("forge/config/packages.json", "cross_compile_targets.aarch64", extra), [(11, 11)])
+        self.assertEqual(lines("forge/config/packages.json", "nonexistent", extra), [])
+        self.assertEqual(
+            messages("`cliphist` is in `forge/config/packages.json#custom_packages`.", extra),
+            [],
+        )
+        self.assertEqual(
+            messages(
+                "`aarch64-unknown-linux-gnu` is in `forge/config/packages.json#cross_compile_targets.aarch64`.",
+                extra,
+            ),
+            [],
+        )
+        missing = messages(
+            "`cliphist` is in `forge/config/packages.json#nonexistent`.", extra
+        )
+        self.assertEqual(len(missing), 1, missing)
+        self.assertIn("names no definition of its file", missing[0])
+        wrong_list = messages(
+            "`cliphist` is in `forge/config/packages.json#upstream_core`.", extra
+        )
+        self.assertEqual(len(wrong_list), 1, wrong_list)
+        self.assertIn("does not hold `cliphist`", wrong_list[0])
+        bad = messages("The `a` is in `bad.json#a`.", {"bad.json": "{bad"})
+        self.assertEqual(len(bad), 1, bad)
+        self.assertIn("`bad.json#a`: the file does not parse as JSON", bad[0])
+
     def test_markdown_sections_and_headings(self):
         self.assertEqual(lines("docs/other.md", "AB1"), [(5, 6)])
         self.assertEqual(lines("docs/other.md", "CT3"), [(3, 8)])

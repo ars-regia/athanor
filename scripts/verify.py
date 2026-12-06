@@ -7359,8 +7359,6 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-98", None, 1):
-        "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
     ("doc_osd.md", "docs/architecture/doc_lock_and_prompts.md", "123", None, 1):
         "the clause, \"following LP8\", names only the rule; the cgroup check it follows is in the next sentence",
 }
@@ -7481,30 +7479,39 @@ CITATION_SPAN = re.compile(r"`([^`\s]*):\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*`")
 # A span of CITATION_SPAN, or a `path/file.ext:N` outside backticks (group 2).
 CITATION_SPAN_OR_BARE = re.compile(
     CITATION_SPAN.pattern + r"|(?<![\w./+`-])([\w.+-]+(?:/[\w.+-]+)*\.\w+):\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*")
+# A backtick span that cites by symbol (`path#symbol` or `#symbol`), or a bare `path/file.ext#symbol`.
+CITATION_SPAN_WITH_SYMBOLS = re.compile(
+    CITATION_SPAN_OR_BARE.pattern
+    + r"|`([^`\s]*)#[A-Za-z_][^`]*`"
+    + r"|(?<![\w./+`-])([\w.+-]+(?:/[\w.+-]+)*\.\w+)#[A-Za-z_][\w.:-]*")
 
 
-def without_citation_numbers(line, tracked, cited=False):
+def without_citation_numbers(line, tracked, cited=False, symbols=False):
     """LINE with the numbers of its citations blanked: a span whose path is a tracked file, and a short
     `:N` that follows such a span on the line. Any other `:N` (`fedora:43`, `quay.io:443`) is text.
     A `:N` after a tracked file is read as that file's citation, as the grammar says, so a change of
     such a span alone (a port after `src/x.rs:120`) is not an edit. With CITED, LINE is read as
-    the rest of a line that cites a tracked file before it."""
+    the rest of a line that cites a tracked file before it. With SYMBOLS, `path#symbol` spans of
+    tracked files are blanked the same way."""
     def blank(m):
         nonlocal cited
-        if m[2]:
+        path = m[1] or m[2] or (m[3] if symbols else None) or (m[4] if symbols else None)
+        bare = bool(m[2] or (symbols and m[4]))
+        if bare:
             # A citation written without backticks, as `shell-features.md`'s tables write them.
-            if not any(f == m[2] or f.endswith("/" + m[2]) for f in tracked):
+            if not any(f == path or f.endswith("/" + path) for f in tracked):
                 return m[0]
             cited = True
-            return f"{m[2]}:N"
-        if m[1] and not any(f == m[1] or f.endswith("/" + m[1]) for f in tracked):
+            return f"{path}:N"
+        if path and not any(f == path or f.endswith("/" + path) for f in tracked):
             return m[0]
-        if not m[1] and not cited:
+        if not path and not cited:
             return m[0]
         cited = True
-        return f"`{m[1]}:N`"
+        return f"{path or ''}:N" if symbols else f"`{path or ''}:N`"
 
-    return CITATION_SPAN_OR_BARE.sub(blank, line)
+    pattern = CITATION_SPAN_WITH_SYMBOLS if symbols else CITATION_SPAN_OR_BARE
+    return pattern.sub(blank, line)
 
 
 def moved_ranges(ranges, hunks, same=None):
@@ -7790,9 +7797,67 @@ def markdown_definitions(rows):
     return trimmed
 
 
+JSON_TOKEN = re.compile(r'\s+|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,"]+')
+
+
+def json_definitions(body):
+    """The keys of a JSON object, spelled by their dotted path (`custom_packages`,
+    `cross_compile_targets.aarch64`), each from the line of its key to the last line of its value.
+    Raises ValueError when the file does not parse as JSON."""
+    try:
+        json.loads(body)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"does not parse as JSON: {e}") from e
+    tokens, line = [], 1
+    for m in JSON_TOKEN.finditer(body):
+        tok = m.group(0)
+        start = line
+        line += tok.count("\n")
+        if not tok[0].isspace():
+            tokens.append((tok, start, line))
+    out = []
+
+    def walk(idx, prefix):
+        tok, first, last = tokens[idx]
+        if tok == "{":
+            idx += 1
+            if tokens[idx][0] == "}":
+                return idx + 1, first, tokens[idx][2]
+            while True:
+                key_tok, k_first, _ = tokens[idx]
+                key = json.loads(key_tok)
+                idx += 2  # skip key and ':'
+                name = f"{prefix}.{key}" if prefix else key if prefix is not None else None
+                entry = [{name}, k_first, k_first] if name is not None else None
+                if entry is not None:
+                    out.append(entry)
+                idx, _, v_last = walk(idx, name)
+                if entry is not None:
+                    entry[2] = v_last
+                if tokens[idx][0] == ",":
+                    idx += 1
+                else:
+                    return idx + 1, first, tokens[idx][2]
+        if tok == "[":
+            idx += 1
+            if tokens[idx][0] == "]":
+                return idx + 1, first, tokens[idx][2]
+            while True:
+                idx, _, _ = walk(idx, None)
+                if tokens[idx][0] == ",":
+                    idx += 1
+                else:
+                    return idx + 1, first, tokens[idx][2]
+        return idx + 1, first, last
+
+    if tokens:
+        walk(0, "")
+    return [(names, first, last) for names, first, last in out]
+
+
 def symbol_definitions(path, body):
     """The definitions a `path#symbol` citation may name, as [({spellings}, first line, last line)],
-    by the kind of the file: Rust, Python, shell (by extension or `#!` line), TOML, YAML and
+    by the kind of the file: Rust, Python, shell (by extension or `#!` line), TOML, YAML, JSON and
     markdown. None for a file of another kind, which has no symbol to name. Raises ValueError when
     the file cannot be read as its kind."""
     rows = body.split("\n")
@@ -7811,6 +7876,8 @@ def symbol_definitions(path, body):
         return toml_definitions(rows)
     if path.endswith((".yml", ".yaml")):
         return yaml_definitions(body)
+    if path.endswith(".json"):
+        return json_definitions(body)
     if path.endswith(".md"):
         return markdown_definitions(rows)
     return None
@@ -8119,8 +8186,8 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 before = base_file(path).split("\n") if base_file else []
                 new = moved_ranges(ranges, hunks[path], lambda old, now: path.endswith(".md")
                                    and old <= len(before) and now <= len(rows)
-                                   and without_citation_numbers(before[old - 1], tracked)
-                                   == without_citation_numbers(rows[now - 1], tracked))
+                                   and without_citation_numbers(before[old - 1], tracked, symbols=True)
+                                   == without_citation_numbers(rows[now - 1], tracked, symbols=True))
                 if new is None:
                     out.append((number, path, spec, "edited", f"{doc}:{number}: `{path}:{spec}` cites a line "
                                 "that this change edited or removed: place it again"))

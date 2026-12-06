@@ -629,18 +629,34 @@ def _instructions(text):
         yield word, words
 
 
+def _substitute(word, args):
+    def value(m):
+        name = m.group(1) or m.group(3)
+        if args.get(name) is not None:
+            return args[name]
+        return m.group(2) if m.group(2) is not None else m.group(0)
+    return VARIABLE.sub(value, word).strip("\"'").lower()
+
+
 def from_variables(text):
-    """Variable names appearing in the image-name component of a `FROM` instruction in TEXT."""
-    found = set()
+    """Variable names appearing in the image-name component of a `FROM` instruction in TEXT
+    that does not resolve to an earlier stage."""
+    args, stages, found = {}, {"scratch"}, set()
     for word, words in _instructions(text):
-        if word != "FROM":
-            continue
-        words = [w for w in words if not w.startswith("--")]
-        if not words:
-            continue
-        name = words[0].rsplit("/", 1)[-1].partition("@")[0].partition(":")[0]
-        for m in VARIABLE.finditer(name):
-            found.add(m.group(1) or m.group(3))
+        if word == "ARG":
+            for name, eq, default in (w.partition("=") for w in words):
+                args[name] = _substitute(default, args) if eq else args.get(name)
+        elif word == "FROM":
+            words = [w for w in words if not w.startswith("--")]
+            if not words:
+                continue
+            bare = re.fullmatch(r"\$\{[A-Za-z_]\w*\}|\$[A-Za-z_]\w*", words[0])
+            if bare or _substitute(words[0], args) not in stages:
+                name = words[0].rsplit("/", 1)[-1].partition("@")[0].partition(":")[0]
+                for m in VARIABLE.finditer(name):
+                    found.add(m.group(1) or m.group(3))
+            if len(words) == 3 and words[1].upper() == "AS":
+                stages.add(words[2].lower())
     return found
 
 
@@ -673,27 +689,19 @@ def image_references(text):
     continuation, and an ONBUILD instruction is read as the one it carries."""
     args, stages, found = {}, {"scratch"}, []
 
-    def substitute(word):
-        def value(m):
-            name = m.group(1) or m.group(3)
-            if args.get(name) is not None:
-                return args[name]
-            return m.group(2) if m.group(2) is not None else m.group(0)
-        return VARIABLE.sub(value, word).strip("\"'").lower()
-
     def image(word):
-        word = substitute(word)
+        word = _substitute(word, args)
         if word not in stages and not word.isdigit():
             found.append(word)
 
     for word, words in _instructions(text):
         if word == "ARG":
             for name, eq, default in (w.partition("=") for w in words):
-                args[name] = substitute(default) if eq else args.get(name)
+                args[name] = _substitute(default, args) if eq else args.get(name)
         elif word == "FROM":
             words = [w for w in words if not w.startswith("--")]
             bare = words and re.fullmatch(r"\$\{[A-Za-z_]\w*\}|\$[A-Za-z_]\w*", words[0])
-            if words and not (bare and "$" in substitute(words[0])):
+            if words and not (bare and "$" in _substitute(words[0], args)):
                 image(words[0])
             if len(words) == 3 and words[1].upper() == "AS":
                 stages.add(words[2].lower())
