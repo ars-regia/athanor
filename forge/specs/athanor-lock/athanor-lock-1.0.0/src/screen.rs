@@ -23,9 +23,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use athanor_auth::{Refusal, Secret};
-use athanor_sal::{is_invisible_format, Kind, TextStyle, Theme, Ui, WidgetId, Wrap};
+use athanor_sal::{is_invisible_format, FieldAidNames, Kind, TextStyle, Theme, Ui, WidgetId, Wrap};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::i18n::{self, tr};
 use crate::logind::{Call, Report};
 use crate::state::{Action, Event, Machine, Notice, Outcome, State, Surface};
 use crate::unlock::{Attempt, Watch};
@@ -124,7 +125,7 @@ impl Default for Clock {
 /// The widgets of a lock surface: the time and the date, and on the first surface of a lock the
 /// password field, insensitive until the compositor confirms the lock, and its notice.
 pub fn lock_ui(field: bool, texts: Option<&(String, String)>) -> (Ui, Widgets) {
-    let mut ui = Ui::new("Screen locked", Theme::default(), false);
+    let mut ui = Ui::new(&tr("Screen locked"), Theme::default(), i18n::is_rtl());
     let (time, date) = texts.map_or(("", ""), |(time, date)| (time.as_str(), date.as_str()));
     let time = ui.add(Ui::ROOT, Kind::Label(time.to_owned()));
     ui.set_text_style(
@@ -143,7 +144,13 @@ pub fn lock_ui(field: bool, texts: Option<&(String, String)>) -> (Ui, Widgets) {
 
 /// Adds the password field, insensitive, and its empty notice under the widgets of `ui`.
 fn add_field(ui: &mut Ui) -> (WidgetId, WidgetId) {
-    let field = ui.trusted_password(Ui::ROOT, PASSWORD);
+    ui.set_field_aid_names(FieldAidNames {
+        show: tr("Show Text"),
+        hide: tr("Hide Text"),
+        caps_lock: tr("Caps Lock is on"),
+        show_item: tr("Show Text"),
+    });
+    let field = ui.trusted_password(Ui::ROOT, &tr("Password"));
     ui.set_sensitive(field, false);
     let notice = ui.add(Ui::ROOT, Kind::Label(String::new()));
     let mut wrap = Wrap::default();
@@ -457,11 +464,13 @@ impl<S: Copy + Eq> Screen<S> {
             Action::Show(Notice::Refused) => {
                 let text = match &self.refusal {
                     Refusal::Pam(text) => text.clone(),
-                    Refusal::WrongPassword => WRONG_PASSWORD.to_owned(),
+                    Refusal::WrongPassword => tr("Wrong password"),
                 };
                 self.show_notice(shell, &text);
             }
-            Action::Show(Notice::TryAgain) => self.show_notice(shell, TRY_AGAIN),
+            Action::Show(Notice::TryAgain) => {
+                self.show_notice(shell, &tr("Authentication failed, try again"));
+            }
             Action::Fail(fatal) => return Err(format!("logind: {fatal:?}")),
             Action::SetLockedHint(_) | Action::TakeInhibitor | Action::ReleaseInhibitor => {}
         }

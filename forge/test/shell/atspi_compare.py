@@ -375,6 +375,29 @@ def compare(reference, transcript, exempt=None, indicator=False, arrows=False):
     return lines, failures
 
 
+# The English names of a trusted password field's aids and menu item (athanor-sal's
+# FieldAidNames::default, matching GTK). A non-English AT-SPI reference of a Sal surface
+# must translate them (#1780).
+ENGLISH_FIELD_AID_NAMES = frozenset({"Show Text", "Hide Text", "Caps Lock is on"})
+# Non-English AT-SPI references of surfaces still on GTK4 until their Sal migration lands (#1591).
+GTK_NON_ENGLISH_REFERENCES = frozenset({"atspi-greeter-it.json"})
+
+
+def untranslated_field_aid_problems(tree, path_name=""):
+    """Returns a failure message for each node in `tree` whose name is an untranslated
+    English trusted-field aid name (`ENGLISH_FIELD_AID_NAMES`)."""
+    problems = []
+    for index, node in enumerate(tree):
+        name = node.get("name", "")
+        if name in ENGLISH_FIELD_AID_NAMES:
+            prefix = f"{path_name}: " if path_name else ""
+            problems.append(
+                f"{prefix}node {index} ({node.get('role', '?')!r}) has untranslated "
+                f"English field aid name {name!r}"
+            )
+    return problems
+
+
 def gallery_problems(references, transcripts, lang):
     """Returns (lines, failures) for the gallery's pages, each compared on its own and its lines
     prefixed with the page; a page with no reference or no transcript is a failure. A page of

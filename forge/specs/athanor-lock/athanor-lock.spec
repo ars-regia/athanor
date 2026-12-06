@@ -5,7 +5,7 @@ Release:        1%{?athanor_content}%{?dist}
 Summary:        The Athanor session lock
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel gettext
 
 %description
 The session lock of doc_lock_and_prompts.md (LP2), written in Athanor's own toolkit, Sal, and
@@ -21,14 +21,25 @@ step 3 adds its preset.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
+for catalog in forge/specs/athanor-lock/athanor-lock-1.0.0/po/*.po; do
+    lang=$(basename "$catalog" .po)
+    mkdir -p "locale-build/$lang/LC_MESSAGES"
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-lock.mo" "$catalog"
+done
+
 %install
 install -D -m 0755 target/release/athanor-lock %{buildroot}/usr/bin/athanor-lock
 install -D -m 0644 forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service \
     %{buildroot}/usr/lib/systemd/user/athanor-lock.service
 
+mkdir -p %{buildroot}/usr/share/locale
+cp -a locale-build/. %{buildroot}/usr/share/locale/
+
 %files
 /usr/bin/athanor-lock
 /usr/lib/systemd/user/athanor-lock.service
+%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-lock.mo
+%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-lock.mo
 
 %changelog
 * Thu Nov 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1
