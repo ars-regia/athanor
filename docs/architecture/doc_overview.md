@@ -277,7 +277,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 **OV17. Retiring cosmic-workspaces.** In one change at the switch (OV19, step 5):
 
-- remove `cosmic-workspaces` from `forge/config/packages.json:137`;
+- remove `cosmic-workspaces` from `forge/config/packages.json:139`;
 - point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs:550-554, 612-613`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
 - set the `WorkspaceOverview` entry of the `system_actions` file under `/usr/share/athanor/cosmic-defaults` (LN9's bullet "The `system_actions` file", the single owner by the ruling of 2026-10-05) to a `gdbus call` of `os.athanor.Overview1.Toggle`, written as LA8 writes the launcher's;
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
@@ -347,7 +347,7 @@ Applied with the approval of this document.
 
 - `doc_osd.md` (`#OD14`), F-osd-12: workspace feedback belongs to the overview. Met by OV12 (decision 3, the overview's own card). F-osd-12 moves from the on-screen display's table to the overview's entries.
 - `doc_settings.md` (`#SE14`), SE14: hot corners belong to the overview specification. Met by OV14 (decisions 6 and 8).
-- `doc_shell.md` SH3 (`:72`): stage 7, "our overview". Met by OV1 and OV17.
+- `doc_shell.md` SH3 (`:74`): stage 7, "our overview". Met by OV1 and OV17.
 - `doc_bar.md` (`#BR3`): the Workspaces module opens cosmic-workspaces until stage 7. Met by OV17, which repoints `Opener::Workspaces`.
 - `doc_launcher.md` LA6: the window preview could not show a window's workspace. OV3 adds `Window.workspaces`, which the launcher may use; this is not required of it.
 

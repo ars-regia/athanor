@@ -833,6 +833,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-state-migrate"
+version = "1.0.0"
+dependencies = [
+ "athanor-unit",
+ "nix 0.32.0",
+ "tracing",
+]
+
+[[package]]
 name = "athanor-style"
 version = "1.0.0"
 dependencies = [

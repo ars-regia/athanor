@@ -1,0 +1,30 @@
+[Unit]
+Description=Athanor move of the shell's state out of its configuration directory
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_session.md
+# Not a session unit: it runs when the user manager starts, before basic.target, which every
+# unit with default dependencies is ordered after. So it precedes every unit that declares
+# StateDirectory=athanor or a directory beneath it, however that unit is started (a preset,
+# D-Bus activation, a session's script), and systemd-tmpfiles, which then finds a directory.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=systemd-tmpfiles-setup.service basic.target shutdown.target
+# Accounts made after the tmpfiles entry of #1239, and migrated ones, never start it.
+ConditionPathIsSymbolicLink=%S/athanor
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/athanor-state-migrate
+TimeoutStartSec=30s
+# The program confines itself with Landlock before it writes; the directives below make no
+# user namespace under the per-user manager.
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=basic.target
