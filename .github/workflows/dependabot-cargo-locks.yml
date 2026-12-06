@@ -1,0 +1,53 @@
+name: Dependabot Cargo Locks
+
+# Syncs sub-workspace Cargo.lock files (fuzz/ and system/athanor-sal/gallery/) with the root
+# Cargo.lock on Dependabot cargo pull requests (#1719). Dependabot only updates the root
+# Cargo.lock, which causes `verify.py lock-versions` to fail in Pull Request (`pr.yml`).
+# Runs on `workflow_run` from the default branch so the `bots` App token is never exposed to a
+# pull request's own workflow run, and pushing with that token triggers a fresh `pr.yml` run.
+
+on:
+  # Deliberate: runs the default branch's workflow file, skips fork runs, and restricts to
+  # `dependabot/cargo/**` branches of this repository.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Pull Request]
+    types: [completed]
+    branches: ["dependabot/cargo/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-cargo-locks-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      ${{ github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/cargo/') }}
+    runs-on: ubuntu-24.04
+    environment: bots
+    timeout-minutes: 15
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 # zizmor: ignore[artipacked]
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Sync sub-workspace Cargo.lock files (scripts/ci/sync_cargo_locks.py)
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: python3 -B scripts/ci/sync_cargo_locks.py --commit-push "$HEAD_BRANCH"
