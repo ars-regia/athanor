@@ -10931,6 +10931,99 @@ def check_conflict_markers():
     return r
 
 
+# --------------------------------------------------------------------------- #
+# runtime-reads — runtime file owners for binaries (#1725)
+# --------------------------------------------------------------------------- #
+
+RUNTIME_READS = "forge/config/runtime-reads.toml"
+RUNTIME_PATH_LITERAL = re.compile(r'"(/usr/share/athanor/[^"\n]+)"')
+
+
+def _runtime_path_owner(path, owners):
+    """Return (found, owner) for `path` in `owners` by exact match or longest parent prefix."""
+    if path in owners:
+        return True, owners[path]
+    best = None
+    for prefix, owner in owners.items():
+        norm = prefix.rstrip("/") + "/"
+        if path.startswith(norm) and (best is None or len(prefix) > len(best[0])):
+            best = (prefix, owner)
+    return (True, best[1]) if best is not None else (False, "")
+
+
+def runtime_read_problems(root=None):
+    """#1725: every /usr/share/athanor/ literal in production Rust code has an owner in
+    forge/config/runtime-reads.toml [owners], and every spec in [reads] declares
+    `Requires: <owner>` when <owner> is another package."""
+    root = Path(root or ROOT)
+    cfg_path = root / RUNTIME_READS
+    if not cfg_path.is_file():
+        return [f"{RUNTIME_READS}: missing"]
+    try:
+        data = tomllib.loads(read(cfg_path))
+    except tomllib.TOMLDecodeError as err:
+        return [f"{RUNTIME_READS}: not valid TOML ({err})"]
+
+    if data.get("schema") != 1:
+        return [f"{RUNTIME_READS}: schema must be 1"]
+    owners = data.get("owners")
+    reads = data.get("reads")
+    if not isinstance(owners, dict) or not isinstance(reads, dict):
+        return [f"{RUNTIME_READS}: must define [owners] and [reads] tables"]
+
+    problems = []
+    for path, owner in owners.items():
+        if not isinstance(path, str) or not path.startswith("/usr/share/athanor/"):
+            problems.append(f"{RUNTIME_READS}: [owners] key {path!r} must start with /usr/share/athanor/")
+        if not isinstance(owner, str):
+            problems.append(f"{RUNTIME_READS}: [owners] value for {path!r} must be a string")
+
+    for spec_name, paths in reads.items():
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            problems.append(f"{RUNTIME_READS}: [reads] entry for {spec_name!r} must be a list of paths")
+            continue
+        spec_path = root / "forge" / "specs" / spec_name / f"{spec_name}.spec"
+        if not spec_path.is_file():
+            problems.append(f"{RUNTIME_READS}: {spec_name} has no spec at forge/specs/{spec_name}/{spec_name}.spec")
+            continue
+        requires = set(spec_requires(read(spec_path)))
+        spec_rel = spec_path.relative_to(root).as_posix()
+        for path in paths:
+            found, owner = _runtime_path_owner(path, owners)
+            if not found:
+                problems.append(f"{RUNTIME_READS}: {spec_name} declares {path}, which has no owner in [owners]")
+            elif not owner:
+                problems.append(f"{RUNTIME_READS}: {spec_name} declares {path}, whose owner in [owners] is empty")
+            elif owner != spec_name and owner not in requires:
+                problems.append(
+                    f"{spec_rel}: reads {path} (owned by {owner}) at run time, "
+                    f"but does not declare Requires: {owner}"
+                )
+
+    for base in RS_DIRS:
+        for path in sorted(walk(root / base, ".rs")):
+            relative = path.relative_to(root).as_posix()
+            parts = path.relative_to(root).parts
+            if vendored(relative) or any(d in parts for d in ("tests", "benches", "examples")) or path.name == "tests.rs":
+                continue
+            code = without_comments(without_test_items(read(path)))
+            for match in RUNTIME_PATH_LITERAL.finditer(code):
+                lit = match.group(1)
+                found, _ = _runtime_path_owner(lit, owners)
+                if not found:
+                    line = code.count("\n", 0, match.start()) + 1
+                    problems.append(f"{relative}:{line}: names {lit} without an owner in {RUNTIME_READS} [owners]")
+    return problems
+
+
+@check("runtime-reads", "Every runtime /usr/share/athanor/ path has an owner, and reading specs Require the owning package")
+def check_runtime_reads():
+    r = Result()
+    for problem in runtime_read_problems():
+        r.fail(problem)
+    return r
+
+
 def main(argv):
     argv = list(argv)
     try:
