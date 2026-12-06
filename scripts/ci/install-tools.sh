@@ -18,15 +18,48 @@
 #
 # Usage: [ATHANOR_INSTALL_SEMGREP=1] [ATHANOR_INSTALL_MUTANTS=1] install-tools.sh DIR
 #        install-tools.sh --cosign-only DIR
+#        install-tools.sh --print-cosign-installer
 set -euo pipefail
 
 cosign_only=0
-if [ "${1:-}" = --cosign-only ]; then
-    cosign_only=1
-    shift
+print_cosign_installer=0
+case "${1:-}" in
+    --cosign-only)
+        cosign_only=1
+        shift
+        ;;
+    --print-cosign-installer)
+        print_cosign_installer=1
+        shift
+        ;;
+esac
+here=$(dirname "$(realpath "$0")")
+
+# Derive the cosign-installer commit from .github/workflows/*.yml so Dependabot bumps of the
+# action do not drift from this script; fail closed unless every workflow agrees on one 40-char SHA.
+derive_cosign_installer() {
+    local workflows_dir="$here/../../.github/workflows"
+    local pins
+    if ! pins=$(grep -hEo 'sigstore/cosign-installer@[^[:space:]]+' "$workflows_dir"/*.yml); then
+        echo "install-tools.sh: no sigstore/cosign-installer pin found in .github/workflows" >&2
+        return 1
+    fi
+    pins=$(printf '%s\n' "$pins" | sed 's/^sigstore\/cosign-installer@//' | sort -u)
+    if [ "$(printf '%s\n' "$pins" | wc -l)" -ne 1 ] || [[ ! $pins =~ ^[0-9a-f]{40}$ ]]; then
+        echo "install-tools.sh: expected one 40-char sigstore/cosign-installer SHA in .github/workflows, got:" >&2
+        printf '%s\n' "$pins" >&2
+        return 1
+    fi
+    printf '%s\n' "$pins"
+}
+
+# shellcheck disable=SC2034 # fail-closed validation on every run; printed by --print-cosign-installer
+COSIGN_INSTALLER=$(derive_cosign_installer)
+if [ "$print_cosign_installer" = 1 ]; then
+    printf '%s\n' "$COSIGN_INSTALLER"
+    exit 0
 fi
 dir=${1:?usage: install-tools.sh [--cosign-only] DIR}
-here=$(dirname "$(realpath "$0")")
 
 JUST_URL=https://github.com/casey/just/releases/download/1.57.0/just-1.57.0-x86_64-unknown-linux-musl.tar.gz
 JUST_SHA256=45b548094283cb9739af8f13273b8cddeee869f5b4ef2bb631b1f311cb566155
@@ -37,12 +70,10 @@ ZIZMOR_SHA256=d185f726bdaf92df78273217dfdd24ebcd6b0ef48cf3ce776ff5762b6e138c99
 CARGO_DENY_URL=https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz
 CARGO_DENY_SHA256=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
 # The cosign the workflows install and the check runs: the version that sigstore/cosign-installer
-# at COSIGN_INSTALLER installs by default (its action.yml, cosign-release). A signing job may not
-# set cosign-release (verify.py workflows, D43), so the installer commit pins the version.
-# scripts/ci/tests/test_cosign_attest.py requires every workflow to use that commit: a bump of the
-# action moves the cosign of the releases, and the check must move with it (#705).
-# shellcheck disable=SC2034 # read by scripts/ci/tests/test_cosign_attest.py
-COSIGN_INSTALLER=881c63bd87e38389154debd8331404ce7ca8a3ab
+# at COSIGN_INSTALLER (derived from .github/workflows/*.yml above) installs by default (its
+# action.yml, cosign-release). A signing job may not set cosign-release (verify.py workflows, D43),
+# so the installer commit pins the version; update COSIGN_VERSION and COSIGN_SHA256 when a
+# cosign-installer bump changes the default cosign-release (#705, #1718).
 COSIGN_VERSION=v3.1.5
 COSIGN_URL=https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64
 COSIGN_SHA256=912502def4baf810eaf36b210a4f51e1da214f9f6d664e2a9a2154cfc67ee0d6
