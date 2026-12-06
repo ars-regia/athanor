@@ -157,7 +157,7 @@ jobs:
             .scratch/shell-rig/chooser-*.png
 
   compositor:
-    name: Compositor client against cosmic-comp and against a compositor without COSMIC
+    name: Compositor client against cosmic-comp, sway and athanor-sulphur
     needs: lint
     runs-on: ubuntu-24.04
     # The build of forge/specs/cosmic-comp, when the rig holds another, takes about eight minutes.
@@ -184,6 +184,12 @@ jobs:
       - name: Build and test the compositor client
         run: bash forge/test/shell/rig.sh build-compositor-client
       - name: The client against cosmic-comp and sway
+        run: bash forge/test/shell/rig.sh compositor-e2e
+      - name: Build and test athanor-sulphur
+        run: bash forge/test/shell/rig.sh build-compositor
+      - name: The client against athanor-sulphur
+        env:
+          RIG_COMPOSITOR: athanor
         run: bash forge/test/shell/rig.sh compositor-e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -335,6 +341,10 @@ jobs:
         run: bash forge/test/shell/rig.sh tray-e2e
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
+      - name: Tray host and menus against athanor-shelld under athanor-sulphur
+        env:
+          RIG_COMPOSITOR: athanor
+        run: bash forge/test/shell/rig.sh tray-e2e
       - name: The bar at rest commits at most once a second under athanor-sulphur
         run: bash forge/test/shell/rig.sh bar-idle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
