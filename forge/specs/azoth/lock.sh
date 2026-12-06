@@ -11,7 +11,8 @@
 #                       in a bare container of its base, unless its header already
 #                       matches its inputs (--force: anyway, to move the packages forward)
 #   check [ENV]         every lock header matches its inputs (base, packages, and for the
-#                       builder FEDORA_KERNEL_NVR and bconds.sh); with ENV, inside its image,
+#                       builder FEDORA_KERNEL_NVR and bconds.sh) and its resolver sidecar
+#                       matches lock.sh; with ENV, inside its image,
 #                       the image was built from ENV/toolchain.lock: build.sh runs it
 #   resolve ENV/NAME    inside that container: what generate runs
 #   install LOCK        in a Containerfile: fetch the locked RPMs from koji, which keeps
@@ -62,8 +63,23 @@ header() { # header ENV/NAME: the lines that tie the lock to its inputs
     fi
 }
 
-current() { # current ENV/NAME: the lock header matches its inputs
+resolver() { # resolver: fingerprint of the resolution logic that decides a lock's content
+    local def
+    def=$(sed -n '/^packages()/,/^}/p; /^behind()/,/^}/p; /^catch_up()/,/^}/p; /^resolve)/,/^    ;;$/p' "$HERE/lock.sh")
+    [[ -n $def ]] || die "cannot fingerprint resolver"
+    printf '%s\n' "$def" | sha256sum | cut -d' ' -f1
+}
+
+header_current() { # header_current ENV/NAME: the lock header matches its inputs
     [[ -f $HERE/$1.lock && $(grep -E '^# (base|kernel|inputs): ' "$HERE/$1.lock") == "$(header "$1")" ]]
+}
+
+resolver_current() { # resolver_current ENV/NAME: the lock's sidecar matches the current resolver
+    [[ -f $HERE/$1.lock.resolver && $(<"$HERE/$1.lock.resolver") == "$(resolver)" ]]
+}
+
+current() { # current ENV/NAME: the lock header and resolver sidecar match current inputs and lock.sh
+    header_current "$1" && resolver_current "$1"
 }
 
 # The keys are under /usr/share since Fedora 45; /etc/pki/rpm-gpg is empty in its base.
@@ -226,7 +242,9 @@ resolve)
                 "${src%-*}" "${src##*-}" "$rel"
         done
     } > "$lock.new"
+    resolver > "$lock.resolver.new"
     mv "$lock.new" "$lock"
+    mv "$lock.resolver.new" "$lock.resolver"
     echo "$name.lock: $(grep -vc '^#' "$lock") RPMs"
     ;;
 
@@ -246,9 +264,18 @@ install)
     ;;
 
 check)
+    cur_resolver=$(resolver)
+    stale=()
     while read -r name; do
-        current "$name" || die "$name.lock does not match its base, $name.packages, FEDORA_KERNEL_NVR or bconds.sh: run lock.sh generate"
+        if ! header_current "$name"; then
+            echo "lock.sh: $name.lock does not match its base, $name.packages, FEDORA_KERNEL_NVR or bconds.sh" >&2
+            stale+=("$name.lock")
+        elif [[ ! -f $HERE/$name.lock.resolver || $(<"$HERE/$name.lock.resolver") != "$cur_resolver" ]]; then
+            echo "lock.sh: $name.lock was resolved by another lock.sh ($name.lock.resolver is missing or stale)" >&2
+            stale+=("$name.lock")
+        fi
     done < <(names)
+    ((${#stale[@]} == 0)) || die "stale lock(s) (${stale[*]}): run lock.sh generate"
     [[ -z ${2:-} || ! -f $INSTALLED ]] || [[ $(<"$INSTALLED") == "$(<"$HERE/$2/toolchain.lock")" ]] ||
         die "the $2 image was built from another toolchain.lock: rebuild it"
     ;;
