@@ -597,6 +597,16 @@ class ReleaseAnchor(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(len(check(bad)), 1)
 
+    def test_build_arg_for_stage_selector_is_not_treated_as_image(self):
+        fedora_release(self.root, self.home, (NEW,))
+        cf = self.root / "Containerfile"
+        cf.write_text(
+            f"ARG GPU=none\nFROM {self.FEDORA}:45@{NEW} AS gpu-none\nFROM gpu-${{GPU}} AS final\n"
+        )
+        script = self.root / "build.sh"
+        script.write_text('podman build --build-arg "GPU=$GPU" .\n')
+        self.assertEqual(bump.anchor_problems([cf], [script], root=self.root), [])
+
     def test_build_arg_allow_list_has_no_stale_entry_and_only_shrinks(self):
         self.assertLessEqual(len(bump.BUILD_ARG_ALLOWED), 3)
         root = AZOTH.parents[2]
