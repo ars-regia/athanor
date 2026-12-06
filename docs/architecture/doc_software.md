@@ -25,7 +25,7 @@ Checked in the repository at `27378de3`, and, where the repository cannot answer
 
 **The legacy store crates.**
 
-- `forge/specs/athanor-store-rs` was out of the workspace (the root `Cargo.toml`, `exclude`, line 55 then) and is out of the image (absent from `forge/config/packages.json:2-96`). Its former entry in `experimental/EXEMPT` recorded why: it ran `flatpak install` for any D-Bus caller without the polkit check its policy declares, and verified signatures against a caller-supplied key. Read on 2026-09-30: ADR-0073 deleted this crate from the tree.
+- `forge/specs/athanor-store-rs` was out of the workspace (the root `Cargo.toml`, `exclude`, line 55 then) and is out of the image (absent from `forge/config/packages.json:2-98`). Its former entry in `experimental/EXEMPT` recorded why: it ran `flatpak install` for any D-Bus caller without the polkit check its policy declares, and verified signatures against a caller-supplied key. Read on 2026-09-30: ADR-0073 deleted this crate from the tree.
   - The unit is a system unit with `Type=dbus`, `BusName=os.athanor.Store` and `DynamicUser=yes` (`athanor-store-rs.spec:50-60`), the bus policy lets only root own the name (`os.athanor.Store.conf:5-7`), and the code connects to the **session** bus (`src/backend/dbus.rs:105`). It could never have started.
   - `os.athanor.store.install` is declared (`os.athanor.store.policy:9`) and checked nowhere.
   - `verify_pqc_package` verifies a Dilithium signature against a public key the caller passes in (`src/backend/dbus.rs:31-51`), which proves nothing: a facade in a security path.
