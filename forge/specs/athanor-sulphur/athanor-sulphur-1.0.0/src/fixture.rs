@@ -11908,7 +11908,7 @@ fn ctrl_alt_tab_cycles_the_bar_the_dock_and_the_window() {
 fn ctrl_alt_tab_cycles_the_focused_windows_output() {
     use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity::OnDemand};
     let mut run = Running::start(None);
-    let (_window, window) = focused_window(&mut run);
+    let (_app, _toplevel, window) = full_screen::window(&mut run);
     let top = Anchor::Top | Anchor::Left | Anchor::Right;
     let (_first_bar, _, _) = top_surface_on(&mut run, "bar-1", top, OnDemand, Some(0));
     let (_second_bar, second_bar, _) = top_surface_on(&mut run, "bar-2", top, OnDemand, Some(1));
@@ -11919,8 +11919,8 @@ fn ctrl_alt_tab_cycles_the_focused_windows_output() {
             .is_some(),
         "bar-2 is on the second output"
     );
-    let at = run.state.space.output_geometry(&second).expect("placed").loc;
-    run.state.space.relocate_element(&window, at);
+    let there = workspaces_of(&run, 1)[0];
+    assert!(run.state.move_window_to(&window, there), "the window moves");
     run.state.space.refresh();
     assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
     chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
@@ -11928,6 +11928,51 @@ fn ctrl_alt_tab_cycles_the_focused_windows_output() {
         keyboard_focus(&run).as_ref(),
         Some(&second_bar),
         "the bar of the window's output"
+    );
+    run.stop();
+}
+
+/// A window spanning two outputs stays on its workspace's output for Ctrl+Alt+Tab even when
+/// the pointer sits on the other output: it reaches an output-less OnDemand layer surface
+/// opened on the workspace's output (#1746).
+#[test]
+fn ctrl_alt_tab_settles_spanning_window_by_its_workspace() {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity::OnDemand};
+    let mut run = Running::start(None);
+    let (_app, _toplevel, window) = full_screen::window(&mut run);
+    let first = output_at(&run, 0);
+    let second = output_at(&run, 1);
+    let first_geom = run.state.space.output_geometry(&first).expect("placed");
+    let second_geom = run.state.space.output_geometry(&second).expect("placed");
+    let across = Point::from((first_geom.loc.x + first_geom.size.w - 20, first_geom.loc.y));
+    run.state.space.relocate_element(&window, across);
+    run.state.space.refresh();
+    assert_eq!(
+        run.state.space.outputs_for_element(&window).len(),
+        2,
+        "the window spans both outputs"
+    );
+    let pointer = Point::from((
+        second_geom.loc.x + second_geom.size.w / 2,
+        second_geom.loc.y + second_geom.size.h / 2,
+    ))
+    .to_f64();
+    run.state.pointer_to(pointer, InputTime::now());
+    let top = Anchor::Top | Anchor::Left | Anchor::Right;
+    let (_bar_b, _bar_b_surface, _) = top_surface_on(&mut run, "bar-b", top, OnDemand, Some(1));
+    let (_panel_a, panel_a_surface, _) = top_surface_on(&mut run, "panel-a", top, OnDemand, None);
+    assert!(
+        layer_map_for_output(&first)
+            .layer_for_surface(&panel_a_surface, smithay::desktop::WindowSurfaceType::TOPLEVEL)
+            .is_some(),
+        "the output-less OnDemand layer surface was placed on A"
+    );
+    assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
+    chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
+    assert_eq!(
+        keyboard_focus(&run).as_ref(),
+        Some(&panel_a_surface),
+        "Ctrl+Alt+Tab reaches the OnDemand surface on A"
     );
     run.stop();
 }
