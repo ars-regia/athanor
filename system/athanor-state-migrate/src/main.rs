@@ -401,7 +401,7 @@ mod tests {
             names(&config_home.join(NAME)),
             ["favorites.toml", "own.env", "sulphur"]
         );
-        assert_eq!(names(&state_home), [NAME], "no staging directory is left");
+        assert_eq!(names(state_home), [NAME], "no staging directory is left");
     }
 
     /// Landlock binds the thread that applies it, so the test runs itself again as a child,
