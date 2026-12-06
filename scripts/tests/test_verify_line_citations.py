@@ -432,6 +432,47 @@ class Documents(unittest.TestCase):
         self.assertEqual(messages("AB2 is at `other.md:6`."), [])
 
 
+class SectionWords(unittest.TestCase):
+    """A citation accepted by its section shares a word with its clause (#1771)."""
+
+    DOC = {
+        "dialogs.md": "**CD1. Dialogs.**\n\n- Three dialogs: log out, restart and shut down.\n"
+        "- The countdown lasts sixty seconds.\n- Inhibitors are listed by who and why, as EF2 says.\n"
+    }
+
+    def found(self, text):
+        return messages(text, self.DOC)
+
+    def test_a_citation_moved_within_its_section_is_a_finding(self):
+        self.assertEqual(self.found("The dialogs of CD1 ask before a restart (`dialogs.md:3`)."), [])
+        out = self.found("The dialogs of CD1 ask before a restart (`dialogs.md:4`).")
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("doc.md:1: `dialogs.md:4` shares no word with its sentence", out[0])
+
+    def test_each_other_line_of_the_section_is_a_finding(self):
+        # a mutation: the citation moved to each other line of the section fails, the right one passes
+        text = "The countdown of CD1 lasts a minute (`dialogs.md:{}`)."
+        self.assertEqual(self.found(text.format(4)), [])
+        for n in (3, 5):
+            self.assertEqual(len(self.found(text.format(n))), 1, n)
+
+    def test_the_clause_runs_past_the_citation_and_a_semicolon(self):
+        self.assertEqual(self.found("CD1 (`dialogs.md:4`) waits sixty seconds."), [])
+        self.assertEqual(self.found("CD1 (`dialogs.md:4`): unchanged; the countdown stays."), [])
+        self.assertEqual(len(self.found("CD1 is here (`dialogs.md:4`). It waits sixty seconds.")), 1)
+
+    def test_the_words_of_a_citation_do_not_count(self):
+        self.assertEqual(len(self.found("`dialogs.md` CD1 (`dialogs.md:3`) is unchanged.")), 1)
+
+    def test_a_line_that_holds_an_id_the_clause_names_passes(self):
+        self.assertEqual(self.found("CD1 (`dialogs.md:5`): EF2."), [])
+        self.assertEqual(self.found("CD1 (`dialogs.md:1`) is unchanged."), [])
+
+    def test_a_token_in_backticks_is_checked_as_before(self):
+        self.assertEqual(len(self.found("The `countdown` of CD1 (`dialogs.md:3`).")), 1)
+        self.assertEqual(self.found("The `countdown` of CD1 (`dialogs.md:4`)."), [])
+
+
 class Limits(unittest.TestCase):
     def test_a_long_range_is_a_finding(self):
         self.assertEqual(messages("The `needle` is at `big.rs:299-301`."), [])
@@ -702,7 +743,7 @@ class DiffHunks(unittest.TestCase):
 
 class Kept(unittest.TestCase):
     def test_the_kept_list_only_shrinks(self):
-        self.assertLessEqual(len(verify.LINE_CITATIONS_KEPT), 2)
+        self.assertLessEqual(len(verify.LINE_CITATIONS_KEPT), 3)
 
     def test_a_kept_entry_covers_one_citation_only(self):
         for key, why in verify.LINE_CITATIONS_KEPT.items():

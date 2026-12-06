@@ -322,7 +322,7 @@ Status: **revision 3 (2026-11-18), approved by the maintainer on 2026-11-21 with
 
 **Amendments to approved documents.**
 
-- `doc_control_center.md` CC4 (`:69`): "opens cosmic-settings until Athanor's own Settings application exists; then it opens that" becomes "calls `os.athanor.Settings1.Show` with the page of the tile (`doc_settings.md` SE4) from the retirement step of SE23; cosmic-settings until then".
+- `doc_control_center.md` CC4 (`:71`): "opens cosmic-settings until Athanor's own Settings application exists; then it opens that" becomes "calls `os.athanor.Settings1.Show` with the page of the tile (`doc_settings.md` SE4) from the retirement step of SE23; cosmic-settings until then".
 - `doc_notification_center.md` NC8 (`:121`): "Settings' unit name is fixed by Settings' specification" becomes "`athanor-settings.service` (`doc_settings.md` SE4)".
 - `doc_software.md` SW2 (`:82`): unchanged in meaning; the target `privacy/developer-mode` is added for Software's link.
 - `doc_osd.md` OD19 (controller ruling of 2026-10-05): the headset dialog's "Sound settings" button returns and calls `os.athanor.Settings1.Show("sound")`, in the step where Settings ships (SE26 step 6); the maintainer's condition "no Sound settings button until our Settings app" is then met.
