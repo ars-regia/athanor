@@ -309,7 +309,7 @@ flowchart LR
   PR2 --> M["machines verify signature<br/>(+ signed release attestation from 1.0)"]
 ```
 
-### 3.5 Today's 32 workflows
+### 3.5 Today's 33 workflows
 
 | Workflow                         | Target                                                                                             |
 | -------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -325,6 +325,7 @@ flowchart LR
 | `call-system-image.yml`          | split into `call-image.yml`, `call-tag.yml` and `call-iso.yml`, which takes over its ISO build; its signing job moved to the Orchestrator (PR #265), then to `release.yml` as `sign-images` (PR #409) |
 | `cosmic-comp-bump.yml`           | merged into `bots.yml`                                                                             |
 | `cosmic-comp-rebase.yml`         | merged into `maintenance.yml` (weekly)                                                             |
+| `dependabot-cargo-locks.yml`     | kept: syncs sub-workspace `Cargo.lock` files on Dependabot cargo PRs (`workflow_run`, doc_ci.md CI35) |
 | `forge-ghcr-cleanup.yml`         | merged into `maintenance.yml` (weekly janitor, section 5)                                               |
 | `forge-util-update-specs.yml`    | merged into `bots.yml`                                                                             |
 | `fuzz.yml`                       | merged into `maintenance.yml` (weekly fuzz job, like the janitor and the reproducibility checks; doc_ci.md CI31, PR #310; ADR-0118) |
