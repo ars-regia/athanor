@@ -162,6 +162,15 @@ status = "missing"
 purpose = "Base configuration installed first: systemd settings, polkit rules, kargs, branding, GPG keys; shipped"
 
 [[component]]
+path = "forge/specs/athanor-bazaar"
+kind = "rpm spec"
+area = "apps"
+status = "specified"
+spec = "doc_software.md"
+item = "SW15, section 10.1"
+purpose = "Bazaar, the Flatpak store, from one pinned upstream tag, with the image's curated page, blocklist and no hook"
+
+[[component]]
 path = "forge/specs/athanor-calmo"
 kind = "rpm spec"
 area = "shell"
@@ -323,7 +332,7 @@ area = "shell"
 status = "specified"
 spec = "doc_osd.md"
 item = "OD17"
-purpose = "The Athanor on-screen display: the volume, microphone and brightness keys' overlay on Sal"
+purpose = "The Athanor on-screen display: the volume, microphone, brightness, airplane, touchpad, media and keyboard layout overlay on Sal"
 
 [[component]]
 path = "forge/specs/athanor-switcher"

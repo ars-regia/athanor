@@ -53,6 +53,7 @@ fn event(event: &Event) -> Value {
         Event::AidRejected(aid) => json!({"aid_rejected": format!("{aid:?}")}),
         Event::AidGesture(aid) => json!({"aid_gesture": format!("{aid:?}")}),
         Event::AidOff(aid) => json!({"aid_off": format!("{aid:?}")}),
+        Event::Touchpad(on) => json!({"touchpad": on}),
     }
 }
 

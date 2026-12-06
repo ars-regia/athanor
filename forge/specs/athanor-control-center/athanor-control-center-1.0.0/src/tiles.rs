@@ -73,6 +73,7 @@ mod tests {
             wifi,
             vpns: Vec::new(),
             airplane: false,
+            hardware_blocked: false,
             refused: 0,
         }
     }

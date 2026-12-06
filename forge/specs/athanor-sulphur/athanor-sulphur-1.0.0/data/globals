@@ -87,5 +87,7 @@ athanor_workspace_manager_v1 privileged
 athanor_dock_overlap_manager_v1 privileged
 # Each output's material tier, for the shell's surfaces (decision 35, VL13, `material.rs`).
 athanor_material_manager_v1 privileged
+# The touchpad key's switch, for the on-screen display (doc_osd.md K2, `touchpad_switch.rs`).
+athanor_touchpad_switch_v1 privileged
 ext_data_control_manager_v1 privileged
 zwlr_data_control_manager_v1 privileged

@@ -1,0 +1,11 @@
+# Bazaar's main configuration on the image (doc_software.md section 10.1). The path is compiled
+# into the binary (-Dhardcoded_main_config_path), so no user and no Flatpak override moves it.
+#
+# No `hooks:` key, ever: a hook runs a shell snippet on a user action, code outside any review
+# of the specification (section 9.4, condition 3). athanor-bazaar's tests refuse it.
+curated-config-paths:
+  - /usr/share/athanor/bazaar/curated.yaml
+yaml-blocklist-paths:
+  - /usr/share/athanor/bazaar/blocklist.yaml
+# One updater: athanor-flatpak-update.timer (SW15, section 9.4, condition 2).
+hide-auto-update-options: true

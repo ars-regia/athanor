@@ -89,6 +89,10 @@ pub mod keyboard_group {
     generated!("protocols/athanor-keyboard-group-v1.xml", []);
 }
 
+pub mod touchpad {
+    generated!("protocols/athanor-touchpad-v1.xml", []);
+}
+
 pub mod athanor_a11y {
     generated!("protocols/athanor-a11y-v1.xml", []);
 }

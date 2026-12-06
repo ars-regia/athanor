@@ -277,7 +277,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 **OV17. Retiring cosmic-workspaces.** In one change at the switch (OV19, step 5):
 
-- remove `cosmic-workspaces` from `forge/config/packages.json:135`;
+- remove `cosmic-workspaces` from `forge/config/packages.json:137`;
 - point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs:550-554, 612-613`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
 - set the `WorkspaceOverview` entry of the `system_actions` file under `/usr/share/athanor/cosmic-defaults` (LN9's bullet "The `system_actions` file", the single owner by the ruling of 2026-10-05) to a `gdbus call` of `os.athanor.Overview1.Toggle`, written as LA8 writes the launcher's;
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
@@ -495,7 +495,7 @@ Read on `origin/iso-v0` at 6e143d23 (2026-11-06) and, for COSMIC's files, on the
 - **What binds it.** ADR-0138 decisions 2 and 6; section 7 (A2-24) and `doc_launcher.md` LA12, which remove cosmic-launcher only with this switcher bound to Alt+Tab; SH1's rule for replacing a surface (`doc_shell.md`); `doc_own_stack.md` OS8 (Orca's transcript), OS13 (every default binding has a fixture test) and decision 30 (the compositor draws no title bars, with their text, theme and accessibility work).
 - **cosmic-comp's session today.** COSMIC's `defaults` bind Alt+Tab and Super+Tab to `System(WindowSwitcher)`, and Alt+Shift+Tab and Super+Shift+Tab to `System(WindowSwitcherPrevious)` (`/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults:109-112`, cosmic-comp-1.11.0-2.fc43.athanor1). `system_actions:53,55` run `cosmic-launcher alt-tab` and `cosmic-launcher shift-alt-tab` (cosmic-settings-daemon-1.11.0-2.fc43). The compositor client writes a user's system action once with `shortcuts::set_system_action_once` (`system/athanor-sulphur-client/src/shortcuts.rs:72`), as the launcher does for `Launcher` (`forge/specs/athanor-launcher/athanor-launcher-1.0.0/src/main.rs:88`).
 - **athanor-sulphur today** (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0`, below `S`).
-  - Alt+Tab is unbound: the fixture test `the_unnamed_cosmic_keys_reach_the_client` lists it among COSMIC's keys that reach the client (`S/src/fixture.rs:11384, 11390`, the test and its Alt+Tab row).
+  - Alt+Tab is unbound: the fixture test `the_unnamed_cosmic_keys_reach_the_client` lists it among COSMIC's keys that reach the client (`S/src/fixture.rs:11484, 11490`, the test and its Alt+Tab row).
   - Bindings are rows of `DEFAULTS` (`S/src/bindings.rs:153`). `Action::Call` makes a call of `S/src/session_calls.rs`: a session-bus method without arguments, with `while_locked` and `coalesce` flags (`Call`, `:15-28`); the launcher's is coalesced.
   - A bound key's press is intercepted whatever surface holds the keyboard; only an inhibitor changes that, for the actions that are not `never_inhibited` (`S/src/input.rs:122-170`, `S/src/bindings.rs:136`). So, while Alt is held, each further Tab reaches the bus as another call, not the switcher as a key.
   - Activating a window through `athanor_toplevel_actions_v1` activates its workspace first, or unminimises it, which activates its workspace too, and then focuses it (`S/src/toplevel_state.rs:179-196`, `S/src/state.rs#State::unminimise`).
