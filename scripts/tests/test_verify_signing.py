@@ -6,6 +6,7 @@ case it must catch, and a workflow it cannot read fails it."""
 import importlib.util
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -83,7 +84,19 @@ def workflow(*jobs):
     return "name: Sign\non: push\njobs:\n" + "".join(jobs)
 
 
-INSTALLER = "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
+def _workflow_cosign_installer():
+    pins = {
+        match
+        for workflow_path in (SCRIPT.parents[1] / ".github/workflows").glob("*.yml")
+        for match in re.findall(r"sigstore/cosign-installer@(\S+)", workflow_path.read_text())
+    }
+    assert len(pins) == 1, f"expected one sigstore/cosign-installer pin in workflows, got {sorted(pins)}"
+    pin = next(iter(pins))
+    assert re.fullmatch(r"[0-9a-f]{40}", pin), f"expected 40-char SHA, got {pin}"
+    return f"sigstore/cosign-installer@{pin}"
+
+
+INSTALLER = _workflow_cosign_installer()
 IMAGE_SIGN = (
     'bash system/sign-images.sh --registry "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"'
     " --kernel-digests artifacts/kernel-unsigned.txt --attestations artifacts/attestations"
@@ -193,13 +206,13 @@ class SigningTest(unittest.TestCase):
     def test_rule_2_a_third_party_action_in_a_signing_job_fails(self):
         job = SIGN_JOB.replace(
             f"      - uses: {UPLOAD}\n",
-            "      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab\n"
+            f"      - uses: {INSTALLER}\n"
             f"      - uses: {UPLOAD}\n",
         )
         self.assertEqual(
             self.problems({"k.yml": workflow(job)}),
             [
-                "k.yml: signing job sign uses sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
+                f"k.yml: signing job sign uses {INSTALLER}"
                 + THIRD_PARTY
             ],
         )
