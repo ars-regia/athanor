@@ -214,6 +214,19 @@ class BotMergeTest(unittest.TestCase):
         )
         self.assertNotEqual(self.spec(files=[f]), [])
 
+    def test_spec_commit_pin_bump_merges(self):
+        old_c = "a" * 40
+        new_c = "b" * 40
+        f = dict(
+            SPEC_FILES[0],
+            patch=(
+                f"-%global commit {old_c}\n"
+                f"+%global commit {new_c}\n"
+                + SPEC_FILES[0]["patch"]
+            ),
+        )
+        self.assertNotEqual(self.spec(files=[f]), [])
+
     def test_spec_macro_in_version_or_release_stays(self):
         for bad in (
             "+Release:        1%(id>/tmp/x)",

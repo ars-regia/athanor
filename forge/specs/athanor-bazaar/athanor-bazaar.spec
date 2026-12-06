@@ -1,5 +1,6 @@
 %global debug_package %{nil}
 %global athanor_dir %{_datadir}/athanor/bazaar
+%global commit 8367d53aa6f662335add7d8d38015f4f710db850
 
 Name:           athanor-bazaar
 Version:        0.10.1
@@ -8,7 +9,7 @@ Summary:        Software store for Flatpak applications
 
 License:        GPL-3.0-or-later
 URL:            https://gitlab.gnome.org/World/bazaar
-Source0:        https://gitlab.gnome.org/World/bazaar/-/archive/v%{version}/bazaar-v%{version}.tar.gz#/bazaar-%{version}.tar.gz
+Source0:        git+https://gitlab.gnome.org/World/bazaar.git?tag=v%{version}&commit=%{commit}&prefix=bazaar-v%{version}#/bazaar-%{version}.tar.gz
 
 BuildRequires:  gcc meson ninja-build vala blueprint-compiler gettext libxml2 pkgconf-pkg-config
 BuildRequires:  gtk4-devel libadwaita-devel webkitgtk6.0-devel libdex-devel glycin-devel glycin-gtk4-devel

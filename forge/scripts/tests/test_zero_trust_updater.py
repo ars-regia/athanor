@@ -313,6 +313,105 @@ class UpdaterTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 updater.parse_args(["out/r.md", "--check-failures", "out/f.txt"])
 
+    def test_gitlab_commit_pinned_spec_updates_commit_from_api(self):
+        pinned_spec = (
+            "%global commit " + ("a" * 40) + "\n"
+            "Name:           athanor-demo\n"
+            "Version:        0.10.1\n"
+            "Release:        2%{?athanor_content}%{?dist}\n"
+            "Source0:        git+https://gitlab.gnome.org/World/demo.git?tag=v%{version}&commit=%{commit}#/demo-%{version}.tar.gz\n"
+        )
+        self.spec.write_text(pinned_spec)
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "repo": "World/demo",
+                        "host": "gitlab.gnome.org",
+                        "spec": "specs/athanor-demo/athanor-demo.spec",
+                    }
+                ]
+            )
+        )
+        new_commit = "b" * 40
+        code = updater.main(
+            str(self.report),
+            fetch=lambda url: {"tag_name": "v0.10.2", "commit": {"id": new_commit}},
+            pin=self.pinned.append,
+        )
+        self.assertEqual(code, 0)
+        text = self.spec.read_text()
+        self.assertIn(f"%global commit {new_commit}\n", text)
+        self.assertIn("Version:        0.10.2\n", text)
+        self.assertIn("Release:        1%{?athanor_content}%{?dist}\n", text)
+        self.assertEqual(self.pinned, ["specs/athanor-demo"])
+
+    def test_gitlab_commit_pinned_spec_falls_back_to_resolve_commit(self):
+        pinned_spec = (
+            "%global commit " + ("a" * 40) + "\n"
+            "Name:           athanor-demo\n"
+            "Version:        0.10.1\n"
+            "Release:        1%{?athanor_content}%{?dist}\n"
+            "Source0:        git+https://gitlab.gnome.org/World/demo.git?tag=v%{version}&commit=%{commit}#/demo-%{version}.tar.gz\n"
+        )
+        self.spec.write_text(pinned_spec)
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "repo": "World/demo",
+                        "host": "gitlab.gnome.org",
+                        "spec": "specs/athanor-demo/athanor-demo.spec",
+                    }
+                ]
+            )
+        )
+        resolved = "c" * 40
+        seen = []
+
+        def resolve(host, repo, tag):
+            seen.append((host, repo, tag))
+            return resolved
+
+        code = updater.main(
+            str(self.report),
+            fetch=lambda url: {"tag_name": "v0.10.2"},
+            pin=self.pinned.append,
+            resolve_commit=resolve,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [("gitlab.gnome.org", "World/demo", "v0.10.2")])
+        self.assertIn(f"%global commit {resolved}\n", self.spec.read_text())
+
+    def test_gitlab_generated_archive_url_is_rejected(self):
+        bad_spec = (
+            "Name:           athanor-demo\n"
+            "Version:        0.10.1\n"
+            "Release:        1%{?athanor_content}%{?dist}\n"
+            "Source0:        https://gitlab.gnome.org/World/demo/-/archive/v%{version}/demo-v%{version}.tar.gz\n"
+        )
+        self.spec.write_text(bad_spec)
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "repo": "World/demo",
+                        "host": "gitlab.gnome.org",
+                        "spec": "specs/athanor-demo/athanor-demo.spec",
+                    }
+                ]
+            )
+        )
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = updater.main(
+                str(self.report),
+                fetch=lambda url: {"tag_name": "v0.10.2"},
+                pin=self.pinned.append,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("/-/archive/", err.getvalue())
+        self.assertEqual(self.spec.read_text(), bad_spec)
+
 
 if __name__ == "__main__":
     unittest.main()

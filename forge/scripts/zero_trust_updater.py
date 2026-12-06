@@ -37,6 +37,7 @@ import urllib.request
 
 WATCH_FILE = "upstream-watch.json"
 VERSION = re.compile(r"^\d+(\.\d+)*$")
+COMMIT_SHA = re.compile(r"^[0-9a-f]{40}$")
 # Only these markers make a tag a pre-release; any other suffix is not a plain version and
 # fails the entry, so a real release tagged v1.0.0-1 or -final cannot silently stop updates.
 PRERELEASE = re.compile(
@@ -89,15 +90,46 @@ def release_page(repo, tag, host=None):
     return f"https://github.com/{repo}/releases/tag/{tag}"
 
 
-def latest_release(repo, fetch=fetch_json, host=None):
-    """(version, tag) of the repository's latest release; None when it is a pre-release."""
-    tag = fetch(release_url(repo, host))["tag_name"]
+def parse_release(repo, data):
+    """(version, tag) from a release API payload; None when it is a pre-release."""
+    tag = data["tag_name"]
     version = tag[1:] if tag.startswith("v") else tag
     if PRERELEASE.match(version):
         return None
     if not VERSION.match(version):
         raise ValueError(f"{repo}: latest release tag {tag!r} is not a plain version")
     return version, tag
+
+
+def latest_release(repo, fetch=fetch_json, host=None):
+    """(version, tag) of the repository's latest release; None when it is a pre-release."""
+    return parse_release(repo, fetch(release_url(repo, host)))
+
+
+def resolve_tag_commit(host, repo, tag):
+    """Resolve TAG on HOST/REPO to a 40-char commit SHA via git ls-remote."""
+    if not host:
+        raise ValueError(f"{repo}: host required to resolve tag {tag!r}")
+    remote = f"https://{host}/{repo}.git"
+    out = subprocess.check_output(
+        ["git", "ls-remote", "--tags", remote, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"],
+        text=True,
+    )
+    peeled = None
+    direct = None
+    for line in out.splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        sha, ref = parts
+        if ref == f"refs/tags/{tag}^{{}}":
+            peeled = sha
+        elif ref == f"refs/tags/{tag}":
+            direct = sha
+    commit = peeled or direct
+    if not commit or not COMMIT_SHA.match(commit):
+        raise ValueError(f"{repo}: could not resolve 40-char commit SHA for tag {tag!r}")
+    return commit
 
 
 def as_tuple(version):
@@ -111,8 +143,12 @@ def spec_version(text):
     return m.group(1)
 
 
-def bump(text, version):
-    """The spec text at VERSION with Release back to 1; every other line unchanged."""
+def has_commit_pin(text):
+    return bool(re.search(r"^%global\s+commit\s+\S+", text, re.M))
+
+
+def bump(text, version, commit=None):
+    """The spec text at VERSION (and COMMIT when pinned) with Release back to 1."""
     text, n = re.subn(
         r"^(Version:\s+)\S+", lambda m: m.group(1) + version, text, count=1, flags=re.M
     )
@@ -121,6 +157,18 @@ def bump(text, version):
     )
     if n != 1 or r != 1:
         raise ValueError("Version or Release line not found")
+    if has_commit_pin(text):
+        if not commit or not COMMIT_SHA.match(commit):
+            raise ValueError(f"valid 40-char commit SHA required for %global commit, got {commit!r}")
+        text, c = re.subn(
+            r"^(%global\s+commit\s+)\S+",
+            lambda m: m.group(1) + commit,
+            text,
+            count=1,
+            flags=re.M,
+        )
+        if c != 1:
+            raise ValueError("%global commit line not found")
     return text
 
 
@@ -147,13 +195,18 @@ def write_atomic(path, data):
     os.replace(tmp, path)
 
 
-def update_entry(item, fetch, pin):
+def update_entry(item, fetch, pin, resolve_commit=resolve_tag_commit):
     """Bump one watch entry; its report row, or None when there is nothing to report."""
     repo, spec, host = item["repo"], item["spec"], item.get("host")
     with open(spec) as f:
         text = f.read()
+    if host and "/-/archive/" in text:
+        raise ValueError(
+            f"{spec}: GitLab source must pin a commit via git+https:// or use a static release asset, not /-/archive/"
+        )
     current = spec_version(text)
-    release = latest_release(repo, fetch, host)
+    data = fetch(release_url(repo, host))
+    release = parse_release(repo, data)
     if release is None:
         print(f"{spec}: latest upstream release of {repo} is a pre-release, skipped")
         return None
@@ -161,11 +214,16 @@ def update_entry(item, fetch, pin):
     if as_tuple(latest) <= as_tuple(current):
         print(f"{spec}: {current} is current (upstream {latest})")
         return None
+    commit = None
+    if has_commit_pin(text):
+        commit = (data.get("commit") or {}).get("id")
+        if not commit or not COMMIT_SHA.match(commit):
+            commit = resolve_commit(host, repo, tag)
     print(f"{spec}: {current} -> {latest}", flush=True)
     # All or nothing: when the pin fails, the spec and the manifest return to their bytes.
     manifest = os.path.join(os.path.dirname(spec), "SOURCES", "sources.sha256")
     saved = {path: read_bytes(path) for path in (spec, manifest)}
-    write_atomic(spec, bump(text, latest).encode())
+    write_atomic(spec, bump(text, latest, commit=commit).encode())
     try:
         pin(os.path.dirname(spec))
     except BaseException:
@@ -195,7 +253,13 @@ def check_failures(failures_file):
     return 1
 
 
-def main(report, fetch=fetch_json, pin=pin_sources, failures_file=None):
+def main(
+    report,
+    fetch=fetch_json,
+    pin=pin_sources,
+    failures_file=None,
+    resolve_commit=resolve_tag_commit,
+):
     with open(WATCH_FILE) as f:
         watch = json.load(f)
     rows = []
@@ -203,7 +267,7 @@ def main(report, fetch=fetch_json, pin=pin_sources, failures_file=None):
     for item in watch:
         spec = item.get("spec", "?")
         try:
-            row = update_entry(item, fetch, pin)
+            row = update_entry(item, fetch, pin, resolve_commit=resolve_commit)
         except Exception as error:  # one broken entry must not stop the others
             print(f"{spec}: FAILED: {error}", file=sys.stderr, flush=True)
             failed.append(f"{spec}: {error}")
