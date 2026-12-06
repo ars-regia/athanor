@@ -85,6 +85,7 @@ SPECS_JOB = "specs / Spec gate"
 SYSTEM_PATH = re.compile(rf"system/(Containerfile|nvidia/locks/{NAME}\.lock)")
 VERSION = re.compile(r"Version:[ \t]+(\d+(?:\.\d+)*)")
 RELEASE = re.compile(r"Release:[ \t]+\d+%\{\?athanor_content\}%\{\?dist\}")
+COMMIT = re.compile(r"%global[ \t]+commit[ \t]+[0-9a-f]{40}")
 MANIFEST = re.compile(rf"{HEX64}  {NAME}")
 LOCK_ENTRY = re.compile(rf"{HEX64}  (https://\S+)")
 FROM = re.compile(rf"FROM ([^\s@]+)@(sha256:{HEX64}) AS (\S+)")
@@ -140,20 +141,26 @@ def changed_lines(f):
 
 def check_spec(f):
     versions = {"-": [], "+": []}
+    commits = {"-": 0, "+": 0}
     for sign, text in changed_lines(f):
         if f["filename"].endswith(".spec"):
             if RELEASE.fullmatch(text):
                 continue
+            if COMMIT.fullmatch(text):
+                commits[sign] += 1
+                continue
             m = VERSION.fullmatch(text)
             if not m:
                 raise Refused(
-                    f"{f['filename']}: changes a line other than Version or Release: {text!r}"
+                    f"{f['filename']}: changes a line other than Version, Release or %global commit: {text!r}"
                 )
             versions[sign].append(m.group(1))
         elif not MANIFEST.fullmatch(text):
             raise Refused(
                 f"{f['filename']}: changes a line that is not a manifest entry: {text!r}"
             )
+    if commits["-"] != commits["+"] or commits["-"] > 1:
+        raise Refused(f"{f['filename']}: %global commit lines added or removed")
     old, new = versions["-"], versions["+"]
     if len(old) != len(new) or len(old) > 1:
         raise Refused(f"{f['filename']}: Version lines added or removed")
