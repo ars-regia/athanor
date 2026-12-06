@@ -240,7 +240,7 @@ pub(crate) fn same_build(booted: &Deployed, digest: &str, version: &str, build_t
 /// machine follows a channel under the policy, and nothing verifies the digest it runs.
 fn signed_copy<T: Tools>(ctx: &Context<'_, T>, policy: &InForce, booted: &Deployed, candidate: &Candidate) -> bool {
     enforced(policy, booted)
-        && follows_a_channel(&booted.image[sigobj::repository_of(&booted.image).len()..])
+        && booted.image.get(sigobj::repository_of(&booted.image).len()..).is_some_and(follows_a_channel)
         && same_build(booted, &candidate.digest, &candidate.version, candidate.build_time)
         && booted_claim(ctx, policy, booted) != Some(true)
 }
@@ -334,7 +334,7 @@ fn promotion_expired(build_time: i64, now: i64) -> bool {
 /// True when the booted deployment enforces the policy and follows a moving channel.
 fn channel_enforced(policy: &InForce, booted: &Deployed) -> bool {
     enforced(policy, booted)
-        && follows_a_channel(&booted.image[sigobj::repository_of(&booted.image).len()..])
+        && booted.image.get(sigobj::repository_of(&booted.image).len()..).is_some_and(follows_a_channel)
 }
 
 /// Replaces `UpdateState::None` with `NoRecentPromotion` when a followed channel has seen no
