@@ -99,6 +99,15 @@ MARKERS = (
     # running after it has had time to open its window or to die trying.
     (b"SETTINGS_ALIVE", "settings-alive"),
     (b"SETTINGS_DEAD", "settings-dead"),
+    # And to the lock acceptance stage (doc_lock_and_prompts.md LP18): locking with
+    # loginctl, rejecting a wrong password through QEMU sendkey against real PAM with
+    # LockedHint kept true, and unlocking with the guest's password after the 2 s hold.
+    (b"LOCK_LOCKED", "lock-locked"),
+    (b"LOCK_FAILED", "lock-failed"),
+    (b"LOCK_WRONG_OK", "lock-wrong-ok"),
+    (b"LOCK_WRONG_FAILED", "lock-wrong-failed"),
+    (b"LOCK_UNLOCKED", "lock-unlocked"),
+    (b"LOCK_UNLOCK_FAILED", "lock-unlock-failed"),
     # And to MOK_PROBE: whether the certificate the installer asked shim to enrol is in
     # MokList, and the Secure Boot state the firmware reports. ENABLED only for the exact
     # answer: with MokSBState set, mokutil adds "SecureBoot validation is disabled in
@@ -162,7 +171,7 @@ BETWEEN_COMMANDS = 2.0
 # desktop session after it and, one step on, of the settings application running inside
 # that session. A greeter, a session or Settings found dead is not final either: the
 # diagnostics are asked for first, and the idle window then ends the run.
-DECIDED = frozenset({"settings-alive", "panic", "emergency"})
+DECIDED = frozenset({"lock-unlocked", "panic", "emergency"})
 
 # How long the guest may say nothing before the run is called over. A first boot that has
 # to relabel the filesystem is the slowest legitimate silence there is, and it does not
@@ -531,6 +540,77 @@ SETTINGS_DIAGNOSTICS = (
     b"journalctl --user -b --no-pager -u " + SETTINGS_UNIT + b".service | tail -40",
     b"coredumpctl info --no-pager 2>&1 | grep -aE 'Signal|Command Line|#[0-9]+ ' | head -30",
 )
+
+# Session lock acceptance (doc_lock_and_prompts.md LP18): ensure athanor-lock.service and
+# athanor-unlockd.socket are running (stopping cosmic-greeter-locker.scope if LP18 step 3
+# has not enabled them by preset yet), lock the graphical session, verify a wrong password
+# via QEMU sendkey fails in PAM with LockedHint true, then unlock after the 2 s hold.
+WRONG_PASSWORD_KEYS = tuple("wrong")
+LOCK_PROBE = (
+    b'LOCK_S=$(loginctl list-sessions --no-legend | awk \'$3=="collaudo" && $4=="seat0"{print $1; exit}\');'
+    b' if systemctl --user is-active --quiet athanor-lock.service;'
+    b' then mode=already-active;'
+    b' else mode=started-for-test;'
+    b' if systemctl --user is-active --quiet cosmic-greeter-locker.scope; then'
+    b' p=$(systemctl --user show -p MainPID --value cosmic-greeter-locker.scope);'
+    b' if [ -n "$p" ] && [ "$p" != 0 ] && sp=$(pgrep -xo athanor-sulphur-session); then'
+    b' pg=$(ps -o pgid= -p "$p" | tr -d " ");'
+    b' spg=$(ps -o pgid= -p "$sp" | tr -d " ");'
+    b' if [ -n "$pg" ] && [ "$pg" != "$spg" ]; then kill -TERM "-$pg"; fi;'
+    b' fi;'
+    b' if systemctl --user is-active --quiet cosmic-greeter-locker.scope; then systemctl --user stop cosmic-greeter-locker.scope; fi;'
+    b' fi;'
+    b" printf 'collaudo\\n' | sudo -S systemctl start athanor-unlockd.socket;"
+    b' systemctl --user start athanor-lock.service;'
+    b' for i in $(seq 15); do systemctl --user is-active --quiet athanor-lock.service && break; sleep 1; done;'
+    b' sleep 2;'
+    b' fi;'
+    b' hint=;'
+    b' if [ -n "$LOCK_S" ]; then'
+    b' loginctl lock-session "$LOCK_S";'
+    b' for i in $(seq 15); do hint=$(loginctl show-session "$LOCK_S" -p LockedHint --value);'
+    b' [ "$hint" = yes ] && break; sleep 1; done;'
+    b' sleep 2;'
+    b' fi;'
+    b' LOCK_WRONG_SINCE=$(date +%s);'
+    b' if systemctl --user is-active --quiet athanor-lock.service && [ "$hint" = yes ];'
+    b" then printf 'LOCK_%s mode:%s session:%s hint:%s\\n' LOCKED \"$mode\" \"$LOCK_S\" \"$hint\";"
+    b" else printf 'LOCK_%s stage:lock mode:%s session:%s hint:%s\\n' FAILED \"$mode\" \"${LOCK_S:-none}\" \"${hint:-none}\"; fi"
+)
+LOCK_PROBE_WAIT = 5.0
+LOCK_WRONG_PROBE = (
+    b'pam=no;'
+    b' for i in $(seq 15); do'
+    b" if printf 'collaudo\\n' | sudo -S journalctl -q -b --since \"@${LOCK_WRONG_SINCE:-0}\" -o cat"
+    b" | grep -qF 'pam_unix(athanor-lock:auth): authentication failure';"
+    b' then pam=yes; break; fi; sleep 1; done;'
+    b' hint=;'
+    b' if [ -n "$LOCK_S" ]; then hint=$(loginctl show-session "$LOCK_S" -p LockedHint --value); fi;'
+    b' if [ "$pam" = yes ] && [ "$hint" = yes ];'
+    b" then printf 'LOCK_WRONG_%s pam:%s hint:%s\\n' OK \"$pam\" \"$hint\";"
+    b" else printf 'LOCK_WRONG_%s pam:%s hint:%s\\n' FAILED \"$pam\" \"${hint:-none}\"; fi"
+)
+LOCK_WRONG_PROBE_WAIT = 5.0
+LOCK_UNLOCK_PROBE = (
+    b'hint=;'
+    b' if [ -n "$LOCK_S" ]; then'
+    b' for i in $(seq 15); do hint=$(loginctl show-session "$LOCK_S" -p LockedHint --value);'
+    b' [ "$hint" = no ] && break; sleep 1; done;'
+    b' fi;'
+    b' active=$(systemctl --user is-active athanor-lock.service);'
+    b' if [ "$hint" = no ] && [ "$active" = active ];'
+    b" then printf 'LOCK_%s hint:%s unit:%s\\n' UNLOCKED \"$hint\" \"$active\";"
+    b" else printf 'LOCK_UNLOCK_%s hint:%s unit:%s\\n' FAILED \"${hint:-none}\" \"${active:-none}\"; fi"
+)
+LOCK_UNLOCK_PROBE_WAIT = 5.0
+LOCK_HOLD_WAIT = 2.5
+LOCK_DIAGNOSTICS = (
+    b"systemctl --user status athanor-lock.service --no-pager -l | head -40",
+    b"journalctl --user -b --no-pager -u athanor-lock.service | tail -40",
+    b"printf 'collaudo\\n' | sudo -S systemctl status athanor-unlockd.socket --no-pager -l | head -30",
+    b"printf 'collaudo\\n' | sudo -S journalctl -b --no-pager -u 'athanor-unlockd*' -t athanor-unlockd --since '-120s' | tail -40",
+    b'loginctl show-session "${LOCK_S:-}" -p Id -p Active -p LockedHint -p Type -p Class 2>&1',
+)
 # The installer's %post requests the enrolment of the Athanor Secure Boot certificate and
 # shows its one-time password, on virtual terminal 8 and on the serial console, then waits
 # for Enter on that terminal (doc_kernel_profile.md section 4). The console reads the
@@ -625,7 +705,7 @@ def main() -> int:
     if not REPOSITORY.fullmatch(iso_repository):
         print(f"ATHANOR_ISO_REPOSITORY is not a repository name: {iso_repository!r}", file=sys.stderr)
         return 2
-    decided = DECIDED - {"settings-alive"} if HOLD else DECIDED
+    decided = DECIDED - {"lock-unlocked"} if HOLD else DECIDED
 
     for _ in range(180):
         if os.path.exists(sock_path):
@@ -729,6 +809,29 @@ def main() -> int:
         ask(MEMORY_PROBE, MEMORY_PROBE_WAIT)
         ask(SETTINGS_PROBE, SETTINGS_PROBE_WAIT)
         note("settings-asked")
+
+    def lock_session() -> None:
+        """Enable athanor-lock for the test if needed, lock the session over the serial
+        console, and record LOCK_WRONG_SINCE before typing the wrong password."""
+        ask(LOCK_PROBE, LOCK_PROBE_WAIT)
+        note("lock-asked")
+
+    def try_wrong_password() -> None:
+        """Type a wrong password one key at a time via QEMU sendkey, then ret, and ask
+        for PAM's failure in the journal and LockedHint."""
+        monitor(*(f"sendkey {key}" for key in WRONG_PASSWORD_KEYS), "sendkey ret")
+        note("lock-wrong-sent")
+        ask(LOCK_WRONG_PROBE, LOCK_WRONG_PROBE_WAIT)
+
+    def unlock_session() -> None:
+        """Keep a screendump of the locked screen after the wrong password, wait out the
+        2 s hold, then type the guest's password via QEMU sendkey and check unlock."""
+        monitor(f"screendump {pathlib.Path(log_path).with_name('screen-lock-wrong.ppm')}")
+        note("lock-wrong-shot")
+        time.sleep(LOCK_HOLD_WAIT * PACE)
+        monitor(*(f"sendkey {key}" for key in GREETER_PASSWORD_KEYS), "sendkey ret")
+        note("lock-unlock-sent")
+        ask(LOCK_UNLOCK_PROBE, LOCK_UNLOCK_PROBE_WAIT)
 
     def collect(diagnostics: tuple[bytes, ...]) -> None:
         """Record what systemd says about itself."""
@@ -837,6 +940,24 @@ def main() -> int:
             )
             note("settings-shot")
 
+        # After Settings is up and photographed (when not holding for an upgrade), run
+        # the lock acceptance stage: lock via loginctl, fail once via sendkey against
+        # real PAM with a screendump, then unlock via sendkey after the 2 s hold.
+        if (
+            not HOLD
+            and "settings-alive" in seen
+            and "settings-shot" in seen
+            and "lock-asked" not in seen
+        ):
+            lock_session()
+            tail = b""
+        if not HOLD and "lock-locked" in seen and "lock-wrong-sent" not in seen:
+            try_wrong_password()
+            tail = b""
+        if not HOLD and "lock-wrong-ok" in seen and "lock-unlock-sent" not in seen:
+            unlock_session()
+            tail = b""
+
         # The upgrade case: end the serial login once Settings is steady, then wait for
         # the getty to offer its login again before saying the guest is ready.
         if HOLD and "settings-alive" in seen and "logged-out" not in seen:
@@ -857,6 +978,9 @@ def main() -> int:
                 tail = b""
             elif "settings-dead" in seen:
                 collect(SETTINGS_DIAGNOSTICS)
+                tail = b""
+            elif seen & {"lock-failed", "lock-wrong-failed", "lock-unlock-failed"}:
+                collect(LOCK_DIAGNOSTICS)
                 tail = b""
 
         # The run is over the moment there is an answer. Waiting past a session, a panic

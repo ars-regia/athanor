@@ -78,6 +78,12 @@ SESSION_SIGNALS = ("session-alive",)
 # And one more: SETTINGS_ALIVE is the guest's report of the settings application, started
 # inside that session, still running after it has had time to open or to die.
 SETTINGS_SIGNALS = ("settings-alive",)
+# And the lock acceptance stage (doc_lock_and_prompts.md LP18): locking with loginctl,
+# rejecting a wrong password via QEMU sendkey against real PAM with LockedHint true, and
+# unlocking with the guest's password after the 2 s hold with LockedHint false.
+LOCK_LOCKED_SIGNALS = ("lock-locked",)
+LOCK_WRONG_SIGNALS = ("lock-wrong-ok",)
+LOCK_UNLOCKED_SIGNALS = ("lock-unlocked",)
 # And GRANTS_KEPT, the guest's report that the session's user journal holds no line of a
 # service that lost a Landlock grant or could not confine itself. GRANTS_LOST fails the run
 # by leaving this unset, and the report names it. Not asked in the upgrade case, whose first
@@ -204,6 +210,9 @@ def main() -> int:
     greeter = next((s for s in GREETER_SIGNALS if s in phases), None)
     session = next((s for s in SESSION_SIGNALS if s in phases), None)
     settings = next((s for s in SETTINGS_SIGNALS if s in phases), None)
+    lock_locked = next((s for s in LOCK_LOCKED_SIGNALS if s in phases), None)
+    lock_wrong = next((s for s in LOCK_WRONG_SIGNALS if s in phases), None)
+    lock_unlocked = next((s for s in LOCK_UNLOCKED_SIGNALS if s in phases), None)
     grants = next((s for s in GRANTS_SIGNALS if s in phases), None)
     failures = [s for s in FAILURE_SIGNALS if s in phases]
     mok = next((s for s in MOK_SIGNALS if s in phases), None)
@@ -242,6 +251,19 @@ def main() -> int:
     lines.append(f"- greeter reached: {greeter if greeter else 'NO'}")
     lines.append(f"- session started: {session if session else 'NO'}")
     lines.append(f"- settings opened: {settings if settings else 'NO'}")
+    if not upgrade:
+        lines.append(
+            "- session lock (loginctl lock-session): "
+            f"{lock_locked or ('NO (lock-failed)' if 'lock-failed' in phases else 'NO')}"
+        )
+        lines.append(
+            "- wrong password rejected (PAM + LockedHint): "
+            f"{lock_wrong or ('NO (lock-wrong-failed)' if 'lock-wrong-failed' in phases else 'NO')}"
+        )
+        lines.append(
+            "- unlock with password (sendkey + LockedHint): "
+            f"{lock_unlocked or ('NO (lock-unlock-failed)' if 'lock-unlock-failed' in phases else 'NO')}"
+        )
     if not upgrade:
         if grants:
             lines.append(f"- session services keep their Landlock grants: {grants}")
@@ -302,6 +324,9 @@ def main() -> int:
     }
     if not upgrade:
         checks["session-grants"] = grants is not None
+        checks["lock-locked"] = lock_locked is not None
+        checks["lock-wrong-pam"] = lock_wrong is not None
+        checks["lock-unlocked"] = lock_unlocked is not None
     if booted_ok is not None:
         checks["booted-layers"] = booted_ok
     if secure_boot_required:
