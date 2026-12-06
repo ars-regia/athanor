@@ -64,6 +64,7 @@ class ClassifyTest(unittest.TestCase):
         for path in (
             "system/athanor-style/calmo/generate.py",
             "forge/test/shell/rig.sh",
+            "forge/test/shell/lock_e2e.py",
             ".github/workflows/shell-surfaces.yml",
         ):
             with self.subTest(path=path):
@@ -90,6 +91,12 @@ class ClassifyTest(unittest.TestCase):
     def test_the_own_compositor_selects_the_visual_tests_and_its_package(self):
         self.assertEqual(
             changes.classify(["forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/main.rs"]),
+            {**NONE, "specs": True, "shell": True, "rust_audit": True},
+        )
+
+    def test_the_lock_selects_the_visual_tests_and_its_package(self):
+        self.assertEqual(
+            changes.classify(["forge/specs/athanor-lock/athanor-lock-1.0.0/src/main.rs"]),
             {**NONE, "specs": True, "shell": True, "rust_audit": True},
         )
 

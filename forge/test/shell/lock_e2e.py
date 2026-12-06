@@ -333,9 +333,15 @@ def type_keys(text):
 
 def start_lock(trace):
     with open(trace, "w") as out:
+        stat = os.fstat(out.fileno())
+        env = dict(
+            os.environ,
+            WAYLAND_DEBUG="1",
+            JOURNAL_STREAM=f"{stat.st_dev}:{stat.st_ino}",
+        )
         return subprocess.Popen(
             [IN_UNIT, "athanor-lock.service", LOCK],
-            env=dict(os.environ, WAYLAND_DEBUG="1"),
+            env=env,
             stderr=out,
         )
 
@@ -519,6 +525,8 @@ def main():
         time.sleep(1)
         if lock.poll() is not None:
             fail("the lock ended after the unlock")
+        if "<5>athanor-lock: logind's Unlock for the session" not in lines(second):
+            fail("logind's Unlock did not log its journal priority prefix")
         note(
             "logind's Unlock: unlock_and_destroy, the lock surfaces gone, LockedHint false"
         )
