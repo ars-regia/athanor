@@ -48,14 +48,14 @@ RuntimeDirectoryPreserve=yes
 # ~/.local/state/athanor: the first-session marker (doc_shell.md, SH10). Writable under
 # ProtectHome=read-only, like the configuration directories below.
 StateDirectory=athanor
-# The favourites file, ~/.config/athanor/favorites.toml (BR7), and COSMIC's theme mode and
+# The favourites file, ~/.config/athanor/bar/favorites.toml (BR7), and COSMIC's theme mode and
 # built themes, which the accessibility menu's high contrast writes through the appearance
 # apply function (BR3, doc_visual_language.md VL4). Under
 # ProtectHome=read-only these are the only writable directories in the home directory:
 # systemd creates each one, parents included, and binds it read-write into the unit's
 # namespace. The mode is the default 0755, what the usual umask 022 gives them: systemd
 # 258 leaves an existing directory's mode alone and only logs one that differs.
-ConfigurationDirectory=athanor cosmic/com.system76.CosmicTheme.Mode/v1 cosmic/com.system76.CosmicTheme.Dark/v2 cosmic/com.system76.CosmicTheme.Light/v2
+ConfigurationDirectory=athanor/bar athanor/sulphur/appearance cosmic/com.system76.CosmicTheme.Mode/v1 cosmic/com.system76.CosmicTheme.Dark/v2 cosmic/com.system76.CosmicTheme.Light/v2
 
 ProtectSystem=strict
 ProtectHome=read-only

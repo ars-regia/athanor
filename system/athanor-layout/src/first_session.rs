@@ -122,7 +122,7 @@ mod tests {
             paths: Paths {
                 vendor_dir: base.join("vendor"),
                 policy_dir: base.join("policy"),
-                user_file: base.join("config/athanor/layout.toml"),
+                user_file: base.join("config/athanor/bar/layout.toml"),
             },
             marker: base.join("state/athanor/layout-first-session"),
         }

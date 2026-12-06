@@ -40,7 +40,7 @@ def main():
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 
-    user = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "layout.toml"
+    user = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "bar" / "layout.toml"
     pid = dock_pid()
     if not check("athanor-dock is running", pid is not None):
         return 1

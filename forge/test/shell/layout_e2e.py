@@ -56,7 +56,7 @@ def main():
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 
-    document = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "layout.toml"
+    document = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "bar" / "layout.toml"
     tag = os.environ.get("RIG_TAG", "chooser-e2e")
     logs = [Path("/out") / f"{tag}-{surface}.log" for surface in SURFACES]
 

@@ -105,15 +105,16 @@ pub fn prepare() -> Prepared {
     };
     // Created before the ruleset, so the grant has a directory to hold on to. A layout file
     // that links elsewhere is written where it points, so that directory is granted.
+    let bar_dir = dirs.config.join("athanor/bar");
     let first_session_dirs: Vec<PathBuf> = match &first_session {
         Some((paths, state)) => {
             let layout_dir = match write_target(&paths.user_file) {
                 Ok(target) => target
                     .parent()
-                    .map_or_else(|| dirs.config.join("athanor"), Path::to_path_buf),
+                    .map_or_else(|| bar_dir.clone(), Path::to_path_buf),
                 Err(err) => {
                     tracing::warn!(error = %err, "cannot resolve the layout file; it is written in place");
-                    dirs.config.join("athanor")
+                    bar_dir.clone()
                 }
             };
             for dir in [state, &layout_dir] {
@@ -130,10 +131,10 @@ pub fn prepare() -> Prepared {
     let favorites_dir = match write_target(&favorites::user_file(&dirs.config)) {
         Ok(target) => target
             .parent()
-            .map_or_else(|| dirs.config.join("athanor"), Path::to_path_buf),
+            .map_or_else(|| bar_dir.clone(), Path::to_path_buf),
         Err(err) => {
             tracing::warn!(error = %err, "cannot resolve the favourites file; it is written in place");
-            dirs.config.join("athanor")
+            bar_dir
         }
     };
     if let Err(err) = std::fs::create_dir_all(&favorites_dir) {
@@ -149,10 +150,8 @@ pub fn prepare() -> Prepared {
     }
     // The subdirectory of the preference store where the apply function writes
     // `appearance.toml` (ADR-0150), not the store's directory: made here if it is absent, and
-    // granted by the directory it resolves to, a link followed. The unit's
-    // ConfigurationDirectory=athanor makes it writable; the grant of the favourites' directory
-    // above is the parent's, `~/.config/athanor`, which holds the store, so this one names what
-    // the bar writes and does not narrow what it may.
+    // granted by the directory it resolves to, a link followed. The favourites and layout files
+    // live under `~/.config/athanor/bar/`, so this grant does not cover the store's directory.
     let store_dir = theme::confinement_dir()
         .map_err(|err| {
             tracing::warn!(error = %err, "cannot prepare the preference store's appearance directory");
@@ -160,23 +159,22 @@ pub fn prepare() -> Prepared {
         .ok();
     // Before any thread starts. Writes only (athanor-unit::sandbox): the launch sockets, the
     // bar's own runtime directory and dconf, never the rest of the runtime directory (the
-    // compositor's and the bus's sockets); the caches, the favourites, the preference store,
-    // the COSMIC theme keys and the first-session layout and marker. No /tmp and no DRM node: Sal draws with
-    // vello_cpu into shared memory from memfd_create. Each is granted by
-    // the descriptor its check opened: the parent of the launch sockets (BR2.2), made the way
-    // launch() makes it, and dconf's are private to the user (`dirs::private_dir`).
+    // compositor's and the bus's sockets); the caches, the favourites, the preference store's
+    // appearance subdirectory, the COSMIC theme keys and the first-session layout and marker.
+    // No /tmp and no DRM node: Sal draws with vello_cpu into shared memory from memfd_create.
+    // Each is granted by the descriptor its check opened: the parent of the launch sockets
+    // (BR2.2), made the way launch() makes it, and dconf's are private to the user
+    // (`dirs::private_dir`).
     let mut write = dirs::private_dirs(&dirs.runtime, &["athanor", "dconf"]);
-    let checked: Vec<&Path> = [
-        dirs.unit_runtime.as_path(),
-        dirs.cache.as_path(),
-        favorites_dir.as_path(),
-    ]
-    .into_iter()
-    .chain(store_dir.iter().map(PathBuf::as_path))
-    .chain(cosmic_dirs.iter().map(PathBuf::as_path))
-    .chain(first_session_dirs.iter().map(PathBuf::as_path))
-    .collect();
-    write.extend(dirs::existing(&checked, dirs::owned_dir));
+    let checked = write_grant_dirs(
+        &dirs,
+        &favorites_dir,
+        store_dir.as_deref(),
+        &cosmic_dirs,
+        &first_session_dirs,
+    );
+    let checked_refs: Vec<&Path> = checked.iter().map(PathBuf::as_path).collect();
+    write.extend(dirs::existing(&checked_refs, dirs::owned_dir));
     let confined =
         sandbox::ensure_single_threaded().and_then(|()| sandbox::restrict_writes(&write, &[]));
     if let Err(err) = confined {
@@ -227,4 +225,74 @@ pub fn pick_first_layout(paths: &Paths, marker: &Path, outputs: &[Output]) -> bo
 /// The marker of the first-session pick in `state`, the bar's state directory.
 pub fn first_session_marker(state: &Path) -> PathBuf {
     state.join("layout-first-session")
+}
+
+fn write_grant_dirs(
+    dirs: &Dirs,
+    favorites_dir: &Path,
+    store_dir: Option<&Path>,
+    cosmic_dirs: &[PathBuf],
+    first_session_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut granted = vec![
+        dirs.unit_runtime.clone(),
+        dirs.cache.clone(),
+        favorites_dir.to_path_buf(),
+    ];
+    if let Some(dir) = store_dir {
+        granted.push(dir.to_path_buf());
+    }
+    granted.extend_from_slice(cosmic_dirs);
+    granted.extend_from_slice(first_session_dirs);
+    granted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn landlock_grants_do_not_cover_the_preference_store() {
+        let base = std::env::temp_dir().join(format!("athanor-bar-grants-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dirs = Dirs {
+            config: base.join("config"),
+            cache: base.join("cache"),
+            runtime: base.join("runtime"),
+            unit_runtime: base.join("runtime/athanor-bar"),
+            failures: base.join("runtime/athanor-bar/failures"),
+        };
+        let paths = Paths::for_config_home(&dirs.config);
+        let favorites_dir = write_target(&favorites::user_file(&dirs.config))
+            .expect("favorites")
+            .parent()
+            .expect("parent")
+            .to_path_buf();
+        let layout_dir = write_target(&paths.user_file)
+            .expect("layout")
+            .parent()
+            .expect("parent")
+            .to_path_buf();
+        let preference_store = dirs.config.join(athanor_sulphur_client::store::RELATIVE);
+        let appearance_dir = preference_store.join(athanor_sulphur_client::theme::DIR);
+        let cosmic_dirs =
+            athanor_sulphur_client::theme::theme_dirs_in(&dirs.config.join("cosmic"));
+        let state_dir = base.join("state/athanor");
+        let grants = write_grant_dirs(
+            &dirs,
+            &favorites_dir,
+            Some(&appearance_dir),
+            &cosmic_dirs,
+            &[state_dir, layout_dir],
+        );
+        for grant in &grants {
+            assert!(
+                !preference_store.starts_with(grant),
+                "bar Landlock grant {} covers preference store {}",
+                grant.display(),
+                preference_store.display()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

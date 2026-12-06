@@ -46,10 +46,10 @@ MemoryMax=144M
 RuntimeDirectory=athanor-dock athanor dconf
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-# The favourites file, ~/.config/athanor/favorites.toml (BR7), which pinning, unpinning and
+# The favourites file, ~/.config/athanor/bar/favorites.toml (BR7), which pinning, unpinning and
 # reordering write. Under ProtectHome=read-only it is the only writable directory in the
 # home directory.
-ConfigurationDirectory=athanor
+ConfigurationDirectory=athanor/bar
 
 ProtectSystem=strict
 ProtectHome=read-only

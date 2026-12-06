@@ -81,10 +81,10 @@ pub fn prepare() -> Prepared {
     let favorites_dir = match write_target(&favorites::user_file(&dirs.config)) {
         Ok(target) => target
             .parent()
-            .map_or_else(|| dirs.config.join("athanor"), Path::to_path_buf),
+            .map_or_else(|| dirs.config.join("athanor/bar"), Path::to_path_buf),
         Err(err) => {
             tracing::warn!(error = %err, "cannot resolve the favourites file; it is written in place");
-            dirs.config.join("athanor")
+            dirs.config.join("athanor/bar")
         }
     };
     if let Err(err) = std::fs::create_dir_all(&favorites_dir) {

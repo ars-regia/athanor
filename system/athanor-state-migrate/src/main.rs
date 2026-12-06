@@ -1,18 +1,18 @@
 //! `athanor-state-migrate`, run by `athanor-state-migrate.service` before `basic.target` of the
-//! user manager, on accounts where `$XDG_STATE_HOME/athanor` is a link (#1380).
-//!
-//! systemd 254 and later links a unit's missing `StateDirectory=` to an existing
-//! `ConfigurationDirectory=` of the same name, so accounts made before the tmpfiles entry of
-//! #1239 keep `~/.local/state/athanor -> ../../.config/athanor`: the shell's state lives in its
-//! configuration, and a Landlock grant through the link is refused. This program moves the
-//! entries that are state into a real directory and gives that directory the link's name.
-//! Everything else stays in the configuration directory, the user's own files included.
+//! user manager:
+//! 1. On accounts where `$XDG_STATE_HOME/athanor` is a link (#1380), moves the state entries
+//!    into a real directory and exchanges it with the link.
+//! 2. Moves the bar's configuration files (`favorites.toml`, `layout.toml`, `layout.toml.*`,
+//!    `control-center.toml`) from `$XDG_CONFIG_HOME/athanor/` into
+//!    `$XDG_CONFIG_HOME/athanor/bar/` (#1683), so `athanor-bar` can narrow its Landlock grant
+//!    away from `$XDG_CONFIG_HOME/athanor`.
 //!
 //! The process confines itself before it writes: Landlock allows writes beneath the state home
-//! and beneath the configuration directory only. It adds no second ruleset for TCP, as the
-//! other programs of the shell do: every Landlock layer denies a move between two directories
-//! unless it grants it, a layer that handles only the network included, so the move would be
-//! refused. The unit's `RestrictAddressFamilies=AF_UNIX` keeps the process from TCP.
+//! (when migrating the state link) and beneath the configuration directory only. It adds no
+//! second ruleset for TCP, as the other programs of the shell do: every Landlock layer denies
+//! a move between two directories unless it grants it, a layer that handles only the network
+//! included, so the move would be refused. The unit's `RestrictAddressFamilies=AF_UNIX` keeps
+//! the process from TCP.
 
 use std::error::Error;
 use std::io::ErrorKind;
@@ -40,6 +40,10 @@ const STATE: [&str; 6] = [
 ];
 /// The real directory while it is filled, beside the link whose name it takes.
 const STAGING: &str = ".athanor.migrating";
+/// Subdirectory under `$XDG_CONFIG_HOME/athanor` that holds the bar's configuration (#1683).
+const BAR_DIR: &str = "bar";
+/// Fixed bar configuration file names migrated from `$XDG_CONFIG_HOME/athanor/` to `bar/`.
+const BAR_FILES: [&str; 3] = ["favorites.toml", "layout.toml", "control-center.toml"];
 
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
@@ -52,30 +56,57 @@ enum Outcome {
     Moved(usize),
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct BarOutcome {
+    moved: usize,
+    kept_existing: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct MigrationOutcome {
+    state: Outcome,
+    bar: BarOutcome,
+}
+
+enum StatePlan {
+    NotALink,
+    Elsewhere,
+    Migrate,
+}
+
 fn main() -> ExitCode {
     athanor_unit::panic::install();
     journal::init();
     match run() {
-        Ok(Outcome::NotALink) => {
-            tracing::info!("the state directory is not a link; nothing moved");
-            ExitCode::SUCCESS
-        }
-        Ok(Outcome::Elsewhere) => {
-            tracing::warn!("the state directory is a link that does not lead to the configuration directory; left alone");
-            ExitCode::SUCCESS
-        }
-        Ok(Outcome::Moved(entries)) => {
-            tracing::info!(entries, "the state directory is a directory of its own now");
+        Ok(MigrationOutcome { state, bar }) => {
+            match state {
+                Outcome::NotALink => {
+                    tracing::info!("the state directory is not a link; nothing moved");
+                }
+                Outcome::Elsewhere => {
+                    tracing::warn!("the state directory is a link that does not lead to the configuration directory; left alone");
+                }
+                Outcome::Moved(entries) => {
+                    tracing::info!(entries, "the state directory is a directory of its own now");
+                }
+            }
+            if bar.moved > 0 || bar.kept_existing > 0 {
+                tracing::info!(
+                    moved = bar.moved,
+                    kept_existing = bar.kept_existing,
+                    "bar configuration migration finished"
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {
-            tracing::error!("the move of the state directory did not finish: {err}");
+            tracing::error!("the migration did not finish: {err}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run() -> Result<Outcome, Box<dyn Error>> {
+fn run() -> Result<MigrationOutcome, Box<dyn Error>> {
     let state_home = xdg_home("XDG_STATE_HOME", ".local/state")?;
     let config_home = xdg_home("XDG_CONFIG_HOME", ".config")?;
     sandbox::ensure_single_threaded()?;
@@ -94,25 +125,110 @@ fn xdg_home(variable: &str, below_home: &str) -> Result<PathBuf, Box<dyn Error>>
         .ok_or_else(|| format!("neither {variable} nor HOME is an absolute path").into())
 }
 
-/// Reads where the link leads, confines the calling thread, then moves the state. A link this
-/// program does not move is found before the ruleset, which is then never applied.
-fn confined(state_home: &Path, config_home: &Path) -> Result<Outcome, Box<dyn Error>> {
+fn is_layout_backup(name: &str) -> bool {
+    name.strip_prefix("layout.toml.")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn bar_migration_candidates(config: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let entries = match fs::read_dir(config) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(format!("{}: {err}", config.display()).into()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("{}: {err}", config.display()))?;
+        let os_name = entry.file_name();
+        let Some(name) = os_name.to_str() else {
+            continue;
+        };
+        if BAR_FILES.contains(&name) || is_layout_backup(name) {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Reads where the link leads and whether bar config files need moving, confines the calling
+/// thread if any write is needed, then runs the migrations.
+fn confined(state_home: &Path, config_home: &Path) -> Result<MigrationOutcome, Box<dyn Error>> {
     let link = state_home.join(NAME);
     let config = config_home.join(NAME);
-    match fs::symlink_metadata(&link) {
-        Ok(found) if found.file_type().is_symlink() => {}
-        Ok(_) => return Ok(Outcome::NotALink),
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Outcome::NotALink),
+    let state_plan = match fs::symlink_metadata(&link) {
+        Ok(found) if found.file_type().is_symlink() => {
+            // A link that leads nowhere canonicalises to an error: the configuration was removed,
+            // and the unit that makes it again leaves a link this program moves at the next login.
+            match (fs::canonicalize(&link), fs::canonicalize(&config)) {
+                (Ok(leads_to), Ok(configuration)) if leads_to == configuration => StatePlan::Migrate,
+                _ => StatePlan::Elsewhere,
+            }
+        }
+        Ok(_) => StatePlan::NotALink,
+        Err(err) if err.kind() == ErrorKind::NotFound => StatePlan::NotALink,
         Err(err) => return Err(format!("{}: {err}", link.display()).into()),
+    };
+    let bar_candidates = bar_migration_candidates(&config)?;
+    let needs_state = matches!(state_plan, StatePlan::Migrate);
+    let needs_bar = !bar_candidates.is_empty();
+    if needs_state || needs_bar {
+        let mut grants = Vec::new();
+        if needs_state {
+            grants.push(dirs::own_dir(state_home)?);
+        }
+        grants.push(dirs::own_dir(&config)?);
+        sandbox::restrict_writes(&grants, &[])?;
     }
-    // A link that leads nowhere canonicalises to an error: the configuration was removed, and
-    // the unit that makes it again leaves a link this program moves at the next login.
-    match (fs::canonicalize(&link), fs::canonicalize(&config)) {
-        (Ok(leads_to), Ok(configuration)) if leads_to == configuration => {}
-        _ => return Ok(Outcome::Elsewhere),
+    let state = match state_plan {
+        StatePlan::NotALink => Outcome::NotALink,
+        StatePlan::Elsewhere => Outcome::Elsewhere,
+        StatePlan::Migrate => Outcome::Moved(migrate(state_home, &config)?),
+    };
+    let bar = if needs_bar {
+        migrate_bar_config(&config, &bar_candidates)?
+    } else {
+        BarOutcome::default()
+    };
+    Ok(MigrationOutcome { state, bar })
+}
+
+fn migrate_bar_config(
+    config: &Path,
+    candidates: &[String],
+) -> Result<BarOutcome, Box<dyn Error>> {
+    let bar_dir = config.join(BAR_DIR);
+    let mut moved: usize = 0;
+    let mut kept_existing: usize = 0;
+    for name in candidates {
+        let old = config.join(name);
+        let new = bar_dir.join(name);
+        match fs::symlink_metadata(&new) {
+            Ok(_) => {
+                tracing::warn!(
+                    old = %old.display(),
+                    new = %new.display(),
+                    "both old and new bar configuration files exist; keeping the new file and leaving the old file in place"
+                );
+                kept_existing = kept_existing.saturating_add(1);
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                match fs::create_dir(&bar_dir) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+                    Err(err) => return Err(format!("{}: {err}", bar_dir.display()).into()),
+                }
+                fs::rename(&old, &new)
+                    .map_err(|err| format!("{} to {}: {err}", old.display(), new.display()))?;
+                moved = moved.saturating_add(1);
+            }
+            Err(err) => return Err(format!("{}: {err}", new.display()).into()),
+        }
     }
-    sandbox::restrict_writes(&[dirs::own_dir(state_home)?, dirs::own_dir(&config)?], &[])?;
-    migrate(state_home, &config).map(Outcome::Moved)
+    Ok(BarOutcome {
+        moved,
+        kept_existing,
+    })
 }
 
 /// Moves each of [`STATE`] that `config` holds into a new directory beside the link, then
@@ -230,6 +346,8 @@ mod tests {
     use std::process::Command;
 
     const CHILD: &str = "ATHANOR_STATE_MIGRATE_CHILD";
+    const BAR_CHILD: &str = "ATHANOR_STATE_MIGRATE_BAR_CHILD";
+    const BAR_BOTH_CHILD: &str = "ATHANOR_STATE_MIGRATE_BAR_BOTH_CHILD";
 
     /// A home with a configuration directory that holds state, configuration and a file of the
     /// user's, and no state directory yet.
@@ -303,7 +421,21 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_migrated(&state_home, &config_home);
+        let state = state_home.join(NAME);
+        assert!(
+            state.symlink_metadata().expect("state").is_dir(),
+            "a directory, not a link"
+        );
+        assert_eq!(names(&state), ["layout-first-session", "search", "shelld"]);
+        assert_eq!(
+            names(&config_home.join(NAME)),
+            ["bar", "own.env", "sulphur"]
+        );
+        assert_eq!(
+            names(&config_home.join(NAME).join(BAR_DIR)),
+            ["favorites.toml"]
+        );
+        assert_eq!(names(&state_home), [NAME], "no staging directory is left");
         assert!(!base.join("outside").exists());
         fs::remove_dir_all(base).expect("cleanup");
     }
@@ -315,7 +447,16 @@ mod tests {
             return;
         };
         let moved = confined(&base.join(".local/state"), &base.join(".config")).expect("confined");
-        assert_eq!(moved, Outcome::Moved(3));
+        assert_eq!(
+            moved,
+            MigrationOutcome {
+                state: Outcome::Moved(3),
+                bar: BarOutcome {
+                    moved: 1,
+                    kept_existing: 0,
+                },
+            }
+        );
         let refused =
             fs::write(base.join("outside"), b"x").expect_err("a write outside the grants");
         assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
@@ -324,16 +465,25 @@ mod tests {
     #[test]
     fn a_directory_or_no_state_directory_is_left_alone() {
         let (base, state_home, config_home) = home("no-link");
+        // Remove favorites.toml so this test exercises the pure no-op path.
+        fs::remove_file(config_home.join(NAME).join("favorites.toml")).expect("remove");
         assert_eq!(
             confined(&state_home, &config_home).expect("absent"),
-            Outcome::NotALink
+            MigrationOutcome {
+                state: Outcome::NotALink,
+                bar: BarOutcome::default(),
+            }
         );
         assert!(!state_home.join(NAME).exists());
+        assert!(!config_home.join(NAME).join(BAR_DIR).exists());
         // The migration already done: a directory with state in it.
         fs::create_dir_all(state_home.join(NAME).join("shelld")).expect("state");
         assert_eq!(
             confined(&state_home, &config_home).expect("directory"),
-            Outcome::NotALink
+            MigrationOutcome {
+                state: Outcome::NotALink,
+                bar: BarOutcome::default(),
+            }
         );
         assert_eq!(names(&state_home.join(NAME)), ["shelld"]);
         assert!(
@@ -346,6 +496,7 @@ mod tests {
     #[test]
     fn a_link_that_leads_elsewhere_or_nowhere_is_left_alone() {
         let (base, state_home, config_home) = home("elsewhere");
+        fs::remove_file(config_home.join(NAME).join("favorites.toml")).expect("remove");
         let dotfiles = base.join("dotfiles");
         fs::create_dir_all(&dotfiles).expect("dotfiles");
         let link = state_home.join(NAME);
@@ -353,7 +504,10 @@ mod tests {
             symlink(&target, &link).expect("link");
             assert_eq!(
                 confined(&state_home, &config_home).expect("left"),
-                Outcome::Elsewhere
+                MigrationOutcome {
+                    state: Outcome::Elsewhere,
+                    bar: BarOutcome::default(),
+                }
             );
             assert_eq!(fs::read_link(&link).expect("still a link"), target);
             fs::remove_file(&link).expect("remove");
@@ -439,5 +593,145 @@ mod tests {
             "no staging directory is left"
         );
         fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn bar_config_old_only_moves_to_bar_subdir_even_when_state_is_a_directory() {
+        let (base, state_home, config_home) = home("bar-old-only");
+        fs::create_dir_all(state_home.join(NAME)).expect("state dir");
+        let config = config_home.join(NAME);
+        fs::write(config.join("layout.toml"), "schema = 1\npreset = \"bar\"\n").expect("layout");
+        fs::write(config.join("layout.toml.2"), "schema = 2\n").expect("backup");
+        fs::write(config.join("control-center.toml"), "schema = 1\n").expect("cc");
+
+        let out = Command::new(env::current_exe().expect("exe"))
+            .args([
+                "tests::bar_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(BAR_CHILD, &base)
+            .output()
+            .expect("child");
+        assert!(
+            out.status.success(),
+            "child: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let bar_dir = config.join(BAR_DIR);
+        assert_eq!(
+            names(&bar_dir),
+            [
+                "control-center.toml",
+                "favorites.toml",
+                "layout.toml",
+                "layout.toml.2"
+            ]
+        );
+        assert_eq!(
+            fs::read_to_string(bar_dir.join("layout.toml")).expect("layout"),
+            "schema = 1\npreset = \"bar\"\n"
+        );
+        assert_eq!(
+            fs::read_to_string(bar_dir.join("layout.toml.2")).expect("backup"),
+            "schema = 2\n"
+        );
+        assert!(!config.join("favorites.toml").exists());
+        assert!(!config.join("layout.toml").exists());
+        assert!(!config.join("layout.toml.2").exists());
+        assert!(!config.join("control-center.toml").exists());
+        assert!(config.join("own.env").exists());
+        assert!(config.join("sulphur/input.toml").exists());
+        assert!(!base.join("outside").exists());
+        fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn bar_child() {
+        let Some(base) = env::var_os(BAR_CHILD).map(PathBuf::from) else {
+            return;
+        };
+        let outcome =
+            confined(&base.join(".local/state"), &base.join(".config")).expect("confined");
+        assert_eq!(
+            outcome,
+            MigrationOutcome {
+                state: Outcome::NotALink,
+                bar: BarOutcome {
+                    moved: 4,
+                    kept_existing: 0,
+                },
+            }
+        );
+        let refused =
+            fs::write(base.join("outside"), b"x").expect_err("a write outside the grants");
+        assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn bar_config_both_old_and_new_keeps_new_and_leaves_old() {
+        let (base, state_home, config_home) = home("bar-both");
+        fs::create_dir_all(state_home.join(NAME)).expect("state dir");
+        let config = config_home.join(NAME);
+        let bar_dir = config.join(BAR_DIR);
+        fs::create_dir_all(&bar_dir).expect("bar dir");
+        fs::write(config.join("layout.toml"), "old-layout\n").expect("old layout");
+        fs::write(bar_dir.join("favorites.toml"), "new-favs\n").expect("new favs");
+        fs::write(bar_dir.join("layout.toml"), "new-layout\n").expect("new layout");
+
+        let out = Command::new(env::current_exe().expect("exe"))
+            .args([
+                "tests::bar_both_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(BAR_BOTH_CHILD, &base)
+            .output()
+            .expect("child");
+        assert!(
+            out.status.success(),
+            "child: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(bar_dir.join("favorites.toml")).expect("new favs"),
+            "new-favs\n"
+        );
+        assert_eq!(
+            fs::read_to_string(bar_dir.join("layout.toml")).expect("new layout"),
+            "new-layout\n"
+        );
+        assert_eq!(
+            fs::read_to_string(config.join("favorites.toml")).expect("old favs left"),
+            "schema = 1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(config.join("layout.toml")).expect("old layout left"),
+            "old-layout\n"
+        );
+        fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn bar_both_child() {
+        let Some(base) = env::var_os(BAR_BOTH_CHILD).map(PathBuf::from) else {
+            return;
+        };
+        let outcome =
+            confined(&base.join(".local/state"), &base.join(".config")).expect("confined");
+        assert_eq!(
+            outcome,
+            MigrationOutcome {
+                state: Outcome::NotALink,
+                bar: BarOutcome {
+                    moved: 0,
+                    kept_existing: 2,
+                },
+            }
+        );
     }
 }

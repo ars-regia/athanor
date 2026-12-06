@@ -29,7 +29,7 @@ SURFACES=(athanor-bar athanor-dock)
 # The user's files the stages replace, and where they wait to be put back. The guest's
 # shell expands the tilde.
 # shellcheck disable=SC2088
-DOCUMENT='~/.config/athanor/layout.toml'
+DOCUMENT='~/.config/athanor/bar/layout.toml'
 # shellcheck disable=SC2088
 MARKER='~/.local/state/athanor/layout-first-session'
 SAVED='.layout-acceptance'
@@ -99,8 +99,8 @@ MINIMAL='preset: Minimal, panel: Top, dock: Off'
 
 # Replaces the user document in one step, as the chooser does.
 write_document() { # write_document TOML
-    printf '%s' "$1" | in_session "mkdir -p ~/.config/athanor &&
-    cat > ~/.config/athanor/.layout.toml.acc && mv ~/.config/athanor/.layout.toml.acc $DOCUMENT"
+    printf '%s' "$1" | in_session "mkdir -p ~/.config/athanor/bar &&
+    cat > ~/.config/athanor/bar/.layout.toml.acc && mv ~/.config/athanor/bar/.layout.toml.acc $DOCUMENT"
 }
 document() { # document KEY=VALUE... : a schema 1 document with the wildcard output's keys
     local text=$'schema = 1\n[output."*"]\n' pair

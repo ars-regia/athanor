@@ -33,8 +33,8 @@ mod tests {
     use std::path::Path;
 
     /// The preference store's subdirectory of `appearance.toml`, which the bar grants itself, is
-    /// one the unit makes writable: `ConfigurationDirectory=athanor` holds it. Its parent, the
-    /// store's directory, is never granted by name.
+    /// one the unit makes writable: `ConfigurationDirectory=athanor/sulphur/appearance` holds it.
+    /// Neither its parent (`athanor`) nor the store's directory (`athanor/sulphur`) is declared.
     #[test]
     fn the_unit_makes_the_appearance_directory_of_the_store_writable() {
         let unit = include_str!("../data/athanor-bar.service");
@@ -43,14 +43,20 @@ mod tests {
             .filter_map(|line| line.strip_prefix("ConfigurationDirectory="))
             .flat_map(str::split_whitespace)
             .collect();
-        let appearance = Path::new(athanor_sulphur_client::store::RELATIVE)
-            .join(athanor_sulphur_client::theme::DIR);
+        let store = Path::new(athanor_sulphur_client::store::RELATIVE);
+        let appearance = store.join(athanor_sulphur_client::theme::DIR);
         assert!(
             declared
                 .iter()
                 .any(|name| appearance.starts_with(name)),
             "{declared:?}"
         );
+        for name in &declared {
+            assert!(
+                !store.starts_with(name),
+                "ConfigurationDirectory={name} covers the preference store {store:?}"
+            );
+        }
     }
 
     /// The theme directories main.rs grants are ones the unit makes writable: under
