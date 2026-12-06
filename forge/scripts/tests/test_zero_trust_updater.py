@@ -221,6 +221,98 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.pinned, ["specs/athanor-two"])
         self.assertIn("athanor-demo.spec", err.getvalue())
 
+    def test_partial_failure_with_failures_file_keeps_bump_and_fails_on_check(self):
+        second = self.root / "specs/athanor-two/athanor-two.spec"
+        second.parent.mkdir(parents=True)
+        second.write_text(SPEC.replace("demo", "two"))
+        (self.root / "upstream-watch.json").write_text(
+            json.dumps(
+                [
+                    {"repo": "demo/demo", "spec": "specs/athanor-demo/athanor-demo.spec"},
+                    {"repo": "demo/two", "spec": "specs/athanor-two/athanor-two.spec"},
+                ]
+            )
+        )
+        failures = self.root / "out/spec-failures.txt"
+
+        def fetch(url):
+            if "demo/demo" in url:
+                raise OSError("boom")
+            return {"tag_name": "v9.0.0"}
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = updater.main(
+                str(self.report),
+                fetch=fetch,
+                pin=self.pinned.append,
+                failures_file=str(failures),
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Version:        9.0.0\n", second.read_text())
+        self.assertEqual(self.pinned, ["specs/athanor-two"])
+        self.assertTrue(self.report.exists())
+        report_text = self.report.read_text()
+        self.assertIn("athanor-two.spec", report_text)
+        self.assertNotIn("athanor-demo.spec", report_text)
+        self.assertTrue(failures.exists())
+        self.assertIn("athanor-demo.spec", failures.read_text())
+        self.assertIn("boom", failures.read_text())
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            check_code = updater.check_failures(str(failures))
+        self.assertEqual(check_code, 1)
+        self.assertIn("athanor-demo.spec", err.getvalue())
+        self.assertIn("boom", err.getvalue())
+
+    def test_all_failing_with_failures_file_fails_immediately(self):
+        failures = self.root / "out/spec-failures.txt"
+
+        def fetch(url):
+            raise OSError("boom")
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = updater.main(
+                str(self.report),
+                fetch=fetch,
+                pin=self.pinned.append,
+                failures_file=str(failures),
+            )
+        self.assertEqual(code, 1)
+        self.assertFalse(self.report.exists())
+        self.assertTrue(failures.exists())
+        self.assertIn("athanor-demo.spec", err.getvalue())
+        self.assertIn("athanor-demo.spec", failures.read_text())
+
+    def test_all_succeeding_removes_stale_failures_file(self):
+        failures = self.root / "out/spec-failures.txt"
+        failures.parent.mkdir(parents=True)
+        failures.write_text("stale failure\n")
+        code = updater.main(
+            str(self.report),
+            fetch=lambda url: {"tag_name": "v1.4.0"},
+            pin=self.pinned.append,
+            failures_file=str(failures),
+        )
+        self.assertEqual(code, 0)
+        self.assertFalse(failures.exists())
+        self.assertEqual(updater.check_failures(str(failures)), 0)
+
+    def test_parse_args(self):
+        args = updater.parse_args(["out/spec-updates.md", "--failures-file", "out/f.txt"])
+        self.assertEqual(args.report, "out/spec-updates.md")
+        self.assertEqual(args.failures_file, "out/f.txt")
+        self.assertIsNone(args.check_failures)
+
+        args = updater.parse_args(["--check-failures", "out/f.txt"])
+        self.assertEqual(args.check_failures, "out/f.txt")
+        self.assertIsNone(args.report)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                updater.parse_args([])
+            with self.assertRaises(SystemExit):
+                updater.parse_args(["out/r.md", "--check-failures", "out/f.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()
