@@ -18,10 +18,19 @@ Requires: wl-clipboard
 Requires: brightnessctl
 Requires: playerctl
 Requires:       wireplumber nautilus ptyxis gnome-text-editor gnome-disk-utility firefox
+Requires:       loupe
+Requires:       papers-thumbnailer
+Requires:       showtime
+Requires:       gstreamer1-plugin-libav
+Requires:       decibels
+Requires:       gnome-calculator
+Requires:       gnome-system-monitor
+Requires:       gnome-font-viewer
+Requires:       snapshot
 
 %description
 Runtime dependencies of the Athanor OS desktop (clipboard, screenshot, brightness,
-media and audio tools) and the Firefox policy.
+media and audio tools, default applications), MIME defaults, and the Firefox policy.
 
 %prep
 # Nothing to prep
@@ -36,8 +45,16 @@ mkdir -p %{buildroot}/usr/lib/systemd/user
 mkdir -p %{buildroot}/usr/lib64/firefox/distribution
 cp -p %{_sourcedir}/usr/lib64/firefox/distribution/policies.json %{buildroot}/usr/lib64/firefox/distribution/
 
+mkdir -p %{buildroot}/usr/share/applications
+cp -p %{_sourcedir}/usr/share/applications/athanor-mimeapps.list %{buildroot}/usr/share/applications/
+
+mkdir -p %{buildroot}/usr/share/xdg-terminal-exec
+cp -p %{_sourcedir}/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list %{buildroot}/usr/share/xdg-terminal-exec/
+
 %files
 /usr/lib64/firefox/distribution/policies.json
+/usr/share/applications/athanor-mimeapps.list
+/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list
 
 %changelog
 * Wed Oct 14 2026 Athanor Forge <forge@athanor.os> - 1.0.0-15
