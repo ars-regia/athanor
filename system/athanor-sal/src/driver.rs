@@ -3101,42 +3101,70 @@ impl App {
         if self.record(&event, true) {
             return;
         }
-        let mut key = match event.keysym {
-            Keysym::Tab if self.modifiers.shift => Key::BackTab,
-            Keysym::Tab => Key::Tab,
-            Keysym::ISO_Left_Tab => Key::BackTab,
-            Keysym::Left if self.modifiers.shift => Key::SelectLeft,
-            Keysym::Right if self.modifiers.shift => Key::SelectRight,
-            Keysym::Left if self.modifiers.ctrl => Key::ControlLeft,
-            Keysym::Right if self.modifiers.ctrl => Key::ControlRight,
-            Keysym::Up if self.modifiers.ctrl => Key::ControlUp,
-            Keysym::Down if self.modifiers.ctrl => Key::ControlDown,
-            Keysym::Left => Key::Left,
-            Keysym::Right => Key::Right,
-            Keysym::a | Keysym::A if self.modifiers.ctrl => Key::SelectAll,
-            Keysym::c | Keysym::C if self.modifiers.ctrl => Key::Copy,
-            Keysym::x | Keysym::X if self.modifiers.ctrl => Key::Cut,
-            Keysym::v | Keysym::V if self.modifiers.ctrl => Key::Paste,
-            Keysym::Up => Key::Up,
-            Keysym::Down => Key::Down,
-            Keysym::Home => Key::Home,
-            Keysym::End => Key::End,
-            Keysym::Page_Up => Key::PageUp,
-            Keysym::Page_Down => Key::PageDown,
-            Keysym::Return | Keysym::KP_Enter => Key::Enter,
-            Keysym::BackSpace => Key::Backspace,
-            Keysym::Delete => Key::Delete,
-            Keysym::Escape => Key::Escape,
-            Keysym::F10 if self.modifiers.shift => Key::Menu,
-            Keysym::Menu => Key::Menu,
-            _ => match event.utf8 {
-                Some(text) if !text.chars().any(char::is_control) => Key::Text(text),
-                Some(text) => return forget(&mut Key::Text(text)),
-                None => return,
-            },
+        let modifiers = KeyModifiers::from(self.modifiers);
+        let base_keysym = self.shell.layouts.base(event.raw_code, event.keysym);
+        let accel = crate::accelerator::key_from_keysym(base_keysym)
+            .or_else(|| crate::accelerator::key_from_keysym(event.keysym))
+            .map(|k| crate::Accelerator::new(modifiers, k));
+        let alt_or_logo = self.modifiers.alt || self.modifiers.logo;
+        let mut key = if alt_or_logo {
+            match event.utf8 {
+                Some(text) if !self.modifiers.ctrl && !text.chars().any(char::is_control) => {
+                    Some(Key::Text(text))
+                }
+                Some(text) => {
+                    forget(&mut Key::Text(text));
+                    None
+                }
+                None => None,
+            }
+        } else {
+            match event.keysym {
+                Keysym::Tab | Keysym::ISO_Left_Tab if self.modifiers.ctrl => None,
+                Keysym::Tab if self.modifiers.shift => Some(Key::BackTab),
+                Keysym::Tab => Some(Key::Tab),
+                Keysym::ISO_Left_Tab => Some(Key::BackTab),
+                Keysym::Left if self.modifiers.shift => Some(Key::SelectLeft),
+                Keysym::Right if self.modifiers.shift => Some(Key::SelectRight),
+                Keysym::Left if self.modifiers.ctrl => Some(Key::ControlLeft),
+                Keysym::Right if self.modifiers.ctrl => Some(Key::ControlRight),
+                Keysym::Up if self.modifiers.ctrl => Some(Key::ControlUp),
+                Keysym::Down if self.modifiers.ctrl => Some(Key::ControlDown),
+                Keysym::Left => Some(Key::Left),
+                Keysym::Right => Some(Key::Right),
+                Keysym::a | Keysym::A if self.modifiers.ctrl => Some(Key::SelectAll),
+                Keysym::c | Keysym::C if self.modifiers.ctrl => Some(Key::Copy),
+                Keysym::x | Keysym::X if self.modifiers.ctrl => Some(Key::Cut),
+                Keysym::v | Keysym::V if self.modifiers.ctrl => Some(Key::Paste),
+                Keysym::Up => Some(Key::Up),
+                Keysym::Down => Some(Key::Down),
+                Keysym::Home => Some(Key::Home),
+                Keysym::End => Some(Key::End),
+                Keysym::Page_Up => Some(Key::PageUp),
+                Keysym::Page_Down => Some(Key::PageDown),
+                Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
+                Keysym::BackSpace => Some(Key::Backspace),
+                Keysym::Delete => Some(Key::Delete),
+                Keysym::Escape => Some(Key::Escape),
+                Keysym::F10 if self.modifiers.shift => Some(Key::Menu),
+                Keysym::Menu => Some(Key::Menu),
+                _ => match event.utf8 {
+                    Some(text) if !self.modifiers.ctrl && !text.chars().any(char::is_control) => {
+                        Some(Key::Text(text))
+                    }
+                    Some(text) => {
+                        forget(&mut Key::Text(text));
+                        None
+                    }
+                    None => None,
+                },
+            }
         };
+        if key.is_none() && accel.is_none() {
+            return;
+        }
         self.hide_tooltip();
-        if key == Key::Escape
+        if key == Some(Key::Escape)
             && self
                 .shell
                 .popup
@@ -3148,27 +3176,34 @@ impl App {
         // An open menu takes the keys, whichever of the application's surfaces the compositor
         // sends them to, and a blocked window's topmost dialog takes them from it.
         let Some(id) = self.key_receiver() else {
-            return forget(&mut key);
+            if let Some(ref mut k) = key {
+                forget(k);
+            }
+            return;
         };
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
         if let Some(ui) = self.shell.ui_mut(id) {
             ui.quiet_focus = None;
         }
-        let modifiers = KeyModifiers::from(self.modifiers);
-        let arrow = key.control_arrow();
-        if self.shell.get_mut(id).is_some()
-            && self
-                .application
-                .key(&mut self.shell, id, arrow.as_ref().unwrap_or(&key), modifiers)
-        {
-            self.changed(id, None);
-            return forget(&mut key);
+        if let Some(ref mut k) = key {
+            let arrow = k.control_arrow();
+            if self.shell.get_mut(id).is_some()
+                && self
+                    .application
+                    .key(&mut self.shell, id, arrow.as_ref().unwrap_or(k), modifiers)
+            {
+                self.changed(id, None);
+                return forget(k);
+            }
         }
         let Some(surface) = self.shell.get_mut(id) else {
-            return forget(&mut key);
+            if let Some(ref mut k) = key {
+                forget(k);
+            }
+            return;
         };
         let before = surface.ui.focus();
-        let event = surface.ui.key(key);
+        let event = surface.ui.press_key(key, accel);
         let after = surface.ui.focus();
         let tip = after.filter(|&w| surface.ui.tooltip(w).is_some());
         self.changed(id, event);
@@ -3843,7 +3878,7 @@ fn activate(
 fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> bool {
     match keysym {
         Keysym::Return | Keysym::KP_Enter => !in_area,
-        Keysym::space => !in_field,
+        Keysym::space => !in_field || ctrl,
         Keysym::c | Keysym::C | Keysym::x | Keysym::X | Keysym::v | Keysym::V => ctrl,
         // The field's menu takes the keys once open: a repeat would reach it as a context-menu
         // event of the item in focus.

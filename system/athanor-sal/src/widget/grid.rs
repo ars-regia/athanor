@@ -7,7 +7,7 @@
 
 use std::num::NonZeroU32;
 
-use super::{Event, Key, Kind, Ui, WidgetId};
+use super::{Key, Kind, Ui, WidgetId};
 use crate::icon::Image;
 use crate::wrap::Wrap;
 
@@ -284,20 +284,21 @@ impl Ui {
 
     /// Selects `tile` as a key moved to it would, for the focused tile: [`Event::Selected`]
     /// when the selection changed.
-    pub(super) fn grid_key(&mut self, grid: WidgetId, tile: WidgetId, key: Key) -> Option<Event> {
+    pub(super) fn grid_key(&mut self, grid: WidgetId, tile: WidgetId, key: Key) -> super::KeyOutcome {
         let tiles = self.tiles(grid);
         let at = tiles.iter().position(|&t| t == tile).unwrap_or(0);
         match self.grid_step(grid, &tiles, at, &key) {
             Step::To(to) => {
                 let unmoved = to == at && self.selected(grid) == Some(tile);
-                if unmoved {
+                let event = if unmoved {
                     None
                 } else {
                     tiles.get(to).copied().and_then(|to| self.activate(to))
-                }
+                };
+                super::KeyOutcome::taken(event)
             }
-            Step::Leave => self.navigate(key),
-            Step::Other => self.list_key(Some(tile), key),
+            Step::Leave => self.navigate_key(key),
+            Step::Other => self.list_key_outcome(Some(tile), key),
         }
     }
 }
@@ -305,6 +306,7 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Event;
     use crate::a11y::{node_id, tree_update};
     use crate::Theme;
 

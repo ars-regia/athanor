@@ -791,6 +791,25 @@ pub fn paint<C: Canvas>(
                     let at = (x, r.y + (r.h - layout.height()) / 2.0);
                     draw_text(ctx, resources, layout, at, t.text)?;
                 }
+                if let Some(accel_layout) = &widget.accel_text {
+                    let end_arrow = match mark {
+                        Some(Mark::Submenu(_)) => t.gap + size.0,
+                        _ => 0.0,
+                    };
+                    let ax = if ui.rtl {
+                        inner.x + end_arrow
+                    } else {
+                        inner.x + inner.w - end_arrow - accel_layout.width()
+                    };
+                    let ay = r.y + (r.h - accel_layout.height()) / 2.0;
+                    draw_text(
+                        ctx,
+                        resources,
+                        accel_layout,
+                        (ax, ay),
+                        mix(t.background, t.text, 0.55),
+                    )?;
+                }
             }
             Kind::TitleBar => {
                 ctx.set_paint(color(t.title_bar));

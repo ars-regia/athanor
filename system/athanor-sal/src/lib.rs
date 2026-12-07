@@ -8,6 +8,7 @@
 extern crate self as athanor_sal;
 
 pub(crate) mod a11y;
+mod accelerator;
 mod align;
 pub mod driver;
 pub(crate) mod focus;
@@ -28,6 +29,7 @@ mod tile;
 mod widget;
 mod wrap;
 
+pub use accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 pub use align::Align;
 pub use driver::{
     run_with, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side, SurfaceId,
