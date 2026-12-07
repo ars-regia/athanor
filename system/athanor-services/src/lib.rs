@@ -18,6 +18,8 @@ pub mod network;
 pub mod props;
 pub mod runtime;
 mod services;
+pub mod udisks;
+pub mod usbguard;
 
 pub use runtime::{Bus, Buses, Runtime};
 pub use services::Services;
