@@ -56,6 +56,54 @@ mkdir -p %{buildroot}/usr/lib/tmpfiles.d
 mv %{buildroot}/etc/tmpfiles.d/* %{buildroot}/usr/lib/tmpfiles.d/
 rm -rf %{buildroot}/etc/tmpfiles.d
 
+# BEGIN SUPPORT_END
+# Support period (ADR-0081, #1662): 1.0+ builds carry SUPPORT_END=YYYY-MM-DD in os-release;
+# pre-1.0 (0.x) builds carry none. Pass --define "athanor_release_version <ver>" with
+# --define "athanor_support_end YYYY-MM-DD" or --define "athanor_release_date YYYY-MM-DD".
+release_version="%{?athanor_release_version}"
+support_end="%{?athanor_support_end}"
+release_date="%{?athanor_release_date}"
+is_pre_1=true
+if printf '%s' "$release_version" | grep -Eq '^[1-9][0-9]*(\.|$)'; then
+    is_pre_1=false
+fi
+if [ -n "$release_date" ] && [ -z "$support_end" ] && { [ "$is_pre_1" = "false" ] || [ -z "$release_version" ]; }; then
+    if ! printf '%s' "$release_date" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || \
+       ! parsed_date=$(date -u -d "$release_date" +%Y-%m-%d) || [ "$parsed_date" != "$release_date" ]; then
+        echo "athanor-base-config: invalid athanor_release_date '$release_date' (expected YYYY-MM-DD)" >&2
+        exit 1
+    fi
+    end_year=$(printf '%s' "$release_date" | cut -d- -f1)
+    month=$(printf '%s' "$release_date" | cut -d- -f2)
+    day=$(printf '%s' "$release_date" | cut -d- -f3)
+    end_year=$((end_year + 5))
+    if [ "$month" = "02" ] && [ "$day" = "29" ]; then
+        if [ $((end_year % 4)) -ne 0 ] || { [ $((end_year % 100)) -eq 0 ] && [ $((end_year % 400)) -ne 0 ]; }; then
+            day="28"
+        fi
+    fi
+    support_end="${end_year}-${month}-${day}"
+fi
+if [ "$is_pre_1" = "false" ] && [ -z "$support_end" ]; then
+    echo "athanor-base-config: athanor_support_end or athanor_release_date is required for ${release_version} builds (ADR-0081)" >&2
+    exit 1
+fi
+if [ -n "$support_end" ]; then
+    if printf '%s' "$release_version" | grep -Eq '^0(\.|$)'; then
+        echo "athanor-base-config: pre-1.0 build (${release_version}) must not set SUPPORT_END (ADR-0081)" >&2
+        exit 1
+    fi
+    if ! printf '%s' "$support_end" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || \
+       ! parsed_end=$(date -u -d "$support_end" +%Y-%m-%d) || [ "$parsed_end" != "$support_end" ]; then
+        echo "athanor-base-config: invalid athanor_support_end '$support_end' (expected YYYY-MM-DD)" >&2
+        exit 1
+    fi
+    grep -v '^SUPPORT_END=' %{buildroot}/usr/lib/os-release > %{buildroot}/usr/lib/os-release.tmp
+    printf 'SUPPORT_END=%s\n' "$support_end" >> %{buildroot}/usr/lib/os-release.tmp
+    mv %{buildroot}/usr/lib/os-release.tmp %{buildroot}/usr/lib/os-release
+fi
+# END SUPPORT_END
+
 %files
 /etc/pki/rpm-gpg/*
 /etc/selinux/config
