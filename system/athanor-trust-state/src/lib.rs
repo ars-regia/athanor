@@ -18,6 +18,9 @@ pub const STATE_PATH: &str = "/run/athanor-update/state.json";
 pub const SCHEMA: u32 = 2;
 /// A machine whose last successful check is older than this is not shown as verified.
 pub const STALE_AFTER_SECS: i64 = 14 * 24 * 60 * 60;
+/// A machine that has not seen a `:stable` promotion for longer than this shows a notice
+/// (`docs/architecture/doc_update_trust.md`).
+pub const STABLE_EXPIRY_SECS: i64 = 180 * 24 * 60 * 60;
 /// The update service on the system bus (UT7). Its `State` method returns the state's JSON,
 /// read by the service as root; a reader in a user namespace, where root is the overflow
 /// uid, asks this instead of opening the file.
@@ -95,6 +98,8 @@ pub enum UpdateState {
     Refused,
     Held,
     OlderThanBooted,
+    /// No `:stable` promotion has been seen for 180 days since the newest digest's build time.
+    NoRecentPromotion,
 }
 
 /// The result of the last check. A code, never the text of an error.
@@ -552,11 +557,20 @@ mod tests {
         let text = serde_json::to_string(&UpdateState::WillApplyAtNextShutdown).expect("serialize");
         assert_eq!(text, r#""will-apply-at-next-shutdown""#);
         assert_eq!(serde_json::to_string(&UpdateState::OlderThanBooted).expect("serialize"), r#""older-than-booted""#);
+        assert_eq!(serde_json::to_string(&UpdateState::NoRecentPromotion).expect("serialize"), r#""no-recent-promotion""#);
         assert_eq!(serde_json::to_string(&Reason::ReferenceOutOfScope).expect("serialize"), r#""reference-out-of-scope""#);
         assert_eq!(serde_json::to_string(&Reason::LocalChanges).expect("serialize"), r#""local-changes""#);
         assert_eq!(serde_json::to_string(&Reason::ChannelAbsent).expect("serialize"), r#""channel-absent""#);
         assert_eq!(serde_json::to_string(&Reason::OriginNotEnforcing).expect("serialize"), r#""origin-not-enforcing""#);
         assert_eq!(serde_json::to_string(&Reason::PinnedBuild).expect("serialize"), r#""pinned-build""#);
+    }
+
+    #[test]
+    fn no_recent_promotion_is_a_notice_and_keeps_the_check_badge() {
+        let state = State { update: UpdateState::NoRecentPromotion, ..verified_state() };
+        assert_eq!(badge(&state, NOW), Badge::Check);
+        let json = serde_json::to_string(&state).expect("serialize");
+        assert_eq!(parse(&json), Ok(state));
     }
 
     fn scratch(test: &str) -> std::path::PathBuf {
