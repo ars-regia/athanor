@@ -7369,53 +7369,20 @@ LINE_CITATIONS_KEPT = {
 # crate, and a `:N` after it cites nothing. An entry whose path no citation of its document writes
 # fails, so the list only shrinks.
 LINE_CITATIONS_UPSTREAM = {
+    ("doc_accessibility.md", "src/main.rs"): "cosmic-settings-daemon's, not an Athanor crate's",
+    ("doc_languages.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_lock_and_prompts.md", "src/main.rs"): "cosmic-idle's, not an Athanor crate's",
+    ("doc_lock_and_prompts.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_osd.md", "src/main.rs"): "cosmic-settings-daemon's, not an Athanor crate's",
     ("doc_osd.md", "src/wayland.rs"): "cosmic-settings-daemon's, not athanor-idle's",
+    ("doc_overview.md", "src/main.rs"): "cosmic-workspaces's, not an Athanor crate's",
+    ("doc_overview.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_session.md", "src/main.rs"): "cosmic-idle 1.10.0's, not an Athanor crate's",
+    ("doc_session_daemons.md", "src/battery.rs"): "cosmic-settings-daemon's, not athanor-services's",
+    ("doc_session_daemons.md", "src/main.rs"): "cosmic-bg's, cosmic-idle's and cosmic-settings-daemon's, not an Athanor crate's",
+    ("doc_session_daemons.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_settings.md", "input.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-sulphur-client's",
     ("doc_settings.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's",
-}
-# The bare file citations that several files end with, each (document, path as written) with how
-# many of them the document holds, as the documents held them when the check came (#1574): they are
-# given a longer path, or listed in LINE_CITATIONS_UPSTREAM when another project's, in a later change.
-# More citations than the count fail as new; fewer fail until the count is lowered (or the entry
-# removed at 0), so the list only shrinks.
-LINE_CITATIONS_AMBIGUOUS = {
-    ("doc_accessibility.md", "src/main.rs"): 3,
-    ("doc_control_center.md", "audio.rs"): 1,
-    ("doc_control_center.md", "battery.rs"): 1,
-    ("doc_control_center.md", "bluetooth.rs"): 1,
-    ("doc_control_center.md", "network.rs"): 1,
-    ("doc_control_center.md", "notifications.rs"): 1,
-    ("doc_first_run.md", "main.rs"): 2,
-    ("doc_languages.md", "auth.rs"): 1,
-    ("doc_languages.md", "clock.rs"): 1,
-    ("doc_languages.md", "main.rs"): 1,
-    ("doc_languages.md", "src/state.rs"): 1,
-    ("doc_languages.md", "ui.rs"): 3,
-    ("doc_lock_and_prompts.md", "auth.rs"): 1,
-    ("doc_lock_and_prompts.md", "src/main.rs"): 2,
-    ("doc_lock_and_prompts.md", "src/state.rs"): 1,
-    ("doc_osd.md", "audio.rs"): 2,
-    ("doc_osd.md", "layer.rs"): 1,
-    ("doc_osd.md", "logind.rs"): 3,
-    ("doc_osd.md", "network.rs"): 1,
-    ("doc_osd.md", "power.rs"): 2,
-    ("doc_osd.md", "src/keyboard_group.rs"): 1,
-    ("doc_osd.md", "src/main.rs"): 2,
-    ("doc_osd.md", "src/shortcuts.rs"): 1,
-    ("doc_overview.md", "src/main.rs"): 3,
-    ("doc_overview.md", "src/state.rs"): 1,
-    ("doc_portal.md", "main.rs"): 1,
-    ("doc_session.md", "auth.rs"): 1,
-    ("doc_session.md", "layer.rs"): 1,
-    ("doc_session.md", "logind.rs"): 2,
-    ("doc_session.md", "src/main.rs"): 1,
-    ("doc_session.md", "src/state.rs"): 2,
-    ("doc_session.md", "state.rs"): 3,
-    ("doc_session_daemons.md", "src/battery.rs"): 1,
-    ("doc_session_daemons.md", "src/main.rs"): 9,
-    ("doc_session_daemons.md", "src/state.rs"): 1,
-    ("doc_settings.md", "input.rs"): 1,
-    ("doc_settings.md", "shortcuts.rs"): 1,
-    ("doc_update_delivery.md", "build-image.sh"): 2,
 }
 
 
@@ -8011,7 +7978,7 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
     on a line that names no file before it is a finding; after a name that resolves to no file (code
     outside the repository), it is not checked. A `path#symbol` whose path is the end of several tracked
-    files is a finding ("ambiguous"), with `:N` as with `#symbol`, unless LINE_CITATIONS_AMBIGUOUS holds it. Trade-off: an upstream crate's
+    files is a finding ("ambiguous"), with `:N` as with `#symbol`. Trade-off: an upstream crate's
     `src/main.rs#main` is reported as ambiguous, and the fix is a longer path or no `#`; a path that
     `upstream` lists for `doc` is another project's, is not ambiguous, and its `#symbol` is not checked.
 
@@ -8340,7 +8307,7 @@ def check_line_citations():
         shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{path}"], capture_output=True, text=True)
         return shown.stdout if shown.returncode == 0 else ""  # a file the change adds has no base text
 
-    seen, held = set(), collections.Counter()
+    seen = set()
     for doc in sorted([*(ROOT / "docs/architecture").glob("doc_*.md"),
                        ROOT / "docs/architecture/shell-features.md"]):
         counted = {}
@@ -8350,9 +8317,7 @@ def check_line_citations():
             if spec.startswith("#"):
                 continue  # a citation by name, which symbol-citations checks
             if "is ambiguous" in problem:
-                held[doc.name, path] += 1
-                if held[doc.name, path] > LINE_CITATIONS_AMBIGUOUS.get((doc.name, path), 0):
-                    r.fail(problem)
+                r.fail(problem)
                 continue
             n = counted[path, spec, token] = counted.get((path, spec, token), 0) + 1
             seen.add((doc.name, path, spec, token, n))
@@ -8360,11 +8325,6 @@ def check_line_citations():
                 r.fail(problem)
     for key in sorted(set(LINE_CITATIONS_KEPT) - seen):
         r.fail(f"LINE_CITATIONS_KEPT names {key}, which matches no finding: remove the entry")
-    for (doc, path), listed in sorted(LINE_CITATIONS_AMBIGUOUS.items()):
-        if held[doc, path] < listed:
-            now = held[doc, path]
-            r.fail(f"LINE_CITATIONS_AMBIGUOUS names `{path}` of {doc} {listed} times, and it is ambiguous {now}: "
-                   + (f"lower the count to {now}" if now else "remove the entry"))
     for problem in upstream_citation_problems(ROOT, tracked, LINE_CITATIONS_UPSTREAM):
         r.fail(problem)
     return r
