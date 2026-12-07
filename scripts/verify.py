@@ -11128,5 +11128,197 @@ def main(argv):
     return failed
 
 
+import shutil
+
+
+def _po_entries(text):
+    """Parse gettext .po/.pot entries into a list of dicts with msgctxt, msgid, msgid_plural, msgstrs, fuzzy."""
+    entries = []
+    cur = {"flags": set(), "msgstrs": {}}
+    key = None
+    plural_idx = None
+
+    def flush():
+        nonlocal cur, key, plural_idx
+        if "msgid" in cur:
+            entries.append(cur)
+        cur = {"flags": set(), "msgstrs": {}}
+        key = None
+        plural_idx = None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        if line.startswith("#,"):
+            cur["flags"].update(f.strip() for f in line[2:].split(",") if f.strip())
+            continue
+        if line.startswith("#"):
+            continue
+        m = re.match(r"^(msgctxt|msgid|msgid_plural)\s+\"(.*)\"$", line)
+        if m:
+            key = m.group(1)
+            plural_idx = None
+            cur[key] = m.group(2)
+            continue
+        m = re.match(r"^msgstr(?:\[(\d+)\])?\s+\"(.*)\"$", line)
+        if m:
+            key = "msgstr"
+            plural_idx = int(m.group(1)) if m.group(1) is not None else 0
+            cur["msgstrs"][plural_idx] = m.group(2)
+            continue
+        if key and line.startswith("\"") and line.endswith("\""):
+            if key == "msgstr":
+                cur["msgstrs"][plural_idx] = cur["msgstrs"].get(plural_idx, "") + line[1:-1]
+            else:
+                cur[key] = cur.get(key, "") + line[1:-1]
+    flush()
+    return entries
+
+
+def _pot_msgids(text):
+    return {
+        (e.get("msgctxt"), e["msgid"], e.get("msgid_plural"))
+        for e in _po_entries(text)
+        if e.get("msgid") != ""
+    }
+
+
+def _po_untranslated_or_fuzzy(text):
+    untranslated = 0
+    fuzzy = 0
+    for e in _po_entries(text):
+        if e.get("msgid", "") == "":
+            continue
+        if "fuzzy" in e["flags"]:
+            fuzzy += 1
+        elif not e["msgstrs"] or any(v == "" for v in e["msgstrs"].values()):
+            untranslated += 1
+    return untranslated, fuzzy
+
+
+def _xgettext_supports_rust():
+    try:
+        p = subprocess.run(["xgettext", "--version"], capture_output=True, text=True)
+    except FileNotFoundError:
+        return False
+    if p.returncode != 0:
+        return False
+    m = re.search(r"(\d+)\.(\d+)", p.stdout.splitlines()[0] if p.stdout else "")
+    if not m:
+        return False
+    return (int(m.group(1)), int(m.group(2))) >= (0, 24)
+
+
+def translations_problems(root, release_branch=False):
+    """LN3 checks for every po/ directory under forge/specs: LINGUAS completeness, msgfmt --check,
+    .pot currency via update.sh (when xgettext >= 0.24 is present), and untranslated/fuzzy entries."""
+    root = Path(root).resolve()
+    problems = []
+    notes = []
+    has_msgfmt = shutil.which("msgfmt") is not None
+    has_xgettext = _xgettext_supports_rust()
+    if not has_msgfmt:
+        notes.append("msgfmt is not installed: .po syntax check skipped")
+    if not has_xgettext:
+        notes.append("xgettext >= 0.24 is not installed: .pot currency check skipped")
+
+    for potfiles in sorted(walk(root / "forge/specs", "POTFILES.in")):
+        po_dir = potfiles.parent
+        crate = po_dir.parent
+        domain = crate.name.rsplit("-", 1)[0]
+        linguas_path = po_dir / "LINGUAS"
+        if not linguas_path.is_file():
+            problems.append(f"{linguas_path.relative_to(root)}: missing LINGUAS")
+        else:
+            langs = [
+                line.strip()
+                for line in read(linguas_path).splitlines()
+                if line.strip() and not line.strip().startswith("#")
+            ]
+            if not langs:
+                problems.append(f"{linguas_path.relative_to(root)}: LINGUAS lists no language")
+            for lang in langs:
+                po_path = po_dir / f"{lang}.po"
+                if not po_path.is_file():
+                    problems.append(
+                        f"{po_path.relative_to(root)}: listed in LINGUAS, but file is missing"
+                    )
+                    continue
+                if has_msgfmt:
+                    p = subprocess.run(
+                        ["msgfmt", "--check", "--output-file=/dev/null", str(po_path)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if p.returncode != 0:
+                        err = (p.stderr or p.stdout).strip().splitlines()[0] if (p.stderr or p.stdout).strip() else "failed"
+                        problems.append(f"{po_path.relative_to(root)}: msgfmt --check failed ({err})")
+                untranslated, fuzzy = _po_untranslated_or_fuzzy(read(po_path))
+                if untranslated or fuzzy:
+                    msg = (
+                        f"{po_path.relative_to(root)}: {untranslated} untranslated and "
+                        f"{fuzzy} fuzzy entries"
+                    )
+                    if release_branch:
+                        problems.append(msg)
+                    else:
+                        notes.append(f"{msg} (tolerated off release branches)")
+
+        pot_path = po_dir / f"{domain}.pot"
+        update_sh = po_dir / "update.sh"
+        if not pot_path.is_file():
+            problems.append(f"{pot_path.relative_to(root)}: missing .pot template")
+        elif has_xgettext and update_sh.is_file():
+            with tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                if (root / "system").exists():
+                    (tmp / "system").symlink_to(root / "system")
+                tmp_crate = tmp / crate.relative_to(root)
+                tmp_crate.mkdir(parents=True)
+                for item in crate.iterdir():
+                    if item.name == "po":
+                        shutil.copytree(item, tmp_crate / "po")
+                    else:
+                        (tmp_crate / item.name).symlink_to(item)
+                p = subprocess.run(
+                    ["bash", str(tmp_crate / "po/update.sh")],
+                    capture_output=True,
+                    text=True,
+                )
+                if p.returncode != 0:
+                    err = (p.stderr or p.stdout).strip().splitlines()[0] if (p.stderr or p.stdout).strip() else "failed"
+                    problems.append(f"{update_sh.relative_to(root)}: update.sh failed ({err})")
+                else:
+                    orig_ids = _pot_msgids(read(pot_path))
+                    new_ids = _pot_msgids(read(tmp_crate / f"po/{domain}.pot"))
+                    if orig_ids != new_ids:
+                        problems.append(
+                            f"{pot_path.relative_to(root)}: template is out of date "
+                            f"(run {update_sh.relative_to(root)})"
+                        )
+
+    return problems, notes
+
+
+@check(
+    "translations",
+    "LN3: LINGUAS, msgfmt --check, current .pot templates, and complete catalogs on release branches",
+)
+def check_translations():
+    r = Result()
+    release_branch = (
+        os.environ.get("GITHUB_REF") == "refs/heads/iso-v0"
+        or os.environ.get("ATHANOR_RELEASE_BRANCH") == "1"
+    )
+    problems, notes = translations_problems(ROOT, release_branch=release_branch)
+    for note in notes:
+        r.note(note)
+    for problem in problems:
+        r.fail(problem)
+    return r
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

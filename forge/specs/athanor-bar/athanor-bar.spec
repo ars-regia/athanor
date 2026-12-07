@@ -33,11 +33,12 @@ Enabled for every user by a user preset under athanor-session.target.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-bar/athanor-bar-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-bar.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-bar.mo" \
+        "forge/specs/athanor-bar/athanor-bar-1.0.0/po/$lang.po"
+done < forge/specs/athanor-bar/athanor-bar-1.0.0/po/LINGUAS
 
 %check
 # Drawn with Sal: neither GTK nor its layer-shell shim may come back among DT_NEEDED.
@@ -59,8 +60,9 @@ install -D -m 0644 system/athanor-layout/vendor/10-athanor.toml \
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
 rm -rf locale-build
+%find_lang athanor-bar
 
-%files
+%files -f athanor-bar.lang
 /usr/bin/athanor-bar
 /usr/lib/systemd/user/athanor-bar.service
 /usr/lib/systemd/user-preset/80-athanor-bar.preset
@@ -70,8 +72,6 @@ rm -rf locale-build
 /usr/share/athanor/favorites.toml
 %dir /usr/share/athanor/layout
 /usr/share/athanor/layout/10-athanor.toml
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-bar.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-bar.mo
 
 %changelog
 * Sat Nov 07 2026 Athanor Forge <forge@athanor.os> - 1.0.0-24

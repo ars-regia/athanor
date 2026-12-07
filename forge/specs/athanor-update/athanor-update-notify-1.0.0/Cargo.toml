@@ -7,6 +7,7 @@ description = "Tells the user that a system update is ready, or that a new versi
 license = "GPL-3.0-or-later"
 
 [dependencies]
+athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 # Landlock, granting the state directory by the descriptor it checked.
 athanor-unit = { path = "../../../../system/athanor-unit" }

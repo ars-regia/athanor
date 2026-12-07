@@ -22,11 +22,12 @@ administrator marks mandatory are shown greyed.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-layout-chooser/athanor-layout-chooser-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-layout-chooser.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-layout-chooser.mo" \
+        "forge/specs/athanor-layout-chooser/athanor-layout-chooser-1.0.0/po/$lang.po"
+done < forge/specs/athanor-layout-chooser/athanor-layout-chooser-1.0.0/po/LINGUAS
 
 %install
 install -D -m 0755 target/release/athanor-layout-chooser %{buildroot}/usr/bin/athanor-layout-chooser
@@ -36,12 +37,11 @@ install -D -m 0644 forge/specs/athanor-layout-chooser/athanor-layout-chooser-1.0
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
 rm -rf locale-build
+%find_lang athanor-layout-chooser
 
-%files
+%files -f athanor-layout-chooser.lang
 /usr/bin/athanor-layout-chooser
 /usr/share/applications/os.athanor.Layout.desktop
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-layout-chooser.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-layout-chooser.mo
 
 %changelog
 * Wed Nov 04 2026 Athanor Forge <forge@athanor.os> - 1.0.0-7

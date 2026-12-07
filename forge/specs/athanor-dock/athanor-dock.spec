@@ -23,11 +23,12 @@ Enabled for every user by a user preset under athanor-session.target.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-dock/athanor-dock-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-dock.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-dock.mo" \
+        "forge/specs/athanor-dock/athanor-dock-1.0.0/po/$lang.po"
+done < forge/specs/athanor-dock/athanor-dock-1.0.0/po/LINGUAS
 
 %install
 install -D -m 0755 target/release/athanor-dock %{buildroot}/usr/bin/athanor-dock
@@ -38,17 +39,16 @@ install -D -m 0644 forge/specs/athanor-dock/athanor-dock-1.0.0/data/80-athanor-d
 
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-dock
 
 %check
 # doc_shell.md, SH4: the layer-shell shim must load before libwayland-client and GTK.
 python3 -B forge/scripts/check_shim_link_order.py target/release/athanor-dock
 
-%files
+%files -f athanor-dock.lang
 /usr/bin/athanor-dock
 /usr/lib/systemd/user/athanor-dock.service
 /usr/lib/systemd/user-preset/80-athanor-dock.preset
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-dock.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-dock.mo
 
 %changelog
 * Sat Nov 07 2026 Athanor Forge <forge@athanor.os> - 1.0.0-12
