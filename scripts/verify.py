@@ -20,6 +20,7 @@ Exit code: numero di controlli falliti (0 = tutto a posto).
 Nessuna dipendenza oltre a python3 e git. Va eseguito dalla radice del repo.
 """
 
+import shutil
 import ast
 import collections
 import datetime
@@ -11128,7 +11129,6 @@ def main(argv):
     return failed
 
 
-import shutil
 
 
 def _po_entries(text):
