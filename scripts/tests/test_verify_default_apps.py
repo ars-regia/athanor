@@ -42,11 +42,20 @@ Requires: gnome-calculator gnome-system-monitor gnome-font-viewer snapshot
 
 %files
 /usr/share/applications/athanor-mimeapps.list
+/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list
+
+%changelog
+- Ship /usr/share/applications/athanor-mimeapps.list
 """
 
 SAMPLE_MIMEAPPS = """\
 [Default Applications]
 inode/directory=org.gnome.Nautilus.desktop
+application/zip=org.gnome.Nautilus.desktop
+image/jpeg=org.gnome.Loupe.desktop
+application/epub+zip=org.gnome.Papers.desktop
+text/html=org.mozilla.firefox.desktop
+x-scheme-handler/http=org.mozilla.firefox.desktop
 text/plain=org.gnome.TextEditor.desktop
 image/png=org.gnome.Loupe.desktop
 application/pdf=org.gnome.Papers.desktop
@@ -56,6 +65,9 @@ application/x-cd-image=gnome-disk-image-mounter.desktop;gnome-disk-image-writer.
 font/ttf=org.gnome.font-viewer.desktop
 x-scheme-handler/https=org.mozilla.firefox.desktop
 """
+
+TERMINALS = "forge/specs/athanor-desktop-ui/SOURCES/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list"
+MIMEAPPS = "forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list"
 
 SAMPLE_PACKAGES = {
     "custom_packages": ["bazaar"],
@@ -70,6 +82,7 @@ def base_files():
         "forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec": SAMPLE_SPEC,
         "forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list": SAMPLE_MIMEAPPS,
         "forge/config/packages.json": json.dumps(SAMPLE_PACKAGES),
+        TERMINALS: "org.gnome.Ptyxis.desktop\n",
     }
 
 
@@ -103,15 +116,15 @@ class DefaultAppsTest(unittest.TestCase):
             {"forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list": mime_text}
         )
         self.assertEqual(len(found), 1, found)
-        self.assertIn("org.gnome.Loupe.desktop", found[0])
+        self.assertIn("no line for image/png (Images: Loupe)", found[0])
 
     def test_unexpected_desktop_in_mimeapps_fails(self):
         mime_text = SAMPLE_MIMEAPPS + "image/webp=imv.desktop\n"
         found = problems(
             {"forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list": mime_text}
         )
-        self.assertEqual(len(found), 1, found)
-        self.assertIn("imv.desktop", found[0])
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(all("imv.desktop" in problem for problem in found), found)
 
     def test_replaced_package_in_packages_json_fails(self):
         pkgs = dict(SAMPLE_PACKAGES)
@@ -127,7 +140,7 @@ class DefaultAppsTest(unittest.TestCase):
         self.assertIn("Geary", found[0])
 
     def test_missing_mimeapps_in_spec_files_fails(self):
-        spec_text = SAMPLE_SPEC.replace("/usr/share/applications/athanor-mimeapps.list\n", "")
+        spec_text = SAMPLE_SPEC.replace("%files\n/usr/share/applications/athanor-mimeapps.list\n", "%files\n")
         found = problems({"forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec": spec_text})
         self.assertEqual(len(found), 1, found)
         self.assertIn("athanor-mimeapps.list", found[0])
@@ -142,3 +155,34 @@ class DefaultAppsTest(unittest.TestCase):
         found = problems({"forge/config/packages.json": json.dumps(pkgs)})
         self.assertEqual(len(found), 1, found)
         self.assertIn("bazaar", found[0])
+
+    def test_a_type_opened_by_another_default_fails(self):
+        found = problems({MIMEAPPS: SAMPLE_MIMEAPPS.replace(
+            "image/png=org.gnome.Loupe.desktop", "image/png=org.gnome.Decibels.desktop")})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("image/png opens with org.gnome.Decibels.desktop, not Loupe", found[0])
+
+    def test_a_removed_required_type_fails(self):
+        found = problems({MIMEAPPS: SAMPLE_MIMEAPPS.replace("application/pdf=org.gnome.Papers.desktop\n", "")})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("no line for application/pdf", found[0])
+
+    def test_the_terminal_list_names_the_terminal_row(self):
+        found = problems({TERMINALS: "com.system76.CosmicTerm.desktop\n"})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("not org.gnome.Ptyxis.desktop", found[0])
+        found = problems({TERMINALS: None})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("athanor-xdg-terminals.list: missing required file", found[0])
+
+    def test_the_terminal_list_missing_from_files_fails(self):
+        spec_text = SAMPLE_SPEC.replace("/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list\n", "")
+        found = problems({"forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec": spec_text})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("%files does not list /usr/share/xdg-terminal-exec/athanor-xdg-terminals.list", found[0])
+
+    def test_a_requires_of_a_row_the_doc_dropped_fails(self):
+        doc_text = SAMPLE_DOC.replace("   | Camera | Snapshot | RPM | nothing | |\n", "")
+        found = problems({"docs/architecture/doc_software.md": doc_text})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("Requires: snapshot for Snapshot, which doc_software.md no longer names", found[0])

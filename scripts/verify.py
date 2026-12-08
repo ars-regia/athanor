@@ -11323,17 +11323,57 @@ def _parse_mimeapps(text):
     return mapping
 
 
+_MIMEAPPS = "/usr/share/applications/athanor-mimeapps.list"
+_TERMINALS = "/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list"
+_TERMINAL_DESKTOPS = {"Ptyxis": "org.gnome.Ptyxis.desktop"}
+
+# Types each application must open, so that a removed line fails (decision 7's table, by row).
+_DEFAULT_APP_MIMES = {
+    "Nautilus": ("inode/directory", "application/zip"),
+    "GNOME Text Editor": ("text/plain",),
+    "Loupe": ("image/png", "image/jpeg"),
+    "Papers": ("application/pdf", "application/epub+zip"),
+    "Showtime": ("video/mp4",),
+    "Decibels": ("audio/mpeg",),
+    "GNOME Disks": ("application/x-cd-image",),
+    "GNOME Font Viewer": ("font/ttf",),
+    "Firefox": ("text/html", "x-scheme-handler/http", "x-scheme-handler/https"),
+}
+
+
+def _mime_owner(mime):
+    """The application of decision 7's table that opens `mime`: by family, archives last."""
+    if mime in ("text/html", "application/xhtml+xml", "x-scheme-handler/http", "x-scheme-handler/https"):
+        return "Firefox"
+    if mime in ("application/pdf", "application/epub+zip", "application/x-cbz", "application/x-cbr",
+                "image/vnd.djvu"):
+        return "Papers"
+    if mime == "application/x-cd-image" or mime.startswith("application/x-raw-disk-image"):
+        return "GNOME Disks"
+    if mime.startswith("font/") or mime.startswith("application/x-font-"):
+        return "GNOME Font Viewer"
+    if mime.startswith("audio/") or mime == "application/ogg":
+        return "Decibels"
+    for prefix, app in (("image/", "Loupe"), ("video/", "Showtime"), ("text/", "GNOME Text Editor")):
+        if mime.startswith(prefix):
+            return app
+    return "Nautilus"  # inode/directory and the archive types
+
+
 def default_apps_problems(root=None):
-    """Assert athanor-desktop-ui Requires, packages.json, and athanor-mimeapps.list agree with doc_software.md."""
+    """Assert that athanor-desktop-ui's Requires and %files, packages.json, athanor-mimeapps.list and
+    athanor-xdg-terminals.list agree with doc_software.md's table of default applications."""
     root = root or ROOT
     problems = []
 
     doc_path = root / "docs/architecture/doc_software.md"
     spec_path = root / "forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec"
-    mime_path = root / "forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list"
+    sources = root / "forge/specs/athanor-desktop-ui/SOURCES"
+    mime_path = sources / _MIMEAPPS.lstrip("/")
+    term_path = sources / _TERMINALS.lstrip("/")
     pkg_path = root / "forge/config/packages.json"
 
-    for p in (doc_path, spec_path, mime_path, pkg_path):
+    for p in (doc_path, spec_path, mime_path, term_path, pkg_path):
         if not p.is_file():
             problems.append(f"{p.relative_to(root).as_posix()}: missing required file")
     if problems:
@@ -11343,14 +11383,19 @@ def default_apps_problems(root=None):
     if not rows:
         return ["docs/architecture/doc_software.md: missing default applications table"]
 
+    spec_rel = spec_path.relative_to(root).as_posix()
+    mime_rel = mime_path.relative_to(root).as_posix()
     spec_text = read(spec_path)
     requires = set(spec_requires(spec_text))
-    if "/usr/share/applications/athanor-mimeapps.list" not in spec_text:
-        problems.append("forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec: does not install /usr/share/applications/athanor-mimeapps.list")
+    files_section = spec_text.split("\n%files", 1)[-1].split("\n%changelog", 1)[0]
+    files_lines = {line.strip() for line in files_section.splitlines()}
+    for shipped in (_MIMEAPPS, _TERMINALS):
+        if shipped not in files_lines:
+            problems.append(f"{spec_rel}: %files does not list {shipped}")
 
     mime_map = _parse_mimeapps(read(mime_path))
     if not mime_map:
-        problems.append("forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list: empty [Default Applications]")
+        problems.append(f"{mime_rel}: empty [Default Applications]")
 
     assigned_desktops = {d for ds in mime_map.values() for d in ds}
     allowed_desktops = set()
@@ -11359,8 +11404,10 @@ def default_apps_problems(root=None):
     upstream_pkgs = set(pkg_data.get("upstream_desktop", [])) | set(pkg_data.get("upstream_media", []))
     custom_pkgs = set(pkg_data.get("custom_packages", []))
 
+    doc_apps = set()
     for use, default, channel, replaces, note in rows:
         app_key = default.split(",", 1)[0].strip()
+        doc_apps.add(app_key)
         if app_key == "Bazaar":
             if "bazaar" not in custom_pkgs:
                 problems.append("forge/config/packages.json: custom_packages does not list bazaar")
@@ -11368,8 +11415,7 @@ def default_apps_problems(root=None):
             for rpm in _DEFAULT_APP_RPMS[app_key]:
                 if rpm not in requires:
                     problems.append(
-                        f"forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec: missing Requires: {rpm} "
-                        f"for {use} ({app_key} in doc_software.md)"
+                        f"{spec_rel}: missing Requires: {rpm} for {use} ({app_key} in doc_software.md)"
                     )
         elif app_key != "Firefox":
             problems.append(f"docs/architecture/doc_software.md: unmapped default application {app_key!r} for {use}")
@@ -11379,10 +11425,19 @@ def default_apps_problems(root=None):
             allowed_desktops.update(expected_desktops)
             for desktop in expected_desktops:
                 if desktop not in assigned_desktops:
-                    problems.append(
-                        f"forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list: "
-                        f"missing MIME assignment for {desktop} ({use}: {app_key})"
-                    )
+                    problems.append(f"{mime_rel}: missing MIME assignment for {desktop} ({use}: {app_key})")
+            for mime in _DEFAULT_APP_MIMES.get(app_key, ()):
+                if mime not in mime_map:
+                    problems.append(f"{mime_rel}: no line for {mime} ({use}: {app_key})")
+
+        if app_key in _TERMINAL_DESKTOPS:
+            terminals = [line.strip() for line in read(term_path).splitlines()
+                         if line.strip() and not line.strip().startswith("#")]
+            if terminals[:1] != [_TERMINAL_DESKTOPS[app_key]]:
+                problems.append(
+                    f"{term_path.relative_to(root).as_posix()}: names {terminals[:1] or 'nothing'} first, "
+                    f"not {_TERMINAL_DESKTOPS[app_key]} ({use}: {app_key})"
+                )
 
         for replaced in re.findall(r"`([^`]+)`", replaces):
             if replaced in upstream_pkgs:
@@ -11391,13 +11446,21 @@ def default_apps_problems(root=None):
                     f"(replaced by {app_key} in doc_software.md)"
                 )
             if replaced == "foot" and "foot" in requires:
-                problems.append("forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec: still requires foot")
+                problems.append(f"{spec_rel}: still requires foot")
+
+    for app_key, rpms in _DEFAULT_APP_RPMS.items():
+        if app_key not in doc_apps:
+            for rpm in sorted(set(rpms) & requires):
+                problems.append(f"{spec_rel}: Requires: {rpm} for {app_key}, which doc_software.md no longer names")
+
+    for mime, desktops in sorted(mime_map.items()):
+        owner = _mime_owner(mime)
+        expected = _DEFAULT_APP_DESKTOPS.get(owner, ())
+        if owner in doc_apps and not set(desktops) <= set(expected):
+            problems.append(f"{mime_rel}: {mime} opens with {';'.join(desktops)}, not {owner}'s {', '.join(expected)}")
 
     for desktop in sorted(assigned_desktops - allowed_desktops):
-        problems.append(
-            f"forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list: "
-            f"assigns {desktop}, which is not a default application in doc_software.md"
-        )
+        problems.append(f"{mime_rel}: assigns {desktop}, which is not a default application in doc_software.md")
 
     return problems
 
