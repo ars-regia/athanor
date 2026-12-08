@@ -30,12 +30,12 @@ class OsReleaseSupportEnd(unittest.TestCase):
         self.os_release.parent.mkdir(parents=True)
         self.os_release.write_bytes(SHIPPED_OS_RELEASE.read_bytes())
 
-    def run_install_block(self, release_version="", support_end="", release_date=""):
+    def run_install_block(self, release_version="", support_end="", market_date=""):
         script = _support_end_block()
         script = (
             script.replace("%{?athanor_release_version}", release_version)
             .replace("%{?athanor_support_end}", support_end)
-            .replace("%{?athanor_release_date}", release_date)
+            .replace("%{?athanor_market_date}", market_date)
             .replace("%{buildroot}", str(self.buildroot))
             .replace("%%", "%")  # as rpmbuild expands the spec
         )
@@ -78,27 +78,27 @@ class OsReleaseSupportEnd(unittest.TestCase):
                 self.unchanged(release_version=version)
 
     def test_a_date_without_a_version_or_before_1_1_is_refused(self):
-        self.refused("starts with release 1.1", release_date="2026-12-31")
+        self.refused("starts with release 1.1", market_date="2026-12-31")
         self.refused("starts with release 1.1", support_end="2031-12-31")
         self.refused("starts with release 1.1", release_version="0.10.0", support_end="2031-12-31")
-        self.refused("starts with release 1.1", release_version="1.0.0", release_date="2026-12-31")
+        self.refused("starts with release 1.1", release_version="1.0.0", market_date="2026-12-31")
 
     def test_1_1_and_later_write_the_given_end(self):
         self.written("2031-12-31", release_version="1.1.0", support_end="2031-12-31")
         self.written("2033-06-30", release_version="2.0", support_end="2033-06-30")
 
-    def test_a_release_date_gives_five_years(self):
-        self.written("2031-12-31", release_version="1.1", release_date="2026-12-31")
+    def test_a_market_date_gives_five_years(self):
+        self.written("2031-12-31", release_version="1.1", market_date="2026-12-31")
 
     def test_a_leap_day_ends_on_28_february(self):
-        self.written("2033-02-28", release_version="1.1", release_date="2028-02-29")
-        self.written("2037-02-28", release_version="1.1", release_date="2032-02-29")
+        self.written("2033-02-28", release_version="1.1", market_date="2028-02-29")
+        self.written("2037-02-28", release_version="1.1", market_date="2032-02-29")
 
     def test_1_1_without_a_date_both_dates_or_a_bad_one_is_refused(self):
-        self.refused("needs athanor_support_end or athanor_release_date", release_version="1.1.0")
-        self.refused("not both", release_version="1.1.0", support_end="2031-12-31", release_date="2026-12-31")
+        self.refused("needs athanor_support_end or athanor_market_date", release_version="1.1.0")
+        self.refused("not both", release_version="1.1.0", support_end="2031-12-31", market_date="2026-12-31")
         self.refused("invalid athanor_support_end", release_version="1.1.0", support_end="2031-02-30")
-        self.refused("invalid athanor_release_date", release_version="1.1.0", release_date="2026-13-01")
+        self.refused("invalid athanor_market_date", release_version="1.1.0", market_date="2026-13-01")
 
     def test_a_malformed_version_is_refused(self):
         for version in ("v1.1", "1", "1.1-rc1", "latest"):

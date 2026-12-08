@@ -59,11 +59,14 @@ rm -rf %{buildroot}/etc/tmpfiles.d
 # BEGIN SUPPORT_END
 # The end of the support period in os-release (ADR-0081, #1662), from release 1.1 on (ADR-0151).
 # The release build passes --define "athanor_release_version X.Y[.Z]" and either
-# --define "athanor_support_end YYYY-MM-DD" or --define "athanor_release_date YYYY-MM-DD", five
-# years before the end. A build without a version, or before 1.1, writes none and refuses a date.
+# --define "athanor_support_end YYYY-MM-DD" or --define "athanor_market_date YYYY-MM-DD": the date
+# the product line was placed on the market (1.0's for every 1.x, doc_pipeline.md PQ7), five years
+# before the end. A build without a version, or before 1.1, writes none and refuses a date.
+# The defines change the package but not athanor_content: the tooling that passes them must put
+# them in the Release too, or two builds share one NEVRA.
 release_version="%{?athanor_release_version}"
 support_end="%{?athanor_support_end}"
-release_date="%{?athanor_release_date}"
+market_date="%{?athanor_market_date}"
 valid_date() {
     printf '%%s' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' && [ "$(date -u -d "$1" +%%F 2>&1)" = "$1" ]
 }
@@ -80,22 +83,22 @@ if [ -n "$release_version" ]; then
     fi
 fi
 if [ "$writes_end" = false ]; then
-    if [ -n "$support_end$release_date" ]; then
+    if [ -n "$support_end$market_date" ]; then
         echo "athanor-base-config: SUPPORT_END starts with release 1.1 (ADR-0151), not '${release_version:-no version}'" >&2
         exit 1
     fi
 else
-    if [ -n "$support_end" ] && [ -n "$release_date" ]; then
-        echo "athanor-base-config: pass athanor_support_end or athanor_release_date, not both" >&2
+    if [ -n "$support_end" ] && [ -n "$market_date" ]; then
+        echo "athanor-base-config: pass athanor_support_end or athanor_market_date, not both" >&2
         exit 1
     fi
-    if [ -n "$release_date" ]; then
-        if ! valid_date "$release_date"; then
-            echo "athanor-base-config: invalid athanor_release_date '$release_date' (expected YYYY-MM-DD)" >&2
+    if [ -n "$market_date" ]; then
+        if ! valid_date "$market_date"; then
+            echo "athanor-base-config: invalid athanor_market_date '$market_date' (expected YYYY-MM-DD)" >&2
             exit 1
         fi
-        year=$(printf '%%s' "$release_date" | cut -d- -f1)
-        month_day=$(printf '%%s' "$release_date" | cut -d- -f2-)
+        year=$(printf '%%s' "$market_date" | cut -d- -f1)
+        month_day=$(printf '%%s' "$market_date" | cut -d- -f2-)
         end_year=$((year + 5))
         # Five years after 29 February is 28 February when that year has no 29th.
         if [ "$month_day" = "02-29" ] && ! valid_date "$end_year-02-29"; then
@@ -104,7 +107,7 @@ else
         support_end="$end_year-$month_day"
     fi
     if [ -z "$support_end" ]; then
-        echo "athanor-base-config: release $release_version needs athanor_support_end or athanor_release_date (ADR-0081)" >&2
+        echo "athanor-base-config: release $release_version needs athanor_support_end or athanor_market_date (ADR-0081)" >&2
         exit 1
     fi
     if ! valid_date "$support_end"; then
