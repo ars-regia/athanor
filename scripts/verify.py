@@ -484,18 +484,24 @@ def alert_jobs(jobs):
 def alert_job_problems(name, jobs, event):
     """What keeps the alert jobs of workflow NAME from reporting every job of a run of EVENT: none
     uses the action, one has an `if` other than `always() && !cancelled() && github.event_name ==
-    '<event>'` (a superseded run is cancelled and is not a failure), one is not on a hosted
-    runner, one sets continue-on-error or puts an `if` on its alert step, or a job is needed by none of them."""
+    '<event>'` (or the combined schedule-or-push form when a workflow alerts on both), one is not
+    on a hosted runner, one sets continue-on-error or puts an `if` on its alert step, or a job
+    is needed by none of them."""
     alerts = alert_jobs(jobs)
     if not alerts:
         return [f"{name}: no job uses {ALERT_ACTION}, which a run on {event} needs (PL51)"]
     problems = []
     covered = set(alerts)
+    allowed_single = f"always() && !cancelled() && github.event_name == '{event}'"
+    allowed = {
+        allowed_single,
+        "always() && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push')",
+        "always() && !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule')",
+    }
     for job_id, job in alerts.items():
         condition = re.sub(r"\s+", " ", re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(job.get("if", "")))).strip()
-        allowed = f"always() && !cancelled() && github.event_name == '{event}'"
-        if condition != allowed:
-            problems.append(f"{name}: alert job {job_id} has the if {condition!r}, not {allowed!r} (PL51)")
+        if condition not in allowed:
+            problems.append(f"{name}: alert job {job_id} has the if {condition!r}, not {allowed_single!r} (PL51)")
         if not GITHUB_HOSTED.match(str(job.get("runs-on", ""))):
             problems.append(f"{name}: alert job {job_id} is not on a GitHub-hosted runner (PL51)")
         if "continue-on-error" in job:
@@ -518,8 +524,9 @@ def alert_job_problems(name, jobs, event):
 # ADR-0146: each build the merge queue skips (QUEUE_SKIPS of scripts/ci/changes.py) names the
 # workflow whose push run on iso-v0 covers it and alerts on failure, or None with the reason.
 QUEUE_COVERED_BY = {
-    "kernel": (None, "built once at the pull request head and published from that build on the "
-                     "push (ADR-0110); the Orchestrator has no push alert yet (#1353 follow-up)"),
+    "kernel": ("athanor-forge-orchestrator.yml",
+               "built once at the pull request head and published from that build on the push "
+               "(ADR-0110); the Orchestrator's push run alerts on failure"),
     "shell": ("shell-surfaces.yml", "the push run on iso-v0 builds the merged base and alerts"),
 }
 
@@ -10276,6 +10283,234 @@ def check_implicit_panics():
     for problem in problems:
         r.fail(problem)
     return r
+
+
+# --------------------------------------------------------------------------- #
+# missing-docs — undocumented public items per library crate do not grow
+# --------------------------------------------------------------------------- #
+
+MISSING_DOCS_LINT = "missing_docs"
+MISSING_DOCS_BUDGET = "scripts/ci/missing-docs.txt"
+MISSING_DOCS_RUNS = (
+    ["--workspace", "--exclude", "athanor-preview-render", "--lib"],
+)
+MISSING_DOCS_CARGO = "ATHANOR_MISSING_DOCS_CARGO"
+
+# Existing `#[allow(missing_docs)]` sites on wayland-scanner generated protocol modules (#1722).
+# Any new `allow(missing_docs)` or `expect(missing_docs)` fails the check; the list only goes down.
+MISSING_DOCS_ALLOW = {
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/a11y.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/dock_overlap.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/fixture.rs": 8,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/fixture/wave2b.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/keyboard_group.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/material.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/toplevel_state.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/touchpad_switch.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/wl_drm.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/workspace_manager.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/workspace_tiling.rs": 1,
+    "system/athanor-sulphur-client/src/protocols.rs": 1,
+}
+MISSING_DOCS_ALLOW_RE = re.compile(r"#!?\s*\[[^\]]*\b(?:allow|expect)\s*\([^)]*\bmissing_docs\b", re.DOTALL)
+
+
+def _parse_crate_budget(text, budget_path):
+    """{crate: count} of a budget file: one `crate count` line per crate, `#` comments."""
+    budget = {}
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        name, _, count = line.partition(" ")
+        if not count.strip().isdigit() or name in budget:
+            raise ValueError(f"{budget_path}:{n}: not one `crate count` line per crate: {line}")
+        budget[name] = int(count)
+    return budget
+
+
+def missing_docs_budget(text):
+    """{crate: count} of `scripts/ci/missing-docs.txt`."""
+    return _parse_crate_budget(text, MISSING_DOCS_BUDGET)
+
+
+def missing_docs_counts(lines):
+    """({crate: hits}, problems) of the JSON lines of `cargo clippy --lib -- --force-warn missing_docs`."""
+    counts, seen, problems, finished = {}, set(), [], 0
+    for line in lines:
+        if not line.startswith("{"):
+            continue
+        msg = json.loads(line)
+        if msg.get("reason") == "build-script-executed":
+            hidden = sorted({key for key, _ in msg.get("env") or [] if implicit_panic_env_key(key)})
+            if hidden:
+                problems.append(f"{package_crate(msg.get('package_id', ''))}: its build script sets "
+                                f"{', '.join(hidden)}, which changes what clippy is run with")
+            continue
+        if msg.get("reason") == "build-finished":
+            finished += 1
+            if msg.get("success") is not True:
+                problems.append("a clippy run did not succeed, so its crates were not all counted")
+            continue
+        package = msg.get("package_id", "")
+        if not package.startswith("path+") or "/vendor/" in package:
+            continue
+        crate = package_crate(package)
+        counts.setdefault(crate, 0)
+        lint = ((msg.get("message") or {}).get("code") or {}).get("code")
+        if msg.get("reason") != "compiler-message" or lint != MISSING_DOCS_LINT:
+            continue
+        spans = [(s["file_name"], s["line_start"], s["column_start"])
+                 for s in msg["message"]["spans"] if s.get("is_primary")]
+        key = (crate, *spans[:1])
+        if key not in seen:
+            seen.add(key)
+            counts[crate] += 1
+    if not finished:
+        problems.append("no clippy run finished")
+    return counts, problems
+
+
+def missing_docs_problems(counts, budget):
+    """(problems, notes) of the measured `counts` against `budget`."""
+    problems, notes = [], []
+    for crate in sorted(counts.keys() | budget.keys()):
+        have, allowed = counts.get(crate), budget.get(crate)
+        if have is None:
+            problems.append(f"{crate}: in {MISSING_DOCS_BUDGET} but built by no clippy run: remove its line")
+        elif allowed is None:
+            problems.append(f"{crate}: {have} missing_docs warnings and no line in {MISSING_DOCS_BUDGET}")
+        elif have > allowed:
+            problems.append(f"{crate}: {have} missing_docs warnings over the budget of {allowed}: "
+                            f"document the new public items")
+        elif have < allowed:
+            problems.append(f"{crate}: {have} missing_docs warnings under the budget of {allowed}: "
+                            f"lower its line in {MISSING_DOCS_BUDGET} to {have}")
+    return problems, notes
+
+
+def missing_docs_raises(budget, base):
+    """The crates whose line `budget` raises over `base`: the budget only goes down."""
+    return [f"{crate}: {MISSING_DOCS_BUDGET} raises its budget from {base[crate]} to {n}"
+            for crate, n in sorted(budget.items()) if n > base.get(crate, n)]
+
+
+def missing_docs_dropped(budget, base, crates):
+    """The crates whose line `budget` drops from `base` while their crate is still in `crates`."""
+    found = [f"{crate}: {MISSING_DOCS_BUDGET} drops its line of {base[crate]} while the crate is still in the tree"
+             for crate in sorted(base.keys() - budget.keys()) if crate in crates]
+    dropped = {crate: base[crate] for crate in base.keys() - budget.keys()}
+    added = {crate: budget[crate] for crate in budget.keys() - base.keys()}
+    if dropped and sum(added.values()) > sum(dropped.values()):
+        found.append(f"{', '.join(sorted(added))}: {MISSING_DOCS_BUDGET} adds {sum(added.values())} where it drops "
+                     f"{sum(dropped.values())} ({', '.join(sorted(dropped))}): a rename keeps at most the old count")
+    return found
+
+
+def missing_docs_unlisted(budget, lib_members):
+    """The workspace library `lib_members` with no line in `budget`: each has one, zero included."""
+    return [f"{crate}: a workspace library crate with no line in {MISSING_DOCS_BUDGET}: add it at its measured count"
+            for crate in sorted(lib_members - budget.keys())]
+
+
+def missing_docs_allows(root, tracked):
+    """Tracked `.rs` files under RS_DIRS (excluding `/vendor/`) whose `allow(missing_docs)` or
+    `expect(missing_docs)` count differs from `MISSING_DOCS_ALLOW`."""
+    found = []
+    for path in sorted(tracked):
+        if not path.endswith(".rs") or "/vendor/" in path or not any(path.startswith(f"{d}/") for d in RS_DIRS):
+            continue
+        try:
+            text = read(root / path)
+        except OSError as e:
+            found.append(f"{path}: cannot be read: {e}")
+            continue
+        have = len(MISSING_DOCS_ALLOW_RE.findall(without_literals(text)))
+        allowed = MISSING_DOCS_ALLOW.get(path, 0)
+        if have > allowed:
+            found.append(f"{path}: {have} allow/expect(missing_docs) where MISSING_DOCS_ALLOW lists {allowed}: "
+                         f"document the items instead of allowing missing_docs")
+        elif have < allowed:
+            found.append(f"{path}: {have} allow/expect(missing_docs) where MISSING_DOCS_ALLOW lists {allowed}: "
+                         f"lower or remove its entry in MISSING_DOCS_ALLOW")
+    for path in sorted(MISSING_DOCS_ALLOW.keys() - set(tracked)):
+        found.append(f"{path}: listed in MISSING_DOCS_ALLOW but not in the tree: remove its entry")
+    return found
+
+
+def workspace_lib_crates(root=None):
+    """{package name: directory} of the workspace members that define a library target."""
+    root = root or ROOT
+    crates = {}
+    for member in tomllib.loads(read(root / "Cargo.toml"))["workspace"]["members"]:
+        d = root / member
+        doc = tomllib.loads(read(d / "Cargo.toml"))
+        if "lib" in doc or (d / "src" / "lib.rs").exists():
+            crates[doc["package"]["name"]] = d
+    return crates
+
+
+@check("missing-docs", "Missing documentation comments per library crate do not grow")
+def check_missing_docs():
+    r = Result()
+    try:
+        budget = missing_docs_budget(read(ROOT / MISSING_DOCS_BUDGET))
+        crates = workspace_lib_crates()
+    except (OSError, ValueError, KeyError) as e:
+        r.fail(str(e))
+        return r
+    members = set(crates)
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True)
+    if listed.returncode:
+        r.fail(f"git ls-files failed: {listed.stderr.strip()}")
+        return r
+    tracked = [f for f in listed.stdout.split("\0") if f]
+    for problem in implicit_panic_configs(ROOT, tracked) + missing_docs_allows(ROOT, tracked):
+        r.fail(problem)
+    for problem in missing_docs_unlisted(budget, members):
+        r.fail(problem)
+    if BASE_REF is not None:
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{MISSING_DOCS_BUDGET}"],
+                               capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        try:
+            if shown.returncode == 0:
+                base = missing_docs_budget(shown.stdout)
+                for problem in missing_docs_raises(budget, base) + missing_docs_dropped(budget, base, local_crates()):
+                    r.fail(problem)
+            elif "does not exist" not in shown.stderr and "but not in" not in shown.stderr:
+                r.fail(f"git show {BASE_REF}:{MISSING_DOCS_BUDGET}: {shown.stderr.strip()}")
+        except ValueError as e:
+            r.fail(f"{BASE_REF}: {e}")
+    cargo = os.environ.get(MISSING_DOCS_CARGO)
+    if not cargo:
+        r.note(f"clippy not run, only the budget read: {MISSING_DOCS_CARGO}=\"bash forge/test/shell/rig.sh "
+               f"cargo\" measures it")
+        return r
+    lines = []
+    for run in MISSING_DOCS_RUNS:
+        args = [*cargo.split(), "clippy", "--locked", *run, "--all-features", "--message-format=json",
+                "--", "--force-warn", MISSING_DOCS_LINT]
+        try:
+            p = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, text=True, env=implicit_panic_env(os.environ))
+        except OSError as e:
+            r.fail(f"{' '.join(args)}: {e}")
+            return r
+        if p.returncode != 0:
+            r.fail(f"{' '.join(args)}: exit {p.returncode}")
+            return r
+        lines += p.stdout.split("\n")
+    try:
+        counts, problems = missing_docs_counts(lines)
+    except (ValueError, KeyError, TypeError) as e:
+        r.fail(f"clippy's JSON could not be read: {e!r}")
+        return r
+    if not problems:
+        problems, notes = missing_docs_problems(counts, budget)
+        r.notes += notes
+    for problem in problems:
+        r.fail(problem)
+    return r
+
 
 # --------------------------------------------------------------------------- #
 # panic-hook — a shipped program logs its panic before it aborts

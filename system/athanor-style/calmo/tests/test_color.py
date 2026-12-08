@@ -94,10 +94,14 @@ class TokensTest(unittest.TestCase):
 
     def test_a_preset_replaces_the_accent_and_its_ink(self):
         purple = tk.presets(self.tokens)["purple"]
-        palette = tk.colors(self.tokens, "dark", purple)
-        self.assertEqual(palette["acc"], purple)
-        self.assertEqual(color.to_hex(palette["acc_ink"]), "#ffffff")
-        self.assertEqual(color.to_hex(palette["acc_fg"]), "#a555c1")
+        light = tk.colors(self.tokens, "light", purple)
+        self.assertEqual(light["acc"], purple)
+        self.assertEqual(color.to_hex(light["acc_ink"]), "#ffffff")
+        self.assertEqual(color.to_hex(light["acc_fg"]), "#9141ac")
+        dark = tk.colors(self.tokens, "dark", purple)
+        self.assertEqual(dark["acc"], purple)
+        self.assertEqual(color.to_hex(dark["acc_ink"]), "#ffffff")
+        self.assertEqual(color.to_hex(dark["acc_fg"]), "#a555c1")
 
 
 if __name__ == "__main__":
