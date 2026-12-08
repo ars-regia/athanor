@@ -80,6 +80,8 @@ def problems(overrides=None):
     with tempfile.TemporaryDirectory() as d:
         root = pathlib.Path(d)
         for path, text in files.items():
+            if text is None:
+                continue
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text(text)
         return verify.default_apps_problems(root)
@@ -129,3 +131,14 @@ class DefaultAppsTest(unittest.TestCase):
         found = problems({"forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec": spec_text})
         self.assertEqual(len(found), 1, found)
         self.assertIn("athanor-mimeapps.list", found[0])
+
+    def test_missing_packages_json_fails(self):
+        found = problems({"forge/config/packages.json": None})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("forge/config/packages.json: missing required file", found[0])
+
+    def test_bazaar_row_without_custom_packages_fails(self):
+        pkgs = {k: v for k, v in SAMPLE_PACKAGES.items() if k != "custom_packages"}
+        found = problems({"forge/config/packages.json": json.dumps(pkgs)})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("bazaar", found[0])

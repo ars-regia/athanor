@@ -11333,7 +11333,7 @@ def default_apps_problems(root=None):
     mime_path = root / "forge/specs/athanor-desktop-ui/SOURCES/usr/share/applications/athanor-mimeapps.list"
     pkg_path = root / "forge/config/packages.json"
 
-    for p in (doc_path, spec_path, mime_path):
+    for p in (doc_path, spec_path, mime_path, pkg_path):
         if not p.is_file():
             problems.append(f"{p.relative_to(root).as_posix()}: missing required file")
     if problems:
@@ -11355,14 +11355,14 @@ def default_apps_problems(root=None):
     assigned_desktops = {d for ds in mime_map.values() for d in ds}
     allowed_desktops = set()
 
-    pkg_data = json.loads(read(pkg_path)) if pkg_path.is_file() else {}
+    pkg_data = json.loads(read(pkg_path))
     upstream_pkgs = set(pkg_data.get("upstream_desktop", [])) | set(pkg_data.get("upstream_media", []))
     custom_pkgs = set(pkg_data.get("custom_packages", []))
 
     for use, default, channel, replaces, note in rows:
         app_key = default.split(",", 1)[0].strip()
         if app_key == "Bazaar":
-            if custom_pkgs and "bazaar" not in custom_pkgs:
+            if "bazaar" not in custom_pkgs:
                 problems.append("forge/config/packages.json: custom_packages does not list bazaar")
         elif app_key in _DEFAULT_APP_RPMS:
             for rpm in _DEFAULT_APP_RPMS[app_key]:
