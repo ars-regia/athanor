@@ -3092,51 +3092,42 @@ impl App {
             focused.is_some_and(|(ui, id)| matches!(ui.widget(id).kind, Kind::TextArea(_)));
         if !once_per_press(event.keysym, self.modifiers.ctrl, in_field, in_area) {
             self.shell.grab.repeat();
-            self.key(event);
+            self.key(event, true);
             self.shell.grab.key(None);
         }
     }
 
-    fn key(&mut self, event: KeyEvent) {
+    /// A key pressed, or `repeat`ed as it is held down: a repeat fires no accelerator, which
+    /// acts once per press.
+    fn key(&mut self, event: KeyEvent, repeat: bool) {
         if self.record(&event, true) {
             return;
         }
-        let mut key = match event.keysym {
-            Keysym::Tab if self.modifiers.shift => Key::BackTab,
-            Keysym::Tab => Key::Tab,
-            Keysym::ISO_Left_Tab => Key::BackTab,
-            Keysym::Left if self.modifiers.shift => Key::SelectLeft,
-            Keysym::Right if self.modifiers.shift => Key::SelectRight,
-            Keysym::Left if self.modifiers.ctrl => Key::ControlLeft,
-            Keysym::Right if self.modifiers.ctrl => Key::ControlRight,
-            Keysym::Up if self.modifiers.ctrl => Key::ControlUp,
-            Keysym::Down if self.modifiers.ctrl => Key::ControlDown,
-            Keysym::Left => Key::Left,
-            Keysym::Right => Key::Right,
-            Keysym::a | Keysym::A if self.modifiers.ctrl => Key::SelectAll,
-            Keysym::c | Keysym::C if self.modifiers.ctrl => Key::Copy,
-            Keysym::x | Keysym::X if self.modifiers.ctrl => Key::Cut,
-            Keysym::v | Keysym::V if self.modifiers.ctrl => Key::Paste,
-            Keysym::Up => Key::Up,
-            Keysym::Down => Key::Down,
-            Keysym::Home => Key::Home,
-            Keysym::End => Key::End,
-            Keysym::Page_Up => Key::PageUp,
-            Keysym::Page_Down => Key::PageDown,
-            Keysym::Return | Keysym::KP_Enter => Key::Enter,
-            Keysym::BackSpace => Key::Backspace,
-            Keysym::Delete => Key::Delete,
-            Keysym::Escape => Key::Escape,
-            Keysym::F10 if self.modifiers.shift => Key::Menu,
-            Keysym::Menu => Key::Menu,
-            _ => match event.utf8 {
-                Some(text) if !text.chars().any(char::is_control) => Key::Text(text),
-                Some(text) => return forget(&mut Key::Text(text)),
-                None => return,
+        let modifiers = KeyModifiers::from(self.modifiers);
+        let base_keysym = self.shell.layouts.base(event.raw_code, event.keysym);
+        let accel = crate::accelerator::key_from_keysym(base_keysym)
+            .or_else(|| crate::accelerator::key_from_keysym(event.keysym))
+            .map(|k| crate::Accelerator::new(modifiers, k));
+        // Alt and Super leave a named key what it is, for a widget when no accelerator takes the
+        // chord (`Ui::press_key`).
+        let mut key = match named_key(event.keysym, self.modifiers.ctrl, self.modifiers.shift) {
+            Some(key) => Some(key),
+            None => match event.utf8 {
+                Some(text) if !self.modifiers.ctrl && !text.chars().any(char::is_control) => {
+                    Some(Key::Text(text))
+                }
+                Some(text) => {
+                    forget(&mut Key::Text(text));
+                    None
+                }
+                None => None,
             },
         };
+        if key.is_none() && accel.is_none() {
+            return;
+        }
         self.hide_tooltip();
-        if key == Key::Escape
+        if key == Some(Key::Escape)
             && self
                 .shell
                 .popup
@@ -3148,27 +3139,42 @@ impl App {
         // An open menu takes the keys, whichever of the application's surfaces the compositor
         // sends them to, and a blocked window's topmost dialog takes them from it.
         let Some(id) = self.key_receiver() else {
-            return forget(&mut key);
+            if let Some(ref mut k) = key {
+                forget(k);
+            }
+            return;
         };
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
         if let Some(ui) = self.shell.ui_mut(id) {
             ui.quiet_focus = None;
         }
-        let modifiers = KeyModifiers::from(self.modifiers);
-        let arrow = key.control_arrow();
-        if self.shell.get_mut(id).is_some()
-            && self
-                .application
-                .key(&mut self.shell, id, arrow.as_ref().unwrap_or(&key), modifiers)
-        {
-            self.changed(id, None);
-            return forget(&mut key);
+        if let Some(ref mut k) = key {
+            let arrow = k.control_arrow();
+            if self.shell.get_mut(id).is_some()
+                && self
+                    .application
+                    .key(&mut self.shell, id, arrow.as_ref().unwrap_or(k), modifiers)
+            {
+                self.changed(id, None);
+                return forget(k);
+            }
         }
         let Some(surface) = self.shell.get_mut(id) else {
-            return forget(&mut key);
+            if let Some(ref mut k) = key {
+                forget(k);
+            }
+            return;
         };
+        // A held chord whose press an accelerator took repeats nothing, not the bare key either.
+        if repeat && accel.as_ref().is_some_and(|a| surface.ui.accelerator_takes_first(a)) {
+            if let Some(ref mut k) = key {
+                forget(k);
+            }
+            return;
+        }
+        let accel = accel.filter(|_| !repeat);
         let before = surface.ui.focus();
-        let event = surface.ui.key(key);
+        let event = surface.ui.press_key(key, accel);
         let after = surface.ui.focus();
         let tip = after.filter(|&w| surface.ui.tooltip(w).is_some());
         self.changed(id, event);
@@ -3604,7 +3610,7 @@ impl KeyboardHandler for App {
     ) {
         self.shell.grab.key(Some(serial));
         self.shell.input_surface = self.keyboard_focus;
-        self.key(event);
+        self.key(event, false);
         self.shell.grab.key(None);
     }
 
@@ -3836,6 +3842,41 @@ fn activate(
     true
 }
 
+/// The key a named keysym gives the focused widget, whatever Ctrl, Alt and Super add; `None`
+/// for one whose text decides.
+fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
+    Some(match keysym {
+        Keysym::Tab if shift => Key::BackTab,
+        Keysym::Tab => Key::Tab,
+        Keysym::ISO_Left_Tab => Key::BackTab,
+        Keysym::Left if shift => Key::SelectLeft,
+        Keysym::Right if shift => Key::SelectRight,
+        Keysym::Left if ctrl => Key::ControlLeft,
+        Keysym::Right if ctrl => Key::ControlRight,
+        Keysym::Up if ctrl => Key::ControlUp,
+        Keysym::Down if ctrl => Key::ControlDown,
+        Keysym::Left => Key::Left,
+        Keysym::Right => Key::Right,
+        Keysym::a | Keysym::A if ctrl => Key::SelectAll,
+        Keysym::c | Keysym::C if ctrl => Key::Copy,
+        Keysym::x | Keysym::X if ctrl => Key::Cut,
+        Keysym::v | Keysym::V if ctrl => Key::Paste,
+        Keysym::Up => Key::Up,
+        Keysym::Down => Key::Down,
+        Keysym::Home => Key::Home,
+        Keysym::End => Key::End,
+        Keysym::Page_Up => Key::PageUp,
+        Keysym::Page_Down => Key::PageDown,
+        Keysym::Return | Keysym::KP_Enter => Key::Enter,
+        Keysym::BackSpace => Key::Backspace,
+        Keysym::Delete => Key::Delete,
+        Keysym::Escape => Key::Escape,
+        Keysym::F10 if shift => Key::Menu,
+        Keysym::Menu => Key::Menu,
+        _ => return None,
+    })
+}
+
 /// Whether a key held down acts only at its press, not as it repeats: Enter outside a text
 /// area and Space outside a field, which activate, Ctrl+C, Ctrl+X and Ctrl+V, which copy, cut
 /// and paste once per press, the Menu key and F10, which open a context menu, and Escape, which
@@ -3843,7 +3884,7 @@ fn activate(
 fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> bool {
     match keysym {
         Keysym::Return | Keysym::KP_Enter => !in_area,
-        Keysym::space => !in_field,
+        Keysym::space => !in_field || ctrl,
         Keysym::c | Keysym::C | Keysym::x | Keysym::X | Keysym::v | Keysym::V => ctrl,
         // The field's menu takes the keys once open: a repeat would reach it as a context-menu
         // event of the item in focus.
@@ -4222,6 +4263,22 @@ mod tests {
     fn the_loop_does_not_block_while_a_surface_is_queued() {
         assert_eq!(wait(true), Some(std::time::Duration::ZERO));
         assert_eq!(wait(false), None);
+    }
+
+    #[test]
+    fn named_keys_reach_the_widget_whatever_alt_and_super_do() {
+        // With Alt or Super held, Tab, Enter and Escape once reached nothing.
+        assert_eq!(named_key(Keysym::Tab, false, false), Some(Key::Tab));
+        assert_eq!(named_key(Keysym::Tab, false, true), Some(Key::BackTab));
+        assert_eq!(named_key(Keysym::Return, false, false), Some(Key::Enter));
+        assert_eq!(named_key(Keysym::KP_Enter, false, false), Some(Key::Enter));
+        assert_eq!(named_key(Keysym::Escape, false, false), Some(Key::Escape));
+        assert_eq!(named_key(Keysym::Left, false, false), Some(Key::Left));
+        assert_eq!(named_key(Keysym::a, true, false), Some(Key::SelectAll));
+        // Ctrl+Tab moves focus as Tab does, out of a text area too; a letter is its text.
+        assert_eq!(named_key(Keysym::Tab, true, false), Some(Key::Tab));
+        assert_eq!(named_key(Keysym::ISO_Left_Tab, true, true), Some(Key::BackTab));
+        assert_eq!(named_key(Keysym::f, false, false), None);
     }
 
     #[test]

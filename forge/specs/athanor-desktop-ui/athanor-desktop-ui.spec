@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name:           athanor-desktop-ui
 Version:        1.0.0
-Release:        15%{?athanor_content}%{?dist}
+Release:        16%{?athanor_content}%{?dist}
 Summary:        Athanor OS Desktop UI configurations
 License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
@@ -18,10 +18,19 @@ Requires: wl-clipboard
 Requires: brightnessctl
 Requires: playerctl
 Requires:       wireplumber nautilus ptyxis gnome-text-editor gnome-disk-utility firefox
+Requires:       loupe
+Requires:       papers-thumbnailer
+Requires:       showtime
+Requires:       gstreamer1-plugin-libav
+Requires:       decibels
+Requires:       gnome-calculator
+Requires:       gnome-system-monitor
+Requires:       gnome-font-viewer
+Requires:       snapshot
 
 %description
 Runtime dependencies of the Athanor OS desktop (clipboard, screenshot, brightness,
-media and audio tools) and the Firefox policy.
+media and audio tools, default applications), MIME defaults, and the Firefox policy.
 
 %prep
 # Nothing to prep
@@ -36,10 +45,22 @@ mkdir -p %{buildroot}/usr/lib/systemd/user
 mkdir -p %{buildroot}/usr/lib64/firefox/distribution
 cp -p %{_sourcedir}/usr/lib64/firefox/distribution/policies.json %{buildroot}/usr/lib64/firefox/distribution/
 
+mkdir -p %{buildroot}/usr/share/applications
+cp -p %{_sourcedir}/usr/share/applications/athanor-mimeapps.list %{buildroot}/usr/share/applications/
+
+mkdir -p %{buildroot}/usr/share/xdg-terminal-exec
+cp -p %{_sourcedir}/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list %{buildroot}/usr/share/xdg-terminal-exec/
+
 %files
 /usr/lib64/firefox/distribution/policies.json
+/usr/share/applications/athanor-mimeapps.list
+/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list
 
 %changelog
+* Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 1.0.0-16
+- Require the RPM default applications of doc_software.md decision 7, and ship
+  athanor-mimeapps.list and athanor-xdg-terminals.list (SWe, #1647)
+
 * Wed Oct 14 2026 Athanor Forge <forge@athanor.os> - 1.0.0-15
 - Drop 99-ddcutil-i2c.rules (doc_kernel_profile.md, section 14, boot ordering): it set
   GROUP="i2c", a group nothing defines, so udev logged "Unknown group 'i2c'" at every

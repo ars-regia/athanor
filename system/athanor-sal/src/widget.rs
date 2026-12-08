@@ -1,6 +1,7 @@
 //! The widget tree: a flat arena of widgets, laid out in logical pixels and mirrored in
 //! right-to-left.
 
+use crate::accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 use crate::focus;
 use crate::text::{keeps, printable, Brush, TextContext, TextField, TextStyle};
 use crate::theme::{Rgba, Theme, TitleBarStyle};
@@ -712,6 +713,11 @@ pub struct Widget {
     /// The width the last measure gave it, which an inline adds a fill share to: placing it
     /// again, as a scroll does, starts from this and never from the last placement.
     pub(crate) natural_w: f32,
+    /// The accelerator shown on a menu item and carried in the accessible tree: see
+    /// [`Ui::set_accelerator`].
+    pub(crate) accelerator: Option<Accelerator>,
+    /// The laid-out label of `accelerator`, drawn at the end edge of a menu item.
+    pub(crate) accel_text: Option<Layout<Brush>>,
 }
 
 impl Widget {
@@ -739,6 +745,8 @@ impl Widget {
             natural: false,
             slots: 0,
             natural_w: 0.0,
+            accelerator: None,
+            accel_text: None,
         }
     }
 
@@ -855,6 +863,8 @@ pub enum Event {
         /// Down when positive.
         dy: i32,
     },
+    /// A registered application accelerator was triggered (doc_own_stack.md SR11).
+    Accelerator(AcceleratorId),
 }
 
 /// A pointer button, as the driver maps it from the evdev codes.
@@ -867,6 +877,25 @@ pub enum PointerButton {
     Secondary,
     /// The middle button: it pastes the primary selection into a field.
     Middle,
+}
+
+/// What a widget's key handler decided: whether it took the key and any event it raised.
+pub(super) struct KeyOutcome {
+    taken: bool,
+    event: Option<Event>,
+}
+
+impl KeyOutcome {
+    pub(super) fn taken(event: Option<Event>) -> Self {
+        Self { taken: true, event }
+    }
+
+    pub(super) fn ignored() -> Self {
+        Self {
+            taken: false,
+            event: None,
+        }
+    }
 }
 
 /// What a field asks of the clipboards, which the driver takes with [`Ui::take_clips`] and
@@ -1096,6 +1125,17 @@ pub struct Ui {
     pub(crate) descendants: Vec<(WidgetId, WidgetId)>,
     /// The island whose fill points at the widget this popup opened from ([`Ui::set_arrow`]).
     pub(crate) arrow: Option<Arrow>,
+    /// Application accelerators registered on this window.
+    accelerators: Vec<RegisteredAccelerator>,
+    /// Next identifier for [`Ui::add_accelerator`].
+    next_accelerator: u64,
+}
+
+struct RegisteredAccelerator {
+    id: AcceleratorId,
+    scope: AcceleratorScope,
+    accelerator: Accelerator,
+    enabled: bool,
 }
 
 /// The arrow of an island marked by [`Ui::set_arrow`].
@@ -1150,6 +1190,8 @@ impl Ui {
             free: std::collections::BTreeSet::new(),
             descendants: Vec::new(),
             arrow: None,
+            accelerators: Vec::new(),
+            next_accelerator: 0,
         }
     }
 
@@ -2265,6 +2307,86 @@ impl Ui {
         widget.description.as_deref().or(widget.tooltip.as_deref())
     }
 
+    /// Registers an application `accelerator` in `scope` on this window (doc_own_stack.md SR11).
+    /// Returns its [`AcceleratorId`], which [`Event::Accelerator`] carries when triggered.
+    pub fn add_accelerator(
+        &mut self,
+        scope: AcceleratorScope,
+        accelerator: Accelerator,
+    ) -> AcceleratorId {
+        let id = AcceleratorId(self.next_accelerator);
+        // A u64 a window counts one by one does not come back to an id still registered.
+        self.next_accelerator = self.next_accelerator.wrapping_add(1);
+        self.accelerators.push(RegisteredAccelerator {
+            id,
+            scope,
+            accelerator,
+            enabled: true,
+        });
+        id
+    }
+
+    /// Removes the registered accelerator `id`, returning whether one was present.
+    pub fn remove_accelerator(&mut self, id: AcceleratorId) -> bool {
+        let before = self.accelerators.len();
+        self.accelerators.retain(|entry| entry.id != id);
+        self.accelerators.len() != before
+    }
+
+    /// Enables or disables the registered accelerator `id`, returning whether `id` was found.
+    pub fn set_accelerator_enabled(&mut self, id: AcceleratorId, enabled: bool) -> bool {
+        let Some(entry) = self.accelerators.iter_mut().find(|entry| entry.id == id) else {
+            return false;
+        };
+        entry.enabled = enabled;
+        true
+    }
+
+    /// Associates `accelerator` with widget `id` so a menu item shows it and the accessible tree
+    /// carries it as the item's shortcut (doc_own_stack.md SR11), returning whether `id` names a
+    /// widget of this `Ui`.
+    pub fn set_accelerator(&mut self, id: WidgetId, accelerator: Option<Accelerator>) -> bool {
+        let Some(widget) = self.widgets.get_mut(id) else {
+            return false;
+        };
+        widget.accelerator = accelerator;
+        widget.accel_text = None;
+        true
+    }
+
+    /// The accelerator associated with widget `id`, if any; `None` too when `id` names no widget.
+    pub fn accelerator(&self, id: WidgetId) -> Option<Accelerator> {
+        self.widgets.get(id).and_then(|widget| widget.accelerator)
+    }
+
+    /// Finds the enabled accelerator matching `accel` in the tightest active scope around the
+    /// current focus, checking [`AcceleratorScope::Subtree`] from focus up to the root before
+    /// [`AcceleratorScope::Window`].
+    fn match_accelerator(&self, accel: &Accelerator) -> Option<AcceleratorId> {
+        let mut cursor = self.focus;
+        while let Some(ancestor) = cursor {
+            if self.is_visible(ancestor) && self.is_sensitive(ancestor) {
+                if let Some(entry) = self.accelerators.iter().rev().find(|entry| {
+                    entry.enabled
+                        && entry.scope == AcceleratorScope::Subtree(ancestor)
+                        && entry.accelerator.matches(accel)
+                }) {
+                    return Some(entry.id);
+                }
+            }
+            cursor = self.widgets.get(ancestor).and_then(|w| w.parent);
+        }
+        self.accelerators
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.enabled
+                    && entry.scope == AcceleratorScope::Window
+                    && entry.accelerator.matches(accel)
+            })
+            .map(|entry| entry.id)
+    }
+
     /// Sets the text of widget `id` in `style`: a label, a button, a toggle, a check, a switch
     /// or a labelled button's shown text, from its next layout; a field keeps the body text.
     /// `false`, and nothing changes, for a scale that is not a finite number above zero and for
@@ -2817,10 +2939,25 @@ impl Ui {
                 let w = sizes.iter().map(|s| s.0).sum::<f32>() + spacing;
                 (w + 2.0 * pad, sizes.iter().map(|s| s.1).fold(0.0, f32::max) + pad)
             }
-            Kind::MenuItem(text) | Kind::ListRow(text) | Kind::ListHeading(text) => {
+            Kind::ListRow(text) | Kind::ListHeading(text) => {
                 let layout = self.text.layout(text, size, rtl, &style);
                 let wh = (layout.width() + 2.0 * pad, layout.height() + pad);
                 widget.text = Some(layout);
+                wh
+            }
+            Kind::MenuItem(text) => {
+                let layout = self.text.layout(text, size, rtl, &style);
+                let accel = widget
+                    .accelerator
+                    .map(|a| self.text.layout(&a.to_string(), size, rtl, &style));
+                let accel_w = accel.as_ref().map_or(0.0, |a| 2.0 * gap + a.width());
+                let accel_h = accel.as_ref().map_or(0.0, |a| a.height());
+                let wh = (
+                    layout.width() + 2.0 * pad + accel_w,
+                    layout.height().max(accel_h) + pad,
+                );
+                widget.text = Some(layout);
+                widget.accel_text = accel;
                 wh
             }
             // The mark's room at the start is the menu's to add, as every row of it takes it; a
@@ -2832,11 +2969,17 @@ impl Ui {
                     Mark::Check(_) | Mark::Radio(_) => 0.0,
                 };
                 let layout = self.text.layout(label, size, rtl, &style);
+                let accel = widget
+                    .accelerator
+                    .map(|a| self.text.layout(&a.to_string(), size, rtl, &style));
+                let accel_w = accel.as_ref().map_or(0.0, |a| 2.0 * gap + a.width());
+                let accel_h = accel.as_ref().map_or(0.0, |a| a.height());
                 let wh = (
-                    layout.width() + 2.0 * pad + arrow,
-                    mark_h.max(layout.height()) + pad,
+                    layout.width() + 2.0 * pad + arrow + accel_w,
+                    mark_h.max(layout.height()).max(accel_h) + pad,
                 );
                 widget.text = Some(layout);
+                widget.accel_text = accel;
                 wh
             }
             Kind::Check { label, .. }
@@ -3583,25 +3726,69 @@ impl Ui {
     /// shows the input method's preedit: the input method's to cancel, as GTK's input method
     /// filters keys before a dialog's bindings.
     pub fn key(&mut self, key: Key) -> Option<Event> {
+        self.press_key(Some(key), None)
+    }
+
+    /// Handles a key press with its [`Accelerator`] (if any): offers `key` to the focused widget
+    /// first, and fires a matching registered accelerator when the widget does not take the key
+    /// (doc_own_stack.md SR11).
+    ///
+    /// Tests call this directly without a compositor.
+    pub fn press_key(&mut self, key: Option<Key>, accelerator: Option<Accelerator>) -> Option<Event> {
         self.quiet_focus = None;
-        if key == Key::Escape && self.modal {
-            return (!self.composing()).then_some(Event::Window(WindowButton::Close));
+        if let Some(accel) = &accelerator {
+            if accelerator_first(accel) {
+                if let Some(id) = self.match_accelerator(accel) {
+                    return Some(Event::Accelerator(id));
+                }
+            }
         }
-        if key == Key::Escape {
-            return Some(Event::Escape);
+        let outcome = self.widget_key(key, accelerator.as_ref());
+        if outcome.taken {
+            return outcome.event;
         }
-        if let Some(done) = self.calendar_key(&key) {
-            return done;
+        accelerator
+            .as_ref()
+            .and_then(|accel| self.match_accelerator(accel))
+            .map(Event::Accelerator)
+    }
+
+    /// Whether a registered accelerator takes `accel` before the focused widget would read it.
+    pub(crate) fn accelerator_takes_first(&self, accel: &Accelerator) -> bool {
+        accelerator_first(accel) && self.match_accelerator(accel).is_some()
+    }
+
+    fn widget_key(&mut self, key: Option<Key>, accelerator: Option<&Accelerator>) -> KeyOutcome {
+        if let Some(Key::Escape) = key {
+            if self.modal {
+                let event = (!self.composing()).then_some(Event::Window(WindowButton::Close));
+                return KeyOutcome::taken(event);
+            }
+            return KeyOutcome::taken(Some(Event::Escape));
+        }
+        if let Some(k) = &key {
+            if let Some(done) = self.calendar_key(k) {
+                return KeyOutcome::taken(done);
+            }
         }
         // Outside a calendar, Ctrl leaves an arrow what it is.
-        let key = match key.control_arrow() {
-            Some(arrow) => arrow,
-            None => key,
-        };
+        let key = key.map(|k| k.control_arrow().unwrap_or(k));
         let focused = self.focus;
         if let Some(id) = focused {
             let multiline = matches!(self.widgets[id].kind, Kind::TextArea(_));
             if let Kind::Field(field) | Kind::TextArea(field) = &mut self.widgets[id].kind {
+                // A field keeps Ctrl+Z and Ctrl+Shift+Z (SR11) so window accelerators do not
+                // steal undo/redo while editing text.
+                if let Some(accel) = accelerator {
+                    let is_undo = accel.matches(&Accelerator::char('z').ctrl())
+                        || accel.matches(&Accelerator::char('z').ctrl().shift());
+                    if is_undo {
+                        return KeyOutcome::taken(None);
+                    }
+                }
+                let Some(key) = key else {
+                    return KeyOutcome::ignored();
+                };
                 let cx = &mut self.text;
                 let before = field.selection();
                 let edited = match &key {
@@ -3619,7 +3806,7 @@ impl Ui {
                         if field.set_peek(false) {
                             cx.forget_shown();
                         }
-                        return Some(Event::Activated(id));
+                        return KeyOutcome::taken(Some(Event::Activated(id)));
                     }
                     Key::Backspace => {
                         field.backspace(cx);
@@ -3671,8 +3858,8 @@ impl Ui {
                         }
                         false
                     }
-                    Key::Menu => return Some(Event::ContextMenu(id)),
-                    _ => return self.navigate(key),
+                    Key::Menu => return KeyOutcome::taken(Some(Event::ContextMenu(id))),
+                    _ => return self.navigate_key(key),
                 };
                 // A new selection is the primary selection, as in GTK's entries.
                 let selected = (field.selection() != before).then(|| field.selected_text());
@@ -3685,9 +3872,12 @@ impl Ui {
                 if let Key::Text(mut text) = key {
                     zeroize::Zeroize::zeroize(&mut text);
                 }
-                return edited.then_some(Event::Edited(id));
+                return KeyOutcome::taken(edited.then_some(Event::Edited(id)));
             }
         }
+        let Some(key) = key else {
+            return KeyOutcome::ignored();
+        };
         // Outside a field, Shift leaves an arrow what it is.
         let key = match key {
             Key::SelectLeft => Key::Left,
@@ -3709,11 +3899,12 @@ impl Ui {
                 let n = group.len();
                 let at = group.iter().position(|&r| r == id).unwrap_or(0);
                 let to = group[if forward { (at + 1) % n } else { (at + n - 1) % n }];
-                return if to == id && self.is_active(to) {
+                let event = if to == id && self.is_active(to) {
                     None
                 } else {
                     self.activate(to)
                 };
+                return KeyOutcome::taken(event);
             }
         }
         if let Some(id) = focused {
@@ -3722,15 +3913,15 @@ impl Ui {
                 // What is seen: Right moves the knob right, which is toward min when mirrored.
                 let along = if self.rtl { -1 } else { 1 };
                 return match key {
-                    Key::Right => self.step_value(id, along),
-                    Key::Left => self.step_value(id, -along),
-                    Key::Up => self.step_value(id, 1),
-                    Key::Down => self.step_value(id, -1),
-                    Key::PageUp => self.step_value(id, 10),
-                    Key::PageDown => self.step_value(id, -10),
-                    Key::Home => self.set_value(id, min),
-                    Key::End => self.set_value(id, max),
-                    key => self.navigate(key),
+                    Key::Right => KeyOutcome::taken(self.step_value(id, along)),
+                    Key::Left => KeyOutcome::taken(self.step_value(id, -along)),
+                    Key::Up => KeyOutcome::taken(self.step_value(id, 1)),
+                    Key::Down => KeyOutcome::taken(self.step_value(id, -1)),
+                    Key::PageUp => KeyOutcome::taken(self.step_value(id, 10)),
+                    Key::PageDown => KeyOutcome::taken(self.step_value(id, -10)),
+                    Key::Home => KeyOutcome::taken(self.set_value(id, min)),
+                    Key::End => KeyOutcome::taken(self.set_value(id, max)),
+                    key => self.navigate_key(key),
                 };
             }
         }
@@ -3746,19 +3937,20 @@ impl Ui {
             let to = match key {
                 // Past either end the focus leaves the list for the widget in that direction,
                 // if there is one, as GTK's ListBox does; it does not wrap round.
-                Key::Up if at == 0 => return self.navigate(Key::Up),
-                Key::Down if at == last => return self.navigate(Key::Down),
+                Key::Up if at == 0 => return self.navigate_key(Key::Up),
+                Key::Down if at == last => return self.navigate_key(Key::Down),
                 Key::Up => at - 1,
                 Key::Down => at + 1,
                 Key::Home => 0,
                 Key::End => last,
                 Key::PageUp | Key::PageDown => self.page(list, &rows, at, key == Key::PageDown),
-                key => return self.list_key(Some(id), key),
+                key => return self.list_key_outcome(Some(id), key),
             };
             let unmoved = to == at && self.selected(list) == Some(id);
-            return if unmoved { None } else { self.activate(rows[to]) };
+            let event = if unmoved { None } else { self.activate(rows[to]) };
+            return KeyOutcome::taken(event);
         }
-        self.list_key(focused, key)
+        self.list_key_outcome(focused, key)
     }
 
     /// The row a viewport above or below the middle of `rows[at]`, the viewport of the scroll
@@ -3779,13 +3971,16 @@ impl Ui {
         past.count().saturating_sub(1).min(rows.len().saturating_sub(1))
     }
 
-    /// What a key does on `focused` when no widget takes it for itself.
-    fn list_key(&mut self, focused: Option<WidgetId>, key: Key) -> Option<Event> {
+    /// Whether a widget took a key press and the event it raised, if any.
+    pub(super) fn list_key_outcome(&mut self, focused: Option<WidgetId>, key: Key) -> KeyOutcome {
         match key {
-            Key::Enter => focused.and_then(|id| self.activate(id)),
-            Key::Text(s) if s == " " => focused.and_then(|id| self.activate(id)),
-            Key::Menu => focused.map(Event::ContextMenu),
-            key => self.navigate(key),
+            Key::Enter => focused
+                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
+            Key::Text(s) if s == " " => focused
+                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
+            Key::Menu => focused
+                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(Some(Event::ContextMenu(id)))),
+            key => self.navigate_key(key),
         }
     }
 
@@ -3870,11 +4065,11 @@ impl Ui {
         widest
     }
 
-    fn navigate(&mut self, key: Key) -> Option<Event> {
+    pub(super) fn navigate_key(&mut self, key: Key) -> KeyOutcome {
         // GTK slides to a submenu on the right arrow and back on the left one, whatever the
         // direction of the text.
         if self.slides_on(&key) {
-            return self.focus.and_then(|id| self.activate(id));
+            return KeyOutcome::taken(self.focus.and_then(|id| self.activate(id)));
         }
         let next = match (key, self.menu()) {
             // Up and down cycle through a menu's items, as in GTK's menus.
@@ -3885,7 +4080,9 @@ impl Ui {
             (key @ (Key::Home | Key::End | Key::PageUp | Key::PageDown), Some(menu)) => {
                 let items = focus::items(self, menu);
                 // A menu with no item to focus, all insensitive say, keeps the focus where it is.
-                let last = items.len().checked_sub(1)?;
+                let Some(last) = items.len().checked_sub(1) else {
+                    return KeyOutcome::ignored();
+                };
                 let at = self.focus.and_then(|f| items.iter().position(|&i| i == f));
                 let to = match key {
                     Key::Home => 0,
@@ -3901,8 +4098,10 @@ impl Ui {
         };
         if next.is_some() {
             self.set_focus(next);
+            KeyOutcome::taken(None)
+        } else {
+            KeyOutcome::ignored()
         }
-        None
     }
 
     /// Whether the focused field shows the input method's preedit.
@@ -4083,6 +4282,13 @@ impl Ui {
 /// A field's context menu ([`Ui::field_menu`]): the menu, its edit items with the key each
 /// does, and a trusted password field's Show Text item with the state choosing it asks for.
 pub(crate) type FieldMenu = (Ui, Vec<(WidgetId, Key)>, Option<(WidgetId, bool)>);
+
+/// A widget binds no chord of Alt or Super, nor Ctrl+Tab, of its own: an accelerator of such a
+/// chord acts before the widget reads it as the bare key (Alt+Up in a list).
+fn accelerator_first(accel: &Accelerator) -> bool {
+    let m = accel.modifiers;
+    m.alt || m.logo || (m.ctrl && accel.key == AcceleratorKey::Tab)
+}
 
 #[cfg(test)]
 mod tests {
@@ -7101,6 +7307,217 @@ mod tests {
                     assert_eq!(w.x, c.x, "{rtl}: from the left edge");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_alt_chord_goes_to_its_accelerator_before_the_list_reads_the_bare_arrow() {
+        // The driver passes the bare key with the chord: Alt+Up as Key::Up and Alt+Up.
+        let (mut ui, [before, _, list, _], rows) = long_list(5, 400.0, false);
+        let parent = ui.add_accelerator(AcceleratorScope::Window, Accelerator::up().alt());
+        ui.set_focus(Some(before));
+        ui.key(Key::Tab);
+        ui.key(Key::Down);
+        assert_eq!(ui.key(Key::Down), Some(Event::Selected(rows[2])));
+        assert_eq!(
+            ui.press_key(Some(Key::Up), Some(Accelerator::up().alt())),
+            Some(Event::Accelerator(parent))
+        );
+        assert_eq!(ui.selected(list), Some(rows[2]), "the chord moved no selection");
+        // Held, the chord repeats nothing (the driver asks before passing the bare key).
+        assert!(ui.accelerator_takes_first(&Accelerator::up().alt()));
+        assert!(!ui.accelerator_takes_first(&Accelerator::down().alt()));
+        assert!(!ui.accelerator_takes_first(&Accelerator::up()));
+        // A chord no accelerator takes reaches the list as its bare key, as before SR11.
+        assert_eq!(
+            ui.press_key(Some(Key::Down), Some(Accelerator::down().alt())),
+            Some(Event::Selected(rows[3]))
+        );
+        // Without Alt the list takes the arrow first.
+        assert_eq!(
+            ui.press_key(Some(Key::Up), Some(Accelerator::up())),
+            Some(Event::Selected(rows[2]))
+        );
+    }
+
+    #[test]
+    fn window_accelerators_fire_when_focused_widget_does_not_take_the_key() {
+        let mut ui = Ui::new("Files", Theme::default(), false);
+        let btn = ui.add(Ui::ROOT, Kind::Button("Open".into()));
+        ui.layout();
+        ui.set_focus(Some(btn));
+
+        let chooser_keys = [
+            Accelerator::char('l').ctrl(),
+            Accelerator::char('h').ctrl(),
+            Accelerator::space().ctrl(),
+            Accelerator::up().alt(),
+            Accelerator::left().alt(),
+            Accelerator::right().alt(),
+            Accelerator::char('n').ctrl().shift(),
+            Accelerator::function(6),
+        ];
+        let ids: Vec<_> = chooser_keys
+            .iter()
+            .map(|&accel| (accel, ui.add_accelerator(AcceleratorScope::Window, accel)))
+            .collect();
+
+        for (accel, id) in ids {
+            assert_eq!(
+                ui.press_key(None, Some(accel)),
+                Some(Event::Accelerator(id)),
+                "accelerator {accel} should fire"
+            );
+        }
+        // Plain Enter is still taken by the focused button.
+        assert_eq!(
+            ui.press_key(Some(Key::Enter), Some(Accelerator::enter())),
+            Some(Event::Clicked(btn))
+        );
+    }
+
+    #[test]
+    fn focused_field_keeps_edit_keys_and_undo_redo_before_accelerators() {
+        let mut ui = Ui::new("Editor", Theme::default(), false);
+        let field = ui.field(Ui::ROOT, "Path", "/home");
+        let btn = ui.add(Ui::ROOT, Kind::Button("Go".into()));
+        ui.layout();
+
+        let ctrl_a = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('a').ctrl());
+        let ctrl_c = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('c').ctrl());
+        let ctrl_x = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('x').ctrl());
+        let ctrl_v = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('v').ctrl());
+        let ctrl_z = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('z').ctrl());
+        let ctrl_shift_z = ui.add_accelerator(
+            AcceleratorScope::Window,
+            Accelerator::char('z').ctrl().shift(),
+        );
+        let ctrl_l = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('l').ctrl());
+
+        ui.set_focus(Some(field));
+        assert_eq!(
+            ui.press_key(Some(Key::SelectAll), Some(Accelerator::char('a').ctrl())),
+            None
+        );
+        assert_eq!(
+            ui.press_key(Some(Key::Copy), Some(Accelerator::char('c').ctrl())),
+            None
+        );
+        assert_eq!(
+            ui.press_key(Some(Key::Cut), Some(Accelerator::char('x').ctrl())),
+            None
+        );
+        assert_eq!(
+            ui.press_key(Some(Key::Paste), Some(Accelerator::char('v').ctrl())),
+            None
+        );
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('z').ctrl())),
+            None
+        );
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('z').ctrl().shift())),
+            None
+        );
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('l').ctrl())),
+            Some(Event::Accelerator(ctrl_l))
+        );
+
+        // Outside a field, those accelerators reach the application.
+        ui.set_focus(Some(btn));
+        assert_eq!(
+            ui.press_key(Some(Key::SelectAll), Some(Accelerator::char('a').ctrl())),
+            Some(Event::Accelerator(ctrl_a))
+        );
+        assert_eq!(
+            ui.press_key(Some(Key::Copy), Some(Accelerator::char('c').ctrl())),
+            Some(Event::Accelerator(ctrl_c))
+        );
+        assert_eq!(
+            ui.press_key(Some(Key::Cut), Some(Accelerator::char('x').ctrl())),
+            Some(Event::Accelerator(ctrl_x))
+        );
+        assert_eq!(
+            ui.press_key(Some(Key::Paste), Some(Accelerator::char('v').ctrl())),
+            Some(Event::Accelerator(ctrl_v))
+        );
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('z').ctrl())),
+            Some(Event::Accelerator(ctrl_z))
+        );
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('z').ctrl().shift())),
+            Some(Event::Accelerator(ctrl_shift_z))
+        );
+    }
+
+    #[test]
+    fn subtree_scoped_accelerators_apply_only_inside_their_subtree_and_override_window_scope() {
+        let mut ui = Ui::new("Dual", Theme::default(), false);
+        let pane_a = ui.add(Ui::ROOT, Kind::Column);
+        let btn_a = ui.add(pane_a, Kind::Button("Left".into()));
+        let pane_b = ui.add(Ui::ROOT, Kind::Column);
+        let btn_b = ui.add(pane_b, Kind::Button("Right".into()));
+        ui.layout();
+
+        let win_r = ui.add_accelerator(AcceleratorScope::Window, Accelerator::char('r').ctrl());
+        let pane_a_r =
+            ui.add_accelerator(AcceleratorScope::Subtree(pane_a), Accelerator::char('r').ctrl());
+        let pane_b_space = ui.add_accelerator(
+            AcceleratorScope::Subtree(pane_b),
+            Accelerator::space().ctrl(),
+        );
+
+        ui.set_focus(Some(btn_a));
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('r').ctrl())),
+            Some(Event::Accelerator(pane_a_r))
+        );
+        assert_eq!(ui.press_key(None, Some(Accelerator::space().ctrl())), None);
+
+        ui.set_focus(Some(btn_b));
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::char('r').ctrl())),
+            Some(Event::Accelerator(win_r))
+        );
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::space().ctrl())),
+            Some(Event::Accelerator(pane_b_space))
+        );
+
+        assert!(ui.set_accelerator_enabled(pane_b_space, false));
+        assert_eq!(ui.press_key(None, Some(Accelerator::space().ctrl())), None);
+        assert!(ui.set_accelerator_enabled(pane_b_space, true));
+        assert_eq!(
+            ui.press_key(None, Some(Accelerator::space().ctrl())),
+            Some(Event::Accelerator(pane_b_space))
+        );
+        assert!(ui.remove_accelerator(pane_b_space));
+        assert_eq!(ui.press_key(None, Some(Accelerator::space().ctrl())), None);
+    }
+
+    #[test]
+    fn menu_item_grows_and_renders_with_accelerator_in_both_directions() {
+        for rtl in [false, true] {
+            let mut plain = Ui::new("Menu", Theme::default(), rtl);
+            let m1 = plain.add(Ui::ROOT, Kind::Menu);
+            plain.add(m1, Kind::MenuItem("Location".into()));
+            plain.layout();
+
+            let mut with_accel = Ui::new("Menu", Theme::default(), rtl);
+            let m2 = with_accel.add(Ui::ROOT, Kind::Menu);
+            let item = with_accel.add(m2, Kind::MenuItem("Location".into()));
+            let check = with_accel.menu_check(m2, "Hidden Files", true);
+            assert!(with_accel.set_accelerator(item, Some(Accelerator::char('l').ctrl())));
+            with_accel.set_accelerator(check, Some(Accelerator::char('h').ctrl()));
+            with_accel.layout();
+
+            assert!(
+                with_accel.widget(item).rect.w > plain.widget(m1).rect.w,
+                "rtl {rtl}: accelerator label widens menu item"
+            );
+            assert!(crate::render(&mut with_accel, 1.0).is_ok(), "rtl {rtl}");
         }
     }
 }

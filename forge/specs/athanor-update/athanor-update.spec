@@ -10,7 +10,7 @@ Summary:        Athanor system image updates and trust state
 License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
 
-BuildRequires:  rust cargo gcc systemd-rpm-macros
+BuildRequires:  rust cargo gcc systemd-rpm-macros gettext
 BuildRequires:  dbus-daemon
 # prlimit: the %check bounds a stub skopeo with the real one.
 BuildRequires:  util-linux
@@ -29,6 +29,13 @@ athanor-update-notify, and the templates and renderer of the container signature
 %build
 %set_build_flags
 cargo build --release --locked -p %{name} -p %{name}-notify
+
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
+    mkdir -p "locale-build/$lang/LC_MESSAGES"
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/%{name}-notify.mo" \
+        "%{notify_dir}/po/$lang.po"
+done < %{notify_dir}/po/LINGUAS
 
 %check
 cargo test --release --locked -p athanor-trust-state -p %{name} -p %{name}-notify
@@ -53,7 +60,11 @@ install -D -m 0644 %{sources}/usr/share/dbus-1/system-services/os.athanor.Update
 install -D -m 0644 %{sources}/usr/share/polkit-1/actions/os.athanor.update.policy %{buildroot}/usr/share/polkit-1/actions/os.athanor.update.policy
 install -D -m 0644 forge/specs/%{name}/RECOVERY.md %{buildroot}/usr/share/doc/athanor-update/RECOVERY.md
 
-%files
+mkdir -p %{buildroot}/usr/share/locale
+cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang %{name}-notify
+
+%files -f %{name}-notify.lang
 /usr/bin/athanor-update
 /usr/bin/athanor-update-notify
 /usr/libexec/athanor-update/render-policy

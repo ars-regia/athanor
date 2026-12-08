@@ -30,6 +30,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11217,6 +11218,427 @@ def runtime_read_problems(root=None):
 def check_runtime_reads():
     r = Result()
     for problem in runtime_read_problems():
+        r.fail(problem)
+    return r
+
+
+_DEFAULT_APP_RPMS = {
+    "Nautilus": ("nautilus",),
+    "Ptyxis": ("ptyxis",),
+    "GNOME Text Editor": ("gnome-text-editor",),
+    "Loupe": ("loupe",),
+    "Papers": ("papers-thumbnailer",),
+    "Showtime": ("showtime", "gstreamer1-plugin-libav"),
+    "Decibels": ("decibels",),
+    "GNOME Calculator": ("gnome-calculator",),
+    "GNOME System Monitor": ("gnome-system-monitor",),
+    "GNOME Disks": ("gnome-disk-utility",),
+    "GNOME Font Viewer": ("gnome-font-viewer",),
+    "Snapshot": ("snapshot",),
+}
+
+_DEFAULT_APP_DESKTOPS = {
+    "Nautilus": ("org.gnome.Nautilus.desktop",),
+    "GNOME Text Editor": ("org.gnome.TextEditor.desktop",),
+    "Loupe": ("org.gnome.Loupe.desktop",),
+    "Papers": ("org.gnome.Papers.desktop",),
+    "Showtime": ("org.gnome.Showtime.desktop",),
+    "Decibels": ("org.gnome.Decibels.desktop",),
+    "GNOME Disks": ("gnome-disk-image-mounter.desktop", "gnome-disk-image-writer.desktop"),
+    "GNOME Font Viewer": ("org.gnome.font-viewer.desktop",),
+    "Firefox": ("org.mozilla.firefox.desktop",),
+}
+
+
+def _parse_default_apps_table(doc_text):
+    lines = doc_text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("| Use") and "| Default" in line and "| Channel" in line:
+            rows = []
+            for row_line in lines[i + 2:]:
+                stripped = row_line.strip()
+                if not stripped.startswith("|"):
+                    break
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+                if len(cells) >= 5:
+                    rows.append(tuple(cells[:5]))
+            return rows
+    return None
+
+
+def _parse_mimeapps(text):
+    in_defaults = False
+    mapping = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_defaults = line == "[Default Applications]"
+            continue
+        if not in_defaults or "=" not in line:
+            continue
+        mime, rhs = line.split("=", 1)
+        mime = mime.strip()
+        desktops = [d.strip() for d in rhs.split(";") if d.strip()]
+        if mime and desktops:
+            mapping[mime] = desktops
+    return mapping
+
+
+_MIMEAPPS = "/usr/share/applications/athanor-mimeapps.list"
+_TERMINALS = "/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list"
+_TERMINAL_DESKTOPS = {"Ptyxis": "org.gnome.Ptyxis.desktop"}
+
+# Types each application must open, so that a removed line fails (decision 7's table, by row).
+_DEFAULT_APP_MIMES = {
+    "Nautilus": ("inode/directory", "application/zip"),
+    "GNOME Text Editor": ("text/plain",),
+    "Loupe": ("image/png", "image/jpeg"),
+    "Papers": ("application/pdf", "application/epub+zip"),
+    "Showtime": ("video/mp4",),
+    "Decibels": ("audio/mpeg",),
+    "GNOME Disks": ("application/x-cd-image",),
+    "GNOME Font Viewer": ("font/ttf",),
+    "Firefox": ("text/html", "x-scheme-handler/http", "x-scheme-handler/https"),
+}
+
+
+def _mime_owner(mime):
+    """The application of decision 7's table that opens `mime`: by family, archives last."""
+    if mime in ("text/html", "application/xhtml+xml", "x-scheme-handler/http", "x-scheme-handler/https"):
+        return "Firefox"
+    if mime in ("application/pdf", "application/epub+zip", "application/x-cbz", "application/x-cbr",
+                "image/vnd.djvu"):
+        return "Papers"
+    if mime == "application/x-cd-image" or mime.startswith("application/x-raw-disk-image"):
+        return "GNOME Disks"
+    if mime.startswith("font/") or mime.startswith("application/x-font-"):
+        return "GNOME Font Viewer"
+    if mime.startswith("audio/") or mime == "application/ogg":
+        return "Decibels"
+    for prefix, app in (("image/", "Loupe"), ("video/", "Showtime"), ("text/", "GNOME Text Editor")):
+        if mime.startswith(prefix):
+            return app
+    return "Nautilus"  # inode/directory and the archive types
+
+
+def default_apps_problems(root=None):
+    """Assert that athanor-desktop-ui's Requires and %files, packages.json, athanor-mimeapps.list and
+    athanor-xdg-terminals.list agree with doc_software.md's table of default applications."""
+    root = root or ROOT
+    problems = []
+
+    doc_path = root / "docs/architecture/doc_software.md"
+    spec_path = root / "forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec"
+    sources = root / "forge/specs/athanor-desktop-ui/SOURCES"
+    mime_path = sources / _MIMEAPPS.lstrip("/")
+    term_path = sources / _TERMINALS.lstrip("/")
+    pkg_path = root / "forge/config/packages.json"
+
+    for p in (doc_path, spec_path, mime_path, term_path, pkg_path):
+        if not p.is_file():
+            problems.append(f"{p.relative_to(root).as_posix()}: missing required file")
+    if problems:
+        return problems
+
+    rows = _parse_default_apps_table(read(doc_path))
+    if not rows:
+        return ["docs/architecture/doc_software.md: missing default applications table"]
+
+    spec_rel = spec_path.relative_to(root).as_posix()
+    mime_rel = mime_path.relative_to(root).as_posix()
+    spec_text = read(spec_path)
+    requires = set(spec_requires(spec_text))
+    files_section = spec_text.split("\n%files", 1)[-1].split("\n%changelog", 1)[0]
+    files_lines = {line.strip() for line in files_section.splitlines()}
+    for shipped in (_MIMEAPPS, _TERMINALS):
+        if shipped not in files_lines:
+            problems.append(f"{spec_rel}: %files does not list {shipped}")
+
+    mime_map = _parse_mimeapps(read(mime_path))
+    if not mime_map:
+        problems.append(f"{mime_rel}: empty [Default Applications]")
+
+    assigned_desktops = {d for ds in mime_map.values() for d in ds}
+    allowed_desktops = set()
+
+    pkg_data = json.loads(read(pkg_path))
+    upstream_pkgs = set(pkg_data.get("upstream_desktop", [])) | set(pkg_data.get("upstream_media", []))
+    custom_pkgs = set(pkg_data.get("custom_packages", []))
+
+    doc_apps = set()
+    for use, default, channel, replaces, note in rows:
+        app_key = default.split(",", 1)[0].strip()
+        doc_apps.add(app_key)
+        if app_key == "Bazaar":
+            if "bazaar" not in custom_pkgs:
+                problems.append("forge/config/packages.json: custom_packages does not list bazaar")
+        elif app_key in _DEFAULT_APP_RPMS:
+            for rpm in _DEFAULT_APP_RPMS[app_key]:
+                if rpm not in requires:
+                    problems.append(
+                        f"{spec_rel}: missing Requires: {rpm} for {use} ({app_key} in doc_software.md)"
+                    )
+        elif app_key != "Firefox":
+            problems.append(f"docs/architecture/doc_software.md: unmapped default application {app_key!r} for {use}")
+
+        if app_key in _DEFAULT_APP_DESKTOPS:
+            expected_desktops = _DEFAULT_APP_DESKTOPS[app_key]
+            allowed_desktops.update(expected_desktops)
+            for desktop in expected_desktops:
+                if desktop not in assigned_desktops:
+                    problems.append(f"{mime_rel}: missing MIME assignment for {desktop} ({use}: {app_key})")
+            for mime in _DEFAULT_APP_MIMES.get(app_key, ()):
+                if mime not in mime_map:
+                    problems.append(f"{mime_rel}: no line for {mime} ({use}: {app_key})")
+
+        if app_key in _TERMINAL_DESKTOPS:
+            terminals = [line.strip() for line in read(term_path).splitlines()
+                         if line.strip() and not line.strip().startswith("#")]
+            if terminals[:1] != [_TERMINAL_DESKTOPS[app_key]]:
+                problems.append(
+                    f"{term_path.relative_to(root).as_posix()}: names {terminals[:1] or 'nothing'} first, "
+                    f"not {_TERMINAL_DESKTOPS[app_key]} ({use}: {app_key})"
+                )
+
+        for replaced in re.findall(r"`([^`]+)`", replaces):
+            if replaced in upstream_pkgs:
+                problems.append(
+                    f"forge/config/packages.json: still lists replaced package {replaced} "
+                    f"(replaced by {app_key} in doc_software.md)"
+                )
+            if replaced == "foot" and "foot" in requires:
+                problems.append(f"{spec_rel}: still requires foot")
+
+    for app_key, rpms in _DEFAULT_APP_RPMS.items():
+        if app_key not in doc_apps:
+            for rpm in sorted(set(rpms) & requires):
+                problems.append(f"{spec_rel}: Requires: {rpm} for {app_key}, which doc_software.md no longer names")
+
+    for mime, desktops in sorted(mime_map.items()):
+        owner = _mime_owner(mime)
+        expected = _DEFAULT_APP_DESKTOPS.get(owner, ())
+        if owner in doc_apps and not set(desktops) <= set(expected):
+            problems.append(f"{mime_rel}: {mime} opens with {';'.join(desktops)}, not {owner}'s {', '.join(expected)}")
+
+    for desktop in sorted(assigned_desktops - allowed_desktops):
+        problems.append(f"{mime_rel}: assigns {desktop}, which is not a default application in doc_software.md")
+
+    return problems
+
+
+@check("default-apps", "athanor-desktop-ui Requires and athanor-mimeapps.list agree with doc_software.md")
+def check_default_apps():
+    r = Result()
+    for problem in default_apps_problems():
+        r.fail(problem)
+    return r
+
+
+def _po_entries(text):
+    """Parse gettext .po/.pot entries into a list of dicts with msgctxt, msgid, msgid_plural, msgstrs, fuzzy."""
+    entries = []
+    cur = {"flags": set(), "msgstrs": {}}
+    key = None
+    plural_idx = None
+
+    def flush():
+        nonlocal cur, key, plural_idx
+        if "msgid" in cur:
+            entries.append(cur)
+        cur = {"flags": set(), "msgstrs": {}}
+        key = None
+        plural_idx = None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        if line.startswith("#,"):
+            cur["flags"].update(f.strip() for f in line[2:].split(",") if f.strip())
+            continue
+        if line.startswith("#"):
+            continue
+        m = re.match(r"^(msgctxt|msgid|msgid_plural)\s+\"(.*)\"$", line)
+        if m:
+            key = m.group(1)
+            plural_idx = None
+            cur[key] = m.group(2)
+            continue
+        m = re.match(r"^msgstr(?:\[(\d+)\])?\s+\"(.*)\"$", line)
+        if m:
+            key = "msgstr"
+            plural_idx = int(m.group(1)) if m.group(1) is not None else 0
+            cur["msgstrs"][plural_idx] = m.group(2)
+            continue
+        if key and line.startswith("\"") and line.endswith("\""):
+            if key == "msgstr":
+                cur["msgstrs"][plural_idx] = cur["msgstrs"].get(plural_idx, "") + line[1:-1]
+            else:
+                cur[key] = cur.get(key, "") + line[1:-1]
+    flush()
+    return entries
+
+
+def _pot_msgids(text):
+    return {
+        (e.get("msgctxt"), e["msgid"], e.get("msgid_plural"))
+        for e in _po_entries(text)
+        if e.get("msgid") != ""
+    }
+
+
+def _po_untranslated_or_fuzzy(text):
+    untranslated = 0
+    fuzzy = 0
+    for e in _po_entries(text):
+        if e.get("msgid", "") == "":
+            continue
+        if "fuzzy" in e["flags"]:
+            fuzzy += 1
+        elif not e["msgstrs"] or any(v == "" for v in e["msgstrs"].values()):
+            untranslated += 1
+    return untranslated, fuzzy
+
+
+def _xgettext_supports_rust():
+    try:
+        p = subprocess.run(["xgettext", "--version"], capture_output=True, text=True)
+    except FileNotFoundError:
+        return False
+    if p.returncode != 0:
+        return False
+    m = re.search(r"(\d+)\.(\d+)", p.stdout.splitlines()[0] if p.stdout else "")
+    if not m:
+        return False
+    return (int(m.group(1)), int(m.group(2))) >= (0, 24)
+
+
+def translations_problems(root, release_branch=False, require_tools=False):
+    """LN3 checks for every po/ directory under forge/specs: LINGUAS completeness, msgfmt --check,
+    .pot currency via update.sh, and untranslated/fuzzy entries. Without msgfmt or xgettext >= 0.24
+    the two tool checks are skipped with a note, or fail when require_tools is set."""
+    root = Path(root).resolve()
+    problems = []
+    notes = []
+    has_msgfmt = shutil.which("msgfmt") is not None
+    has_xgettext = _xgettext_supports_rust()
+    missing = problems if require_tools else notes
+    if not has_msgfmt:
+        missing.append("msgfmt is not installed: .po syntax check skipped")
+    if not has_xgettext:
+        missing.append("xgettext >= 0.24 is not installed: .pot currency check skipped")
+
+    for potfiles in sorted(walk(root / "forge/specs", "POTFILES.in")):
+        po_dir = potfiles.parent
+        crate = po_dir.parent
+        domain = crate.name.rsplit("-", 1)[0]
+        linguas_path = po_dir / "LINGUAS"
+        if not linguas_path.is_file():
+            problems.append(f"{linguas_path.relative_to(root)}: missing LINGUAS")
+        else:
+            langs = [
+                line.strip()
+                for line in read(linguas_path).splitlines()
+                if line.strip() and not line.strip().startswith("#")
+            ]
+            if not langs:
+                problems.append(f"{linguas_path.relative_to(root)}: LINGUAS lists no language")
+            for lang in langs:
+                po_path = po_dir / f"{lang}.po"
+                if not po_path.is_file():
+                    problems.append(
+                        f"{po_path.relative_to(root)}: listed in LINGUAS, but file is missing"
+                    )
+                    continue
+                if has_msgfmt:
+                    p = subprocess.run(
+                        ["msgfmt", "--check", "--output-file=/dev/null", str(po_path)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if p.returncode != 0:
+                        err = (p.stderr or p.stdout).strip().splitlines()[0] if (p.stderr or p.stdout).strip() else "failed"
+                        problems.append(f"{po_path.relative_to(root)}: msgfmt --check failed ({err})")
+                untranslated, fuzzy = _po_untranslated_or_fuzzy(read(po_path))
+                if untranslated or fuzzy:
+                    msg = (
+                        f"{po_path.relative_to(root)}: {untranslated} untranslated and "
+                        f"{fuzzy} fuzzy entries"
+                    )
+                    if release_branch:
+                        problems.append(msg)
+                    else:
+                        notes.append(f"{msg} (tolerated off release branches)")
+
+        pot_path = po_dir / f"{domain}.pot"
+        update_sh = po_dir / "update.sh"
+        if not pot_path.is_file():
+            problems.append(f"{pot_path.relative_to(root)}: missing .pot template")
+        elif not update_sh.is_file():
+            problems.append(f"{update_sh.relative_to(root)}: missing, so the template cannot be checked")
+        elif has_xgettext:
+            with tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                if (root / "system").exists():
+                    (tmp / "system").symlink_to(root / "system")
+                tmp_crate = tmp / crate.relative_to(root)
+                tmp_crate.mkdir(parents=True)
+                for item in crate.iterdir():
+                    if item.name == "po":
+                        shutil.copytree(item, tmp_crate / "po")
+                    else:
+                        (tmp_crate / item.name).symlink_to(item)
+                p = subprocess.run(
+                    ["bash", str(tmp_crate / "po/update.sh")],
+                    capture_output=True,
+                    text=True,
+                )
+                if p.returncode != 0:
+                    err = (p.stderr or p.stdout).strip().splitlines()[0] if (p.stderr or p.stdout).strip() else "failed"
+                    problems.append(f"{update_sh.relative_to(root)}: update.sh failed ({err})")
+                else:
+                    orig_ids = _pot_msgids(read(pot_path))
+                    new_ids = _pot_msgids(read(tmp_crate / f"po/{domain}.pot"))
+                    if orig_ids != new_ids:
+                        problems.append(
+                            f"{pot_path.relative_to(root)}: template is out of date "
+                            f"(run {update_sh.relative_to(root)})"
+                        )
+
+    return problems, notes
+
+
+def translations_release_branch(env):
+    """Whether the change lands on the release branch iso-v0: a push to it, a pull request into it
+    (GITHUB_BASE_REF) or its merge queue (gh-readonly-queue/iso-v0/...), or ATHANOR_RELEASE_BRANCH=1."""
+    ref = env.get("GITHUB_REF", "")
+    return (
+        env.get("ATHANOR_RELEASE_BRANCH") == "1"
+        or ref == "refs/heads/iso-v0"
+        or ref.startswith("refs/heads/gh-readonly-queue/iso-v0/")
+        or env.get("GITHUB_BASE_REF") == "iso-v0"
+    )
+
+
+@check(
+    "translations",
+    "LN3: LINGUAS, msgfmt --check, current .pot templates, and complete catalogs on release branches",
+)
+def check_translations():
+    r = Result()
+    # The ubuntu runner of check-static has no gettext with Rust support: `just check-rust` runs
+    # this check again in the rig's build image (`rig.sh translations`), where the tools must exist.
+    problems, notes = translations_problems(
+        ROOT,
+        release_branch=translations_release_branch(os.environ),
+        require_tools=os.environ.get("ATHANOR_REQUIRE_GETTEXT") == "1",
+    )
+    for note in notes:
+        r.note(note)
+    for problem in problems:
         r.fail(problem)
     return r
 

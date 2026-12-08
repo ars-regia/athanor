@@ -6,7 +6,7 @@ use smithay_client_toolkit::seat::keyboard::Modifiers;
 
 /// The modifiers held with a key: what tells Ctrl+Enter from Enter, say. New ones may be added:
 /// start from [`KeyModifiers::default`], which holds none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct KeyModifiers {
     /// Control.
@@ -20,6 +20,19 @@ pub struct KeyModifiers {
     /// Caps Lock is on, as the keyboard's xkb state has it: a lock, not a modifier held with
     /// the key, which a password prompt warns of.
     pub caps_lock: bool,
+}
+
+impl KeyModifiers {
+    /// No modifiers held.
+    pub const fn none() -> Self {
+        Self {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            logo: false,
+            caps_lock: false,
+        }
+    }
 }
 
 impl From<Modifiers> for KeyModifiers {
@@ -38,7 +51,7 @@ impl From<Modifiers> for KeyModifiers {
 /// sticky keys for the next key, or locked until pressed again (doc_overview.md OV27, item 2).
 /// A window switcher stays open while its modifier is pressed or locked, and reads a latched
 /// one as already used by the key that opened it. `caps_lock` is read in `locked` only.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ModifierState {
     /// The modifiers whose keys are pressed.

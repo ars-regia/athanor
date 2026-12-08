@@ -11,8 +11,8 @@ name: Pull Request
 # check-*: the parts of `just check`, the gate a contributor runs locally, one job and one recipe
 #   each so they run in parallel: check-static (lint, every verify.py check with
 #   scripts/ci/known-red.txt, kernel profile, Calmo), check-system and check-other (the Python
-#   test directories), check-rust (`cargo test` over the root workspace in the shell rig's build
-#   stage, and cargo-deny); tools pinned by digest. check-anchor: when the change touches a
+#   test directories), check-rust (`cargo test` over the root workspace and LN3's translation
+#   check in the shell rig's build stage, and cargo-deny); tools pinned by digest. check-anchor: when the change touches a
 #   Containerfile, a Dockerfile or keys/upstream, every reference of every build file of the tree
 #   to a release-anchored image pins the digest its anchor verifies to (`bump.py anchor
 #   --changed`, ADR-0153); otherwise it fetches nothing.

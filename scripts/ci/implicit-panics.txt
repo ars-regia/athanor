@@ -43,6 +43,6 @@ athanor-trust-state 0
 athanor-unit 1
 athanor-unlockd 3
 athanor-update 11
-athanor-update-notify 2
+athanor-update-notify 0
 athanor-wallpaper 33
 xdg-desktop-portal-athanor 0

@@ -56,6 +56,8 @@ The estimate the maintainer accepted for an empty list, with this scope, is late
      the FileChooser backend (#1642), and the Sal items only they need (#1635 to #1641). Until 1.1,
      `xdg-desktop-portal-gtk` serves the file chooser and Nautilus stays in the image, as a
      `Requires` of `athanor-desktop-ui`. The maintainer accepts that GTK in 1.0.
+     *Amended on 2026-12-08 (maintainer decision):* SR11, the application's key bindings (#1638),
+     lands before 1.1 with #1817; it gates no release, and nothing else in this list moves.
    - **#942**, the clean-room rewrite of the code modelled on cosmic-comp. Criterion 3 of ADR-0141
      decision 1, "no code copied from COSMIC", applies from 1.1.
    - **The keyring SystemPrompter (#1597)**, with LP12 and spike L9. gcr3's `gcr-prompter`
