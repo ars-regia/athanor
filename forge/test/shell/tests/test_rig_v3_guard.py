@@ -39,6 +39,7 @@ SKIPPED = {
     "cosmic-keys": "compares COSMIC's key files with the overlay's",
     "seal-bin": "hashes files",
     "verify-bin": "checks hashes",
+    "translations": "runs verify.py's catalog check with msgfmt, no workspace binary",
 }
 
 
