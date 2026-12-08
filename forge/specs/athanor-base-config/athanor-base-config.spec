@@ -1,14 +1,13 @@
 %global debug_package %{nil}
 Name:           athanor-base-config
 Version:        45.0.0
-Release:        4%{?athanor_content}%{?dist}
+Release:        5%{?athanor_content}%{?dist}
 Summary:        Athanor OS Base Configuration (Systemd, Branding, GPG)
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
 BuildArch:      noarch
 
-Requires:       glibc-langpack-it glibc-langpack-en
 Provides:       fedora-logos = 45
 Provides:       fedora-logos = %{version}-%{release}
 Obsoletes:      fedora-logos < 45
@@ -80,6 +79,10 @@ rm -rf %{buildroot}/etc/tmpfiles.d
 /usr/share/plymouth/themes/spinner/watermark.png
 
 %changelog
+* Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 45.0.0-5
+- Drop the Requires on glibc-langpack-it and glibc-langpack-en (doc_languages.md LN19 step 1):
+  glibc-all-langpacks, which the image keeps, already ships their locales
+
 * Fri Nov 20 2026 Athanor Forge <forge@athanor.os> - 45.0.0-4
 - Turn the QEMU guest agent off until a person enables it (ADR-0144): a preset line disables it,
   and 99-zz-athanor-qemu-guest-agent.rules takes back the start that qemu-guest-agent's own udev
