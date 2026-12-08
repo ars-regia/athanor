@@ -24,14 +24,13 @@ const KEY: &str = "xkb_config";
 const EVDEV: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 /// LN9's layouts at most, as athanor-sulphur's `xkb_config.rs` holds them.
 const MAX_LAYOUTS: usize = 4;
-/// The gettext domain of the descriptions in `evdev.xml`. xkeyboard-config 2.48 (Fedora 45)
-/// installs `xkeyboard-config.mo` and `xkeyboard-config-2.mo` in each language's directory;
-/// checked there on 2026-12-08, the two are byte-identical, and the msgids of both hold the
-/// descriptions of `evdev.xml` (828 of its 1000 distinct ones, the rest having no translation
-/// to hold). The series' own name, `xkeyboard-config-2`, as its data directory has it
-/// (`share/xkeyboard-config-2`, README.md), is the one used: the other is the unversioned
-/// name that the same files keep.
-const CATALOG: &str = "xkeyboard-config-2";
+/// The gettext domain of the descriptions in `evdev.xml`, as LN9 names it. xkeyboard-config
+/// 2.48 (Fedora 45) installs `xkeyboard-config.mo` and `xkeyboard-config-2.mo` in each
+/// language's directory; checked there on 2026-12-08, the two are byte-identical, and the msgids
+/// of both hold the descriptions of `evdev.xml` (828 of its 1000 distinct ones, the rest having
+/// no translation to hold). Which one a later release keeps is not known; the name LN9 gives is
+/// used.
+const CATALOG: &str = "xkeyboard-config";
 /// The largest `evdev.xml` read; the file of xkeyboard-config 2.4x is a quarter of a megabyte.
 const EVDEV_LIMIT: u64 = 4 * 1024 * 1024;
 /// The repeat delay `write` accepts, in milliseconds, and the rate, in keys per second. These
