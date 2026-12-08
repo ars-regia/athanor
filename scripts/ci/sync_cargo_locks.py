@@ -7,12 +7,21 @@ shared crate (`verify.py lock-versions`). Dependabot only updates the root
 Cargo.lock, so this script runs `cargo update` on each sub-workspace to bring
 shared crates in line with the root Cargo.lock.
 
+The workflow runs this file from a checkout of iso-v0 and passes the pull
+request's tree as --root: that tree is data, never code, so a branch cannot
+change what runs with the App token. --commit runs before the token exists;
+--push receives it in ATHANOR_PUSH_TOKEN and pushes without --force, so a
+branch that moved since BASE refuses the push.
+
 Usage:
-    python3 -B scripts/ci/sync_cargo_locks.py [--commit-push BRANCH]
+    python3 -B scripts/ci/sync_cargo_locks.py [--root DIR] [--commit]
+    python3 -B scripts/ci/sync_cargo_locks.py --root DIR --push BRANCH --base SHA
 """
 
 import argparse
+import base64
 import importlib.util
+import os
 import subprocess
 import sys
 import tomllib
@@ -161,46 +170,103 @@ def sync_all(root_dir: Path = ROOT, run_cmd=subprocess.run) -> list[str]:
     return changed
 
 
-def commit_and_push(changed: list[str], branch: str, root_dir: Path = ROOT) -> None:
+COMMITTER = ["-c", "user.name=athanor-bump", "-c", "user.email=kernel@athanor.os"]
+BRANCH_PREFIX = "dependabot/cargo/"
+
+
+def _git(root_dir: Path, *args: str, env=None) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root_dir,
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    ).stdout.strip()
+
+
+def commit(changed: list[str], root_dir: Path) -> None:
+    """Commits the synced lockfiles in `root_dir`; nothing to commit is not an error."""
     if not changed:
         print("All sub-workspace Cargo.lock files are already in sync.")
         return
-    subprocess.run(["git", "add", "--", *changed], cwd=root_dir, check=True)
-    subprocess.run(
-        ["git", "config", "user.name", "athanor-bump"], cwd=root_dir, check=True
+    _git(root_dir, "add", "--", *changed)
+    _git(
+        root_dir,
+        *COMMITTER,
+        "commit",
+        "-m",
+        "chore(deps): sync sub-workspace Cargo.lock files",
+        "-m",
+        "Align " + ", ".join(changed) + " with Cargo.lock.",
     )
-    subprocess.run(
-        ["git", "config", "user.email", "kernel@athanor.os"], cwd=root_dir, check=True
+    print(f"Committed {', '.join(changed)}.")
+
+
+def push(branch: str, base: str, root_dir: Path, environ=os.environ) -> bool:
+    """Pushes the commit made by `commit` on top of `base` to `branch`; False when there is none."""
+    if not branch.startswith(BRANCH_PREFIX):
+        raise RuntimeError(f"{branch}: not a {BRANCH_PREFIX} branch")
+    head = _git(root_dir, "rev-parse", "HEAD")
+    if head == base:
+        print("Nothing to push: the sub-workspace lockfiles were already in sync.")
+        return False
+    if _git(root_dir, "rev-parse", "HEAD^") != base:
+        raise RuntimeError(f"HEAD {head} is not one commit on top of {base}")
+    token = environ.get("ATHANOR_PUSH_TOKEN", "")
+    repository = environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repository:
+        raise RuntimeError(
+            "ATHANOR_PUSH_TOKEN and GITHUB_REPOSITORY are required to push"
+        )
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    # The header reaches git through its environment: never argv, never the checkout's config.
+    env = {
+        **environ,
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+    }
+    _git(
+        root_dir,
+        "push",
+        f"https://github.com/{repository}.git",
+        f"HEAD:refs/heads/{branch}",
+        env=env,
     )
-    subprocess.run(
-        [
-            "git",
-            "commit",
-            "-m",
-            "chore(deps): sync sub-workspace Cargo.lock files",
-            "-m",
-            "Align fuzz/Cargo.lock and system/athanor-sal/gallery/Cargo.lock with Cargo.lock.",
-        ],
-        cwd=root_dir,
-        check=True,
-    )
-    subprocess.run(
-        ["git", "push", "origin", f"HEAD:{branch}"], cwd=root_dir, check=True
-    )
-    print(f"Synced and pushed {', '.join(changed)} to {branch}.")
+    print(f"Pushed {head} to {branch}.")
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--commit-push",
-        metavar="BRANCH",
-        help="Commit any updated sub-workspace Cargo.lock files and push to BRANCH.",
+        "--root",
+        type=Path,
+        default=ROOT,
+        help="The tree whose lockfiles are synced (default: this checkout).",
+    )
+    parser.add_argument(
+        "--commit",
+        action="store_true",
+        help="Commit any updated sub-workspace Cargo.lock files.",
+    )
+    parser.add_argument(
+        "--push", metavar="BRANCH", help="Push the commit of --commit to BRANCH."
+    )
+    parser.add_argument(
+        "--base", metavar="SHA", help="The commit --commit started from."
     )
     args = parser.parse_args(argv)
-    changed = sync_all()
-    if args.commit_push:
-        commit_and_push(changed, args.commit_push)
+    root = args.root.resolve()
+    if args.push:
+        if not args.base:
+            parser.error("--push needs --base")
+        push(args.push, args.base, root)
+        return 0
+    changed = sync_all(root)
+    if args.commit:
+        commit(changed, root)
     elif changed:
         print(f"Updated: {', '.join(changed)}")
     else:
