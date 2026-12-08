@@ -83,7 +83,13 @@ def dock_tokens(tokens):
 
 
 def css(tokens, variant):
-    palette = tk.colors(tokens, variant)
+    factory_name = tokens.get("sal", {}).get("accent", {}).get("factory", "purple")
+    factory = tk.presets(tokens)[factory_name]
+    palette = (
+        tk.colors(tokens, variant)
+        if variant.endswith("-hc")
+        else tk.colors(tokens, variant, factory)
+    )
     lines = [HEADER, f"/* Variant: {variant} */\n"]
     lines += [
         f"@define-color ath_{name} {_css_color(palette[name])};\n"
@@ -248,7 +254,7 @@ def hearth_rows(tokens, variant, width, height, block=16):
     """Rows of RGB bytes. Exact at every disc edge, constant over runs of at most `block`
     pixels elsewhere: at 3840 px the gradient moves by under 0.03 of an 8-bit level in 16
     pixels, and a 4K frame renders in 2.5 s instead of minutes."""
-    palette = tk.colors(tokens, variant)
+    palette = tk.colors(tk.sal(tokens), variant)
     hearth = tokens["hearth"]
     cx, cy = hearth["center"][0] * width, hearth["center"][1] * height
     reach = max(math.hypot(cx - x, cy - y) for x in (0, width) for y in (0, height))

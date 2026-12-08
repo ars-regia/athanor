@@ -49,8 +49,8 @@ for lock in "${locks[@]}"; do
     cargo audit --deny yanked --file "$lock" < /dev/null 2>&1 | tee -a "$out/audit.log"
 done
 
-# The implicit panics per crate (overflow, index, string slice) against their budget (#1352), last:
-# under `set -e` its failure would hide the results of cargo-deny and cargo-audit. The check runs
-# the two workspace clippy runs of the start again with its lints, on the same target, and fails on
-# a crate over its line, a crate without one and a line above the measured count.
+# The implicit panics per crate (overflow, index, string slice) against their budget (#1352),
+# and missing_docs per library crate against their budget (#1722), last:
+# under `set -e` their failure would hide the results of cargo-deny and cargo-audit.
 ATHANOR_IMPLICIT_PANICS_CARGO=cargo python3 -B scripts/verify.py implicit-panics 2>&1 | tee "$out/implicit-panics.log"
+ATHANOR_MISSING_DOCS_CARGO=cargo python3 -B scripts/verify.py missing-docs 2>&1 | tee "$out/missing-docs.log"

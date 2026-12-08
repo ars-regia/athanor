@@ -41,8 +41,16 @@ class CssTest(unittest.TestCase):
         self.assertNotRegex(text, r"\b(transition|animation)[a-z-]*\s*:")
 
     def test_the_accent_is_the_factory_accent(self):
-        self.assertIn("@define-color ath_acc #2e44c2;", generate.css(self.tokens, "light"))
-        self.assertIn("@define-color ath_acc #8898f7;", generate.css(self.tokens, "dark"))
+        light = generate.css(self.tokens, "light")
+        dark = generate.css(self.tokens, "dark")
+        self.assertIn("@define-color ath_acc #9141ac;", light)
+        self.assertIn("@define-color ath_acc_fg #9141ac;", light)
+        self.assertIn("@define-color ath_acc_ink #ffffff;", light)
+        self.assertIn("@define-color ath_bg1 #edeff8;", light)
+        self.assertIn("@define-color ath_acc #9141ac;", dark)
+        self.assertIn("@define-color ath_acc_fg #a555c1;", dark)
+        self.assertIn("@define-color ath_acc_ink #ffffff;", dark)
+        self.assertIn("@define-color ath_bg1 #101323;", dark)
 
     def test_only_the_focused_widget_draws_the_focus_ring(self):
         # GTK4 sets :focus-visible on every ancestor of the focus widget too: a bare
@@ -213,8 +221,9 @@ class WallpaperTest(unittest.TestCase):
         _, _, rows = self.decode(generate.wallpaper(self.tokens, "light", 160, 90))
         top_left, bottom_right = rows[0][0:3], rows[89][-3:]
         self.assertNotEqual(top_left, bottom_right)
-        # Light variant: the corner under four discs is more saturated, so its red drops.
-        self.assertLess(bottom_right[0], top_left[0])
+        # Light variant with factory purple tint: green drops under the discs, and red stays above green.
+        self.assertLess(bottom_right[1], top_left[1])
+        self.assertGreater(top_left[0], top_left[1])
 
     def test_light_and_dark_differ(self):
         self.assertNotEqual(generate.wallpaper(self.tokens, "light", 32, 18), generate.wallpaper(self.tokens, "dark", 32, 18))
