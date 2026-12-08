@@ -24,6 +24,14 @@ const KEY: &str = "xkb_config";
 const EVDEV: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 /// LN9's layouts at most, as athanor-sulphur's `xkb_config.rs` holds them.
 const MAX_LAYOUTS: usize = 4;
+/// The gettext domain of the descriptions in `evdev.xml`. xkeyboard-config 2.48 (Fedora 45)
+/// installs `xkeyboard-config.mo` and `xkeyboard-config-2.mo` in each language's directory;
+/// checked there on 2026-12-08, the two are byte-identical, and the msgids of both hold the
+/// descriptions of `evdev.xml` (828 of its 1000 distinct ones, the rest having no translation
+/// to hold). The series' own name, `xkeyboard-config-2`, as its data directory has it
+/// (`share/xkeyboard-config-2`, README.md), is the one used: the other is the unversioned
+/// name that the same files keep.
+const CATALOG: &str = "xkeyboard-config-2";
 /// The largest `evdev.xml` read; the file of xkeyboard-config 2.4x is a quarter of a megabyte.
 const EVDEV_LIMIT: u64 = 4 * 1024 * 1024;
 /// The repeat delay `write` accepts, in milliseconds, and the rate, in keys per second. These
@@ -110,10 +118,12 @@ pub fn read() -> Result<XkbLayouts, ReadError> {
     Store::session().read().map(Option::unwrap_or_default)
 }
 
-/// A layout or a variant of `evdev.xml`: its code and its English description.
+/// A layout or a variant of `evdev.xml`: its code and its description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Described {
     pub name: String,
+    /// `evdev.xml`'s English text, translated into the session's language where the
+    /// xkeyboard-config catalogue has it.
     pub description: String,
 }
 
@@ -144,7 +154,9 @@ pub enum WriteError {
     Io(#[from] io::Error),
 }
 
-/// The layouts and variants `evdev.xml` offers, in its order.
+/// The layouts and variants `evdev.xml` offers, in its order, with their descriptions
+/// translated into the session's language (LN9). A catalogue that is missing or cannot be read
+/// leaves the English text, and is logged once at debug level.
 pub fn available() -> io::Result<Vec<AvailableLayout>> {
     Store::session().available()
 }
@@ -196,10 +208,19 @@ impl Store {
     }
 
     fn available(&self) -> io::Result<Vec<AvailableLayout>> {
-        Ok(layouts_of(&cosmic_config::read_limited(
-            &self.evdev,
-            EVDEV_LIMIT,
-        )?))
+        let catalog = athanor_i18n::Catalog::load(CATALOG).unwrap_or_else(|(path, error)| {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                tracing::debug!(path = %path.display(), "the layouts are described in English: {error}");
+            });
+            athanor_i18n::Catalog::empty()
+        });
+        self.available_in(&catalog)
+    }
+
+    fn available_in(&self, catalog: &athanor_i18n::Catalog) -> io::Result<Vec<AvailableLayout>> {
+        let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
+        Ok(layouts_of(&evdev, catalog))
     }
 
     fn write(&self, settings: &XkbLayouts) -> Result<(), WriteError> {
@@ -221,7 +242,7 @@ impl Store {
             return Err(WriteError::RepeatRate(settings.repeat_rate));
         }
         let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
-        let offered = layouts_of(&evdev);
+        let offered = layouts_of(&evdev, &athanor_i18n::Catalog::empty());
         for chosen in settings
             .layouts
             .iter()
@@ -437,14 +458,17 @@ fn quote(text: &str) -> String {
 }
 
 /// The layouts of `evdev.xml` and their variants, as `description` finds them one by one.
-fn layouts_of(evdev: &str) -> Vec<AvailableLayout> {
+fn layouts_of(evdev: &str, catalog: &athanor_i18n::Catalog) -> Vec<AvailableLayout> {
     let list = evdev
         .split_once("<layoutList>")
         .and_then(|(_, rest)| rest.split_once("</layoutList>"))
         .map_or("", |(list, _)| list);
     let described = |item: &str| {
         let name = element(item, "name")?.to_owned();
-        let description = element(item, "description").map_or_else(|| name.clone(), unescape);
+        let description = element(item, "description").map_or_else(
+            || name.clone(),
+            |text| catalog.tr(&unescape(text)).to_owned(),
+        );
         Some(Described { name, description })
     };
     list.split("<layout>")
@@ -819,7 +843,9 @@ mod tests {
     #[test]
     fn evdev_lists_its_layouts_variants_and_options() {
         let store = test_store("available", None);
-        let offered = store.available().expect("evdev.xml");
+        let offered = store
+            .available_in(&athanor_i18n::Catalog::empty())
+            .expect("evdev.xml");
         assert_eq!(offered.len(), 2);
         assert_eq!(offered[0].name, "us");
         assert_eq!(offered[0].description, "English (US)");
@@ -842,7 +868,59 @@ mod tests {
             evdev: PathBuf::from("/nonexistent/evdev.xml"),
             ..test_store("available", None)
         };
-        assert!(missing.available().is_err());
+        assert!(missing
+            .available_in(&athanor_i18n::Catalog::empty())
+            .is_err());
+    }
+
+    /// A `.mo` file of `pairs`, `(msgid, msgstr)` sorted by msgid, in the byte order of this host.
+    fn mo(pairs: &[(&str, &str)]) -> Vec<u8> {
+        let n = pairs.len();
+        let (originals, translations) = (28, 28 + 8 * n);
+        let mut strings = Vec::new();
+        let mut table = |texts: Vec<&str>, base: usize| -> Vec<u8> {
+            let mut out = Vec::new();
+            for text in texts {
+                out.extend((text.len() as u32).to_le_bytes());
+                out.extend(((base + strings.len()) as u32).to_le_bytes());
+                strings.extend(text.bytes());
+                strings.push(0);
+            }
+            out
+        };
+        let base = 28 + 16 * n;
+        let first = table(pairs.iter().map(|p| p.0).collect(), base);
+        let second = table(pairs.iter().map(|p| p.1).collect(), base);
+        let mut out = Vec::new();
+        for word in [
+            0x9504_12de_u32,
+            0,
+            n as u32,
+            originals as u32,
+            translations as u32,
+            0,
+            0,
+        ] {
+            out.extend(word.to_le_bytes());
+        }
+        [out, first, second, strings].concat()
+    }
+
+    /// The descriptions come back in the catalogue's language where it has them, and in
+    /// English where it does not, without a catalogue of the host.
+    #[test]
+    fn the_descriptions_are_translated_where_the_catalogue_has_them() {
+        let bytes = mo(&[("English (US)", "Inglese (USA)"), ("Italian", "Italiano")]);
+        let catalog = athanor_i18n::Catalog::parse(&bytes).expect("a catalogue");
+        let offered = layouts_of(TEST_EVDEV, &catalog);
+        assert_eq!(offered[0].description, "Inglese (USA)");
+        assert_eq!(
+            offered[0].variants[0].description, "English (US, intl., with dead keys)",
+            "no msgid: English"
+        );
+        assert_eq!(offered[1].description, "Italiano");
+        let english = layouts_of(TEST_EVDEV, &athanor_i18n::Catalog::empty());
+        assert_eq!(english[1].description, "Italian");
     }
 
     /// The fields `write` owns change; `rules`, `model`, a field it does not know, the order
