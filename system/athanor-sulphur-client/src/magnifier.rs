@@ -135,7 +135,9 @@ impl Store {
     }
 
     fn write(&self, magnifier: &Magnifier) -> Result<(), WriteError> {
-        if !INCREMENT.contains(&magnifier.increment) {
+        // An increment that is already stored, which `read` took as it was, is kept.
+        let stored = self.read().ok().map(|current| current.increment);
+        if stored != Some(magnifier.increment) && !INCREMENT.contains(&magnifier.increment) {
             return Err(WriteError::Increment(magnifier.increment));
         }
         let values = [
@@ -229,9 +231,48 @@ mod tests {
         short.write(&wanted).expect("write");
         assert_eq!(
             stored(&short),
-            "(start_on_login: false, increment: 50, view_moves: Centered, show_overlay: true)"
+            "(start_on_login: false, increment: 50, view_moves: Centered, show_overlay: true, enable_mouse_zoom_shortcuts: true)"
         );
         assert_eq!(short.read().expect("read back"), wanted);
+    }
+
+    /// athanor-sulphur's `parse_zoom` of `screen_filter.rs` refuses a record without
+    /// `start_on_login`, `show_overlay`, `increment`, `view_moves` or
+    /// `enable_mouse_zoom_shortcuts`, and one that names a field twice.
+    #[test]
+    fn a_written_record_has_every_field_sulphur_requires() {
+        let store = store("required", Some("()"));
+        store.write(&Magnifier::default()).expect("write");
+        let text = stored(&store);
+        let written = cosmic_config::record(&text).expect("a record");
+        for field in [
+            "start_on_login",
+            "show_overlay",
+            "increment",
+            "view_moves",
+            "enable_mouse_zoom_shortcuts",
+        ] {
+            assert!(written.value(&text, field).is_some(), "{field}");
+        }
+        let twice = "(increment: 5, increment: 6)";
+        fs::write(path(&store), twice).expect("record");
+        assert!(matches!(store.write(&Magnifier::default()), Err(WriteError::Io(_))));
+        assert_eq!(stored(&store), twice);
+    }
+
+    /// An increment that is stored and unchanged passes; one that is set is checked.
+    #[test]
+    fn a_write_checks_only_the_increment_it_changes() {
+        let store = store("kept", Some("(increment: 0, view_moves: OnEdge)"));
+        let kept = Magnifier {
+            increment: 0,
+            movement: Movement::Centered,
+            show_overlay: true,
+        };
+        store.write(&kept).expect("the increment is unchanged");
+        assert_eq!(store.read().expect("read back"), kept);
+        let set = Magnifier { increment: 401, ..kept };
+        assert!(matches!(store.write(&set), Err(WriteError::Increment(401))));
     }
 
     #[test]

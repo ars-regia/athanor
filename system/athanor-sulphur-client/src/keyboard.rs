@@ -204,15 +204,18 @@ impl Store {
         if count > MAX_LAYOUTS {
             return Err(WriteError::TooManyLayouts(count));
         }
-        if !REPEAT_DELAY.contains(&settings.repeat_delay) {
+        // Only what differs from the record is checked: a value that is already stored, which
+        // `read` took as it was, is kept as it is.
+        let current = self.read().ok().flatten().unwrap_or_default();
+        if settings.repeat_delay != current.repeat_delay && !REPEAT_DELAY.contains(&settings.repeat_delay) {
             return Err(WriteError::RepeatDelay(settings.repeat_delay));
         }
-        if !REPEAT_RATE.contains(&settings.repeat_rate) {
+        if settings.repeat_rate != current.repeat_rate && !REPEAT_RATE.contains(&settings.repeat_rate) {
             return Err(WriteError::RepeatRate(settings.repeat_rate));
         }
         let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
         let offered = layouts_of(&evdev);
-        for chosen in &settings.layouts {
+        for chosen in settings.layouts.iter().filter(|chosen| !current.layouts.contains(chosen)) {
             let known = offered.iter().find(|offer| offer.name == chosen.layout);
             let known = known.ok_or_else(|| WriteError::UnknownLayout(chosen.layout.clone()))?;
             if !chosen.variant.is_empty() && !known.variants.iter().any(|v| v.name == chosen.variant)
@@ -224,8 +227,9 @@ impl Store {
             }
         }
         let options = option_names(&evdev);
+        let stored: Vec<&str> = current.options.split(',').collect();
         for option in settings.options.split(',').filter(|option| !option.is_empty()) {
-            if !options.contains(&option) {
+            if !stored.contains(&option) && !options.contains(&option) {
                 return Err(WriteError::UnknownOption(option.to_owned()));
             }
         }
@@ -819,13 +823,13 @@ mod tests {
         line.write(&settings(&[("it", "")])).expect("write");
         assert_eq!(
             stored(&line),
-            "(layout: \"it\", variant: \"\", options: None, repeat_delay: 600, repeat_rate: 25)"
+            "(layout: \"it\", variant: \"\", options: None, repeat_delay: 600, repeat_rate: 25, rules: \"\", model: \"\")"
         );
         let pretty = test_store("add-pretty", Some("(\n    layout: \"us\",\n)"));
         pretty.write(&settings(&[("it", "")])).expect("write");
         assert_eq!(
             stored(&pretty),
-            "(\n    layout: \"it\",\n    variant: \"\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)"
+            "(\n    layout: \"it\",\n    variant: \"\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n    rules: \"\",\n    model: \"\",\n)"
         );
         let empty = test_store("add-empty", Some("()"));
         empty.write(&settings(&[])).expect("write");
@@ -833,6 +837,53 @@ mod tests {
             parse(&stored(&empty)).expect("read back"),
             XkbLayouts::default()
         );
+    }
+
+    /// athanor-sulphur's `parse` of `xkb_config.rs` refuses a record without `rules`, `model`,
+    /// `layout` or `variant`: a write onto a partial record adds what it lacks.
+    #[test]
+    fn a_written_record_has_every_field_sulphur_requires() {
+        for (name, record) in [("req-partial", "(layout: \"us\",)"), ("req-empty", "()")] {
+            let store = test_store(name, Some(record));
+            store.write(&settings(&[("us", "")])).expect("write");
+            let text = stored(&store);
+            let written = cosmic_config::record(&text).expect("a record");
+            for field in ["rules", "model", "layout", "variant"] {
+                assert!(written.value(&text, field).is_some(), "{record}: {field}");
+            }
+        }
+    }
+
+    /// A field named twice is refused, as athanor-sulphur's `once` refuses it.
+    #[test]
+    fn a_record_with_a_field_twice_is_not_written_over() {
+        let record = "(layout: \"us\", layout: \"it\", variant: \"\")";
+        let store = test_store("twice", Some(record));
+        assert!(matches!(store.write(&settings(&[("us", "")])), Err(WriteError::Io(_))));
+        assert_eq!(stored(&store), record);
+    }
+
+    /// What is stored and unchanged passes as it is; what is set is checked.
+    #[test]
+    fn a_write_checks_only_what_it_changes() {
+        let record = "(rules: \"\", model: \"\", layout: \"foo\", variant: \"\", options: Some(\"grp:odd\"), repeat_delay: 50, repeat_rate: 25)";
+        let store = test_store("changes", Some(record));
+        let mut kept = parse(record).expect("read");
+        assert_eq!(kept.repeat_delay, 50);
+        kept.set_compose(Some("ralt"));
+        store.write(&kept).expect("only compose changes");
+        assert_eq!(
+            parse(&stored(&store)).expect("read back"),
+            kept
+        );
+        kept.repeat_delay = 51;
+        assert!(matches!(store.write(&kept), Err(WriteError::RepeatDelay(51))));
+        kept.repeat_delay = 50;
+        kept.layouts.push(layout("xx", ""));
+        assert!(matches!(store.write(&kept), Err(WriteError::UnknownLayout(_))));
+        let fresh = test_store("changes-fresh", Some("(layout: \"us\", variant: \"\")"));
+        let wanted = XkbLayouts { repeat_delay: 50, ..settings(&[("us", "")]) };
+        assert!(matches!(fresh.write(&wanted), Err(WriteError::RepeatDelay(50))));
     }
 
     /// Without a copy anywhere the record is whole; with only a system one, the user's starts

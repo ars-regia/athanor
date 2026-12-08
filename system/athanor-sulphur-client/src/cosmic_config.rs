@@ -230,14 +230,25 @@ fn skip(text: &str) -> &str {
 }
 
 /// `text` with the value of each `(name, value)` replaced, and a field appended for each name
-/// the record lacks; the other fields keep their bytes. `values` are in the record's syntax.
-fn set_fields(text: &str, record: &Record, values: &[(&str, String)]) -> String {
+/// the record lacks; the other fields keep their bytes. `defaults` are appended only where the
+/// record lacks the name. All values are in the record's syntax.
+fn set_fields(
+    text: &str,
+    record: &Record,
+    values: &[(&str, String)],
+    defaults: &[(&str, String)],
+) -> String {
     let mut edits = Vec::new();
     let mut added = Vec::new();
     for (name, value) in values {
         match record.fields.iter().rev().find(|field| field.name == *name) {
             Some(field) => edits.push((field.value.clone(), value.clone())),
             None => added.push(format!("{name}: {value}")),
+        }
+    }
+    for (name, value) in defaults {
+        if !record.fields.iter().any(|field| field.name == *name) && !values.iter().any(|(set, _)| set == name) {
+            added.push(format!("{name}: {value}"));
         }
     }
     if !added.is_empty() {
@@ -260,7 +271,9 @@ fn set_fields(text: &str, record: &Record, values: &[(&str, String)]) -> String 
 
 /// Rewrites the fields `values` of a key's record in the user's copy at `path`, from the copy
 /// `dirs` give (the user's, else the system's), else from `fresh`. Every other field of the
-/// record is kept as it is. Not locked: a writer that reads the copy between this one's read
+/// record is kept as it is, and a field of `fresh` that the record lacks is added with
+/// `fresh`'s value, so that a reader that needs every field, as athanor-sulphur's does, takes
+/// the result. A record that names a field twice is refused, as that reader refuses it. Not locked: a writer that reads the copy between this one's read
 /// and rename loses its change.
 pub(crate) fn update_record(
     dirs: &[PathBuf],
@@ -284,7 +297,28 @@ pub(crate) fn update_record(
             format!("{name} is not a cosmic-config record"),
         )
     })?;
-    write_key(path, &set_fields(text, &parsed, values))
+    let duplicate = parsed
+        .fields
+        .iter()
+        .enumerate()
+        .any(|(at, field)| parsed.fields.iter().skip(at.saturating_add(1)).any(|other| other.name == field.name));
+    if duplicate {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{name} names a field twice"),
+        ));
+    }
+    let defaults: Vec<(&str, String)> = record(fresh).map_or_else(
+        |NotARecord| Vec::new(),
+        |fields| {
+            fields
+                .fields
+                .iter()
+                .filter_map(|field| Some((field.name, fresh.get(field.value.clone())?.to_owned())))
+                .collect()
+        },
+    );
+    write_key(path, &set_fields(text, &parsed, values, &defaults))
 }
 
 fn read(path: &Path) -> io::Result<String> {
