@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use athanor_unit::text::{line, NAME_CHARS};
+use athanor_unit::text::{line, NAME_CHARS, SUMMARY_CHARS};
 use futures_util::StreamExt;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -265,8 +265,10 @@ async fn run(
         Some(path) => match read_locked_hint(&connection, path).await {
             Ok(locked) => locked,
             Err(err) => {
-                tracing::warn!(error = %err, "cannot read the session's LockedHint; counted as not locked");
-                false
+                // Unknown counts as locked: the first LockedHint=false then refreshes the list,
+                // and an extra refresh costs one listDevices call.
+                tracing::warn!(error = %err, "cannot read the session's LockedHint; counted as locked");
+                true
             }
         },
         None => false,
@@ -296,12 +298,15 @@ async fn run(
     loop {
         tokio::select! {
             owner_change = owners.next() => {
-                let Some(owner_change) = owner_change else { return };
-                if let Ok(args) = owner_change.args() {
+                let Some(owner_change) = owner_change else {
+                    return stop(&state_tx, refused, "the org.usbguard1 owner stream");
+                };
+                if let Some(args) = logged(owner_change.args(), "NameOwnerChanged") {
                     let now_available = args.new_owner().is_some();
                     available = now_available;
                     if available {
                         refresh_blocked(&devices_proxy, &mut blocked_map).await;
+                        refresh_rules(&policy_proxy, &mut allowed_rules).await;
                     } else {
                         blocked_map.clear();
                         allowed_rules.clear();
@@ -310,8 +315,10 @@ async fn run(
                 }
             }
             presence = presence_stream.next() => {
-                let Some(signal) = presence else { return };
-                if let Ok(args) = signal.args() {
+                let Some(signal) = presence else {
+                    return stop(&state_tx, refused, "the DevicePresenceChanged stream");
+                };
+                if let Some(args) = logged(signal.args(), "DevicePresenceChanged") {
                     apply_presence_event(
                         &mut blocked_map,
                         args.id,
@@ -324,8 +331,10 @@ async fn run(
                 }
             }
             policy_ev = policy_stream.next() => {
-                let Some(signal) = policy_ev else { return };
-                if let Ok(args) = signal.args() {
+                let Some(signal) = policy_ev else {
+                    return stop(&state_tx, refused, "the DevicePolicyChanged stream");
+                };
+                if let Some(args) = logged(signal.args(), "DevicePolicyChanged") {
                     apply_policy_event(
                         &mut blocked_map,
                         args.id,
@@ -336,20 +345,21 @@ async fn run(
                     publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
                 }
             }
-            lock_msg = next_lock_signal(&mut lock_signals) => {
-                if let Some(msg) = lock_msg {
-                    if let Some(now_locked) = parse_locked_hint_change(&msg) {
-                        let unlocked = was_locked && !now_locked;
-                        was_locked = now_locked;
-                        if unlocked && available {
-                            refresh_blocked(&devices_proxy, &mut blocked_map).await;
-                            publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
-                        }
+            msg = next_lock_signal(&mut lock_signals) => {
+                if let Some(now_locked) = parse_locked_hint_change(&msg) {
+                    let unlocked = was_locked && !now_locked;
+                    was_locked = now_locked;
+                    if unlocked && available {
+                        refresh_blocked(&devices_proxy, &mut blocked_map).await;
+                        publish(&state_tx, available, &blocked_map, &allowed_rules, refused);
                     }
                 }
             }
             cmd = cmd_rx.recv() => {
-                let Some(cmd) = cmd else { return };
+                let Some(cmd) = cmd else {
+                    tracing::info!("every usbguard command sender is gone; usbguard model stopped");
+                    return;
+                };
                 match cmd {
                     UsbguardCommand::ListBlocked => {
                         if available {
@@ -383,6 +393,7 @@ async fn run(
                         };
                         if res.is_ok() {
                             blocked_map.remove(&id);
+                            refresh_rules(&policy_proxy, &mut allowed_rules).await;
                         } else {
                             refused = refused.saturating_add(1);
                         }
@@ -413,6 +424,24 @@ async fn run(
                 }
             }
             () = state_tx.closed() => return,
+        }
+    }
+}
+
+/// Ends the model when a stream it depends on ends: says so, and publishes usbguard as
+/// unavailable, so that no consumer acts on a list nothing updates any more.
+fn stop(state_tx: &watch::Sender<UsbguardState>, refused: u32, what: &str) {
+    tracing::error!("{what} ended; usbguard model stopped");
+    publish(state_tx, false, &BTreeMap::new(), &[], refused);
+}
+
+/// The arguments of a signal, or `None` after a warning naming it.
+fn logged<T>(args: zbus::Result<T>, signal: &str) -> Option<T> {
+    match args {
+        Ok(args) => Some(args),
+        Err(err) => {
+            tracing::warn!(error = %err, "unreadable {signal} signal; ignored");
+            None
         }
     }
 }
@@ -483,7 +512,7 @@ async fn apply_policy_interactive(
     )
     .await
     .map_err(|_| format!("no answer within {} s", INTERACTIVE_TIMEOUT.as_secs()))?
-    .map_err(|e| e.to_string())?
+    .map_err(|e| line(&e.to_string(), SUMMARY_CHARS))?
     .ok_or_else(|| "empty reply".to_owned())
 }
 
@@ -498,7 +527,7 @@ async fn remove_rule_interactive(policy_proxy: &PolicyProxy<'_>, id: u32) -> Res
     )
     .await
     .map_err(|_| format!("no answer within {} s", INTERACTIVE_TIMEOUT.as_secs()))?
-    .map_err(|e| e.to_string())
+    .map_err(|e| line(&e.to_string(), SUMMARY_CHARS))
     .map(|_| ())
 }
 
@@ -524,13 +553,21 @@ async fn subscribe_lock_signals(
     MessageStream::for_match_rule(rule, connection, None).await
 }
 
-async fn next_lock_signal(stream: &mut Option<MessageStream>) -> Option<zbus::Message> {
-    match stream.as_mut() {
-        Some(s) => match s.next().await {
-            Some(Ok(msg)) => Some(msg),
-            _ => None,
-        },
-        None => std::future::pending().await,
+/// The next message of the LockedHint stream. A stream that ends is dropped after a warning,
+/// and the branch then never fires again; with no stream it never fires.
+async fn next_lock_signal(stream: &mut Option<MessageStream>) -> zbus::Message {
+    loop {
+        let Some(signals) = stream.as_mut() else {
+            return std::future::pending().await;
+        };
+        match signals.next().await {
+            Some(Ok(msg)) => return msg,
+            Some(Err(err)) => tracing::warn!(error = %err, "unreadable message on logind's LockedHint stream"),
+            None => {
+                tracing::warn!("logind's LockedHint stream ended; blocked devices are no longer refreshed on unlock");
+                *stream = None;
+            }
+        }
     }
 }
 
@@ -1074,6 +1111,7 @@ mod tests {
                 "listDevices(block)",
                 "applyDevicePolicy(11, 0, false)",
                 "applyDevicePolicy(10, 0, true)",
+                "listRules()",
                 "listRules()",
                 "removeRule(2)",
                 "listRules()",

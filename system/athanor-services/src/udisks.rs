@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::time::Duration;
 
-use athanor_unit::text::{line, NAME_CHARS};
+use athanor_unit::text::{line, NAME_CHARS, SUMMARY_CHARS};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
@@ -348,6 +348,11 @@ async fn run(
         tokio::select! {
             changed = mirror_rx.changed() => {
                 if changed.is_err() {
+                    // The mirror of udisks's objects ended: nothing updates the state any more.
+                    tracing::error!("the udisks mirror ended; udisks model stopped");
+                    let mut down = state_from_snapshot(&mirror_rx.borrow(), refused);
+                    down.available = false;
+                    state_tx.send_replace(down);
                     return;
                 }
                 let next = {
@@ -357,7 +362,10 @@ async fn run(
                 state_tx.send_replace(next);
             }
             cmd = cmd_rx.recv() => {
-                let Some(cmd) = cmd else { return };
+                let Some(cmd) = cmd else {
+                    tracing::info!("every udisks command sender is gone; udisks model stopped");
+                    return;
+                };
                 let current_objects = mirror_rx.borrow().objects.clone();
                 let ok = execute_command(&connection, &current_objects, cmd).await;
                 if !ok {
@@ -535,6 +543,35 @@ fn parse_job(path: &str, props: &Props) -> Job {
     }
 }
 
+/// Why `drive_path` may not be safely removed, if it may not. DK12 removes only a drive udisks
+/// lists and only a class R one (DK5: `HintSystem` false), and never one holding a filesystem
+/// mounted outside the user's mount roots, which would make it class S. An empty plan would
+/// otherwise answer that a drive nothing was done to is safe to unplug.
+fn removal_refusal(state: &UdisksState, drive_path: &str, plan: &TeardownPlan) -> Option<String> {
+    let name = line(drive_path, NAME_CHARS);
+    if !state.drives.iter().any(|drive| drive.path == drive_path) {
+        return Some(format!("{name}: not a drive udisks lists"));
+    }
+    let owned = |block: &&Block| block.drive.as_deref() == Some(drive_path);
+    if state.blocks.iter().filter(owned).any(|block| block.hint_system) {
+        return Some(format!("{name}: not a removable drive"));
+    }
+    state
+        .blocks
+        .iter()
+        .filter(|block| plan.unmount_paths.contains(&block.path))
+        .flat_map(|block| block.mount_points.iter())
+        .find(|mount| {
+            !USER_MOUNT_ROOTS
+                .iter()
+                .any(|root| mount.starts_with(root) || mount.as_str() == root.trim_end_matches('/'))
+        })
+        .map(|mount| format!("{name}: mounted at {}, which holds the system", line(mount, NAME_CHARS)))
+}
+
+/// Where udisks and the user mount removable media (doc_disks.md DK5, system devices).
+const USER_MOUNT_ROOTS: [&str; 4] = ["/run/media/", "/media/", "/var/mnt/", "/mnt/"];
+
 /// Computes the ordered unmount / swap-stop / lock steps for safely removing `drive_path`
 /// (DK8 + DK12):
 /// 1. Every mounted filesystem beneath the drive, deepest (cleartext / longest mount path) first.
@@ -640,14 +677,14 @@ where
 {
     let proxy = Proxy::new(connection, UDISKS2, path, interface)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| line(&e.to_string(), SUMMARY_CHARS))?;
     timeout(
         INTERACTIVE_TIMEOUT,
         proxy.call_with_flags::<_, _, R>(method, MethodFlags::ALLOW_INTERACTIVE_AUTH, body),
     )
     .await
     .map_err(|_| format!("no answer within {} s", INTERACTIVE_TIMEOUT.as_secs()))?
-    .map_err(|e| e.to_string())?
+    .map_err(|e| line(&e.to_string(), SUMMARY_CHARS))?
     .ok_or_else(|| "empty reply".to_owned())
 }
 
@@ -751,10 +788,10 @@ async fn run_safely_remove(
 ) -> Result<(), String> {
     // A drive the model does not list is refused: an empty plan would answer that it is safe
     // to remove a drive nothing was done to.
-    if !state.drives.iter().any(|drive| drive.path == drive_path) {
-        return Err(format!("{}: not a drive udisks lists", line(drive_path, NAME_CHARS)));
-    }
     let plan = teardown_plan(state, drive_path);
+    if let Some(refusal) = removal_refusal(state, drive_path, &plan) {
+        return Err(refusal);
+    }
 
     for path in &plan.unmount_paths {
         call_interactive::<_, ()>(
@@ -1007,6 +1044,28 @@ mod tests {
         assert_eq!(plan.unmount_paths, vec![clear_path, plain_path]);
         assert_eq!(plan.lock_paths, vec![enc_path]);
         assert_eq!(plan.final_action, Some(DriveFinalAction::PowerOff));
+
+        // A listed class R stick may be removed; an unlisted drive, a drive with a system hint
+        // and one holding a filesystem mounted outside the user's roots may not (DK5, DK12).
+        assert_eq!(removal_refusal(&state, drive_path, &plan), None);
+        let nowhere = "/org/freedesktop/UDisks2/drives/nowhere";
+        assert!(removal_refusal(&state, nowhere, &teardown_plan(&state, nowhere)).is_some());
+        let mut internal = state.clone();
+        for block in &mut internal.blocks {
+            if block.drive.as_deref() == Some(drive_path) {
+                block.hint_system = true;
+            }
+        }
+        let refusal = removal_refusal(&internal, drive_path, &plan).expect("internal drive");
+        assert!(refusal.contains("not a removable drive"), "{refusal}");
+        let mut holding_home = state.clone();
+        for block in &mut holding_home.blocks {
+            if block.path == plain_path {
+                block.mount_points = vec!["/var/home".into()];
+            }
+        }
+        let refusal = removal_refusal(&holding_home, drive_path, &plan).expect("system mount");
+        assert!(refusal.contains("/var/home"), "{refusal}");
     }
 
     #[test]
