@@ -1,0 +1,86 @@
+[Default Applications]
+# Files and archives (Nautilus)
+inode/directory=org.gnome.Nautilus.desktop
+application/zip=org.gnome.Nautilus.desktop
+application/x-tar=org.gnome.Nautilus.desktop
+application/x-compressed-tar=org.gnome.Nautilus.desktop
+application/x-bzip-compressed-tar=org.gnome.Nautilus.desktop
+application/x-bzip2-compressed-tar=org.gnome.Nautilus.desktop
+application/x-xz-compressed-tar=org.gnome.Nautilus.desktop
+application/x-zstd-compressed-tar=org.gnome.Nautilus.desktop
+application/x-7z-compressed=org.gnome.Nautilus.desktop
+application/x-7z-compressed-tar=org.gnome.Nautilus.desktop
+application/vnd.rar=org.gnome.Nautilus.desktop
+application/gzip=org.gnome.Nautilus.desktop
+application/x-gzip=org.gnome.Nautilus.desktop
+application/x-xz=org.gnome.Nautilus.desktop
+application/bzip2=org.gnome.Nautilus.desktop
+application/x-bzip=org.gnome.Nautilus.desktop
+application/zstd=org.gnome.Nautilus.desktop
+
+# Text editor (GNOME Text Editor)
+text/plain=org.gnome.TextEditor.desktop
+
+# Images (Loupe)
+image/jpeg=org.gnome.Loupe.desktop
+image/png=org.gnome.Loupe.desktop
+image/webp=org.gnome.Loupe.desktop
+image/gif=org.gnome.Loupe.desktop
+image/bmp=org.gnome.Loupe.desktop
+image/tiff=org.gnome.Loupe.desktop
+image/svg+xml=org.gnome.Loupe.desktop
+image/avif=org.gnome.Loupe.desktop
+image/heic=org.gnome.Loupe.desktop
+image/jxl=org.gnome.Loupe.desktop
+image/vnd.microsoft.icon=org.gnome.Loupe.desktop
+
+# Documents (Papers)
+application/pdf=org.gnome.Papers.desktop
+application/epub+zip=org.gnome.Papers.desktop
+application/x-cbz=org.gnome.Papers.desktop
+application/x-cbr=org.gnome.Papers.desktop
+image/vnd.djvu=org.gnome.Papers.desktop
+
+# Video (Showtime)
+video/mp4=org.gnome.Showtime.desktop
+video/webm=org.gnome.Showtime.desktop
+video/x-matroska=org.gnome.Showtime.desktop
+video/quicktime=org.gnome.Showtime.desktop
+video/x-msvideo=org.gnome.Showtime.desktop
+video/mpeg=org.gnome.Showtime.desktop
+video/ogg=org.gnome.Showtime.desktop
+video/x-flv=org.gnome.Showtime.desktop
+video/3gpp=org.gnome.Showtime.desktop
+
+# Music (Decibels)
+audio/mpeg=org.gnome.Decibels.desktop
+audio/mp4=org.gnome.Decibels.desktop
+audio/x-flac=org.gnome.Decibels.desktop
+audio/x-vorbis+ogg=org.gnome.Decibels.desktop
+audio/x-opus+ogg=org.gnome.Decibels.desktop
+audio/ogg=org.gnome.Decibels.desktop
+audio/wav=org.gnome.Decibels.desktop
+audio/x-wav=org.gnome.Decibels.desktop
+audio/x-m4a=org.gnome.Decibels.desktop
+audio/aac=org.gnome.Decibels.desktop
+audio/x-aac=org.gnome.Decibels.desktop
+application/ogg=org.gnome.Decibels.desktop
+
+# Disks (GNOME Disks)
+application/x-cd-image=gnome-disk-image-mounter.desktop;gnome-disk-image-writer.desktop;
+application/x-raw-disk-image=gnome-disk-image-mounter.desktop;gnome-disk-image-writer.desktop;
+application/x-raw-disk-image-xz-compressed=gnome-disk-image-writer.desktop;
+
+# Fonts (GNOME Font Viewer)
+font/ttf=org.gnome.font-viewer.desktop
+font/otf=org.gnome.font-viewer.desktop
+font/woff=org.gnome.font-viewer.desktop
+font/collection=org.gnome.font-viewer.desktop
+application/x-font-ttf=org.gnome.font-viewer.desktop
+application/x-font-otf=org.gnome.font-viewer.desktop
+
+# Web (Firefox)
+text/html=org.mozilla.firefox.desktop
+application/xhtml+xml=org.mozilla.firefox.desktop
+x-scheme-handler/http=org.mozilla.firefox.desktop
+x-scheme-handler/https=org.mozilla.firefox.desktop

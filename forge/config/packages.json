@@ -163,10 +163,8 @@
   ],
   "upstream_media": [
     "ffmpeg",
-    "mpv",
     "x264",
     "libva-utils",
-    "imv",
     "mesa-dri-drivers",
     "mesa-vulkan-drivers"
   ],
