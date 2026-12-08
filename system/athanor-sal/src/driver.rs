@@ -3107,7 +3107,6 @@ impl App {
         let base_keysym = self.shell.layouts.base(event.raw_code, event.keysym);
         let accel = crate::accelerator::key_from_keysym(base_keysym)
             .or_else(|| crate::accelerator::key_from_keysym(event.keysym))
-            .filter(|_| !repeat)
             .map(|k| crate::Accelerator::new(modifiers, k));
         // Alt and Super leave a named key what it is, for a widget when no accelerator takes the
         // chord (`Ui::press_key`).
@@ -3166,6 +3165,14 @@ impl App {
             }
             return;
         };
+        // A held chord whose press an accelerator took repeats nothing, not the bare key either.
+        if repeat && accel.as_ref().is_some_and(|a| surface.ui.accelerator_takes_first(a)) {
+            if let Some(ref mut k) = key {
+                forget(k);
+            }
+            return;
+        }
+        let accel = accel.filter(|_| !repeat);
         let before = surface.ui.focus();
         let event = surface.ui.press_key(key, accel);
         let after = surface.ui.focus();

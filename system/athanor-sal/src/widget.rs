@@ -3742,11 +3742,8 @@ impl Ui {
     /// Tests call this directly without a compositor.
     pub fn press_key(&mut self, key: Option<Key>, accelerator: Option<Accelerator>) -> Option<Event> {
         self.quiet_focus = None;
-        // A widget binds no chord of Alt or Super, nor Ctrl+Tab, of its own: an accelerator of
-        // the chord acts before the widget reads it as the bare key (Alt+Up in a list).
         if let Some(accel) = &accelerator {
-            let m = accel.modifiers;
-            if m.alt || m.logo || (m.ctrl && accel.key == AcceleratorKey::Tab) {
+            if accelerator_first(accel) {
                 if let Some(id) = self.match_accelerator(accel) {
                     return Some(Event::Accelerator(id));
                 }
@@ -3760,6 +3757,11 @@ impl Ui {
             .as_ref()
             .and_then(|accel| self.match_accelerator(accel))
             .map(Event::Accelerator)
+    }
+
+    /// Whether a registered accelerator takes `accel` before the focused widget would read it.
+    pub(crate) fn accelerator_takes_first(&self, accel: &Accelerator) -> bool {
+        accelerator_first(accel) && self.match_accelerator(accel).is_some()
     }
 
     fn widget_key(&mut self, key: Option<Key>, accelerator: Option<&Accelerator>) -> KeyOutcome {
@@ -4288,6 +4290,13 @@ impl Ui {
 /// A field's context menu ([`Ui::field_menu`]): the menu, its edit items with the key each
 /// does, and a trusted password field's Show Text item with the state choosing it asks for.
 pub(crate) type FieldMenu = (Ui, Vec<(WidgetId, Key)>, Option<(WidgetId, bool)>);
+
+/// A widget binds no chord of Alt or Super, nor Ctrl+Tab, of its own: an accelerator of such a
+/// chord acts before the widget reads it as the bare key (Alt+Up in a list).
+fn accelerator_first(accel: &Accelerator) -> bool {
+    let m = accel.modifiers;
+    m.alt || m.logo || (m.ctrl && accel.key == AcceleratorKey::Tab)
+}
 
 #[cfg(test)]
 mod tests {
@@ -7323,6 +7332,10 @@ mod tests {
             Some(Event::Accelerator(parent))
         );
         assert_eq!(ui.selected(list), Some(rows[2]), "the chord moved no selection");
+        // Held, the chord repeats nothing (the driver asks before passing the bare key).
+        assert!(ui.accelerator_takes_first(&Accelerator::up().alt()));
+        assert!(!ui.accelerator_takes_first(&Accelerator::down().alt()));
+        assert!(!ui.accelerator_takes_first(&Accelerator::up()));
         // A chord no accelerator takes reaches the list as its bare key, as before SR11.
         assert_eq!(
             ui.press_key(Some(Key::Down), Some(Accelerator::down().alt())),
