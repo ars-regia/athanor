@@ -783,9 +783,10 @@ sezione. Il riferimento serve solo a vmlinux, per il preambolo kCFI di
 `SYM_TYPED_FUNC_START`; in un modulo non risolve nulla. Il difetto è anche in
 mainline alla data: `patches/0001-compiler.h-keep-KCFI_REFERENCE-out-of-modules.patch`
 lascia `KCFI_REFERENCE` a vmlinux, come già per decompressore e vDSO, ed è
-candidata all'upstream. *Amended 2026-12-08 (#1819, kernel 7.3.8):* stable 7.3.7 carries
-the same guard, `!defined(MODULE)` in `include/linux/compiler.h`, so the patch is gone from
-`patches/` and the tree keeps upstream's.
+candidata all'upstream. *Amended 2026-12-08 (kernel 7.3.8, #1819):* the two sentences above
+describe the tree up to 7.3.6. Stable 7.3.7 carries the same guard, `!defined(MODULE)` in
+`include/linux/compiler.h`, so the defect is fixed upstream, #1819 removed the patch from
+`patches/`, and the tree keeps upstream's guard.
 
 ## 11. Fuori dal kernel
 
