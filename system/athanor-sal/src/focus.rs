@@ -93,10 +93,24 @@ pub fn cycle(ui: &Ui, menu: WidgetId, backwards: bool) -> Option<WidgetId> {
     wrap(ui, items(ui, menu), backwards)
 }
 
-/// The items of `menu` that take the focus, in order: past its separators and insensitive items.
+/// The items of `menu` that take the focus, in order: past its separators and insensitive items,
+/// and through an inline that lays several items on one line, as a dock's window line.
 pub fn items(ui: &Ui, menu: WidgetId) -> Vec<WidgetId> {
     let items = chain(ui).into_iter();
-    items.filter(|&id| ui.widget(id).parent == Some(menu)).collect()
+    items.filter(|&id| menu_of(ui, id) == Some(menu)).collect()
+}
+
+/// The menu that `id` is an item of: its parent, or its inline's parent, when that is a menu.
+pub(crate) fn menu_of(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
+    let is_menu = |w: WidgetId| matches!(ui.widget(w).kind, Kind::Menu);
+    let parent = ui.widget(id).parent?;
+    if is_menu(parent) {
+        return Some(parent);
+    }
+    matches!(ui.widget(parent).kind, Kind::Inline { .. })
+        .then(|| ui.widget(parent).parent)
+        .flatten()
+        .filter(|&p| is_menu(p))
 }
 
 fn wrap(ui: &Ui, chain: Vec<WidgetId>, backwards: bool) -> Option<WidgetId> {
@@ -209,6 +223,35 @@ mod tests {
                 ui.focus().unwrap_or(WidgetId(u32::MAX, 0))
             })
             .collect()
+    }
+
+    #[test]
+    fn a_menu_walks_the_items_of_a_line_as_its_own() {
+        // A dock's window menu: the window's row, minimise and close on one line, then an item.
+        let mut ui = Ui::new("Menu", Theme::default(), false);
+        let menu = ui.add(Ui::ROOT, Kind::Menu);
+        let line = ui.inline(menu, [0.0, 0.0]);
+        let row = ui.add(line, Kind::Button("Mail".into()));
+        ui.set_fill(row, true);
+        let minimise = ui.add(line, Kind::Button("Minimise Mail".into()));
+        let close = ui.add(line, Kind::Button("Close Mail".into()));
+        let open = ui.add(menu, Kind::Button("New Window".into()));
+        ui.layout();
+        assert_eq!(items(&ui, menu), [row, minimise, close, open]);
+        assert_eq!(menu_of(&ui, minimise), Some(menu));
+        assert_eq!(menu_of(&ui, line), Some(menu));
+        ui.set_focus(Some(row));
+        assert_eq!(walk(&mut ui, Key::Down, 4), [minimise, close, open, row]);
+        assert_eq!(walk(&mut ui, Key::Up, 1), [open]);
+        ui.key(Key::Home);
+        assert_eq!(ui.focus(), Some(row));
+        // The line is laid out across: minimise sits after the row, on its line.
+        let (r, m) = (ui.widget(row).rect, ui.widget(minimise).rect);
+        assert!(m.x >= r.x + r.w && (m.y - r.y).abs() < 1.0, "{r:?} {m:?}");
+        // An inline outside a menu makes no item of a menu.
+        let other = ui.inline(Ui::ROOT, [0.0, 0.0]);
+        let button = ui.add(other, Kind::Button("Elsewhere".into()));
+        assert_eq!(menu_of(&ui, button), None);
     }
 
     /// A button, a group of three radios, the one at `chosen` chosen, and a field.
