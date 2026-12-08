@@ -25,7 +25,10 @@ pub enum AcceleratorScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AcceleratorKey {
-    /// A printable character, normalized to lowercase for letters.
+    /// A printable character, normalized to lowercase for letters. A press matches by the key's
+    /// first-level symbol with Shift apart, so a character reached only with Shift (`+` on a US
+    /// keyboard) is registered as its unshifted key with Shift, and a letter of another script's
+    /// layout matches its own character, not the Latin one.
     Char(char),
     /// A function key `F1`..`F24`.
     Function(u8),

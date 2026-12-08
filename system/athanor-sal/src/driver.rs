@@ -3092,12 +3092,14 @@ impl App {
             focused.is_some_and(|(ui, id)| matches!(ui.widget(id).kind, Kind::TextArea(_)));
         if !once_per_press(event.keysym, self.modifiers.ctrl, in_field, in_area) {
             self.shell.grab.repeat();
-            self.key(event);
+            self.key(event, true);
             self.shell.grab.key(None);
         }
     }
 
-    fn key(&mut self, event: KeyEvent) {
+    /// A key pressed, or `repeat`ed as it is held down: a repeat fires no accelerator, which
+    /// acts once per press.
+    fn key(&mut self, event: KeyEvent, repeat: bool) {
         if self.record(&event, true) {
             return;
         }
@@ -3105,9 +3107,10 @@ impl App {
         let base_keysym = self.shell.layouts.base(event.raw_code, event.keysym);
         let accel = crate::accelerator::key_from_keysym(base_keysym)
             .or_else(|| crate::accelerator::key_from_keysym(event.keysym))
+            .filter(|_| !repeat)
             .map(|k| crate::Accelerator::new(modifiers, k));
-        // Alt and Super leave a named key what it is: the focused widget is offered it first, and
-        // an accelerator acts when the widget does not take it (SR11).
+        // Alt and Super leave a named key what it is, for a widget when no accelerator takes the
+        // chord (`Ui::press_key`).
         let mut key = match named_key(event.keysym, self.modifiers.ctrl, self.modifiers.shift) {
             Some(key) => Some(key),
             None => match event.utf8 {
@@ -3600,7 +3603,7 @@ impl KeyboardHandler for App {
     ) {
         self.shell.grab.key(Some(serial));
         self.shell.input_surface = self.keyboard_focus;
-        self.key(event);
+        self.key(event, false);
         self.shell.grab.key(None);
     }
 
@@ -3832,15 +3835,10 @@ fn activate(
     true
 }
 
-/// Whether a key held down acts only at its press, not as it repeats: Enter outside a text
-/// area and Space outside a field, which activate, Ctrl+C, Ctrl+X and Ctrl+V, which copy, cut
-/// and paste once per press, the Menu key and F10, which open a context menu, and Escape, which
-/// closes it.
-/// The key a named keysym gives the focused widget, whatever Alt and Super do; `None` for one
-/// whose text decides, and for Ctrl+Tab, which only an accelerator takes.
+/// The key a named keysym gives the focused widget, whatever Ctrl, Alt and Super add; `None`
+/// for one whose text decides.
 fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
     Some(match keysym {
-        Keysym::Tab | Keysym::ISO_Left_Tab if ctrl => return None,
         Keysym::Tab if shift => Key::BackTab,
         Keysym::Tab => Key::Tab,
         Keysym::ISO_Left_Tab => Key::BackTab,
@@ -3872,6 +3870,10 @@ fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
     })
 }
 
+/// Whether a key held down acts only at its press, not as it repeats: Enter outside a text
+/// area and Space outside a field, which activate, Ctrl+C, Ctrl+X and Ctrl+V, which copy, cut
+/// and paste once per press, the Menu key and F10, which open a context menu, and Escape, which
+/// closes it.
 fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> bool {
     match keysym {
         Keysym::Return | Keysym::KP_Enter => !in_area,
@@ -4258,7 +4260,7 @@ mod tests {
 
     #[test]
     fn named_keys_reach_the_widget_whatever_alt_and_super_do() {
-        // #1817's review: with Alt or Super held, Tab, Enter and Escape reached nothing.
+        // With Alt or Super held, Tab, Enter and Escape once reached nothing.
         assert_eq!(named_key(Keysym::Tab, false, false), Some(Key::Tab));
         assert_eq!(named_key(Keysym::Tab, false, true), Some(Key::BackTab));
         assert_eq!(named_key(Keysym::Return, false, false), Some(Key::Enter));
@@ -4266,9 +4268,9 @@ mod tests {
         assert_eq!(named_key(Keysym::Escape, false, false), Some(Key::Escape));
         assert_eq!(named_key(Keysym::Left, false, false), Some(Key::Left));
         assert_eq!(named_key(Keysym::a, true, false), Some(Key::SelectAll));
-        // Ctrl+Tab is left to the accelerators, and a letter to its text.
-        assert_eq!(named_key(Keysym::Tab, true, false), None);
-        assert_eq!(named_key(Keysym::ISO_Left_Tab, true, true), None);
+        // Ctrl+Tab moves focus as Tab does, out of a text area too; a letter is its text.
+        assert_eq!(named_key(Keysym::Tab, true, false), Some(Key::Tab));
+        assert_eq!(named_key(Keysym::ISO_Left_Tab, true, true), Some(Key::BackTab));
         assert_eq!(named_key(Keysym::f, false, false), None);
     }
 

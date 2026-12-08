@@ -1,7 +1,7 @@
 //! The widget tree: a flat arena of widgets, laid out in logical pixels and mirrored in
 //! right-to-left.
 
-use crate::accelerator::{Accelerator, AcceleratorId, AcceleratorScope};
+use crate::accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 use crate::focus;
 use crate::text::{keeps, printable, Brush, TextContext, TextField, TextStyle};
 use crate::theme::{Rgba, Theme, TitleBarStyle};
@@ -3742,6 +3742,16 @@ impl Ui {
     /// Tests call this directly without a compositor.
     pub fn press_key(&mut self, key: Option<Key>, accelerator: Option<Accelerator>) -> Option<Event> {
         self.quiet_focus = None;
+        // A widget binds no chord of Alt or Super, nor Ctrl+Tab, of its own: an accelerator of
+        // the chord acts before the widget reads it as the bare key (Alt+Up in a list).
+        if let Some(accel) = &accelerator {
+            let m = accel.modifiers;
+            if m.alt || m.logo || (m.ctrl && accel.key == AcceleratorKey::Tab) {
+                if let Some(id) = self.match_accelerator(accel) {
+                    return Some(Event::Accelerator(id));
+                }
+            }
+        }
         let outcome = self.widget_key(key, accelerator.as_ref());
         if outcome.taken {
             return outcome.event;
@@ -7297,6 +7307,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_alt_chord_goes_to_its_accelerator_before_the_list_reads_the_bare_arrow() {
+        // The driver passes the bare key with the chord: Alt+Up as Key::Up and Alt+Up.
+        let (mut ui, [before, _, list, _], rows) = long_list(5, 400.0, false);
+        let parent = ui.add_accelerator(AcceleratorScope::Window, Accelerator::up().alt());
+        ui.set_focus(Some(before));
+        ui.key(Key::Tab);
+        ui.key(Key::Down);
+        assert_eq!(ui.key(Key::Down), Some(Event::Selected(rows[2])));
+        assert_eq!(
+            ui.press_key(Some(Key::Up), Some(Accelerator::up().alt())),
+            Some(Event::Accelerator(parent))
+        );
+        assert_eq!(ui.selected(list), Some(rows[2]), "the chord moved no selection");
+        // A chord no accelerator takes reaches the list as its bare key, as before SR11.
+        assert_eq!(
+            ui.press_key(Some(Key::Down), Some(Accelerator::down().alt())),
+            Some(Event::Selected(rows[3]))
+        );
+        // Without Alt the list takes the arrow first.
+        assert_eq!(
+            ui.press_key(Some(Key::Up), Some(Accelerator::up())),
+            Some(Event::Selected(rows[2]))
+        );
     }
 
     #[test]

@@ -807,7 +807,8 @@ pub fn paint<C: Canvas>(
                         resources,
                         accel_layout,
                         (ax, ay),
-                        mix(t.background, t.text, 0.55),
+                        // The label's own ink: a dimmed one fell below 4.5:1 (doc_accessibility).
+                        t.text,
                     )?;
                 }
             }
