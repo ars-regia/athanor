@@ -29,6 +29,9 @@ ACTION = (
     "name: cosign-installer\ninputs:\n  cosign-release:\n"
     "    description: 'cosign release version to be installed'\n    required: false\n"
     "    default: 'v3.2.0'\n  install-dir:\n    default: '$HOME/.cosign'\n"
+    "runs:\n  steps:\n    - run: |\n"
+    "        bootstrap_version='v3.2.0'\n"
+    f'        bootstrap_linux_amd64_sha="{DIGEST}"\n'
 )
 
 
@@ -92,6 +95,35 @@ class BumpCosignInstallerTest(unittest.TestCase):
     def test_an_action_without_a_default_release_changes_nothing(self):
         fetch, _ = network(action="inputs:\n  cosign-release:\n    required: false\n")
         with self.assertRaisesRegex(RuntimeError, "no default"):
+            bump.bump(NEW, fetch=fetch, install=self.install)
+        self.assertEqual(self.install.read_text(encoding="utf-8"), INSTALL_TEXT)
+
+    def test_a_default_other_than_the_bootstrap_cosign_changes_nothing(self):
+        fetch, fetched = network(
+            action=ACTION.replace(
+                "bootstrap_version='v3.2.0'", "bootstrap_version='v3.1.5'"
+            )
+        )
+        with self.assertRaisesRegex(RuntimeError, "bootstrap cosign is v3.1.5"):
+            bump.bump(NEW, fetch=fetch, install=self.install)
+        self.assertEqual(len(fetched), 1)
+        self.assertEqual(self.install.read_text(encoding="utf-8"), INSTALL_TEXT)
+
+    def test_checksums_that_disagree_with_the_installer_s_digest_change_nothing(self):
+        fetch, _ = network(
+            checksums=f"{'e' * 64}  cosign-linux-amd64\n", binary=b"swapped"
+        )
+        with self.assertRaisesRegex(RuntimeError, "action.yml pins"):
+            bump.bump(NEW, fetch=fetch, install=self.install)
+        self.assertEqual(self.install.read_text(encoding="utf-8"), INSTALL_TEXT)
+
+    def test_an_action_without_a_bootstrap_digest_changes_nothing(self):
+        fetch, _ = network(
+            action=ACTION.replace("bootstrap_linux_amd64_sha", "bootstrap_arm64_sha")
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "expected one bootstrap_linux_amd64_sha="
+        ):
             bump.bump(NEW, fetch=fetch, install=self.install)
         self.assertEqual(self.install.read_text(encoding="utf-8"), INSTALL_TEXT)
 
