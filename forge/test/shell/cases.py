@@ -80,6 +80,9 @@ SURFACES = {
     # athanor-sulphur, in the GTK chooser's catalogs. The toolkit has no dark theme yet:
     # one variant.
     "toolkit-chooser": {"variants": ("light",), "scales": ("1.0", "1.5")},
+    # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent's dialog. It takes Sal's
+    # own theme, not the user's (LP14), and Sal has no dark theme yet: one variant.
+    "polkit-agent": {"variants": ("light",), "scales": ("1.0", "1.5")},
 }
 
 # doc_own_stack.md, OS10: the gallery, the toolkit's and its GTK twin, shows the same pages. Each
