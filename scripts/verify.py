@@ -8030,7 +8030,9 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
         return f"{abbreviations[head]}/{rest}" if slash and head in abbreviations else name
 
     def resolve(name, crate):
-        if name in foreign:
+        # An upstream path is another project's only where no crate of the repository precedes it
+        # on its line: after one, it is that crate's file and is checked.
+        if name in foreign and not (crate and f"{crate}/{name}" in known):
             return None
         for candidate in (f"{crate}/{name}" if crate else None, name):
             if candidate in known:

@@ -92,6 +92,17 @@ class Forms(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_an_upstream_path_after_a_crate_of_the_repository_is_that_crate_s_and_checked(self):
+        upstream = {("doc.md", "src/lib.rs")}
+        found = verify.citation_findings(
+            "doc.md", f"{CRATE}then `deep` at `src/lib.rs:2`.", set(FILES), FILES.__getitem__, upstream=upstream
+        )
+        self.assertEqual(len(found), 1, found)
+        found = verify.citation_findings(
+            "doc.md", "The `deep` is at `src/lib.rs:2`.", set(FILES), FILES.__getitem__, upstream=upstream
+        )
+        self.assertEqual(found, [])
+
     def test_a_hyphenated_token_is_a_whole_word(self):
         self.assertEqual(messages("The `cosmic-osd` is at `data/clients:3`."), [])
         self.assertEqual(
@@ -866,6 +877,17 @@ class Kept(unittest.TestCase):
 class Ambiguous(unittest.TestCase):
     def test_no_ambiguous_citations_remain_in_architecture_docs(self):
         self.assertEqual(verify.check_line_citations().problems, [])
+
+    def test_an_ambiguous_citation_fails_the_check(self):
+        real = verify.citation_findings
+        problem = "doc_osd.md:1: `x.rs:2` is ambiguous: several files end with it, give a longer path"
+
+        def with_one_more(doc, *args, **kwargs):
+            found = list(real(doc, *args, **kwargs))
+            return found + [(1, "x.rs", ":2", "grant", problem)] if doc == "doc_osd.md" else found
+
+        with mock.patch.object(verify, "citation_findings", with_one_more):
+            self.assertEqual(verify.check_line_citations().problems, [problem])
 
 
 if __name__ == "__main__":
