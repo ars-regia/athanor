@@ -29,7 +29,7 @@ athanor-settings-core 38
 athanor-shelld 0
 athanor-style 110
 athanor-sulphur 1
-athanor-sulphur-client 144
+athanor-sulphur-client 143
 athanor-switcher 12
 athanor-trust-state 47
 athanor-unit 21
