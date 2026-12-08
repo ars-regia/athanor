@@ -60,7 +60,7 @@ Also `doc_osd.md` OD15 and OD17 step 5; `doc_session.md` SN6 and SN7; `doc_threa
   - the layout chip;
   - a "Details" expander.
 
-  A subject that cannot be read is shown as "Unknown program".
+  A subject that cannot be read is shown as "Unknown program". *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
 - *Where it is drawn* (`:181`):
   - the overlay layer of the focused output, with exclusive keyboard;
   - the other outputs dimmed;
@@ -118,7 +118,7 @@ Also `doc_osd.md` OD15 and OD17 step 5; `doc_session.md` SN6 and SN7; `doc_threa
    - the `program` and `command_line` details carry it, and only a trusted caller may pass details.
 
    "Details" shows the action id and `command_line` (`:180`). No change to the approved text is needed.
-9. **Reading `/proc/<pid>/exe` from inside the unit.** `readlink` of another process's `exe` and `root` needs `PTRACE_MODE_READ` access. It fails for a root-owned or non-dumpable subject, and the dialog then says "Unknown program", as LP11 asks. With no namespace directive in the unit (#1558), the agent sees the host's `/proc`, and Landlock limits writes only, so reads stay open. That a same-user subject's `exe` and `.flatpak-info` are readable from the confined agent is checked on the rig (section 7); it is not assumed.
+9. **Reading `/proc/<pid>/exe` from inside the unit.** `readlink` of another process's `exe` and `root` needs `PTRACE_MODE_READ` access. It fails for a root-owned or non-dumpable subject, and the dialog then says "Unknown program", as LP11 asks. With no namespace directive in the unit (#1558), the agent sees the host's `/proc`, and Landlock limits writes only, so reads stay open. That a same-user subject's `exe` and `.flatpak-info` are readable from the confined agent is checked on the rig (section 7); it is not assumed. *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
 10. **The keyring prompter.** LP18 step 6 puts the prompter into this same program later (`:267`). This plan builds nothing for it, and the core's types do not presuppose it.
 
 ## 2. What exists and what is missing
@@ -173,7 +173,7 @@ Also `doc_osd.md` OD15 and OD17 step 5; `doc_session.md` SN6 and SN7; `doc_threa
   - It never follows a path from the subject's root other than that file.
   - The read of that file is bounded. It opens it with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, so a symbolic link there is refused and a FIFO cannot block the bus thread; `fstat` on the open descriptor must show a regular file; and this plan proposes a bound of 16 KiB; a file that does not fit is refused. A refusal is a failure, below.
   - The text is escaped for display with `athanor_unit::text::line`.
-  - Any failure, including a dead pid, gives "Unknown program". It is descriptive, never a decision (section 4, T1).
+  - Any failure, including a dead pid, gives "Unknown program". It is descriptive, never a decision (section 4, T1). *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line. The module is removed.
 - **`bus`.** The system-bus thread, with three duties:
   - the `AuthenticationAgent` object at `/org/athanor/PolkitAgent` (`BeginAuthentication`, `CancelAuthentication`), with the sender check of section 1, item 4;
   - registration (`RegisterAuthenticationAgentWithOptions` with `{"fallback": false}`) and unregistration;
