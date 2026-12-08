@@ -749,6 +749,11 @@ async fn run_safely_remove(
     state: &UdisksState,
     drive_path: &str,
 ) -> Result<(), String> {
+    // A drive the model does not list is refused: an empty plan would answer that it is safe
+    // to remove a drive nothing was done to.
+    if !state.drives.iter().any(|drive| drive.path == drive_path) {
+        return Err(format!("{}: not a drive udisks lists", line(drive_path, NAME_CHARS)));
+    }
     let plan = teardown_plan(state, drive_path);
 
     for path in &plan.unmount_paths {
@@ -1109,6 +1114,16 @@ mod tests {
             })
             .unwrap();
         reply_rx.await.unwrap().unwrap();
+
+        // A drive udisks does not list is refused, and nothing is called for it.
+        let (reply_tx, reply_rx) = oneshot::channel();
+        cmd_tx
+            .send(UdisksCommand::SafelyRemove {
+                drive_path: "/org/freedesktop/UDisks2/drives/Nowhere".into(),
+                reply: Some(reply_tx),
+            })
+            .unwrap();
+        assert!(reply_rx.await.unwrap().is_err());
 
         assert_eq!(
             *calls.lock().unwrap(),

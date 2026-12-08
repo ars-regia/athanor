@@ -23,7 +23,7 @@ use zbus::fdo::{self, DBusProxy};
 use zbus::message::Type;
 use zbus::names::BusName;
 use zbus::proxy::MethodFlags;
-use zbus::{Connection, MatchRule, MessageStream};
+use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
 
 use crate::mirror::TIMEOUT;
 use crate::props::{self, PROPERTIES};
@@ -41,7 +41,8 @@ pub const POLICY_PATH: &str = "/org/usbguard1/Policy";
 pub const POLICY_IFACE: &str = "org.usbguard.Policy1";
 
 const LOGIN1: &str = "org.freedesktop.login1";
-const SESSION_PATH: &str = "/org/freedesktop/login1/session/auto";
+const MANAGER_PATH: &str = "/org/freedesktop/login1";
+const MANAGER_IFACE: &str = "org.freedesktop.login1.Manager";
 const SESSION_IFACE: &str = "org.freedesktop.login1.Session";
 
 /// Policy target: allow.
@@ -240,8 +241,36 @@ async fn run(
         return;
     };
 
-    let mut lock_signals = subscribe_lock_signals(&connection).await;
-    let mut was_locked = read_locked_hint(&connection).await;
+    // logind emits a session's PropertiesChanged on the session's own path, never on the `auto`
+    // alias, so the match rule needs the real path. Without it the list is still refreshed at
+    // start, on usbguard's return and on ListBlocked, but not on unlock.
+    let session = match session_path(&connection).await {
+        Ok(path) => Some(path),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot resolve the session's logind path; blocked devices are not refreshed on unlock");
+            None
+        }
+    };
+    let mut lock_signals = match &session {
+        Some(path) => match subscribe_lock_signals(&connection, path).await {
+            Ok(stream) => Some(stream),
+            Err(err) => {
+                tracing::warn!(error = %err, "cannot follow the session's LockedHint; blocked devices are not refreshed on unlock");
+                None
+            }
+        },
+        None => None,
+    };
+    let mut was_locked = match &session {
+        Some(path) => match read_locked_hint(&connection, path).await {
+            Ok(locked) => locked,
+            Err(err) => {
+                tracing::warn!(error = %err, "cannot read the session's LockedHint; counted as not locked");
+                false
+            }
+        },
+        None => false,
+    };
 
     let mut available = match BusName::try_from(USBGUARD) {
         Ok(name) => match dbus.get_name_owner(name).await {
@@ -329,7 +358,12 @@ async fn run(
                         }
                     }
                     UsbguardCommand::AllowOnce { id, reply } => {
-                        let res = apply_policy_interactive(&devices_proxy, id, TARGET_ALLOW, false).await;
+                        // Only an offered device: a blocked mass-storage device (DK21).
+                        let res = if blocked_map.contains_key(&id) {
+                            apply_policy_interactive(&devices_proxy, id, TARGET_ALLOW, false).await
+                        } else {
+                            Err(format!("device {id} is not an offered blocked storage device"))
+                        };
                         if res.is_ok() {
                             blocked_map.remove(&id);
                         } else {
@@ -362,7 +396,12 @@ async fn run(
                         }
                     }
                     UsbguardCommand::RemoveRule { id, reply } => {
-                        let res = remove_rule_interactive(&policy_proxy, id).await;
+                        // Only a listed permanent rule (SD13), never the baseline policy's.
+                        let res = if allowed_rules.iter().any(|rule| rule.id == id) {
+                            remove_rule_interactive(&policy_proxy, id).await
+                        } else {
+                            Err(format!("rule {id} is not a listed permanent device rule"))
+                        };
                         if res.is_ok() {
                             refresh_rules(&policy_proxy, &mut allowed_rules).await;
                         } else {
@@ -463,18 +502,26 @@ async fn remove_rule_interactive(policy_proxy: &PolicyProxy<'_>, id: u32) -> Res
     .map(|_| ())
 }
 
-async fn subscribe_lock_signals(connection: &Connection) -> Option<MessageStream> {
+/// The caller's session object path, resolved by logind from `auto`.
+async fn session_path(connection: &Connection) -> zbus::Result<OwnedObjectPath> {
+    let proxy = zbus::Proxy::new(connection, LOGIN1, MANAGER_PATH, MANAGER_IFACE).await?;
+    timeout(TIMEOUT, proxy.call("GetSession", &("auto",)))
+        .await
+        .map_err(|_| zbus::Error::Failure(format!("GetSession: no answer within {} s", TIMEOUT.as_secs())))?
+}
+
+async fn subscribe_lock_signals(
+    connection: &Connection,
+    session: &OwnedObjectPath,
+) -> zbus::Result<MessageStream> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(LOGIN1)
-        .path(SESSION_PATH)
+        .path(session.as_ref())
         .interface(PROPERTIES)
         .member("PropertiesChanged")
-        .build()
-        .ok()?;
-    MessageStream::for_match_rule(rule, connection, None)
-        .await
-        .ok()
+        .build()?;
+    MessageStream::for_match_rule(rule, connection, None).await
 }
 
 async fn next_lock_signal(stream: &mut Option<MessageStream>) -> Option<zbus::Message> {
@@ -487,20 +534,22 @@ async fn next_lock_signal(stream: &mut Option<MessageStream>) -> Option<zbus::Me
     }
 }
 
-async fn read_locked_hint(connection: &Connection) -> bool {
-    let Ok(proxy) = zbus::Proxy::new(connection, LOGIN1, SESSION_PATH, SESSION_IFACE).await else {
-        return false;
-    };
+async fn read_locked_hint(connection: &Connection, session: &OwnedObjectPath) -> zbus::Result<bool> {
+    let proxy = zbus::Proxy::new(connection, LOGIN1, session.as_ref(), SESSION_IFACE).await?;
     timeout(TIMEOUT, proxy.get_property::<bool>("LockedHint"))
         .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or(false)
+        .map_err(|_| zbus::Error::Failure(format!("LockedHint: no answer within {} s", TIMEOUT.as_secs())))?
 }
 
 fn parse_locked_hint_change(msg: &zbus::Message) -> Option<bool> {
     let (iface, changed, _invalidated): (String, HashMap<String, zbus::OwnedVariant>, Vec<String>) =
-        msg.body().deserialize().ok()?;
+        match msg.body().deserialize() {
+            Ok(body) => body,
+            Err(err) => {
+                tracing::warn!(error = %err, "unreadable PropertiesChanged from logind");
+                return None;
+            }
+        };
     if iface != SESSION_IFACE {
         return None;
     }
@@ -996,6 +1045,29 @@ mod tests {
         reply_rx.await.unwrap().unwrap();
         wait_state(&mut state_rx, |s| s.allowed_rules.is_empty()).await;
 
+        // Neither an id that was never offered nor one already allowed is applied: AllowOnce
+        // takes only a listed blocked storage device.
+        for id in [99, 11] {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            cmd_tx
+                .send(UsbguardCommand::AllowOnce {
+                    id,
+                    reply: Some(reply_tx),
+                })
+                .unwrap();
+            assert!(reply_rx.await.unwrap().is_err(), "AllowOnce({id})");
+        }
+        // The baseline rule 1 was never listed as a permanent device rule: not removed.
+        let (reply_tx, reply_rx) = oneshot::channel();
+        cmd_tx
+            .send(UsbguardCommand::RemoveRule {
+                id: 1,
+                reply: Some(reply_tx),
+            })
+            .unwrap();
+        assert!(reply_rx.await.unwrap().is_err());
+        wait_state(&mut state_rx, |s| s.refused == 4).await;
+
         assert_eq!(
             *calls.lock().unwrap(),
             vec![
@@ -1006,6 +1078,98 @@ mod tests {
                 "removeRule(2)",
                 "listRules()",
             ]
+        );
+    }
+
+    const SESSION: &str = "/org/freedesktop/login1/session/_32";
+
+    struct FakeManager;
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl FakeManager {
+        #[zbus(name = "GetSession")]
+        fn get_session(&self, id: String) -> zbus::fdo::Result<OwnedObjectPath> {
+            if id != "auto" {
+                return Err(zbus::fdo::Error::Failed(format!("no session {id}")));
+            }
+            OwnedObjectPath::try_from(SESSION).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+        }
+    }
+
+    struct FakeSession {
+        locked: bool,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.login1.Session")]
+    impl FakeSession {
+        #[zbus(property, name = "LockedHint")]
+        fn locked_hint(&self) -> bool {
+            self.locked
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_unlock_on_the_session_s_own_path_refreshes_the_blocked_list() {
+        let bus = TestBus::start();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let blocked = Arc::new(Mutex::new(vec![(
+            10,
+            r#"block id 0781:5581 serial "SER123" name "Stick" with-interface 08:06:50"#.to_owned(),
+        )]));
+        let _usbguard = bus
+            .builder()
+            .serve_at(
+                DEVICES_PATH,
+                FakeDevices {
+                    calls: calls.clone(),
+                    blocked: blocked.clone(),
+                },
+            )
+            .serve_at(
+                POLICY_PATH,
+                FakePolicy {
+                    calls: calls.clone(),
+                    rules: Arc::new(Mutex::new(Vec::new())),
+                },
+            )
+            .name(USBGUARD)
+            .build()
+            .await
+            .expect("usbguard server");
+        let login1 = bus
+            .builder()
+            .serve_at(MANAGER_PATH, FakeManager)
+            .serve_at(SESSION, FakeSession { locked: true })
+            .name(LOGIN1)
+            .build()
+            .await
+            .expect("login1 server");
+
+        let buses = Buses::with(bus.client().await);
+        let (mut state_rx, _cmd_tx) = spawn(&Handle::current(), buses);
+        wait_state(&mut state_rx, |s| s.available && s.blocked.len() == 1).await;
+
+        // A stick plugged while locked, with no presence signal: only the unlock shows it.
+        blocked.lock().unwrap().push((
+            13,
+            r#"block id 1111:2222 serial "S13" name "Late" with-interface 08:06:50"#.to_owned(),
+        ));
+        let session = login1
+            .object_server()
+            .interface::<_, FakeSession>(SESSION)
+            .await
+            .unwrap();
+        session.get_mut().await.locked = false;
+        session
+            .get()
+            .await
+            .locked_hint_changed(session.signal_emitter())
+            .await
+            .unwrap();
+        wait_state(&mut state_rx, |s| s.blocked.iter().any(|d| d.id == 13)).await;
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec!["listDevices(block)", "listDevices(block)"]
         );
     }
 }
