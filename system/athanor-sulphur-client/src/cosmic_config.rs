@@ -247,14 +247,23 @@ fn set_fields(
         }
     }
     for (name, value) in defaults {
-        if !record.fields.iter().any(|field| field.name == *name) && !values.iter().any(|(set, _)| set == name) {
+        if !record.fields.iter().any(|field| field.name == *name)
+            && !values.iter().any(|(set, _)| set == name)
+        {
             added.push(format!("{name}: {value}"));
         }
     }
     if !added.is_empty() {
         let separator = if text.contains('\n') { ",\n    " } else { ", " };
-        let at = record.fields.last().map_or(record.open, |last| last.value.end);
-        let lead = if record.fields.is_empty() { "" } else { separator };
+        let at = record
+            .fields
+            .last()
+            .map_or(record.open, |last| last.value.end);
+        let lead = if record.fields.is_empty() {
+            ""
+        } else {
+            separator
+        };
         edits.push((at..at, format!("{lead}{}", added.join(separator))));
     }
     edits.sort_by_key(|(range, _)| range.start);
@@ -297,11 +306,13 @@ pub(crate) fn update_record(
             format!("{name} is not a cosmic-config record"),
         )
     })?;
-    let duplicate = parsed
-        .fields
-        .iter()
-        .enumerate()
-        .any(|(at, field)| parsed.fields.iter().skip(at.saturating_add(1)).any(|other| other.name == field.name));
+    let duplicate = parsed.fields.iter().enumerate().any(|(at, field)| {
+        parsed
+            .fields
+            .iter()
+            .skip(at.saturating_add(1))
+            .any(|other| other.name == field.name)
+    });
     if duplicate {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -339,7 +350,8 @@ pub(crate) fn read_limited(path: &Path, limit: u64) -> io::Result<String> {
         ));
     }
     let mut text = String::new();
-    file.take(limit.saturating_add(1)).read_to_string(&mut text)?;
+    file.take(limit.saturating_add(1))
+        .read_to_string(&mut text)?;
     if text.len() as u64 > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -364,17 +376,29 @@ mod tests {
         let user_key = component(&user, COMPOSITOR).join(TOUCHPAD_OVERRIDE);
         let read = |path: &Path| std::fs::read_to_string(path).expect("the user's copy");
         let system_dirs = [system.clone()];
-        assert!(!toggle_in(&user, &system_dirs).expect("toggle"), "a missing key: off");
+        assert!(
+            !toggle_in(&user, &system_dirs).expect("toggle"),
+            "a missing key: off"
+        );
         assert_eq!(read(&user_key), FORCE_DISABLE);
-        assert!(toggle_in(&user, &system_dirs).expect("toggle"), "and on again");
+        assert!(
+            toggle_in(&user, &system_dirs).expect("toggle"),
+            "and on again"
+        );
         assert_eq!(read(&user_key), NOT_OVERRIDDEN);
         // The system's copy says off; the user's, read first, says not overridden.
         let system_key = component(&system, COMPOSITOR).join(TOUCHPAD_OVERRIDE);
         std::fs::create_dir_all(system_key.parent().expect("parent")).expect("system");
         std::fs::write(&system_key, FORCE_DISABLE).expect("system key");
-        assert!(!toggle_in(&user, &system_dirs).expect("toggle"), "the user's copy wins");
+        assert!(
+            !toggle_in(&user, &system_dirs).expect("toggle"),
+            "the user's copy wins"
+        );
         std::fs::remove_file(&user_key).expect("remove the user's copy");
-        assert!(toggle_in(&user, &system_dirs).expect("toggle"), "the system's copy, off");
+        assert!(
+            toggle_in(&user, &system_dirs).expect("toggle"),
+            "the system's copy, off"
+        );
         assert_eq!(read(&user_key), NOT_OVERRIDDEN);
         // A user's copy that is a link is neither followed for the write nor replaced.
         let target = root.join("dotfiles-override");

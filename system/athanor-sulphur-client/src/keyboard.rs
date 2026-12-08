@@ -187,7 +187,10 @@ impl Store {
             changing: user
                 .as_deref()
                 .map(|dir| cosmic_config::component(dir, COMPONENT).join(KEY)),
-            dirs: user.into_iter().chain(cosmic_config::system_dirs()).collect(),
+            dirs: user
+                .into_iter()
+                .chain(cosmic_config::system_dirs())
+                .collect(),
             evdev: PathBuf::from(EVDEV),
         }
     }
@@ -207,18 +210,27 @@ impl Store {
         // Only what differs from the record is checked: a value that is already stored, which
         // `read` took as it was, is kept as it is.
         let current = self.read().ok().flatten().unwrap_or_default();
-        if settings.repeat_delay != current.repeat_delay && !REPEAT_DELAY.contains(&settings.repeat_delay) {
+        if settings.repeat_delay != current.repeat_delay
+            && !REPEAT_DELAY.contains(&settings.repeat_delay)
+        {
             return Err(WriteError::RepeatDelay(settings.repeat_delay));
         }
-        if settings.repeat_rate != current.repeat_rate && !REPEAT_RATE.contains(&settings.repeat_rate) {
+        if settings.repeat_rate != current.repeat_rate
+            && !REPEAT_RATE.contains(&settings.repeat_rate)
+        {
             return Err(WriteError::RepeatRate(settings.repeat_rate));
         }
         let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
         let offered = layouts_of(&evdev);
-        for chosen in settings.layouts.iter().filter(|chosen| !current.layouts.contains(chosen)) {
+        for chosen in settings
+            .layouts
+            .iter()
+            .filter(|chosen| !current.layouts.contains(chosen))
+        {
             let known = offered.iter().find(|offer| offer.name == chosen.layout);
             let known = known.ok_or_else(|| WriteError::UnknownLayout(chosen.layout.clone()))?;
-            if !chosen.variant.is_empty() && !known.variants.iter().any(|v| v.name == chosen.variant)
+            if !chosen.variant.is_empty()
+                && !known.variants.iter().any(|v| v.name == chosen.variant)
             {
                 return Err(WriteError::UnknownVariant {
                     layout: chosen.layout.clone(),
@@ -228,13 +240,22 @@ impl Store {
         }
         let options = option_names(&evdev);
         let stored: Vec<&str> = current.options.split(',').collect();
-        for option in settings.options.split(',').filter(|option| !option.is_empty()) {
+        for option in settings
+            .options
+            .split(',')
+            .filter(|option| !option.is_empty())
+        {
             if !stored.contains(&option) && !options.contains(&option) {
                 return Err(WriteError::UnknownOption(option.to_owned()));
             }
         }
         let join = |name: fn(&Layout) -> &str| {
-            settings.layouts.iter().map(name).collect::<Vec<_>>().join(",")
+            settings
+                .layouts
+                .iter()
+                .map(name)
+                .collect::<Vec<_>>()
+                .join(",")
         };
         let options = match settings.options.as_str() {
             "" => "None".to_owned(),
@@ -271,7 +292,9 @@ impl Store {
         let layouts = match self.read() {
             Ok(Some(layouts)) if !layouts.layouts.is_empty() => layouts,
             Ok(_) => {
-                tracing::info!("no xkb_config with a layout: the keymap names the keyboard layouts");
+                tracing::info!(
+                    "no xkb_config with a layout: the keymap names the keyboard layouts"
+                );
                 return Names::Keymap;
             }
             Err(err) => {
@@ -369,7 +392,9 @@ fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
     let record = cosmic_config::record(text).map_err(|_| Malformed)?;
     let field = |name| record.value(text, name);
     let layout = field("layout").and_then(unquote).ok_or(Malformed)?;
-    let variant = field("variant").map_or(Some(String::new()), unquote).ok_or(Malformed)?;
+    let variant = field("variant")
+        .map_or(Some(String::new()), unquote)
+        .ok_or(Malformed)?;
     let options = match field("options") {
         None | Some("None") => String::new(),
         Some(some) => some
@@ -378,9 +403,8 @@ fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
             .and_then(|some| unquote(some.trim()))
             .ok_or(Malformed)?,
     };
-    let number = |name, default| {
-        field(name).map_or(Ok(default), |raw| raw.parse().map_err(|_| Malformed))
-    };
+    let number =
+        |name, default| field(name).map_or(Ok(default), |raw| raw.parse().map_err(|_| Malformed));
     let mut variants = variant.split(',');
     let layouts: Vec<_> = layout
         .split(',')
@@ -440,7 +464,9 @@ fn layouts_of(evdev: &str) -> Vec<AvailableLayout> {
 
 /// The names of `evdev.xml`'s options, such as `compose:ralt`, and not of their groups.
 fn option_names(evdev: &str) -> Vec<&str> {
-    let list = evdev.split_once("<optionList>").map_or("", |(_, list)| list);
+    let list = evdev
+        .split_once("<optionList>")
+        .map_or("", |(_, list)| list);
     list.split("<option>")
         .skip(1)
         .filter_map(|block| element(block, "name"))
@@ -667,13 +693,22 @@ mod tests {
         let two = Names::Store(vec!["English (US)".to_owned(), "Italian".to_owned()]);
         let record = "(layout: \"us,it\", variant: \",\")";
         let replaced = test_store("live", Some("(layout: \"us\", variant: \"\")"));
-        assert_eq!(followed(replaced, |path| replace(path, record), 5), std::slice::from_ref(&two));
+        assert_eq!(
+            followed(replaced, |path| replace(path, record), 5),
+            std::slice::from_ref(&two)
+        );
         let first = test_store("first", None);
         fs::create_dir_all(first.changing().parent().expect("parent")).expect("directory");
-        assert_eq!(followed(first, |path| replace(path, record), 5).last(), Some(&two));
+        assert_eq!(
+            followed(first, |path| replace(path, record), 5).last(),
+            Some(&two)
+        );
         // GLib looks for a missing directory every few seconds.
         let seeded = test_store("seeded", None);
-        assert_eq!(followed(seeded, |path| replace(path, record), 15).last(), Some(&two));
+        assert_eq!(
+            followed(seeded, |path| replace(path, record), 15).last(),
+            Some(&two)
+        );
     }
 
     /// A store removed while a session runs gives the layouts back to the last keymap, as an
@@ -688,14 +723,22 @@ mod tests {
         let names = followed(store, |path| fs::remove_file(path).expect("remove"), 5);
         assert_eq!(names, [Names::Keymap]);
         state.events.clear();
-        names.into_iter().for_each(|names| state.store_layouts(names));
+        names
+            .into_iter()
+            .for_each(|names| state.store_layouts(names));
         assert_eq!(state.keyboard_layouts, ["English (US)"]);
         assert_eq!(
             state.events,
-            [crate::model::Event::KeyboardLayouts(vec!["English (US)".to_owned()])]
+            [crate::model::Event::KeyboardLayouts(vec![
+                "English (US)".to_owned()
+            ])]
         );
         state.keymap_layouts(vec!["Italian".to_owned()]);
-        assert_eq!(state.keyboard_layouts, ["Italian"], "the keymap names them again");
+        assert_eq!(
+            state.keyboard_layouts,
+            ["Italian"],
+            "the keymap names them again"
+        );
         let system = test_store("removed", None);
         replace(
             &cosmic_config::component(&system.dirs[1], COMPONENT).join(KEY),
@@ -713,7 +756,11 @@ mod tests {
         state.keymap_layouts(vec!["English (US)".to_owned(), "Italian".to_owned()]);
         assert_eq!(state.keyboard_layouts, ["English (US)", "Italian"]);
         let empty = test_store("empty", Some("(layout: \"\", variant: \"\")"));
-        assert_eq!(empty.names(), Names::Keymap, "a store without a layout is none");
+        assert_eq!(
+            empty.names(),
+            Names::Keymap,
+            "a store without a layout is none"
+        );
     }
 
     /// Without a configuration directory there is no store to read nor to watch.
@@ -739,12 +786,23 @@ mod tests {
             ])
         );
         replace(&store.changing(), "(layout: \"us\"");
-        assert_eq!(store.names(), Names::Kept, "a malformed store keeps the layouts");
-        replace(&store.changing(), "(layout: \"us,it,de,fr,es\", variant: \"\")");
+        assert_eq!(
+            store.names(),
+            Names::Kept,
+            "a malformed store keeps the layouts"
+        );
+        replace(
+            &store.changing(),
+            "(layout: \"us,it,de,fr,es\", variant: \"\")",
+        );
         assert_eq!(store.names(), Names::Kept, "more layouts than LN9 holds");
         fs::remove_file(store.changing()).expect("remove");
         fs::create_dir(store.changing()).expect("a directory where the store is");
-        assert_eq!(store.names(), Names::Kept, "an unreadable store keeps the layouts");
+        assert_eq!(
+            store.names(),
+            Names::Kept,
+            "an unreadable store keeps the layouts"
+        );
     }
 
     fn settings(layouts: &[(&str, &str)]) -> XkbLayouts {
@@ -772,7 +830,10 @@ mod tests {
                 description: "English (US, intl., with dead keys)".into()
             }]
         );
-        assert_eq!((offered[1].name.as_str(), offered[1].variants.len()), ("it", 0));
+        assert_eq!(
+            (offered[1].name.as_str(), offered[1].variants.len()),
+            ("it", 0)
+        );
         assert_eq!(
             option_names(TEST_EVDEV),
             ["grp:alt_shift_toggle", "compose:ralt", "compose:caps"]
@@ -859,7 +920,10 @@ mod tests {
     fn a_record_with_a_field_twice_is_not_written_over() {
         let record = "(layout: \"us\", layout: \"it\", variant: \"\")";
         let store = test_store("twice", Some(record));
-        assert!(matches!(store.write(&settings(&[("us", "")])), Err(WriteError::Io(_))));
+        assert!(matches!(
+            store.write(&settings(&[("us", "")])),
+            Err(WriteError::Io(_))
+        ));
         assert_eq!(stored(&store), record);
     }
 
@@ -872,18 +936,27 @@ mod tests {
         assert_eq!(kept.repeat_delay, 50);
         kept.set_compose(Some("ralt"));
         store.write(&kept).expect("only compose changes");
-        assert_eq!(
-            parse(&stored(&store)).expect("read back"),
-            kept
-        );
+        assert_eq!(parse(&stored(&store)).expect("read back"), kept);
         kept.repeat_delay = 51;
-        assert!(matches!(store.write(&kept), Err(WriteError::RepeatDelay(51))));
+        assert!(matches!(
+            store.write(&kept),
+            Err(WriteError::RepeatDelay(51))
+        ));
         kept.repeat_delay = 50;
         kept.layouts.push(layout("xx", ""));
-        assert!(matches!(store.write(&kept), Err(WriteError::UnknownLayout(_))));
+        assert!(matches!(
+            store.write(&kept),
+            Err(WriteError::UnknownLayout(_))
+        ));
         let fresh = test_store("changes-fresh", Some("(layout: \"us\", variant: \"\")"));
-        let wanted = XkbLayouts { repeat_delay: 50, ..settings(&[("us", "")]) };
-        assert!(matches!(fresh.write(&wanted), Err(WriteError::RepeatDelay(50))));
+        let wanted = XkbLayouts {
+            repeat_delay: 50,
+            ..settings(&[("us", "")])
+        };
+        assert!(matches!(
+            fresh.write(&wanted),
+            Err(WriteError::RepeatDelay(50))
+        ));
     }
 
     /// Without a copy anywhere the record is whole; with only a system one, the user's starts
@@ -912,15 +985,31 @@ mod tests {
         let store = test_store("refused", Some(record));
         let refused = |wanted: XkbLayouts| store.write(&wanted).expect_err("refused");
         assert!(matches!(
-            refused(settings(&[("us", ""), ("it", ""), ("us", ""), ("it", ""), ("us", "")])),
+            refused(settings(&[
+                ("us", ""),
+                ("it", ""),
+                ("us", ""),
+                ("it", ""),
+                ("us", "")
+            ])),
             WriteError::TooManyLayouts(5)
         ));
-        assert!(matches!(refused(settings(&[("xx", "")])), WriteError::UnknownLayout(_)));
+        assert!(matches!(
+            refused(settings(&[("xx", "")])),
+            WriteError::UnknownLayout(_)
+        ));
         assert!(matches!(
             refused(settings(&[("it", "intl")])),
             WriteError::UnknownVariant { .. }
         ));
-        for (delay, rate) in [(99, 25), (3001, 25), (0, 25), (600, 0), (600, 101), (u32::MAX, 25)] {
+        for (delay, rate) in [
+            (99, 25),
+            (3001, 25),
+            (0, 25),
+            (600, 0),
+            (600, 101),
+            (u32::MAX, 25),
+        ] {
             let wanted = XkbLayouts {
                 repeat_delay: delay,
                 repeat_rate: rate,
@@ -937,15 +1026,24 @@ mod tests {
         let mut odd = settings(&[("us", "")]);
         for options in ["compose:nope", "compose:ralt,\"", "a\"b"] {
             odd.options = options.into();
-            assert!(matches!(refused(odd.clone()), WriteError::UnknownOption(_)), "{options}");
+            assert!(
+                matches!(refused(odd.clone()), WriteError::UnknownOption(_)),
+                "{options}"
+            );
         }
         assert_eq!(stored(&store), record);
         // A copy that is not a record is not written over.
         replace(&store.changing(), "layout: \"us\"");
-        assert!(matches!(refused(settings(&[("us", "")])), WriteError::Io(_)));
+        assert!(matches!(
+            refused(settings(&[("us", "")])),
+            WriteError::Io(_)
+        ));
         assert_eq!(stored(&store), "layout: \"us\"");
         // Nor is a store that has no place.
-        let nowhere = Store { changing: None, ..test_store("refused", None) };
+        let nowhere = Store {
+            changing: None,
+            ..test_store("refused", None)
+        };
         assert!(nowhere.write(&settings(&[("us", "")])).is_err());
     }
 }

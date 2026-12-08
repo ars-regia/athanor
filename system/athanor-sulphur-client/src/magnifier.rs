@@ -256,7 +256,10 @@ mod tests {
         }
         let twice = "(increment: 5, increment: 6)";
         fs::write(path(&store), twice).expect("record");
-        assert!(matches!(store.write(&Magnifier::default()), Err(WriteError::Io(_))));
+        assert!(matches!(
+            store.write(&Magnifier::default()),
+            Err(WriteError::Io(_))
+        ));
         assert_eq!(stored(&store), twice);
     }
 
@@ -271,7 +274,10 @@ mod tests {
         };
         store.write(&kept).expect("the increment is unchanged");
         assert_eq!(store.read().expect("read back"), kept);
-        let set = Magnifier { increment: 401, ..kept };
+        let set = Magnifier {
+            increment: 401,
+            ..kept
+        };
         assert!(matches!(store.write(&set), Err(WriteError::Increment(401))));
     }
 
