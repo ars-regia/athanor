@@ -2315,7 +2315,8 @@ impl Ui {
         accelerator: Accelerator,
     ) -> AcceleratorId {
         let id = AcceleratorId(self.next_accelerator);
-        self.next_accelerator += 1;
+        // A u64 a window counts one by one does not come back to an id still registered.
+        self.next_accelerator = self.next_accelerator.wrapping_add(1);
         self.accelerators.push(RegisteredAccelerator {
             id,
             scope,

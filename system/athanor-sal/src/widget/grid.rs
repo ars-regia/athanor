@@ -282,7 +282,7 @@ impl Ui {
         }
     }
 
-    /// Selects `tile` as a key moved to it would, for the focused tile: [`Event::Selected`]
+    /// Selects `tile` as a key moved to it would, for the focused tile: [`super::Event::Selected`]
     /// when the selection changed.
     pub(super) fn grid_key(&mut self, grid: WidgetId, tile: WidgetId, key: Key) -> super::KeyOutcome {
         let tiles = self.tiles(grid);

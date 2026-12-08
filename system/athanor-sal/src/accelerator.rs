@@ -274,7 +274,11 @@ pub(crate) fn key_from_keysym(keysym: Keysym) -> Option<AcceleratorKey> {
         _ => {
             let raw = keysym.raw();
             if (Keysym::F1.raw()..=Keysym::F24.raw()).contains(&raw) {
-                Some(AcceleratorKey::Function((raw - Keysym::F1.raw() + 1) as u8))
+                // F1 to F24 are consecutive keysyms: the offset from F1 is 0 to 23.
+                raw.checked_sub(Keysym::F1.raw())
+                    .and_then(|offset| u8::try_from(offset).ok())
+                    .and_then(|offset| offset.checked_add(1))
+                    .map(AcceleratorKey::Function)
             } else {
                 keysym
                     .key_char()

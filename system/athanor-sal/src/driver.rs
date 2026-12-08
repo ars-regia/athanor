@@ -3106,9 +3106,11 @@ impl App {
         let accel = crate::accelerator::key_from_keysym(base_keysym)
             .or_else(|| crate::accelerator::key_from_keysym(event.keysym))
             .map(|k| crate::Accelerator::new(modifiers, k));
-        let alt_or_logo = self.modifiers.alt || self.modifiers.logo;
-        let mut key = if alt_or_logo {
-            match event.utf8 {
+        // Alt and Super leave a named key what it is: the focused widget is offered it first, and
+        // an accelerator acts when the widget does not take it (SR11).
+        let mut key = match named_key(event.keysym, self.modifiers.ctrl, self.modifiers.shift) {
+            Some(key) => Some(key),
+            None => match event.utf8 {
                 Some(text) if !self.modifiers.ctrl && !text.chars().any(char::is_control) => {
                     Some(Key::Text(text))
                 }
@@ -3117,48 +3119,7 @@ impl App {
                     None
                 }
                 None => None,
-            }
-        } else {
-            match event.keysym {
-                Keysym::Tab | Keysym::ISO_Left_Tab if self.modifiers.ctrl => None,
-                Keysym::Tab if self.modifiers.shift => Some(Key::BackTab),
-                Keysym::Tab => Some(Key::Tab),
-                Keysym::ISO_Left_Tab => Some(Key::BackTab),
-                Keysym::Left if self.modifiers.shift => Some(Key::SelectLeft),
-                Keysym::Right if self.modifiers.shift => Some(Key::SelectRight),
-                Keysym::Left if self.modifiers.ctrl => Some(Key::ControlLeft),
-                Keysym::Right if self.modifiers.ctrl => Some(Key::ControlRight),
-                Keysym::Up if self.modifiers.ctrl => Some(Key::ControlUp),
-                Keysym::Down if self.modifiers.ctrl => Some(Key::ControlDown),
-                Keysym::Left => Some(Key::Left),
-                Keysym::Right => Some(Key::Right),
-                Keysym::a | Keysym::A if self.modifiers.ctrl => Some(Key::SelectAll),
-                Keysym::c | Keysym::C if self.modifiers.ctrl => Some(Key::Copy),
-                Keysym::x | Keysym::X if self.modifiers.ctrl => Some(Key::Cut),
-                Keysym::v | Keysym::V if self.modifiers.ctrl => Some(Key::Paste),
-                Keysym::Up => Some(Key::Up),
-                Keysym::Down => Some(Key::Down),
-                Keysym::Home => Some(Key::Home),
-                Keysym::End => Some(Key::End),
-                Keysym::Page_Up => Some(Key::PageUp),
-                Keysym::Page_Down => Some(Key::PageDown),
-                Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
-                Keysym::BackSpace => Some(Key::Backspace),
-                Keysym::Delete => Some(Key::Delete),
-                Keysym::Escape => Some(Key::Escape),
-                Keysym::F10 if self.modifiers.shift => Some(Key::Menu),
-                Keysym::Menu => Some(Key::Menu),
-                _ => match event.utf8 {
-                    Some(text) if !self.modifiers.ctrl && !text.chars().any(char::is_control) => {
-                        Some(Key::Text(text))
-                    }
-                    Some(text) => {
-                        forget(&mut Key::Text(text));
-                        None
-                    }
-                    None => None,
-                },
-            }
+            },
         };
         if key.is_none() && accel.is_none() {
             return;
@@ -3875,6 +3836,42 @@ fn activate(
 /// area and Space outside a field, which activate, Ctrl+C, Ctrl+X and Ctrl+V, which copy, cut
 /// and paste once per press, the Menu key and F10, which open a context menu, and Escape, which
 /// closes it.
+/// The key a named keysym gives the focused widget, whatever Alt and Super do; `None` for one
+/// whose text decides, and for Ctrl+Tab, which only an accelerator takes.
+fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
+    Some(match keysym {
+        Keysym::Tab | Keysym::ISO_Left_Tab if ctrl => return None,
+        Keysym::Tab if shift => Key::BackTab,
+        Keysym::Tab => Key::Tab,
+        Keysym::ISO_Left_Tab => Key::BackTab,
+        Keysym::Left if shift => Key::SelectLeft,
+        Keysym::Right if shift => Key::SelectRight,
+        Keysym::Left if ctrl => Key::ControlLeft,
+        Keysym::Right if ctrl => Key::ControlRight,
+        Keysym::Up if ctrl => Key::ControlUp,
+        Keysym::Down if ctrl => Key::ControlDown,
+        Keysym::Left => Key::Left,
+        Keysym::Right => Key::Right,
+        Keysym::a | Keysym::A if ctrl => Key::SelectAll,
+        Keysym::c | Keysym::C if ctrl => Key::Copy,
+        Keysym::x | Keysym::X if ctrl => Key::Cut,
+        Keysym::v | Keysym::V if ctrl => Key::Paste,
+        Keysym::Up => Key::Up,
+        Keysym::Down => Key::Down,
+        Keysym::Home => Key::Home,
+        Keysym::End => Key::End,
+        Keysym::Page_Up => Key::PageUp,
+        Keysym::Page_Down => Key::PageDown,
+        Keysym::Return | Keysym::KP_Enter => Key::Enter,
+        Keysym::BackSpace => Key::Backspace,
+        Keysym::Delete => Key::Delete,
+        Keysym::Escape => Key::Escape,
+        Keysym::F10 if shift => Key::Menu,
+        Keysym::Menu => Key::Menu,
+        _ => return None,
+    })
+}
+
 fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> bool {
     match keysym {
         Keysym::Return | Keysym::KP_Enter => !in_area,
@@ -4257,6 +4254,22 @@ mod tests {
     fn the_loop_does_not_block_while_a_surface_is_queued() {
         assert_eq!(wait(true), Some(std::time::Duration::ZERO));
         assert_eq!(wait(false), None);
+    }
+
+    #[test]
+    fn named_keys_reach_the_widget_whatever_alt_and_super_do() {
+        // #1817's review: with Alt or Super held, Tab, Enter and Escape reached nothing.
+        assert_eq!(named_key(Keysym::Tab, false, false), Some(Key::Tab));
+        assert_eq!(named_key(Keysym::Tab, false, true), Some(Key::BackTab));
+        assert_eq!(named_key(Keysym::Return, false, false), Some(Key::Enter));
+        assert_eq!(named_key(Keysym::KP_Enter, false, false), Some(Key::Enter));
+        assert_eq!(named_key(Keysym::Escape, false, false), Some(Key::Escape));
+        assert_eq!(named_key(Keysym::Left, false, false), Some(Key::Left));
+        assert_eq!(named_key(Keysym::a, true, false), Some(Key::SelectAll));
+        // Ctrl+Tab is left to the accelerators, and a letter to its text.
+        assert_eq!(named_key(Keysym::Tab, true, false), None);
+        assert_eq!(named_key(Keysym::ISO_Left_Tab, true, true), None);
+        assert_eq!(named_key(Keysym::f, false, false), None);
     }
 
     #[test]
