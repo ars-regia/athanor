@@ -240,6 +240,8 @@ mod tests {
         assert_eq!(items(&ui, menu), [row, minimise, close, open]);
         assert_eq!(menu_of(&ui, minimise), Some(menu));
         assert_eq!(menu_of(&ui, line), Some(menu));
+        // The row is drawn flat, as the menu's other rows.
+        assert!(ui.is_flat(row));
         ui.set_focus(Some(row));
         assert_eq!(walk(&mut ui, Key::Down, 4), [minimise, close, open, row]);
         assert_eq!(walk(&mut ui, Key::Up, 1), [open]);
