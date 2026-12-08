@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use athanor_portal::screenshot::{Format, Host, Shot};
 use athanor_sulphur_client::{Client, OutputPicture, PixelFormat};
@@ -11,6 +12,10 @@ use tokio::sync::oneshot;
 use zbus::message::Header;
 
 use crate::caller::Frontend;
+
+/// How long the connection waits for the compositor's answers: with a capture's two seconds,
+/// it stays within the request's deadline (`athanor_portal::screenshot::CAPTURE_DEADLINE`).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 thread_local! {
     /// The compositor's client, made on the main thread at the first screenshot and kept for
@@ -62,10 +67,13 @@ impl Host for Outputs {
 
 /// Every output's picture, on the main thread.
 async fn take(dir: PathBuf) -> Result<Vec<Shot>, String> {
-    let client = CLIENT.with_borrow_mut(|kept| match kept.take() {
-        Some(client) if !client.is_closed() => Ok(client),
-        _ => connect(dir),
-    })?;
+    let kept = CLIENT
+        .with_borrow_mut(Option::take)
+        .filter(|client| !client.is_closed());
+    let client = match kept {
+        Some(client) => client,
+        None => connect(dir).await?,
+    };
     let taken = client.capture_outputs().await;
     match taken {
         Ok(outputs) => {
@@ -76,12 +84,15 @@ async fn take(dir: PathBuf) -> Result<Vec<Shot>, String> {
     }
 }
 
-fn connect(dir: PathBuf) -> Result<Client, String> {
+/// The main loop runs on while the compositor's answers are awaited, for at most
+/// [`CONNECT_TIMEOUT`].
+async fn connect(dir: PathBuf) -> Result<Client, String> {
     let connection = wayland_client::Connection::connect_to_env()
         .map_err(|err| format!("cannot connect to the compositor: {err}"))?;
     // Without the workspaces: the backend's line of the compositor's allow-list grants only
     // the capture globals.
-    let client = Client::connect_without_workspaces(&connection)
+    let client = Client::connect_without_workspaces_async(&connection, CONNECT_TIMEOUT)
+        .await
         .map_err(|err| format!("cannot connect to the compositor: {err}"))?;
     client.set_capture_dir(dir);
     Ok(client)
