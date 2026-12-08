@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- The dialog's fallback icon, a padlock in Sal's ink (athanor-polkit-agent, LP11);
+       authentication.png is this file rasterised at 96 px by `magick -background none -density 192 authentication.svg authentication.png`. -->
+  <path d="M15 21v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#241f31" stroke-width="4" stroke-linecap="round"/>
+  <rect x="9" y="21" width="30" height="22" rx="5" fill="#241f31"/>
+  <circle cx="24" cy="30" r="3" fill="#ffffff"/>
+  <rect x="22.5" y="31" width="3" height="7" rx="1.5" fill="#ffffff"/>
+</svg>

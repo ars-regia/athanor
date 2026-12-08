@@ -1,0 +1,514 @@
+//! The agent on Sal's main loop (doc_lock_and_prompts.md, LP11; the plan of LP18 step 5,
+//! sections 3.1 to 3.5): the bus thread's reports, the queue, one dialog at a time and its
+//! attempt with polkit's helper.
+//!
+//! **Start** (D42). `Application::start` runs after Sal's connection and first roundtrip, once
+//! Sulphur has read the executable: the process turns non-dumpable there, and only then asks the
+//! bus thread to register, so no cookie reaches the agent before. `READY=1` follows polkitd's
+//! acceptance of the registration (doc_session.md, readiness); a failure of either step, or any
+//! fatal report of the bus thread, ends the run non-zero, and the guard's restart registers the
+//! agent again (LP11, SN6).
+//!
+//! **A request** is shown while it is the queue's current one: a dimmed overlay on every output,
+//! then the dialog, opened with no output so that Sulphur places it on the active one (plan,
+//! section 3.5). Sal does not tell which output a surface entered, so the dialog's own output
+//! is dimmed behind it too. The dialog's first attempt starts with it, so that PAM's
+//! information and a `SUCCESS` that asks nothing (a fingerprint) come at once. Enter in the
+//! field, or Authenticate, answers the waiting prompt (`dialog::submit`); after a failed or
+//! broken attempt it starts a new one, whose prompt the typed text then answers. Escape or
+//! Cancel dismisses the dialog: polkitd is told `Cancelled`, or `Failed` once an attempt failed
+//! (plan, section 3.3), and the attempt's connection closes before any answer, which polkit's
+//! patched helper counts as no failure (`Patch1`, T8). The helper's `SUCCESS` completes the
+//! request; it grants nothing (plan, section 1, item 2).
+//!
+//! **While locked** nothing is current (T5): a shown dialog closes and its attempt ends, and the
+//! request waits at the front until the session is unlocked.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+
+use athanor_sal::{Application, Event, IconTheme, Image, Shell, SurfaceId};
+use athanor_unit::notify;
+use calloop::ping::Ping;
+
+use crate::bus::{Answer, Bus, Reply, Report};
+use crate::dialog::{self, Prompt, View, Widgets};
+use crate::helper::{self, AnswerError, Attempt, Event as HelperEvent, Outcome};
+use crate::i18n::tr;
+use crate::identity::{self, Identity};
+use crate::queue::{Cookie, Queue};
+use crate::source::Watch;
+
+/// The icon theme the action's icon is looked up in, `hicolor` after it.
+const ICON_THEME: &str = "Adwaita";
+/// The scale the icon is read at, so that it stays sharp on an output scaled up to 2.
+const ICON_SCALE: u16 = 2;
+/// The fallback icon shipped with the crate (plan, section 3.5): `data/authentication.svg`
+/// rasterised at 96 px.
+const FALLBACK: &[u8] = include_bytes!("../data/authentication.png");
+
+/// The dialog of the current request.
+struct Shown {
+    dialog: Option<SurfaceId>,
+    dims: Vec<SurfaceId>,
+    widgets: Widgets,
+    identities: Vec<Identity>,
+    selected: usize,
+    attempt: Option<Attempt>,
+    /// The user asked to authenticate before the prompt came: the prompt takes the field's text.
+    pending: bool,
+    /// An attempt of this request failed: a dismissal answers `Failed`.
+    failed: bool,
+}
+
+/// The agent's state on the main loop.
+pub struct Agent {
+    reports: Receiver<Report>,
+    bus: Bus,
+    /// Wakes the loop, for a failure of `start` to reach the first turn at once.
+    ping: Ping,
+    watch: Watch,
+    /// What `start` could not do, which ends the run at the first turn.
+    failure: Option<String>,
+    queue: Queue,
+    /// The answer polkitd waits for, by request.
+    replies: Vec<(Cookie, Reply)>,
+    shown: Option<Shown>,
+    registered: bool,
+    /// The session's user, preselected among the identities.
+    uid: u32,
+    /// polkit's helper socket, `helper::SOCKET` outside the tests.
+    socket: PathBuf,
+    icons: IconTheme,
+}
+
+impl Agent {
+    /// The agent of the bus thread `bus`, whose reports come on `reports` with `ping`; `watch`
+    /// is the event source's handle on the helper's socket.
+    #[must_use]
+    pub fn new(reports: Receiver<Report>, bus: Bus, ping: Ping, watch: Watch) -> Agent {
+        Agent {
+            reports,
+            bus,
+            ping,
+            watch,
+            failure: None,
+            // Locked until logind's hint is read (plan, section 3.3).
+            queue: Queue::new(true),
+            replies: Vec::new(),
+            shown: None,
+            registered: false,
+            uid: nix::unistd::getuid().as_raw(),
+            socket: PathBuf::from(helper::SOCKET),
+            icons: IconTheme::system(ICON_THEME),
+        }
+    }
+
+    /// What `start` could not do, if anything: for the test of the start order.
+    #[must_use]
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    fn report(&mut self, shell: &mut Shell, report: Report) {
+        match report {
+            Report::Locked(locked) => {
+                self.queue.set_locked(locked);
+                if locked {
+                    self.close(shell);
+                }
+            }
+            Report::Registered => {
+                if !self.registered {
+                    self.registered = true;
+                    if let Err(error) = notify::notify_ready() {
+                        eprintln!("<4>athanor-polkit-agent: cannot send READY=1: {error}");
+                    }
+                }
+            }
+            Report::Begin(begin) => {
+                let cookie = Cookie::new(begin.request.cookie.as_str().to_owned());
+                match self.queue.push(begin.request) {
+                    Ok(()) => self.replies.push((cookie, begin.reply)),
+                    Err(refused) => {
+                        eprintln!("<4>athanor-polkit-agent: a request refused: {refused:?}");
+                        begin.reply.send(Answer::Failed);
+                    }
+                }
+            }
+            Report::Cancel(cookie) => {
+                let current = self
+                    .queue
+                    .current()
+                    .is_some_and(|request| request.cookie.as_str() == cookie.as_str());
+                // A cookie the queue no longer holds names a request that has already ended.
+                if self.queue.remove(cookie.as_str()).is_some() {
+                    if current {
+                        self.close(shell);
+                    }
+                    self.answer(&cookie, Answer::Cancelled);
+                }
+            }
+            Report::Fatal(fatal) => {
+                self.failure = Some(format!("the bus thread ended: {fatal:?}"));
+            }
+        }
+    }
+
+    /// Sends `answer` to the request of `cookie`.
+    fn answer(&mut self, cookie: &Cookie, answer: Answer) {
+        if let Some(at) = self
+            .replies
+            .iter()
+            .position(|(held, _)| held.as_str() == cookie.as_str())
+        {
+            let (_, reply) = self.replies.swap_remove(at);
+            if !reply.send(answer) {
+                eprintln!(
+                    "<4>athanor-polkit-agent: polkitd no longer waits for a request's answer"
+                );
+            }
+        }
+    }
+
+    /// Ends the current request with `answer`, and closes its dialog.
+    fn finish(&mut self, shell: &mut Shell, answer: Answer) {
+        self.close(shell);
+        let Some(cookie) = self
+            .queue
+            .current()
+            .map(|request| Cookie::new(request.cookie.as_str().to_owned()))
+        else {
+            return;
+        };
+        self.queue.remove(cookie.as_str());
+        self.answer(&cookie, answer);
+    }
+
+    /// Closes the dialog and its overlays, and ends its attempt.
+    fn close(&mut self, shell: &mut Shell) {
+        if let Some(shown) = self.shown.take() {
+            if shown.attempt.is_some() {
+                self.watch.release();
+            }
+            if let Some(dialog) = shown.dialog {
+                shell.close(dialog);
+            }
+            for dim in shown.dims {
+                shell.close(dim);
+            }
+        }
+    }
+
+    /// Shows the current request, if one is current and none is shown.
+    fn show(&mut self, shell: &mut Shell) {
+        while self.shown.is_none() {
+            let Some(request) = self.queue.current() else {
+                return;
+            };
+            let Some(choice) = identity::choose(&request.identities, self.uid, identity::nss_name)
+            else {
+                eprintln!(
+                    "<4>athanor-polkit-agent: no identity offered for {} has a name; the request fails",
+                    request.action_id
+                );
+                self.finish(shell, Answer::Failed);
+                continue;
+            };
+            let names: Vec<&str> = choice.identities.iter().map(|i| i.name.as_str()).collect();
+            let view = View::new(
+                &request.message,
+                &request.action_id,
+                request.details.get("command_line").map(String::as_str),
+                request.details.get("program").map(String::as_str),
+                &names,
+                choice.selected,
+            );
+            let icon = self.icon(&request.icon_name);
+            let (mut ui, widgets) = dialog::dialog(&view, icon);
+            widgets.layout(
+                &mut ui,
+                shell
+                    .keyboard_layout()
+                    .as_ref()
+                    .map(|(_, name)| name.as_str()),
+            );
+            let dims = dims(shell);
+            let dialog = match shell.open_layer(ui, dialog::dialog_options(), None) {
+                Ok(dialog) => dialog,
+                Err(error) => {
+                    eprintln!("<3>athanor-polkit-agent: cannot open the dialog: {error}");
+                    for dim in dims {
+                        shell.close(dim);
+                    }
+                    self.finish(shell, Answer::Failed);
+                    continue;
+                }
+            };
+            self.shown = Some(Shown {
+                dialog: Some(dialog),
+                dims,
+                widgets,
+                identities: choice.identities,
+                selected: choice.selected,
+                attempt: None,
+                pending: false,
+                failed: false,
+            });
+            self.start_attempt(shell);
+        }
+    }
+
+    /// The action's icon from the theme, by name only, or the one shipped with the crate.
+    fn icon(&self, name: &str) -> Option<Image> {
+        let px = dialog::ICON_SIZE.saturating_mul(ICON_SCALE);
+        let themed = self
+            .icons
+            .lookup(name, dialog::ICON_SIZE, ICON_SCALE)
+            .and_then(|path| Image::from_file(&path, px).ok());
+        themed.or_else(|| match Image::from_png(FALLBACK) {
+            Ok(image) => Some(image),
+            Err(error) => {
+                eprintln!("<4>athanor-polkit-agent: the shipped icon cannot be read: {error}");
+                None
+            }
+        })
+    }
+
+    /// Connects a new attempt for the chosen identity, in place of any before it.
+    fn start_attempt(&mut self, shell: &mut Shell) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        if shown.attempt.take().is_some() {
+            self.watch.release();
+        }
+        let (Some(identity), Some(request)) =
+            (shown.identities.get(shown.selected), self.queue.current())
+        else {
+            return;
+        };
+        let attempt = Attempt::connect(&self.socket, &identity.name, &request.cookie)
+            .and_then(|attempt| self.watch.socket(&attempt).map(|()| attempt));
+        match attempt {
+            Ok(attempt) => shown.attempt = Some(attempt),
+            Err(error) => {
+                eprintln!("<3>athanor-polkit-agent: cannot reach polkit's helper: {error}");
+                shown.pending = false;
+                if let Some(ui) = shown.dialog.and_then(|dialog| shell.ui_mut(dialog)) {
+                    shown.widgets.error(
+                        ui,
+                        &tr("The authentication service cannot be reached. Try again."),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Enter in the field, or Authenticate: answers the waiting prompt, or starts an attempt
+    /// whose prompt will take the field's text.
+    fn authenticate(&mut self, shell: &mut Shell) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        shown.pending = true;
+        if shown.attempt.is_none() {
+            self.start_attempt(shell);
+        }
+        self.answer_pending(shell);
+    }
+
+    fn answer_pending(&mut self, shell: &mut Shell) {
+        let Some(shown) = self.shown.as_mut().filter(|shown| shown.pending) else {
+            return;
+        };
+        let (Some(attempt), Some(ui)) = (
+            &mut shown.attempt,
+            shown.dialog.and_then(|dialog| shell.ui_mut(dialog)),
+        ) else {
+            return;
+        };
+        if dialog::submit(ui, &shown.widgets, attempt) != Err(AnswerError::NotAsked) {
+            shown.pending = false;
+        }
+    }
+
+    /// Reads what the helper sent since the last turn.
+    fn step(&mut self, shell: &mut Shell) {
+        loop {
+            let Some(shown) = &mut self.shown else {
+                return;
+            };
+            let Some(event) = shown.attempt.as_mut().and_then(Attempt::step) else {
+                return;
+            };
+            let ui = shown.dialog.and_then(|dialog| shell.ui_mut(dialog));
+            match (event, ui) {
+                (HelperEvent::SecretPrompt(text), Some(ui)) => {
+                    shown.widgets.prompt(ui, Prompt::Secret, &text);
+                    self.answer_pending(shell);
+                }
+                (HelperEvent::VisiblePrompt(text), Some(ui)) => {
+                    // What was typed went into the secret field, never into a visible answer.
+                    shown.pending = false;
+                    shown.widgets.prompt(ui, Prompt::Visible, &text);
+                }
+                (HelperEvent::Error(text), Some(ui)) => shown.widgets.error(ui, &text),
+                (HelperEvent::Info(text), Some(ui)) => shown.widgets.info(ui, &text),
+                (HelperEvent::Ended(Outcome::Completed), _) => {
+                    return self.finish(shell, Answer::Completed);
+                }
+                (HelperEvent::Ended(outcome), ui) => {
+                    shown.attempt = None;
+                    shown.pending = false;
+                    self.watch.release();
+                    let said = if outcome == Outcome::Failed {
+                        shown.failed = true;
+                        tr("Sorry, that did not work. Try again.")
+                    } else {
+                        tr("The authentication did not finish. Try again.")
+                    };
+                    if let Some(ui) = ui {
+                        shown.widgets.info(ui, "");
+                        shown.widgets.error(ui, &said);
+                    }
+                    return;
+                }
+                // The dialog is gone: `closed` ends the request.
+                (_, None) => return,
+            }
+        }
+    }
+
+    /// The identity chosen in the drop-down: a new attempt for it.
+    fn identity_changed(&mut self, shell: &mut Shell) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let Some(ui) = shown.dialog.and_then(|dialog| shell.ui_mut(dialog)) else {
+            return;
+        };
+        let selected = shown.widgets.selected(ui);
+        if selected == shown.selected {
+            return;
+        }
+        shown.selected = selected;
+        shown.pending = false;
+        let (field, _) = shown.widgets.field(ui);
+        ui.set_field_text(field, "");
+        shown.widgets.info(ui, "");
+        shown.widgets.error(ui, "");
+        self.start_attempt(shell);
+    }
+
+    /// Escape or Cancel.
+    fn dismiss(&mut self, shell: &mut Shell) {
+        let answer = match &self.shown {
+            Some(shown) if shown.failed => Answer::Failed,
+            _ => Answer::Cancelled,
+        };
+        self.finish(shell, answer);
+    }
+}
+
+/// A dimmed overlay on each named output.
+fn dims(shell: &mut Shell) -> Vec<SurfaceId> {
+    let names: Vec<String> = shell.outputs().filter_map(|o| o.name.clone()).collect();
+    let mut dims = Vec::new();
+    for name in names {
+        match shell.open_layer(dialog::dim(), dialog::dim_options(), Some(&name)) {
+            Ok(dim) => {
+                if let Err(error) = shell.set_accessible(dim, false) {
+                    eprintln!("<4>athanor-polkit-agent: the overlay of {name} stays in the accessibility tree: {error}");
+                }
+                dims.push(dim);
+            }
+            Err(error) => {
+                eprintln!("<4>athanor-polkit-agent: cannot dim {name}: {error}");
+            }
+        }
+    }
+    dims
+}
+
+impl Application for Agent {
+    /// Sal calls it once, after the connection to the compositor and its first roundtrip and
+    /// before any surface opens. Sulphur has read the agent's executable by then, so the process
+    /// turns non-dumpable here, then asks the bus thread to register (D42). A failure of either
+    /// is fatal at the first turn: the agent never runs unregistered nor dumpable.
+    fn start(&mut self) -> Vec<(athanor_sal::Ui, athanor_sal::driver::Role)> {
+        if let Err(error) = nix::sys::prctl::set_dumpable(false) {
+            self.failure = Some(format!("cannot make the process non-dumpable: {error}"));
+        } else if !self.bus.register() {
+            self.failure = Some("the bus thread has ended before the registration".into());
+        }
+        if self.failure.is_some() {
+            self.ping.ping();
+        }
+        Vec::new()
+    }
+
+    fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        if shown.dialog != Some(surface) {
+            return;
+        }
+        let widgets = shown.widgets;
+        match event {
+            Event::Escape => self.dismiss(shell),
+            Event::Clicked(id) if id == widgets.cancel => self.dismiss(shell),
+            Event::Clicked(id) if id == widgets.authenticate => self.authenticate(shell),
+            Event::Activated(id) if id == widgets.secret || id == widgets.visible => {
+                self.authenticate(shell);
+            }
+            Event::Changed(id) if Some(id) == widgets.identity => self.identity_changed(shell),
+            Event::Toggled(id) if id == widgets.details => {
+                if let Some(ui) = shell.ui_mut(surface) {
+                    widgets.details(ui);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn turn(&mut self, shell: &mut Shell) {
+        if let Some(failure) = self.failure.take() {
+            return shell.fail(failure.into());
+        }
+        while let Ok(report) = self.reports.try_recv() {
+            self.report(shell, report);
+        }
+        if let Some(failure) = self.failure.take() {
+            return shell.fail(failure.into());
+        }
+        self.step(shell);
+        self.show(shell);
+    }
+
+    /// The compositor closed the dialog, as Sulphur does for a client its allow-list does not
+    /// grant the overlay layer, or its output left: the request fails.
+    fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        shown.dims.retain(|&dim| dim != surface);
+        if shown.dialog == Some(surface) {
+            shown.dialog = None;
+            eprintln!("<3>athanor-polkit-agent: the compositor closed the dialog");
+            self.finish(shell, Answer::Failed);
+        }
+    }
+
+    fn layout_changed(&mut self, shell: &mut Shell) {
+        let layout = shell.keyboard_layout();
+        if let Some(shown) = &self.shown {
+            if let Some(ui) = shown.dialog.and_then(|dialog| shell.ui_mut(dialog)) {
+                shown
+                    .widgets
+                    .layout(ui, layout.as_ref().map(|(_, name)| name.as_str()));
+            }
+        }
+    }
+}

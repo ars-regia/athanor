@@ -1,0 +1,102 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the athanor-polkit-agent package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-polkit-agent\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/agent.rs:301
+msgid "The authentication service cannot be reached. Try again."
+msgstr ""
+
+#: src/agent.rs:367
+msgid "Sorry, that did not work. Try again."
+msgstr ""
+
+#: src/agent.rs:369
+msgid "The authentication did not finish. Try again."
+msgstr ""
+
+#: src/dialog.rs:171 src/dialog.rs:186
+msgid "Authentication required"
+msgstr ""
+
+#: src/dialog.rs:175 src/dialog.rs:178
+msgid "Show Text"
+msgstr ""
+
+#: src/dialog.rs:176
+msgid "Hide Text"
+msgstr ""
+
+#: src/dialog.rs:177
+msgid "Caps Lock is on"
+msgstr ""
+
+#: src/dialog.rs:200
+#, rust-format
+msgid "Program: {program}"
+msgstr ""
+
+#: src/dialog.rs:209
+#, rust-format
+msgid "Authenticate as {user}"
+msgstr ""
+
+#: src/dialog.rs:216
+msgid "Identity"
+msgstr ""
+
+#: src/dialog.rs:219 src/dialog.rs:274
+msgid "Password"
+msgstr ""
+
+#: src/dialog.rs:229 src/dialog.rs:230
+msgid "Details"
+msgstr ""
+
+#: src/dialog.rs:234
+#, rust-format
+msgid "Action: {action}"
+msgstr ""
+
+#: src/dialog.rs:241
+#, rust-format
+msgid "Command: {command}"
+msgstr ""
+
+#: src/dialog.rs:247
+msgid "Cancel"
+msgstr ""
+
+#: src/dialog.rs:248
+msgid "Authenticate"
+msgstr ""
+
+#: src/dialog.rs:275
+msgid "Answer"
+msgstr ""
+
+#: src/dialog.rs:326
+#, rust-format
+msgid "Keyboard layout: {layout}"
+msgstr ""
+
+#: src/dialog.rs:372
+msgid "The password is too long."
+msgstr ""
+
+#: src/dialog.rs:376
+msgid "The password holds a character that is not accepted."
+msgstr ""
