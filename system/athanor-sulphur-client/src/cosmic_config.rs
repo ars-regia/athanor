@@ -108,24 +108,192 @@ fn toggle_in(user: &Path, system: &[PathBuf]) -> io::Result<bool> {
         .collect();
     let off = key(&dirs, COMPOSITOR, TOUCHPAD_OVERRIDE)?
         .is_some_and(|value| value.trim() == FORCE_DISABLE);
-    let dir = component(user, COMPOSITOR);
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(TOUCHPAD_OVERRIDE);
-    // A rename over a link would replace it with a file: a link the user made, such as a
-    // dotfile manager's, is left as it is and the key does nothing.
-    if std::fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
+    let path = component(user, COMPOSITOR).join(TOUCHPAD_OVERRIDE);
+    write_key(&path, if off { NOT_OVERRIDDEN } else { FORCE_DISABLE })?;
+    Ok(off)
+}
+
+/// Replaces the user's copy of a key, creating its directory. A rename over a link would
+/// replace it with a file: a link the user made, such as a dotfile manager's, is left as it
+/// is and the key does nothing.
+pub(crate) fn write_key(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{}: a symbolic link; left as it is", path.display()),
         ));
     }
-    let value = if off { NOT_OVERRIDDEN } else { FORCE_DISABLE };
-    athanor_layout::atomic::write_atomically(&path, value)?;
-    Ok(off)
+    athanor_layout::atomic::write_atomically(path, text)
 }
 
-/// Opened without blocking, so that a FIFO or a device never hangs the client.
+/// A key that is not a record, `(name: value, ...)`, of the shape `ron::ser::to_string_pretty`
+/// writes or the rig's one-line form.
+#[derive(Debug)]
+pub(crate) struct NotARecord;
+
+/// One `name: value` of a record: the value's bytes in the text, whitespace excluded.
+pub(crate) struct Field<'a> {
+    pub name: &'a str,
+    pub value: std::ops::Range<usize>,
+}
+
+/// A record's fields in order, and where its first one would start.
+pub(crate) struct Record<'a> {
+    pub fields: Vec<Field<'a>>,
+    open: usize,
+}
+
+impl Record<'_> {
+    /// The raw text of the last field `name` of `text`, the text the record was read from.
+    pub(crate) fn value<'t>(&self, text: &'t str, name: &str) -> Option<&'t str> {
+        let field = self.fields.iter().rev().find(|field| field.name == name)?;
+        text.get(field.value.clone())
+    }
+}
+
+/// The fields of a record, each as the bytes of its value; the values are not read, so that a
+/// writer changes the fields it owns and leaves the others as they are.
+pub(crate) fn record(text: &str) -> Result<Record<'_>, NotARecord> {
+    let at = |rest: &str| text.len().saturating_sub(rest.len());
+    let mut rest = text.trim_start().strip_prefix('(').ok_or(NotARecord)?;
+    let open = at(rest);
+    let mut fields = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix(')') {
+            return match after.trim().is_empty() {
+                true => Ok(Record { fields, open }),
+                false => Err(NotARecord),
+            };
+        }
+        let (name, after) = rest.split_once(':').ok_or(NotARecord)?;
+        let after = after.trim_start();
+        let start = at(after);
+        let end = match after.strip_prefix('"') {
+            Some(quoted) => at(string(quoted)?.1),
+            None => {
+                let value = after.get(..after.len().saturating_sub(skip(after).len()));
+                start.saturating_add(value.unwrap_or("").trim_end().len())
+            }
+        };
+        fields.push(Field {
+            name: name.trim(),
+            value: start..end,
+        });
+        let after = text.get(end..).unwrap_or("").trim_start();
+        rest = after.strip_prefix(',').unwrap_or(after);
+        if rest.len() == after.len() && !after.starts_with(')') {
+            return Err(NotARecord);
+        }
+    }
+}
+
+/// A quoted string after its opening quote, whose only escapes are `\"` and `\\`, and the
+/// text after its closing quote.
+pub(crate) fn string(text: &str) -> Result<(String, &str), NotARecord> {
+    let mut value = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Ok((value, chars.as_str())),
+            '\\' => match chars.next() {
+                Some(escaped @ ('"' | '\\')) => value.push(escaped),
+                _ => return Err(NotARecord),
+            },
+            c => value.push(c),
+        }
+    }
+    Err(NotARecord)
+}
+
+/// The text after an unquoted value (`None`, `Some("...")`, an integer): up to the next
+/// comma or closing parenthesis of the record outside a string.
+fn skip(text: &str) -> &str {
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for (at, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' => depth = depth.saturating_add(1),
+            ')' if depth == 0 => return text.get(at..).unwrap_or(""),
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return text.get(at..).unwrap_or(""),
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// `text` with the value of each `(name, value)` replaced, and a field appended for each name
+/// the record lacks; the other fields keep their bytes. `values` are in the record's syntax.
+fn set_fields(text: &str, record: &Record, values: &[(&str, String)]) -> String {
+    let mut edits = Vec::new();
+    let mut added = Vec::new();
+    for (name, value) in values {
+        match record.fields.iter().rev().find(|field| field.name == *name) {
+            Some(field) => edits.push((field.value.clone(), value.clone())),
+            None => added.push(format!("{name}: {value}")),
+        }
+    }
+    if !added.is_empty() {
+        let separator = if text.contains('\n') { ",\n    " } else { ", " };
+        let at = record.fields.last().map_or(record.open, |last| last.value.end);
+        let lead = if record.fields.is_empty() { "" } else { separator };
+        edits.push((at..at, format!("{lead}{}", added.join(separator))));
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut out = String::new();
+    let mut cursor = 0;
+    for (range, value) in &edits {
+        out.push_str(text.get(cursor..range.start).unwrap_or(""));
+        out.push_str(value);
+        cursor = range.end;
+    }
+    out.push_str(text.get(cursor..).unwrap_or(""));
+    out
+}
+
+/// Rewrites the fields `values` of a key's record in the user's copy at `path`, from the copy
+/// `dirs` give (the user's, else the system's), else from `fresh`. Every other field of the
+/// record is kept as it is. Not locked: a writer that reads the copy between this one's read
+/// and rename loses its change.
+pub(crate) fn update_record(
+    dirs: &[PathBuf],
+    path: Option<&Path>,
+    component_name: &str,
+    name: &str,
+    fresh: &str,
+    values: &[(&str, String)],
+) -> io::Result<()> {
+    let path = path.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "neither XDG_CONFIG_HOME nor HOME is set",
+        )
+    })?;
+    let current = key(dirs, component_name, name)?;
+    let text = current.as_deref().unwrap_or(fresh);
+    let parsed = record(text).map_err(|NotARecord| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{name} is not a cosmic-config record"),
+        )
+    })?;
+    write_key(path, &set_fields(text, &parsed, values))
+}
+
 fn read(path: &Path) -> io::Result<String> {
+    read_limited(path, LIMIT)
+}
+
+/// A regular file of at most `limit` bytes of UTF-8, opened without blocking, so that a FIFO
+/// or a device never hangs the client.
+pub(crate) fn read_limited(path: &Path, limit: u64) -> io::Result<String> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY)
@@ -137,11 +305,11 @@ fn read(path: &Path) -> io::Result<String> {
         ));
     }
     let mut text = String::new();
-    file.take(LIMIT + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > LIMIT {
+    file.take(limit.saturating_add(1)).read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("larger than {LIMIT} bytes"),
+            format!("larger than {limit} bytes"),
         ));
     }
     Ok(text)
