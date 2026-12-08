@@ -360,11 +360,11 @@ jobs:
       builder_image: ${{ needs.build-builder.outputs.image }}
 
   alert:
-    # PL51: a failed or cancelled job of a scheduled run opens or updates its ci-alert issue, and a
-    # success closes it. A job of its own on a GitHub runner, after every other job whatever
-    # their result, so a lost runner or a timeout is seen as well.
+    # PL51 / ADR-0146: a failed or cancelled job of a scheduled or push run opens or updates its
+    # ci-alert issue, and a success closes it. A job of its own on a GitHub runner, after every
+    # other job whatever their result, so a lost runner or a timeout is seen as well.
     needs: [lint, orchestrator-brain, build-builder, kernel-artifacts, nvidia-kmod, nvidia-kmod-sign, nvidia-kmod-publish, kernel-artifacts-final, kernel-digests, dag-compile, system-image, request-release]
-    if: ${{ always() && !cancelled() && github.event_name == 'schedule' }}
+    if: ${{ always() && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
