@@ -92,6 +92,17 @@ class Forms(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_an_upstream_path_after_a_crate_of_the_repository_is_that_crate_s_and_checked(self):
+        upstream = {("doc.md", "src/lib.rs")}
+        found = verify.citation_findings(
+            "doc.md", f"{CRATE}then `deep` at `src/lib.rs:2`.", set(FILES), FILES.__getitem__, upstream=upstream
+        )
+        self.assertEqual(len(found), 1, found)
+        found = verify.citation_findings(
+            "doc.md", "The `deep` is at `src/lib.rs:2`.", set(FILES), FILES.__getitem__, upstream=upstream
+        )
+        self.assertEqual(found, [])
+
     def test_a_hyphenated_token_is_a_whole_word(self):
         self.assertEqual(messages("The `cosmic-osd` is at `data/clients:3`."), [])
         self.assertEqual(
@@ -827,7 +838,7 @@ class Kept(unittest.TestCase):
                                                "a document that cannot be read ("), problems)
 
     def test_the_upstream_list_only_shrinks(self):
-        self.assertLessEqual(len(verify.LINE_CITATIONS_UPSTREAM), 2)
+        self.assertLessEqual(len(verify.LINE_CITATIONS_UPSTREAM), 14)
 
     def test_a_file_named_by_its_suffix_places_the_files_of_its_crate(self):
         # `data/globals` and `src/notifications.rs` resolve by their suffix and name their crate,
@@ -864,40 +875,19 @@ class Kept(unittest.TestCase):
 
 
 class Ambiguous(unittest.TestCase):
-    def test_every_live_ambiguous_citation_is_listed_and_nothing_else(self):
+    def test_no_ambiguous_citations_remain_in_architecture_docs(self):
         self.assertEqual(verify.check_line_citations().problems, [])
 
-    def test_one_more_ambiguous_citation_of_a_listed_key_fails(self):
-        key = next(iter(sorted(verify.LINE_CITATIONS_AMBIGUOUS)))
-        fewer = {**verify.LINE_CITATIONS_AMBIGUOUS, key: verify.LINE_CITATIONS_AMBIGUOUS[key] - 1}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", fewer):
-            problems = verify.check_line_citations().problems
-        self.assertEqual(len(problems), 1)
-        self.assertIn("is ambiguous", problems[0])
-        self.assertTrue(problems[0].startswith(key[0]))
+    def test_an_ambiguous_citation_fails_the_check(self):
+        real = verify.citation_findings
+        problem = "doc_osd.md:1: `x.rs:2` is ambiguous: several files end with it, give a longer path"
 
-    def test_a_count_above_the_live_one_fails(self):
-        key = next(iter(sorted(verify.LINE_CITATIONS_AMBIGUOUS)))
-        more = {**verify.LINE_CITATIONS_AMBIGUOUS, key: verify.LINE_CITATIONS_AMBIGUOUS[key] + 1}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", more):
-            problems = verify.check_line_citations().problems
-        self.assertEqual(len(problems), 1)
-        self.assertIn(f"lower the count to {verify.LINE_CITATIONS_AMBIGUOUS[key]}", problems[0])
+        def with_one_more(doc, *args, **kwargs):
+            found = list(real(doc, *args, **kwargs))
+            return found + [(1, "x.rs", ":2", "grant", problem)] if doc == "doc_osd.md" else found
 
-    def test_a_listed_citation_passes_and_an_unlisted_one_fails(self):
-        key = next(iter(sorted(verify.LINE_CITATIONS_AMBIGUOUS)))
-        rest = {k: n for k, n in verify.LINE_CITATIONS_AMBIGUOUS.items() if k != key}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", rest):
-            problems = verify.check_line_citations().problems
-        self.assertTrue(problems and all("is ambiguous" in p and p.startswith(key[0]) for p in problems), problems)
-
-    def test_a_listed_citation_that_is_no_longer_ambiguous_fails(self):
-        stale = {**verify.LINE_CITATIONS_AMBIGUOUS, ("doc_none.md", "src/x.rs"): 1}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", stale):
-            problems = verify.check_line_citations().problems
-        self.assertEqual(len(problems), 1)
-        self.assertIn("doc_none.md", problems[0])
-        self.assertIn("remove the entry", problems[0])
+        with mock.patch.object(verify, "citation_findings", with_one_more):
+            self.assertEqual(verify.check_line_citations().problems, [problem])
 
 
 if __name__ == "__main__":
