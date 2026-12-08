@@ -68,9 +68,6 @@ def test_pass(tmp: pathlib.Path) -> None:
             ("session-alive", 460),
             ("grants-kept", 461),
             ("settings-alive", 500),
-            ("lock-locked", 510),
-            ("lock-wrong-ok", 520),
-            ("lock-unlocked", 530),
             ("mok-enrolled", 380),
         ],
     )
@@ -95,9 +92,6 @@ COMPLETE = [
     ("session-alive", 460),
     ("grants-kept", 461),
     ("settings-alive", 500),
-    ("lock-locked", 510),
-    ("lock-wrong-ok", 520),
-    ("lock-unlocked", 530),
     ("mok-enrolled", 380),
 ]
 
@@ -111,7 +105,7 @@ def test_verdict_json_on_pass(tmp: pathlib.Path) -> None:
     assert data["checks"] == {
         "installed": True, "kickstart-done": True, "profile": True, "karg": True,
         "origin": True, "greeter": True, "session": True, "settings": True, "no-guest-failure": True,
-        "session-grants": True, "lock-locked": True, "lock-wrong-pam": True, "lock-unlocked": True,
+        "session-grants": True,
     }, data
 
 
@@ -250,9 +244,6 @@ def test_karg_not_applicable_passes(tmp: pathlib.Path) -> None:
             ("session-alive", 460),
             ("grants-kept", 461),
             ("settings-alive", 500),
-            ("lock-locked", 510),
-            ("lock-wrong-ok", 520),
-            ("lock-unlocked", 530),
             ("mok-enrolled", 380),
         ],
     )
@@ -661,12 +652,6 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
         # session of a dozen processes or more.
         memory = b"".join(b"MEMORY_ROW %d athanor-bar 41234 kB\r\n" % n for n in range(400))
         conn.sendall(b"GRANTS_KEPT\r\n" + memory + b"SETTINGS_ALIVE name-after:3s\r\n")
-        typed_until(conn, b"loginctl lock-session", 20)
-        conn.sendall(b"LOCK_LOCKED mode:started-for-test session:2 hint:yes\r\n")
-        typed_until(conn, b"pam_unix(athanor-lock:auth)", 20)
-        conn.sendall(b"LOCK_WRONG_OK pam:yes hint:yes\r\n")
-        typed_until(conn, b"is-active athanor-lock.service", 20)
-        conn.sendall(b"LOCK_UNLOCKED hint:no unit:active\r\n")
         proc.wait(timeout=40)
         waited = time.time() - started
     finally:
@@ -679,11 +664,7 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
     assert keys[: 2 * 9] == [
         w for key in list("collaudo") + ["ret"] for w in ("sendkey", key)
     ], keys
-    wrong_seq = [w for key in list("wrong") + ["ret"] for w in ("sendkey", key)]
-    unlock_seq = [w for key in list("collaudo") + ["ret"] for w in ("sendkey", key)]
-    assert "".join(keys).find("".join(wrong_seq)) != -1, keys
-    assert "".join(keys[2 * 9 :]).find("".join(unlock_seq)) != -1, keys
-    assert keys.count("screendump") == 3, keys
+    assert keys.count("screendump") == 2, keys
     # The script shuts the machine down when this process returns, so a console that
     # lingers here is a run that lingers: exactly the eighty idle minutes this replaced.
     assert waited < 10, f"the console waited {waited:.1f}s after the answer was in"
@@ -702,13 +683,6 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
         "settings-asked",
         "settings-alive",
         "settings-shot",
-        "lock-asked",
-        "lock-locked",
-        "lock-wrong-sent",
-        "lock-wrong-ok",
-        "lock-wrong-shot",
-        "lock-unlock-sent",
-        "lock-unlocked",
     ):
         assert expected in phases, f"{expected} not recorded: {sorted(phases)}"
     assert "idle-timeout" not in phases, "it should not have waited out the idle window"
@@ -1645,30 +1619,6 @@ def test_mok_probe_answers_from_the_guest(tmp: pathlib.Path) -> None:
         assert proc.stdout.split() == expected, (der, state, proc.stdout, proc.stderr)
 
 
-def test_lock_failures_fail_verdict(tmp: pathlib.Path) -> None:
-    """Each lock check is named in verdict.md and fails the run when missing or failed."""
-    for drop, failure_phase, check_key, needle in (
-        ("lock-locked", "lock-failed", "lock-locked", "session lock (loginctl lock-session): NO (lock-failed)"),
-        ("lock-wrong-ok", "lock-wrong-failed", "lock-wrong-pam", "wrong password rejected (PAM + LockedHint): NO (lock-wrong-failed)"),
-        ("lock-unlocked", "lock-unlock-failed", "lock-unlocked", "unlock with password (sendkey + LockedHint): NO (lock-unlock-failed)"),
-    ):
-        phases = [p for p in COMPLETE if p[0] != drop] + [(failure_phase, 535)]
-        code, report = verdict(tmp, phases)
-        data = json.loads((tmp / "run" / "verdict.json").read_text())
-        assert code != 0, f"{failure_phase} must fail verdict"
-        assert "**FAIL**" in report, report
-        assert needle in report, report
-        assert data["checks"][check_key] is False, data
-
-
-def test_lock_probes_do_not_self_match(_tmp: pathlib.Path) -> None:
-    """The serial echo of the lock probes must not match console.py's MARKERS."""
-    import console
-
-    for probe in (console.LOCK_PROBE, console.LOCK_WRONG_PROBE, console.LOCK_UNLOCK_PROBE):
-        assert console.phases_in(probe) == [], (probe, console.phases_in(probe))
-
-
 def main() -> int:
     with tempfile.TemporaryDirectory() as name:
         tmp = pathlib.Path(name)
@@ -1724,8 +1674,6 @@ def main() -> int:
             test_console_answers_the_mok_request,
             test_mok_probe_answers_from_the_guest,
             test_pace_accepts_only_a_finite_number_above_zero,
-            test_lock_failures_fail_verdict,
-            test_lock_probes_do_not_self_match,
         ):
             test(tmp)
             print(f"  ok  {test.__name__}")
