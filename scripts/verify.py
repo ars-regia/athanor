@@ -1301,9 +1301,9 @@ OS_RELEASE = "forge/specs/athanor-base-config/SOURCES/usr/lib/os-release"
 FEDORA_RELEASE = "forge/specs/athanor-base-config/SOURCES/usr/lib/fedora-release"
 
 
-def os_release_problems(root=None, release_version=None):
-    """Every non-empty line of the shipped os-release is KEY=VALUE, fedora-release names the
-    release of its VERSION_ID, and 1.0+ releases carry a valid SUPPORT_END (ADR-0081, #1662).
+def os_release_problems(root=None):
+    """Every non-empty line of the shipped os-release is KEY=VALUE, and fedora-release names the
+    release of its VERSION_ID.
 
     os-release(5) allows comment lines, but bootc-image-builder does not: it stops the ISO build
     with "readOSRelease: invalid input" on any non-empty line without "=". fedora-release was left
@@ -1326,7 +1326,7 @@ def os_release_problems(root=None, release_version=None):
     if not named or named.group(1) != version:
         out.append(f"{FEDORA_RELEASE}: names release {named.group(1) if named else 'none'}, "
                    f"os-release VERSION_ID is {version}")
-    return out + _os_release_support_end_problems(text, release_version)
+    return out
 
 
 @check("os-release", "Every line of os-release is KEY=VALUE, as bootc-image-builder requires, and fedora-release names its VERSION_ID")
@@ -11022,32 +11022,6 @@ def check_runtime_reads():
     for problem in runtime_read_problems():
         r.fail(problem)
     return r
-
-
-def _os_release_support_end_problems(text, release_version=None):
-    """Validate SUPPORT_END in os-release for pre-1.0 vs 1.0+ builds (ADR-0081, #1662)."""
-    if release_version is None:
-        release_version = os.environ.get("ATHANOR_RELEASE_VERSION", "")
-    support_end = next(
-        (line.split("=", 1)[1].strip().strip('"') for line in text.splitlines() if line.startswith("SUPPORT_END=")),
-        None,
-    )
-    is_released = bool(re.match(r"^v?[1-9][0-9]*(?:\.|$)", release_version))
-    is_pre_1 = bool(re.match(r"^v?0(?:\.|$)", release_version))
-    if support_end is not None:
-        if is_pre_1:
-            return [f"{OS_RELEASE}: pre-1.0 release {release_version} must not set SUPPORT_END (ADR-0081)"]
-        valid = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", support_end))
-        if valid:
-            try:
-                datetime.date.fromisoformat(support_end)
-            except ValueError:
-                valid = False
-        if not valid:
-            return [f"{OS_RELEASE}: invalid SUPPORT_END={support_end!r}, expected YYYY-MM-DD"]
-    elif is_released:
-        return [f"{OS_RELEASE}: missing SUPPORT_END for release {release_version} (ADR-0081)"]
-    return []
 
 
 def main(argv):

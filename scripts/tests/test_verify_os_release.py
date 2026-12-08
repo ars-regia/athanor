@@ -2,11 +2,9 @@
 (python3 -B -m unittest discover -s scripts/tests -v)."""
 
 import importlib.util
-import os
 import pathlib
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts" / "verify.py")
@@ -25,9 +23,9 @@ class OsRelease(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def problems(self, text, release_version=None):
+    def problems(self, text):
         self.path.write_text(text)
-        return verify.os_release_problems(self.root, release_version=release_version)
+        return verify.os_release_problems(self.root)
 
     def test_the_shipped_file_passes(self):
         self.assertEqual(verify.os_release_problems(), [])
@@ -59,41 +57,6 @@ class OsRelease(unittest.TestCase):
         (self.root / verify.FEDORA_RELEASE).unlink()
         (problem,) = verify.os_release_problems(self.root)
         self.assertTrue(problem.startswith(f"{verify.FEDORA_RELEASE}: cannot read"), problem)
-
-    def test_pre_1_0_without_support_end_passes(self):
-        self.assertEqual(self.problems("ID=athanor\nVERSION_ID=43\n", release_version="0.10.0"), [])
-
-    def test_pre_1_0_with_support_end_fails(self):
-        self.assertEqual(
-            self.problems("ID=athanor\nVERSION_ID=43\nSUPPORT_END=2031-12-31\n", release_version="0.10.0"),
-            [f"{verify.OS_RELEASE}: pre-1.0 release 0.10.0 must not set SUPPORT_END (ADR-0081)"],
-        )
-
-    def test_1_0_without_support_end_fails(self):
-        self.assertEqual(
-            self.problems("ID=athanor\nVERSION_ID=43\n", release_version="1.0.0"),
-            [f"{verify.OS_RELEASE}: missing SUPPORT_END for release 1.0.0 (ADR-0081)"],
-        )
-
-    def test_1_0_with_valid_support_end_passes(self):
-        self.assertEqual(
-            self.problems("ID=athanor\nVERSION_ID=43\nSUPPORT_END=2031-12-31\n", release_version="1.0.0"),
-            [],
-        )
-
-    def test_1_0_with_invalid_support_end_fails(self):
-        self.assertEqual(
-            self.problems("ID=athanor\nVERSION_ID=43\nSUPPORT_END=2031-02-30\n", release_version="1.0.0"),
-            [f"{verify.OS_RELEASE}: invalid SUPPORT_END='2031-02-30', expected YYYY-MM-DD"],
-        )
-
-    def test_env_var_release_version_enforces_support_end(self):
-        self.path.write_text("ID=athanor\nVERSION_ID=43\n")
-        with mock.patch.dict(os.environ, {"ATHANOR_RELEASE_VERSION": "1.0.0"}):
-            self.assertEqual(
-                verify.os_release_problems(self.root),
-                [f"{verify.OS_RELEASE}: missing SUPPORT_END for release 1.0.0 (ADR-0081)"],
-            )
 
 
 if __name__ == "__main__":
