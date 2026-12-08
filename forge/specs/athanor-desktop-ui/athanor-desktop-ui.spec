@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name:           athanor-desktop-ui
 Version:        1.0.0
-Release:        15%{?athanor_content}%{?dist}
+Release:        16%{?athanor_content}%{?dist}
 Summary:        Athanor OS Desktop UI configurations
 License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
@@ -57,6 +57,10 @@ cp -p %{_sourcedir}/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list %{bui
 /usr/share/xdg-terminal-exec/athanor-xdg-terminals.list
 
 %changelog
+* Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 1.0.0-16
+- Require the RPM default applications of doc_software.md decision 7, and ship
+  athanor-mimeapps.list and athanor-xdg-terminals.list (SWe, #1647)
+
 * Wed Oct 14 2026 Athanor Forge <forge@athanor.os> - 1.0.0-15
 - Drop 99-ddcutil-i2c.rules (doc_kernel_profile.md, section 14, boot ordering): it set
   GROUP="i2c", a group nothing defines, so udev logged "Unknown group 'i2c'" at every
