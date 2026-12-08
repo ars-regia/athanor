@@ -7,9 +7,11 @@ name: Dependabot Cargo Locks
 # pull request's own workflow run, and pushing with that token triggers a fresh `pr.yml` run.
 # The scripts run from a checkout of the default branch; the pull request's tree is checked out
 # at the commit whose run failed and is only data to them, and no checkout keeps a credential.
-# cargo runs in `sync`, a job with no environment and no secret; `push`, in `bots`, never runs
-# cargo: it takes back only lockfiles that agree with the root Cargo.lock, at their own paths,
-# and only its last step receives the App token.
+# cargo runs in `sync`, a job with no environment and no secret, from an empty directory, so no
+# .cargo/config.toml or rust-toolchain.toml of the pull request's tree applies. `push`, in `bots`,
+# never runs cargo: it takes back only the sub-workspace lockfiles, at their own paths, and only
+# when every entry they hold is in the branch's lockfile or in the root Cargo.lock and they agree
+# with the root on the crates they share; only its last step receives the App token.
 
 on:
   # Deliberate: runs the default branch's workflow file, skips fork runs, and restricts to

@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -110,10 +111,15 @@ def sync_sub_lock(
     run_cmd=subprocess.run,
     root_dir: Path = ROOT,
 ) -> bool:
-    """Sync `sub_path` against `root_text`. Returns True if `sub_path` changed."""
+    """Sync `sub_path` against `root_text`. Returns True if `sub_path` changed.
+
+    cargo runs from an empty directory with an absolute --manifest-path: it looks for
+    .cargo/config.toml and rust-toolchain.toml from its working directory, not from the
+    manifest's, so a tree that is only data cannot make it run a program it names.
+    """
     lock_file = root_dir / sub_path
     before = lock_file.read_text(encoding="utf-8")
-    manifest = str(Path(sub_path).with_name("Cargo.toml"))
+    manifest = str(root_dir.resolve() / Path(sub_path).with_name("Cargo.toml"))
     root_held = _held_packages(root_text)
 
     for _ in range(MAX_PASSES):
@@ -129,7 +135,8 @@ def sync_sub_lock(
         if not commands:
             raise RuntimeError("\n".join(problems))
         for cmd in commands:
-            res = run_cmd(cmd, cwd=root_dir, capture_output=True, text=True)
+            with tempfile.TemporaryDirectory() as neutral:
+                res = run_cmd(cmd, cwd=neutral, capture_output=True, text=True)
             if res.returncode != 0:
                 raise RuntimeError(
                     f"{' '.join(cmd)} failed ({res.returncode}): {res.stderr.strip()}"
@@ -199,14 +206,31 @@ def export(changed: list[str], root_dir: Path, out: Path, environ=os.environ) ->
     print(f"Exported: {', '.join(changed)}" if changed else "Nothing to export.")
 
 
+_ABSENT = object()
+
+
+def _entries(lock_text: str) -> dict[tuple[str, str, str], str | None]:
+    """The packages of a lockfile, keyed by name, version and source, with their checksum."""
+    return {
+        (package["name"], package["version"], package.get("source", "")): package.get("checksum")
+        for package in tomllib.loads(lock_text).get("package", [])
+    }
+
+
 def take(root_dir: Path, src: Path) -> list[str]:
-    """Copies the lockfiles of `src` into `root_dir`, refusing any other path or any file that disagrees."""
+    """Copies the lockfiles of `src` into `root_dir`, at their own paths only.
+
+    A file is refused when it disagrees with Cargo.lock on a crate they share, or when it holds
+    an entry (name, version, source, checksum) that neither the branch's lockfile at that path
+    nor Cargo.lock holds: the sync only moves crates to the root's versions.
+    """
     verify_mod = _load_verify()
     allowed = set(discover_sub_locks(verify_mod, root_dir))
     offered = sorted(p for p in src.rglob("*") if not p.is_dir())
     if not offered:
         raise RuntimeError(f"{src}: no lockfile to import")
     root_text = (root_dir / "Cargo.lock").read_text(encoding="utf-8")
+    root_entries = _entries(root_text)
     taken: list[str] = []
     for file in offered:
         path = file.relative_to(src).as_posix()
@@ -214,6 +238,13 @@ def take(root_dir: Path, src: Path) -> list[str]:
             raise RuntimeError(f"{path}: not a sub-workspace lockfile of {root_dir}")
         text = file.read_text(encoding="utf-8")
         problems = verify_mod.lock_version_problems(root_text, text, path)
+        current = _entries((root_dir / path).read_text(encoding="utf-8"))
+        problems += [
+            f"{path}: {name} {version} ({source}) is in neither the branch's lockfile nor Cargo.lock"
+            for (name, version, source), checksum in _entries(text).items()
+            if current.get((name, version, source), _ABSENT) != checksum
+            and root_entries.get((name, version, source), _ABSENT) != checksum
+        ]
         if problems:
             raise RuntimeError("\n".join(problems))
         (root_dir / path).write_text(text, encoding="utf-8")

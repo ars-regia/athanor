@@ -93,12 +93,13 @@ class SyncCargoLocksTest(unittest.TestCase):
                 root_text, "fuzz/Cargo.lock", verify, run_cmd=fake_run, root_dir=tmp_path
             )
             self.assertTrue(changed)
+            manifest = str(tmp_path.resolve() / "fuzz" / "Cargo.toml")
             self.assertIn(
                 [
                     "cargo",
                     "update",
                     "--manifest-path",
-                    "fuzz/Cargo.toml",
+                    manifest,
                     "-p",
                     "pin-project-lite@0.2.17",
                     "--precise",
@@ -107,9 +108,28 @@ class SyncCargoLocksTest(unittest.TestCase):
                 calls,
             )
             self.assertIn(
-                ["cargo", "update", "--manifest-path", "fuzz/Cargo.toml", "-p", "smithay"],
+                ["cargo", "update", "--manifest-path", manifest, "-p", "smithay"],
                 calls,
             )
+
+    def test_cargo_runs_outside_the_tree_it_syncs(self):
+        root_text = _lock_text([("pin-project-lite", "0.2.19", REGISTRY)])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            (tmp_path / "fuzz").mkdir()
+            lock_file = tmp_path / "fuzz" / "Cargo.lock"
+            lock_file.write_text(_lock_text([("pin-project-lite", "0.2.17", REGISTRY)]), encoding="utf-8")
+            seen = []
+
+            def fake_run(cmd, cwd=None, **kwargs):
+                seen.append(pathlib.Path(cwd))
+                self.assertEqual(list(pathlib.Path(cwd).iterdir()), [])
+                lock_file.write_text(root_text, encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            sync.sync_sub_lock(root_text, "fuzz/Cargo.lock", verify, run_cmd=fake_run, root_dir=tmp_path)
+            self.assertEqual(len(seen), 1)
+            self.assertNotIn(tmp_path.resolve(), seen[0].resolve().parents)
 
     def test_unused_patch_fails(self):
         root_text = _lock_text([("pin-project-lite", "0.2.19", REGISTRY)])
@@ -205,6 +225,7 @@ class DependabotCargoLocksWorkflowTest(unittest.TestCase):
 
 BRANCH = "dependabot/cargo/serde_json-1.0.157"
 ROOT_LOCK = _lock_text([("pin-project-lite", "0.2.19", REGISTRY)])
+OLD_LOCK = _lock_text([("pin-project-lite", "0.2.17", REGISTRY)])
 
 
 class CommitAndPushTest(unittest.TestCase):
@@ -214,7 +235,7 @@ class CommitAndPushTest(unittest.TestCase):
         subprocess.run([*git, "init", "-q"], cwd=root, check=True)
         (root / "fuzz").mkdir()
         (root / "Cargo.lock").write_text(ROOT_LOCK, encoding="utf-8")
-        (root / "fuzz" / "Cargo.lock").write_text("old\n", encoding="utf-8")
+        (root / "fuzz" / "Cargo.lock").write_text(OLD_LOCK, encoding="utf-8")
         # A verify.py in the data tree must never be what runs.
         (root / "scripts").mkdir()
         (root / "scripts" / "verify.py").write_text("raise SystemExit('the data tree ran')\n", encoding="utf-8")
@@ -255,7 +276,7 @@ class CommitAndPushTest(unittest.TestCase):
             out = pathlib.Path(tmp) / "out"
             output = pathlib.Path(tmp) / "github_output"
             sync.export(["fuzz/Cargo.lock"], root, out, environ={"GITHUB_OUTPUT": str(output)})
-            self.assertEqual((out / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), "old\n")
+            self.assertEqual((out / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), OLD_LOCK)
             self.assertEqual(output.read_text(encoding="utf-8"), "changed=true\n")
             sync.export([], root, out, environ={"GITHUB_OUTPUT": str(output)})
             self.assertEqual(output.read_text(encoding="utf-8"), "changed=true\nchanged=false\n")
@@ -279,12 +300,12 @@ class CommitAndPushTest(unittest.TestCase):
     def test_take_refuses_a_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, _ = self._repo(tmp)
-            src = self._offer(tmp, {"elsewhere": ROOT_LOCK})
-            (src / "fuzz").mkdir()
-            (src / "fuzz" / "Cargo.lock").symlink_to(src / "elsewhere")
-            (src / "elsewhere").unlink()
-            (src / "elsewhere").write_text(ROOT_LOCK, encoding="utf-8")
-            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock", "elsewhere"]):
+            outside = pathlib.Path(tmp) / "outside.lock"
+            outside.write_text(ROOT_LOCK, encoding="utf-8")
+            src = pathlib.Path(tmp) / "synced"
+            (src / "fuzz").mkdir(parents=True)
+            (src / "fuzz" / "Cargo.lock").symlink_to(outside)
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
                 with self.assertRaisesRegex(RuntimeError, "fuzz/Cargo.lock: not a sub-workspace lockfile"):
                     sync.take(root, src)
 
@@ -295,7 +316,26 @@ class CommitAndPushTest(unittest.TestCase):
             with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
                 with self.assertRaisesRegex(RuntimeError, "pin-project-lite"):
                     sync.take(root, src)
-            self.assertEqual((root / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), "old\n")
+            self.assertEqual((root / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), OLD_LOCK)
+
+    def test_take_refuses_a_crate_neither_the_branch_nor_the_root_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            offered = ROOT_LOCK + '\n[[package]]\nname = "evil"\nversion = "1.0.0"\nsource = "git+https://attacker.example/evil#abc"\n'
+            src = self._offer(tmp, {"fuzz/Cargo.lock": offered})
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
+                with self.assertRaisesRegex(RuntimeError, "evil 1.0.0 .* in neither"):
+                    sync.take(root, src)
+            self.assertEqual((root / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), OLD_LOCK)
+
+    def test_take_refuses_a_root_crate_with_another_checksum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            offered = ROOT_LOCK.replace(f'source = "{REGISTRY}"\n', f'source = "{REGISTRY}"\nchecksum = "00"\n')
+            src = self._offer(tmp, {"fuzz/Cargo.lock": offered})
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
+                with self.assertRaisesRegex(RuntimeError, "pin-project-lite 0.2.19 .* in neither"):
+                    sync.take(root, src)
 
     def test_take_refuses_an_empty_offer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -385,7 +425,12 @@ class CommitAndPushTest(unittest.TestCase):
             lease = [f"--force-with-lease=refs/heads/{BRANCH}:{base}", str(remote), f"HEAD:refs/heads/{BRANCH}"]
             with self.assertRaisesRegex(RuntimeError, "git push failed"):
                 sync._git(root, "push", *lease)
-            sync._git(root, "push", str(remote), f"{base}:refs/heads/{BRANCH}")
+            sync._git(root, "push", str(remote), f"HEAD:refs/heads/{BRANCH}")
+            moved = sync._git(root, "rev-parse", "HEAD")
+            with self.assertRaisesRegex(RuntimeError, "git push failed"):
+                sync._git(root, "push", lease[0], lease[1], f"{base}:refs/heads/{BRANCH}")
+            sync._git(root, "push", "--force", str(remote), f"{base}:refs/heads/{BRANCH}")
+            self.assertNotEqual(moved, base)
             sync._git(root, "push", *lease)
             self.assertEqual(
                 subprocess.run(
