@@ -55,6 +55,70 @@ mkdir -p %{buildroot}/usr/lib/tmpfiles.d
 mv %{buildroot}/etc/tmpfiles.d/* %{buildroot}/usr/lib/tmpfiles.d/
 rm -rf %{buildroot}/etc/tmpfiles.d
 
+# BEGIN SUPPORT_END
+# The end of the support period in os-release (ADR-0081, #1662), from release 1.1 on (ADR-0151).
+# The release build passes --define "athanor_release_version X.Y[.Z]" and either
+# --define "athanor_support_end YYYY-MM-DD" or --define "athanor_market_date YYYY-MM-DD": the date
+# the product line was placed on the market (1.0's for every 1.x, doc_pipeline.md PQ7), five years
+# before the end. A build without a version, or before 1.1, writes none and refuses a date.
+# The defines change the package but not athanor_content: the tooling that passes them must put
+# them in the Release too, or two builds share one NEVRA.
+release_version="%{?athanor_release_version}"
+support_end="%{?athanor_support_end}"
+market_date="%{?athanor_market_date}"
+valid_date() {
+    printf '%%s' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' && [ "$(date -u -d "$1" +%%F 2>&1)" = "$1" ]
+}
+writes_end=false
+if [ -n "$release_version" ]; then
+    if ! printf '%%s' "$release_version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+        echo "athanor-base-config: invalid athanor_release_version '$release_version' (expected X.Y or X.Y.Z)" >&2
+        exit 1
+    fi
+    major=$(printf '%%s' "$release_version" | cut -d. -f1)
+    minor=$(printf '%%s' "$release_version" | cut -d. -f2)
+    if [ "$major" -gt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -ge 1 ]; }; then
+        writes_end=true
+    fi
+fi
+if [ "$writes_end" = false ]; then
+    if [ -n "$support_end$market_date" ]; then
+        echo "athanor-base-config: SUPPORT_END starts with release 1.1 (ADR-0151), not '${release_version:-no version}'" >&2
+        exit 1
+    fi
+else
+    if [ -n "$support_end" ] && [ -n "$market_date" ]; then
+        echo "athanor-base-config: pass athanor_support_end or athanor_market_date, not both" >&2
+        exit 1
+    fi
+    if [ -n "$market_date" ]; then
+        if ! valid_date "$market_date"; then
+            echo "athanor-base-config: invalid athanor_market_date '$market_date' (expected YYYY-MM-DD)" >&2
+            exit 1
+        fi
+        year=$(printf '%%s' "$market_date" | cut -d- -f1)
+        month_day=$(printf '%%s' "$market_date" | cut -d- -f2-)
+        end_year=$((year + 5))
+        # Five years after 29 February is 28 February when that year has no 29th.
+        if [ "$month_day" = "02-29" ] && ! valid_date "$end_year-02-29"; then
+            month_day="02-28"
+        fi
+        support_end="$end_year-$month_day"
+    fi
+    if [ -z "$support_end" ]; then
+        echo "athanor-base-config: release $release_version needs athanor_support_end or athanor_market_date (ADR-0081)" >&2
+        exit 1
+    fi
+    if ! valid_date "$support_end"; then
+        echo "athanor-base-config: invalid athanor_support_end '$support_end' (expected YYYY-MM-DD)" >&2
+        exit 1
+    fi
+    grep -v '^SUPPORT_END=' %{buildroot}/usr/lib/os-release > %{buildroot}/usr/lib/os-release.tmp
+    printf 'SUPPORT_END=%%s\n' "$support_end" >> %{buildroot}/usr/lib/os-release.tmp
+    mv %{buildroot}/usr/lib/os-release.tmp %{buildroot}/usr/lib/os-release
+fi
+# END SUPPORT_END
+
 %files
 /etc/pki/rpm-gpg/*
 /etc/selinux/config

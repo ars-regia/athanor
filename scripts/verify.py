@@ -7377,53 +7377,20 @@ LINE_CITATIONS_KEPT = {
 # crate, and a `:N` after it cites nothing. An entry whose path no citation of its document writes
 # fails, so the list only shrinks.
 LINE_CITATIONS_UPSTREAM = {
+    ("doc_accessibility.md", "src/main.rs"): "cosmic-settings-daemon's, not an Athanor crate's",
+    ("doc_languages.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_lock_and_prompts.md", "src/main.rs"): "cosmic-idle's, not an Athanor crate's",
+    ("doc_lock_and_prompts.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_osd.md", "src/main.rs"): "cosmic-settings-daemon's, not an Athanor crate's",
     ("doc_osd.md", "src/wayland.rs"): "cosmic-settings-daemon's, not athanor-idle's",
+    ("doc_overview.md", "src/main.rs"): "cosmic-workspaces's, not an Athanor crate's",
+    ("doc_overview.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_session.md", "src/main.rs"): "cosmic-idle 1.10.0's, not an Athanor crate's",
+    ("doc_session_daemons.md", "src/battery.rs"): "cosmic-settings-daemon's, not athanor-services's",
+    ("doc_session_daemons.md", "src/main.rs"): "cosmic-bg's, cosmic-idle's and cosmic-settings-daemon's, not an Athanor crate's",
+    ("doc_session_daemons.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_settings.md", "input.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-sulphur-client's",
     ("doc_settings.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's",
-}
-# The bare file citations that several files end with, each (document, path as written) with how
-# many of them the document holds, as the documents held them when the check came (#1574): they are
-# given a longer path, or listed in LINE_CITATIONS_UPSTREAM when another project's, in a later change.
-# More citations than the count fail as new; fewer fail until the count is lowered (or the entry
-# removed at 0), so the list only shrinks.
-LINE_CITATIONS_AMBIGUOUS = {
-    ("doc_accessibility.md", "src/main.rs"): 3,
-    ("doc_control_center.md", "audio.rs"): 1,
-    ("doc_control_center.md", "battery.rs"): 1,
-    ("doc_control_center.md", "bluetooth.rs"): 1,
-    ("doc_control_center.md", "network.rs"): 1,
-    ("doc_control_center.md", "notifications.rs"): 1,
-    ("doc_first_run.md", "main.rs"): 2,
-    ("doc_languages.md", "auth.rs"): 1,
-    ("doc_languages.md", "clock.rs"): 1,
-    ("doc_languages.md", "main.rs"): 1,
-    ("doc_languages.md", "src/state.rs"): 1,
-    ("doc_languages.md", "ui.rs"): 3,
-    ("doc_lock_and_prompts.md", "auth.rs"): 1,
-    ("doc_lock_and_prompts.md", "src/main.rs"): 2,
-    ("doc_lock_and_prompts.md", "src/state.rs"): 1,
-    ("doc_osd.md", "audio.rs"): 2,
-    ("doc_osd.md", "layer.rs"): 1,
-    ("doc_osd.md", "logind.rs"): 3,
-    ("doc_osd.md", "network.rs"): 1,
-    ("doc_osd.md", "power.rs"): 2,
-    ("doc_osd.md", "src/keyboard_group.rs"): 1,
-    ("doc_osd.md", "src/main.rs"): 2,
-    ("doc_osd.md", "src/shortcuts.rs"): 1,
-    ("doc_overview.md", "src/main.rs"): 3,
-    ("doc_overview.md", "src/state.rs"): 1,
-    ("doc_portal.md", "main.rs"): 1,
-    ("doc_session.md", "auth.rs"): 1,
-    ("doc_session.md", "layer.rs"): 1,
-    ("doc_session.md", "logind.rs"): 2,
-    ("doc_session.md", "src/main.rs"): 1,
-    ("doc_session.md", "src/state.rs"): 2,
-    ("doc_session.md", "state.rs"): 3,
-    ("doc_session_daemons.md", "src/battery.rs"): 1,
-    ("doc_session_daemons.md", "src/main.rs"): 9,
-    ("doc_session_daemons.md", "src/state.rs"): 1,
-    ("doc_settings.md", "input.rs"): 1,
-    ("doc_settings.md", "shortcuts.rs"): 1,
-    ("doc_update_delivery.md", "build-image.sh"): 2,
 }
 
 
@@ -8019,7 +7986,7 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
     on a line that names no file before it is a finding; after a name that resolves to no file (code
     outside the repository), it is not checked. A `path#symbol` whose path is the end of several tracked
-    files is a finding ("ambiguous"), with `:N` as with `#symbol`, unless LINE_CITATIONS_AMBIGUOUS holds it. Trade-off: an upstream crate's
+    files is a finding ("ambiguous"), with `:N` as with `#symbol`. Trade-off: an upstream crate's
     `src/main.rs#main` is reported as ambiguous, and the fix is a longer path or no `#`; a path that
     `upstream` lists for `doc` is another project's, is not ambiguous, and its `#symbol` is not checked.
 
@@ -8064,7 +8031,9 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
         return f"{abbreviations[head]}/{rest}" if slash and head in abbreviations else name
 
     def resolve(name, crate):
-        if name in foreign:
+        # An upstream path is another project's only where no crate of the repository precedes it
+        # on its line: after one, it is that crate's file and is checked.
+        if name in foreign and not (crate and f"{crate}/{name}" in known):
             return None
         for candidate in (f"{crate}/{name}" if crate else None, name):
             if candidate in known:
@@ -8348,7 +8317,7 @@ def check_line_citations():
         shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{path}"], capture_output=True, text=True)
         return shown.stdout if shown.returncode == 0 else ""  # a file the change adds has no base text
 
-    seen, held = set(), collections.Counter()
+    seen = set()
     for doc in sorted([*(ROOT / "docs/architecture").glob("doc_*.md"),
                        ROOT / "docs/architecture/shell-features.md"]):
         counted = {}
@@ -8358,9 +8327,7 @@ def check_line_citations():
             if spec.startswith("#"):
                 continue  # a citation by name, which symbol-citations checks
             if "is ambiguous" in problem:
-                held[doc.name, path] += 1
-                if held[doc.name, path] > LINE_CITATIONS_AMBIGUOUS.get((doc.name, path), 0):
-                    r.fail(problem)
+                r.fail(problem)
                 continue
             n = counted[path, spec, token] = counted.get((path, spec, token), 0) + 1
             seen.add((doc.name, path, spec, token, n))
@@ -8368,11 +8335,6 @@ def check_line_citations():
                 r.fail(problem)
     for key in sorted(set(LINE_CITATIONS_KEPT) - seen):
         r.fail(f"LINE_CITATIONS_KEPT names {key}, which matches no finding: remove the entry")
-    for (doc, path), listed in sorted(LINE_CITATIONS_AMBIGUOUS.items()):
-        if held[doc, path] < listed:
-            now = held[doc, path]
-            r.fail(f"LINE_CITATIONS_AMBIGUOUS names `{path}` of {doc} {listed} times, and it is ambiguous {now}: "
-                   + (f"lower the count to {now}" if now else "remove the entry"))
     for problem in upstream_citation_problems(ROOT, tracked, LINE_CITATIONS_UPSTREAM):
         r.fail(problem)
     return r
@@ -11256,6 +11218,220 @@ def runtime_read_problems(root=None):
 def check_runtime_reads():
     r = Result()
     for problem in runtime_read_problems():
+        r.fail(problem)
+    return r
+
+
+_DEFAULT_APP_RPMS = {
+    "Nautilus": ("nautilus",),
+    "Ptyxis": ("ptyxis",),
+    "GNOME Text Editor": ("gnome-text-editor",),
+    "Loupe": ("loupe",),
+    "Papers": ("papers-thumbnailer",),
+    "Showtime": ("showtime", "gstreamer1-plugin-libav"),
+    "Decibels": ("decibels",),
+    "GNOME Calculator": ("gnome-calculator",),
+    "GNOME System Monitor": ("gnome-system-monitor",),
+    "GNOME Disks": ("gnome-disk-utility",),
+    "GNOME Font Viewer": ("gnome-font-viewer",),
+    "Snapshot": ("snapshot",),
+}
+
+_DEFAULT_APP_DESKTOPS = {
+    "Nautilus": ("org.gnome.Nautilus.desktop",),
+    "GNOME Text Editor": ("org.gnome.TextEditor.desktop",),
+    "Loupe": ("org.gnome.Loupe.desktop",),
+    "Papers": ("org.gnome.Papers.desktop",),
+    "Showtime": ("org.gnome.Showtime.desktop",),
+    "Decibels": ("org.gnome.Decibels.desktop",),
+    "GNOME Disks": ("gnome-disk-image-mounter.desktop", "gnome-disk-image-writer.desktop"),
+    "GNOME Font Viewer": ("org.gnome.font-viewer.desktop",),
+    "Firefox": ("org.mozilla.firefox.desktop",),
+}
+
+
+def _parse_default_apps_table(doc_text):
+    lines = doc_text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("| Use") and "| Default" in line and "| Channel" in line:
+            rows = []
+            for row_line in lines[i + 2:]:
+                stripped = row_line.strip()
+                if not stripped.startswith("|"):
+                    break
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+                if len(cells) >= 5:
+                    rows.append(tuple(cells[:5]))
+            return rows
+    return None
+
+
+def _parse_mimeapps(text):
+    in_defaults = False
+    mapping = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_defaults = line == "[Default Applications]"
+            continue
+        if not in_defaults or "=" not in line:
+            continue
+        mime, rhs = line.split("=", 1)
+        mime = mime.strip()
+        desktops = [d.strip() for d in rhs.split(";") if d.strip()]
+        if mime and desktops:
+            mapping[mime] = desktops
+    return mapping
+
+
+_MIMEAPPS = "/usr/share/applications/athanor-mimeapps.list"
+_TERMINALS = "/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list"
+_TERMINAL_DESKTOPS = {"Ptyxis": "org.gnome.Ptyxis.desktop"}
+
+# Types each application must open, so that a removed line fails (decision 7's table, by row).
+_DEFAULT_APP_MIMES = {
+    "Nautilus": ("inode/directory", "application/zip"),
+    "GNOME Text Editor": ("text/plain",),
+    "Loupe": ("image/png", "image/jpeg"),
+    "Papers": ("application/pdf", "application/epub+zip"),
+    "Showtime": ("video/mp4",),
+    "Decibels": ("audio/mpeg",),
+    "GNOME Disks": ("application/x-cd-image",),
+    "GNOME Font Viewer": ("font/ttf",),
+    "Firefox": ("text/html", "x-scheme-handler/http", "x-scheme-handler/https"),
+}
+
+
+def _mime_owner(mime):
+    """The application of decision 7's table that opens `mime`: by family, archives last."""
+    if mime in ("text/html", "application/xhtml+xml", "x-scheme-handler/http", "x-scheme-handler/https"):
+        return "Firefox"
+    if mime in ("application/pdf", "application/epub+zip", "application/x-cbz", "application/x-cbr",
+                "image/vnd.djvu"):
+        return "Papers"
+    if mime == "application/x-cd-image" or mime.startswith("application/x-raw-disk-image"):
+        return "GNOME Disks"
+    if mime.startswith("font/") or mime.startswith("application/x-font-"):
+        return "GNOME Font Viewer"
+    if mime.startswith("audio/") or mime == "application/ogg":
+        return "Decibels"
+    for prefix, app in (("image/", "Loupe"), ("video/", "Showtime"), ("text/", "GNOME Text Editor")):
+        if mime.startswith(prefix):
+            return app
+    return "Nautilus"  # inode/directory and the archive types
+
+
+def default_apps_problems(root=None):
+    """Assert that athanor-desktop-ui's Requires and %files, packages.json, athanor-mimeapps.list and
+    athanor-xdg-terminals.list agree with doc_software.md's table of default applications."""
+    root = root or ROOT
+    problems = []
+
+    doc_path = root / "docs/architecture/doc_software.md"
+    spec_path = root / "forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec"
+    sources = root / "forge/specs/athanor-desktop-ui/SOURCES"
+    mime_path = sources / _MIMEAPPS.lstrip("/")
+    term_path = sources / _TERMINALS.lstrip("/")
+    pkg_path = root / "forge/config/packages.json"
+
+    for p in (doc_path, spec_path, mime_path, term_path, pkg_path):
+        if not p.is_file():
+            problems.append(f"{p.relative_to(root).as_posix()}: missing required file")
+    if problems:
+        return problems
+
+    rows = _parse_default_apps_table(read(doc_path))
+    if not rows:
+        return ["docs/architecture/doc_software.md: missing default applications table"]
+
+    spec_rel = spec_path.relative_to(root).as_posix()
+    mime_rel = mime_path.relative_to(root).as_posix()
+    spec_text = read(spec_path)
+    requires = set(spec_requires(spec_text))
+    files_section = spec_text.split("\n%files", 1)[-1].split("\n%changelog", 1)[0]
+    files_lines = {line.strip() for line in files_section.splitlines()}
+    for shipped in (_MIMEAPPS, _TERMINALS):
+        if shipped not in files_lines:
+            problems.append(f"{spec_rel}: %files does not list {shipped}")
+
+    mime_map = _parse_mimeapps(read(mime_path))
+    if not mime_map:
+        problems.append(f"{mime_rel}: empty [Default Applications]")
+
+    assigned_desktops = {d for ds in mime_map.values() for d in ds}
+    allowed_desktops = set()
+
+    pkg_data = json.loads(read(pkg_path))
+    upstream_pkgs = set(pkg_data.get("upstream_desktop", [])) | set(pkg_data.get("upstream_media", []))
+    custom_pkgs = set(pkg_data.get("custom_packages", []))
+
+    doc_apps = set()
+    for use, default, channel, replaces, note in rows:
+        app_key = default.split(",", 1)[0].strip()
+        doc_apps.add(app_key)
+        if app_key == "Bazaar":
+            if "bazaar" not in custom_pkgs:
+                problems.append("forge/config/packages.json: custom_packages does not list bazaar")
+        elif app_key in _DEFAULT_APP_RPMS:
+            for rpm in _DEFAULT_APP_RPMS[app_key]:
+                if rpm not in requires:
+                    problems.append(
+                        f"{spec_rel}: missing Requires: {rpm} for {use} ({app_key} in doc_software.md)"
+                    )
+        elif app_key != "Firefox":
+            problems.append(f"docs/architecture/doc_software.md: unmapped default application {app_key!r} for {use}")
+
+        if app_key in _DEFAULT_APP_DESKTOPS:
+            expected_desktops = _DEFAULT_APP_DESKTOPS[app_key]
+            allowed_desktops.update(expected_desktops)
+            for desktop in expected_desktops:
+                if desktop not in assigned_desktops:
+                    problems.append(f"{mime_rel}: missing MIME assignment for {desktop} ({use}: {app_key})")
+            for mime in _DEFAULT_APP_MIMES.get(app_key, ()):
+                if mime not in mime_map:
+                    problems.append(f"{mime_rel}: no line for {mime} ({use}: {app_key})")
+
+        if app_key in _TERMINAL_DESKTOPS:
+            terminals = [line.strip() for line in read(term_path).splitlines()
+                         if line.strip() and not line.strip().startswith("#")]
+            if terminals[:1] != [_TERMINAL_DESKTOPS[app_key]]:
+                problems.append(
+                    f"{term_path.relative_to(root).as_posix()}: names {terminals[:1] or 'nothing'} first, "
+                    f"not {_TERMINAL_DESKTOPS[app_key]} ({use}: {app_key})"
+                )
+
+        for replaced in re.findall(r"`([^`]+)`", replaces):
+            if replaced in upstream_pkgs:
+                problems.append(
+                    f"forge/config/packages.json: still lists replaced package {replaced} "
+                    f"(replaced by {app_key} in doc_software.md)"
+                )
+            if replaced == "foot" and "foot" in requires:
+                problems.append(f"{spec_rel}: still requires foot")
+
+    for app_key, rpms in _DEFAULT_APP_RPMS.items():
+        if app_key not in doc_apps:
+            for rpm in sorted(set(rpms) & requires):
+                problems.append(f"{spec_rel}: Requires: {rpm} for {app_key}, which doc_software.md no longer names")
+
+    for mime, desktops in sorted(mime_map.items()):
+        owner = _mime_owner(mime)
+        expected = _DEFAULT_APP_DESKTOPS.get(owner, ())
+        if owner in doc_apps and not set(desktops) <= set(expected):
+            problems.append(f"{mime_rel}: {mime} opens with {';'.join(desktops)}, not {owner}'s {', '.join(expected)}")
+
+    for desktop in sorted(assigned_desktops - allowed_desktops):
+        problems.append(f"{mime_rel}: assigns {desktop}, which is not a default application in doc_software.md")
+
+    return problems
+
+
+@check("default-apps", "athanor-desktop-ui Requires and athanor-mimeapps.list agree with doc_software.md")
+def check_default_apps():
+    r = Result()
+    for problem in default_apps_problems():
         r.fail(problem)
     return r
 
