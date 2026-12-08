@@ -10,14 +10,18 @@ against athanor-sulphur instead, as its rig unit (rig-cc-probe.service, which
 rig-privileged-clients grants the toplevel list, athanor_toplevel_manager_v1,
 athanor_toplevel_actions_v1, the workspaces and athanor_workspace_tiling_manager_v1), and
 outside that unit sees no window; there its Launcher opener calls athanor-launcher's
-os.athanor.Launcher1 (doc_own_stack.md, decision 28), here a fake that owns the name. Runs as
-the scene's RIG_HOLD; checks every expectation and exits 1 if any does not hold.
+os.athanor.Launcher1 (doc_own_stack.md, decision 28), here a fake that owns the name. There
+too a client run as the shipped allow-list's athanor-lock line keeps the session lock when it
+turns non-dumpable after connecting, and is denied it when non-dumpable before (D42, #1400;
+dumpable_client.py). Runs as the scene's RIG_HOLD; checks every expectation and exits 1 if any
+does not hold.
 """
 
 import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +33,7 @@ IN_UNIT = Path(__file__).resolve().parent / "in-unit.sh"
 LAUNCH = "/out/bin/cc-launch"
 WINDOW = Path(__file__).resolve().parent / "cc_window.py"
 FAKE_SYSTEMD = Path(__file__).resolve().parent / "fake_systemd.py"
+DUMPABLE_CLIENT = Path(__file__).resolve().parent / "dumpable_client.py"
 # What an application behind the security context must not see (doc_bar.md, BR2).
 PRIVILEGED = set(
     (Path(__file__).resolve().parent / "forbidden-globals.txt").read_text(encoding="utf-8").split()
@@ -343,6 +348,41 @@ def athanor():
     log = Path(f"/out/{os.environ.get('RIG_TAG', 'scene')}-compositor.log").read_text(encoding="utf-8")
     expect("athanor: the origin check refused the unit the user defined, by its file",
            "rig-user-cc-probe.service is defined by" in log and "/.config/systemd/user/" in log, [])
+    dumpable()
+
+
+def dumpable():
+    """D42 (#1400): Sulphur reads a client's /proc/<pid>/exe when it connects, which the kernel
+    refuses once the process is not dumpable. A client run as the shipped allow-list's
+    athanor-lock line (dumpable_client.py) that turns non-dumpable after its first roundtrip,
+    as athanor-lock does in Sal's Application::start, keeps the session lock; the same client
+    non-dumpable before it connects is not identified, and is offered no session lock."""
+    log = Path(f"/out/{os.environ.get('RIG_TAG', 'scene')}-compositor.log")
+    unread = "a client's identity cannot be read"
+    with tempfile.TemporaryDirectory() as tmp:
+        # in-unit.sh installs the copy at /usr/bin/athanor-lock, the line's very file.
+        interpreter = Path(tmp) / "athanor-lock"
+        shutil.copy2(os.path.realpath(sys.executable), interpreter)
+        for mode, granted in (("after", True), ("before", False)):
+            before = log.read_text(encoding="utf-8").count(unread)
+            run = subprocess.run([str(IN_UNIT), "athanor-lock.service", str(interpreter), "-B",
+                                  str(DUMPABLE_CLIENT), mode], capture_output=True, text=True,
+                                 timeout=60)
+            lines = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
+            seen = lines[0] if run.returncode == 0 and len(lines) == 1 else {}
+            if run.stderr.strip():
+                print(run.stderr.strip(), file=sys.stderr)
+            refused = log.read_text(encoding="utf-8").count(unread) - before
+            expect(f"athanor: athanor-lock non-dumpable {mode} connecting is served, "
+                   "from /usr/bin/athanor-lock",
+                   seen.get("executable") == "/usr/bin/athanor-lock" and seen.get("dumpable") == 0
+                   and "wl_compositor" in seen.get("globals", []), lines)
+            word = "offered" if granted else "not offered"
+            expect(f"athanor: athanor-lock non-dumpable {mode} connecting is {word} the session lock",
+                   ("ext_session_lock_manager_v1" in seen.get("globals", [])) is granted, lines)
+            expect(f"athanor: athanor-lock non-dumpable {mode} connecting has its identity "
+                   + ("read" if granted else "unreadable, as the compositor logs"),
+                   refused == (0 if granted else 1), lines)
 
 
 def sway():
