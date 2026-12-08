@@ -13,7 +13,7 @@
 
 Name:           greenboot-rs
 Version:        0.16.4
-Release:        %{fedora_release}.athanor2
+Release:        %{fedora_release}.athanor3
 Summary:        Generic Health Check Framework for systemd
 # Fedora's expression, from the crates it links statically.
 License:        BSD-3-Clause AND ISC AND MIT AND Unicode-DFS-2016 AND (Apache-2.0 OR BSL-1.0) AND (Apache-2.0 OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT)
@@ -161,6 +161,10 @@ fi
 %{_unitdir}/greenboot-healthcheck.service.d/10-network-online.conf
 
 %changelog
+* Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 0.16.4-0.fc45.athanor3
+- Build with serde_json 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659 (#1820).
+
 * Wed Nov 25 2026 Athanor Forge <forge@athanor.os> - 0.16.4-0.fc45.athanor2
 - State in the spec the Rust flags that the forge's RPM macros exported for every build
   (#1350): the same flags, the same payload.
