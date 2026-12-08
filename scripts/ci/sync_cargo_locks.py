@@ -10,11 +10,13 @@ shared crates in line with the root Cargo.lock.
 The workflow runs this file from a checkout of iso-v0 and passes the pull
 request's tree as --root: that tree is data to it. Two jobs keep cargo away
 from the App key. The first, which holds no secret, syncs and copies the
-changed lockfiles out (--export). The second, in the `bots` environment,
-never runs cargo: it takes those files back only at the paths of the
-sub-workspace lockfiles and only if they agree with the root Cargo.lock
-(--import), commits them (--commit), and pushes with the token it alone
-receives (--push). The push updates the branch only while it still points
+changed lockfiles out (--export); cargo runs from an empty directory, so no
+.cargo/config.toml or rust-toolchain.toml of the tree applies. The second, in
+the `bots` environment, never runs cargo: it takes those files back only at
+the paths of the sub-workspace lockfiles, only when every entry they hold is
+in the branch's lockfile at that path or in the root Cargo.lock, and only if
+they agree with the root on the crates they share (--import); it commits them
+(--commit) and pushes with the token it alone receives (--push). The push updates the branch only while it still points
 at BASE, and never creates it.
 
 Usage:
