@@ -29,23 +29,18 @@ def run_check(**env):
 
 class PinnedVersion(unittest.TestCase):
     def test_workflows_install_the_cosign_the_check_runs(self):
+        pinned = re.search(r"^COSIGN_INSTALLER=([0-9a-f]{40})$", INSTALL.read_text(), re.M)
+        self.assertIsNotNone(pinned)
         used = set()
         for workflow in WORKFLOWS.glob("*.yml"):
             used |= set(re.findall(rf"{INSTALLER}(\S+)", workflow.read_text()))
         self.assertEqual(
-            len(used),
-            1,
-            f"expected one sigstore/cosign-installer pin across workflows, got {sorted(used)}",
+            used,
+            {pinned.group(1)},
+            "the workflows and scripts/ci/install-tools.sh pin different sigstore/cosign-installer "
+            "commits: once every workflow uses one, run `python3 scripts/ci/bump_cosign_installer.py "
+            "<that commit>` and review the COSIGN_VERSION and COSIGN_SHA256 it writes (#705, #1718)",
         )
-        pin = next(iter(used))
-        self.assertRegex(pin, r"^[0-9a-f]{40}$")
-        run = subprocess.run(
-            ["bash", str(INSTALL), "--print-cosign-installer"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), pin)
 
     def test_every_download_has_a_digest(self):
         text = INSTALL.read_text()
