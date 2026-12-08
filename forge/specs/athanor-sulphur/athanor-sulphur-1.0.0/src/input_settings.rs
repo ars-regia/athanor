@@ -639,6 +639,8 @@ impl State {
     }
 
     /// `[keyboard] numlock_state`, set once at the start of the session; the default is off.
+    /// Every keyboard then shows the seat's locks, which Smithay does not report for a state set
+    /// here.
     pub(crate) fn set_num_lock_at_start(&mut self) {
         let Some(keyboard) = self.seat.get_keyboard() else {
             tracing::warn!("no keyboard on the seat: Num Lock is not set at the start");
@@ -652,6 +654,7 @@ impl State {
                 ..modifiers
             });
         }
+        self.show_leds(keyboard.led_state());
     }
 
     /// The scroll speed of the device that scrolled: its `scroll_factor`, else 1.
