@@ -224,6 +224,7 @@ check-rust:
         fi
     done
     bash forge/test/shell/rig.sh build-image
+    bash forge/test/shell/rig.sh translations
     # The calculator's test runs the real qalc of the rig and may not skip here.
     export ATHANOR_REQUIRE_QALC=1
     bash forge/test/shell/rig.sh cargo test --locked --workspace --exclude athanor-preview-render

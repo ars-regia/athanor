@@ -74,6 +74,34 @@ class TranslationsProblemsTest(unittest.TestCase):
                 problems_rel, _ = verify.translations_problems(root, release_branch=True)
                 self.assertEqual(len(problems_rel), 1, problems_rel)
 
+    def test_missing_tools_are_notes_unless_required(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            make_po_tree(root)
+            which, rust = verify.shutil.which, verify._xgettext_supports_rust
+            verify.shutil.which = lambda name: None
+            verify._xgettext_supports_rust = lambda: False
+            try:
+                problems, notes = verify.translations_problems(root)
+                self.assertEqual(problems, [])
+                self.assertEqual(len(notes), 2)
+                problems, _ = verify.translations_problems(root, require_tools=True)
+                self.assertEqual(len(problems), 2)
+                self.assertTrue(any("msgfmt" in p for p in problems))
+                self.assertTrue(any("xgettext" in p for p in problems))
+            finally:
+                verify.shutil.which, verify._xgettext_supports_rust = which, rust
+
+    def test_release_branch_covers_pull_requests_and_the_merge_queue(self):
+        release = verify.translations_release_branch
+        self.assertTrue(release({"GITHUB_REF": "refs/heads/iso-v0"}))
+        self.assertTrue(release({"GITHUB_REF": "refs/pull/1815/merge", "GITHUB_BASE_REF": "iso-v0"}))
+        self.assertTrue(release({"GITHUB_REF": "refs/heads/gh-readonly-queue/iso-v0/pr-1815-8c0cb5ec"}))
+        self.assertTrue(release({"ATHANOR_RELEASE_BRANCH": "1"}))
+        self.assertFalse(release({}))
+        self.assertFalse(release({"GITHUB_REF": "refs/pull/9/merge", "GITHUB_BASE_REF": "rebase/sulphur"}))
+        self.assertFalse(release({"GITHUB_REF": "refs/heads/gh-readonly-queue/rebase/x/pr-9-1"}))
+
     def test_pot_currency_detects_stale_pot_when_xgettext_available(self):
         if not verify._xgettext_supports_rust():
             self.skipTest("xgettext >= 0.24 not installed")

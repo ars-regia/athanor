@@ -11446,18 +11446,20 @@ def _xgettext_supports_rust():
     return (int(m.group(1)), int(m.group(2))) >= (0, 24)
 
 
-def translations_problems(root, release_branch=False):
+def translations_problems(root, release_branch=False, require_tools=False):
     """LN3 checks for every po/ directory under forge/specs: LINGUAS completeness, msgfmt --check,
-    .pot currency via update.sh (when xgettext >= 0.24 is present), and untranslated/fuzzy entries."""
+    .pot currency via update.sh, and untranslated/fuzzy entries. Without msgfmt or xgettext >= 0.24
+    the two tool checks are skipped with a note, or fail when require_tools is set."""
     root = Path(root).resolve()
     problems = []
     notes = []
     has_msgfmt = shutil.which("msgfmt") is not None
     has_xgettext = _xgettext_supports_rust()
+    missing = problems if require_tools else notes
     if not has_msgfmt:
-        notes.append("msgfmt is not installed: .po syntax check skipped")
+        missing.append("msgfmt is not installed: .po syntax check skipped")
     if not has_xgettext:
-        notes.append("xgettext >= 0.24 is not installed: .pot currency check skipped")
+        missing.append("xgettext >= 0.24 is not installed: .pot currency check skipped")
 
     for potfiles in sorted(walk(root / "forge/specs", "POTFILES.in")):
         po_dir = potfiles.parent
@@ -11537,17 +11539,31 @@ def translations_problems(root, release_branch=False):
     return problems, notes
 
 
+def translations_release_branch(env):
+    """Whether the change lands on the release branch iso-v0: a push to it, a pull request into it
+    (GITHUB_BASE_REF) or its merge queue (gh-readonly-queue/iso-v0/...), or ATHANOR_RELEASE_BRANCH=1."""
+    ref = env.get("GITHUB_REF", "")
+    return (
+        env.get("ATHANOR_RELEASE_BRANCH") == "1"
+        or ref == "refs/heads/iso-v0"
+        or ref.startswith("refs/heads/gh-readonly-queue/iso-v0/")
+        or env.get("GITHUB_BASE_REF") == "iso-v0"
+    )
+
+
 @check(
     "translations",
     "LN3: LINGUAS, msgfmt --check, current .pot templates, and complete catalogs on release branches",
 )
 def check_translations():
     r = Result()
-    release_branch = (
-        os.environ.get("GITHUB_REF") == "refs/heads/iso-v0"
-        or os.environ.get("ATHANOR_RELEASE_BRANCH") == "1"
+    # The ubuntu runner of check-static has no gettext with Rust support: `just check-rust` runs
+    # this check again in the rig's build image (`rig.sh translations`), where the tools must exist.
+    problems, notes = translations_problems(
+        ROOT,
+        release_branch=translations_release_branch(os.environ),
+        require_tools=os.environ.get("ATHANOR_REQUIRE_GETTEXT") == "1",
     )
-    problems, notes = translations_problems(ROOT, release_branch=release_branch)
     for note in notes:
         r.note(note)
     for problem in problems:
