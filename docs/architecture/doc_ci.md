@@ -376,6 +376,7 @@ Health is not recorded here: a list of run ids is out of date as soon as it is w
 - **Secrets, variables:** `BOT_APP_PRIVATE_KEY`, `BOT_APP_CLIENT_ID` (pushing with an App token triggers `Pull Request` on the updated branch). **Environment:** `bots`. **Runner:** hosted. **Concurrency:** `dependabot-cargo-locks-<head_branch>`, no cancel.
 - **Scripts:** `scripts/ci/sync_cargo_locks.py`.
 - **Health:** `gh run list --workflow dependabot-cargo-locks.yml --branch iso-v0 --limit 5`.
+- *Amended on 2026-12-08 ([#1824](https://github.com/ars-regia/athanor/pull/1824))* *(proposed, to be approved by the maintainer with the pull request that records it)*: the workflow starts only when the failed run's actor is `dependabot[bot]`, and its scripts come from a checkout of the default branch, while the pull request's tree, checked out at the failed run's `head_sha`, is only data to them; no checkout keeps a credential. It has two jobs, so that cargo never runs where the `bots` key is. `sync`, with no environment and no secret, syncs and uploads the changed lockfiles. `push`, in `bots`, takes them back only at the paths of the sub-workspace lockfiles and only if they agree with the root `Cargo.lock`, commits them, and hands the App token, with `contents: write` only, to its last step, which updates the branch only while it still points at `head_sha` and never creates it.
 
 ## 3. Known broken workflows
 

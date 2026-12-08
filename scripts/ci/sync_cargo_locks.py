@@ -8,13 +8,18 @@ Cargo.lock, so this script runs `cargo update` on each sub-workspace to bring
 shared crates in line with the root Cargo.lock.
 
 The workflow runs this file from a checkout of iso-v0 and passes the pull
-request's tree as --root: that tree is data, never code, so a branch cannot
-change what runs with the App token. --commit runs before the token exists;
---push receives it in ATHANOR_PUSH_TOKEN and pushes without --force, so a
-branch that moved since BASE refuses the push.
+request's tree as --root: that tree is data to it. Two jobs keep cargo away
+from the App key. The first, which holds no secret, syncs and copies the
+changed lockfiles out (--export). The second, in the `bots` environment,
+never runs cargo: it takes those files back only at the paths of the
+sub-workspace lockfiles and only if they agree with the root Cargo.lock
+(--import), commits them (--commit), and pushes with the token it alone
+receives (--push). The push updates the branch only while it still points
+at BASE, and never creates it.
 
 Usage:
-    python3 -B scripts/ci/sync_cargo_locks.py [--root DIR] [--commit]
+    python3 -B scripts/ci/sync_cargo_locks.py [--root DIR] [--export DIR]
+    python3 -B scripts/ci/sync_cargo_locks.py --root DIR --import DIR --commit
     python3 -B scripts/ci/sync_cargo_locks.py --root DIR --push BRANCH --base SHA
 """
 
@@ -22,6 +27,7 @@ import argparse
 import base64
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -175,14 +181,44 @@ BRANCH_PREFIX = "dependabot/cargo/"
 
 
 def _git(root_dir: Path, *args: str, env=None) -> str:
-    return subprocess.run(
-        ["git", *args],
-        cwd=root_dir,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env,
-    ).stdout.strip()
+    done = subprocess.run(["git", *args], cwd=root_dir, capture_output=True, text=True, env=env)
+    if done.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed ({done.returncode}): {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def export(changed: list[str], root_dir: Path, out: Path, environ=os.environ) -> None:
+    """Copies the changed lockfiles to `out` at their paths, and tells the workflow whether any did."""
+    for path in changed:
+        target = out / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root_dir / path, target)
+    if environ.get("GITHUB_OUTPUT"):
+        with open(environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"changed={'true' if changed else 'false'}\n")
+    print(f"Exported: {', '.join(changed)}" if changed else "Nothing to export.")
+
+
+def take(root_dir: Path, src: Path) -> list[str]:
+    """Copies the lockfiles of `src` into `root_dir`, refusing any other path or any file that disagrees."""
+    verify_mod = _load_verify()
+    allowed = set(discover_sub_locks(verify_mod, root_dir))
+    offered = sorted(p for p in src.rglob("*") if not p.is_dir())
+    if not offered:
+        raise RuntimeError(f"{src}: no lockfile to import")
+    root_text = (root_dir / "Cargo.lock").read_text(encoding="utf-8")
+    taken: list[str] = []
+    for file in offered:
+        path = file.relative_to(src).as_posix()
+        if path not in allowed or file.is_symlink():
+            raise RuntimeError(f"{path}: not a sub-workspace lockfile of {root_dir}")
+        text = file.read_text(encoding="utf-8")
+        problems = verify_mod.lock_version_problems(root_text, text, path)
+        if problems:
+            raise RuntimeError("\n".join(problems))
+        (root_dir / path).write_text(text, encoding="utf-8")
+        taken.append(path)
+    return taken
 
 
 def commit(changed: list[str], root_dir: Path) -> None:
@@ -191,6 +227,9 @@ def commit(changed: list[str], root_dir: Path) -> None:
         print("All sub-workspace Cargo.lock files are already in sync.")
         return
     _git(root_dir, "add", "--", *changed)
+    if not _git(root_dir, "diff", "--cached", "--name-only"):
+        print("The imported lockfiles match the branch; nothing to commit.")
+        return
     _git(
         root_dir,
         *COMMITTER,
@@ -216,10 +255,10 @@ def push(branch: str, base: str, root_dir: Path, environ=os.environ) -> bool:
     token = environ.get("ATHANOR_PUSH_TOKEN", "")
     repository = environ.get("GITHUB_REPOSITORY", "")
     if not token or not repository:
-        raise RuntimeError(
-            "ATHANOR_PUSH_TOKEN and GITHUB_REPOSITORY are required to push"
-        )
+        raise RuntimeError("ATHANOR_PUSH_TOKEN and GITHUB_REPOSITORY are required to push")
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    # The runner masks the token, not its base64 form: mask that too before git sees it.
+    print(f"::add-mask::{basic}")
     # The header reaches git through its environment: never argv, never the checkout's config.
     env = {
         **environ,
@@ -227,9 +266,11 @@ def push(branch: str, base: str, root_dir: Path, environ=os.environ) -> bool:
         "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
         "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
     }
+    # The lease updates the branch only while it still points at base, and never creates it.
     _git(
         root_dir,
         "push",
+        f"--force-with-lease=refs/heads/{branch}:{base}",
         f"https://github.com/{repository}.git",
         f"HEAD:refs/heads/{branch}",
         env=env,
@@ -246,17 +287,15 @@ def main(argv: list[str] | None = None) -> int:
         default=ROOT,
         help="The tree whose lockfiles are synced (default: this checkout).",
     )
+    parser.add_argument("--export", type=Path, metavar="DIR", help="Copy the changed lockfiles to DIR.")
     parser.add_argument(
-        "--commit",
-        action="store_true",
-        help="Commit any updated sub-workspace Cargo.lock files.",
+        "--import", dest="take", type=Path, metavar="DIR", help="Take the lockfiles of DIR instead of syncing."
     )
     parser.add_argument(
-        "--push", metavar="BRANCH", help="Push the commit of --commit to BRANCH."
+        "--commit", action="store_true", help="Commit any updated sub-workspace Cargo.lock files."
     )
-    parser.add_argument(
-        "--base", metavar="SHA", help="The commit --commit started from."
-    )
+    parser.add_argument("--push", metavar="BRANCH", help="Push the commit of --commit to BRANCH.")
+    parser.add_argument("--base", metavar="SHA", help="The commit --commit started from.")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if args.push:
@@ -264,7 +303,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--push needs --base")
         push(args.push, args.base, root)
         return 0
-    changed = sync_all(root)
+    changed = take(root, args.take) if args.take else sync_all(root)
+    if args.export:
+        export(changed, root, args.export)
     if args.commit:
         commit(changed, root)
     elif changed:

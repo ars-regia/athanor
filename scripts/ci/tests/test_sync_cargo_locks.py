@@ -138,45 +138,63 @@ class DependabotCargoLocksWorkflowTest(unittest.TestCase):
         self.assertIn("startsWith(github.event.workflow_run.head_branch, 'dependabot/cargo/')", condition)
         self.assertIn("conclusion == 'failure'", condition)
 
-    def _steps(self):
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        return doc["jobs"]["sync"]["steps"]
+    def _jobs(self):
+        return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+    def _all_steps(self):
+        return [step for job in self._jobs().values() for step in job["steps"]]
 
     def test_only_dependabot_runs_start_the_job(self):
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.assertIn(
-            "github.event.workflow_run.actor.login == 'dependabot[bot]'", doc["jobs"]["sync"]["if"]
-        )
+        condition = self._jobs()["sync"]["if"]
+        self.assertNotIn("||", condition)
+        clauses = [c.strip(" ${}\n") for c in condition.split("&&")]
+        self.assertIn("github.event.workflow_run.actor.login == 'dependabot[bot]'", clauses)
 
     def test_no_checkout_keeps_a_credential(self):
-        checkouts = [s for s in self._steps() if s.get("uses", "").startswith("actions/checkout@")]
-        self.assertEqual(len(checkouts), 2)
+        checkouts = [s for s in self._all_steps() if s.get("uses", "").startswith("actions/checkout@")]
+        self.assertEqual(len(checkouts), 4)
         for step in checkouts:
             self.assertIs(step["with"]["persist-credentials"], False, step)
             self.assertNotIn("token", step["with"])
         self.assertNotIn("artipacked", WORKFLOW.read_text(encoding="utf-8"))
 
     def test_scripts_run_from_the_default_branch_and_the_pull_request_is_data(self):
-        checkouts = {
-            s["with"]["path"]: s["with"]
-            for s in self._steps()
-            if s.get("uses", "").startswith("actions/checkout@")
-        }
-        self.assertNotIn("ref", checkouts["trusted"])
-        self.assertEqual(checkouts["pr"]["ref"], "${{ github.event.workflow_run.head_sha }}")
-        runs = [s["run"] for s in self._steps() if "run" in s]
-        self.assertTrue(runs)
+        for name, job in self._jobs().items():
+            checkouts = {
+                s["with"]["path"]: s["with"]
+                for s in job["steps"]
+                if s.get("uses", "").startswith("actions/checkout@")
+            }
+            self.assertNotIn("ref", checkouts["trusted"], name)
+            self.assertEqual(checkouts["pr"]["ref"], "${{ github.event.workflow_run.head_sha }}", name)
+        runs = [s["run"] for s in self._all_steps() if "run" in s]
+        self.assertEqual(len(runs), 3)
         for run in runs:
             self.assertTrue(run.startswith("python3 -B trusted/scripts/ci/sync_cargo_locks.py --root pr "), run)
 
-    def test_the_token_is_minted_after_cargo_and_only_the_push_step_sees_it(self):
-        steps = self._steps()
+    def test_cargo_runs_only_in_the_job_without_a_secret(self):
+        jobs = self._jobs()
+        sync_job = yaml.safe_dump(jobs["sync"])
+        self.assertNotIn("environment", jobs["sync"])
+        self.assertNotIn("secrets.", sync_job)
+        self.assertNotIn("app-token", sync_job)
+        self.assertIn("--export", sync_job)
+        push_runs = [s["run"] for s in jobs["push"]["steps"] if "run" in s]
+        self.assertEqual(len(push_runs), 2)
+        self.assertIn("--import synced --commit", push_runs[0])
+        self.assertIn("--push", push_runs[1])
+        self.assertEqual(jobs["push"]["needs"], "sync")
+        self.assertEqual(jobs["push"]["environment"], "bots")
+
+    def test_the_token_is_minted_after_the_commit_and_only_the_push_step_sees_it(self):
+        steps = self._jobs()["push"]["steps"]
         names = [s.get("id") or s.get("run", "") for s in steps]
-        sync_at = next(i for i, n in enumerate(names) if "--commit" in n)
+        commit_at = next(i for i, n in enumerate(names) if "--commit" in n)
         token_at = names.index("app-token")
         push_at = next(i for i, n in enumerate(names) if "--push" in n)
-        self.assertLess(sync_at, token_at)
+        self.assertLess(commit_at, token_at)
         self.assertLess(token_at, push_at)
+        self.assertEqual(push_at, len(steps) - 1)
         users = [i for i, s in enumerate(steps) if "steps.app-token" in yaml.safe_dump(s)]
         self.assertEqual(users, [push_at])
         self.assertEqual(
@@ -186,6 +204,7 @@ class DependabotCargoLocksWorkflowTest(unittest.TestCase):
 
 
 BRANCH = "dependabot/cargo/serde_json-1.0.157"
+ROOT_LOCK = _lock_text([("pin-project-lite", "0.2.19", REGISTRY)])
 
 
 class CommitAndPushTest(unittest.TestCase):
@@ -194,10 +213,21 @@ class CommitAndPushTest(unittest.TestCase):
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
         subprocess.run([*git, "init", "-q"], cwd=root, check=True)
         (root / "fuzz").mkdir()
+        (root / "Cargo.lock").write_text(ROOT_LOCK, encoding="utf-8")
         (root / "fuzz" / "Cargo.lock").write_text("old\n", encoding="utf-8")
+        # A verify.py in the data tree must never be what runs.
+        (root / "scripts").mkdir()
+        (root / "scripts" / "verify.py").write_text("raise SystemExit('the data tree ran')\n", encoding="utf-8")
         subprocess.run([*git, "add", "."], cwd=root, check=True)
         subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
         return root, sync._git(root, "rev-parse", "HEAD")
+
+    def _offer(self, tmp, files):
+        src = pathlib.Path(tmp) / "synced"
+        for path, text in files.items():
+            (src / path).parent.mkdir(parents=True, exist_ok=True)
+            (src / path).write_text(text, encoding="utf-8")
+        return src
 
     def test_commit_makes_one_commit_without_touching_the_checkout_config(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -216,7 +246,70 @@ class CommitAndPushTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root, base = self._repo(tmp)
             sync.commit([], root)
+            sync.commit(["fuzz/Cargo.lock"], root)
             self.assertEqual(sync._git(root, "rev-parse", "HEAD"), base)
+
+    def test_export_copies_the_changed_lockfiles_and_reports_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            out = pathlib.Path(tmp) / "out"
+            output = pathlib.Path(tmp) / "github_output"
+            sync.export(["fuzz/Cargo.lock"], root, out, environ={"GITHUB_OUTPUT": str(output)})
+            self.assertEqual((out / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), "old\n")
+            self.assertEqual(output.read_text(encoding="utf-8"), "changed=true\n")
+            sync.export([], root, out, environ={"GITHUB_OUTPUT": str(output)})
+            self.assertEqual(output.read_text(encoding="utf-8"), "changed=true\nchanged=false\n")
+
+    def test_take_accepts_an_agreeing_lockfile_at_its_path_with_the_trusted_verify(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            src = self._offer(tmp, {"fuzz/Cargo.lock": ROOT_LOCK})
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
+                self.assertEqual(sync.take(root, src), ["fuzz/Cargo.lock"])
+            self.assertEqual((root / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), ROOT_LOCK)
+
+    def test_take_refuses_any_other_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            src = self._offer(tmp, {"fuzz/Cargo.lock": ROOT_LOCK, "scripts/verify.py": "x = 1\n"})
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
+                with self.assertRaisesRegex(RuntimeError, "scripts/verify.py: not a sub-workspace lockfile"):
+                    sync.take(root, src)
+
+    def test_take_refuses_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            src = self._offer(tmp, {"elsewhere": ROOT_LOCK})
+            (src / "fuzz").mkdir()
+            (src / "fuzz" / "Cargo.lock").symlink_to(src / "elsewhere")
+            (src / "elsewhere").unlink()
+            (src / "elsewhere").write_text(ROOT_LOCK, encoding="utf-8")
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock", "elsewhere"]):
+                with self.assertRaisesRegex(RuntimeError, "fuzz/Cargo.lock: not a sub-workspace lockfile"):
+                    sync.take(root, src)
+
+    def test_take_refuses_a_lockfile_that_disagrees_with_the_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            src = self._offer(tmp, {"fuzz/Cargo.lock": _lock_text([("pin-project-lite", "0.2.17", REGISTRY)])})
+            with mock.patch.object(sync, "discover_sub_locks", return_value=["fuzz/Cargo.lock"]):
+                with self.assertRaisesRegex(RuntimeError, "pin-project-lite"):
+                    sync.take(root, src)
+            self.assertEqual((root / "fuzz" / "Cargo.lock").read_text(encoding="utf-8"), "old\n")
+
+    def test_take_refuses_an_empty_offer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            src = pathlib.Path(tmp) / "synced"
+            src.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "no lockfile to import"):
+                sync.take(root, src)
+
+    def test_a_failed_git_command_names_git_s_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self._repo(tmp)
+            with self.assertRaisesRegex(RuntimeError, r"git rev-parse failed \(128\): \S"):
+                sync._git(root, "rev-parse", "--verify", "no-such-ref")
 
     def test_push_is_skipped_when_nothing_was_committed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -247,7 +340,7 @@ class CommitAndPushTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ATHANOR_PUSH_TOKEN"):
                 sync.push(BRANCH, base, root, environ={"GITHUB_REPOSITORY": "o/r"})
 
-    def test_push_is_a_plain_push_with_the_token_only_in_the_environment(self):
+    def test_push_leases_the_base_and_keeps_the_token_out_of_argv(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, base = self._repo(tmp)
             (root / "fuzz" / "Cargo.lock").write_text("new\n", encoding="utf-8")
@@ -261,22 +354,61 @@ class CommitAndPushTest(unittest.TestCase):
                     return ""
                 return real(root_dir, *args, env=env)
 
-            with mock.patch.object(sync, "_git", side_effect=fake):
+            printed = []
+            with mock.patch.object(sync, "_git", side_effect=fake), mock.patch("builtins.print", printed.append):
                 pushed = sync.push(
                     BRANCH, base, root, environ={"ATHANOR_PUSH_TOKEN": "s3cret", "GITHUB_REPOSITORY": "o/r"}
                 )
             self.assertTrue(pushed)
             ((args, env),) = calls
-            self.assertEqual(args, ("push", "https://github.com/o/r.git", f"HEAD:refs/heads/{BRANCH}"))
+            self.assertEqual(
+                args,
+                (
+                    "push",
+                    f"--force-with-lease=refs/heads/{BRANCH}:{base}",
+                    "https://github.com/o/r.git",
+                    f"HEAD:refs/heads/{BRANCH}",
+                ),
+            )
             self.assertNotIn("s3cret", " ".join(args))
             header = base64.b64encode(b"x-access-token:s3cret").decode()
             self.assertEqual(env["GIT_CONFIG_VALUE_0"], f"AUTHORIZATION: basic {header}")
+            self.assertEqual(printed[0], f"::add-mask::{header}")
+
+    def test_the_lease_refuses_a_moved_or_missing_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base = self._repo(tmp)
+            remote = pathlib.Path(tmp) / "remote.git"
+            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+            (root / "fuzz" / "Cargo.lock").write_text("new\n", encoding="utf-8")
+            sync.commit(["fuzz/Cargo.lock"], root)
+            lease = [f"--force-with-lease=refs/heads/{BRANCH}:{base}", str(remote), f"HEAD:refs/heads/{BRANCH}"]
+            with self.assertRaisesRegex(RuntimeError, "git push failed"):
+                sync._git(root, "push", *lease)
+            sync._git(root, "push", str(remote), f"{base}:refs/heads/{BRANCH}")
+            sync._git(root, "push", *lease)
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "rev-parse", f"refs/heads/{BRANCH}"], cwd=remote, capture_output=True, text=True
+                ).stdout.strip(),
+                sync._git(root, "rev-parse", "HEAD"),
+            )
 
     def test_main_syncs_the_tree_given_as_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(sync, "sync_all", return_value=[]) as sync_all:
                 self.assertEqual(sync.main(["--root", tmp, "--commit"]), 0)
             sync_all.assert_called_once_with(pathlib.Path(tmp).resolve())
+
+    def test_main_import_takes_instead_of_syncing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(sync, "sync_all") as sync_all,
+                mock.patch.object(sync, "take", return_value=[]) as take,
+            ):
+                self.assertEqual(sync.main(["--root", tmp, "--import", tmp, "--commit"]), 0)
+            sync_all.assert_not_called()
+            take.assert_called_once()
 
     def test_main_push_needs_base(self):
         with self.assertRaises(SystemExit):
