@@ -1,3 +1,0 @@
-# Kernel 7.3.8 (#1819) closes this Fedora security advisory.
-class = "security"
-advisories = ["FEDORA-2026-7ea359b174"]
