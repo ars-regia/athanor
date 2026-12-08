@@ -2343,24 +2343,20 @@ impl Ui {
     }
 
     /// Associates `accelerator` with widget `id` so a menu item shows it and the accessible tree
-    /// carries it as the item's shortcut (doc_own_stack.md SR11).
-    ///
-    /// # Panics
-    ///
-    /// When `id` names no widget of this `Ui`.
-    pub fn set_accelerator(&mut self, id: WidgetId, accelerator: Option<Accelerator>) {
-        let widget = &mut self.widgets[id];
+    /// carries it as the item's shortcut (doc_own_stack.md SR11), returning whether `id` names a
+    /// widget of this `Ui`.
+    pub fn set_accelerator(&mut self, id: WidgetId, accelerator: Option<Accelerator>) -> bool {
+        let Some(widget) = self.widgets.get_mut(id) else {
+            return false;
+        };
         widget.accelerator = accelerator;
         widget.accel_text = None;
+        true
     }
 
-    /// The accelerator associated with widget `id`, if any.
-    ///
-    /// # Panics
-    ///
-    /// When `id` names no widget of this `Ui`.
+    /// The accelerator associated with widget `id`, if any; `None` too when `id` names no widget.
     pub fn accelerator(&self, id: WidgetId) -> Option<Accelerator> {
-        self.widgets[id].accelerator
+        self.widgets.get(id).and_then(|widget| widget.accelerator)
     }
 
     /// Finds the enabled accelerator matching `accel` in the tightest active scope around the
@@ -7517,7 +7513,7 @@ mod tests {
             let m2 = with_accel.add(Ui::ROOT, Kind::Menu);
             let item = with_accel.add(m2, Kind::MenuItem("Location".into()));
             let check = with_accel.menu_check(m2, "Hidden Files", true);
-            with_accel.set_accelerator(item, Some(Accelerator::char('l').ctrl()));
+            assert!(with_accel.set_accelerator(item, Some(Accelerator::char('l').ctrl())));
             with_accel.set_accelerator(check, Some(Accelerator::char('h').ctrl()));
             with_accel.layout();
 
