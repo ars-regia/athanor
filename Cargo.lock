@@ -984,6 +984,7 @@ dependencies = [
 name = "athanor-update-notify"
 version = "1.0.0"
 dependencies = [
+ "athanor-i18n",
  "athanor-trust-state",
  "athanor-unit",
  "futures-util",

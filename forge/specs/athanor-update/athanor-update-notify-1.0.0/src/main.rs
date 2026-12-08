@@ -1,6 +1,7 @@
 //! `athanor-update-notify`: the user side of updates until the shield exists
 //! (docs/architecture/doc_update_trust.md, UT11). It reads the state file, sends
 //! notifications, and calls `Apply()`, `GoBack()` and `Postpone()`. Nothing else.
+mod i18n;
 mod notices;
 mod sandbox;
 mod text;
@@ -23,24 +24,33 @@ const UPDATE_PATH: &str = "/os/athanor/Update1";
 const POLL: Duration = Duration::from_secs(30);
 
 async fn send(session: &Connection, notice: &Notice) -> zbus::Result<(u32, String)> {
-    let t = text::texts(text::session_locale().as_deref());
-    let actions = text::actions(notice, t);
+    let action_pairs = text::actions(notice);
+    let actions: Vec<&str> = action_pairs
+        .iter()
+        .flat_map(|(id, label)| [*id, label.as_str()])
+        .collect();
     let (summary, body) = match notice {
-        Notice::Ready { .. } => (t.ready_summary, t.ready_body.to_owned()),
-        Notice::Security { until: None, .. } | Notice::SecurityApplies { .. } => (t.security_title, t.security_body.to_owned()),
-        Notice::Security { until: Some(until), .. } => (t.security_title, t.postponed_until.replace("{time}", &t.time(*until))),
+        Notice::Ready { .. } => (text::ready_summary(), text::ready_body()),
+        Notice::Security { until: None, .. } | Notice::SecurityApplies { .. } => {
+            (text::security_title(), text::security_body())
+        }
+        Notice::Security { until: Some(until), .. } => {
+            (text::security_title(), text::postponed_until(&text::format_time(*until)))
+        }
         Notice::Running { version, build_time, .. } => {
-            let date = jiff::Timestamp::from_second(*build_time).map(|time| time.strftime("%Y-%m-%d").to_string()).unwrap_or_default();
+            let date = jiff::Timestamp::from_second(*build_time)
+                .map(|time| time.strftime("%Y-%m-%d").to_string())
+                .unwrap_or_default();
             // The version comes from a world-readable file: plain text, stripped, truncated.
-            let body = t.running_body.replace("{version}", &athanor_trust_state::display(version)).replace("{date}", &date);
-            (t.running_summary, body)
+            let body = text::running_body(&athanor_trust_state::display(version), &date);
+            (text::running_summary(), body)
         }
     };
     // The owner is read before the call, so the id returned is tied to the server asked.
     let owner = zbus::fdo::DBusProxy::new(session).await?.get_name_owner(zbus::names::BusName::try_from(SERVER)?).await?.to_string();
     let hints: HashMap<&str, Variant<'_>> = HashMap::from([("urgency", Variant::U8(1)), ("resident", Variant::Bool(true))]);
     let reply = session
-        .call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "Notify", &("Athanor", 0u32, "software-update-available-symbolic", summary, body.as_str(), actions, hints, 0i32))
+        .call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "Notify", &("Athanor", 0u32, "software-update-available-symbolic", summary.as_str(), body.as_str(), actions, hints, 0i32))
         .await?;
     Ok((reply.body().deserialize::<u32>()?, owner))
 }
@@ -147,6 +157,7 @@ async fn run(state_dir: &Path) -> zbus::Result<()> {
 fn main() -> ExitCode {
     athanor_unit::panic::install();
     athanor_unit::journal::init();
+    i18n::init();
     // The sandbox comes first, while the process has one thread; the runtime is single-threaded too.
     let confined = sandbox::state_dir().and_then(|dir| {
         let grant = athanor_unit::dirs::owned_dir(&dir)?;
