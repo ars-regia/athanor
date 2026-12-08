@@ -39,6 +39,7 @@ const EVDEV_LIMIT: u64 = 4 * 1024 * 1024;
 /// takes (its `Reader::integer`): the compositor refuses nothing narrower, and a delay of 0 or
 /// a rate of 0 would make a held key repeat at once or never.
 pub const REPEAT_DELAY: RangeInclusive<u32> = 100..=3000;
+/// The repeat rate `write` accepts, in keys per second.
 pub const REPEAT_RATE: RangeInclusive<u32> = 1..=100;
 /// What `xkb_config` holds where it does not say (cosmic-comp-config's defaults, which
 /// athanor-sulphur's `parse` takes too).
@@ -50,6 +51,7 @@ const FRESH: &str = "(\n    rules: \"\",\n    model: \"\",\n    layout: \"\",\n 
 /// The store's ordered layouts, and the other fields `write` owns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XkbLayouts {
+    /// The layouts in group order, at most `MAX_LAYOUTS`.
     pub layouts: Vec<Layout>,
     /// XKB options, comma-separated as the record holds them, such as `compose:ralt`.
     pub options: String,
@@ -95,7 +97,9 @@ impl XkbLayouts {
 /// One layout and its variant, empty for the layout's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The layout's code, as `evdev.xml` names it.
     pub layout: String,
+    /// The variant's code, or empty for the layout's own.
     pub variant: String,
 }
 
@@ -108,8 +112,10 @@ pub struct Malformed;
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("xkb_config cannot be read: {0}")]
+    /// The store cannot be read.
     Unreadable(#[from] std::io::Error),
     #[error(transparent)]
+    /// The store is not a record of `XkbConfig`.
     Malformed(#[from] Malformed),
 }
 
@@ -121,6 +127,7 @@ pub fn read() -> Result<XkbLayouts, ReadError> {
 /// A layout or a variant of `evdev.xml`: its code and its description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Described {
+    /// The code the record holds.
     pub name: String,
     /// `evdev.xml`'s English text, translated into the session's language where the
     /// xkeyboard-config catalogue has it.
@@ -130,8 +137,11 @@ pub struct Described {
 /// A layout of `evdev.xml` with its variants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AvailableLayout {
+    /// The layout's code.
     pub name: String,
+    /// The layout's description, translated where the catalogue has it.
     pub description: String,
+    /// The layout's variants, in `evdev.xml`'s order.
     pub variants: Vec<Described>,
 }
 
@@ -139,18 +149,25 @@ pub struct AvailableLayout {
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
     #[error("{0} layouts, more than {MAX_LAYOUTS}")]
+    /// More layouts than `MAX_LAYOUTS`.
     TooManyLayouts(usize),
     #[error("{0:?} is not a layout of evdev.xml")]
+    /// A layout that `evdev.xml` does not list.
     UnknownLayout(String),
     #[error("{variant:?} is not a variant of the layout {layout:?}")]
+    /// A variant that the layout does not list.
     UnknownVariant { layout: String, variant: String },
     #[error("{0:?} is not an option of evdev.xml")]
+    /// An option that `evdev.xml` does not list.
     UnknownOption(String),
     #[error("a repeat delay of {0} ms is not from {min} to {max} ms", min = REPEAT_DELAY.start(), max = REPEAT_DELAY.end())]
+    /// A repeat delay outside `REPEAT_DELAY`.
     RepeatDelay(u32),
     #[error("a repeat rate of {0} per second is not from {min} to {max}", min = REPEAT_RATE.start(), max = REPEAT_RATE.end())]
+    /// A repeat rate outside `REPEAT_RATE`.
     RepeatRate(u32),
     #[error("evdev.xml or xkb_config cannot be used: {0}")]
+    /// The record or `evdev.xml` cannot be read, or the record cannot be written.
     Io(#[from] io::Error),
 }
 

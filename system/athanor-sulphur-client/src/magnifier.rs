@@ -50,6 +50,7 @@ impl Movement {
 pub struct Magnifier {
     /// The percentage a zoom step adds.
     pub increment: u32,
+    /// How the view follows the pointer.
     pub movement: Movement,
     /// Whether the magnifier's overlay is shown (AX10).
     pub show_overlay: bool,
@@ -69,8 +70,10 @@ impl Default for Magnifier {
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("accessibility_zoom cannot be read: {0}")]
+    /// The record cannot be read.
     Unreadable(#[from] io::Error),
     #[error("accessibility_zoom is not a record of ZoomConfig")]
+    /// The record is not a `ZoomConfig`.
     Malformed,
 }
 
@@ -78,8 +81,10 @@ pub enum ReadError {
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
     #[error("an increment of {0} is not from {min} to {max}", min = INCREMENT.start(), max = INCREMENT.end())]
+    /// An increment outside `INCREMENT`.
     Increment(u32),
     #[error("accessibility_zoom cannot be written: {0}")]
+    /// The record cannot be read or written.
     Io(#[from] io::Error),
 }
 
