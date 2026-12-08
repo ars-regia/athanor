@@ -20,7 +20,6 @@ Exit code: numero di controlli falliti (0 = tutto a posto).
 Nessuna dipendenza oltre a python3 e git. Va eseguito dalla radice del repo.
 """
 
-import shutil
 import ast
 import collections
 import datetime
@@ -31,6 +30,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11260,112 +11260,6 @@ def check_runtime_reads():
     return r
 
 
-def main(argv):
-    argv = list(argv)
-    try:
-        known_red_path = take_option(argv, "--known-red")
-        known_red_ref = take_option(argv, "--known-red-base")
-    except ValueError as e:
-        print(e, file=sys.stderr)
-        return 2
-    global BASE_REF
-    BASE_REF = known_red_ref
-
-    if "--list" in argv:
-        for n, f in CHECKS.items():
-            print(f"  {n:12s} {f.title}")
-        return 0
-
-    wanted = [a for a in argv if not a.startswith("-")] or list(CHECKS)
-    unknown = [w for w in wanted if w not in CHECKS]
-    if unknown:
-        print(f"controllo sconosciuto: {', '.join(unknown)}", file=sys.stderr)
-        print(f"disponibili: {', '.join(CHECKS)}", file=sys.stderr)
-        return 2
-
-    entries, base = [], None
-    if known_red_path:
-        try:
-            path = Path(known_red_path)
-            entries = parse_known_red(path.read_text())
-            if known_red_ref:
-                relative = path.resolve().relative_to(ROOT).as_posix()
-                base = load_known_red_base(ROOT, known_red_ref, relative)
-        except (OSError, ValueError) as e:
-            print(f"known-red: {e}", file=sys.stderr)
-            return 2
-
-    failed = 0
-    problems = 0
-    print(f"{BOLD}Athanor OS — controlli strutturali{OFF}  {DIM}({ROOT}){OFF}\n")
-
-    results = {name: CHECKS[name]() for name in wanted}
-    tolerated, list_problems = judge_known_red(
-        entries, base, results, datetime.date.today()
-    )
-
-    for name, res in results.items():
-        fn = CHECKS[name]
-        n = len(res.problems)
-        if res.ok:
-            print(
-                f"  {GRN}PASS{OFF}  {BOLD}{name}{OFF}  {GRN}0{OFF}  {DIM}{fn.title}{OFF}"
-            )
-        else:
-            if name in tolerated:
-                own = [(issue, expires) for check, issue, expires, _ in entries if check == name]
-                issues = ", ".join(sorted({issue for issue, _ in own}))
-                print(
-                    f"  {YEL}KNOWN-RED{OFF}  {BOLD}{name}{OFF}  {YEL}{n}{OFF}  "
-                    f"{DIM}{fn.title} ({issues}, until {min(e for _, e in own)}){OFF}"
-                )
-            else:
-                failed += 1
-                problems += n
-                print(
-                    f"  {RED}FAIL{OFF}  {BOLD}{name}{OFF}  {RED}{n}{OFF}  {DIM}{fn.title}{OFF}"
-                )
-            for pr in res.problems[:25]:
-                print(f"          {pr}")
-            if len(res.problems) > 25:
-                print(f"          {DIM}… e altri {len(res.problems) - 25}{OFF}")
-        for n in res.notes[:8]:
-            print(f"          {YEL}nota{OFF} {DIM}{n}{OFF}")
-        print()
-
-    if known_red_path:
-        if list_problems:
-            failed += 1
-            problems += len(list_problems)
-            print(
-                f"  {RED}FAIL{OFF}  {BOLD}known-red{OFF}  {RED}{len(list_problems)}{OFF}  "
-                f"{DIM}{known_red_path}{OFF}"
-            )
-            for pr in list_problems:
-                print(f"          {pr}")
-        else:
-            print(
-                f"  {GRN}PASS{OFF}  {BOLD}known-red{OFF}  {GRN}0{OFF}  {DIM}{known_red_path}{OFF}"
-            )
-        print()
-
-    total = len(wanted)
-    if failed:
-        print(f"{BOLD}Problemi totali: {problems}{OFF}")
-        print(
-            f"{RED}{failed} controlli falliti su {total}.{OFF} "
-            f"Ogni riga sopra cita file:riga: nessuna va interpretata."
-        )
-    else:
-        print(
-            f"{GRN}{total}/{total} controlli superati"
-            f"{f', {len(tolerated)} noti rossi' if tolerated else ''}.{OFF}"
-        )
-    return failed
-
-
-
-
 def _po_entries(text):
     """Parse gettext .po/.pot entries into a list of dicts with msgctxt, msgid, msgid_plural, msgstrs, fuzzy."""
     entries = []
@@ -11507,7 +11401,9 @@ def translations_problems(root, release_branch=False, require_tools=False):
         update_sh = po_dir / "update.sh"
         if not pot_path.is_file():
             problems.append(f"{pot_path.relative_to(root)}: missing .pot template")
-        elif has_xgettext and update_sh.is_file():
+        elif not update_sh.is_file():
+            problems.append(f"{update_sh.relative_to(root)}: missing, so the template cannot be checked")
+        elif has_xgettext:
             with tempfile.TemporaryDirectory() as d:
                 tmp = Path(d)
                 if (root / "system").exists():
@@ -11569,6 +11465,110 @@ def check_translations():
     for problem in problems:
         r.fail(problem)
     return r
+
+
+def main(argv):
+    argv = list(argv)
+    try:
+        known_red_path = take_option(argv, "--known-red")
+        known_red_ref = take_option(argv, "--known-red-base")
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    global BASE_REF
+    BASE_REF = known_red_ref
+
+    if "--list" in argv:
+        for n, f in CHECKS.items():
+            print(f"  {n:12s} {f.title}")
+        return 0
+
+    wanted = [a for a in argv if not a.startswith("-")] or list(CHECKS)
+    unknown = [w for w in wanted if w not in CHECKS]
+    if unknown:
+        print(f"controllo sconosciuto: {', '.join(unknown)}", file=sys.stderr)
+        print(f"disponibili: {', '.join(CHECKS)}", file=sys.stderr)
+        return 2
+
+    entries, base = [], None
+    if known_red_path:
+        try:
+            path = Path(known_red_path)
+            entries = parse_known_red(path.read_text())
+            if known_red_ref:
+                relative = path.resolve().relative_to(ROOT).as_posix()
+                base = load_known_red_base(ROOT, known_red_ref, relative)
+        except (OSError, ValueError) as e:
+            print(f"known-red: {e}", file=sys.stderr)
+            return 2
+
+    failed = 0
+    problems = 0
+    print(f"{BOLD}Athanor OS — controlli strutturali{OFF}  {DIM}({ROOT}){OFF}\n")
+
+    results = {name: CHECKS[name]() for name in wanted}
+    tolerated, list_problems = judge_known_red(
+        entries, base, results, datetime.date.today()
+    )
+
+    for name, res in results.items():
+        fn = CHECKS[name]
+        n = len(res.problems)
+        if res.ok:
+            print(
+                f"  {GRN}PASS{OFF}  {BOLD}{name}{OFF}  {GRN}0{OFF}  {DIM}{fn.title}{OFF}"
+            )
+        else:
+            if name in tolerated:
+                own = [(issue, expires) for check, issue, expires, _ in entries if check == name]
+                issues = ", ".join(sorted({issue for issue, _ in own}))
+                print(
+                    f"  {YEL}KNOWN-RED{OFF}  {BOLD}{name}{OFF}  {YEL}{n}{OFF}  "
+                    f"{DIM}{fn.title} ({issues}, until {min(e for _, e in own)}){OFF}"
+                )
+            else:
+                failed += 1
+                problems += n
+                print(
+                    f"  {RED}FAIL{OFF}  {BOLD}{name}{OFF}  {RED}{n}{OFF}  {DIM}{fn.title}{OFF}"
+                )
+            for pr in res.problems[:25]:
+                print(f"          {pr}")
+            if len(res.problems) > 25:
+                print(f"          {DIM}… e altri {len(res.problems) - 25}{OFF}")
+        for n in res.notes[:8]:
+            print(f"          {YEL}nota{OFF} {DIM}{n}{OFF}")
+        print()
+
+    if known_red_path:
+        if list_problems:
+            failed += 1
+            problems += len(list_problems)
+            print(
+                f"  {RED}FAIL{OFF}  {BOLD}known-red{OFF}  {RED}{len(list_problems)}{OFF}  "
+                f"{DIM}{known_red_path}{OFF}"
+            )
+            for pr in list_problems:
+                print(f"          {pr}")
+        else:
+            print(
+                f"  {GRN}PASS{OFF}  {BOLD}known-red{OFF}  {GRN}0{OFF}  {DIM}{known_red_path}{OFF}"
+            )
+        print()
+
+    total = len(wanted)
+    if failed:
+        print(f"{BOLD}Problemi totali: {problems}{OFF}")
+        print(
+            f"{RED}{failed} controlli falliti su {total}.{OFF} "
+            f"Ogni riga sopra cita file:riga: nessuna va interpretata."
+        )
+    else:
+        print(
+            f"{GRN}{total}/{total} controlli superati"
+            f"{f', {len(tolerated)} noti rossi' if tolerated else ''}.{OFF}"
+        )
+    return failed
 
 
 if __name__ == "__main__":

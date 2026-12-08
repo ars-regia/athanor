@@ -17,6 +17,7 @@ pub fn restart() -> String {
 }
 
 pub fn later() -> String {
+    // TRANSLATORS: a button that puts the update off, not a time.
     tr("Later")
 }
 
@@ -59,6 +60,7 @@ fn month_name(month: i8) -> String {
         2 => tr("February"),
         3 => tr("March"),
         4 => tr("April"),
+        // TRANSLATORS: the month, not the verb.
         5 => tr("May"),
         6 => tr("June"),
         7 => tr("July"),

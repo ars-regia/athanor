@@ -28,84 +28,86 @@ msgstr ""
 msgid "Restart to update"
 msgstr ""
 
-#: src/text.rs:20
+#. TRANSLATORS: a button that puts the update off, not a time.
+#: src/text.rs:21
 msgid "Later"
 msgstr ""
 
-#: src/text.rs:24
+#: src/text.rs:25
 msgid "The system was updated"
 msgstr ""
 
-#: src/text.rs:28
+#: src/text.rs:29
 #, rust-format
 msgid "Version {version} of {date} is now running."
 msgstr ""
 
-#: src/text.rs:33
+#: src/text.rs:34
 msgid "Go back to the previous version"
 msgstr ""
 
-#: src/text.rs:37
+#: src/text.rs:38
 msgid "A security update is ready"
 msgstr ""
 
-#: src/text.rs:41
+#: src/text.rs:42
 msgid "It installs at the next shutdown or restart. Nothing restarts by itself."
 msgstr ""
 
-#: src/text.rs:45
+#: src/text.rs:46
 msgid "Postpone"
 msgstr ""
 
-#: src/text.rs:50
+#: src/text.rs:51
 #, rust-format
 msgid "The security update is postponed, at most until {time}; then it installs at the next shutdown or restart."
 msgstr ""
 
-#: src/text.rs:58
+#: src/text.rs:59
 msgid "January"
 msgstr ""
 
-#: src/text.rs:59
+#: src/text.rs:60
 msgid "February"
 msgstr ""
 
-#: src/text.rs:60
+#: src/text.rs:61
 msgid "March"
 msgstr ""
 
-#: src/text.rs:61
+#: src/text.rs:62
 msgid "April"
 msgstr ""
 
-#: src/text.rs:62
+#. TRANSLATORS: the month, not the verb.
+#: src/text.rs:64
 msgid "May"
 msgstr ""
 
-#: src/text.rs:63
+#: src/text.rs:65
 msgid "June"
 msgstr ""
 
-#: src/text.rs:64
+#: src/text.rs:66
 msgid "July"
 msgstr ""
 
-#: src/text.rs:65
+#: src/text.rs:67
 msgid "August"
 msgstr ""
 
-#: src/text.rs:66
+#: src/text.rs:68
 msgid "September"
 msgstr ""
 
-#: src/text.rs:67
+#: src/text.rs:69
 msgid "October"
 msgstr ""
 
-#: src/text.rs:68
+#: src/text.rs:70
 msgid "November"
 msgstr ""
 
-#: src/text.rs:69
+#: src/text.rs:71
 msgid "December"
 msgstr ""

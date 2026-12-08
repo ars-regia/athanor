@@ -154,7 +154,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - Every string carries context for translators where a word is ambiguous: `tr_c`, or a `TRANSLATORS:` comment above the call, which `xgettext --add-comments=TRANSLATORS:` keeps.
 - Plurals go through `tr_n`, never through a concatenated number.
 - Desktop entries, metainfo and `.policy` files are templates merged at RPM build time with `msgfmt --desktop` or `msgfmt --xml`. A feature TOML file (`doc_software.md`, SW5) keeps its English name and sentence. The Software application translates them at run time in the domain the file names (`gettext_domain` key).
-- **CI checks**, one script under `scripts/` called by the lint workflow:
+- **CI checks**, the `translations` check of `scripts/verify.py`, run by `just check-static` and again by `just check-rust` in the rig's build stage (`rig.sh translations`), where `msgfmt` and `xgettext` 0.24 or later must exist (amended 2026-12-08 with LN19 step 1, ADR-0145: the lint runner has neither tool):
   - each `.pot` is current: `update.sh` run in a temporary copy produces no change to the msgids;
   - each `.po` passes `msgfmt --check`;
   - no `.po` in `LINGUAS` has untranslated or fuzzy entries on a release branch.

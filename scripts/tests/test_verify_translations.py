@@ -38,6 +38,8 @@ def make_po_tree(root, linguas="it\n", po_body=PO_ENTRY_TRANSLATED, pot_body='ms
         (po_dir / "it.po").write_text(POT_HEADER + po_body)
     if pot_body is not None:
         (po_dir / "prog.pot").write_text(POT_HEADER + pot_body)
+    # A template update that changes nothing; the currency test writes its own.
+    (po_dir / "update.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
 
 
 class TranslationsProblemsTest(unittest.TestCase):
@@ -73,6 +75,15 @@ class TranslationsProblemsTest(unittest.TestCase):
 
                 problems_rel, _ = verify.translations_problems(root, release_branch=True)
                 self.assertEqual(len(problems_rel), 1, problems_rel)
+
+    def test_missing_update_sh_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            make_po_tree(root)
+            (root / "forge/specs/prog/prog-1.0.0/po/update.sh").unlink()
+            problems, _ = verify.translations_problems(root)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("update.sh: missing", problems[0])
 
     def test_missing_tools_are_notes_unless_required(self):
         with tempfile.TemporaryDirectory() as d:
