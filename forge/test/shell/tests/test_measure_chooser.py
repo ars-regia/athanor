@@ -180,6 +180,11 @@ class ProcessTest(unittest.TestCase):
         self.assertLess(record["idle_cpu_percent"], 50)
         self.assertGreater(record["pss_kb"], 0)
 
+    def test_a_dock_is_hidden_on_the_bus_without_a_showing_launcher(self):
+        self.assertTrue(measure_chooser.dock_hidden(object(), lambda: 0))
+        self.assertFalse(measure_chooser.dock_hidden(object(), lambda: 1))
+        self.assertFalse(measure_chooser.dock_hidden(None, lambda: 0))
+
     def test_shared_objects_are_counted_once_per_file_and_deleted_ones_left_out(self):
         with tempfile.TemporaryDirectory() as root:
             lib = Path(root) / "libx.so.1"

@@ -11,7 +11,9 @@
       Inside a scene of rig.sh measure-dock under athanor-sulphur, whose client is a dock
       bar_session.py started: a maximised test window over the dock, which hides both docks
       in auto-hide (the toolkit dock's is intellihide), then the CPU the dock takes over
-      IDLE_S seconds and its memory. The window stays open for scene.sh's capture.
+      IDLE_S seconds and its memory. It fails unless the dock is hidden before and after the
+      reading: on the accessibility bus, with no showing Launcher button, as dock_e2e.py tells
+      a hidden dock. The window stays open for scene.sh's capture.
   measure_chooser.py lines <toolkit-dir>
       The toolkit's lines, split by area, counted as tokei counts code, comments and blanks.
   measure_chooser.py report <toolkit-dir> <out.json>...
@@ -260,14 +262,37 @@ def resident(argv, after=MEMORY_AFTER_S, idle=IDLE_S):
         stop(proc)
 
 
+def dock_hidden(app, launchers):
+    """Whether the dock is hidden: its application node `app` is on the accessibility bus (not
+    None), and `launchers()` counts no showing Launcher button in its tree."""
+    return app is not None and launchers() == 0
+
+
 def hidden(out, idle=IDLE_S):
+    # Imported here, not at the top: they load GLib, and the unit tests run without it.
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    from atspi_check import find_application
+    from bar_e2e import buttons, wait_for
+
     # Left running: scene.sh's capture after this hold shows the window and the hidden dock.
-    subprocess.Popen(["python3", str(COVER), "3", "maximized"], stdin=subprocess.DEVNULL)
-    time.sleep(COVER_S)
+    cover = subprocess.Popen(["python3", str(COVER), "3", "maximized"], stdin=subprocess.DEVNULL)
+    app = find_application(Atspi, "athanor-dock")
+
+    def is_hidden():
+        return cover.poll() is None and dock_hidden(app, lambda: len(buttons(app, Atspi, "Launcher")))
+
+    if not wait_for(is_hidden, COVER_S):
+        sys.exit("measure_chooser: the dock is not hidden under the window")
     pid = int(CLIENT_PID.read_text(encoding="utf-8").strip())
     start = cpu_ticks(pid)
     time.sleep(idle)
     used = (cpu_ticks(pid) - start) / os.sysconf("SC_CLK_TCK")
+    if not is_hidden():
+        sys.exit("measure_chooser: the dock showed during the reading")
     record = {
         "binary": Path(os.readlink(f"/proc/{pid}/exe")).name,
         "idle_s": idle,

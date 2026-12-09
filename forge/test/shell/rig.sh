@@ -2066,7 +2066,9 @@ measure-dock)
     # next launch, which asks for the session bus name the last one held. Then each dock in
     # auto-hide as its unit under athanor-sulphur, where a maximised window hides both: the GTK
     # dock's auto-hide hides it anyway, the toolkit dock's intellihide only under a window,
-    # through athanor_dock_overlap_v1, which cosmic-comp lacks (dock_e2e.py). The records go to
+    # through athanor_dock_overlap_v1, which cosmic-comp lacks (dock_e2e.py). The accessibility
+    # bus is on, as measure_chooser.py fails the scene unless the dock is hidden, read on it
+    # before and after the CPU is; the visible scenes run without it. The records go to
     # <out>/measure/dock-<gtk|toolkit>-<visible|hidden>.json, the captures beside them.
     require athanor-dock build-dock
     require athanor-sulphur build-compositor
@@ -2082,11 +2084,12 @@ measure-dock)
             RIG_HOLD="python3 -B /repo/forge/test/shell/measure_chooser.py run ${dock#*:} /out/measure/$name-visible.json" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "measure-$name-visible" -- sleep 600
         seed_bar "$out/seed-measure-$name-hidden" float top auto-hide light
-        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=8 \
+        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env GTK_A11Y=atspi RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=8 \
             RIG_CONFIG_SEED="/out/seed-measure-$name-hidden" \
             RIG_HOLD="python3 -B /repo/forge/test/shell/measure_chooser.py hidden /out/measure/$name-hidden.json" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "measure-$name-hidden" -- \
-            python3 /repo/forge/test/shell/bar_session.py --unit --client "${dock#*:}"
+            bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
+                     && exec python3 /repo/forge/test/shell/bar_session.py --unit --client ${dock#*:}"
     done
     ;;
 input-method)
