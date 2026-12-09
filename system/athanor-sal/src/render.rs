@@ -172,7 +172,7 @@ canvas!(
 /// and centred, the gradient across the canvas, then each disc in order.
 fn paint_backdrop<C: Canvas>(ctx: &mut C, backdrop: &Backdrop, w: f64, h: f64) {
     let aspect = f64::from(backdrop.aspect);
-    if !(aspect.is_finite() && aspect > 0.0 && w > 0.0 && h > 0.0) {
+    if !(aspect.is_finite() && aspect > 0.0 && backdrop.angle.is_finite() && w > 0.0 && h > 0.0) {
         return;
     }
     let (cw, ch) = if w / h > aspect {
@@ -1642,12 +1642,21 @@ mod tests {
         backdrop: crate::Backdrop,
         size: (f32, f32),
     ) -> Result<impl Fn(f32, f32) -> [u8; 4], Error> {
+        backdrop_pixel_at(backdrop, size, 1.0)
+    }
+
+    /// [`backdrop_pixel`] at `scale`, (x, y) in physical pixels.
+    fn backdrop_pixel_at(
+        backdrop: crate::Backdrop,
+        size: (f32, f32),
+        scale: f32,
+    ) -> Result<impl Fn(f32, f32) -> [u8; 4], Error> {
         let mut ui = crate::Ui::new("Backdrop", crate::Theme::default(), false);
         ui.theme.background = Rgba::rgb(0x00, 0xff, 0x00);
         ui.theme.backdrop = Some(backdrop);
-        let pixmap = render_configured(&mut ui, size, 1.0)?;
+        let pixmap = render_configured(&mut ui, size, scale)?;
         let drawn = (f32::from(pixmap.width()), f32::from(pixmap.height()));
-        assert_eq!(drawn, size);
+        assert_eq!(drawn, (size.0 * scale, size.1 * scale));
         Ok(move |x: f32, y: f32| {
             let i = 4 * (usize::from(pixmap.width()) * y as usize + x as usize);
             let p = &pixmap.data_as_u8_slice()[i..i + 4];
@@ -1675,6 +1684,50 @@ mod tests {
         let at = backdrop_pixel(black_to_white(0.0), (200.0, 100.0))?;
         assert!(at(100.0, 0.0)[0] > 251, "{:?}", at(100.0, 0.0));
         assert!(at(100.0, 99.0)[0] < 4, "{:?}", at(100.0, 99.0));
+        // At 1.5 the same across the physical pixels.
+        let at = backdrop_pixel_at(black_to_white(90.0), (200.0, 100.0), 1.5)?;
+        assert!(at(0.0, 75.0)[0] < 4, "{:?}", at(0.0, 75.0));
+        assert!(at(299.0, 75.0)[0] > 251, "{:?}", at(299.0, 75.0));
+        assert!(at(150.0, 15.0)[0].abs_diff(128) < 3, "{:?}", at(150.0, 15.0));
+        Ok(())
+    }
+
+    #[test]
+    fn an_oblique_gradient_spans_the_cropped_canvas_not_the_surface() -> Result<(), Error> {
+        // A square canvas, 200 by 200, on a 200 by 100 surface, 50 above and below it. At 45
+        // degrees the gradient runs from the canvas's bottom left corner, (0, 150), to its top
+        // right one, (200, -50): t = ((x, y) - (0, 150)) . (200, -200) / 80000. The surface's
+        // own corners would be 0.003 and 0.997.
+        let oblique = crate::Backdrop {
+            aspect: 1.0,
+            gradient: [Rgba::rgb(0, 0, 0), Rgba::rgb(0xff, 0xff, 0xff)],
+            angle: 45.0,
+            center: [0.5, 0.5],
+            discs: Vec::new(),
+        };
+        let at = backdrop_pixel(oblique, (200.0, 100.0))?;
+        // Pixel centres: (0.5, 99.5) gives t = 0.1275, (199.5, 0.5) 0.8725, the middle 0.5.
+        assert!(at(0.0, 99.0)[0].abs_diff(33) < 4, "{:?}", at(0.0, 99.0));
+        assert!(at(199.0, 0.0)[0].abs_diff(222) < 4, "{:?}", at(199.0, 0.0));
+        assert!(at(100.0, 50.0)[0].abs_diff(128) < 4, "{:?}", at(100.0, 50.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_backdrop_whose_angle_is_not_finite_draws_nothing() -> Result<(), Error> {
+        for angle in [f32::NAN, f32::INFINITY] {
+            let at = backdrop_pixel(
+                crate::Backdrop {
+                    aspect: 1.0,
+                    gradient: [Rgba::rgb(0, 0, 0); 2],
+                    angle,
+                    center: [0.5, 0.5],
+                    discs: vec![(0.5, Rgba::rgb(0xff, 0, 0))],
+                },
+                (200.0, 100.0),
+            )?;
+            assert_eq!(at(100.0, 50.0), [0, 0xff, 0, 0xff], "the background, {angle}");
+        }
         Ok(())
     }
 
