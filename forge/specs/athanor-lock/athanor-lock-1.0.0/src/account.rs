@@ -7,8 +7,8 @@
 
 use athanor_sal::is_invisible_format;
 
-/// The most characters of the name the card shows: wider would push the lock's surface past a
-/// 640-pixel output, which ends the run (`athanor-sal`'s `driver.rs`).
+/// The most cells of the name the card shows ([`one_line`]): wider would push the lock's surface
+/// past a 640-pixel output, which ends the run (`athanor-sal`'s `driver.rs`).
 pub const NAME_CHARS: usize = 32;
 
 /// The name and initial of one account.
@@ -53,22 +53,58 @@ impl Account {
     }
 }
 
-/// `text` on one line, trimmed, with no control or invisible format character, and cut to
-/// `most` characters, the last an ellipsis when it was longer.
+/// `text` on one line, trimmed, with no control or invisible character, and cut to `most`
+/// cells, the last an ellipsis when it was longer. A character before U+1100, the Latin, Greek,
+/// Cyrillic and other narrow scripts, takes one cell; any later one, ideographs and emoji
+/// included, two; the wide ligatures of U+FDF0 to U+FDFF four. A cell is a character of the
+/// width of `W` or narrower, so the bound holds in pixels, not only in characters.
 pub fn one_line(text: &str, most: usize) -> String {
     let clean: String = text
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|&c| !(c.is_control() || is_invisible_format(c)))
+        .filter(|&c| !(c.is_control() || is_invisible_format(c) || is_zero_width(c)))
         .collect();
     let clean = clean.trim();
-    if clean.chars().count() <= most {
+    if clean.chars().map(cells).sum::<usize>() <= most {
         return clean.to_owned();
     }
-    let mut cut: String = clean.chars().take(most.saturating_sub(1)).collect();
+    let room = most.saturating_sub(cells('\u{2026}'));
+    let mut used = 0;
+    let mut cut: String = clean
+        .chars()
+        .take_while(|&c| {
+            used += cells(c);
+            used <= room
+        })
+        .collect();
     cut.truncate(cut.trim_end().len());
     cut.push('\u{2026}');
     cut
+}
+
+/// The cells `c` takes on the card ([`one_line`]).
+fn cells(c: char) -> usize {
+    match c {
+        '\u{FDF0}'..='\u{FDFF}' => 4,
+        '\u{1100}'..='\u{10FFFF}' => 2,
+        _ => 1,
+    }
+}
+
+/// Characters drawn with no width that Sal's [`is_invisible_format`] leaves: the soft hyphen,
+/// the grapheme joiner, the zero-width space and joiners, the word joiner and invisible
+/// operators, the byte order mark, the object replacement character and the tag characters.
+fn is_zero_width(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{200B}'..='\u{200D}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{FEFF}'
+            | '\u{FFFC}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 #[cfg(test)]
@@ -105,6 +141,24 @@ mod tests {
         assert!(account.name.ends_with('\u{2026}'));
         let exact = "x".repeat(NAME_CHARS);
         assert_eq!(Account::new(&exact, "ada").name, exact);
+    }
+
+    #[test]
+    fn wide_characters_take_two_cells_and_wide_ligatures_four() {
+        for (wide, each) in [("\u{4E2D}", 2), ("\u{1F600}", 2), ("\u{FDFD}", 4)] {
+            let name = Account::new(&wide.repeat(4096), "ada").name;
+            let shown = name.chars().filter(|&c| c != '\u{2026}').count();
+            assert_eq!(shown, (NAME_CHARS - 1) / each, "{wide}");
+            assert!(name.ends_with('\u{2026}'));
+        }
+        let exact = "\u{4E2D}".repeat(NAME_CHARS / 2);
+        assert_eq!(Account::new(&exact, "ada").name, exact, "a name that fits is whole");
+    }
+
+    #[test]
+    fn zero_width_characters_are_not_shown() {
+        assert_eq!(Account::new("\u{200B}", "ada").name, "ada", "nothing left to show");
+        assert_eq!(Account::new("A\u{00AD}d\u{FEFF}a\u{E0041}", "x").name, "Ada");
     }
 
     #[test]

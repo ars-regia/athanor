@@ -1408,7 +1408,8 @@ mod tests {
             let (width, height) = ui.layout();
             assert!(width <= 640.0 && height <= 480.0, "{width}x{height}");
         }
-        // The power row while it asks, in the language with the longest words the rig checks.
+        // The power row while it asks, in the catalogue the test runs with (English): a longer
+        // translation is not measured here.
         card::show_power(&mut ui, &card, Some(Power::PowerOff));
         let (width, height) = ui.layout();
         assert!(width <= 640.0 && height <= 480.0, "asking: {width}x{height}");
@@ -1416,17 +1417,21 @@ mod tests {
 
     #[test]
     fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
-        let long = crate::account::Account::new(&"W".repeat(4096), "ada");
-        let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
-        let layout = "W".repeat(4096);
-        let (mut ui, widgets) = lock_ui(
-            &face,
-            Some((Badge::Cross, Some(layout.as_str()))),
-            Some(&("12:00".into(), "Wednesday 30 September".into())),
-        );
-        let card = widgets.card.expect("a card");
-        card::show_power(&mut ui, &card, Some(Power::Restart));
-        let (width, height) = ui.layout();
-        assert!(width <= 640.0 && height <= 480.0, "{width}x{height}");
+        // The widest Latin letter, an ideograph, an emoji and the widest ligature.
+        for wide in ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}"] {
+            let long = crate::account::Account::new(&wide.repeat(4096), "ada");
+            let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
+            let layout = wide.repeat(4096);
+            let (mut ui, widgets) = lock_ui(
+                &face,
+                Some((Badge::Cross, Some(layout.as_str()))),
+                Some(&("12:00".into(), "Wednesday 30 September".into())),
+            );
+            let card = widgets.card.expect("a card");
+            card::show_power(&mut ui, &card, Some(Power::Restart));
+            let (width, height) = ui.layout();
+            eprintln!("{wide}: {width}x{height}");
+            assert!(width <= 640.0 && height <= 480.0, "{wide}: {width}x{height}");
+        }
     }
 }
