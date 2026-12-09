@@ -47,7 +47,7 @@ pub use shortcut::{Shortcut, ShortcutCapture};
 pub use text::TextStyle;
 #[doc(hidden)]
 pub use text::glyph_runs;
-pub use theme::{Rgba, Theme, TitleBarStyle};
+pub use theme::{Backdrop, Rgba, Theme, TitleBarStyle};
 pub use tile::Tile;
 pub use wrap::Wrap;
 pub use widget::{

@@ -3,14 +3,14 @@
 
 use crate::text::{Brush, TextStyle};
 use crate::driver::Side;
-use crate::theme::{Rgba, Theme, TitleBarStyle};
+use crate::theme::{Backdrop, Rgba, Theme, TitleBarStyle};
 use crate::widget::{
     knob_rect, label_x, mark_rect, mark_size, slider_knob, slider_knob_x, Kind, Mark, Rect as WRect,
     Ui, WidgetId, WindowButton,
 };
 use parley::{Layout, PositionedLayoutItem};
 use vello_cpu::kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Shape, Stroke};
-use vello_cpu::peniko::{Color, FontData, ImageSampler};
+use vello_cpu::peniko::{Color, FontData, Gradient, ImageSampler};
 use std::sync::Arc;
 use vello_cpu::{Glyph, Image, ImageSource, Pixmap, RenderContext};
 
@@ -26,6 +26,7 @@ pub trait Canvas {
     fn set_transform(&mut self, transform: Affine);
     /// Sets the colour of the next fills.
     fn set_paint(&mut self, color: Color);
+    fn set_gradient(&mut self, gradient: Gradient);
     /// Sets the stroke of the next strokes.
     fn set_stroke(&mut self, stroke: Stroke);
     /// Fills a rectangle with the current paint.
@@ -76,6 +77,9 @@ macro_rules! canvas {
             }
             fn set_paint(&mut self, color: Color) {
                 <$canvas>::set_paint(self, color);
+            }
+            fn set_gradient(&mut self, gradient: Gradient) {
+                <$canvas>::set_paint(self, gradient);
             }
             fn set_stroke(&mut self, stroke: Stroke) {
                 <$canvas>::set_stroke(self, stroke);
@@ -163,6 +167,46 @@ canvas!(
     crate::gpu::Resources::image,
     crate::gpu::Resources::glyphs
 );
+
+/// `backdrop` over a surface `w` by `h` logical pixels: its canvas scaled to cover the surface
+/// and centred, the gradient across the canvas, then each disc in order.
+fn paint_backdrop<C: Canvas>(ctx: &mut C, backdrop: &Backdrop, w: f64, h: f64) {
+    let aspect = f64::from(backdrop.aspect);
+    if !(aspect.is_finite() && aspect > 0.0 && w > 0.0 && h > 0.0) {
+        return;
+    }
+    let (cw, ch) = if w / h > aspect {
+        (w, w / aspect)
+    } else {
+        (h * aspect, h)
+    };
+    let (x0, y0) = ((w - cw) / 2.0, (h - ch) / 2.0);
+
+    let angle = f64::from(backdrop.angle).to_radians();
+    let (ax, ay) = (angle.sin(), -angle.cos());
+    let half = (cw * ax.abs() + ch * ay.abs()) / 2.0;
+    let (mx, my) = (x0 + cw / 2.0, y0 + ch / 2.0);
+    let [from, to] = backdrop.gradient;
+    let start = (mx - ax * half, my - ay * half);
+    let end = (mx + ax * half, my + ay * half);
+    let stops = [(0.0, color(from)), (1.0, color(to))];
+    ctx.set_gradient(Gradient::new_linear(start, end).with_stops(stops.as_slice()));
+    ctx.fill_rect(&Rect::new(0.0, 0.0, w, h));
+
+    let [fx, fy] = backdrop.center;
+    let (cx, cy) = (x0 + f64::from(fx) * cw, y0 + f64::from(fy) * ch);
+    let reach = [(x0, y0), (x0 + cw, y0), (x0, y0 + ch), (x0 + cw, y0 + ch)]
+        .into_iter()
+        .map(|(x, y)| (x - cx).hypot(y - cy))
+        .fold(0.0, f64::max);
+    for &(radius, fill) in &backdrop.discs {
+        let r = f64::from(radius) * reach;
+        if r.is_finite() && r > 0.0 {
+            ctx.set_paint(color(fill));
+            ctx.fill_path(&Circle::new((cx, cy), r).to_path(0.1));
+        }
+    }
+}
 
 fn color(c: Rgba) -> Color {
     let [r, g, b, a] = c.0;
@@ -537,6 +581,9 @@ pub fn paint<C: Canvas>(
     let t = ui.theme.clone();
     ctx.set_paint(color(t.background));
     ctx.fill_rect(&Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
+    if let Some(backdrop) = &t.backdrop {
+        paint_backdrop(ctx, backdrop, f64::from(w), f64::from(h));
+    }
 
     let (focus, hover) = (ui.focus, ui.hovered());
     let order = paint_order(ui);
@@ -1579,6 +1626,79 @@ mod tests {
         let ink = at(bar.x + bar.w / 2.0, bar.y + bar.h / 2.0);
         let half = mix(t.background, t.border, INSENSITIVE);
         assert!(near(&ink, half), "the indicator {ink:?} is not {half:?}");
+        Ok(())
+    }
+
+    /// The pixel at (x, y) of a surface of `size` that draws `backdrop` and no widget.
+    fn backdrop_pixel(
+        backdrop: crate::Backdrop,
+        size: (f32, f32),
+    ) -> Result<impl Fn(f32, f32) -> [u8; 4], Error> {
+        let mut ui = crate::Ui::new("Backdrop", crate::Theme::default(), false);
+        ui.theme.background = Rgba::rgb(0x00, 0xff, 0x00);
+        ui.theme.backdrop = Some(backdrop);
+        ui.sized_by_compositor = true;
+        ui.configured = size;
+        let pixmap = render(&mut ui, 1.0)?;
+        let drawn = (f32::from(pixmap.width()), f32::from(pixmap.height()));
+        assert_eq!(drawn, size);
+        Ok(move |x: f32, y: f32| {
+            let i = 4 * (usize::from(pixmap.width()) * y as usize + x as usize);
+            let p = &pixmap.data_as_u8_slice()[i..i + 4];
+            [p[0], p[1], p[2], p[3]]
+        })
+    }
+
+    #[test]
+    fn a_backdrops_gradient_spans_its_canvas_along_its_angle() -> Result<(), Error> {
+        let black_to_white = |angle| crate::Backdrop {
+            aspect: 2.0,
+            gradient: [Rgba::rgb(0, 0, 0), Rgba::rgb(0xff, 0xff, 0xff)],
+            angle,
+            center: [0.5, 0.5],
+            discs: Vec::new(),
+        };
+        // To the right: dark at the left edge, light at the right, grey in the middle, and the
+        // background nowhere.
+        let at = backdrop_pixel(black_to_white(90.0), (200.0, 100.0))?;
+        assert!(at(0.0, 50.0)[0] < 4, "{:?}", at(0.0, 50.0));
+        assert!(at(199.0, 50.0)[0] > 251, "{:?}", at(199.0, 50.0));
+        assert!(at(100.0, 10.0)[0].abs_diff(128) < 3, "{:?}", at(100.0, 10.0));
+        assert_eq!(at(100.0, 10.0)[1], at(100.0, 10.0)[0], "no background shows");
+        // To the top: light at the top edge, dark at the bottom.
+        let at = backdrop_pixel(black_to_white(0.0), (200.0, 100.0))?;
+        assert!(at(100.0, 0.0)[0] > 251, "{:?}", at(100.0, 0.0));
+        assert!(at(100.0, 99.0)[0] < 4, "{:?}", at(100.0, 99.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_backdrops_canvas_covers_the_surface_centred_and_its_discs_draw_in_order(
+    ) -> Result<(), Error> {
+        // A square canvas on a surface twice as wide as tall: 200 by 200, 50 above and below
+        // the surface. Its centre is the surface's; the farthest corner is 100 * sqrt(2) away.
+        let grey = Rgba::rgb(0x40, 0x40, 0x40);
+        let red = Rgba::rgb(0xff, 0, 0);
+        let blue = Rgba::rgb(0, 0, 0xff);
+        let discs = |center, discs| crate::Backdrop {
+            aspect: 1.0,
+            gradient: [grey; 2],
+            angle: 0.0,
+            center,
+            discs,
+        };
+        let nested = discs([0.5, 0.5], vec![(0.5, red), (0.25, blue)]);
+        let at = backdrop_pixel(nested, (200.0, 100.0))?;
+        let reach = 100.0 * std::f32::consts::SQRT_2;
+        assert_eq!(at(100.0, 50.0), [0, 0, 0xff, 0xff], "the smaller disc, drawn last");
+        assert_eq!(at(100.0 + 0.25 * reach + 3.0, 50.0), [0xff, 0, 0, 0xff], "the larger");
+        assert_eq!(at(100.0 + 0.5 * reach + 3.0, 50.0), [0x40, 0x40, 0x40, 0xff]);
+        // Cropped, not squeezed: a disc about the canvas's top middle, 50 above the surface,
+        // whose reach is sqrt(100^2 + 200^2) = 223.6, so a quarter of it, 55.9, ends 5.9 into
+        // the surface. A canvas squeezed to the surface would put it 35.4 into it.
+        let at = backdrop_pixel(discs([0.5, 0.0], vec![(0.25, red)]), (200.0, 100.0))?;
+        assert_eq!(at(100.0, 2.0), [0xff, 0, 0, 0xff]);
+        assert_eq!(at(100.0, 10.0), [0x40, 0x40, 0x40, 0xff]);
         Ok(())
     }
 
