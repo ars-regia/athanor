@@ -479,6 +479,7 @@ fn run_on(
         session_lock: None,
         lock_asked: Vec::new(),
         dialogs: dialog::Dialogs::bind(&globals, &qh),
+        solids: solid::Solids::bind(&globals, &qh),
         blocking: Vec::new(),
         // Optional: without it, an application this one starts gets no token.
         activation: ActivationState::bind(&globals, &qh).ok(),
@@ -669,6 +670,8 @@ pub struct Shell {
     lock_asked: Vec<wl_output::WlOutput>,
     /// The modal dialogs open, each on its window.
     dialogs: dialog::Dialogs,
+    /// The solid layer surfaces open ([`Shell::open_solid_layer`]).
+    solids: solid::Solids,
     /// The windows a dialog opened on since the driver last ended the pointer's press and hover
     /// on them.
     blocking: Vec<SurfaceId>,
@@ -942,15 +945,18 @@ impl Shell {
         options: LayerOptions,
         output: Option<&str>,
     ) -> Result<SurfaceId, Error> {
-        let output = match output {
-            Some(name) => Some(
-                named(self.outputs.iter().map(|(o, i)| (o, i.name.as_deref())), name)
-                    .ok_or_else(|| format!("no output named {name:?}"))?
-                    .clone(),
-            ),
-            None => None,
-        };
+        let output = self.output_named(output)?;
         self.open(ui, Role::Layer(options), output.as_ref())
+    }
+
+    /// The output announced with the name `output`; `None` for `None`.
+    fn output_named(&self, output: Option<&str>) -> Result<Option<wl_output::WlOutput>, Error> {
+        let Some(name) = output else {
+            return Ok(None);
+        };
+        let outputs = self.outputs.iter().map(|(o, i)| (o, i.name.as_deref()));
+        let output = named(outputs, name).ok_or_else(|| format!("no output named {name:?}"))?;
+        Ok(Some(output.clone()))
     }
 
     /// Opens `ui` in a window, as [`Application::start`] opens one, at any time of the run, with
@@ -965,6 +971,7 @@ impl Shell {
     /// asked for again on that output until the output leaves and comes back. Closing a window
     /// does not end the run.
     pub fn close(&mut self, id: SurfaceId) {
+        self.solids.close(id);
         if self.surfaces.iter().any(|s| s.id == id) {
             self.remove(id);
             self.closing.push(id);
@@ -3293,6 +3300,9 @@ impl OutputHandler for App {
         self.shell.outputs.retain(|(o, _)| *o != output);
         self.shell.lock_asked.retain(|o| *o != output);
         self.outputs.left(&output);
+        for id in self.shell.solids.left(&output) {
+            self.application.closed(&mut self.shell, id);
+        }
         // One at a time: a surface of the output the application closes from
         // Application::closed is closed at its asking, and it is not told of it.
         lose_each(
@@ -3308,6 +3318,9 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if let Some(id) = self.shell.solids.closed(layer.wl_surface()) {
+            return self.application.closed(&mut self.shell, id);
+        }
         let Some(surface) = self.shell.find(layer.wl_surface()) else {
             return;
         };
@@ -3323,6 +3336,9 @@ impl LayerShellHandler for App {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if self.shell.solids.configure(layer.wl_surface(), configure.new_size) {
+            return;
+        }
         let Some(surface) = self.shell.find(layer.wl_surface()) else {
             return;
         };
@@ -3919,6 +3935,7 @@ fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
 }
 
 mod globals;
+mod solid;
 
 #[cfg(test)]
 mod tests {
