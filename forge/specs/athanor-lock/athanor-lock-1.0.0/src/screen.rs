@@ -1415,6 +1415,32 @@ mod tests {
         assert!(width <= 640.0 && height <= 480.0, "asking: {width}x{height}");
     }
 
+    /// The text of label `id`.
+    fn label(ui: &Ui, id: WidgetId) -> String {
+        match &ui.widget(id).kind {
+            Kind::Label(text) => text.clone(),
+            _ => panic!("not a label"),
+        }
+    }
+
+    #[test]
+    fn a_configured_surface_keeps_the_name_and_the_layout_whole() {
+        let texts = ("12:00".to_owned(), "Wednesday 30 September".to_owned());
+        // The layout named on a surface the compositor has configured to its output.
+        let (mut ui, widgets) = lock_ui(&face(), Some((Badge::Check, None)), Some(&texts));
+        let card = widgets.card.expect("a card");
+        (ui.min_width, ui.min_height) = (1920.0, 1080.0);
+        card::show_layout(&mut ui, &card, Some("English (US)"));
+        assert_eq!(label(&ui, card.chip), "English (US)");
+        assert_eq!((ui.min_width, ui.min_height), (1920.0, 1080.0), "the output's size kept");
+        // The card moved to a surface already configured, when its output goes.
+        let (mut ui, widgets) = lock_ui(&face(), None, Some(&texts));
+        (ui.min_width, ui.min_height) = (1920.0, 1080.0);
+        let card = card::add_card(&mut ui, widgets.top_end, &face(), Badge::Check, Some("English (US)"));
+        assert_eq!(label(&ui, card.name.expect("a name")), "Ada Lovelace");
+        assert_eq!(label(&ui, card.chip), "English (US)");
+    }
+
     #[test]
     fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
         // The widest Latin letter, an ideograph, an emoji, the widest ligature, and glyphs wider

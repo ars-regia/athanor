@@ -239,19 +239,25 @@ pub fn add_card(
 pub const FIT: (f32, f32) = (640.0, 480.0);
 
 /// Sets label `id` to `text` on one line in at most `most` cells ([`one_line`]), then halves
-/// the cells while the surface, measured with the fonts it is drawn with, is larger than
+/// the cells while the widgets, measured with the fonts they are drawn with, are larger than
 /// [`FIT`]: text from the passwd database or the compositor never ends the lock's run, whatever
 /// its glyphs.
 fn set_fitted(ui: &mut Ui, id: WidgetId, text: &str, most: usize) {
+    // A configured surface's least size is its output's (`athanor-sal`'s driver), which the
+    // layout would report in place of the widgets' own: measure without it, then restore it.
+    let least = (ui.min_width, ui.min_height);
+    (ui.min_width, ui.min_height) = (0.0, 0.0);
     let mut most = most;
     loop {
         ui.set_text(id, &one_line(text, most));
         let (width, height) = ui.layout();
         if (width <= FIT.0 && height <= FIT.1) || most <= 1 {
-            return;
+            break;
         }
         most /= 2;
     }
+    (ui.min_width, ui.min_height) = least;
+    ui.layout();
 }
 
 /// The seal's icon, words and accessible name for `badge`.
@@ -267,8 +273,9 @@ pub fn show_seal(ui: &mut Ui, card: &Card, face: &Face, badge: Badge) {
 /// The chip's text: the active layout's name on one line, hidden before the compositor names
 /// one.
 pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
-    set_fitted(ui, card.chip, layout.unwrap_or_default(), NOTICE_CHARS as usize);
+    // Shown first, so that the chip is measured with the rest.
     ui.set_visible(card.chip, layout.is_some());
+    set_fitted(ui, card.chip, layout.unwrap_or_default(), NOTICE_CHARS as usize);
 }
 
 /// The power row: the three actions, or the question of `asking` with its two answers, the
