@@ -243,6 +243,8 @@ class Helper:
         self.verdicts = []
         # What PAM says before the password prompt, as pam_fprintd's end does: bytes, or none.
         self.preface = b""
+        # Set by the test, an attempt waits on it before PAM speaks: none, or a threading.Event.
+        self.hold = None
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
@@ -255,6 +257,8 @@ class Helper:
             user = stream.readline().rstrip(b"\n").decode(errors="replace")
             cookie = stream.readline().rstrip(b"\n").decode(errors="replace")
             self.attempts.append((user, cookie))
+            if self.hold is not None:
+                self.hold.wait()
             stream.write(self.preface + b"PAM_PROMPT_ECHO_OFF Password: \n")
             try:
                 answer = stream.readline()

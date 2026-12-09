@@ -228,8 +228,20 @@ def authenticate(system, helper, name, Atspi):
     )
 
     helper.preface = f"PAM_ERROR_MSG {TIMED_OUT}\n".encode()
+    helper.hold = threading.Event()
     press(QUIET)
     press("-k", "Return")
+    # The new attempt clears the second one's alert before PAM speaks: seen gone, so the alert
+    # found below is the third failure's, not a stale one.
+    until(
+        "the agent did not start the third attempt", lambda: len(helper.attempts) == 3
+    )
+    until(
+        "the second failure's alert survived into the third attempt",
+        lambda: not shown(app, Atspi, GENERIC),
+    )
+    helper.hold.set()
+    helper.hold = None
     until(
         "the helper did not answer the third attempt",
         lambda: len(helper.verdicts) == 3,
