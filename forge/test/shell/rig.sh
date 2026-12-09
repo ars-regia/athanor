@@ -20,7 +20,7 @@
 #   rig.sh no-gtk           athanor-apps, the compositor client, athanor-style and athanor-dock without gtk: no GTK crate in their tree, clippy and tests
 #   rig.sh build-shelld     clippy, tests and release build of athanor-shelld into <out>/bin
 #   rig.sh build-compositor clippy, tests and release build of athanor-sulphur into <out>/bin
-#   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, resident windows and gallery, and Settings' resident probe, into <out>/bin,
+#   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin,
 #                           with and without the gpu feature; the binaries carry it, so ATHANOR_SAL_RENDERER=gpu works
 #   rig.sh compositor-globals   the globals athanor-sulphur offers, read by wayland-info under it, the privileged ones refused (run build-compositor first)
 #   rig.sh compositor-soak  athanor-sulphur headless on Pixman, a GTK4 client and eglgears_wayland on llvmpipe, for RIG_SOAK seconds (600; run build-compositor first)
@@ -74,6 +74,7 @@
 #   rig.sh toolkit-lock     athanor-sal's session lock under headless sway: one lock surface per output as outputs are added, removed, added again and scaled to 1.5, and unlock_and_destroy before the surfaces go (LP18; run build-toolkit first)
 #   rig.sh toolkit-motion   athanor-sal's layer surface moves in, out and in with reduced motion on its frame callbacks under headless sway, each motion settling in its time (Sal's S3; run build-toolkit first)
 #   rig.sh toolkit-picture  athanor-sal's picture on a full-size background layer surface under headless sway: the output's size at each mode and scale, on each output (SD6; run build-toolkit first)
+#   rig.sh toolkit-solid    athanor-sal's solid-colour layer surface under athanor-sulphur: one single-pixel buffer per output scaled to the output, the client's peak memory on two 3840x2160 outputs within 8 MiB of one 1280x800 output, and each surface destroyed in order once Shell::close closes it and, under headless sway, once its output is unplugged (toolkit_solid_check.py; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-a11y     athanor-sal's root roles, radios, announcements and a surface out of the AT-SPI tree, read on the accessibility bus (Sal's S2; run build-toolkit first)
 #   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation (run build-toolkit first)
 #   rig.sh toolkit-window   athanor-sal's windows opened and closed at run time under headless sway, and a run that outlives its last window; by default a window's close ends the run; an open window raised with an xdg-activation token; Settings' window closed and opened again in its process (SL1, SL2; run build-toolkit first)
@@ -1056,7 +1057,7 @@ build-toolkit)
                  && cargo test --locked -p athanor-sal \
                  && cargo test --locked -p athanor-sal --features gpu \
                  && cargo build --release --locked -p athanor-sal --features gpu --example chooser --example field --example input_method --example layer --example lock --example popup --example pointer --example a11y \
-                 && cargo build --release --locked -p athanor-sal --features gpu --example picture --example resident \
+                 && cargo build --release --locked -p athanor-sal --features gpu --example picture --example resident --example solid \
                  && install -m 0755 /out/target/release/examples/chooser /out/bin/athanor-sal-chooser \
                  && install -m 0755 /out/target/release/examples/field /out/bin/athanor-sal-field \
                  && install -m 0755 /out/target/release/examples/input_method /out/bin/athanor-sal-input-method \
@@ -1067,6 +1068,7 @@ build-toolkit)
                  && install -m 0755 /out/target/release/examples/a11y /out/bin/athanor-sal-a11y \
                  && install -m 0755 /out/target/release/examples/picture /out/bin/athanor-sal-picture \
                  && install -m 0755 /out/target/release/examples/resident /out/bin/athanor-sal-resident \
+                 && install -m 0755 /out/target/release/examples/solid /out/bin/athanor-sal-solid \
                  && cargo build --release --locked -p athanor-settings --example resident_probe \
                  && install -m 0755 /out/target/release/examples/resident_probe /out/bin/athanor-settings-resident \
                  && cargo clippy --locked --manifest-path system/athanor-sal/gallery/Cargo.toml --all-targets -- -D warnings \
@@ -2235,6 +2237,15 @@ toolkit-picture)
     # edges, takes the size sway configures as its outputs change mode and scale and as one is added.
     require athanor-sal-picture build-toolkit
     in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 python3 /repo/forge/test/shell/toolkit_picture_check.py
+    ;;
+toolkit-solid)
+    # The polkit agent's dimmed overlays (#1842): a solid layer surface is one pixel scaled to the
+    # output, so the client's memory does not grow with the outputs' size or number. Its close
+    # at an unplugged output runs under sway, whose headless backend removes outputs.
+    require athanor-sulphur build-compositor
+    require athanor-sal-solid build-toolkit
+    in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 \
+        dbus-run-session -- python3 /repo/forge/test/shell/toolkit_solid_check.py
     ;;
 toolkit-window)
     # doc_settings.md section 7, SL1: windows opened and closed at run time, and a run that

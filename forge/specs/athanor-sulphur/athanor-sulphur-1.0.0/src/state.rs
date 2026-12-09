@@ -146,6 +146,9 @@ pub struct State {
     /// The actions of the bound keys pressed, in order (`State::fire`); the fixture reads them.
     #[cfg(test)]
     pub fired: Vec<crate::bindings::Action>,
+    /// The LEDs shown on the keyboards, in order (`State::show_leds`); the fixture reads them.
+    #[cfg(test)]
+    pub leds_shown: Vec<smithay::reexports::input::Led>,
     /// The press of Super, alone, whose release shows the launcher unless another key, a
     /// button, an axis or a gesture comes first (plan D4).
     pub super_tap: Option<Keycode>,
@@ -489,6 +492,8 @@ impl State {
             kept_keys: Vec::new(),
             #[cfg(test)]
             fired: Vec::new(),
+            #[cfg(test)]
+            leds_shown: Vec::new(),
             super_tap: None,
             foreign: Default::default(),
             gesture: None,

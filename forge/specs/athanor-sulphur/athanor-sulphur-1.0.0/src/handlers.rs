@@ -12,6 +12,7 @@ use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
 };
 use smithay::input::dnd::GrabType;
+use smithay::input::keyboard::LedState;
 use smithay::input::pointer::{CursorImageStatus, Focus, GrabStartData, PointerHandle};
 use smithay::input::touch::{GrabStartData as TouchGrabStartData, TouchGrab, TouchHandle};
 use smithay::input::{Seat, SeatHandler, SeatState};
@@ -1507,6 +1508,11 @@ impl SeatHandler for State {
 
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seat_state
+    }
+
+    /// A key changed a lock, or a new keymap lit other LEDs: every keyboard shows them.
+    fn led_state_changed(&mut self, _seat: &Seat<Self>, led_state: LedState) {
+        self.show_leds(led_state);
     }
 
     /// A client set the cursor with `wl_pointer.set_cursor` or `wp_cursor_shape_v1`, or Smithay

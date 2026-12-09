@@ -10,7 +10,7 @@ athanor-controls 10
 athanor-dock 27
 athanor-edid 0
 athanor-fuzz-entries 1
-athanor-i18n 4
+athanor-i18n 3
 athanor-idle 65
 athanor-launcher 32
 athanor-layout 107
@@ -29,7 +29,7 @@ athanor-settings-core 38
 athanor-shelld 0
 athanor-style 110
 athanor-sulphur 1
-athanor-sulphur-client 146
+athanor-sulphur-client 143
 athanor-switcher 12
 athanor-trust-state 47
 athanor-unit 21

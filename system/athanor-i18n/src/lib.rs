@@ -64,7 +64,8 @@ pub enum Error {
     UnsupportedRevision(u32),
     /// Only UTF-8 catalogs are read; `msgfmt` is told to write nothing else.
     NotUtf8,
-    /// A `Plural-Forms` rule that is not in [`PluralRule`]'s table.
+    /// A `Plural-Forms` rule that is not in [`PluralRule`]'s table. [`Catalog::parse`] does
+    /// not fail with it: such a catalog is read without plurals.
     UnknownPluralRule(String),
 }
 
@@ -140,7 +141,8 @@ pub struct Catalog {
     /// Key: `msgid`, or `msgctxt` + EOT + `msgid`. Value: the plural forms, one for a
     /// message without a plural.
     messages: HashMap<String, Vec<String>>,
-    plural: PluralRule,
+    /// `None` for a catalog whose `Plural-Forms` rule is not in [`PluralRule`]'s table.
+    plural: Option<PluralRule>,
     language: Option<String>,
 }
 
@@ -154,13 +156,16 @@ impl Catalog {
     pub fn empty() -> Self {
         Self {
             messages: HashMap::new(),
-            plural: PluralRule::NotOne,
+            plural: Some(PluralRule::NotOne),
             language: None,
         }
     }
 
     /// Parses a `.mo` file of either byte order. Every offset is bounds-checked: a
-    /// truncated or hostile file is an error, never a panic.
+    /// truncated or hostile file is an error, never a panic. A `Plural-Forms` rule that is
+    /// not in [`PluralRule`]'s table does not reject the catalog: [`Catalog::tr`] and
+    /// [`Catalog::tr_c`] translate, and [`Catalog::tr_n`] gives the English singular for 1
+    /// and the English plural otherwise, for that catalog only.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let word_at = |offset: usize, big_endian: bool| -> Result<u32, Error> {
             let raw: [u8; 4] = bytes
@@ -237,7 +242,7 @@ impl Catalog {
                         return Err(Error::NotUtf8);
                     }
                 }
-                "plural-forms" => self.plural = PluralRule::parse(value)?,
+                "plural-forms" => self.plural = PluralRule::parse(value).ok(),
                 "language" if !value.is_empty() => self.language = Some(value.to_string()),
                 _ => {}
             }
@@ -334,8 +339,9 @@ impl Catalog {
         self.form(msgid, 0).unwrap_or(msgid)
     }
 
+    /// The plural form for `n`; with no known plural rule, `msgid` for 1 and `msgid_plural`.
     pub fn tr_n<'a>(&'a self, msgid: &'a str, msgid_plural: &'a str, n: u64) -> &'a str {
-        match self.form(msgid, self.plural.index(n)) {
+        match self.plural.and_then(|rule| self.form(msgid, rule.index(n))) {
             Some(translated) => translated,
             None if n == 1 => msgid,
             None => msgid_plural,
