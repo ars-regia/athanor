@@ -472,18 +472,15 @@ fn failed(ui: &mut Ui, widgets: &Widgets, outcome: Outcome) {
     widgets.error(ui, &said);
 }
 
-/// A dimmed overlay on each named output.
+/// A dimmed overlay on each named output: a solid layer, one pixel scaled to the output, so that
+/// its memory does not grow with the output's size (a full buffer per 4K output reached the
+/// unit's `MemoryMax`), and with no widgets for an assistive technology to find.
 fn dims(shell: &mut Shell) -> Vec<SurfaceId> {
     let names: Vec<String> = shell.outputs().filter_map(|o| o.name.clone()).collect();
     let mut dims = Vec::new();
     for name in names {
-        match shell.open_layer(dialog::dim(), dialog::dim_options(), Some(&name)) {
-            Ok(dim) => {
-                if let Err(error) = shell.set_accessible(dim, false) {
-                    eprintln!("<4>athanor-polkit-agent: the overlay of {name} stays in the accessibility tree: {error}");
-                }
-                dims.push(dim);
-            }
+        match shell.open_solid_layer(dialog::DIM, dialog::dim_options(), Some(&name)) {
+            Ok(dim) => dims.push(dim),
             Err(error) => {
                 eprintln!("<4>athanor-polkit-agent: cannot dim {name}: {error}");
             }

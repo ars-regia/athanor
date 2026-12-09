@@ -44,7 +44,7 @@ const LINE_CHARS: u32 = 48;
 const MESSAGE_LINES: u32 = 6;
 const NOTE_LINES: u32 = 4;
 /// The dimmed overlays' colour: black at half opacity.
-const DIM: Rgba = Rgba([0, 0, 0, 128]);
+pub const DIM: Rgba = Rgba([0, 0, 0, 128]);
 
 /// The texts of one request, made safe to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,18 +149,6 @@ pub fn dim_options() -> LayerOptions {
     options.keyboard = KeyboardInteractivity::None;
     options.input_region = Some(Vec::new());
     options
-}
-
-/// A dimmed overlay's widgets: none, on the dim colour.
-#[must_use]
-pub fn dim() -> Ui {
-    let mut theme = Theme::default();
-    theme.background = DIM;
-    let mut ui = Ui::new("", theme, i18n::is_rtl());
-    ui.root_role = RootRole::Status;
-    ui.min_width = 1.0;
-    ui.min_height = 1.0;
-    ui
 }
 
 fn wrapped(ui: &mut Ui, parent: WidgetId, text: &str, lines: u32) -> WidgetId {
@@ -669,6 +657,5 @@ mod tests {
         assert_eq!(dim_options.layer, Layer::Overlay);
         assert_eq!(dim_options.keyboard, KeyboardInteractivity::None);
         assert_eq!(dim_options.input_region, Some(Vec::new()));
-        assert_eq!(dim().theme.background, DIM);
     }
 }
