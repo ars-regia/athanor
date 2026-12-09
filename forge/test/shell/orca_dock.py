@@ -16,8 +16,9 @@ with or without its role depending on timing; and under athanor-sulphur Orca nam
 second app's window when it starts, before Ctrl+Alt+Tab reaches the dock, the GTK dock's walk
 as the toolkit dock's. Those lines are the windows', not the dock's.
 
-The transcript is compared with golden/orca/ under its own name, but for the toolkit dock's,
-orca-toolkit-dock[-it].txt, which holds the GTK dock's, orca-dock[-it].txt.
+rig.sh compares the GTK dock's transcript with golden/orca/orca-dock[-it].txt. The toolkit dock's,
+orca-toolkit-dock[-it].txt, is compared twice: with the GTK dock's reference, which this script
+also reads, and under athanor-sulphur with its own golden of the same name.
 """
 
 import re

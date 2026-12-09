@@ -268,6 +268,13 @@ binaries built from `origin/iso-v0` at 529ba086c (plan
 `athanor-dock` with `GSK_RENDERER=cairo`, as the rig image sets it; the toolkit dock is
 `athanor-dock-toolkit`, `vello_cpu` into `wl_shm`.
 
+Task 7 met no AccessKit gap. The differences its comparison records are not gaps, as none
+takes from a screen reader what the GTK dock gives it: AccessKit adds `enabled` beside
+`sensitive`, which `atspi_compare.py` reads as the same state; the GTK dock's unnamed grouping,
+panels and icon image, which Orca does not speak, are absent, so the buttons sit at depth 2
+under the frame; and the frame is named "Dock", which Orca adds when the keyboard enters the
+dock, where the GTK dock's frame is unnamed.
+
 ### Method
 
 The chooser's method above, through the same script, `forge/test/shell/measure_chooser.py`,
@@ -287,21 +294,26 @@ Two scenes per dock, one after the other:
   `bar_session.py --unit`, and a maximised test window over it 8 s later. The GTK dock's
   auto-hide hides it without a pointer; the toolkit dock's is intellihide (`doc_bar.md` BR7),
   which hides it only under a window, through `athanor_dock_overlap_v1`, absent from
-  cosmic-comp. After 12 s, the CPU over 30 s, then the memory. The scene's capture, taken with
-  the window still open, shows no dock for either.
+  cosmic-comp. Within 12 s, the CPU over 30 s, then the memory. The scene fails unless the dock
+  is hidden before and after the reading, read on the accessibility bus (no showing Launcher
+  button, as `dock_e2e.py` reads it), which is on in this scene only. The scene's capture, taken
+  with the window still open, shows no dock for either.
 
 ### Laptop
 
 | Dock | Stripped binary | Start-up to first frame, median (min-max, runs) | Surface buffer | RSS after 1 min | PSS after 1 min | CPU at rest, visible | CPU hidden | PSS hidden | Shared objects mapped, their on-disk size |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| GTK (`athanor-dock`, cairo) | 2.00 MiB | 300 ms (281-438, 5) | 242x60 | 44.8 MiB | 32.4 MiB | 0.00 % | 0.00 % | 24.5 MiB | 115, 74.4 MiB |
-| Toolkit (`athanor-dock-toolkit`, `vello_cpu`) | 8.90 MiB | 285 ms (240-298, 5) | 244x72 | 20.8 MiB | 13.6 MiB | 0.00 % | 0.03 % | 13.5 MiB | 27, 16.5 MiB |
+| GTK (`athanor-dock`, cairo) | 2.00 MiB | 300 ms (281-438, 5) | 242x60 | 44.8 MiB | 32.4 MiB | 0.00 % | 0.03 % | 23.5 MiB | 115, 74.4 MiB |
+| Toolkit (`athanor-dock-toolkit`, `vello_cpu`) | 8.90 MiB | 285 ms (240-298, 5) | 244x72 | 20.8 MiB | 13.6 MiB | 0.00 % | 0.03 % | 13.7 MiB | 27, 16.5 MiB |
+
+The hidden columns come from a later run, the one whose scenes check that the dock is hidden.
 
 Both docks hold `doc_bar.md` section 5, item 17 (at most 48 MB PSS at rest), the toolkit dock
-with 34 MiB to spare against the GTK dock's 16 MiB (`dock_e2e.py` reads the 48 MB as MiB). A first run the same day gave 320 ms
-(286-531) for the GTK dock and 274 ms (273-294) for the toolkit dock, and the same memory to
-within 0.3 MiB. Neither dock draws while it rests: in 30 s the hidden toolkit dock took one
-clock tick, 10 ms, and every other reading none. Start-up is close, unlike the chooser's (81
+with 34 MiB to spare against the GTK dock's 16 MiB (`dock_e2e.py` reads the 48 MB as MiB). Two other runs the same day gave
+320 ms (286-531) and 302 ms (274-436) for the GTK dock, 274 ms (273-294) and 284 ms (239-296)
+for the toolkit dock, and the same memory to within 0.8 MiB. Neither dock takes a measurable
+CPU at rest: no reading went past one clock tick, 10 ms in 30 s, the resolution of the
+measurement. Start-up is close, unlike the chooser's (81
 against 186 ms); what each dock does before its first frame was not split. The toolkit dock's
 surface is 12 pixels taller; the cause was not investigated.
 
@@ -322,8 +334,9 @@ times its frames from the journal lines `athanor_apps::timing` writes under
 `athanor-dock`. Only the GTK views write them: the bar on athanor-sal (#1232) writes none, so,
 as read from `bench.locate` and not run, the scenarios fail before their first step against the
 GTK dock too, and the toolkit dock writes none either. Running them needs the frame and placement lines from athanor-sal's driver, a
-change of its own. The scenarios that need no pointer are covered in the rig by `dock_e2e.py`
-under athanor-sulphur with `ATHANOR_DOCK_BIN` set to the toolkit dock, not run for this section.
+change of its own. The scenarios that need no pointer can be run in the rig with
+`rig.sh dock-e2e` under athanor-sulphur with `ATHANOR_DOCK_BIN` set to the toolkit dock; no
+workflow step runs it that way, and it was not run for this section.
 
 ### Lines
 
