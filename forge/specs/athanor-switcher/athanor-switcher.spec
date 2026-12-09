@@ -24,11 +24,12 @@ come with the next step (OV28 step 4).
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-switcher/athanor-switcher-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-switcher.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-switcher.mo" \
+        "forge/specs/athanor-switcher/athanor-switcher-1.0.0/po/$lang.po"
+done < forge/specs/athanor-switcher/athanor-switcher-1.0.0/po/LINGUAS
 
 %check
 # Drawn with Sal: neither GTK nor its layer-shell shim may come back among DT_NEEDED.
@@ -43,13 +44,12 @@ install -D -m 0644 forge/specs/athanor-switcher/athanor-switcher-1.0.0/data/os.a
 
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-switcher
 
-%files
+%files -f athanor-switcher.lang
 /usr/bin/athanor-switcher
 /usr/lib/systemd/user/athanor-switcher.service
 /usr/share/dbus-1/services/os.athanor.Switcher1.service
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-switcher.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-switcher.mo
 
 %changelog
 * Fri Dec 04 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1

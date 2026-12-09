@@ -1,0 +1,105 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-update-notify\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/text.rs:8
+msgid "A system update is ready"
+msgstr "Un aggiornamento di sistema è pronto"
+
+#: src/text.rs:12
+msgid "It is installed when you restart. Nothing changes until then."
+msgstr "Viene installato al riavvio. Fino ad allora non cambia nulla."
+
+#: src/text.rs:16
+msgid "Restart to update"
+msgstr "Riavvia per aggiornare"
+
+#. TRANSLATORS: a button that puts the update off, not a time.
+#: src/text.rs:21
+msgid "Later"
+msgstr "Più tardi"
+
+#: src/text.rs:25
+msgid "The system was updated"
+msgstr "Il sistema è stato aggiornato"
+
+#: src/text.rs:29
+#, rust-format
+msgid "Version {version} of {date} is now running."
+msgstr "Ora è in esecuzione la versione {version} del {date}."
+
+#: src/text.rs:34
+msgid "Go back to the previous version"
+msgstr "Torna alla versione precedente"
+
+#: src/text.rs:38
+msgid "A security update is ready"
+msgstr "Un aggiornamento di sicurezza è pronto"
+
+#: src/text.rs:42
+msgid "It installs at the next shutdown or restart. Nothing restarts by itself."
+msgstr "Si installa al prossimo spegnimento o riavvio. Il computer non si riavvia da solo."
+
+#: src/text.rs:46
+msgid "Postpone"
+msgstr "Rimanda"
+
+#: src/text.rs:51
+#, rust-format
+msgid "The security update is postponed, at most until {time}; then it installs at the next shutdown or restart."
+msgstr "L'aggiornamento di sicurezza è rimandato, al massimo fino al {time}; poi si installa al prossimo spegnimento o riavvio."
+
+#: src/text.rs:59
+msgid "January"
+msgstr "gennaio"
+
+#: src/text.rs:60
+msgid "February"
+msgstr "febbraio"
+
+#: src/text.rs:61
+msgid "March"
+msgstr "marzo"
+
+#: src/text.rs:62
+msgid "April"
+msgstr "aprile"
+
+#. TRANSLATORS: the month, not the verb.
+#: src/text.rs:64
+msgid "May"
+msgstr "maggio"
+
+#: src/text.rs:65
+msgid "June"
+msgstr "giugno"
+
+#: src/text.rs:66
+msgid "July"
+msgstr "luglio"
+
+#: src/text.rs:67
+msgid "August"
+msgstr "agosto"
+
+#: src/text.rs:68
+msgid "September"
+msgstr "settembre"
+
+#: src/text.rs:69
+msgid "October"
+msgstr "ottobre"
+
+#: src/text.rs:70
+msgid "November"
+msgstr "novembre"
+
+#: src/text.rs:71
+msgid "December"
+msgstr "dicembre"

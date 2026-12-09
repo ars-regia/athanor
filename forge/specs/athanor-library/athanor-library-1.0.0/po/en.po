@@ -10,123 +10,123 @@ msgstr ""
 
 #: src/ui/actions.rs:152
 msgid "New group"
-msgstr ""
+msgstr "New group"
 
 #: src/ui/actions.rs:174
 msgid "The application could not be added to the group"
-msgstr ""
+msgstr "The application could not be added to the group"
 
 #: src/ui/actions.rs:192
 msgid "Group name"
-msgstr ""
+msgstr "Group name"
 
 #: src/ui/actions.rs:195
 msgid "Rename"
-msgstr ""
+msgstr "Rename"
 
 #: src/ui/actions.rs:241
 msgid "The name is empty or another group's"
-msgstr ""
+msgstr "The name is empty or another group's"
 
 #: src/ui/actions.rs:270
 msgid "The groups could not be saved"
-msgstr ""
+msgstr "The groups could not be saved"
 
 #: src/ui/actions.rs:300
 #, rust-format
 msgid "{name} could not be opened"
-msgstr ""
+msgstr "{name} could not be opened"
 
 #: src/ui/actions.rs:301
 msgid "The reason is in the system journal."
-msgstr ""
+msgstr "The reason is in the system journal."
 
 #: src/ui/actions.rs:326
 msgid "Open"
-msgstr ""
+msgstr "Open"
 
 #: src/ui/actions.rs:327
 msgid "New window"
-msgstr ""
+msgstr "New window"
 
 #: src/ui/actions.rs:334
 msgid "Add to dock favourites"
-msgstr ""
+msgstr "Add to dock favourites"
 
 #: src/ui/actions.rs:335
 #, rust-format
 msgid "Add to group {group}"
-msgstr ""
+msgstr "Add to group {group}"
 
 #: src/ui/actions.rs:336
 msgid "Add to a new group"
-msgstr ""
+msgstr "Add to a new group"
 
 #: src/ui/mod.rs:190
 msgid "All"
-msgstr ""
+msgstr "All"
 
 #: src/ui/mod.rs:191
 msgid "Frequent"
-msgstr ""
+msgstr "Frequent"
 
 #: src/ui/mod.rs:194
 msgid "Sound and Video"
-msgstr ""
+msgstr "Sound and Video"
 
 #: src/ui/mod.rs:195
 msgid "Development"
-msgstr ""
+msgstr "Development"
 
 #: src/ui/mod.rs:196
 msgid "Education"
-msgstr ""
+msgstr "Education"
 
 #: src/ui/mod.rs:197
 msgid "Games"
-msgstr ""
+msgstr "Games"
 
 #: src/ui/mod.rs:198
 msgid "Graphics"
-msgstr ""
+msgstr "Graphics"
 
 #: src/ui/mod.rs:199
 msgid "Internet"
-msgstr ""
+msgstr "Internet"
 
 #: src/ui/mod.rs:200
 msgid "Office"
-msgstr ""
+msgstr "Office"
 
 #: src/ui/mod.rs:201
 msgid "Science"
-msgstr ""
+msgstr "Science"
 
 #: src/ui/mod.rs:202
 msgid "Settings"
-msgstr ""
+msgstr "Settings"
 
 #: src/ui/mod.rs:203
 msgid "System"
-msgstr ""
+msgstr "System"
 
 #: src/ui/mod.rs:204
 msgid "Utilities"
-msgstr ""
+msgstr "Utilities"
 
 #: src/ui/mod.rs:218
 msgid "Search applications"
-msgstr ""
+msgstr "Search applications"
 
 #: src/ui/mod.rs:221
 msgid "Views"
-msgstr ""
+msgstr "Views"
 
 #: src/ui/mod.rs:224
 msgid "Applications"
-msgstr ""
+msgstr "Applications"
 
 #: src/ui/mod.rs:475
 #, rust-format
 msgid "Applications: {count}"
-msgstr ""
+msgstr "Applications: {count}"

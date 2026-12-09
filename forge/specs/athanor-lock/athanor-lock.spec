@@ -21,11 +21,12 @@ step 3 adds its preset.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-lock/athanor-lock-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-lock.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-lock.mo" \
+        "forge/specs/athanor-lock/athanor-lock-1.0.0/po/$lang.po"
+done < forge/specs/athanor-lock/athanor-lock-1.0.0/po/LINGUAS
 
 %install
 install -D -m 0755 target/release/athanor-lock %{buildroot}/usr/bin/athanor-lock
@@ -34,12 +35,11 @@ install -D -m 0644 forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock
 
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-lock
 
-%files
+%files -f athanor-lock.lang
 /usr/bin/athanor-lock
 /usr/lib/systemd/user/athanor-lock.service
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-lock.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-lock.mo
 
 %changelog
 * Thu Nov 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1

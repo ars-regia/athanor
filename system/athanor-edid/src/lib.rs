@@ -62,7 +62,11 @@ pub fn parse(edid: &[u8]) -> Result<Identity, Error> {
     let make = [id >> 10, id >> 5, id]
         .into_iter()
         .map(|v| match v & 0x1F {
-            n @ 1..=26 => Ok(char::from(b'A' + (n as u8) - 1)),
+            // 1 is A, and '@' is the code before it; 26 is Z, so the sum fits in a byte.
+            n @ 1..=26 => b'@'
+                .checked_add(n as u8)
+                .map(char::from)
+                .ok_or(Error::BadManufacturer),
             _ => Err(Error::BadManufacturer),
         })
         .collect::<Result<String, _>>()?;
@@ -100,8 +104,9 @@ fn descriptor(block: &[u8; BASE_BLOCK_LEN], tag: u8) -> Option<String> {
         .get(..end)?
         .iter()
         .rposition(|b| !matches!(b, 0 | b' '));
-    let text = text.get(..used.map_or(0, |i| i + 1))?;
-    if text.is_empty() || !text.iter().all(|b| (0x20..=0x7E).contains(b)) {
+    // A descriptor of padding only is empty, and an empty value is not reported.
+    let text = text.get(..=used?)?;
+    if !text.iter().all(|b| (0x20..=0x7E).contains(b)) {
         return None;
     }
     Some(text.iter().map(|b| char::from(*b)).collect())

@@ -26,11 +26,12 @@ the switch.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-library/athanor-library-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-library.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-library.mo" \
+        "forge/specs/athanor-library/athanor-library-1.0.0/po/$lang.po"
+done < forge/specs/athanor-library/athanor-library-1.0.0/po/LINGUAS
 
 %check
 # Drawn with Sal: neither GTK nor its layer-shell shim may come back among DT_NEEDED.
@@ -46,13 +47,12 @@ install -D -m 0644 forge/specs/athanor-library/athanor-library-1.0.0/data/os.ath
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
 rm -rf locale-build
+%find_lang athanor-library
 
-%files
+%files -f athanor-library.lang
 /usr/bin/athanor-library
 /usr/lib/systemd/user/athanor-library.service
 /usr/share/dbus-1/services/os.athanor.Library1.service
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-library.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-library.mo
 
 %changelog
 * Fri Dec 04 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1

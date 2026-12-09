@@ -134,6 +134,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         Kind::MenuItem(label) => {
             let mut node = Node::new(Role::MenuItem);
             node.set_label(label.as_str());
+            if let Some(accel) = widget.accelerator {
+                node.set_keyboard_shortcut(accel.to_string());
+            }
             node.add_action(Action::Click);
             node
         }
@@ -146,6 +149,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
                 Mark::Submenu(_) | Mark::Back(_) => Role::MenuItem,
             });
             node.set_label(label.as_str());
+            if let Some(accel) = widget.accelerator {
+                node.set_keyboard_shortcut(accel.to_string());
+            }
             match *mark {
                 Mark::Check(on) | Mark::Radio(on) => {
                     node.set_toggled(if on { Toggled::True } else { Toggled::False });
@@ -2391,5 +2397,19 @@ mod tests {
         assert!(heard.registered.is_empty(), "{:?}", heard.registered);
         let initial = initial.lock().expect("not poisoned");
         assert!(initial.is_none(), "an adapter not active yet would register the whole tree");
+    }
+
+    #[test]
+    fn a_menu_item_carries_its_accelerator_as_its_keyboard_shortcut() {
+        let mut ui = Ui::new("Files", Theme::default(), false);
+        let menu = ui.add(Ui::ROOT, Kind::Menu);
+        let item = ui.add(menu, Kind::MenuItem("Location".into()));
+        let check = ui.menu_check(menu, "Hidden Files", false);
+        ui.set_accelerator(item, Some(crate::Accelerator::char('l').ctrl()));
+        ui.set_accelerator(check, Some(crate::Accelerator::char('h').ctrl()));
+        ui.layout();
+
+        assert_eq!(node(&ui, item, 1.0).keyboard_shortcut(), Some("Ctrl+L"));
+        assert_eq!(node(&ui, check, 1.0).keyboard_shortcut(), Some("Ctrl+H"));
     }
 }

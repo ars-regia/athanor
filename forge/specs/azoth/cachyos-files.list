@@ -52,6 +52,8 @@ M  drivers/gpu/drm/amd/amdgpu/amdgpu.h
 M  drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
 M  drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c
 M  drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
+M  drivers/gpu/drm/amd/amdgpu/amdgpu_psp.c
+M  drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h
 M  drivers/gpu/drm/amd/display/Kconfig
 M  drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
 M  drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.h
@@ -69,6 +71,7 @@ M  drivers/gpu/drm/amd/display/dc/hwss/dcn10/dcn10_hwseq.c
 M  drivers/gpu/drm/amd/display/dc/link/link_detection.c
 M  drivers/gpu/drm/amd/display/modules/inc/mod_info_packet.h
 M  drivers/gpu/drm/amd/display/modules/info_packet/info_packet.c
+M  drivers/gpu/drm/amd/pm/swsmu/amdgpu_smu.c
 M  drivers/gpu/drm/amd/pm/swsmu/smu11/smu_v11_0.c
 M  drivers/gpu/drm/drm_atomic_uapi.c
 M  drivers/gpu/drm/drm_connector.c
@@ -199,7 +202,6 @@ A  drivers/staging/t2bce/t2bce_vhci/transfer.h
 A  drivers/staging/t2bce/t2bce_vhci/vhci.c
 A  drivers/staging/t2bce/t2bce_vhci/vhci.h
 M  drivers/usb/core/message.c
-M  drivers/usb/host/pci-quirks.c
 M  drivers/watchdog/Kconfig
 M  drivers/watchdog/Makefile
 A  drivers/watchdog/macsmc_wdt.c
@@ -241,10 +243,11 @@ M  kernel/sched/core.c
 M  kernel/sched/debug.c
 M  kernel/sched/fair.c
 M  kernel/sched/sched.h
+M  kernel/sched/syscalls.c
+M  kernel/trace/ftrace.c
 M  mm/compaction.c
 M  mm/huge_memory.c
 M  mm/page_alloc.c
-M  mm/slub.c
 M  mm/swap_state.c
 M  mm/vmscan.c
 M  net/bluetooth/hci_event.c

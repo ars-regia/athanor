@@ -1,86 +1,99 @@
-//! The words of the two notifications, in the two shipped locales.
-// ponytail: a two-language table. When plan 1a's `system/athanor-i18n` lands, replace the
-// body of `texts` with catalog lookups; the callers do not change.
+//! The words of the two notifications, read from the `athanor-update-notify` gettext
+//! catalog through `athanor-i18n`.
+
+use crate::i18n::{tr, tr_with};
 use crate::notices::{Notice, ACTION_APPLY, ACTION_GO_BACK, ACTION_LATER, ACTION_POSTPONE};
 
-pub struct Texts {
-    pub ready_summary: &'static str,
-    pub ready_body: &'static str,
-    pub restart: &'static str,
-    pub later: &'static str,
-    pub running_summary: &'static str,
-    /// `{version}` and `{date}` are replaced.
-    pub running_body: &'static str,
-    pub go_back: &'static str,
-    pub security_title: &'static str,
-    pub security_body: &'static str,
-    pub postpone: &'static str,
-    /// `{time}` is replaced.
-    pub postponed_until: &'static str,
-    months: [&'static str; 12],
+pub fn ready_summary() -> String {
+    tr("A system update is ready")
 }
 
-const EN: Texts = Texts {
-    ready_summary: "A system update is ready",
-    ready_body: "It is installed when you restart. Nothing changes until then.",
-    restart: "Restart to update",
-    later: "Later",
-    running_summary: "The system was updated",
-    running_body: "Version {version} of {date} is now running.",
-    go_back: "Go back to the previous version",
-    security_title: "A security update is ready",
-    security_body: "It installs at the next shutdown or restart. Nothing restarts by itself.",
-    postpone: "Postpone",
-    postponed_until: "The security update is postponed, at most until {time}; then it installs at the next shutdown or restart.",
-    months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
-};
+pub fn ready_body() -> String {
+    tr("It is installed when you restart. Nothing changes until then.")
+}
 
-const IT: Texts = Texts {
-    ready_summary: "Un aggiornamento di sistema è pronto",
-    ready_body: "Viene installato al riavvio. Fino ad allora non cambia nulla.",
-    restart: "Riavvia per aggiornare",
-    later: "Più tardi",
-    running_summary: "Il sistema è stato aggiornato",
-    running_body: "Ora è in esecuzione la versione {version} del {date}.",
-    go_back: "Torna alla versione precedente",
-    security_title: "Un aggiornamento di sicurezza è pronto",
-    security_body: "Si installa al prossimo spegnimento o riavvio. Il computer non si riavvia da solo.",
-    postpone: "Rimanda",
-    postponed_until: "L'aggiornamento di sicurezza è rimandato, al massimo fino al {time}; poi si installa al prossimo spegnimento o riavvio.",
-    months: ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
-};
+pub fn restart() -> String {
+    tr("Restart to update")
+}
 
-impl Texts {
-    /// "28 October, 14:30" (Italian "28 ottobre, 14:30"), local time. `/etc/localtime` links
-    /// into `/usr/share/zoneinfo`, which the Landlock ruleset grants.
-    #[must_use]
-    pub fn time(&self, seconds: i64) -> String {
-        let Ok(time) = jiff::Timestamp::from_second(seconds).map(|time| time.to_zoned_datetime(jiff::tz::TimeZone::system())) else { return String::new() };
-        // A month is 1 to 12.
-        format!("{} {}, {}", time.day(), self.months[usize::from(time.month().unsigned_abs() - 1)], time.strftime("%H:%M"))
+pub fn later() -> String {
+    // TRANSLATORS: a button that puts the update off, not a time.
+    tr("Later")
+}
+
+pub fn running_summary() -> String {
+    tr("The system was updated")
+}
+
+pub fn running_body(version: &str, date: &str) -> String {
+    tr_with("Version {version} of {date} is now running.", "version", version)
+        .replace("{date}", date)
+}
+
+pub fn go_back() -> String {
+    tr("Go back to the previous version")
+}
+
+pub fn security_title() -> String {
+    tr("A security update is ready")
+}
+
+pub fn security_body() -> String {
+    tr("It installs at the next shutdown or restart. Nothing restarts by itself.")
+}
+
+pub fn postpone() -> String {
+    tr("Postpone")
+}
+
+pub fn postponed_until(time: &str) -> String {
+    tr_with(
+        "The security update is postponed, at most until {time}; then it installs at the next shutdown or restart.",
+        "time",
+        time,
+    )
+}
+
+fn month_name(month: i8) -> String {
+    match month {
+        1 => tr("January"),
+        2 => tr("February"),
+        3 => tr("March"),
+        4 => tr("April"),
+        // TRANSLATORS: the month, not the verb.
+        5 => tr("May"),
+        6 => tr("June"),
+        7 => tr("July"),
+        8 => tr("August"),
+        9 => tr("September"),
+        10 => tr("October"),
+        11 => tr("November"),
+        12 => tr("December"),
+        _ => String::new(),
     }
+}
+
+/// "28 October, 14:30" (Italian "28 ottobre, 14:30"), local time. `/etc/localtime` links
+/// into `/usr/share/zoneinfo`, which the Landlock ruleset grants.
+#[must_use]
+pub fn format_time(seconds: i64) -> String {
+    let Ok(time) = jiff::Timestamp::from_second(seconds)
+        .map(|time| time.to_zoned_datetime(jiff::tz::TimeZone::system()))
+    else {
+        return String::new();
+    };
+    format!("{} {}, {}", time.day(), month_name(time.month()), time.strftime("%H:%M"))
 }
 
 /// The flat (identifier, label, ...) action list a notice is sent with.
 #[must_use]
-pub fn actions(notice: &Notice, t: &Texts) -> Vec<&'static str> {
+pub fn actions(notice: &Notice) -> Vec<(&'static str, String)> {
     match notice {
-        Notice::Ready { .. } => vec![ACTION_APPLY, t.restart, ACTION_LATER, t.later],
-        Notice::Running { .. } => vec![ACTION_GO_BACK, t.go_back],
-        Notice::Security { until: None, .. } => vec![ACTION_POSTPONE, t.postpone],
+        Notice::Ready { .. } => vec![(ACTION_APPLY, restart()), (ACTION_LATER, later())],
+        Notice::Running { .. } => vec![(ACTION_GO_BACK, go_back())],
+        Notice::Security { until: None, .. } => vec![(ACTION_POSTPONE, postpone())],
         Notice::Security { until: Some(_), .. } | Notice::SecurityApplies { .. } => vec![],
     }
-}
-
-/// The locale of the session: `LC_ALL`, then `LC_MESSAGES`, then `LANG`.
-#[must_use]
-pub fn texts(locale: Option<&str>) -> &'static Texts {
-    if locale.is_some_and(|locale| locale.starts_with("it")) { &IT } else { &EN }
-}
-
-#[must_use]
-pub fn session_locale() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
 }
 
 #[cfg(test)]
@@ -88,23 +101,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn italian_for_an_italian_session_english_otherwise() {
-        assert_eq!(texts(Some("it_IT.UTF-8")).later, "Più tardi");
-        assert_eq!(texts(Some("de_DE.UTF-8")).later, "Later");
-        assert_eq!(texts(None).restart, "Restart to update");
-    }
-
-    #[test]
-    fn italian_texts_exist_for_every_security_string() {
-        let (en, it) = (texts(None), texts(Some("it_IT")));
-        for (english, italian) in [(en.security_title, it.security_title), (en.security_body, it.security_body), (en.postpone, it.postpone), (en.postponed_until, it.postponed_until)] {
-            assert!(!italian.is_empty() && italian != english, "{italian}");
-        }
-        assert_eq!(it.postpone, "Rimanda");
-        assert!(it.postponed_until.contains("{time}") && en.postponed_until.contains("{time}"));
-        // Local time: the day and hour depend on the zone, the month and the shape do not.
-        let local = jiff::Timestamp::from_second(1_790_604_800).expect("in range").to_zoned_datetime(jiff::tz::TimeZone::system());
+    fn english_defaults_match_expected_copy() {
+        assert_eq!(later(), "Later");
+        assert_eq!(restart(), "Restart to update");
+        assert_eq!(postpone(), "Postpone");
+        assert!(postponed_until("14:30").contains("14:30"));
+        assert_eq!(running_body("1.0", "2026-10-28"), "Version 1.0 of 2026-10-28 is now running.");
+        let local = jiff::Timestamp::from_second(1_790_604_800)
+            .expect("in range")
+            .to_zoned_datetime(jiff::tz::TimeZone::system());
         let (day, hour) = (local.day(), local.strftime("%H:%M"));
-        assert_eq!((en.time(1_790_604_800), it.time(1_790_604_800)), (format!("{day} September, {hour}"), format!("{day} settembre, {hour}")));
+        assert_eq!(format_time(1_790_604_800), format!("{day} September, {hour}"));
     }
 }

@@ -216,7 +216,11 @@ mod tests {
         let mut notices = Notices::default();
         let notice = notices.due(&staged, Some("sha256:a")).expect("a security digest");
         assert_eq!(notice, Notice::Security { digest: "sha256:b".into(), until: None });
-        assert_eq!(crate::text::actions(&notice, crate::text::texts(None)), vec![ACTION_POSTPONE, "Postpone"], "no open-ended Later");
+        assert_eq!(
+            crate::text::actions(&notice),
+            vec![(ACTION_POSTPONE, "Postpone".to_string())],
+            "no open-ended Later"
+        );
         assert_eq!(notices.due(&staged, Some("sha256:a")), None, "once per session");
         assert_eq!(Notices::new(Some("sha256:b".into())).due(&staged, Some("sha256:a")), None, "and never in a later one");
     }
@@ -228,8 +232,7 @@ mod tests {
         let mut notices = Notices::new(Some("sha256:s1".into()));
         let notice = notices.due(&staged, Some("sha256:a")).expect("S2 installs at the next shutdown");
         assert_eq!(notice, Notice::SecurityApplies { digest: "sha256:s2".into() });
-        let t = crate::text::texts(None);
-        assert!(crate::text::actions(&notice, t).is_empty(), "no postpone offer");
+        assert!(crate::text::actions(&notice).is_empty(), "no postpone offer");
         assert_eq!(notices.invoked(":1.1", 1, ACTION_POSTPONE), None);
         assert_eq!(notices.due(&staged, Some("sha256:a")), None, "once per digest");
     }
@@ -240,7 +243,7 @@ mod tests {
         security(&mut locked, true);
         let notice = Notices::default().due(&locked, Some("sha256:a")).expect("a postponed digest");
         assert_eq!(notice, Notice::Security { digest: "sha256:b".into(), until: Some(1_790_604_800) });
-        assert!(crate::text::actions(&notice, crate::text::texts(None)).is_empty());
+        assert!(crate::text::actions(&notice).is_empty());
     }
 
     #[test]
@@ -250,7 +253,13 @@ mod tests {
         locked.automatic_security_updates = false;
         let notice = Notices::default().due(&locked, Some("sha256:a")).expect("the UT11 notice");
         assert_eq!(notice, Notice::Ready { digest: "sha256:b".into() });
-        assert_eq!(crate::text::actions(&notice, crate::text::texts(None)), vec![ACTION_APPLY, "Restart to update", ACTION_LATER, "Later"]);
+        assert_eq!(
+            crate::text::actions(&notice),
+            vec![
+                (ACTION_APPLY, "Restart to update".to_string()),
+                (ACTION_LATER, "Later".to_string()),
+            ]
+        );
     }
 
     #[test]

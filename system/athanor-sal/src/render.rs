@@ -791,6 +791,26 @@ pub fn paint<C: Canvas>(
                     let at = (x, r.y + (r.h - layout.height()) / 2.0);
                     draw_text(ctx, resources, layout, at, t.text)?;
                 }
+                if let Some(accel_layout) = &widget.accel_text {
+                    let end_arrow = match mark {
+                        Some(Mark::Submenu(_)) => t.gap + size.0,
+                        _ => 0.0,
+                    };
+                    let ax = if ui.rtl {
+                        inner.x + end_arrow
+                    } else {
+                        inner.x + inner.w - end_arrow - accel_layout.width()
+                    };
+                    let ay = r.y + (r.h - accel_layout.height()) / 2.0;
+                    draw_text(
+                        ctx,
+                        resources,
+                        accel_layout,
+                        (ax, ay),
+                        // The label's own ink: a dimmed one fell below 4.5:1 (doc_accessibility).
+                        t.text,
+                    )?;
+                }
             }
             Kind::TitleBar => {
                 ctx.set_paint(color(t.title_bar));
@@ -1154,9 +1174,8 @@ pub fn paint<C: Canvas>(
         if focus == Some(id) && ui.quiet_focus != Some(id) {
             // A list row's and a menu item's ring stays inside it, where the list's or menu's
             // edge and a scroll's viewport do not cut it. A tile's follows its larger corners.
-            let parent = ui.widgets[id].parent.map(|p| &ui.widgets[p].kind);
             let inside = matches!(ui.widgets[id].kind, Kind::ListRow(_))
-                || matches!(parent, Some(Kind::Menu));
+                || crate::focus::menu_of(ui, id).is_some();
             let (outset, radius) = if inside {
                 (-t.focus_width / 2.0 - 1.0, t.radius - 1.0)
             } else if matches!(ui.widgets[id].kind, Kind::Tile(_)) {
