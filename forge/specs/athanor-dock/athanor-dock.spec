@@ -55,8 +55,13 @@ python3 -B forge/scripts/check_shim_link_order.py --without-gtk target/release/a
 * Wed Dec 09 2026 Athanor Forge <forge@athanor.os> - 1.0.0-13
 - The dock is drawn with athanor-sal (doc_bar.md, BR7; #1585): the GTK dock, its gtk feature
   and its GTK, GDK and gtk4-layer-shell dependencies are gone, and %check fails when a GTK
-  library is in the binary's DT_NEEDED. The unit, the preset and the package's files are
-  unchanged.
+  library is in the binary's DT_NEEDED. It requires the interface font (athanor-calmo) and the
+  symbolic icons (adwaita-icon-theme) in place of gtk4 and gtk4-layer-shell, and builds against
+  fontconfig and libxkbcommon in place of gtk4-devel and gtk4-layer-shell-devel.
+- The unit sets no GSK_RENDERER and takes the bar's confinement: MemoryDenyWriteExecute=yes,
+  SystemCallFilter=@system-service without @mount, and RestrictAddressFamilies=AF_UNIX
+  without AF_NETLINK. Landlock no longer grants writes to /tmp or the DRM nodes. The preset
+  and the package's files are unchanged.
 
 * Sat Nov 07 2026 Athanor Forge <forge@athanor.os> - 1.0.0-12
 - Landlock grants the dock's writes by descriptors athanor_unit::dirs opened and checked
