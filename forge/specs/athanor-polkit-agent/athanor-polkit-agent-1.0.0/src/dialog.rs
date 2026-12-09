@@ -4,8 +4,9 @@
 //!
 //! The dialog is an `alert-dialog` named "Authentication required", with the action's message
 //! as its description. In order: the action's icon, the heading, the message, the program when
-//! polkitd names it, the identity (a drop-down when polkit offers more than one), the trusted password
-//! field or, for an echo-on prompt, a visible field, PAM's information line (the fingerprint
+//! polkitd names it, the identity (a drop-down when polkit offers more than one), PAM's prompt
+//! as the label of the field under it, the trusted password field or, for an echo-on prompt, a
+//! visible field, PAM's information line (the fingerprint
 //! state among others), announced at polite priority, PAM's error and the agent's own refusals
 //! in an alert, announced at once, the keyboard layout, a "Details" check that shows the action
 //! id and the command line, then Cancel and Authenticate. Every text that comes from polkitd,
@@ -92,6 +93,8 @@ impl View {
 pub struct Widgets {
     /// The drop-down of the identities, when more than one is offered.
     pub identity: Option<WidgetId>,
+    /// PAM's prompt, the label of the field that answers it, as the greeter shows it.
+    pub question: WidgetId,
     /// The trusted password field, for `PAM_PROMPT_ECHO_OFF`.
     pub secret: WidgetId,
     /// The visible field, for `PAM_PROMPT_ECHO_ON`.
@@ -226,6 +229,8 @@ pub fn dialog(view: &View, icon: Option<Image>) -> (Ui, Widgets) {
             Some(ui.drop_down(island, &tr("Identity"), &names, view.selected))
         }
     };
+    let question = wrapped(&mut ui, island, "", NOTE_LINES);
+    ui.set_visible(question, false);
     let secret = ui.trusted_password(island, &tr("Password"));
     let visible = ui.field(island, "", "");
     ui.set_visible(visible, false);
@@ -260,6 +265,7 @@ pub fn dialog(view: &View, icon: Option<Image>) -> (Ui, Widgets) {
     ui.layout();
     let widgets = Widgets {
         identity,
+        question,
         secret,
         visible,
         info,
@@ -284,7 +290,11 @@ impl Widgets {
             Prompt::Secret => (self.secret, self.visible, tr("Password")),
             Prompt::Visible => (self.visible, self.secret, tr("Answer")),
         };
-        ui.set_accessible_name(shown, Some(if name.is_empty() { &fallback } else { name }));
+        let name = if name.is_empty() { &fallback } else { name };
+        // Seen as the field's label, and heard as its name.
+        ui.set_text(self.question, name);
+        ui.set_visible(self.question, true);
+        ui.set_accessible_name(shown, Some(name));
         ui.set_visible(hidden, false);
         ui.set_visible(shown, true);
         ui.set_focus(Some(shown));
@@ -510,7 +520,11 @@ mod tests {
     #[test]
     fn a_prompt_shows_its_field_named_by_pams_text() {
         let (mut ui, widgets) = dialog(&view(&["ada"]), None);
+        assert!(!ui.is_visible(widgets.question), "no label before PAM asks");
         widgets.prompt(&mut ui, Prompt::Visible, "One-time code: ");
+        assert!(ui.is_visible(widgets.question));
+        assert!(matches!(&ui.widget(widgets.question).kind,
+            Kind::Label(text) if text == "One-time code"));
         assert_eq!(widgets.field(&ui), (widgets.visible, Prompt::Visible));
         assert!(!ui.is_visible(widgets.secret));
         assert_eq!(ui.focus(), Some(widgets.visible));

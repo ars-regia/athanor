@@ -14,12 +14,15 @@
 //! section 3.5). Sal does not tell which output a surface entered, so the dialog's own output
 //! is dimmed behind it too. The dialog's first attempt starts with it, so that PAM's
 //! information and a `SUCCESS` that asks nothing (a fingerprint) come at once. Enter in the
-//! field, or Authenticate, answers the waiting prompt (`dialog::submit`); after a failed or
-//! broken attempt it starts a new one, whose prompt the typed text then answers. Escape or
-//! Cancel dismisses the dialog: polkitd is told `Cancelled`, or `Failed` once an attempt failed
-//! (plan, section 3.3), and the attempt's connection closes before any answer, which polkit's
-//! patched helper counts as no failure (`Patch1`, T8). The helper's `SUCCESS` completes the
-//! request; it grants nothing (plan, section 1, item 2).
+//! field, or Authenticate, answers the waiting prompt (`dialog::submit`), or the next prompt when
+//! none waits yet; once an answer is written it does nothing until the helper asks again
+//! ([`Turn`]). After a failed or broken attempt it starts a new one, whose prompt the typed text
+//! then answers. A failed attempt keeps PAM's own error and information (pam_faillock's lockout
+//! is information), and says the agent's generic error only when PAM sent none. Escape or Cancel dismisses the dialog:
+//! polkitd is told `Cancelled`, or `Failed` once an attempt failed (plan, section 3.3), and the
+//! attempt's connection closes; closed before an answer, polkit's patched helper counts it as no
+//! failure (`Patch1`, T8), and an answer already written counts as PAM counts it. The helper's
+//! `SUCCESS` completes the request; it grants nothing (plan, section 1, item 2).
 //!
 //! **While locked** nothing is current (T5): a shown dialog closes and its attempt ends, and the
 //! request waits at the front until the session is unlocked.
@@ -27,7 +30,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use athanor_sal::{Application, Event, IconTheme, Image, Shell, SurfaceId};
+use athanor_sal::{Application, Event, IconTheme, Image, Shell, SurfaceId, Ui};
 use athanor_unit::notify;
 use calloop::ping::Ping;
 
@@ -41,11 +44,61 @@ use crate::source::Watch;
 
 /// The icon theme the action's icon is looked up in, `hicolor` after it.
 const ICON_THEME: &str = "Adwaita";
+/// Where the icon is looked up: the system's directories alone, which only root writes. The
+/// user's (`~/.icons`, `$XDG_DATA_HOME/icons`) and `$XDG_DATA_DIRS` are not read, so a process
+/// of the same uid cannot have a file of its choosing decoded in the process that holds the
+/// password.
+const ICON_ROOTS: [&str; 2] = ["/usr/share/icons", "/usr/share/pixmaps"];
 /// The scale the icon is read at, so that it stays sharp on an output scaled up to 2.
 const ICON_SCALE: u16 = 2;
 /// The fallback icon shipped with the crate (plan, section 3.5): `data/authentication.svg`
 /// rasterised at 96 px.
 const FALLBACK: &[u8] = include_bytes!("../data/authentication.png");
+
+/// When Enter's text goes to the helper (plan, section 3.4): to the prompt that waits, or to
+/// the next one when Enter came before it; never to a prompt that comes after an answer was
+/// written, which waits for Enter again.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Turn {
+    /// Enter came before the prompt: the prompt takes the field's text.
+    pending: bool,
+    /// An answer was written and the helper has not asked again.
+    answered: bool,
+}
+
+impl Turn {
+    /// Enter or Authenticate on an attempt: answers the prompt that waits, or arms the next one.
+    /// Nothing while the answer written last waits for the helper.
+    fn enter(&mut self, ui: &mut Ui, widgets: &Widgets, attempt: &mut Attempt) {
+        if !self.answered {
+            self.pending = true;
+            self.answer(ui, widgets, attempt);
+        }
+    }
+
+    /// The helper asked for a secret: the field's text answers it if Enter came before.
+    fn secret_prompt(&mut self, ui: &mut Ui, widgets: &Widgets, attempt: &mut Attempt) {
+        self.answered = false;
+        self.answer(ui, widgets, attempt);
+    }
+
+    /// The helper asked for a visible answer: what was typed went into the secret field, never
+    /// into a visible answer, so it waits for Enter.
+    fn visible_prompt(&mut self) {
+        *self = Turn::default();
+    }
+
+    fn answer(&mut self, ui: &mut Ui, widgets: &Widgets, attempt: &mut Attempt) {
+        if !self.pending {
+            return;
+        }
+        let result = dialog::submit(ui, widgets, attempt);
+        if result != Err(AnswerError::NotAsked) {
+            self.pending = false;
+        }
+        self.answered = result.is_ok();
+    }
+}
 
 /// The dialog of the current request.
 struct Shown {
@@ -55,8 +108,9 @@ struct Shown {
     identities: Vec<Identity>,
     selected: usize,
     attempt: Option<Attempt>,
-    /// The user asked to authenticate before the prompt came: the prompt takes the field's text.
-    pending: bool,
+    turn: Turn,
+    /// PAM sent an error in this attempt: a failure keeps it in place of the generic text.
+    pam_error: bool,
     /// An attempt of this request failed: a dismissal answers `Failed`.
     failed: bool,
 }
@@ -100,7 +154,7 @@ impl Agent {
             registered: false,
             uid: nix::unistd::getuid().as_raw(),
             socket: PathBuf::from(helper::SOCKET),
-            icons: IconTheme::system(ICON_THEME),
+            icons: IconTheme::new(ICON_ROOTS.iter().map(PathBuf::from).collect(), ICON_THEME),
         }
     }
 
@@ -252,7 +306,8 @@ impl Agent {
                 identities: choice.identities,
                 selected: choice.selected,
                 attempt: None,
-                pending: false,
+                turn: Turn::default(),
+                pam_error: false,
                 failed: false,
             });
             self.start_attempt(shell);
@@ -283,6 +338,7 @@ impl Agent {
         if shown.attempt.take().is_some() {
             self.watch.release();
         }
+        shown.pam_error = false;
         let (Some(identity), Some(request)) =
             (shown.identities.get(shown.selected), self.queue.current())
         else {
@@ -294,7 +350,7 @@ impl Agent {
             Ok(attempt) => shown.attempt = Some(attempt),
             Err(error) => {
                 eprintln!("<3>athanor-polkit-agent: cannot reach polkit's helper: {error}");
-                shown.pending = false;
+                shown.turn = Turn::default();
                 if let Some(ui) = shown.dialog.and_then(|dialog| shell.ui_mut(dialog)) {
                     shown.widgets.error(
                         ui,
@@ -311,25 +367,18 @@ impl Agent {
         let Some(shown) = &mut self.shown else {
             return;
         };
-        shown.pending = true;
-        if shown.attempt.is_none() {
-            self.start_attempt(shell);
-        }
-        self.answer_pending(shell);
-    }
-
-    fn answer_pending(&mut self, shell: &mut Shell) {
-        let Some(shown) = self.shown.as_mut().filter(|shown| shown.pending) else {
-            return;
-        };
-        let (Some(attempt), Some(ui)) = (
-            &mut shown.attempt,
-            shown.dialog.and_then(|dialog| shell.ui_mut(dialog)),
-        ) else {
-            return;
-        };
-        if dialog::submit(ui, &shown.widgets, attempt) != Err(AnswerError::NotAsked) {
-            shown.pending = false;
+        let ui = shown.dialog.and_then(|dialog| shell.ui_mut(dialog));
+        match (&mut shown.attempt, ui) {
+            (Some(attempt), Some(ui)) => shown.turn.enter(ui, &shown.widgets, attempt),
+            (Some(_), None) => {}
+            (None, _) => {
+                // The new attempt's first prompt takes the field's text.
+                shown.turn = Turn {
+                    pending: true,
+                    answered: false,
+                };
+                self.start_attempt(shell);
+            }
         }
     }
 
@@ -346,30 +395,35 @@ impl Agent {
             match (event, ui) {
                 (HelperEvent::SecretPrompt(text), Some(ui)) => {
                     shown.widgets.prompt(ui, Prompt::Secret, &text);
-                    self.answer_pending(shell);
+                    if let Some(attempt) = &mut shown.attempt {
+                        shown.turn.secret_prompt(ui, &shown.widgets, attempt);
+                    }
                 }
                 (HelperEvent::VisiblePrompt(text), Some(ui)) => {
-                    // What was typed went into the secret field, never into a visible answer.
-                    shown.pending = false;
+                    shown.turn.visible_prompt();
                     shown.widgets.prompt(ui, Prompt::Visible, &text);
                 }
-                (HelperEvent::Error(text), Some(ui)) => shown.widgets.error(ui, &text),
+                (HelperEvent::Error(text), Some(ui)) => {
+                    shown.pam_error = true;
+                    shown.widgets.error(ui, &text);
+                }
                 (HelperEvent::Info(text), Some(ui)) => shown.widgets.info(ui, &text),
                 (HelperEvent::Ended(Outcome::Completed), _) => {
                     return self.finish(shell, Answer::Completed);
                 }
                 (HelperEvent::Ended(outcome), ui) => {
                     shown.attempt = None;
-                    shown.pending = false;
+                    shown.turn = Turn::default();
                     self.watch.release();
-                    let said = if outcome == Outcome::Failed {
-                        shown.failed = true;
-                        tr("Sorry, that did not work. Try again.")
-                    } else {
-                        tr("The authentication did not finish. Try again.")
-                    };
-                    if let Some(ui) = ui {
-                        shown.widgets.info(ui, "");
+                    shown.failed |= outcome == Outcome::Failed;
+                    // PAM's own words stay: its error, and its information, through which
+                    // pam_faillock says a lockout (`faillock_message`, `pam_info`; ADR-0090).
+                    if let Some(ui) = ui.filter(|_| !shown.pam_error) {
+                        let said = if outcome == Outcome::Failed {
+                            tr("Sorry, that did not work. Try again.")
+                        } else {
+                            tr("The authentication did not finish. Try again.")
+                        };
                         shown.widgets.error(ui, &said);
                     }
                     return;
@@ -393,7 +447,7 @@ impl Agent {
             return;
         }
         shown.selected = selected;
-        shown.pending = false;
+        shown.turn = Turn::default();
         let (field, _) = shown.widgets.field(ui);
         ui.set_field_text(field, "");
         shown.widgets.info(ui, "");
@@ -510,5 +564,125 @@ impl Application for Agent {
                     .layout(ui, layout.as_ref().map(|(_, name)| name.as_str()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// What the helper received since the last read, waiting at most 200 ms for it.
+    fn received(helper: &mut UnixStream) -> Vec<u8> {
+        helper
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .expect("timeout");
+        let mut got = vec![0; 4096];
+        match helper.read(&mut got) {
+            Ok(n) => got.truncate(n),
+            Err(_) => got.clear(),
+        }
+        got
+    }
+
+    /// The helper's prompt `line` reaching the agent, as `step` handles a secret prompt.
+    fn prompt(
+        turn: &mut Turn,
+        ui: &mut Ui,
+        w: &Widgets,
+        a: &mut Attempt,
+        helper: &mut UnixStream,
+        line: &[u8],
+    ) {
+        helper.write_all(line).expect("prompt");
+        assert!(matches!(a.step(), Some(HelperEvent::SecretPrompt(_))));
+        turn.secret_prompt(ui, w, a);
+    }
+
+    #[test]
+    fn a_second_enter_does_not_answer_the_next_prompt_with_the_field() {
+        let view = View::new("m", "a", None, None, &["ada"], 0);
+        let (mut ui, w) = dialog::dialog(&view, None);
+        let (client, mut helper) = UnixStream::pair().expect("socket pair");
+        let mut attempt =
+            Attempt::over(client, "ada", &Cookie::new("c00k1e".to_owned())).expect("attempt");
+        assert_eq!(received(&mut helper), b"ada\nc00k1e\n");
+        // `authenticate` before the attempt's first prompt.
+        let mut turn = Turn {
+            pending: true,
+            answered: false,
+        };
+
+        ui.set_field_text(w.secret, "first");
+        prompt(
+            &mut turn,
+            &mut ui,
+            &w,
+            &mut attempt,
+            &mut helper,
+            b"PAM_PROMPT_ECHO_OFF Password: \n",
+        );
+        assert_eq!(received(&mut helper), b"first\n");
+
+        // Enter twice while the helper has not asked again, then its second prompt: nothing is
+        // written until Enter comes after it.
+        ui.set_field_text(w.secret, "half");
+        turn.enter(&mut ui, &w, &mut attempt);
+        turn.enter(&mut ui, &w, &mut attempt);
+        prompt(
+            &mut turn,
+            &mut ui,
+            &w,
+            &mut attempt,
+            &mut helper,
+            b"PAM_PROMPT_ECHO_OFF Code: \n",
+        );
+        assert_eq!(
+            received(&mut helper),
+            b"",
+            "the second prompt was answered unasked"
+        );
+        assert_eq!(ui.password_text(w.secret), Some("half"), "the text stays");
+
+        ui.set_field_text(w.secret, "123456");
+        turn.enter(&mut ui, &w, &mut attempt);
+        assert_eq!(received(&mut helper), b"123456\n");
+    }
+
+    #[test]
+    fn a_refused_answer_lets_enter_again_and_a_visible_prompt_waits() {
+        let view = View::new("m", "a", None, None, &["ada"], 0);
+        let (mut ui, w) = dialog::dialog(&view, None);
+        let (client, mut helper) = UnixStream::pair().expect("socket pair");
+        let mut attempt =
+            Attempt::over(client, "ada", &Cookie::new("c00k1e".to_owned())).expect("attempt");
+        received(&mut helper);
+        let mut turn = Turn::default();
+        prompt(
+            &mut turn,
+            &mut ui,
+            &w,
+            &mut attempt,
+            &mut helper,
+            b"PAM_PROMPT_ECHO_OFF Password: \n",
+        );
+        assert_eq!(received(&mut helper), b"", "no Enter yet");
+
+        ui.set_field_text(w.secret, &"a".repeat(511));
+        turn.enter(&mut ui, &w, &mut attempt);
+        assert_eq!(turn, Turn::default(), "a refused answer is not an answer");
+        ui.set_field_text(w.secret, "right");
+        turn.enter(&mut ui, &w, &mut attempt);
+        assert_eq!(received(&mut helper), b"right\n");
+
+        turn.visible_prompt();
+        assert_eq!(
+            turn,
+            Turn::default(),
+            "a visible prompt is never answered unasked"
+        );
     }
 }
