@@ -393,6 +393,10 @@ class AllowList(unittest.TestCase):
         cases = {
             "client.capture_pixels(id)": ("athanor-launcher", {toplevel, copy}, {output}),
             "client.capture_outputs()": ("athanor-portal", {output, copy}, {toplevel}),
+            # The workspace's capture falls back to its windows' (doc_overview.md OV32).
+            "client.workspace_controls()?.capture_workspace(id)": (
+                "athanor-overview", {toplevel, copy, "athanor_workspace_manager_v1"}, {output},
+            ),
         }
         for call, (name, binds, never) in cases.items():
             with self.subTest(call):
@@ -420,7 +424,7 @@ class AllowList(unittest.TestCase):
         # A new entry point cannot open the gap of #1575 again.
         src = ROOT / verify.CLIENT_CRATE / "src"
         found = 0
-        for where in (src / "capture.rs", src / "capture" / "outputs.rs"):
+        for where in (src / "capture.rs", src / "capture" / "outputs.rs", src / "workspace_controls.rs"):
             for name in re.findall(r"^\s*pub (?:async )?fn (capture\w*)", where.read_text(), re.M):
                 found += 1
                 with self.subTest(name):
@@ -429,7 +433,7 @@ class AllowList(unittest.TestCase):
                     self.assertTrue(
                         any(p.search(call) for p in patterns if not isinstance(p, tuple)), call
                     )
-        self.assertGreaterEqual(found, 3)
+        self.assertGreaterEqual(found, 4)
 
     def test_the_window_actions_count_only_for_a_target_that_acts(self):
         # The client binds the window actions at the first action of `Client::window_actions`

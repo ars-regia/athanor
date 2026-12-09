@@ -3329,7 +3329,8 @@ INSTALL = {"install", "%{__install}", "%__install", "/usr/bin/install"}
 COPY = {"cp", "%{__cp}", "%__cp", "/usr/bin/cp"}
 # A file of a path dependency that one public call alone enters counts for a target only when
 # code outside that crate makes the call, written as a method or as a path: athanor-sulphur-
-# client binds the capture globals of a window at the first `Client::capture` or `Client::capture_pixels`, those of the outputs at the first `Client::capture_outputs`, the window actions at the
+# client binds the capture globals of a window at the first `Client::capture`, `Client::capture_pixels` or
+# `WorkspaceControls::capture_workspace`, which falls back to its windows' captures, those of the outputs at the first `Client::capture_outputs`, the window actions at the
 # first action of `Client::window_actions`, the keyboard group at the first
 # `Client::watch_keyboard_group`, athanor-sulphur's touchpad switch at the first
 # `Client::watch_touchpad`, its accessibility manager at the first
@@ -3351,7 +3352,7 @@ COPY = {"cp", "%{__cp}", "%__cp", "/usr/bin/cp"}
 # for every target.
 ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
              ("system/athanor-sulphur-client",
-              re.compile(r"\.\s*capture(?:_pixels)?\b|::\s*capture(?:_pixels)?\b(?!\s*::)")),
+              re.compile(r"\.\s*capture(?:_pixels|_workspace)?\b|::\s*capture(?:_pixels|_workspace)?\b(?!\s*::)")),
              "system/athanor-sulphur-client/src/capture/outputs.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*capture_outputs\b|::\s*capture_outputs\b(?!\s*::)")),
