@@ -2645,9 +2645,7 @@ impl Ui {
             | Kind::MenuEntry { .. }
             | Kind::IconButton { .. }
             | Kind::LabelledButton { .. } => true,
-            Kind::Button(_) => widget
-                .parent
-                .is_some_and(|p| matches!(self.widgets[p].kind, Kind::Menu)),
+            Kind::Button(_) => focus::menu_of(self, id).is_some(),
             _ => false,
         }
     }
@@ -3989,9 +3987,7 @@ impl Ui {
     /// The menu the focus is in, or the first visible one when nothing has the focus.
     fn menu(&self) -> Option<WidgetId> {
         match self.focus {
-            Some(id) => self.widgets[id]
-                .parent
-                .filter(|&p| matches!(self.widgets[p].kind, Kind::Menu)),
+            Some(id) => focus::menu_of(self, id),
             None => self
                 .ids()
                 .find(|&id| matches!(self.widgets[id].kind, Kind::Menu) && self.is_visible(id)),

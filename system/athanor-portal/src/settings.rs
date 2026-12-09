@@ -92,12 +92,12 @@ pub fn parse_hex(text: &str) -> Option<Rgb> {
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let component = |at: usize| {
-        u8::from_str_radix(&digits[at..at + 2], 16)
+    let component = |at: std::ops::Range<usize>| {
+        u8::from_str_radix(digits.get(at)?, 16)
             .ok()
             .map(|value| f64::from(value) / 255.0)
     };
-    Some((component(0)?, component(2)?, component(4)?))
+    Some((component(0..2)?, component(2..4)?, component(4..6)?))
 }
 
 /// Whether `namespace` is one a `ReadAll` with `patterns` asks for: every namespace when the
