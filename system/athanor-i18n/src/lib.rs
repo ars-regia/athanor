@@ -399,9 +399,27 @@ fn system_locale_var(system_locale_conf: Option<&str>, key: &str) -> Option<Stri
     })
 }
 
+/// Whether `name` is a locale name as glibc forms a catalog directory from it: a language of two
+/// or three ASCII letters, then optionally `_` and a territory of two or three ASCII letters or
+/// digits (`it`, `it_IT`, `pt_BR`, `es_419`). Anything else names no catalog: a name from the
+/// environment is joined to the locale directory, and an absolute path or `..` would leave it.
+fn is_language_name(name: &str) -> bool {
+    let (language, territory) = match name.split_once('_') {
+        Some((language, territory)) => (language, Some(territory)),
+        None => (name, None),
+    };
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && territory.is_none_or(|territory| {
+            (2..=3).contains(&territory.len())
+                && territory.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
 fn push_expanded(locale: &str, out: &mut Vec<String>) {
     let base = locale.split(['.', '@']).next().unwrap_or("");
-    if base.is_empty() || base == "C" || base == "POSIX" {
+    // Skipped as a language with no catalog is: `C` and `POSIX` are handled by the callers.
+    if !is_language_name(base) {
         return;
     }
     if !out.iter().any(|existing| existing == base) {
@@ -732,6 +750,75 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn a_language_that_is_not_a_locale_name_is_skipped() {
+        for bad in [
+            "/var/tmp/x",
+            "../x",
+            "it/../../x",
+            "it_IT/x",
+            "it_",
+            "_IT",
+            "i",
+            "it_I",
+        ] {
+            let pairs = [("LANG", "en_US.UTF-8"), ("LANGUAGE", bad)];
+            // Skipped: at most LANG's own names are left (`../x` has no name before its dot).
+            let found = languages(env_from(&pairs), None);
+            assert!(found.is_empty() || found == ["en_US", "en"], "LANGUAGE={bad}: {found:?}");
+            let pairs = [("LC_ALL", bad)];
+            let env = env_from(&pairs);
+            assert!(languages(&env, None).is_empty(), "LC_ALL={bad}");
+            assert!(time_languages(&env, None).is_empty(), "LC_ALL={bad}");
+        }
+        let env = env_from(&[("LANG", "it_IT.UTF-8"), ("LANGUAGE", "/var/tmp/x:de")]);
+        assert_eq!(languages(env, None), vec!["de"]);
+    }
+
+    #[test]
+    fn a_locale_name_still_names_its_catalogs() {
+        for (locale, expected) in [
+            ("it", vec!["it"]),
+            ("it_IT.UTF-8", vec!["it_IT", "it"]),
+            ("pt_BR", vec!["pt_BR", "pt"]),
+            ("sr@latin", vec!["sr"]),
+            ("es_419.UTF-8", vec!["es_419", "es"]),
+            ("ckb_IQ", vec!["ckb_IQ", "ckb"]),
+        ] {
+            assert_eq!(
+                languages(env_from(&[("LANG", locale)]), None),
+                expected,
+                "{locale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_catalog_outside_the_locale_directory_is_never_read() {
+        let root = std::env::temp_dir().join(format!("athanor-i18n-escape-{}", std::process::id()));
+        let outside = root.join("outside/LC_MESSAGES");
+        std::fs::create_dir_all(&outside).expect("fixture");
+        std::fs::create_dir_all(root.join("locale")).expect("fixture");
+        std::fs::write(
+            outside.join("demo.mo"),
+            mo_bytes("he", &[("Hello", "Shalom")]),
+        )
+        .expect("fixture");
+        let language = root.join("outside").to_string_lossy().into_owned();
+        let pairs = [("LANG", "it_IT.UTF-8"), ("LANGUAGE", language.as_str())];
+        let catalog = Catalog::find_for_category(
+            &root.join("locale"),
+            "demo",
+            env_from(&pairs),
+            None,
+            Category::Messages,
+        )
+        .expect("no catalog is an empty one");
+        assert_eq!(catalog.tr("Hello"), "Hello");
+        assert!(!catalog.is_rtl());
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     #[test]
