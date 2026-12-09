@@ -638,6 +638,7 @@ dependencies = [
  "athanor-auth",
  "athanor-i18n",
  "athanor-sal",
+ "athanor-style",
  "athanor-trust-state",
  "athanor-unit",
  "calloop",

@@ -1,0 +1,269 @@
+//! The widgets of the lock surface that carries the field (doc_lock_and_prompts.md, LP6): the
+//! seal at the top end edge, the card with the user's initial and name, the field, the layout's
+//! chip and the notice, and the power actions at the bottom, laid out as the greeter's screen
+//! on Sal lays out its own, so that the trusted surfaces look alike. The other lock surfaces
+//! show the time and the date (`screen::lock_ui`).
+//!
+//! Suspend acts at once; Restart and Power Off ask in place first (LP6).
+
+use athanor_sal::{Align, FieldAidNames, IconTheme, Image, Kind, TextStyle, Ui, WidgetId, Wrap};
+use athanor_style::sal::size;
+use athanor_style::variant::Variant;
+use athanor_trust_state::Badge;
+
+use crate::account::Account;
+use crate::i18n::tr;
+use crate::logind::Power;
+use crate::look;
+
+/// The icon theme the image ships for release 1.0, as the greeter's; the seal is ours, in
+/// hicolor, which every theme inherits.
+pub const ICON_THEME: &str = "Adwaita";
+/// The seal's size, in logical pixels, as the greeter's.
+const SEAL_ICON: u16 = 24;
+/// The scale the seal is drawn at, whatever the output's: Sal scales it when it draws.
+const ICON_SCALE: u16 = 2;
+/// The most characters a line of the notice takes, and its most lines: PAM's text can be as
+/// long as the helper's line, 4096 bytes, and a lock surface whose widgets lay out larger than
+/// the output ends the run (`Application::lock_surface`).
+pub const NOTICE_CHARS: u32 = 40;
+pub const NOTICE_LINES: u32 = 4;
+
+/// What the lock shows of its user, and how: read once, at start.
+pub struct Face {
+    pub variant: Variant,
+    pub account: Option<Account>,
+    /// The seal's icon for each badge, in the order of [`badge_index`].
+    seals: [Option<Image>; 3],
+}
+
+impl Face {
+    pub fn new(variant: Variant, account: Option<Account>) -> Face {
+        let icons = IconTheme::system(ICON_THEME);
+        let symbolic = look::symbolic(variant);
+        let seals = [Badge::Check, Badge::Attention, Badge::Cross].map(|badge| {
+            let name = seal_icon(badge);
+            match icons.symbolic(name, SEAL_ICON, ICON_SCALE, &symbolic) {
+                Ok(image) => Some(image),
+                // A missing icon is a transparent pixel, logged: the seal keeps its place, and
+                // its words say what it backs.
+                Err(error) => {
+                    eprintln!("<4>athanor-lock: the icon {name} is missing: {error}");
+                    Image::from_rgba8(1, 1, vec![0; 4]).ok()
+                }
+            }
+        });
+        Face {
+            variant,
+            account,
+            seals,
+        }
+    }
+
+    fn seal(&self, badge: Badge) -> Option<Image> {
+        self.seals[badge_index(badge)].clone()
+    }
+}
+
+fn badge_index(badge: Badge) -> usize {
+    match badge {
+        Badge::Check => 0,
+        Badge::Attention => 1,
+        Badge::Cross => 2,
+    }
+}
+
+/// The seal's icon for `badge`, as the greeter's.
+fn seal_icon(badge: Badge) -> &'static str {
+    match badge {
+        Badge::Check => "athanor-seal-verified-symbolic",
+        Badge::Attention => "athanor-seal-attention-symbolic",
+        Badge::Cross => "athanor-seal-blocked-symbolic",
+    }
+}
+
+/// The seal's words and accessible name for `badge`, as the greeter's: it claims only what the
+/// badge backs.
+pub fn seal_words(badge: Badge) -> String {
+    match badge {
+        Badge::Check => tr("System image verified"),
+        Badge::Attention => tr("Not verified yet"),
+        Badge::Cross => tr("Update refused"),
+    }
+}
+
+/// The card's widgets on one surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Card {
+    /// `None` when not even a transparent pixel could be made for its icon.
+    pub seal: Option<WidgetId>,
+    pub seal_words: WidgetId,
+    pub field: WidgetId,
+    pub notice: WidgetId,
+    pub chip: WidgetId,
+    pub suspend: WidgetId,
+    pub restart: WidgetId,
+    pub power_off: WidgetId,
+    pub question: WidgetId,
+    pub confirm: WidgetId,
+    pub cancel: WidgetId,
+}
+
+/// What a click on the card asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    /// Do it now: Suspend, or a Restart or a Power Off confirmed.
+    Act(Power),
+    /// Ask first.
+    Ask(Power),
+    Cancel,
+}
+
+impl Card {
+    /// What a click on `widget` asks, while `asking` is the question shown.
+    pub fn click(&self, widget: WidgetId, asking: Option<Power>) -> Option<Click> {
+        if widget == self.suspend {
+            Some(Click::Act(Power::Suspend))
+        } else if widget == self.restart {
+            Some(Click::Ask(Power::Restart))
+        } else if widget == self.power_off {
+            Some(Click::Ask(Power::PowerOff))
+        } else if widget == self.confirm {
+            asking.map(Click::Act)
+        } else if widget == self.cancel {
+            Some(Click::Cancel)
+        } else {
+            None
+        }
+    }
+}
+
+/// A text at the type step `step`.
+pub fn style(step: size::Step) -> TextStyle {
+    TextStyle {
+        scale: step.scale,
+        weight: step.weight,
+        ..TextStyle::default()
+    }
+}
+
+/// `kind` centred across `parent`, between two empty ends.
+pub fn centred(ui: &mut Ui, parent: WidgetId, kind: Kind) -> WidgetId {
+    let line = ui.add(parent, Kind::CenterBox);
+    ui.inline(line, [0.0, 0.0]);
+    let id = ui.add(line, kind);
+    ui.inline(line, [0.0, 0.0]);
+    id
+}
+
+/// Adds the card to `ui`: the seal into `top_end`, the inline at the end of the surface's top
+/// line, and the card and the power row under what `ui` holds. The field is insensitive.
+pub fn add_card(
+    ui: &mut Ui,
+    top_end: WidgetId,
+    face: &Face,
+    badge: Badge,
+    layout: Option<&str>,
+) -> Card {
+    let seal = face
+        .seal(badge)
+        .map(|image| ui.image(top_end, image, f32::from(SEAL_ICON), ""));
+    let seal_words = ui.add(top_end, Kind::Label(String::new()));
+    ui.set_text_style(seal_words, style(size::CAPTION));
+
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    if let Some(account) = &face.account {
+        let initial = centred(ui, island, Kind::Label(account.initial.clone()));
+        ui.set_text_style(initial, style(size::TITLE_1));
+        let name = centred(ui, island, Kind::Label(account.name.clone()));
+        ui.set_text_style(name, style(size::TITLE_4));
+    }
+    ui.set_field_aid_names(FieldAidNames {
+        show: tr("Show Text"),
+        hide: tr("Hide Text"),
+        caps_lock: tr("Caps Lock is on"),
+        show_item: tr("Show Text"),
+    });
+    let field = ui.trusted_password(island, &tr("Password"));
+    ui.set_sensitive(field, false);
+    let chip = centred(ui, island, Kind::Label(String::new()));
+    ui.set_text_style(chip, style(size::CAPTION));
+    let notice = ui.add(island, Kind::Label(String::new()));
+    let mut wrap = Wrap::default();
+    wrap.max_width_chars = std::num::NonZeroU32::new(NOTICE_CHARS);
+    wrap.lines = std::num::NonZeroU32::new(NOTICE_LINES);
+    ui.set_wrap(notice, Some(wrap));
+
+    let row = ui.add(Ui::ROOT, Kind::Row);
+    ui.set_align(row, [Align::Fill, Align::End]);
+    let suspend = ui.add(row, Kind::Button(tr("Suspend")));
+    let restart = ui.add(row, Kind::Button(tr("Restart")));
+    let power_off = ui.add(row, Kind::Button(tr("Power Off")));
+    let question = ui.add(row, Kind::Label(String::new()));
+    let confirm = ui.add(row, Kind::Button(String::new()));
+    let cancel = ui.add(row, Kind::Button(tr("Cancel")));
+
+    let card = Card {
+        seal,
+        seal_words,
+        field,
+        notice,
+        chip,
+        suspend,
+        restart,
+        power_off,
+        question,
+        confirm,
+        cancel,
+    };
+    show_seal(ui, &card, face, badge);
+    show_layout(ui, &card, layout);
+    show_power(ui, &card, None);
+    card
+}
+
+/// The seal's icon, words and accessible name for `badge`.
+pub fn show_seal(ui: &mut Ui, card: &Card, face: &Face, badge: Badge) {
+    let words = seal_words(badge);
+    if let Some(seal) = card.seal {
+        ui.set_image(seal, face.seal(badge));
+        ui.set_text(seal, &words);
+    }
+    ui.set_text(card.seal_words, &words);
+}
+
+/// The chip's text: the active layout's name, hidden before the compositor names one.
+pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
+    ui.set_text(card.chip, layout.unwrap_or_default());
+    ui.set_visible(card.chip, layout.is_some());
+}
+
+/// The power row: the three actions, or the question of `asking` with its two answers, the
+/// focus on Cancel.
+pub fn show_power(ui: &mut Ui, card: &Card, asking: Option<Power>) {
+    for id in [card.suspend, card.restart, card.power_off] {
+        ui.set_visible(id, asking.is_none());
+    }
+    for id in [card.question, card.confirm, card.cancel] {
+        ui.set_visible(id, asking.is_some());
+    }
+    let (question, answer) = match asking {
+        Some(Power::Restart) => (tr("Restart now?"), tr("Restart")),
+        Some(Power::PowerOff) => (tr("Power off now?"), tr("Power Off")),
+        Some(Power::Suspend) | None => (String::new(), String::new()),
+    };
+    ui.set_text(card.question, &question);
+    ui.set_text(card.confirm, &answer);
+    if asking.is_some() {
+        ui.set_focus(Some(card.cancel));
+    }
+}
+
+/// What a refused power action shows in the notice.
+pub fn refused(power: Power) -> String {
+    match power {
+        Power::Suspend => tr("Suspend was refused"),
+        Power::Restart => tr("Restart was refused"),
+        Power::PowerOff => tr("Power off was refused"),
+    }
+}

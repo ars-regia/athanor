@@ -11,6 +11,8 @@ use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
+use athanor_lock::account::Account;
+use athanor_lock::card::Face;
 use athanor_lock::confine::confine;
 use athanor_lock::logind::{self, Report};
 use athanor_lock::screen::{Compositor, Screen};
@@ -34,6 +36,9 @@ fn main() -> ExitCode {
         );
     }
     athanor_lock::i18n::init();
+    // What the lock shows of its user, read once while the files are within reach: the variant
+    // of the user's appearance, never its accent, and the name from the passwd entry (LP6).
+    let face = Face::new(athanor_lock::look::variant(), Account::of_this_user());
     // Before any other thread, and failing closed: the lock never runs unconfined (LP15).
     if let Err(error) = confine(std::env::var_os("XDG_RUNTIME_DIR").as_deref()) {
         eprintln!(
@@ -63,7 +68,7 @@ fn main() -> ExitCode {
     }
     let lock = Lock {
         reports,
-        screen: Screen::new(calls, watch, SOCKET.into()),
+        screen: Screen::new(calls, watch, SOCKET.into(), face),
         ping,
         failure: None,
     };
@@ -128,9 +133,20 @@ impl Application for Lock {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: athanor_sal::Event) {
-        if let athanor_sal::Event::Activated(widget) = event {
-            self.screen.activated(&mut Sal(shell), surface, widget);
+        match event {
+            athanor_sal::Event::Activated(widget) => {
+                self.screen.activated(&mut Sal(shell), surface, widget);
+            }
+            athanor_sal::Event::Clicked(widget) => {
+                self.screen.clicked(&mut Sal(shell), surface, widget);
+            }
+            _ => {}
         }
+    }
+
+    fn layout_changed(&mut self, shell: &mut Shell) {
+        let name = shell.keyboard_layout().map(|(_, name)| name);
+        self.screen.layout_changed(&mut Sal(shell), name);
     }
 
     fn turn(&mut self, shell: &mut Shell) {
@@ -179,9 +195,10 @@ mod tests {
         let (_sender, reports) = channel();
         let (calls, _called) = tokio::sync::mpsc::unbounded_channel();
         let (_source, ping, watch) = Source::new().expect("source");
+        let face = Face::new(athanor_style::variant::Variant::Light, None);
         let mut lock = Lock {
             reports,
-            screen: Screen::new(calls, watch, SOCKET.into()),
+            screen: Screen::new(calls, watch, SOCKET.into(), face),
             ping,
             failure: None,
         };
