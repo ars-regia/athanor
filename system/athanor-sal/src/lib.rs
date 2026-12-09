@@ -42,12 +42,12 @@ pub use render::Error;
 /// Lays a `Ui` out and draws it off screen; the test that searches what drawing a password
 /// field leaves in memory calls it from outside the crate.
 #[doc(hidden)]
-pub use render::render;
+pub use render::{render, render_configured};
 pub use shortcut::{Shortcut, ShortcutCapture};
 pub use text::TextStyle;
 #[doc(hidden)]
 pub use text::glyph_runs;
-pub use theme::{Rgba, Theme, TitleBarStyle};
+pub use theme::{Backdrop, Rgba, Theme, TitleBarStyle};
 pub use tile::Tile;
 pub use wrap::Wrap;
 pub use widget::{
