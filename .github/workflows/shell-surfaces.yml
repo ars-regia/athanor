@@ -267,6 +267,8 @@ jobs:
         run: bash forge/test/shell/rig.sh toolkit-lock
       - name: A full-size background picture on each output
         run: bash forge/test/shell/rig.sh toolkit-picture
+      - name: A solid-colour layer surface from one pixel on each output, its memory and its close
+        run: bash forge/test/shell/rig.sh toolkit-solid
       - name: Tooltip and menu popups of a layer surface
         run: bash forge/test/shell/rig.sh toolkit-popup
       - name: A layer surface's motion on its frame callbacks
