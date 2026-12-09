@@ -863,7 +863,7 @@ surface_not_closed() { # surface_not_closed <recipe> <surface> <scene tag>: only
 # The binaries a surface's cases run, built by the recipes the usage names.
 require_for() { # require_for <surface>
     case "$1" in
-    greeter) require athanor-greeter-ui build-greeter ;;
+    greeter | greeter-sessions) require athanor-greeter-ui build-greeter ;;
     chooser) require athanor-layout-chooser build-layout ;;
     layout) require athanor-layout-chooser build-layout ;;
     bar-tray) require athanor-bar build-bar && require athanor-shelld build-shelld ;;
