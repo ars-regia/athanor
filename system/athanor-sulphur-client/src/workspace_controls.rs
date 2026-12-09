@@ -92,6 +92,8 @@ impl Client {
             }
         };
         if bound_now {
+            // Two blocking roundtrips with no bound on the wait, as `connect` and `watch_windows`
+            // make: the overview calls this once, when it starts.
             self.announce()?;
         }
         Ok(WorkspaceControls {
@@ -427,7 +429,8 @@ mod tests {
 
     /// A compositor speaking the wire protocol of ext-workspace-v1 and athanor-workspace-v1 as
     /// athanor-sulphur does, on one output with three workspaces and one window: what it was
-    /// asked, by interface and opcode, and what it answers.
+    /// asked, by interface and opcode, and what it answers. A capture session gives a 4x4 frame,
+    /// or, with `refuse_workspaces`, is stopped when its source is a workspace's.
     #[derive(Default)]
     struct Compositor {
         offered: Vec<&'static str>,
@@ -445,6 +448,8 @@ mod tests {
         activating: Option<u32>,
         pinned: HashSet<u32>,
         window_on: Vec<u32>,
+        refuse_workspaces: bool,
+        workspace_sources: HashSet<u32>,
     }
 
     impl Compositor {
@@ -574,6 +579,27 @@ mod tests {
                 }
                 (_, 3, Some(MANAGER)) => {
                     self.objects.insert(args[0], "ext_image_capture_source_v1");
+                    self.workspace_sources.insert(args[0]);
+                }
+                (_, 0, Some("ext_foreign_toplevel_image_capture_source_manager_v1")) => {
+                    self.objects.insert(args[0], "ext_image_capture_source_v1");
+                }
+                (_, 0, Some("ext_image_copy_capture_manager_v1")) => {
+                    let session = args[0];
+                    self.objects.insert(session, "ext_image_copy_capture_session_v1");
+                    if self.refuse_workspaces && self.workspace_sources.contains(&args[1]) {
+                        reply.extend(message(session, 5, &[]));
+                    } else {
+                        reply.extend(message(session, 0, &[uint(4), uint(4)].concat()));
+                        reply.extend(message(session, 1, &uint(0)));
+                        reply.extend(message(session, 4, &[]));
+                    }
+                }
+                (_, 0, Some("ext_image_copy_capture_session_v1")) => {
+                    self.objects.insert(args[0], "ext_image_copy_capture_frame_v1");
+                }
+                (_, 3, Some("ext_image_copy_capture_frame_v1")) => {
+                    reply.extend(message(object, 3, &[]));
                 }
                 (_, 0 | 1, Some("athanor_workspace_v1")) => {
                     let workspace = self.workspace_of[&object];
@@ -623,8 +649,11 @@ mod tests {
 
     impl Harness {
         fn new(offered: &[&'static str], sticky: bool) -> Self {
+            Self::with(Compositor::new(offered, sticky))
+        }
+
+        fn with(compositor: Compositor) -> Self {
             let (ours, theirs) = UnixStream::pair().expect("socket pair");
-            let compositor = Compositor::new(offered, sticky);
             let (asked, bound) = (compositor.asked.clone(), compositor.bound.clone());
             let events = theirs.try_clone().expect("clone");
             std::thread::spawn(move || compositor.serve(theirs));
@@ -775,12 +804,13 @@ mod tests {
         assert!(harness.workspaces().iter().all(|w| !w.capabilities.pin && !w.capabilities.reorder));
     }
 
-    /// A workspace whose capture fails is drawn from its windows' captures: the windows on it are
-    /// captured, which binds their capture globals, and the failure is noted once per value of
-    /// the controls, a new value for each opening.
+    /// Without `wl_shm` a workspace's capture fails before its source is asked for, and the
+    /// workspace is drawn from its windows' captures: the windows on it are captured, which binds
+    /// their capture globals, and the failure is noted once per value of the controls, a new value
+    /// for each opening.
     #[cfg(feature = "capture")]
     #[test]
-    fn a_failed_capture_falls_back_to_window_captures_noted_once_per_opening() {
+    fn a_capture_without_wl_shm_falls_back_to_window_captures_noted_once_per_opening() {
         let _context = context();
         let mut offered = every_global();
         offered.extend(["ext_foreign_toplevel_image_capture_source_manager_v1", "ext_image_copy_capture_manager_v1"]);
@@ -809,6 +839,85 @@ mod tests {
         assert_eq!(sources(&harness), 1, "its window's capture was tried");
         assert_eq!(harness.asked(MANAGER, 3), 0, "no workspace source without a buffer");
 
+        let next = harness.client.workspace_controls().expect("granted");
+        assert!(!next.fell_back.get(), "a new opening notes it again");
+    }
+
+    /// The globals a capture needs, `wl_shm` among them, beside every other.
+    #[cfg(feature = "capture")]
+    fn capturing() -> Vec<&'static str> {
+        let mut offered = every_global();
+        offered.extend([
+            "wl_shm",
+            "ext_foreign_toplevel_image_capture_source_manager_v1",
+            "ext_image_copy_capture_manager_v1",
+        ]);
+        offered
+    }
+
+    /// The capture of `workspace`, the main context run until it ends.
+    #[cfg(feature = "capture")]
+    fn captured(
+        controls: &WorkspaceControls,
+        workspace: WorkspaceId,
+    ) -> Result<WorkspacePicture, Error> {
+        glib::MainContext::default().block_on(controls.capture_workspace(workspace))
+    }
+
+    /// A workspace whose source gives a frame is drawn from it: the workspace's own picture, at
+    /// the size the session gave, through athanor-workspace-v1's source and no window's.
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_workspace_capture_gives_the_workspace_s_own_picture() {
+        let _context = context();
+        let harness = Harness::new(&capturing(), false);
+        harness.client.set_capture_dir(std::env::temp_dir());
+        harness.client.watch_windows().expect("watch the windows");
+        let ids = harness.ids();
+        let opening = harness.client.workspace_controls().expect("granted");
+        match captured(&opening, ids[0]) {
+            Ok(WorkspacePicture::Workspace(picture)) => {
+                assert_eq!((picture.width, picture.height), (4, 4));
+                assert_eq!(picture.format, crate::PixelFormat::Argb8888);
+            }
+            other => panic!("not the workspace's own picture: {other:?}"),
+        }
+        assert_eq!(harness.asked(MANAGER, 3), 1, "the workspace's source");
+        assert_eq!(
+            harness.asked("ext_foreign_toplevel_image_capture_source_manager_v1", 0),
+            0,
+            "no window's"
+        );
+        assert!(!opening.fell_back.get(), "nothing to note");
+    }
+
+    /// A workspace whose session the compositor stops, as it does while the session is locked,
+    /// is drawn from its windows' captures, which succeed; the fallback is noted once per value of
+    /// the controls, a new value for each opening.
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_stopped_workspace_capture_falls_back_to_window_captures_noted_once_per_opening() {
+        let _context = context();
+        let harness = Harness::with(Compositor {
+            refuse_workspaces: true,
+            ..Compositor::new(&capturing(), false)
+        });
+        harness.client.set_capture_dir(std::env::temp_dir());
+        harness.client.watch_windows().expect("watch the windows");
+        let ids = harness.ids();
+        let window = harness.client.windows().pop().expect("a window").id;
+        let opening = harness.client.workspace_controls().expect("granted");
+        for _ in 0..2 {
+            match captured(&opening, ids[0]) {
+                Ok(WorkspacePicture::Windows(pictures)) => {
+                    let windows: Vec<WindowId> = pictures.iter().map(|(id, _)| *id).collect();
+                    assert_eq!(windows, [window], "the window on that workspace");
+                }
+                other => panic!("not the windows' pictures: {other:?}"),
+            }
+            assert!(opening.fell_back.get(), "noted");
+        }
+        assert_eq!(harness.asked(MANAGER, 3), 2, "the workspace's source, each time");
         let next = harness.client.workspace_controls().expect("granted");
         assert!(!next.fell_back.get(), "a new opening notes it again");
     }
