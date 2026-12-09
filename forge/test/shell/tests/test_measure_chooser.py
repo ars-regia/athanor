@@ -44,6 +44,15 @@ class FirstFrameTest(unittest.TestCase):
         ]
         self.assertEqual(first_frame(lines), [2])
 
+    def test_a_layer_surface_is_the_window_of_a_dock(self):
+        lines = [
+            "[1.0]  -> zwlr_layer_shell_v1@7.get_layer_surface(new id zwlr_layer_surface_v1@21, wl_surface@20, nil, 2, \"athanor-dock\")",
+            "[1.1]  -> wl_surface@20.commit()",
+            "[1.2]  -> wl_surface@20.attach(wl_buffer@35, 0, 0)",
+            "[1.3]  -> wl_surface@20.commit()",
+        ]
+        self.assertEqual(first_frame(lines), [3])
+
     def test_another_surface_or_a_null_buffer_is_not_the_first_frame(self):
         lines = [
             "[1.0]  -> xdg_wm_base@8.get_xdg_surface(new id xdg_surface@21, wl_surface@20)",
@@ -164,6 +173,12 @@ class ProcessTest(unittest.TestCase):
             RuntimeError, "exited with 0 before the memory reading"
         ):
             measure_chooser.resident(["true"], after=10)
+
+    def test_the_cpu_over_the_last_seconds_is_recorded(self):
+        record = measure_chooser.resident(["sleep", "30"], after=2, idle=1)
+        self.assertEqual(record["idle_s"], 1)
+        self.assertLess(record["idle_cpu_percent"], 50)
+        self.assertGreater(record["pss_kb"], 0)
 
     def test_shared_objects_are_counted_once_per_file_and_deleted_ones_left_out(self):
         with tempfile.TemporaryDirectory() as root:

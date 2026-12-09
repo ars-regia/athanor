@@ -257,3 +257,98 @@ translated role names, as the Italian run shows, so this was not a loss here.
    `athanor-i18n` before the first surface moves.
 5. The styling differences of task 4, and the right-to-left line height, are work for the first
    surface, not decisions; revision 2 lists them as its acceptance.
+
+## The dock (dock plan task 8)
+
+Measured on 2026-12-09 on the reference laptop (Intel Core i7-8550U, kernel
+`7.3.6-300.azoth.fc45`) in the rig's podman image, with `forge/test/shell/rig.sh measure-dock`
+after `rig.sh build-dock`, `rig.sh build-dock-toolkit` and `rig.sh build-compositor`, the
+binaries built from `origin/iso-v0` at 529ba086c (plan
+`docs/superpowers/plans/2026-10-18-toolkit-dock.md`, task 8). The GTK dock is
+`athanor-dock` with `GSK_RENDERER=cairo`, as the rig image sets it; the toolkit dock is
+`athanor-dock-toolkit`, `vello_cpu` into `wl_shm`.
+
+### Method
+
+The chooser's method above, through the same script, `forge/test/shell/measure_chooser.py`,
+with three differences. The first frame is the first commit with a buffer of the surface given
+to `zwlr_layer_shell_v1.get_layer_surface`, the dock's layer surface. Each launch is stopped
+before the next starts, as both docks keep one instance per session bus. The CPU is the
+`utime` and `stime` of `/proc/<pid>/stat` over 30 s, at 100 clock ticks a second, so one tick
+reads as 0.03 %.
+
+Two scenes per dock, one after the other:
+
+- **Visible:** under cosmic-comp, nested in headless sway, one output of 1280x800 at scale 1.0,
+  the float preset with the dock visible and one pinned favourite. Five traced launches for the
+  start-up time, then a sixth, untraced, whose memory is read 60 s after its exec and whose CPU
+  over the last 30 s of that minute.
+- **Hidden:** under athanor-sulphur, the dock in auto-hide started as its unit by
+  `bar_session.py --unit`, and a maximised test window over it 8 s later. The GTK dock's
+  auto-hide hides it without a pointer; the toolkit dock's is intellihide (`doc_bar.md` BR7),
+  which hides it only under a window, through `athanor_dock_overlap_v1`, absent from
+  cosmic-comp. After 12 s, the CPU over 30 s, then the memory. The scene's capture, taken with
+  the window still open, shows no dock for either.
+
+### Laptop
+
+| Dock | Stripped binary | Start-up to first frame, median (min-max, runs) | Surface buffer | RSS after 1 min | PSS after 1 min | CPU at rest, visible | CPU hidden | PSS hidden | Shared objects mapped, their on-disk size |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GTK (`athanor-dock`, cairo) | 2.00 MiB | 300 ms (281-438, 5) | 242x60 | 44.8 MiB | 32.4 MiB | 0.00 % | 0.00 % | 24.5 MiB | 115, 74.4 MiB |
+| Toolkit (`athanor-dock-toolkit`, `vello_cpu`) | 8.90 MiB | 285 ms (240-298, 5) | 244x72 | 20.8 MiB | 13.6 MiB | 0.00 % | 0.03 % | 13.5 MiB | 27, 16.5 MiB |
+
+Both docks hold `doc_bar.md` section 5, item 17 (at most 48 MB PSS at rest), the toolkit dock
+with 34 MiB to spare against the GTK dock's 16 MiB (`dock_e2e.py` reads the 48 MB as MiB). A first run the same day gave 320 ms
+(286-531) for the GTK dock and 274 ms (273-294) for the toolkit dock, and the same memory to
+within 0.3 MiB. Neither dock draws while it rests: in 30 s the hidden toolkit dock took one
+clock tick, 10 ms, and every other reading none. Start-up is close, unlike the chooser's (81
+against 186 ms); what each dock does before its first frame was not split. The toolkit dock's
+surface is 12 pixels taller; the cause was not investigated.
+
+### NVIDIA desktop, nested in the session
+
+Not measured. A dock is a layer surface on the session's outputs and asks for the dock's name
+on the session bus: run in the live session, it maps a second dock over the maintainer's
+desktop, and the toolkit dock exits at once while the session's dock holds the name
+(`athanor-dock`, `src/toolkit/unique.rs`). The rig on the laptop gives the case without a GPU,
+which is the one both docks draw in: the GTK dock's unit sets `GSK_RENDERER=cairo`
+(`athanor-dock.service`), and the toolkit dock draws with `vello_cpu`.
+
+### The ST6 auto-hide scenarios
+
+Not run against either dock. `scripts/shell-bench/scenarios.py` finds the dock's buttons and
+times its frames from the journal lines `athanor_apps::timing` writes under
+`ATHANOR_SHELL_BENCH`, and `bench.locate` requires them from both `athanor-bar` and
+`athanor-dock`. Only the GTK views write them: the bar on athanor-sal (#1232) writes none, so,
+as read from `bench.locate` and not run, the scenarios fail before their first step against the
+GTK dock too, and the toolkit dock writes none either. Running them needs the frame and placement lines from athanor-sal's driver, a
+change of its own. The scenarios that need no pointer are covered in the rig by `dock_e2e.py`
+under athanor-sulphur with `ATHANOR_DOCK_BIN` set to the toolkit dock, not run for this section.
+
+### Lines
+
+Counted with `measure_chooser.py`'s `count` (code, comments, blanks, and the code from the first
+top-level `#[cfg(test)]` on as tests). Its `lines` command no longer places every file of
+athanor-sal in an area, so the files are named here.
+
+| View | Files | Code | Of which tests | Comments | Blanks |
+| --- | --- | --- | --- | --- | --- |
+| Toolkit dock | `athanor-dock`'s `src/toolkit/` (five files) and `athanor-apps`'s `src/sal.rs` | 1529 | 244 | 200 | 134 |
+| GTK dock | `athanor-dock`'s `src/ui/` and `src/main.rs`, `athanor-apps`'s `row.rs`, `menu.rs` and `openers.rs` | 1088 | 0 | 136 | 78 |
+
+The GTK dock's frame timing for the shell bench, `athanor-apps`'s `timing.rs`, is 167 more lines
+of code, 35 of them tests; the toolkit dock has none.
+
+What athanor-sal's driver and widgets gained for the dock, by the pull requests of tasks 3 to 5
+(code lines, of which tests; the driver is `driver.rs` and `driver/`, the widgets every other
+file of `src/` but rendering, accessibility and text):
+
+| Pull request | Driver | Widgets | Rest: accessibility, rendering, text, examples |
+| --- | --- | --- | --- |
+| #621, layer surfaces (task 3) | +644 (122) | 0 | +49 (8) |
+| #640, popups, menus, tooltips, pointer (task 4) | +339 (0) | +653 (376) | +280 (60) |
+| #654, images and the icon theme (task 5) | 0 | +799 (429) | +240 (95) |
+| total | +983 (122) | +1452 (805) | +569 (163) |
+
+The bar, the launcher, the control center and the library use the same layer surfaces, popups
+and icons; the gain is the dock's only in that it came first.

@@ -67,6 +67,7 @@
 #                           ATHANOR_DOCK_BIN runs another dock in `atspi dock`, `orca dock`, `dock-e2e`, `dock-roundtrip`
 #                           and `surface dock`, whose captures and goldens it tags toolkit-
 #   rig.sh measure-chooser  stripped size, start-up time to the first frame and memory after a minute of the GTK chooser and of the toolkit's with each renderer, and the toolkit's lines (T1 task 7; run build-layout and build-toolkit first)
+#   rig.sh measure-dock     stripped size, start-up time to the first frame, memory after a minute and CPU while hidden of the GTK dock and of athanor-sal's (dock plan task 8; run build-dock, build-dock-toolkit and build-compositor first)
 #   rig.sh input-method     athanor-sal's text field takes a preedit and a commit from a test input method (run build-toolkit first)
 #                           RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the input method as its rig unit (run build-compositor first)
 #   rig.sh toolkit-clipboard   athanor-sal's text field copies, cuts and pastes through wl-clipboard, with its keys and its context menu, under cosmic-comp, never athanor-sulphur (run build-toolkit first; needs a rig image with wl-clipboard)
@@ -816,7 +817,7 @@ require_for() { # require_for <surface>
 # The subcommands this skips are pinned by forge/test/shell/tests/test_rig_v3_guard.py.
 case "${1:-}" in
 build-image | build-image-ref | build-inputs) ;;
-build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | toolkit-* | dock-roundtrip | layer-guard | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | input-method | surface | update-goldens | golden-report | cosmic-preview)
+build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | toolkit-* | dock-roundtrip | layer-guard | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | update-goldens | golden-report | cosmic-preview)
     bash "$root/scripts/ci/check-x86-64-v3.sh"
     ;;
 esac
@@ -2054,6 +2055,38 @@ measure-chooser)
         /out/measure/athanor-layout-chooser.json /out/measure/athanor-sal-chooser-cpu.json \
         /out/measure/athanor-sal-chooser-gpu.json > "$out/measure/report.md"
     cat "$out/measure/report.md"
+    ;;
+measure-dock)
+    # The dock plan's task 8 (docs/superpowers/plans/2026-10-18-toolkit-dock.md): the GTK dock and
+    # athanor-sal's under cosmic-comp, one after the other, measured as measure-chooser measures
+    # the choosers. Seeded with the dock visible: the start-up time to the first frame of its
+    # layer surface, its memory after a minute and the CPU it takes at rest. The scene's own
+    # client only holds it open; measure_chooser.py launches each dock and stops it before the
+    # next launch, which asks for the session bus name the last one held. Then each dock in
+    # auto-hide as its unit under athanor-sulphur, where a maximised window hides both: the GTK
+    # dock's auto-hide hides it anyway, the toolkit dock's intellihide only under a window,
+    # through athanor_dock_overlap_v1, which cosmic-comp lacks (dock_e2e.py). The records go to
+    # <out>/measure/dock-<gtk|toolkit>-<visible|hidden>.json, the captures beside them.
+    require athanor-dock build-dock
+    require athanor-sulphur build-compositor
+    if [ ! -x "$out/toolkit-dock/athanor-dock" ]; then
+        echo "rig.sh: $out/toolkit-dock/athanor-dock is missing; run rig.sh build-dock-toolkit first" >&2
+        exit 1
+    fi
+    mkdir -p "$out/measure"
+    for dock in gtk:/out/bin/athanor-dock toolkit:/out/toolkit-dock/athanor-dock; do
+        name=dock-${dock%%:*}
+        seed_bar "$out/seed-measure-$name-visible" float top visible light
+        in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 RIG_CONFIG_SEED="/out/seed-measure-$name-visible" \
+            RIG_HOLD="python3 -B /repo/forge/test/shell/measure_chooser.py run ${dock#*:} /out/measure/$name-visible.json" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "measure-$name-visible" -- sleep 600
+        seed_bar "$out/seed-measure-$name-hidden" float top auto-hide light
+        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=8 \
+            RIG_CONFIG_SEED="/out/seed-measure-$name-hidden" \
+            RIG_HOLD="python3 -B /repo/forge/test/shell/measure_chooser.py hidden /out/measure/$name-hidden.json" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "measure-$name-hidden" -- \
+            python3 /repo/forge/test/shell/bar_session.py --unit --client "${dock#*:}"
+    done
     ;;
 input-method)
     # doc_own_stack.md, T1 task 6 (OS9 item 3): the test input method pre-edits and commits into

@@ -91,8 +91,8 @@ GTK goes; GLib and GIO stay. The launch path (`launch.rs`: `gio::AppInfo`, `Desk
 
 - [ ] Binary size (stripped), start-up time to the first frame, PSS after one minute (acceptance item 17 of `doc_bar.md`: at most 48 MB), idle CPU while hidden; against the GTK dock, on the laptop and nested on the NVIDIA desktop.
 - [ ] The ST6 auto-hide scenarios of `scripts/shell-bench/scenarios.py` against both docks.
-- [ ] The lines the dock's view took, and the lines the driver and the widgets gained.
-- [ ] The results go into `docs/spikes/t1-own-toolkit.md` as a dock section.
+- [x] The lines the dock's view took, and the lines the driver and the widgets gained.
+- [x] The results go into `docs/spikes/t1-own-toolkit.md` as a dock section.
 
 ### Task 9: the dock of visual language revision 3
 
