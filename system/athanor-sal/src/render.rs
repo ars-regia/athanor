@@ -537,6 +537,14 @@ pub fn render(ui: &mut Ui, scale: f32) -> Result<Pixmap, Error> {
     Ok(pixmap)
 }
 
+/// [`render`] for a window laid out at `size` logical pixels, as the driver lays out one that
+/// takes the size the compositor configures, a lock surface or a layer surface on all four
+/// edges: a test or a golden draws it at an output's size.
+pub fn render_configured(ui: &mut Ui, size: (f32, f32), scale: f32) -> Result<Pixmap, Error> {
+    ui.configured = size;
+    render(ui, scale)
+}
+
 /// Lays the window out; returns its size in physical pixels at `scale`, one logical pixel at
 /// least along each axis: wl_shm refuses an empty buffer, and the refusal ends the connection.
 pub fn layout(ui: &mut Ui, scale: f32) -> Result<(u16, u16), Error> {
@@ -1637,9 +1645,7 @@ mod tests {
         let mut ui = crate::Ui::new("Backdrop", crate::Theme::default(), false);
         ui.theme.background = Rgba::rgb(0x00, 0xff, 0x00);
         ui.theme.backdrop = Some(backdrop);
-        ui.sized_by_compositor = true;
-        ui.configured = size;
-        let pixmap = render(&mut ui, 1.0)?;
+        let pixmap = render_configured(&mut ui, size, 1.0)?;
         let drawn = (f32::from(pixmap.width()), f32::from(pixmap.height()));
         assert_eq!(drawn, size);
         Ok(move |x: f32, y: f32| {
