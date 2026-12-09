@@ -237,9 +237,11 @@ pub fn show_seal(ui: &mut Ui, card: &Card, face: &Face, badge: Badge) {
     ui.set_text(card.seal_words, &words);
 }
 
-/// The chip's text: the active layout's name, hidden before the compositor names one.
+/// The chip's text: the active layout's name on one line, hidden before the compositor names
+/// one.
 pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
-    ui.set_text(card.chip, layout.unwrap_or_default());
+    let text = crate::account::one_line(layout.unwrap_or_default(), NOTICE_CHARS as usize);
+    ui.set_text(card.chip, &text);
     ui.set_visible(card.chip, layout.is_some());
 }
 

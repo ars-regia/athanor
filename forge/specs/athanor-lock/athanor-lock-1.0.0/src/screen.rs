@@ -510,11 +510,14 @@ impl<S: Copy + Eq> Screen<S> {
         }
         match action {
             Action::Lock => match shell.lock() {
-                // Each lock shows the trust state as it is now (LP6).
-                Ok(()) => self
-                    .calls
-                    .send(Call::AskSeal)
-                    .map_err(|_| "the logind thread has ended".to_owned())?,
+                // Each lock shows the trust state as it is now (LP6): what the last lock was
+                // told backs nothing until this one's answer.
+                Ok(()) => {
+                    self.badge = Badge::Attention;
+                    self.calls
+                        .send(Call::AskSeal)
+                        .map_err(|_| "the logind thread has ended".to_owned())?;
+                }
                 Err(error) => {
                     self.log_refused(&error);
                     self.handle(shell, Event::Finished);
@@ -1346,6 +1349,21 @@ mod tests {
     }
 
     #[test]
+    fn a_new_lock_forgets_what_the_last_one_was_told() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::Seal(Badge::Check));
+        rig.report(Report::Event(Event::Unlock));
+        rig.report(Report::Event(Event::Lock));
+        rig.open(2);
+        let (surface, card) = rig.screen.card().expect("a card");
+        let words = &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind;
+        assert!(
+            matches!(words, Kind::Label(text) if text == "Not verified yet"),
+            "{words:?}"
+        );
+    }
+
+    #[test]
     fn the_chip_names_the_layout_once_the_compositor_does() {
         let mut rig = Rig::locked(unreachable());
         assert!(!shown(&rig, |c| c.chip));
@@ -1382,12 +1400,33 @@ mod tests {
             Some((Badge::Cross, Some("English (US, intl., with dead keys)"))),
             Some(&("12:00".into(), "Wednesday 30 September".into())),
         );
-        let notice = widgets.card.expect("a card").notice;
+        let card = widgets.card.expect("a card");
+        let notice = card.notice;
         // PAM's longest line, in one word and in many, as the notice shows it.
         for text in ["W".repeat(4096), "Wide ".repeat(819), REFUSAL_TEXT.into()] {
             ui.set_text(notice, &bounded(&text));
             let (width, height) = ui.layout();
             assert!(width <= 640.0 && height <= 480.0, "{width}x{height}");
         }
+        // The power row while it asks, in the language with the longest words the rig checks.
+        card::show_power(&mut ui, &card, Some(Power::PowerOff));
+        let (width, height) = ui.layout();
+        assert!(width <= 640.0 && height <= 480.0, "asking: {width}x{height}");
+    }
+
+    #[test]
+    fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
+        let long = crate::account::Account::new(&"W".repeat(4096), "ada");
+        let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
+        let layout = "W".repeat(4096);
+        let (mut ui, widgets) = lock_ui(
+            &face,
+            Some((Badge::Cross, Some(layout.as_str()))),
+            Some(&("12:00".into(), "Wednesday 30 September".into())),
+        );
+        let card = widgets.card.expect("a card");
+        card::show_power(&mut ui, &card, Some(Power::Restart));
+        let (width, height) = ui.layout();
+        assert!(width <= 640.0 && height <= 480.0, "{width}x{height}");
     }
 }

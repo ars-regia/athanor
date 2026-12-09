@@ -25,6 +25,9 @@ nix = { workspace = true, features = ["process", "resource", "user"] }
 tokio = { workspace = true, features = ["full"] }
 zbus = { workspace = true }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 # The one-thread check needs a process whose only thread is the test's: libtest runs each test
 # on a thread of its own, so this binary has no harness.
 [[test]]

@@ -438,11 +438,56 @@ mod tests {
         assert_eq!(seal_badge(Err(None), None, NOW), Badge::Attention);
     }
 
+    /// A state that backs the check at `NOW`, as athanor-trust-state's tests write one.
+    fn verified() -> String {
+        use athanor_trust_state::{
+            Deployment, ErrorCode, Policy, Reason, SecureBoot, State, UpdateState, SCHEMA,
+        };
+        let booted = Deployment {
+            image: "registry.example/athanor-system:stable".into(),
+            digest: format!("sha256:{}", "1".repeat(64)),
+            version: "43.20260915.2".into(),
+            build_time: NOW - 3 * 86_400,
+        };
+        let state = State {
+            schema: SCHEMA,
+            booted: booted.clone(),
+            downloaded: None,
+            previous: None,
+            verified: Reason::Signature.into(),
+            update: UpdateState::None,
+            policy: Policy {
+                path: "/etc/containers/policy.json".into(),
+                sha256: "ab".repeat(32),
+                shipped: true,
+            },
+            secure_boot: SecureBoot {
+                secure_boot: Some(1),
+                setup_mode: Some(0),
+                mok_sb_state: None,
+                lockdown: Some("integrity".into()),
+            },
+            newest_booted_build_time: booted.build_time,
+            last_successful_check: Some(NOW - 3600),
+            last_error: ErrorCode::None,
+            last_error_host: None,
+            automatic_security_updates: true,
+            postpone: None,
+        };
+        serde_json::to_string(&state).expect("a state serialises")
+    }
+
+    #[test]
+    fn a_verified_state_from_root_is_the_check() {
+        assert_eq!(seal_badge(Ok(&verified()), Some(0), NOW), Badge::Check);
+    }
+
     #[test]
     fn another_sender_backs_nothing() {
-        assert_eq!(seal_badge(Ok("{}"), Some(1000), NOW), Badge::Attention);
+        let state = verified();
+        assert_eq!(seal_badge(Ok(&state), Some(1000), NOW), Badge::Attention);
         assert_eq!(
-            seal_badge(Ok("{}"), None, NOW),
+            seal_badge(Ok(&state), None, NOW),
             Badge::Attention,
             "no uid named"
         );
