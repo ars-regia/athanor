@@ -9,9 +9,13 @@ buffer is a wp_single_pixel_buffer_v1 of the example's colour, premultiplied, th
 maps to the output's size, with an empty input region, and no shared-memory buffer at all. The
 client's peak resident memory (VmHWM) on the two large outputs may exceed the one on the small
 output by at most GROWTH_KIB: what a solid surface costs does not grow with the resolution or the
-number of outputs.
+number of outputs. A line on the client's input then closes every surface with Shell::close: each
+one's viewport and buffer, then its role, then its wl_surface must be destroyed once, nothing sent
+on them after, and the client not told. Last, under sway, which removes outputs, an output
+unplugged takes its surface the same way, reported once through Application::closed.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -19,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from toolkit_layer_check import GET, OUTPUT_NAME, WL_SURFACE, live_surfaces, until
+from toolkit_layer_check import GET, OUTPUT_NAME, WL_SURFACE, live_surfaces, sway, until
 from toolkit_picture_check import (
     ATTACH,
     DESTINATION,
@@ -135,13 +139,129 @@ def peak_kib(pid):
     raise SystemExit(f"toolkit_solid_check: no VmHWM for {pid}")
 
 
+def objects(lines):
+    """Every solid surface the client created, in order: a dict of the ids of its
+    zwlr_layer_surface_v1, wl_surface, wp_viewport and single-pixel wl_buffer, the output the
+    client's wl_output last named before it, and the trace line it was created on."""
+    names, viewports, made = {}, {}, []
+    for i, line in enumerate(lines):
+        if m := OUTPUT_NAME.search(line):
+            names[m[1]] = m[2]
+        elif m := VIEWPORT.search(line):
+            viewports[m[2]] = m[1]
+        elif (m := GET.search(line)) and m[4] == SOLID:
+            surface = WL_SURFACE.search(line)[1]
+            made.append(
+                {
+                    "layer": f"zwlr_layer_surface_v1#{m[1]}",
+                    "surface": f"wl_surface#{surface}",
+                    "viewport": f"wp_viewport#{viewports.get(surface)}",
+                    "buffer": None,
+                    "output": names.get(m[2]),
+                    "line": i,
+                }
+            )
+        elif (m := PIXEL_BUFFER.search(line)) and made and made[-1]["buffer"] is None:
+            # The driver creates the buffer right after the role.
+            made[-1]["buffer"] = f"wl_buffer#{m[1]}"
+    return made
+
+
+def destroy_problems(lines, solid):
+    """Why `solid`, one of objects(lines), was not destroyed as the driver closes it: each of
+    its viewport, buffer, role and wl_surface destroyed exactly once, the viewport and the
+    buffer before the role, the role before the wl_surface, and no request on any of them
+    after its destroy. A list, empty when it was."""
+    found, at = [], {}
+    for key in ("viewport", "buffer", "layer", "surface"):
+        name = solid[key]
+        hits = [
+            i
+            for i, line in enumerate(lines)
+            if i > solid["line"] and f"-> {name}.destroy()" in line
+        ]
+        if len(hits) != 1:
+            found.append(f"{solid['output']}: {name} destroyed {len(hits)} times")
+            continue
+        at[key] = hits[0]
+        if any(f"-> {name}." in line for line in lines[hits[0] + 1 :]):
+            found.append(f"{solid['output']}: a request on {name} after its destroy")
+    if len(at) == 4 and not (max(at["viewport"], at["buffer"]) < at["layer"] < at["surface"]):
+        found.append(f"{solid['output']}: destroyed out of order, at lines {at}")
+    return found
+
+
+def closed_lines(printed):
+    """The surfaces the client printed as reported closed through Application::closed."""
+    return [line for line in printed.read_text().splitlines() if line.startswith("closed ")]
+
+
+def wait_shown(tag, trace, outputs, client):
+    """Waits until the trace shows one solid surface per output of `outputs`, then checks that
+    they stay so for a second and that the client still runs."""
+    try:
+        until(
+            f"{tag}: the solid surfaces are not shown",
+            lambda: not problems(trace.read_text().splitlines(), outputs),
+        )
+    except SystemExit:
+        print("\n".join(problems(trace.read_text().splitlines(), outputs)), file=sys.stderr)
+        raise
+    time.sleep(1)
+    if found := problems(trace.read_text().splitlines(), outputs):
+        raise SystemExit(f"toolkit_solid_check: {tag}: {found}")
+    if client.poll() is not None:
+        raise SystemExit(f"toolkit_solid_check: {tag}: the client exited; see {trace}")
+
+
+def wait_destroyed(tag, trace, solids):
+    """Waits until each of `solids` was destroyed as destroy_problems wants, then checks that
+    nothing more was sent on them for a second."""
+
+    def found():
+        lines = trace.read_text().splitlines()
+        return [p for solid in solids for p in destroy_problems(lines, solid)]
+
+    try:
+        until(f"{tag}: the solid surfaces were not destroyed", lambda: not found())
+    except SystemExit:
+        print("\n".join(found()), file=sys.stderr)
+        raise
+    time.sleep(1)
+    if problem := found():
+        raise SystemExit(f"toolkit_solid_check: {tag}: {problem}")
+
+
+def start_client(display, env, trace, printed):
+    """The client on `display`, its trace in `trace`, what it prints in `printed`, its input a
+    pipe: a line closes its surfaces."""
+    with open(trace, "w") as err, open(printed, "w") as out:
+        return subprocess.Popen(
+            [CLIENT],
+            env=dict(env, WAYLAND_DISPLAY=display, WAYLAND_DEBUG="1"),
+            stdin=subprocess.PIPE,
+            stdout=out,
+            stderr=err,
+            text=True,
+        )
+
+
+def stop(*processes):
+    for process in processes:
+        if process is not None:
+            process.kill()
+            process.wait()
+
+
 def run(tag, sizes):
     """The client under athanor-sulphur on outputs of `sizes`, [(w, h)], until its surfaces are
-    shown: its peak resident memory, in KiB."""
+    shown, then closed with Shell::close at a line on its input: its peak resident memory while
+    they were shown, in KiB."""
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
     log = Path(f"/out/toolkit-solid-{tag}-compositor.log")
     trace = Path(f"/out/toolkit-solid-{tag}.trace")
+    printed = Path(f"/out/toolkit-solid-{tag}.stdout")
     arguments = [a for w, h in sizes for a in ("--output", f"{w}x{h}")]
     with open(log, "w") as out:
         compositor = subprocess.Popen(
@@ -152,43 +272,67 @@ def run(tag, sizes):
         )
     client = None
     try:
-        until(
-            "athanor-sulphur never listened", lambda: LISTENING.search(log.read_text())
-        )
+        until("athanor-sulphur never listened", lambda: LISTENING.search(log.read_text()))
         display = LISTENING.search(log.read_text())[1]
-        with open(trace, "w") as out:
-            client = subprocess.Popen(
-                [CLIENT],
-                env=dict(os.environ, WAYLAND_DISPLAY=display, WAYLAND_DEBUG="1"),
-                stdout=out,
-                stderr=out,
-            )
+        client = start_client(display, os.environ, trace, printed)
         outputs = {f"headless-{i}": size for i, size in enumerate(sizes)}
-        try:
-            until(
-                f"{tag}: the solid surfaces are not shown",
-                lambda: not problems(trace.read_text().splitlines(), outputs),
-            )
-        except SystemExit:
-            print(
-                "\n".join(problems(trace.read_text().splitlines(), outputs)),
-                file=sys.stderr,
-            )
-            raise
-        # Shown: settle, then check that they stay so, and that the client still runs.
-        time.sleep(1)
-        if found := problems(trace.read_text().splitlines(), outputs):
-            raise SystemExit(f"toolkit_solid_check: {tag}: {found}")
+        wait_shown(tag, trace, outputs, client)
+        peak = peak_kib(client.pid)
+        client.stdin.write("close\n")
+        client.stdin.flush()
+        wait_destroyed(f"{tag}, closed", trace, objects(trace.read_text().splitlines()))
+        if reported := closed_lines(printed):
+            raise SystemExit(f"toolkit_solid_check: {tag}: Shell::close reported {reported}")
         if client.poll() is not None:
-            raise SystemExit(
-                f"toolkit_solid_check: {tag}: the client exited; see {trace}"
-            )
-        return peak_kib(client.pid)
+            raise SystemExit(f"toolkit_solid_check: {tag}: the client exited; see {trace}")
+        return peak
     finally:
-        for process in (client, compositor):
-            if process is not None:
-                process.kill()
-                process.wait()
+        stop(client, compositor)
+
+
+def unplugged():
+    """Under sway's headless backend, which removes outputs as athanor-sulphur's cannot yet (C1
+    task 8): of two outputs, the one unplugged takes its solid surface with it, reported closed
+    once through Application::closed and destroyed as at a close, and the other keeps its own."""
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "sway"
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env = dict(
+        os.environ,
+        XDG_RUNTIME_DIR=str(runtime),
+        WLR_BACKENDS="headless",
+        WLR_RENDERER="pixman",
+        WLR_LIBINPUT_NO_DEVICES="1",
+    )
+    config = runtime / "sway.conf"
+    config.write_text("output HEADLESS-1 mode 1280x800\n")
+    trace = Path("/out/toolkit-solid-unplug.trace")
+    printed = Path("/out/toolkit-solid-unplug.stdout")
+    with open("/out/toolkit-solid-sway.log", "w") as log:
+        compositor = subprocess.Popen(["sway", "-c", str(config)], env=env, stdout=log, stderr=log)
+    client = None
+    try:
+        until("sway did not start", lambda: list(runtime.glob("sway-ipc.*.sock")))
+        os.environ["SWAYSOCK"] = str(next(runtime.glob("sway-ipc.*.sock")))
+        until("sway offers no Wayland socket", lambda: list(runtime.glob("wayland-[0-9]")))
+        sway("create_output")
+        client = start_client(next(runtime.glob("wayland-[0-9]")).name, env, trace, printed)
+        outputs = {
+            o["name"]: (o["rect"]["width"], o["rect"]["height"])
+            for o in json.loads(sway("-r", "-t", "get_outputs"))
+        }
+        if sorted(outputs) != ["HEADLESS-1", "HEADLESS-2"]:
+            raise SystemExit(f"toolkit_solid_check: sway's outputs are {sorted(outputs)}")
+        wait_shown("unplug", trace, outputs, client)
+        sway("output", "HEADLESS-2", "unplug")
+        gone = [s for s in objects(trace.read_text().splitlines()) if s["output"] == "HEADLESS-2"]
+        wait_destroyed("unplug", trace, gone)
+        if len(reported := closed_lines(printed)) != 1:
+            raise SystemExit(f"toolkit_solid_check: unplug: reported closed {reported}, not once")
+        kept = {"HEADLESS-1": outputs["HEADLESS-1"]}
+        if found := problems(trace.read_text().splitlines(), kept):
+            raise SystemExit(f"toolkit_solid_check: unplug: {found}")
+    finally:
+        stop(client, compositor)
 
 
 def main():
@@ -199,9 +343,9 @@ def main():
         f"{large} KiB on two 3840x2160 outputs"
     )
     if large - small > GROWTH_KIB:
-        raise SystemExit(
-            f"toolkit_solid_check: it grew by {large - small} KiB, over {GROWTH_KIB}"
-        )
+        raise SystemExit(f"toolkit_solid_check: it grew by {large - small} KiB, over {GROWTH_KIB}")
+    unplugged()
+    print("toolkit_solid_check: closed by Shell::close and by an unplugged output, in order")
 
 
 if __name__ == "__main__":

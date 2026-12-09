@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from toolkit_solid_check import COLOUR, premultiplied, problems, solids
+from toolkit_solid_check import COLOUR, destroy_problems, objects, premultiplied, problems, solids
 
 TRACE = """\
 [1.0] wl_output#12.name("headless-0")
@@ -18,6 +18,13 @@ TRACE = """\
 """.splitlines()
 
 OUTPUTS = {"headless-0": (3840, 2160)}
+
+CLOSE = [
+    "[3.0]  -> wp_viewport#19.destroy()",
+    "[3.1]  -> wl_buffer#32.destroy()",
+    "[3.2]  -> zwlr_layer_surface_v1#30.destroy()",
+    "[3.3]  -> wl_surface#29.destroy()",
+]
 
 
 class TestToolkitSolidCheck(unittest.TestCase):
@@ -66,6 +73,40 @@ class TestToolkitSolidCheck(unittest.TestCase):
     def test_a_destroyed_surface_is_not_counted(self):
         trace = TRACE + ["[2.4]  -> zwlr_layer_surface_v1#30.destroy()"]
         self.assertIn("headless-0: 0 solid surfaces", problems(trace, OUTPUTS))
+
+
+    def test_the_objects_of_a_solid(self):
+        (solid,) = objects(TRACE)
+        self.assertEqual(
+            {k: solid[k] for k in ("layer", "surface", "viewport", "buffer", "output")},
+            {
+                "layer": "zwlr_layer_surface_v1#30",
+                "surface": "wl_surface#29",
+                "viewport": "wp_viewport#19",
+                "buffer": "wl_buffer#32",
+                "output": "headless-0",
+            },
+        )
+
+    def test_a_close_in_order_passes(self):
+        self.assertEqual(destroy_problems(TRACE + CLOSE, objects(TRACE)[0]), [])
+
+    def test_the_role_after_the_wl_surface_fails(self):
+        trace = TRACE + [CLOSE[0], CLOSE[1], CLOSE[3], CLOSE[2]]
+        self.assertIn("out of order", " ".join(destroy_problems(trace, objects(TRACE)[0])))
+
+    def test_a_buffer_never_destroyed_fails(self):
+        trace = TRACE + [line for line in CLOSE if "wl_buffer" not in line]
+        self.assertIn(
+            "headless-0: wl_buffer#32 destroyed 0 times", destroy_problems(trace, objects(TRACE)[0])
+        )
+
+    def test_a_request_after_the_destroy_fails(self):
+        trace = TRACE + CLOSE + ["[4.0]  -> wp_viewport#19.set_destination(1, 1)"]
+        self.assertIn(
+            "headless-0: a request on wp_viewport#19 after its destroy",
+            destroy_problems(trace, objects(TRACE)[0]),
+        )
 
 
 if __name__ == "__main__":

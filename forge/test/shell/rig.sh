@@ -74,7 +74,7 @@
 #   rig.sh toolkit-lock     athanor-sal's session lock under headless sway: one lock surface per output as outputs are added, removed, added again and scaled to 1.5, and unlock_and_destroy before the surfaces go (LP18; run build-toolkit first)
 #   rig.sh toolkit-motion   athanor-sal's layer surface moves in, out and in with reduced motion on its frame callbacks under headless sway, each motion settling in its time (Sal's S3; run build-toolkit first)
 #   rig.sh toolkit-picture  athanor-sal's picture on a full-size background layer surface under headless sway: the output's size at each mode and scale, on each output (SD6; run build-toolkit first)
-#   rig.sh toolkit-solid    athanor-sal's solid-colour layer surface under athanor-sulphur: one single-pixel buffer per output scaled to the output, and the client's peak memory on two 3840x2160 outputs within 8 MiB of one 1280x800 output (toolkit_solid_check.py; run build-compositor and build-toolkit first)
+#   rig.sh toolkit-solid    athanor-sal's solid-colour layer surface under athanor-sulphur: one single-pixel buffer per output scaled to the output, the client's peak memory on two 3840x2160 outputs within 8 MiB of one 1280x800 output, and each surface destroyed in order once Shell::close closes it and, under headless sway, once its output is unplugged (toolkit_solid_check.py; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-a11y     athanor-sal's root roles, radios, announcements and a surface out of the AT-SPI tree, read on the accessibility bus (Sal's S2; run build-toolkit first)
 #   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation (run build-toolkit first)
 #   rig.sh toolkit-window   athanor-sal's windows opened and closed at run time under headless sway, and a run that outlives its last window; by default a window's close ends the run; an open window raised with an xdg-activation token; Settings' window closed and opened again in its process (SL1, SL2; run build-toolkit first)
@@ -2150,7 +2150,8 @@ toolkit-picture)
     ;;
 toolkit-solid)
     # The polkit agent's dimmed overlays (#1842): a solid layer surface is one pixel scaled to the
-    # output, so the client's memory does not grow with the outputs' size or number.
+    # output, so the client's memory does not grow with the outputs' size or number. Its close
+    # at an unplugged output runs under sway, whose headless backend removes outputs.
     require athanor-sulphur build-compositor
     require athanor-sal-solid build-toolkit
     in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 \
