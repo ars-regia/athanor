@@ -31,10 +31,6 @@
 # The window switcher (doc_overview.md OV26): the overlay layer, the windows and their
 # activation, and neither capture nor the workspace manager.
 /usr/bin/athanor-switcher athanor-switcher.service zwlr_layer_shell_v1 ext_foreign_toplevel_list_v1 athanor_toplevel_manager_v1 athanor_toplevel_actions_v1
-# The overview (doc_overview.md OV31, OV32): the overlay layer, the windows, their activation and
-# their captures, the workspaces, and the control and capture of the workspaces, which no other
-# line grants.
-/usr/bin/athanor-overview athanor-overview.service zwlr_layer_shell_v1 ext_foreign_toplevel_list_v1 athanor_toplevel_manager_v1 athanor_toplevel_actions_v1 ext_workspace_manager_v1 athanor_workspace_manager_v1 ext_foreign_toplevel_image_capture_source_manager_v1 ext_image_copy_capture_manager_v1
 # The session lock (doc_lock_and_prompts.md, LP3), installed beside cosmic-greeter's locker and
 # inert until LP18 step 3 enables its unit and drops the locker's line.
 /usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1
