@@ -54,7 +54,7 @@ Also `doc_osd.md` OD15 and OD17 step 5; `doc_session.md` SN6 and SN7; `doc_threa
   - the unit lines are `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateNetwork=yes`, `NoNewPrivileges=yes` and `MemoryMax=96M`. The first three create a user namespace under a per-user manager, so #1558's amendment replaces them (section 3.2).
 - *The dialog's content* (`:180`). It shows:
   - the action's message and icon;
-  - the requesting program, from `polkit.subject-pid`, through `/proc/<pid>/exe` and, for a Flatpak, `/proc/<pid>/root/.flatpak-info`;
+  - the requesting program, from `polkit.subject-pid`, through `/proc/<pid>/exe` and, for a Flatpak, `/proc/<pid>/root/.flatpak-info`; *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
   - the identity, among those offered, with the user preselected;
   - the fingerprint state;
   - the layout chip;
@@ -169,7 +169,7 @@ Also `doc_osd.md` OD15 and OD17 step 5; `doc_session.md` SN6 and SN7; `doc_threa
   - A cancel for the current one ends its attempt.
   - While locked, nothing is current.
 - **`identity`** (toolkit-free). It chooses among the offered `unix-user` identities, preselecting the session's uid when offered, and resolves each uid to a name through NSS. The name is the helper's first line.
-- **`subject`** (pure functions, plus one thin reader). It reads `polkit.subject-pid` from the details: `readlink /proc/<pid>/exe`, and for `/usr/bin/bwrap` the `[Application] name` of `/proc/<pid>/root/.flatpak-info`.
+- **`subject`** (pure functions, plus one thin reader). It reads `polkit.subject-pid` from the details: `readlink /proc/<pid>/exe`, and for `/usr/bin/bwrap` the `[Application] name` of `/proc/<pid>/root/.flatpak-info`. *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
   - It never follows a path from the subject's root other than that file.
   - The read of that file is bounded. It opens it with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, so a symbolic link there is refused and a FIFO cannot block the bus thread; `fstat` on the open descriptor must show a regular file; and this plan proposes a bound of 16 KiB; a file that does not fit is refused. A refusal is a failure, below.
   - The text is escaped for display with `athanor_unit::text::line`.
@@ -294,7 +294,7 @@ The cookie is held in a zeroizing buffer too, since it is the request's capabili
 
 **Content:**
 - the message and icon;
-- the requesting program (section 3.1, `subject`);
+- the requesting program (section 3.1, `subject`); *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
 - an identity drop-down when more than one identity is offered;
 - the trusted field, or a visible field for an echo-on prompt;
 - info and error lines;
@@ -339,7 +339,7 @@ No placeholder is written: a part that cannot be built for real stops the work a
 
 | # | Threat | Tier | Mitigation |
 |---|---|---|---|
-| T1 | A requester's pid is reused before the agent reads `/proc/<pid>/exe`, so the dialog names the wrong program | TM2 | `BeginAuthentication` carries no pidfd, so the description is best effort. polkitd's decision does not depend on it (its own subject check). A dead or unreadable pid shows "Unknown program". Never shown as verified. |
+| T1 | A requester's pid is reused before the agent reads `/proc/<pid>/exe`, so the dialog names the wrong program | TM2 | `BeginAuthentication` carries no pidfd, so the description is best effort. polkitd's decision does not depend on it (its own subject check). A dead or unreadable pid shows "Unknown program". Never shown as verified. *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line. |
 | T2 | Code of the same user reads a `BeginAuthentication` cookie from the agent's memory and races the dialog with its own helper connection | TM1 | Out of scope against tier 1 (TM1). Against tier 2 (TM2): registration only once the process is non-dumpable (D42), so no cookie exists before; the cookie is zeroized after use. Non-dumpable binds only because the unit creates no user namespace owned by the user (#1558): inside one, a same-uid process holds `CAP_SYS_PTRACE` and attaches anyway. polkitd still requires the user's PAM success on the helper. |
 | T3 | A client draws an imitation of the dialog to harvest the password | TM2, TM6 | Sulphur's trusted path (LP13, OS4): only this executable in this unit gets the overlay layer and the mark. Against tier 1 the guarantee is not claimed (TM6). |
 | T4 | A forged `BeginAuthentication` with attacker-chosen text reaches the trusted surface | TM1, TM9 | The bus policy allows only `polkitd`, and the agent checks the sender against the owner of `org.freedesktop.PolicyKit1` on every call (section 1, item 4). Test: a call from another connection on a test bus draws nothing and gets `AccessDenied`. |
@@ -366,13 +366,13 @@ Each pull request merges on its own with its tests and leaves the agent disabled
 
 **P2. The crate, toolkit-free.**
 - *Change.*
-  - `queue`, `identity` and `subject`, with no bus and no screen;
+  - `queue`, `identity` and `subject`, with no bus and no screen; *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
   - the spec and the unit, installed without a preset, with no namespace directive (section 3.2);
   - `components.toml`'s entry (`status = "specified"`, `spec = "doc_lock_and_prompts.md"`, `item = "LP11"`).
 - *Tests.*
   - the queue's order, cancel of a queued and of the current request, and lock gating;
   - identity preselection and NSS failure;
-  - subject resolution for a native process, a Flatpak `bwrap` with a fixture `.flatpak-info`, a dead pid and an unreadable `exe`; a `.flatpak-info` that is a symbolic link, a FIFO, or longer than 16 KiB gives "Unknown program".
+  - subject resolution for a native process, a Flatpak `bwrap` with a fixture `.flatpak-info`, a dead pid and an unreadable `exe`; a `.flatpak-info` that is a symbolic link, a FIFO, or longer than 16 KiB gives "Unknown program". *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
 - *Waits for* #1558's `verify.py` rule and rig probe, merged.
 - *Checks.* `verify.py services`, `specs`, `shipped`, `panics`, and #1558's rule on the agent's unit.
 - *Size estimate.* About 900 lines.
@@ -406,7 +406,7 @@ Each pull request merges on its own with its tests and leaves the agent disabled
 - *Change.*
   - `ui` and `main`;
   - the start order, with a test that the process is not dumpable after `start`, as the lock's, and a test that `confine` applies Landlock or fails;
-  - the allow-list line in `privileged-clients`, `identity.rs` and `rig-privileged-clients`;
+  - the allow-list line in `privileged-clients`, `identity.rs` and `rig-privileged-clients`; *Amended on 2026-12-08:* `rig-privileged-clients` takes no line, since `test_rig_lines_never_ship` refuses a shipped executable there: the end-to-end check runs the refused agent from a unit no list names, `rig-other-polkit-agent.service`.
   - the rig scenes `surface`, `atspi` and `orca polkit-agent [it]`, with the goldens of section 3.7.
 - *Waits for* #1558's `verify.py` rule and rig probe, merged.
 - *Judgement.* The maintainer judges the build on the reference laptop with cosmic-osd masked (LP18 step 5, OD17).
@@ -452,7 +452,7 @@ No other question is asked here. The approved text, with #1558's amendment, answ
 **Rig:**
 - the shell rig for the surface, AT-SPI and Orca scenes;
 - the VM for the helper test (P3) and for the `us(intl)` dead-keys case (LP17 `:256`);
-- on the rig, a check that `/proc/<pid>/exe` and `/proc/<pid>/root/.flatpak-info` of a same-user process are readable from the confined agent, and that a root-owned subject yields "Unknown program";
+- on the rig, a check that `/proc/<pid>/exe` and `/proc/<pid>/root/.flatpak-info` of a same-user process are readable from the confined agent, and that a root-owned subject yields "Unknown program"; *Amended on 2026-12-08 (maintainer decision, 2026-12-08):* superseded by LP11's amendment of that date: the program is named only by the `program` detail of `BeginAuthentication`, nothing is read under `/proc`, and without that detail the dialog has no program line.
 - on the rig, the same-uid attach probe of P5, expecting a refusal.
 
 **Hardware:** the reference laptop for P5's judgement and P6, with cosmic-osd masked (OD17).
