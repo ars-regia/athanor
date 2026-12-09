@@ -10,7 +10,10 @@ item 3). An environment variable, because scene.sh splits RIG_HOLD on spaces.
 With ATSPI_TRANSCRIPT set, the tree is also written there as JSON, every node with its role,
 name, description, states and value, for atspi_compare.py (doc_own_stack.md, OS8); the
 application's node also names its toolkit and version ("GTK 4.24.1").
-AX17 (doc_accessibility.md): every showing interactive widget has extents inside its window; a
+AX17 (doc_accessibility.md): every showing interactive widget has extents inside its window,
+unless it lies wholly outside the viewport of the scroll panes that hold it: GTK 4 keeps a control
+scrolled out of view showing, at extents no viewport clips. One across the viewport's edge is still
+held inside its window; a
 password field gives out only the invisible character over Text.GetText and
 Text.GetStringAtOffset (AX4); with ATSPI_RING set, the focused control's ring has a contrast of
 3:1 (AX8, ring_check.py), and ATSPI_HIGH_CONTRAST=1 reads it 3 px wide. The variants of
@@ -41,10 +44,12 @@ def password_problems(nodes):
 def problems(nodes, expected, required=(), window=None):
     """nodes: [(role, name, showing)], or (role, name, showing, (x, y, width, height)) with the
     extents in the window's coordinates, or that and the node's own top-level window,
-    (x, y, width, height), as with_extents() gives. A showing interactive node with extents must
-    lie inside its own window, else inside `window` (doc_accessibility.md, AX17)."""
+    (x, y, width, height), and the viewport of the scroll panes that hold it or None, as
+    with_extents() gives. A showing interactive node with extents must lie inside its own window,
+    else inside `window`, unless it lies wholly outside its viewport (doc_accessibility.md, AX17)."""
     extents = {index: node[3] for index, node in enumerate(nodes) if len(node) > 3}
     windows = {index: node[4] for index, node in enumerate(nodes) if len(node) > 4}
+    viewports = {index: node[5] for index, node in enumerate(nodes) if len(node) > 5 and node[5] is not None}
     nodes = [node[:3] for node in nodes]
     found = [f"no showing node is named {name!r}" for name in required
              if not any(showing and node_name == name for _, node_name, showing in nodes)]
@@ -62,6 +67,8 @@ def problems(nodes, expected, required=(), window=None):
             if w > 0 and h > 0 and (x > wx + ww or x + w < wx or y > wy + wh or y + h < wy):
                 found.append(f"the showing 'menu' {name!r} at {(x, y, w, h)} is away from its window {own}")
         if not (showing and role in INTERACTIVE and index in extents and own is not None):
+            continue
+        if index in viewports and scrolled_out(extents[index], viewports[index]):
             continue
         wx, wy, ww, wh = own
         x, y, w, h = extents[index]
@@ -176,24 +183,45 @@ def extents_of(accessible, Atspi):
     return (rect.x, rect.y, rect.width, rect.height)
 
 
-def with_extents(accessible, Atspi, out=None, window=None, depth=0):
-    """[(role, name, showing, extents, window)] depth first, as walk() orders them: `window` is
-    the node's own top-level window, a child of the application, at the origin of its own
-    coordinates, since a popup is a window of its own with extents in its own coordinates; a
-    menu's entries are in the menu's. The application's node has none."""
+# GTK's scrolled window; a node in it may lie out of view, below or above its viewport.
+SCROLL_PANE = "scroll pane"
+
+
+def scrolled_out(extents, viewport):
+    """Whether `extents` share no area with `viewport`, both (x, y, width, height)."""
+    x, y, w, h = extents
+    vx, vy, vw, vh = viewport
+    return vw <= 0 or vh <= 0 or x + w <= vx or x >= vx + vw or y + h <= vy or y >= vy + vh
+
+
+def intersect(a, b):
+    """The area two (x, y, width, height) boxes share, of no width or height when none."""
+    x, y = max(a[0], b[0]), max(a[1], b[1])
+    return (x, y, max(0, min(a[0] + a[2], b[0] + b[2]) - x), max(0, min(a[1] + a[3], b[1] + b[3]) - y))
+
+
+def with_extents(accessible, Atspi, out=None, window=None, depth=0, viewport=None):
+    """[(role, name, showing, extents, window, viewport)] depth first, as walk() orders them:
+    `window` is the node's own top-level window, a child of the application, at the origin of its
+    own coordinates, since a popup is a window of its own with extents in its own coordinates; a
+    menu's entries are in the menu's. `viewport` is what the scroll panes above the node show of
+    that window, None outside any. The application's node has neither."""
     out = [] if out is None else out
     showing = accessible.get_state_set().contains(Atspi.StateType.SHOWING)
     extents = extents_of(accessible, Atspi) or (0, 0, 0, 0)
     if depth == 1:
-        window = (0, 0, extents[2], extents[3])
+        window, viewport = (0, 0, extents[2], extents[3]), None
     node = (accessible.get_role_name(), accessible.get_name() or "", showing, extents)
-    out.append(node if window is None else node + (window,))
+    out.append(node if window is None else node + (window, viewport))
     if depth > 1 and node[0] == "menu" and extents[2] > 0 and extents[3] > 0:
         # GTK 4.24's popover menu is a node of the window's own tree, drawn in a surface that
-        # hangs out of the window: its entries lie inside the menu, not inside the window.
-        window = extents
+        # hangs out of the window: its entries lie inside the menu, not inside the window, nor
+        # inside a scroll pane it opens from.
+        window, viewport = extents, None
+    if depth > 1 and node[0] == SCROLL_PANE and extents[2] > 0 and extents[3] > 0:
+        viewport = extents if viewport is None else intersect(viewport, extents)
     for child in children(accessible):
-        with_extents(child, Atspi, out, window, depth + 1)
+        with_extents(child, Atspi, out, window, depth + 1, viewport)
     return out
 
 

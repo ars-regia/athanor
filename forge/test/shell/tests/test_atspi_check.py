@@ -103,6 +103,50 @@ class ExtentsTest(unittest.TestCase):
             found = check.problems(check.with_extents(Fake("application", (0, 0, 0, 0), [frame]), FakeAtspi), 2)
             self.assertEqual(found == [], touches, (x, y, found))
 
+    # A page 560 px high whose scroll pane shows (0, 40, 1020, 500): GTK 4 keeps the rows below it
+    # showing, at extents past the window's edge.
+    def page(self, *nodes, pane=(0, 40, 1020, 500)):
+        group = Fake("panel", (0, 40, 1020, 900), list(nodes), "Typing")
+        frame = Fake("frame", (0, 0, 1020, 560), [Fake("scroll pane", pane, [group])])
+        return check.problems(check.with_extents(Fake("application", (0, 0, 0, 0), [frame]), FakeAtspi), 1)
+
+    def test_a_control_scrolled_out_of_its_viewport_passes(self):
+        self.assertEqual(self.page(Fake("toggle button", (514, 596, 488, 42), name="Sticky keys")), [])
+
+    def test_a_control_in_the_viewport_but_outside_the_window_is_a_problem(self):
+        # The pane's own extents run past the window: its viewport does not excuse the window.
+        found = self.page(Fake("toggle button", (514, 600, 488, 42), name="Sticky keys"),
+                          pane=(0, 280, 1020, 500))
+        self.assertEqual(
+            found, ["the showing 'toggle button' 'Sticky keys' at (514, 600, 488, 42) is outside its window (0, 0, 1020, 560)"]
+        )
+
+    def test_a_control_across_the_viewport_edge_is_held_inside_its_window(self):
+        found = self.page(Fake("toggle button", (514, 520, 488, 42), name="On-screen keyboard"))
+        self.assertEqual(len(found), 1)
+        self.assertIn("'On-screen keyboard'", found[0])
+
+    def test_a_control_outside_the_window_in_no_scroll_pane_is_a_problem(self):
+        frame = Fake("frame", (0, 0, 1020, 560), [Fake("panel", (0, 40, 1020, 900),
+                                                       [Fake("toggle button", (514, 596, 488, 42), name="Sticky keys")])])
+        found = check.problems(check.with_extents(Fake("application", (0, 0, 0, 0), [frame]), FakeAtspi), 1)
+        self.assertEqual(len(found), 1)
+        self.assertIn("outside its window", found[0])
+
+    def test_a_scroll_pane_of_no_size_shows_no_viewport(self):
+        found = self.page(Fake("toggle button", (514, 596, 488, 42), name="Sticky keys"), pane=(0, 40, 0, 0))
+        self.assertEqual(len(found), 1)
+
+    def test_a_scroll_pane_scrolled_out_of_another_holds_nothing_in_view(self):
+        inner = Fake("scroll pane", (0, 600, 1020, 200), [Fake("toggle button", (514, 620, 488, 42), name="Deep")])
+        self.assertEqual(self.page(inner), [])
+
+    def test_a_menu_opened_from_a_scroll_pane_holds_its_entries_whatever_the_viewport(self):
+        # The menu hangs below the pane, out of its viewport: its entries are held inside the menu.
+        menu = Fake("menu", (500, 545, 180, 220), [Fake("menu item", (505, 800, 168, 30), name="Far")])
+        found = self.page(Fake("combo box", (514, 500, 240, 40), [menu], "Cursor size"))
+        self.assertEqual(found, ["the showing 'menu item' 'Far' at (505, 800, 168, 30) is outside its window (500, 545, 180, 220)"])
+
 
 class Fake:
     """An accessible of the AT-SPI calls with_extents() makes."""
