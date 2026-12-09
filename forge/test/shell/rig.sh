@@ -377,11 +377,13 @@ stage_greeter_icons() {
 
 # The greeter lists the accounts NSS returns (doc_lock_and_prompts.md, LP19), and the rig
 # image has none in the human range: each greeter run first adds `rig`, uid 1000, to the
-# container's /etc/passwd, so the default card is Rig's.
-# Each also installs the hearth stage_hearth made where the greeter reads it (HEARTH_DIR).
-with_account=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd &&
+# container's /etc/passwd, so the default card is Rig's. The polkit agent's scenes use it too.
+with_account=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd && exec "$@"' with-account)
+# The greeter's scenes also install the hearth stage_hearth made where the greeter reads it
+# (HEARTH_DIR); only they call stage_hearth, so only they install it.
+with_greeter=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd &&
     install -D -m 0644 -t /usr/share/backgrounds/athanor /out/hearth/hearth-light.png /out/hearth/hearth-dark.png &&
-    exec "$@"' with-account)
+    exec "$@"' with-greeter)
 # The greeter offers its session menu only where the own compositor's session script is
 # installed (doc_session.md SN14), which the rig image is not: the greeter-sessions scenes add,
 # besides the account, an empty /usr/bin/athanor-sulphur-session to the container, which the
@@ -391,7 +393,7 @@ with_sessions=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/p
     install -m 0755 /dev/null /usr/bin/athanor-sulphur-session && exec "$@"' with-sessions)
 # The greeter draws the hearth under its card, the picture athanor-calmo's %build makes and installs
 # in /usr/share/backgrounds/athanor; the rig has no such package, so each greeter scene makes the
-# two pictures the same way into /out/hearth, which with_account and with_sessions install.
+# two pictures the same way into /out/hearth, which with_greeter and with_sessions install.
 stage_hearth() {
     in_rig "$(rig_image)" bash -c 'set -euo pipefail
         mkdir -p /out/hearth
@@ -436,7 +438,7 @@ capture_greeter() {
         if [ "$catalog" != - ]; then
             override=(ATHANOR_I18N_CATALOG="/out/locale/$catalog")
         fi
-        in_rig "$(rig_image)" "${with_account[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE="$locale" \
+        in_rig "$(rig_image)" "${with_greeter[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE="$locale" \
             RIG_DATA_OVERLAY=/out/greeter-icons RIG_CONFIG_SEED=/out/seed-greeter "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
             python3 /repo/forge/test/shell/bar_session.py --client athanor-greeter-ui "${session_unit[@]}"
@@ -1523,7 +1525,7 @@ greeter-preview)
     stage_greeter_icons
     stage_hearth
     for variant in light dark light-hc dark-hc; do
-        in_rig "$(rig_image)" "${with_account[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE=en_US.UTF-8 \
+        in_rig "$(rig_image)" "${with_greeter[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE=en_US.UTF-8 \
             RIG_DATA_OVERLAY=/out/greeter-icons \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 1.0 "greeter-preview-$variant" -- \
             /out/bin/athanor-greeter-ui
@@ -1606,7 +1608,7 @@ atspi)
         # 7 interactive widgets: back to the list, password, sign in, contrast, three power
         # chips; and the seal, which names the badge a verified state backs (doc_shell.md,
         # section 7, item 3). greeter-sessions adds the session menu, an eighth (SN14).
-        prefix=("${with_account[@]}") controls=7
+        prefix=("${with_greeter[@]}") controls=7
         if [ "$2" = greeter-sessions ]; then
             prefix=("${with_sessions[@]}") controls=8
         fi
@@ -2121,7 +2123,7 @@ orca)
         # greeter-sessions has the session menu after the password (doc_session.md SN14): Tab
         # reaches it, Return opens it on its first entry, Down reads the second and Return
         # chooses it, as WAI-ARIA's menu button does (maintainer decision, 2026-12-04).
-        prefix=("${with_account[@]}") keys=Tab*7
+        prefix=("${with_greeter[@]}") keys=Tab*7
         if [ "$2" = greeter-sessions ]; then
             prefix=("${with_sessions[@]}") keys="Tab Return Down Return"
         fi
