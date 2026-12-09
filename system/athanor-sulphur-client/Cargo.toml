@@ -17,6 +17,7 @@ capture = []
 calloop = ["dep:calloop", "dep:nix"]
 
 [dependencies]
+athanor-i18n = { path = "../athanor-i18n" }
 athanor-layout = { path = "../athanor-layout" }
 athanor-style = { path = "../athanor-style", default-features = false }
 bitflags = { workspace = true }

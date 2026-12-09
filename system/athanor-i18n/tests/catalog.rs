@@ -78,7 +78,7 @@ fn hostile_input_is_an_error_and_never_a_panic() {
 }
 
 #[test]
-fn an_unknown_plural_rule_is_named_in_the_error() {
+fn an_unknown_plural_rule_leaves_singulars_and_english_plurals() {
     assert!(
         PluralRule::Arabic.index(103) == 3
             && PluralRule::One.index(7) == 0
@@ -91,10 +91,18 @@ fn an_unknown_plural_rule_is_named_in_the_error() {
         .position(|window| window == needle)
         .expect("rule in the fixture");
     catalog[at..at + needle.len()].copy_from_slice(b"(n >= 9)");
-    assert!(matches!(
-        Catalog::parse(&catalog),
-        Err(Error::UnknownPluralRule(_))
-    ));
+    let unknown = Catalog::parse(&catalog).expect("a catalog without plurals");
+    let known = Catalog::parse(IT).expect("fixture");
+    assert_eq!(unknown.language(), known.language());
+    assert_ne!(
+        unknown.tr("Shut down"),
+        "Shut down",
+        "a singular is translated"
+    );
+    assert_eq!(unknown.tr("Shut down"), known.tr("Shut down"));
+    assert_eq!(unknown.tr_n("{n} update", "{n} updates", 1), "{n} update");
+    assert_eq!(unknown.tr_n("{n} update", "{n} updates", 0), "{n} updates");
+    assert_eq!(unknown.tr_n("{n} update", "{n} updates", 2), "{n} updates");
 }
 
 #[test]
