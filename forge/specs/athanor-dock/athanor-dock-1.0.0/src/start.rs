@@ -91,22 +91,21 @@ pub fn prepare() -> Prepared {
     }
     // Writes only (athanor-unit::sandbox): the launch sockets, the dock's own runtime
     // directory and dconf, never the rest of the runtime directory (the compositor's and
-    // the bus's sockets); the cache, the favourites, /tmp, and the DRM nodes. Each is granted
-    // by the descriptor its check opened: the parent of the launch sockets (BR2.2), made the
-    // way launch() makes it, and dconf's are private to the user (`dirs::private_dir`).
+    // the bus's sockets); the cache and the favourites. No /tmp and no DRM node: Sal draws
+    // with vello_cpu into shared memory from memfd_create. Each is granted by the descriptor
+    // its check opened: the parent of the launch sockets (BR2.2), made the way launch() makes
+    // it, and dconf's are private to the user (`dirs::private_dir`).
     let mut write = dirs::private_dirs(&dirs.runtime, &["athanor", "dconf"]);
     write.extend(dirs::existing(
         &[
             dirs.unit_runtime.as_path(),
             dirs.cache.as_path(),
             favorites_dir.as_path(),
-            Path::new("/tmp"),
         ],
         dirs::owned_dir,
     ));
-    let devices = dirs::existing(&[Path::new("/dev/dri")], dirs::owned_node);
     let confined =
-        sandbox::ensure_single_threaded().and_then(|()| sandbox::restrict_writes(&write, &devices));
+        sandbox::ensure_single_threaded().and_then(|()| sandbox::restrict_writes(&write, &[]));
     if let Err(err) = confined {
         tracing::error!(error = %err, "cannot confine the dock with Landlock; refusing to run unconfined");
         return Prepared::Exit(false);
