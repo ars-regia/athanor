@@ -79,6 +79,19 @@
  },
  {
   "depth": 2,
+  "role": "label",
+  "name": "Password",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
   "role": "password text",
   "name": "Password",
   "description": "",
