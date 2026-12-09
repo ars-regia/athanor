@@ -26,6 +26,7 @@ athanor_keyboard_group_manager_v1 privileged
 athanor_touchpad_switch_v1 privileged
 athanor_a11y_manager_v1 privileged
 athanor_workspace_tiling_manager_v1 privileged
+athanor_workspace_manager_v1 privileged
 athanor_toplevel_manager_v1 privileged
 """
 
@@ -86,15 +87,17 @@ class AllowList(unittest.TestCase):
         window actions at the first action of `window_actions`, the keyboard group at the first
         `watch_keyboard_group`, the touchpad switch at the first `watch_touchpad`, the
         accessibility manager at the first `watch_accessibility`,
-        the tiling manager at the first `watch_tiling` and athanor-sulphur's toplevel manager at
-        the first `watch_windows`, as athanor-sulphur-client does."""
+        the tiling manager at the first `watch_tiling`, the workspace manager at the first
+        `workspace_controls` and athanor-sulphur's toplevel manager at the first `watch_windows`,
+        as athanor-sulphur-client does."""
         self.write(
             f"{CLIENT}/Cargo.toml", '[package]\nname = "athanor-sulphur-client"\n'
         )
         self.write(
             f"{CLIENT}/src/lib.rs",
             "mod a11y;\nmod actions;\nmod capture;\nmod connection;\nmod keyboard_group;\n"
-            "mod touchpad;\nmod windows;\nmod workspace_tiling;\nmod workspaces;\npub fn connect() {}\n",
+            "mod touchpad;\nmod windows;\nmod workspace_controls;\nmod workspace_tiling;\nmod workspaces;\n"
+            "pub fn connect() {}\n",
         )
         self.write(f"{CLIENT}/src/connection.rs", "pub struct Client;\n")
         self.write(
@@ -130,6 +133,10 @@ class AllowList(unittest.TestCase):
         self.write(
             f"{CLIENT}/src/workspace_tiling.rs",
             'fn set_state() { Unavailable("athanor_workspace_tiling_manager_v1") }\n',
+        )
+        self.write(
+            f"{CLIENT}/src/workspace_controls.rs",
+            'fn workspace_controls() { Unavailable("athanor_workspace_manager_v1") }\n',
         )
         self.write(
             f"{CLIENT}/src/windows.rs",
@@ -597,6 +604,40 @@ class AllowList(unittest.TestCase):
                 )
                 self.assertEqual(self.problems(), [])
 
+    def test_the_workspace_manager_counts_only_for_a_target_that_controls_the_workspaces(self):
+        # athanor-sulphur's workspace manager is bound at the first `Client::workspace_controls`
+        # only: the dock, which reads the workspaces and activates one, needs no grant of it.
+        self.client()
+        dependency = '[dependencies]\nathanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client" }\n'
+        self.package(
+            "athanor-dock",
+            dependency,
+            {"src/main.rs": "use athanor_sulphur_client::connect;\nfn f() { client.activate_workspace(id); }\n"},
+        )
+        self.lines("/usr/bin/athanor-dock athanor-dock.service ext_foreign_toplevel_list_v1\n")
+        self.assertEqual(self.problems(), [])
+        for call in ("client.workspace_controls()", "Client::workspace_controls(&client)"):
+            with self.subTest(call):
+                self.package(
+                    "athanor-overview",
+                    dependency,
+                    {"src/main.rs": f"use athanor_sulphur_client::Client;\nfn f() {{ {call}; }}\n"},
+                )
+                self.lines(
+                    "/usr/bin/athanor-dock athanor-dock.service ext_foreign_toplevel_list_v1\n"
+                    "/usr/bin/athanor-overview athanor-overview.service ext_foreign_toplevel_list_v1\n"
+                )
+                out = self.problems()
+                self.assertEqual(len(out), 1, out)
+                self.assertIn("/usr/bin/athanor-overview", out[0])
+                self.assertIn("athanor_workspace_manager_v1", out[0])
+                self.lines(
+                    "/usr/bin/athanor-dock athanor-dock.service ext_foreign_toplevel_list_v1\n"
+                    "/usr/bin/athanor-overview athanor-overview.service ext_foreign_toplevel_list_v1 "
+                    "athanor_workspace_manager_v1\n"
+                )
+                self.assertEqual(self.problems(), [])
+
     def test_a_top_layer_target_whose_line_omits_layer_shell_fails(self):
         self.package(
             "athanor-dock",
@@ -699,6 +740,9 @@ class AllowList(unittest.TestCase):
             ),
             "a client whose tiling watch moved": (
                 f"{CLIENT}/src/workspace_tiling.rs", "\n", "binds at the first watch of the tiling",
+            ),
+            "a client whose workspace controls moved": (
+                f"{CLIENT}/src/workspace_controls.rs", "\n", "binds at the first control of the workspaces",
             ),
             "a client whose window watch moved": (
                 f"{CLIENT}/src/windows.rs", "\n", "binds at the first watch of the windows",

@@ -59,6 +59,22 @@ pub struct Window {
     /// entered them, from COSMIC's toplevel extension or Athanor's toplevel state. Empty on
     /// compositors with neither.
     pub outputs: Vec<String>,
+    /// The workspaces the window is on, several for a sticky window. Under athanor-sulphur
+    /// empty until `Client::workspace_controls`, the overview's (doc_overview.md OV3).
+    pub workspaces: Vec<WorkspaceId>,
+    /// The window's place on each output it overlaps, by the output's connector, in logical
+    /// pixels relative to that output; for a window not shown, the place it comes back to.
+    /// Empty until `Client::workspace_controls`, as `workspaces`.
+    pub geometry: Vec<(String, Rect)>,
+}
+
+/// A rectangle in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +93,27 @@ pub struct Workspace {
     pub tiling: Option<Tiling>,
     /// The connector of the first output of the workspace's group, as GDK names it.
     pub output: Option<String>,
+    /// Its place among its group's workspaces, from ext-workspace-v1's `coordinates`; empty
+    /// where the compositor sends none.
+    pub coordinates: Vec<u32>,
+    /// Kept when its last window leaves it. Under athanor-sulphur false until
+    /// `Client::workspace_controls`.
+    pub pinned: bool,
+    pub capabilities: WorkspaceCapabilities,
+}
+
+/// What the compositor allows on a workspace; an action it does not allow is refused by this
+/// crate and is not offered (doc_overview.md OV3). Rename has no request in ext-workspace-v1
+/// nor in athanor-workspace-v1, so it is never allowed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceCapabilities {
+    /// `Client::activate_workspace`, from ext-workspace-v1.
+    pub activate: bool,
+    /// `WorkspaceControls::set_pinned`; under athanor-sulphur false until
+    /// `Client::workspace_controls`.
+    pub pin: bool,
+    /// `WorkspaceControls::move_workspace_before` and `move_workspace_after`, as `pin`.
+    pub reorder: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
