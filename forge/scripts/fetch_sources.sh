@@ -5,7 +5,7 @@
 # <sourcedir> and verifies their checksums against SOURCES/sources.sha256.
 #
 # Replaces `spectool -g -R`: it is not in nixpkgs and it verifies nothing.
-# Dependencies: rpmspec, curl, sha256sum (all in the builder).
+# Dependencies: rpmspec, curl, sha256sum, git, gzip (all in the builder).
 #
 # Usage: fetch_sources.sh [--pin] <spec-dir> <sourcedir>
 #
@@ -16,6 +16,10 @@
 # Conventions:
 #   - A URL with a fragment `#/name.tar.gz` (Fedora style): the local file takes
 #     that name; otherwise the basename of the URL.
+#   - A `git+https://<repo>?tag=<tag>&commit=<sha40>[&prefix=<dir>]#/<file>` URL
+#     fetches the tag, verifies it resolves to the exact pinned commit (and verifies
+#     the tag signature if SOURCES/upstream-signing-key.asc or SOURCES/allowed_signers
+#     is present), and builds a deterministic `git archive | gzip -n` tarball.
 #   - Sources without a URL are files tracked in git, already copied into
 #     <sourcedir> by the caller: they are not touched.
 #   - Manifest: lines `sha256  filename`, the format of `sha256sum`.
@@ -48,11 +52,115 @@ if ! expanded=$(rpmspec -P "$spec"); then
   echo "fetch_sources: rpmspec cannot parse $(basename "$spec")" >&2
   exit 1
 fi
-urls=$(sed -nE 's/^(Source|Patch)[0-9]*:[[:space:]]*((https?|ftp):\/\/[^[:space:]]+).*/\2/p' <<<"$expanded")
+urls=$(sed -nE 's/^(Source|Patch)[0-9]*:[[:space:]]*(((git\+https?|https?|ftp):\/\/)[^[:space:]]+).*/\2/p' <<<"$expanded")
 remote=()
 if [[ -n $urls ]]; then
   mapfile -t remote <<<"$urls"
 fi
+
+fetch_git_source() {
+  local url="$1" dest="$2"
+  local raw="${url#git+}"
+  if [[ "$raw" != https://* || "$raw" != *\?* ]]; then
+    echo "fetch_sources: git source must be git+https://<repo>?tag=...&commit=...: $url" >&2
+    return 1
+  fi
+  local repo="${raw%%\?*}"
+  local query="${raw#*\?}"
+  local tag="" commit="" prefix=""
+  local IFS='&'
+  local -a params
+  read -ra params <<<"$query"
+  for kv in "${params[@]}"; do
+    case "$kv" in
+      tag=*) tag="${kv#tag=}" ;;
+      commit=*) commit="${kv#commit=}" ;;
+      prefix=*) prefix="${kv#prefix=}" ;;
+      *)
+        echo "fetch_sources: unknown git source parameter '$kv' in $url" >&2
+        return 1
+        ;;
+    esac
+  done
+  if [[ -z "$tag" || "$tag" == -* || "$tag" =~ [[:space:]] ]]; then
+    echo "fetch_sources: invalid git tag '$tag' in $url" >&2
+    return 1
+  fi
+  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "fetch_sources: git source must pin a 40-char lowercase commit SHA, got '$commit'" >&2
+    return 1
+  fi
+  if [[ -n "$prefix" ]]; then
+    prefix="${prefix%/}"
+    if [[ -z "$prefix" || "$prefix" == */* || "$prefix" == .* ]]; then
+      echo "fetch_sources: invalid archive prefix '$prefix' in $url" >&2
+      return 1
+    fi
+  else
+    prefix="$(basename "$dest" .tar.gz)"
+  fi
+
+  local workdir
+  workdir=$(mktemp -d)
+  local repo_dir="$workdir/repo"
+  git init -q "$repo_dir"
+  if ! git -C "$repo_dir" fetch --depth=1 --no-tags "$repo" "refs/tags/$tag:refs/tags/$tag"; then
+    rm -rf "$workdir"
+    echo "fetch_sources: failed to fetch tag $tag from $repo" >&2
+    return 1
+  fi
+
+  local resolved
+  if ! resolved=$(git -C "$repo_dir" rev-parse --verify "refs/tags/${tag}^{commit}"); then
+    rm -rf "$workdir"
+    echo "fetch_sources: failed to resolve tag $tag to a commit" >&2
+    return 1
+  fi
+  if [[ "$resolved" != "$commit" ]]; then
+    rm -rf "$workdir"
+    echo "fetch_sources: tag $tag resolved to $resolved, expected $commit" >&2
+    return 1
+  fi
+
+  if [[ -f "$SPEC_DIR/SOURCES/upstream-signing-key.asc" ]]; then
+    local gnupghome="$workdir/gnupg"
+    mkdir -p "$gnupghome"
+    chmod 700 "$gnupghome"
+    if ! GNUPGHOME="$gnupghome" gpg --batch --quiet --import "$SPEC_DIR/SOURCES/upstream-signing-key.asc" ||
+       ! GNUPGHOME="$gnupghome" git -C "$repo_dir" verify-tag "$tag"; then
+      rm -rf "$workdir"
+      echo "fetch_sources: PGP tag signature verification failed for $tag" >&2
+      return 1
+    fi
+  elif [[ -f "$SPEC_DIR/SOURCES/allowed_signers" ]]; then
+    if ! git -C "$repo_dir" -c gpg.format=ssh \
+        -c "gpg.ssh.allowedSignersFile=$SPEC_DIR/SOURCES/allowed_signers" \
+        verify-tag "$tag"; then
+      rm -rf "$workdir"
+      echo "fetch_sources: SSH tag signature verification failed for $tag" >&2
+      return 1
+    fi
+  fi
+
+  if ! git -C "$repo_dir" archive --format=tar --prefix="${prefix}/" "$commit" | gzip -n > "$dest.tmp"; then
+    rm -rf "$workdir" "$dest.tmp"
+    echo "fetch_sources: failed to create deterministic archive for $tag ($commit)" >&2
+    return 1
+  fi
+  mv "$dest.tmp" "$dest"
+  rm -rf "$workdir"
+}
+
+fetch_one() {
+  local url="$1" dest="$2" file="$3"
+  if [[ "$url" == git+* ]]; then
+    echo "fetch_sources: archiving $file from $url"
+    fetch_git_source "$url" "$dest"
+  else
+    echo "fetch_sources: downloading $file from $url"
+    curl -fsSL --retry 3 --retry-delay 5 -o "$dest" "$url"
+  fi
+}
 
 if [[ ${#remote[@]} -eq 0 ]]; then
   echo "fetch_sources: no remote source in $(basename "$spec")"
@@ -82,8 +190,7 @@ for entry in "${remote[@]}"; do
   fi
 
   if [[ $pin == true ]]; then
-    echo "fetch_sources: downloading $file from $url"
-    curl -fsSL --retry 3 --retry-delay 5 -o "$SOURCE_DIR/$file" "$url"
+    fetch_one "$url" "$SOURCE_DIR/$file" "$file"
     (cd "$SOURCE_DIR" && sha256sum -- "$file") >> "$pinned"
     continue
   fi
@@ -95,8 +202,7 @@ for entry in "${remote[@]}"; do
   fi
 
   if [[ ! -f "$SOURCE_DIR/$file" ]]; then
-    echo "fetch_sources: downloading $file from $url"
-    curl -fsSL --retry 3 --retry-delay 5 -o "$SOURCE_DIR/$file" "$url"
+    fetch_one "$url" "$SOURCE_DIR/$file" "$file"
   fi
 
   if ! echo "$expected  $SOURCE_DIR/$file" | sha256sum -c --quiet -; then

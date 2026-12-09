@@ -5,7 +5,7 @@ Release:        1%{?athanor_content}%{?dist}
 Summary:        The Athanor session lock
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel gettext
 
 %description
 The session lock of doc_lock_and_prompts.md (LP2), written in Athanor's own toolkit, Sal, and
@@ -21,12 +21,23 @@ step 3 adds its preset.
 %set_build_flags
 cargo build --release --locked -p %{name}
 
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
+    mkdir -p "locale-build/$lang/LC_MESSAGES"
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-lock.mo" \
+        "forge/specs/athanor-lock/athanor-lock-1.0.0/po/$lang.po"
+done < forge/specs/athanor-lock/athanor-lock-1.0.0/po/LINGUAS
+
 %install
 install -D -m 0755 target/release/athanor-lock %{buildroot}/usr/bin/athanor-lock
 install -D -m 0644 forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service \
     %{buildroot}/usr/lib/systemd/user/athanor-lock.service
 
-%files
+mkdir -p %{buildroot}/usr/share/locale
+cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-lock
+
+%files -f athanor-lock.lang
 /usr/bin/athanor-lock
 /usr/lib/systemd/user/athanor-lock.service
 

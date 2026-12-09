@@ -33,6 +33,7 @@ fn main() -> ExitCode {
             "<4>athanor-lock: cannot load the time locale ({error}); dates are formatted in the C locale"
         );
     }
+    athanor_lock::i18n::init();
     // Before any other thread, and failing closed: the lock never runs unconfined (LP15).
     if let Err(error) = confine(std::env::var_os("XDG_RUNTIME_DIR").as_deref()) {
         eprintln!(

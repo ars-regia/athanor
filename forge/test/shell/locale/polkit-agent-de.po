@@ -1,0 +1,70 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-polkit-agent test catalog\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "The authentication service cannot be reached. Try again."
+msgstr "Der Authentifizierungsdienst ist nicht erreichbar. Versuchen Sie es erneut."
+
+msgid "Sorry, that did not work. Try again."
+msgstr "Das hat leider nicht funktioniert. Versuchen Sie es erneut."
+
+msgid "The authentication did not finish. Try again."
+msgstr "Die Authentifizierung wurde nicht abgeschlossen. Versuchen Sie es erneut."
+
+msgid "Authentication required"
+msgstr "Authentifizierung erforderlich"
+
+msgid "Show Text"
+msgstr "Text anzeigen"
+
+msgid "Hide Text"
+msgstr "Text verbergen"
+
+msgid "Caps Lock is on"
+msgstr "Feststelltaste ist aktiviert"
+
+msgid "Program: {program}"
+msgstr "Programm: {program}"
+
+msgid "Authenticate as {user}"
+msgstr "Authentifizieren als {user}"
+
+msgid "Identity"
+msgstr "Identität"
+
+msgid "Password"
+msgstr "Passwort"
+
+msgid "Details"
+msgstr "Details"
+
+msgid "Action: {action}"
+msgstr "Aktion: {action}"
+
+msgid "Command: {command}"
+msgstr "Befehl: {command}"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Authenticate"
+msgstr "Authentifizieren"
+
+msgid "Answer"
+msgstr "Antwort"
+
+msgid "Keyboard layout: {layout}"
+msgstr "Tastaturbelegung: {layout}"
+
+msgid "The password is too long."
+msgstr "Das Passwort ist zu lang."
+
+msgid "The password holds a character that is not accepted."
+msgstr "Das Passwort enthält ein Zeichen, das nicht akzeptiert wird."
+

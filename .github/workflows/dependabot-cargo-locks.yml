@@ -1,0 +1,109 @@
+name: Dependabot Cargo Locks
+
+# Syncs sub-workspace Cargo.lock files (fuzz/ and system/athanor-sal/gallery/) with the root
+# Cargo.lock on Dependabot cargo pull requests (#1719). Dependabot only updates the root
+# Cargo.lock, which causes `verify.py lock-versions` to fail in Pull Request (`pr.yml`).
+# Runs on `workflow_run` from the default branch so the `bots` App token is never exposed to a
+# pull request's own workflow run, and pushing with that token triggers a fresh `pr.yml` run.
+# The scripts run from a checkout of the default branch; the pull request's tree is checked out
+# at the commit whose run failed and is only data to them, and no checkout keeps a credential.
+# cargo runs in `sync`, a job with no environment and no secret, from an empty directory, so no
+# .cargo/config.toml or rust-toolchain.toml of the pull request's tree applies. `push`, in `bots`,
+# never runs cargo: it takes back only the sub-workspace lockfiles, at their own paths, and only
+# when every entry they hold is in the branch's lockfile or in the root Cargo.lock and they agree
+# with the root on the crates they share; only its last step receives the App token.
+
+on:
+  # Deliberate: runs the default branch's workflow file, skips fork runs, and restricts to
+  # `dependabot/cargo/**` branches of this repository.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Pull Request]
+    types: [completed]
+    branches: ["dependabot/cargo/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-cargo-locks-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      ${{ github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.actor.login == 'dependabot[bot]'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/cargo/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      # The default branch: the scripts that run.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: trusted
+          persist-credentials: false
+
+      # The pull request's tree at the commit whose run failed: data, never run.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: pr
+          persist-credentials: false
+
+      - id: sync
+        name: Sync sub-workspace Cargo.lock files (scripts/ci/sync_cargo_locks.py)
+        run: python3 -B trusted/scripts/ci/sync_cargo_locks.py --root pr --export synced
+
+      - if: steps.sync.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synced-lockfiles
+          path: synced/
+          if-no-files-found: error
+          retention-days: 1
+
+  push:
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    environment: bots
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: synced-lockfiles
+          path: synced
+
+      - name: Take and commit the synced lockfiles (scripts/ci/sync_cargo_locks.py)
+        run: python3 -B trusted/scripts/ci/sync_cargo_locks.py --root pr --import synced --commit
+
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Push the sync commit (scripts/ci/sync_cargo_locks.py)
+        env:
+          ATHANOR_PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 -B trusted/scripts/ci/sync_cargo_locks.py --root pr --push "$HEAD_BRANCH" --base "$HEAD_SHA"

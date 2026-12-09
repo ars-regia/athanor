@@ -29,7 +29,7 @@ impl Paths {
         Paths {
             vendor_dir: PathBuf::from(VENDOR_DIR),
             policy_dir: PathBuf::from(POLICY_DIR),
-            user_file: config_home.join("athanor/layout.toml"),
+            user_file: config_home.join("athanor/bar/layout.toml"),
         }
     }
 
@@ -270,7 +270,7 @@ mod tests {
         Paths {
             vendor_dir: base.join("vendor"),
             policy_dir: base.join("policy"),
-            user_file: base.join("config/athanor/layout.toml"),
+            user_file: base.join("config/athanor/bar/layout.toml"),
         }
     }
 

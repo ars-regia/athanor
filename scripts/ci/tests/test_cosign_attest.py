@@ -34,7 +34,13 @@ class PinnedVersion(unittest.TestCase):
         used = set()
         for workflow in WORKFLOWS.glob("*.yml"):
             used |= set(re.findall(rf"{INSTALLER}(\S+)", workflow.read_text()))
-        self.assertEqual(used, {pinned.group(1)})
+        self.assertEqual(
+            used,
+            {pinned.group(1)},
+            "the workflows and scripts/ci/install-tools.sh pin different sigstore/cosign-installer "
+            "commits: once every workflow uses one, run `python3 scripts/ci/bump_cosign_installer.py "
+            "<that commit>` and review the COSIGN_VERSION and COSIGN_SHA256 it writes (#705, #1718)",
+        )
 
     def test_every_download_has_a_digest(self):
         text = INSTALL.read_text()

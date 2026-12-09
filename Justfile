@@ -112,7 +112,8 @@ lint:
 # `check-unit system`, `check-unit other`, check-rust and check-deny. Workflow lint (actionlint,
 # with shellcheck on every run: block), Justfile syntax, every verify.py check with the findings
 # listed in scripts/ci/known-red.txt excused (the list may only shrink against BASE), every Python
-# test directory of the repository, `cargo test` over the root workspace (check-rust) and the
+# test directory of the repository, `cargo test` over the root workspace and LN3's translation
+# check in the rig (check-rust) and the
 # licence, ban and source policy of deny.toml (check-deny).
 [group('QA & Security')]
 check base="HEAD":
@@ -224,6 +225,7 @@ check-rust:
         fi
     done
     bash forge/test/shell/rig.sh build-image
+    bash forge/test/shell/rig.sh translations
     # The calculator's test runs the real qalc of the rig and may not skip here.
     export ATHANOR_REQUIRE_QALC=1
     bash forge/test/shell/rig.sh cargo test --locked --workspace --exclude athanor-preview-render

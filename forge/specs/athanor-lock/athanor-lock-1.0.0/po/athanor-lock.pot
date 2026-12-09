@@ -1,0 +1,45 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the athanor-lock package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-lock\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/screen.rs:128
+msgid "Screen locked"
+msgstr ""
+
+#: src/screen.rs:148
+msgid "Show Text"
+msgstr ""
+
+#: src/screen.rs:149
+msgid "Hide Text"
+msgstr ""
+
+#: src/screen.rs:150
+msgid "Caps Lock is on"
+msgstr ""
+
+#: src/screen.rs:153
+msgid "Password"
+msgstr ""
+
+#: src/screen.rs:467
+msgid "Wrong password"
+msgstr ""
+
+#: src/screen.rs:472
+msgid "Authentication failed, try again"
+msgstr ""

@@ -46,6 +46,36 @@ UPDATE1=(os.athanor.Update1 /os/athanor/Update1 os.athanor.Update1)
 pull_base() {
   [[ $ACC_BASE != "$SYSTEM_IMAGE:latest" ]] || podman pull --quiet "$ACC_BASE" > /dev/null
 }
+
+# The acceptance registry on 127.0.0.1:$ACC_PORT, for images.sh and local-image.sh. It runs in a
+# user unit of its own, named by ACC_REGISTRY_NAME: started from a run that is itself a transient
+# unit, its processes landed in that unit's cgroup and died with it (#556). The container keeps the
+# images across runs; the unit only runs it. A container created earlier on another port is not
+# taken for this one (#1772).
+start_registry() {
+  local bound
+  podman container exists "$ACC_REGISTRY_NAME" ||
+    podman create --name "$ACC_REGISTRY_NAME" -p "127.0.0.1:$ACC_PORT:5000" docker.io/library/registry:2
+  bound=$(podman container inspect --format '{{range (index .HostConfig.PortBindings "5000/tcp")}}{{.HostPort}} {{end}}' "$ACC_REGISTRY_NAME")
+  [[ ${bound% } == "$ACC_PORT" ]] ||
+    die "the container $ACC_REGISTRY_NAME publishes the registry on port '${bound% }', not on ACC_PORT=$ACC_PORT: run with ACC_PORT=${bound% }, or name another container with ACC_REGISTRY_NAME"
+  if ! systemctl --user -q is-active "$ACC_REGISTRY_NAME"; then
+    # A unit still stopping would make systemd-run refuse the name: wait until it is gone.
+    for _ in $(seq 30); do
+      [[ $(systemctl --user show -P ActiveState "$ACC_REGISTRY_NAME") == deactivating ]] || break
+      sleep 1
+    done
+    # One started outside the unit by an earlier run: the unit takes it over.
+    podman stop "$ACC_REGISTRY_NAME" > /dev/null
+    systemd-run --user --quiet --collect --unit="$ACC_REGISTRY_NAME" podman start --attach "$ACC_REGISTRY_NAME"
+  fi
+  # The unit does not wait for the registry to listen: the first push would race it.
+  for _ in $(seq 30); do
+    curl -fs -o /dev/null "http://127.0.0.1:$ACC_PORT/v2/" && break
+    sleep 1
+  done
+  curl -fsS -o /dev/null "http://127.0.0.1:$ACC_PORT/v2/" || die "the acceptance registry does not answer on 127.0.0.1:$ACC_PORT: journalctl --user -u $ACC_REGISTRY_NAME"
+}
 mkdir -p "$ACC_STATE"
 
 # The 31 GB host does not run the 12 GB runner guest and this 8 GB VM together. Only a job on

@@ -233,23 +233,23 @@ stage_leftovers() {
 stage_presets_live() {
     local current preset unit presets=()
     # shellcheck disable=SC2016 # expanded by the target's shell
-    in_session 'cp -p ~/.config/athanor/layout.toml ~/.config/athanor/layout.toml.switch-acceptance'
+    in_session 'cp -p ~/.config/athanor/bar/layout.toml ~/.config/athanor/bar/layout.toml.switch-acceptance'
     # The bar and the dock log "layout applied" only when the layout changes, so the preset
     # already in force goes last: written first, it would change nothing and log nothing.
-    current=$(in_session 'cat ~/.config/athanor/layout.toml' | sed -n 's/^preset = "\(.*\)"$/\1/p')
+    current=$(in_session 'cat ~/.config/athanor/bar/layout.toml' | sed -n 's/^preset = "\(.*\)"$/\1/p')
     for preset in float bar minimal; do
         [[ $preset == "$current" ]] || presets+=("$preset")
     done
     ((${#presets[@]} == 3)) || presets+=("$current")
     for preset in "${presets[@]}"; do
-        in_session "printf '%s\n' 'schema = 1' '[output.\"*\"]' 'preset = \"$preset\"' > ~/.config/athanor/layout.toml"
+        in_session "printf '%s\n' 'schema = 1' '[output.\"*\"]' 'preset = \"$preset\"' > ~/.config/athanor/bar/layout.toml"
         for unit in athanor-bar athanor-dock; do
             wait_until 10 in_session "journalctl --user -u $unit -g 'layout applied' -o cat --since -15s | grep -qi 'preset: $preset'" ||
-                fail "$unit did not apply $preset (the user's document is in ~/.config/athanor/layout.toml.switch-acceptance)"
+                fail "$unit did not apply $preset (the user's document is in ~/.config/athanor/bar/layout.toml.switch-acceptance)"
         done
         shot "preset-$preset"
     done
-    in_session 'mv ~/.config/athanor/layout.toml.switch-acceptance ~/.config/athanor/layout.toml'
+    in_session 'mv ~/.config/athanor/bar/layout.toml.switch-acceptance ~/.config/athanor/bar/layout.toml'
     pass "item 4: the three presets apply live, drawn by the bar and the dock"
 }
 

@@ -64,6 +64,7 @@ class ClassifyTest(unittest.TestCase):
         for path in (
             "system/athanor-style/calmo/generate.py",
             "forge/test/shell/rig.sh",
+            "forge/test/shell/lock_e2e.py",
             ".github/workflows/shell-surfaces.yml",
         ):
             with self.subTest(path=path):
@@ -93,6 +94,12 @@ class ClassifyTest(unittest.TestCase):
             {**NONE, "specs": True, "shell": True, "rust_audit": True},
         )
 
+    def test_the_lock_selects_the_visual_tests_and_its_package(self):
+        self.assertEqual(
+            changes.classify(["forge/specs/athanor-lock/athanor-lock-1.0.0/src/main.rs"]),
+            {**NONE, "specs": True, "shell": True, "rust_audit": True},
+        )
+
     def test_settings_alone_selects_the_visual_tests_and_its_package(self):
         # rig.sh toolkit-window drives Settings (#1481).
         self.assertEqual(
@@ -109,7 +116,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_a_crate_the_rig_does_not_draw_selects_the_audit_only(self):
         # Its unit tests run in `just check` on every change; no build area is needed for them.
-        for path in ("system/athanor-bus-api/src/lib.rs", "system/athanor-portal/src/lib.rs"):
+        for path in ("system/athanor-state-migrate/src/main.rs", "system/athanor-portal/src/lib.rs"):
             with self.subTest(path=path):
                 self.assertEqual(changes.classify([path]), {**NONE, "rust_audit": True})
 

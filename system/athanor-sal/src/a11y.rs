@@ -134,6 +134,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         Kind::MenuItem(label) => {
             let mut node = Node::new(Role::MenuItem);
             node.set_label(label.as_str());
+            if let Some(accel) = widget.accelerator {
+                node.set_keyboard_shortcut(accel.to_string());
+            }
             node.add_action(Action::Click);
             node
         }
@@ -146,6 +149,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
                 Mark::Submenu(_) | Mark::Back(_) => Role::MenuItem,
             });
             node.set_label(label.as_str());
+            if let Some(accel) = widget.accelerator {
+                node.set_keyboard_shortcut(accel.to_string());
+            }
             match *mark {
                 Mark::Check(on) | Mark::Radio(on) => {
                     node.set_toggled(if on { Toggled::True } else { Toggled::False });
@@ -385,6 +391,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         || ui.switch_line(id).is_some();
     if let Some(description) = ui.description(id).filter(|_| !second_line) {
         node.set_description(description);
+    }
+    if let Some(name) = &widget.name {
+        node.set_label(name.as_str());
     }
     node.set_bounds(bounds(ui, id, scale));
     let shown = widget.children.iter().filter(|&&c| ui.shown(c));
@@ -1418,6 +1427,35 @@ mod tests {
     }
 
     #[test]
+    fn a_row_named_apart_from_its_text_still_shows_its_text() {
+        let mut ui = Ui::new("Accounts", Theme::default(), false);
+        let list = ui.list(Ui::ROOT, "Accounts");
+        let row = ui.list_row(list, "Ada Lovelace");
+        ui.set_accessible_name(row, Some("Ada Lovelace, ada"));
+        ui.layout();
+        let update = tree_update(&ui, 1.0);
+        fn label(update: &TreeUpdate, id: NodeId) -> Option<(Role, Option<&str>, Option<&str>)> {
+            let found = update.nodes.iter().find(|(n, _)| *n == id);
+            found.map(|(_, node)| (node.role(), node.label(), node.value()))
+        }
+        assert_eq!(
+            label(&update, node_id(row)),
+            Some((Role::ListBoxOption, Some("Ada Lovelace, ada"), None))
+        );
+        // The text it shows stays the label inside it, as GTK's row keeps its GtkLabel.
+        assert_eq!(
+            label(&update, row_label_id(row)),
+            Some((Role::Label, None, Some("Ada Lovelace")))
+        );
+        ui.set_accessible_name(row, None);
+        let update = tree_update(&ui, 1.0);
+        assert_eq!(
+            label(&update, node_id(row)),
+            Some((Role::ListBoxOption, Some("Ada Lovelace"), None))
+        );
+    }
+
+    #[test]
     fn a_list_without_a_row_to_focus_is_not_focusable() {
         let mut ui = Ui::new("Lists", Theme::default(), false);
         let empty = ui.list(Ui::ROOT, "Empty");
@@ -2359,5 +2397,19 @@ mod tests {
         assert!(heard.registered.is_empty(), "{:?}", heard.registered);
         let initial = initial.lock().expect("not poisoned");
         assert!(initial.is_none(), "an adapter not active yet would register the whole tree");
+    }
+
+    #[test]
+    fn a_menu_item_carries_its_accelerator_as_its_keyboard_shortcut() {
+        let mut ui = Ui::new("Files", Theme::default(), false);
+        let menu = ui.add(Ui::ROOT, Kind::Menu);
+        let item = ui.add(menu, Kind::MenuItem("Location".into()));
+        let check = ui.menu_check(menu, "Hidden Files", false);
+        ui.set_accelerator(item, Some(crate::Accelerator::char('l').ctrl()));
+        ui.set_accelerator(check, Some(crate::Accelerator::char('h').ctrl()));
+        ui.layout();
+
+        assert_eq!(node(&ui, item, 1.0).keyboard_shortcut(), Some("Ctrl+L"));
+        assert_eq!(node(&ui, check, 1.0).keyboard_shortcut(), Some("Ctrl+H"));
     }
 }

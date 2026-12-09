@@ -282,8 +282,9 @@ pub fn menu_title(state: &State) -> String {
     app_name(&state.0, state.1.as_ref())
 }
 
-/// Fills `parent` of `ui` with `state`'s menu: per window, its row, minimise and close; then
-/// a separator, open or a new window, and the pin row labelled by `pin_label(pinned)`.
+/// Fills `parent` of `ui` with `state`'s menu: per window, one line of its row, which takes the
+/// width, then minimise and close, as the GTK dock lays them; then a separator, open or a new
+/// window, and the pin row labelled by `pin_label(pinned)`.
 pub fn menu(
     ui: &mut Ui,
     parent: WidgetId,
@@ -299,12 +300,14 @@ pub fn menu(
     let mut stale = false;
     for window in &entry.windows {
         let title = entries::window_title(window);
-        let row = ui.add(list, Kind::Button(title.clone()));
+        let line = ui.inline(list, [0.0, 0.0]);
+        let row = ui.add(line, Kind::Button(title.clone()));
+        ui.set_fill(row, true);
         acts.push((row, MenuAct::Activate(window.clone())));
         let minimise = tr_with("Minimise {title}", "title", &title);
         let row = icons.button(
             ui,
-            list,
+            line,
             "window-minimize-symbolic",
             SMALL_ICON,
             scale,
@@ -315,7 +318,7 @@ pub fn menu(
         let close = tr_with("Close {title}", "title", &title);
         let row = icons.button(
             ui,
-            list,
+            line,
             "window-close-symbolic",
             SMALL_ICON,
             scale,

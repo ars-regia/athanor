@@ -25,11 +25,12 @@ retires (SE23).
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-settings/athanor-settings-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-settings.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-settings.mo" \
+        "forge/specs/athanor-settings/athanor-settings-1.0.0/po/$lang.po"
+done < forge/specs/athanor-settings/athanor-settings-1.0.0/po/LINGUAS
 
 %install
 install -D -m 0755 target/release/athanor-settings %{buildroot}/usr/bin/athanor-settings
@@ -43,14 +44,13 @@ install -D -m 0644 forge/specs/athanor-settings/athanor-settings-1.0.0/data/os.a
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
 rm -rf locale-build
+%find_lang athanor-settings
 
-%files
+%files -f athanor-settings.lang
 /usr/bin/athanor-settings
 /usr/lib/systemd/user/athanor-settings.service
 /usr/share/dbus-1/services/os.athanor.Settings1.service
 /usr/share/applications/os.athanor.Settings.desktop
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-settings.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-settings.mo
 
 %changelog
 * Sat Nov 21 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1

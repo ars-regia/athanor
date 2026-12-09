@@ -47,6 +47,7 @@ use smithay::backend::SwapBuffersError;
 use smithay::desktop::layer_map_for_output;
 use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::desktop::Window;
+use smithay::input::keyboard::LedState;
 use smithay::output::{Mode, Output};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, RegistrationToken};
@@ -62,7 +63,7 @@ use smithay::reexports::input::event::{
     TabletToolEvent, TouchEvent,
 };
 use smithay::reexports::input::{
-    Device as InputDevice, Event as LibinputEvent, Libinput,
+    Device as InputDevice, DeviceCapability, Event as LibinputEvent, Led, Libinput,
 };
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
@@ -127,8 +128,6 @@ pub struct Drm {
     /// The input devices, to which `input.toml` applies (decision 38); those that can tap are
     /// the touchpads the touchpad key turns off and on (D16).
     devices: Vec<InputDevice>,
-    /// Whether the touchpad key has turned them off.
-    touchpads_off: bool,
     /// The lease device of decision 36, when the GPU's primary node could be offered.
     leasing: Option<DrmLeaseState>,
     /// The connectors offered for lease, those marked `non-desktop`, with the CRTC of each.
@@ -279,6 +278,13 @@ struct Head {
 
 /// The connector of the monitor an output shows, so that a configuration finds it again.
 struct DrmConnector(connector::Handle);
+
+/// Lights `leds` on `device` and puts out the others, when it is a keyboard.
+fn show_leds(device: &mut InputDevice, leds: Led) {
+    if device.has_capability(DeviceCapability::Keyboard) {
+        device.led_update(leds);
+    }
+}
 
 /// The connector of the monitor `output` shows, if it shows one.
 fn connector_of(output: &Output) -> Option<connector::Handle> {
@@ -464,7 +470,6 @@ pub fn start(
         edid_faults: HashSet::new(),
         nvidia,
         devices: Vec::new(),
-        touchpads_off: false,
         leasing: None,
         leasable: HashMap::new(),
     };
@@ -606,20 +611,22 @@ impl State {
         }
     }
 
-    /// Keeps the input devices, each given `input.toml` as it is added; a touchpad added while
-    /// the touchpad key has turned them off starts off (D16).
+    /// Keeps the input devices, each given `input.toml` and, a keyboard, the seat's locks as it
+    /// is added; a touchpad added while the touchpad key has turned them off starts off (D16).
     fn track_devices(&mut self, event: &InputEvent<LibinputInputBackend>) {
-        let settings = match event {
-            InputEvent::DeviceAdded { .. } => Some(self.input_settings()),
+        let added = match event {
+            InputEvent::DeviceAdded { .. } => Some((self.input_settings(), self.leds())),
             _ => None,
         };
+        let off = self.touchpads_off;
         let Backend::Drm(drm) = &mut self.backend else {
             return;
         };
-        match (event, settings) {
-            (InputEvent::DeviceAdded { device }, Some(settings)) => {
+        match (event, added) {
+            (InputEvent::DeviceAdded { device }, Some((settings, leds))) => {
                 let mut device = device.clone();
-                input_settings::apply(&mut device, &settings, drm.touchpads_off);
+                input_settings::apply(&mut device, &settings, off);
+                show_leds(&mut device, leds);
                 drm.devices.push(device);
             }
             (InputEvent::DeviceRemoved { device }, _) => {
@@ -629,33 +636,56 @@ impl State {
         }
     }
 
-    /// `input.toml` applied again to every input device. Nested or headless, there is none.
-    pub(crate) fn apply_input_settings(&mut self) {
-        let settings = self.input_settings();
+    /// The seat's Num Lock, Caps Lock and Scroll Lock as a keyboard lights them; all off without
+    /// a keyboard on the seat.
+    fn leds(&self) -> Led {
+        self.seat
+            .get_keyboard()
+            .map_or(Led::empty(), |keyboard| keyboard.led_state().into())
+    }
+
+    /// Shows `leds` on every keyboard (#1579): at the start, after each change of a lock and
+    /// of the keymap. Nested or headless, there is none.
+    pub(crate) fn show_leds(&mut self, leds: LedState) {
+        let leds = Led::from(leds);
+        #[cfg(test)]
+        self.leds_shown.push(leds);
         let Backend::Drm(drm) = &mut self.backend else {
             return;
         };
         for device in &mut drm.devices {
-            input_settings::apply(device, &settings, drm.touchpads_off);
+            show_leds(device, leds);
+        }
+    }
+
+    /// `input.toml` applied again to every input device. Nested or headless, there is none.
+    pub(crate) fn apply_input_settings(&mut self) {
+        let settings = self.input_settings();
+        let off = self.touchpads_off;
+        let Backend::Drm(drm) = &mut self.backend else {
+            return;
+        };
+        for device in &mut drm.devices {
+            input_settings::apply(device, &settings, off);
         }
     }
 
     /// The touchpad key (D16): every touchpad stops sending events, or starts again as the
-    /// `state` of `input.toml` has it, for the session; cosmic-comp's setting of it is not read. Nested or headless, there is none.
+    /// `state` of `input.toml` has it, for the session; cosmic-comp's setting of it is not read.
+    /// The switch is the session's and is told to athanor-touchpad-v1's clients (doc_osd.md K2),
+    /// nested or headless too, where there is no touchpad.
     pub(crate) fn toggle_touchpads(&mut self) {
         let settings = self.input_settings();
+        self.touchpads_off = !self.touchpads_off;
+        let off = self.touchpads_off;
+        tracing::info!(off, "the touchpad key");
+        self.send_touchpad_switch();
         let Backend::Drm(drm) = &mut self.backend else {
             tracing::debug!("no touchpads outside a session of the seat");
             return;
         };
-        drm.touchpads_off = !drm.touchpads_off;
-        tracing::info!(
-            off = drm.touchpads_off,
-            devices = drm.devices.len(),
-            "the touchpad key"
-        );
         for device in &drm.devices {
-            input_settings::switch(device, &settings, drm.touchpads_off);
+            input_settings::switch(device, &settings, off);
         }
     }
 

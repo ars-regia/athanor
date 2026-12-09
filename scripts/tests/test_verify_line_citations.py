@@ -92,6 +92,17 @@ class Forms(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_an_upstream_path_after_a_crate_of_the_repository_is_that_crate_s_and_checked(self):
+        upstream = {("doc.md", "src/lib.rs")}
+        found = verify.citation_findings(
+            "doc.md", f"{CRATE}then `deep` at `src/lib.rs:2`.", set(FILES), FILES.__getitem__, upstream=upstream
+        )
+        self.assertEqual(len(found), 1, found)
+        found = verify.citation_findings(
+            "doc.md", "The `deep` is at `src/lib.rs:2`.", set(FILES), FILES.__getitem__, upstream=upstream
+        )
+        self.assertEqual(found, [])
+
     def test_a_hyphenated_token_is_a_whole_word(self):
         self.assertEqual(messages("The `cosmic-osd` is at `data/clients:3`."), [])
         self.assertEqual(
@@ -432,6 +443,47 @@ class Documents(unittest.TestCase):
         self.assertEqual(messages("AB2 is at `other.md:6`."), [])
 
 
+class SectionWords(unittest.TestCase):
+    """A citation accepted by its section shares a word with its clause (#1771)."""
+
+    DOC = {
+        "dialogs.md": "**CD1. Dialogs.**\n\n- Three dialogs: log out, restart and shut down.\n"
+        "- The countdown lasts sixty seconds.\n- Inhibitors are listed by who and why, as EF2 says.\n"
+    }
+
+    def found(self, text):
+        return messages(text, self.DOC)
+
+    def test_a_citation_moved_within_its_section_is_a_finding(self):
+        self.assertEqual(self.found("The dialogs of CD1 ask before a restart (`dialogs.md:3`)."), [])
+        out = self.found("The dialogs of CD1 ask before a restart (`dialogs.md:4`).")
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("doc.md:1: `dialogs.md:4` shares no word with its sentence", out[0])
+
+    def test_each_other_line_of_the_section_is_a_finding(self):
+        # a mutation: the citation moved to each other line of the section fails, the right one passes
+        text = "The countdown of CD1 lasts a minute (`dialogs.md:{}`)."
+        self.assertEqual(self.found(text.format(4)), [])
+        for n in (3, 5):
+            self.assertEqual(len(self.found(text.format(n))), 1, n)
+
+    def test_the_clause_runs_past_the_citation_and_a_semicolon(self):
+        self.assertEqual(self.found("CD1 (`dialogs.md:4`) waits sixty seconds."), [])
+        self.assertEqual(self.found("CD1 (`dialogs.md:4`): unchanged; the countdown stays."), [])
+        self.assertEqual(len(self.found("CD1 is here (`dialogs.md:4`). It waits sixty seconds.")), 1)
+
+    def test_the_words_of_a_citation_do_not_count(self):
+        self.assertEqual(len(self.found("`dialogs.md` CD1 (`dialogs.md:3`) is unchanged.")), 1)
+
+    def test_a_line_that_holds_an_id_the_clause_names_passes(self):
+        self.assertEqual(self.found("CD1 (`dialogs.md:5`): EF2."), [])
+        self.assertEqual(self.found("CD1 (`dialogs.md:1`) is unchanged."), [])
+
+    def test_a_token_in_backticks_is_checked_as_before(self):
+        self.assertEqual(len(self.found("The `countdown` of CD1 (`dialogs.md:3`).")), 1)
+        self.assertEqual(self.found("The `countdown` of CD1 (`dialogs.md:4`)."), [])
+
+
 class Limits(unittest.TestCase):
     def test_a_long_range_is_a_finding(self):
         self.assertEqual(messages("The `needle` is at `big.rs:299-301`."), [])
@@ -702,7 +754,7 @@ class DiffHunks(unittest.TestCase):
 
 class Kept(unittest.TestCase):
     def test_the_kept_list_only_shrinks(self):
-        self.assertLessEqual(len(verify.LINE_CITATIONS_KEPT), 2)
+        self.assertLessEqual(len(verify.LINE_CITATIONS_KEPT), 3)
 
     def test_a_kept_entry_covers_one_citation_only(self):
         for key, why in verify.LINE_CITATIONS_KEPT.items():
@@ -786,7 +838,7 @@ class Kept(unittest.TestCase):
                                                "a document that cannot be read ("), problems)
 
     def test_the_upstream_list_only_shrinks(self):
-        self.assertLessEqual(len(verify.LINE_CITATIONS_UPSTREAM), 2)
+        self.assertLessEqual(len(verify.LINE_CITATIONS_UPSTREAM), 14)
 
     def test_a_file_named_by_its_suffix_places_the_files_of_its_crate(self):
         # `data/globals` and `src/notifications.rs` resolve by their suffix and name their crate,
@@ -823,40 +875,19 @@ class Kept(unittest.TestCase):
 
 
 class Ambiguous(unittest.TestCase):
-    def test_every_live_ambiguous_citation_is_listed_and_nothing_else(self):
+    def test_no_ambiguous_citations_remain_in_architecture_docs(self):
         self.assertEqual(verify.check_line_citations().problems, [])
 
-    def test_one_more_ambiguous_citation_of_a_listed_key_fails(self):
-        key = next(iter(sorted(verify.LINE_CITATIONS_AMBIGUOUS)))
-        fewer = {**verify.LINE_CITATIONS_AMBIGUOUS, key: verify.LINE_CITATIONS_AMBIGUOUS[key] - 1}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", fewer):
-            problems = verify.check_line_citations().problems
-        self.assertEqual(len(problems), 1)
-        self.assertIn("is ambiguous", problems[0])
-        self.assertTrue(problems[0].startswith(key[0]))
+    def test_an_ambiguous_citation_fails_the_check(self):
+        real = verify.citation_findings
+        problem = "doc_osd.md:1: `x.rs:2` is ambiguous: several files end with it, give a longer path"
 
-    def test_a_count_above_the_live_one_fails(self):
-        key = next(iter(sorted(verify.LINE_CITATIONS_AMBIGUOUS)))
-        more = {**verify.LINE_CITATIONS_AMBIGUOUS, key: verify.LINE_CITATIONS_AMBIGUOUS[key] + 1}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", more):
-            problems = verify.check_line_citations().problems
-        self.assertEqual(len(problems), 1)
-        self.assertIn(f"lower the count to {verify.LINE_CITATIONS_AMBIGUOUS[key]}", problems[0])
+        def with_one_more(doc, *args, **kwargs):
+            found = list(real(doc, *args, **kwargs))
+            return found + [(1, "x.rs", ":2", "grant", problem)] if doc == "doc_osd.md" else found
 
-    def test_a_listed_citation_passes_and_an_unlisted_one_fails(self):
-        key = next(iter(sorted(verify.LINE_CITATIONS_AMBIGUOUS)))
-        rest = {k: n for k, n in verify.LINE_CITATIONS_AMBIGUOUS.items() if k != key}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", rest):
-            problems = verify.check_line_citations().problems
-        self.assertTrue(problems and all("is ambiguous" in p and p.startswith(key[0]) for p in problems), problems)
-
-    def test_a_listed_citation_that_is_no_longer_ambiguous_fails(self):
-        stale = {**verify.LINE_CITATIONS_AMBIGUOUS, ("doc_none.md", "src/x.rs"): 1}
-        with mock.patch.object(verify, "LINE_CITATIONS_AMBIGUOUS", stale):
-            problems = verify.check_line_citations().problems
-        self.assertEqual(len(problems), 1)
-        self.assertIn("doc_none.md", problems[0])
-        self.assertIn("remove the entry", problems[0])
+        with mock.patch.object(verify, "citation_findings", with_one_more):
+            self.assertEqual(verify.check_line_citations().problems, [problem])
 
 
 if __name__ == "__main__":

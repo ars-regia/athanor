@@ -1,5 +1,5 @@
 # base: registry.fedoraproject.org/fedora:45@sha256:5dab15dabf50442527c7564bcc07f7cefdd45d709d5b358c6ad349fafe43e3a3
-# kernel: 7.3.6-300.fc45
+# kernel: 7.3.8-300.fc45
 # inputs: b0cfec56625e7ce792b3f93d1e427f8a57c5b72b8bcb7f611471d8c796450762
 # key: 4f50a6114cd5c6976a7f1179655a4b02f577861e
 e80b03dec2ffc525d92e8700ca9667d143db818117e99623db0a310067f9795a  R-srpm-macros-1.3.7-3.fc45.noarch.rpm  R-rpm-macros/1.3.7/3.fc45
@@ -281,8 +281,8 @@ fec5d3036c0592185ed8942b58d7735da8b4319ed2f5857ee1cd314e38171ca1  rust-src-1.100
 a58ce1036c27ac26fba581e590a1776cbfdaa4185ef08c6f36944ceb40b3bb66  rust-srpm-macros-28.5-2.fc45.noarch.rpm  cargo-rpm-macros/28.5/2.fc45
 35f58252e68cedeefffc3e6833195dcf18e70b28c54c3f490a3cf51d528eeb34  rust-std-static-1.100.0-1.fc45.x86_64.rpm  rust/1.100.0/1.fc45
 e3a75d3d20ef030677e0b4a83a97308c08cf68e8de0a431c490e61bceae0d62d  rustfmt-1.100.0-1.fc45.x86_64.rpm  rust/1.100.0/1.fc45
-0a16d760afc272dca434ebd0403353c63630a98bfe45598cf55f87fb6fa41f66  selinux-policy-45.27-1.fc45.noarch.rpm  selinux-policy/45.27/1.fc45
-a503254b209022e77a3a5213f34c00c41d975682f72cbcdcc2cd3ee29e03f9a2  selinux-policy-targeted-45.27-1.fc45.noarch.rpm  selinux-policy/45.27/1.fc45
+41989110b9284146e4b2ecedd0ce7f005abae7d4efeabe2aaa560a17149f69c5  selinux-policy-45.28-1.fc45.noarch.rpm  selinux-policy/45.28/1.fc45
+a511442f97a601c1cfee5f3904f75c5d93c770ca316c0ef36d3cd0eef2a820e7  selinux-policy-targeted-45.28-1.fc45.noarch.rpm  selinux-policy/45.28/1.fc45
 d11e0c6e73894bc42c04c22f608ad14b58bb191583523814b8505ff7f32f9170  systemd-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 812f650f28a9d3527e36884f5422a43bbeb2f858d411a837af5dc1f17434c4c0  systemd-boot-unsigned-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45
 4bf1fbda6fb652a2fa8d55b1dab586a56a4653864fff1ed261f6ec0c7b1c0b7a  systemd-libs-262.2-1.fc45.x86_64.rpm  systemd/262.2/1.fc45

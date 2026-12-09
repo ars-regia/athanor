@@ -16,6 +16,9 @@ must show, in order:
 - at start, with LockedHint false: the sleep inhibitor, and no lock;
 - after logind's Lock: LockedHint true, the compositor's `locked`, and one live lock surface on
   each output; then, at rest for 10 s, under 1% of a CPU;
+- while locked, no process of the same uid that is not the lock's ancestor reaches its memory
+  (D42, D47, #1558): the lock is not dumpable, so reading its /proc/<pid>/environ is refused
+  where a dumpable control's is allowed, and PTRACE_ATTACH is refused;
 - after `kill -9` while locked: a new instance locks at once from LockedHint, with one lock
   surface on each output;
 - after logind's Unlock: `unlock_and_destroy`, no lock surface, LockedHint false, and the lock
@@ -333,9 +336,15 @@ def type_keys(text):
 
 def start_lock(trace):
     with open(trace, "w") as out:
+        stat = os.fstat(out.fileno())
+        env = dict(
+            os.environ,
+            WAYLAND_DEBUG="1",
+            JOURNAL_STREAM=f"{stat.st_dev}:{stat.st_ino}",
+        )
         return subprocess.Popen(
             [IN_UNIT, "athanor-lock.service", LOCK],
-            env=dict(os.environ, WAYLAND_DEBUG="1"),
+            env=env,
             stderr=out,
         )
 
@@ -431,6 +440,65 @@ def passwords(logind, lock, trace, helper):
     )
 
 
+# Run as a separate process, a sibling of the lock rather than its ancestor, as an unconfined
+# process of the same user would be: Yama's scope 1 lets an ancestor attach.
+PROBE = r"""
+import ctypes, errno, os, sys
+pid = int(sys.argv[1])
+try:
+    open(f"/proc/{pid}/environ", "rb").read(1)
+    environ = "read"
+except PermissionError:
+    environ = "refused"
+libc = ctypes.CDLL(None, use_errno=True)
+PTRACE_ATTACH, PTRACE_DETACH = 16, 17
+if libc.ptrace(PTRACE_ATTACH, pid, None, None) == 0:
+    os.waitpid(pid, 0)
+    libc.ptrace(PTRACE_DETACH, pid, None, None)
+    attach = "attached"
+else:
+    attach = errno.errorcode.get(ctypes.get_errno(), "error")
+print(environ, attach)
+"""
+
+
+def probe(pid):
+    """What a same-uid process that is not `pid`'s ancestor gets: (environ, attach)."""
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", PROBE, str(pid)],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=True,
+    )
+    environ, attach = done.stdout.split()
+    return environ, attach
+
+
+def not_attachable(lock):
+    """D42 and D47 in process (#1558): the running lock is not dumpable and refuses an attach
+    from a same-uid process that is not its ancestor. A dumpable control of the same uid shows
+    that the probe can read what the lock refuses."""
+    control = subprocess.Popen(["sleep", "60"])
+    try:
+        environ, _ = probe(control.pid)
+    finally:
+        control.kill()
+        control.wait()
+    if environ != "read":
+        fail(
+            f"the probe cannot read a dumpable control's environ ({environ}): it proves nothing"
+        )
+    environ, attach = probe(lock.pid)
+    if environ != "refused" or attach != "EPERM":
+        fail(
+            f"a same-uid process reached the lock: environ {environ}, PTRACE_ATTACH {attach}"
+        )
+    note(
+        "the lock is not dumpable: environ refused, PTRACE_ATTACH EPERM; a dumpable control's read"
+    )
+
+
 def cpu_at_rest(lock):
     """The lock's CPU time over 10 s while it shows its surfaces and nothing happens: under 1%,
     or a wake-up it arms again at every turn spins the loop."""
@@ -491,6 +559,7 @@ def main():
         if helper is not None:
             passwords(logind, lock, first, helper)
             return
+        not_attachable(lock)
         cpu_at_rest(lock)
 
         os.kill(lock.pid, signal.SIGKILL)
@@ -519,6 +588,8 @@ def main():
         time.sleep(1)
         if lock.poll() is not None:
             fail("the lock ended after the unlock")
+        if "<5>athanor-lock: logind's Unlock for the session" not in lines(second):
+            fail("logind's Unlock did not log its journal priority prefix")
         note(
             "logind's Unlock: unlock_and_destroy, the lock surfaces gone, LockedHint false"
         )

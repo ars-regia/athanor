@@ -3,11 +3,14 @@
 //! virtual keyboard's keymap, such as wtype's, to an unfocused client, and that keymap names
 //! no layout. Each name is the English `<description>` of `evdev.xml`, which is the
 //! `name[Group]` line of the layout's symbols and athanor-sulphur's `layouts` event.
-//! LN9's `write()` and `available()`, and the model, options and repeat of `read()`, are not
-//! here yet: nothing calls them.
+//! LN9's `write()` and `available()` are here for the Settings pages: `write` rewrites the
+//! fields it owns (layouts, variants, options, repeat) and keeps every other field of the
+//! record, `available` lists what `evdev.xml` offers.
 
 use std::cell::Cell;
 use std::fs;
+use std::io;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -21,17 +24,81 @@ const KEY: &str = "xkb_config";
 const EVDEV: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 /// LN9's layouts at most, as athanor-sulphur's `xkb_config.rs` holds them.
 const MAX_LAYOUTS: usize = 4;
+/// The gettext domain of the descriptions in `evdev.xml`, as LN9 names it. xkeyboard-config
+/// 2.48 (Fedora 45) installs `xkeyboard-config.mo` and `xkeyboard-config-2.mo` in each
+/// language's directory; checked there on 2026-12-08, the two are byte-identical, and the msgids
+/// of both hold the descriptions of `evdev.xml` (828 of its 1000 distinct ones, the rest having
+/// no translation to hold). Which one a later release keeps is not known; the name LN9 gives is
+/// used.
+const CATALOG: &str = "xkeyboard-config";
+/// The largest `evdev.xml` read; the file of xkeyboard-config 2.4x is a quarter of a megabyte.
+const EVDEV_LIMIT: u64 = 4 * 1024 * 1024;
+/// The repeat delay `write` accepts, in milliseconds, and the rate, in keys per second. These
+/// are Athanor's bounds, inside the 0 to `i32::MAX` that athanor-sulphur's `xkb_config.rs`
+/// takes (its `Reader::integer`): the compositor refuses nothing narrower, and a delay of 0 or
+/// a rate of 0 would make a held key repeat at once or never.
+pub const REPEAT_DELAY: RangeInclusive<u32> = 100..=3000;
+/// The repeat rate `write` accepts, in keys per second.
+pub const REPEAT_RATE: RangeInclusive<u32> = 1..=100;
+/// What `xkb_config` holds where it does not say (cosmic-comp-config's defaults, which
+/// athanor-sulphur's `parse` takes too).
+const DEFAULT_DELAY: u32 = 600;
+const DEFAULT_RATE: u32 = 25;
+/// The record of an empty store: every field, as `ron::ser::to_string_pretty` writes them.
+const FRESH: &str = "(\n    rules: \"\",\n    model: \"\",\n    layout: \"\",\n    variant: \"\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)";
 
-/// The store's ordered layouts.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The store's ordered layouts, and the other fields `write` owns.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XkbLayouts {
+    /// The layouts in group order, at most `MAX_LAYOUTS`.
     pub layouts: Vec<Layout>,
+    /// XKB options, comma-separated as the record holds them, such as `compose:ralt`.
+    pub options: String,
+    /// Milliseconds before a held key repeats.
+    pub repeat_delay: u32,
+    /// Repeats per second.
+    pub repeat_rate: u32,
+}
+
+impl Default for XkbLayouts {
+    fn default() -> Self {
+        Self {
+            layouts: Vec::new(),
+            options: String::new(),
+            repeat_delay: DEFAULT_DELAY,
+            repeat_rate: DEFAULT_RATE,
+        }
+    }
+}
+
+impl XkbLayouts {
+    /// The key of the `compose:` option, such as `ralt`.
+    pub fn compose(&self) -> Option<&str> {
+        self.options
+            .split(',')
+            .find_map(|option| option.strip_prefix("compose:"))
+    }
+
+    /// Sets the compose key, or clears it with `None`; the other options stay.
+    pub fn set_compose(&mut self, key: Option<&str>) {
+        let kept = self
+            .options
+            .split(',')
+            .filter(|option| !option.is_empty() && !option.starts_with("compose:"))
+            .map(str::to_owned);
+        self.options = kept
+            .chain(key.map(|key| format!("compose:{key}")))
+            .collect::<Vec<_>>()
+            .join(",");
+    }
 }
 
 /// One layout and its variant, empty for the layout's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The layout's code, as `evdev.xml` names it.
     pub layout: String,
+    /// The variant's code, or empty for the layout's own.
     pub variant: String,
 }
 
@@ -44,14 +111,80 @@ pub struct Malformed;
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("xkb_config cannot be read: {0}")]
+    /// The store cannot be read.
     Unreadable(#[from] std::io::Error),
     #[error(transparent)]
+    /// The store is not a record of `XkbConfig`.
     Malformed(#[from] Malformed),
 }
 
 /// The user's layouts: the user's store, else the system's default; none without either.
 pub fn read() -> Result<XkbLayouts, ReadError> {
     Store::session().read().map(Option::unwrap_or_default)
+}
+
+/// A layout or a variant of `evdev.xml`: its code and its description.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Described {
+    /// The code the record holds.
+    pub name: String,
+    /// `evdev.xml`'s English text, translated into the session's language where the
+    /// xkeyboard-config catalogue has it.
+    pub description: String,
+}
+
+/// A layout of `evdev.xml` with its variants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AvailableLayout {
+    /// The layout's code.
+    pub name: String,
+    /// The layout's description, translated where the catalogue has it.
+    pub description: String,
+    /// The layout's variants, in `evdev.xml`'s order.
+    pub variants: Vec<Described>,
+}
+
+/// Why `write` wrote nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    #[error("{0} layouts, more than {MAX_LAYOUTS}")]
+    /// More layouts than `MAX_LAYOUTS`.
+    TooManyLayouts(usize),
+    #[error("{0:?} is not a layout of evdev.xml")]
+    /// A layout that `evdev.xml` does not list.
+    UnknownLayout(String),
+    #[error("{variant:?} is not a variant of the layout {layout:?}")]
+    /// A variant that the layout does not list.
+    UnknownVariant { layout: String, variant: String },
+    #[error("{0:?} is not an option of evdev.xml")]
+    /// An option that `evdev.xml` does not list.
+    UnknownOption(String),
+    #[error("a repeat delay of {0} ms is not from {min} to {max} ms", min = REPEAT_DELAY.start(), max = REPEAT_DELAY.end())]
+    /// A repeat delay outside `REPEAT_DELAY`.
+    RepeatDelay(u32),
+    #[error("a repeat rate of {0} per second is not from {min} to {max}", min = REPEAT_RATE.start(), max = REPEAT_RATE.end())]
+    /// A repeat rate outside `REPEAT_RATE`.
+    RepeatRate(u32),
+    #[error("evdev.xml or xkb_config cannot be used: {0}")]
+    /// The record or `evdev.xml` cannot be read, or the record cannot be written.
+    Io(#[from] io::Error),
+}
+
+/// The layouts and variants `evdev.xml` offers, in its order, with their descriptions
+/// translated into the session's language (LN9). A catalogue that is missing or cannot be read
+/// leaves the English text, and is logged once at debug level.
+pub fn available() -> io::Result<Vec<AvailableLayout>> {
+    Store::session().available()
+}
+
+/// Writes the layouts, their variants, the options and the repeat into the user's
+/// `xkb_config`, which cosmic-comp and athanor-sulphur read live. At most four layouts, each
+/// and each variant one of `available()`'s, each option one of `evdev.xml`'s, the repeat inside
+/// `REPEAT_DELAY` and `REPEAT_RATE`: anything else is refused and nothing is written. The
+/// record's other fields (`rules`, `model`, and any this module does not know) keep their
+/// bytes; without a user copy the record starts from the system's, else from an empty one.
+pub fn write(settings: &XkbLayouts) -> Result<(), WriteError> {
+    Store::session().write(settings)
 }
 
 /// What the store says of the layouts' names.
@@ -82,9 +215,104 @@ impl Store {
             changing: user
                 .as_deref()
                 .map(|dir| cosmic_config::component(dir, COMPONENT).join(KEY)),
-            dirs: user.into_iter().chain(cosmic_config::system_dirs()).collect(),
+            dirs: user
+                .into_iter()
+                .chain(cosmic_config::system_dirs())
+                .collect(),
             evdev: PathBuf::from(EVDEV),
         }
+    }
+
+    fn available(&self) -> io::Result<Vec<AvailableLayout>> {
+        let catalog = athanor_i18n::Catalog::load(CATALOG).unwrap_or_else(|(path, error)| {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                tracing::debug!(path = %path.display(), "the layouts are described in English: {error}");
+            });
+            athanor_i18n::Catalog::empty()
+        });
+        self.available_in(&catalog)
+    }
+
+    fn available_in(&self, catalog: &athanor_i18n::Catalog) -> io::Result<Vec<AvailableLayout>> {
+        let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
+        Ok(layouts_of(&evdev, catalog))
+    }
+
+    fn write(&self, settings: &XkbLayouts) -> Result<(), WriteError> {
+        let count = settings.layouts.len();
+        if count > MAX_LAYOUTS {
+            return Err(WriteError::TooManyLayouts(count));
+        }
+        // Only what differs from the record is checked: a value that is already stored, which
+        // `read` took as it was, is kept as it is.
+        let current = self.read().ok().flatten().unwrap_or_default();
+        if settings.repeat_delay != current.repeat_delay
+            && !REPEAT_DELAY.contains(&settings.repeat_delay)
+        {
+            return Err(WriteError::RepeatDelay(settings.repeat_delay));
+        }
+        if settings.repeat_rate != current.repeat_rate
+            && !REPEAT_RATE.contains(&settings.repeat_rate)
+        {
+            return Err(WriteError::RepeatRate(settings.repeat_rate));
+        }
+        let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
+        let offered = layouts_of(&evdev, &athanor_i18n::Catalog::empty());
+        for chosen in settings
+            .layouts
+            .iter()
+            .filter(|chosen| !current.layouts.contains(chosen))
+        {
+            let known = offered.iter().find(|offer| offer.name == chosen.layout);
+            let known = known.ok_or_else(|| WriteError::UnknownLayout(chosen.layout.clone()))?;
+            if !chosen.variant.is_empty()
+                && !known.variants.iter().any(|v| v.name == chosen.variant)
+            {
+                return Err(WriteError::UnknownVariant {
+                    layout: chosen.layout.clone(),
+                    variant: chosen.variant.clone(),
+                });
+            }
+        }
+        let options = option_names(&evdev);
+        let stored: Vec<&str> = current.options.split(',').collect();
+        for option in settings
+            .options
+            .split(',')
+            .filter(|option| !option.is_empty())
+        {
+            if !stored.contains(&option) && !options.contains(&option) {
+                return Err(WriteError::UnknownOption(option.to_owned()));
+            }
+        }
+        let join = |name: fn(&Layout) -> &str| {
+            settings
+                .layouts
+                .iter()
+                .map(name)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let options = match settings.options.as_str() {
+            "" => "None".to_owned(),
+            options => format!("Some({})", quote(options)),
+        };
+        let values = [
+            ("layout", quote(&join(|layout| &layout.layout))),
+            ("variant", quote(&join(|layout| &layout.variant))),
+            ("options", options),
+            ("repeat_delay", settings.repeat_delay.to_string()),
+            ("repeat_rate", settings.repeat_rate.to_string()),
+        ];
+        Ok(cosmic_config::update_record(
+            &self.dirs,
+            self.changing.as_deref(),
+            COMPONENT,
+            KEY,
+            FRESH,
+            &values,
+        )?)
     }
 
     /// `None` without a store: cosmic-comp's keymap is then the one `XKB_DEFAULT_*` gives
@@ -101,7 +329,9 @@ impl Store {
         let layouts = match self.read() {
             Ok(Some(layouts)) if !layouts.layouts.is_empty() => layouts,
             Ok(_) => {
-                tracing::info!("no xkb_config with a layout: the keymap names the keyboard layouts");
+                tracing::info!(
+                    "no xkb_config with a layout: the keymap names the keyboard layouts"
+                );
                 return Names::Keymap;
             }
             Err(err) => {
@@ -190,39 +420,28 @@ impl State {
     }
 }
 
-/// The `layout` and `variant` fields of cosmic-config's record (`ron::ser::to_string_pretty`
-/// of cosmic-comp-config's `XkbConfig`, or the rig's one-line form), as athanor-sulphur's
-/// `xkb_config.rs` reads them; the other fields are skipped. A variant list shorter than the
-/// layouts leaves the rest at the layout's own.
+/// The `layout`, `variant`, `options` and repeat fields of cosmic-config's record
+/// (`ron::ser::to_string_pretty` of cosmic-comp-config's `XkbConfig`, or the rig's one-line
+/// form), as athanor-sulphur's `xkb_config.rs` reads them; the other fields are skipped. A
+/// variant list shorter than the layouts leaves the rest at the layout's own, and a repeat
+/// that is absent is cosmic-comp's default.
 fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
-    let mut rest = text.trim().strip_prefix('(').ok_or(Malformed)?;
-    let (mut layout, mut variant) = (None, None);
-    loop {
-        rest = rest.trim_start();
-        if let Some(after) = rest.strip_prefix(')') {
-            if !after.trim().is_empty() {
-                return Err(Malformed);
-            }
-            break;
-        }
-        let (name, after) = rest.split_once(':').ok_or(Malformed)?;
-        let after = after.trim_start();
-        let (value, after) = match after.strip_prefix('"') {
-            Some(quoted) => string(quoted).map(|(value, after)| (Some(value), after))?,
-            None => (None, skip(after)),
-        };
-        match name.trim() {
-            "layout" => layout = value,
-            "variant" => variant = value,
-            _ => {}
-        }
-        let after = after.trim_start();
-        rest = after.strip_prefix(',').unwrap_or(after);
-        if rest.len() == after.len() && !after.starts_with(')') {
-            return Err(Malformed);
-        }
-    }
-    let (layout, variant) = (layout.ok_or(Malformed)?, variant.unwrap_or_default());
+    let record = cosmic_config::record(text).map_err(|_| Malformed)?;
+    let field = |name| record.value(text, name);
+    let layout = field("layout").and_then(unquote).ok_or(Malformed)?;
+    let variant = field("variant")
+        .map_or(Some(String::new()), unquote)
+        .ok_or(Malformed)?;
+    let options = match field("options") {
+        None | Some("None") => String::new(),
+        Some(some) => some
+            .strip_prefix("Some(")
+            .and_then(|some| some.strip_suffix(')'))
+            .and_then(|some| unquote(some.trim()))
+            .ok_or(Malformed)?,
+    };
+    let number =
+        |name, default| field(name).map_or(Ok(default), |raw| raw.parse().map_err(|_| Malformed));
     let mut variants = variant.split(',');
     let layouts: Vec<_> = layout
         .split(',')
@@ -235,45 +454,63 @@ fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
     if layouts.len() > MAX_LAYOUTS {
         return Err(Malformed);
     }
-    Ok(XkbLayouts { layouts })
+    Ok(XkbLayouts {
+        layouts,
+        options,
+        repeat_delay: number("repeat_delay", DEFAULT_DELAY)?,
+        repeat_rate: number("repeat_rate", DEFAULT_RATE)?,
+    })
 }
 
-/// A quoted string after its opening quote, whose only escapes are `\"` and `\\`, and the
-/// text after its closing quote.
-fn string(text: &str) -> Result<(String, &str), Malformed> {
-    let mut value = String::new();
-    let mut chars = text.char_indices();
-    while let Some((at, c)) = chars.next() {
-        match c {
-            '"' => return Ok((value, &text[at + 1..])),
-            '\\' => match chars.next() {
-                Some((_, escaped @ ('"' | '\\'))) => value.push(escaped),
-                _ => return Err(Malformed),
-            },
-            c => value.push(c),
-        }
-    }
-    Err(Malformed)
+/// A quoted string of the record, whole.
+fn unquote(raw: &str) -> Option<String> {
+    let (value, rest) = cosmic_config::string(raw.strip_prefix('"')?).ok()?;
+    rest.is_empty().then_some(value)
 }
 
-/// The text after an unquoted value (`None`, `Some("...")`, an integer): up to the next
-/// comma or closing parenthesis of the record outside a string.
-fn skip(text: &str) -> &str {
-    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
-    for (at, c) in text.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            _ if quoted => {}
-            '(' => depth += 1,
-            ')' if depth == 0 => return &text[at..],
-            ')' => depth -= 1,
-            ',' if depth == 0 => return &text[at..],
-            _ => {}
-        }
-    }
-    ""
+/// `text` as the record writes a string.
+fn quote(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The layouts of `evdev.xml` and their variants, as `description` finds them one by one.
+fn layouts_of(evdev: &str, catalog: &athanor_i18n::Catalog) -> Vec<AvailableLayout> {
+    let list = evdev
+        .split_once("<layoutList>")
+        .and_then(|(_, rest)| rest.split_once("</layoutList>"))
+        .map_or("", |(list, _)| list);
+    let described = |item: &str| {
+        let name = element(item, "name")?.to_owned();
+        let description = element(item, "description").map_or_else(
+            || name.clone(),
+            |text| catalog.tr(&unescape(text)).to_owned(),
+        );
+        Some(Described { name, description })
+    };
+    list.split("<layout>")
+        .skip(1)
+        .filter_map(|block| {
+            let (item, variants) = block.split_once("<variantList>").unwrap_or((block, ""));
+            let Described { name, description } = described(item)?;
+            let variants = variants.split("<variant>").skip(1).filter_map(described);
+            Some(AvailableLayout {
+                name,
+                description,
+                variants: variants.collect(),
+            })
+        })
+        .collect()
+}
+
+/// The names of `evdev.xml`'s options, such as `compose:ralt`, and not of their groups.
+fn option_names(evdev: &str) -> Vec<&str> {
+    let list = evdev
+        .split_once("<optionList>")
+        .map_or("", |(_, list)| list);
+    list.split("<option>")
+        .skip(1)
+        .filter_map(|block| element(block, "name"))
+        .collect()
 }
 
 /// The English description `evdev.xml` gives a layout, or one of its variants.
@@ -372,7 +609,15 @@ const TEST_EVDEV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       </configItem>
     </layout>
   </layoutList>
-  <optionList><group allowMultipleSelection="true"><configItem><name>grp</name><description>Switching &amp; more</description></configItem></group></optionList>
+  <optionList>
+    <group allowMultipleSelection="true"><configItem><name>grp</name><description>Switching &amp; more</description></configItem>
+      <option><configItem><name>grp:alt_shift_toggle</name><description>Alt+Shift</description></configItem></option>
+    </group>
+    <group allowMultipleSelection="false"><configItem><name>compose</name><description>Compose key</description></configItem>
+      <option><configItem><name>compose:ralt</name><description>Right Alt</description></configItem></option>
+      <option><configItem><name>compose:caps</name><description>Caps Lock</description></configItem></option>
+    </group>
+  </optionList>
 </xkbConfigRegistry>
 "#;
 
@@ -488,13 +733,22 @@ mod tests {
         let two = Names::Store(vec!["English (US)".to_owned(), "Italian".to_owned()]);
         let record = "(layout: \"us,it\", variant: \",\")";
         let replaced = test_store("live", Some("(layout: \"us\", variant: \"\")"));
-        assert_eq!(followed(replaced, |path| replace(path, record), 5), std::slice::from_ref(&two));
+        assert_eq!(
+            followed(replaced, |path| replace(path, record), 5),
+            std::slice::from_ref(&two)
+        );
         let first = test_store("first", None);
         fs::create_dir_all(first.changing().parent().expect("parent")).expect("directory");
-        assert_eq!(followed(first, |path| replace(path, record), 5).last(), Some(&two));
+        assert_eq!(
+            followed(first, |path| replace(path, record), 5).last(),
+            Some(&two)
+        );
         // GLib looks for a missing directory every few seconds.
         let seeded = test_store("seeded", None);
-        assert_eq!(followed(seeded, |path| replace(path, record), 15).last(), Some(&two));
+        assert_eq!(
+            followed(seeded, |path| replace(path, record), 15).last(),
+            Some(&two)
+        );
     }
 
     /// A store removed while a session runs gives the layouts back to the last keymap, as an
@@ -509,14 +763,22 @@ mod tests {
         let names = followed(store, |path| fs::remove_file(path).expect("remove"), 5);
         assert_eq!(names, [Names::Keymap]);
         state.events.clear();
-        names.into_iter().for_each(|names| state.store_layouts(names));
+        names
+            .into_iter()
+            .for_each(|names| state.store_layouts(names));
         assert_eq!(state.keyboard_layouts, ["English (US)"]);
         assert_eq!(
             state.events,
-            [crate::model::Event::KeyboardLayouts(vec!["English (US)".to_owned()])]
+            [crate::model::Event::KeyboardLayouts(vec![
+                "English (US)".to_owned()
+            ])]
         );
         state.keymap_layouts(vec!["Italian".to_owned()]);
-        assert_eq!(state.keyboard_layouts, ["Italian"], "the keymap names them again");
+        assert_eq!(
+            state.keyboard_layouts,
+            ["Italian"],
+            "the keymap names them again"
+        );
         let system = test_store("removed", None);
         replace(
             &cosmic_config::component(&system.dirs[1], COMPONENT).join(KEY),
@@ -534,7 +796,11 @@ mod tests {
         state.keymap_layouts(vec!["English (US)".to_owned(), "Italian".to_owned()]);
         assert_eq!(state.keyboard_layouts, ["English (US)", "Italian"]);
         let empty = test_store("empty", Some("(layout: \"\", variant: \"\")"));
-        assert_eq!(empty.names(), Names::Keymap, "a store without a layout is none");
+        assert_eq!(
+            empty.names(),
+            Names::Keymap,
+            "a store without a layout is none"
+        );
     }
 
     /// Without a configuration directory there is no store to read nor to watch.
@@ -560,11 +826,318 @@ mod tests {
             ])
         );
         replace(&store.changing(), "(layout: \"us\"");
-        assert_eq!(store.names(), Names::Kept, "a malformed store keeps the layouts");
-        replace(&store.changing(), "(layout: \"us,it,de,fr,es\", variant: \"\")");
+        assert_eq!(
+            store.names(),
+            Names::Kept,
+            "a malformed store keeps the layouts"
+        );
+        replace(
+            &store.changing(),
+            "(layout: \"us,it,de,fr,es\", variant: \"\")",
+        );
         assert_eq!(store.names(), Names::Kept, "more layouts than LN9 holds");
         fs::remove_file(store.changing()).expect("remove");
         fs::create_dir(store.changing()).expect("a directory where the store is");
-        assert_eq!(store.names(), Names::Kept, "an unreadable store keeps the layouts");
+        assert_eq!(
+            store.names(),
+            Names::Kept,
+            "an unreadable store keeps the layouts"
+        );
+    }
+
+    fn settings(layouts: &[(&str, &str)]) -> XkbLayouts {
+        XkbLayouts {
+            layouts: layouts.iter().map(|(l, v)| layout(l, v)).collect(),
+            ..XkbLayouts::default()
+        }
+    }
+
+    fn stored(store: &Store) -> String {
+        fs::read_to_string(store.changing()).expect("the user's copy")
+    }
+
+    #[test]
+    fn evdev_lists_its_layouts_variants_and_options() {
+        let store = test_store("available", None);
+        let offered = store
+            .available_in(&athanor_i18n::Catalog::empty())
+            .expect("evdev.xml");
+        assert_eq!(offered.len(), 2);
+        assert_eq!(offered[0].name, "us");
+        assert_eq!(offered[0].description, "English (US)");
+        assert_eq!(
+            offered[0].variants,
+            [Described {
+                name: "intl".into(),
+                description: "English (US, intl., with dead keys)".into()
+            }]
+        );
+        assert_eq!(
+            (offered[1].name.as_str(), offered[1].variants.len()),
+            ("it", 0)
+        );
+        assert_eq!(
+            option_names(TEST_EVDEV),
+            ["grp:alt_shift_toggle", "compose:ralt", "compose:caps"]
+        );
+        let missing = Store {
+            evdev: PathBuf::from("/nonexistent/evdev.xml"),
+            ..test_store("available", None)
+        };
+        assert!(missing
+            .available_in(&athanor_i18n::Catalog::empty())
+            .is_err());
+    }
+
+    /// A `.mo` file of `pairs`, `(msgid, msgstr)` sorted by msgid, in the byte order of this host.
+    fn mo(pairs: &[(&str, &str)]) -> Vec<u8> {
+        let n = pairs.len();
+        let (originals, translations) = (28, 28 + 8 * n);
+        let mut strings = Vec::new();
+        let mut table = |texts: Vec<&str>, base: usize| -> Vec<u8> {
+            let mut out = Vec::new();
+            for text in texts {
+                out.extend((text.len() as u32).to_le_bytes());
+                out.extend(((base + strings.len()) as u32).to_le_bytes());
+                strings.extend(text.bytes());
+                strings.push(0);
+            }
+            out
+        };
+        let base = 28 + 16 * n;
+        let first = table(pairs.iter().map(|p| p.0).collect(), base);
+        let second = table(pairs.iter().map(|p| p.1).collect(), base);
+        let mut out = Vec::new();
+        for word in [
+            0x9504_12de_u32,
+            0,
+            n as u32,
+            originals as u32,
+            translations as u32,
+            0,
+            0,
+        ] {
+            out.extend(word.to_le_bytes());
+        }
+        [out, first, second, strings].concat()
+    }
+
+    /// The descriptions come back in the catalogue's language where it has them, and in
+    /// English where it does not, without a catalogue of the host.
+    #[test]
+    fn the_descriptions_are_translated_where_the_catalogue_has_them() {
+        let bytes = mo(&[("English (US)", "Inglese (USA)"), ("Italian", "Italiano")]);
+        let catalog = athanor_i18n::Catalog::parse(&bytes).expect("a catalogue");
+        let offered = layouts_of(TEST_EVDEV, &catalog);
+        assert_eq!(offered[0].description, "Inglese (USA)");
+        assert_eq!(
+            offered[0].variants[0].description, "English (US, intl., with dead keys)",
+            "no msgid: English"
+        );
+        assert_eq!(offered[1].description, "Italiano");
+        let english = layouts_of(TEST_EVDEV, &athanor_i18n::Catalog::empty());
+        assert_eq!(english[1].description, "Italian");
+    }
+
+    /// The fields `write` owns change; `rules`, `model`, a field it does not know, the order
+    /// and the spacing stay byte for byte, and what it wrote reads back.
+    #[test]
+    fn a_write_keeps_the_fields_it_does_not_own() {
+        let store = test_store(
+            "write",
+            Some("(\n    rules: \"evdev\",\n    model: \"pc105\",\n    layout: \"us\",\n    variant: \"\",\n    options: None,\n    future: Some((1, \"a,)\")),\n    repeat_delay: 600,\n    repeat_rate: 25,\n)"),
+        );
+        let mut wanted = settings(&[("us", "intl"), ("it", "")]);
+        wanted.repeat_delay = 250;
+        wanted.repeat_rate = 40;
+        wanted.set_compose(Some("ralt"));
+        store.write(&wanted).expect("write");
+        assert_eq!(
+            stored(&store),
+            "(\n    rules: \"evdev\",\n    model: \"pc105\",\n    layout: \"us,it\",\n    variant: \"intl,\",\n    options: Some(\"compose:ralt\"),\n    future: Some((1, \"a,)\")),\n    repeat_delay: 250,\n    repeat_rate: 40,\n)"
+        );
+        assert_eq!(parse(&stored(&store)).expect("read back"), wanted);
+        // Compose is cleared, another option stays.
+        wanted.options = "grp:alt_shift_toggle,compose:caps".into();
+        wanted.set_compose(None);
+        assert_eq!(wanted.options, "grp:alt_shift_toggle");
+        assert_eq!(wanted.compose(), None);
+        store.write(&wanted).expect("write");
+        assert!(stored(&store).contains("options: Some(\"grp:alt_shift_toggle\"),"));
+        wanted.set_compose(Some("caps"));
+        assert_eq!(wanted.compose(), Some("caps"));
+        wanted.options.clear();
+        store.write(&wanted).expect("write");
+        assert!(stored(&store).contains("options: None,"));
+    }
+
+    /// A record that lacks a field the writer owns gets it, in either form of the record.
+    #[test]
+    fn a_write_adds_the_fields_a_record_lacks() {
+        let line = test_store("add-line", Some("(layout: \"us\", variant: \"\")"));
+        line.write(&settings(&[("it", "")])).expect("write");
+        assert_eq!(
+            stored(&line),
+            "(layout: \"it\", variant: \"\", options: None, repeat_delay: 600, repeat_rate: 25, rules: \"\", model: \"\")"
+        );
+        let pretty = test_store("add-pretty", Some("(\n    layout: \"us\",\n)"));
+        pretty.write(&settings(&[("it", "")])).expect("write");
+        assert_eq!(
+            stored(&pretty),
+            "(\n    layout: \"it\",\n    variant: \"\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n    rules: \"\",\n    model: \"\",\n)"
+        );
+        let empty = test_store("add-empty", Some("()"));
+        empty.write(&settings(&[])).expect("write");
+        assert_eq!(
+            parse(&stored(&empty)).expect("read back"),
+            XkbLayouts::default()
+        );
+    }
+
+    /// athanor-sulphur's `parse` of `xkb_config.rs` refuses a record without `rules`, `model`,
+    /// `layout` or `variant`: a write onto a partial record adds what it lacks.
+    #[test]
+    fn a_written_record_has_every_field_sulphur_requires() {
+        for (name, record) in [("req-partial", "(layout: \"us\",)"), ("req-empty", "()")] {
+            let store = test_store(name, Some(record));
+            store.write(&settings(&[("us", "")])).expect("write");
+            let text = stored(&store);
+            let written = cosmic_config::record(&text).expect("a record");
+            for field in ["rules", "model", "layout", "variant"] {
+                assert!(written.value(&text, field).is_some(), "{record}: {field}");
+            }
+        }
+    }
+
+    /// A field named twice is refused, as athanor-sulphur's `once` refuses it.
+    #[test]
+    fn a_record_with_a_field_twice_is_not_written_over() {
+        let record = "(layout: \"us\", layout: \"it\", variant: \"\")";
+        let store = test_store("twice", Some(record));
+        assert!(matches!(
+            store.write(&settings(&[("us", "")])),
+            Err(WriteError::Io(_))
+        ));
+        assert_eq!(stored(&store), record);
+    }
+
+    /// What is stored and unchanged passes as it is; what is set is checked.
+    #[test]
+    fn a_write_checks_only_what_it_changes() {
+        let record = "(rules: \"\", model: \"\", layout: \"foo\", variant: \"\", options: Some(\"grp:odd\"), repeat_delay: 50, repeat_rate: 25)";
+        let store = test_store("changes", Some(record));
+        let mut kept = parse(record).expect("read");
+        assert_eq!(kept.repeat_delay, 50);
+        kept.set_compose(Some("ralt"));
+        store.write(&kept).expect("only compose changes");
+        assert_eq!(parse(&stored(&store)).expect("read back"), kept);
+        kept.repeat_delay = 51;
+        assert!(matches!(
+            store.write(&kept),
+            Err(WriteError::RepeatDelay(51))
+        ));
+        kept.repeat_delay = 50;
+        kept.layouts.push(layout("xx", ""));
+        assert!(matches!(
+            store.write(&kept),
+            Err(WriteError::UnknownLayout(_))
+        ));
+        let fresh = test_store("changes-fresh", Some("(layout: \"us\", variant: \"\")"));
+        let wanted = XkbLayouts {
+            repeat_delay: 50,
+            ..settings(&[("us", "")])
+        };
+        assert!(matches!(
+            fresh.write(&wanted),
+            Err(WriteError::RepeatDelay(50))
+        ));
+    }
+
+    /// Without a copy anywhere the record is whole; with only a system one, the user's starts
+    /// from it.
+    #[test]
+    fn a_write_starts_from_the_system_copy_or_an_empty_record() {
+        let none = test_store("fresh", None);
+        none.write(&settings(&[("us", "intl")])).expect("write");
+        assert_eq!(
+            stored(&none),
+            "(\n    rules: \"\",\n    model: \"\",\n    layout: \"us\",\n    variant: \"intl\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)"
+        );
+        let system = test_store("from-system", None);
+        replace(
+            &cosmic_config::component(&system.dirs[1], COMPONENT).join(KEY),
+            "(rules: \"evdev\", model: \"pc104\", layout: \"it\", variant: \"\")",
+        );
+        system.write(&settings(&[("us", "")])).expect("write");
+        assert!(stored(&system).starts_with("(rules: \"evdev\", model: \"pc104\", layout: \"us\","));
+    }
+
+    /// Every refusal leaves the user's copy as it was.
+    #[test]
+    fn a_write_that_is_refused_changes_nothing() {
+        let record = "(layout: \"us\", variant: \"\")";
+        let store = test_store("refused", Some(record));
+        let refused = |wanted: XkbLayouts| store.write(&wanted).expect_err("refused");
+        assert!(matches!(
+            refused(settings(&[
+                ("us", ""),
+                ("it", ""),
+                ("us", ""),
+                ("it", ""),
+                ("us", "")
+            ])),
+            WriteError::TooManyLayouts(5)
+        ));
+        assert!(matches!(
+            refused(settings(&[("xx", "")])),
+            WriteError::UnknownLayout(_)
+        ));
+        assert!(matches!(
+            refused(settings(&[("it", "intl")])),
+            WriteError::UnknownVariant { .. }
+        ));
+        for (delay, rate) in [
+            (99, 25),
+            (3001, 25),
+            (0, 25),
+            (600, 0),
+            (600, 101),
+            (u32::MAX, 25),
+        ] {
+            let wanted = XkbLayouts {
+                repeat_delay: delay,
+                repeat_rate: rate,
+                ..settings(&[("us", "")])
+            };
+            assert!(
+                matches!(
+                    refused(wanted),
+                    WriteError::RepeatDelay(_) | WriteError::RepeatRate(_)
+                ),
+                "{delay} {rate}"
+            );
+        }
+        let mut odd = settings(&[("us", "")]);
+        for options in ["compose:nope", "compose:ralt,\"", "a\"b"] {
+            odd.options = options.into();
+            assert!(
+                matches!(refused(odd.clone()), WriteError::UnknownOption(_)),
+                "{options}"
+            );
+        }
+        assert_eq!(stored(&store), record);
+        // A copy that is not a record is not written over.
+        replace(&store.changing(), "layout: \"us\"");
+        assert!(matches!(
+            refused(settings(&[("us", "")])),
+            WriteError::Io(_)
+        ));
+        assert_eq!(stored(&store), "layout: \"us\"");
+        // Nor is a store that has no place.
+        let nowhere = Store {
+            changing: None,
+            ..test_store("refused", None)
+        };
+        assert!(nowhere.write(&settings(&[("us", "")])).is_err());
     }
 }

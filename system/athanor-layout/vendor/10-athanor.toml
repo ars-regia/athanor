@@ -1,5 +1,5 @@
 # The vendor layer of the Athanor layout (doc_shell.md, SH6). Replaced on update; an
-# administrator sets policy in /etc/athanor/layout/, a user in ~/.config/athanor/layout.toml.
+# administrator sets policy in /etc/athanor/layout/, a user in ~/.config/athanor/bar/layout.toml.
 schema = 1
 
 [output."*"]

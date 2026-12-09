@@ -2,13 +2,18 @@
 //! (OD6), the pending target that quick presses build on, the show rule and the timeout (OD5,
 //! OD10), the coalesced announcement (OD11) and the rate of the bus (OD4). No Sal, Wayland or
 //! D-Bus type: every rule here is tested without a display. The volume keys act through the
-//! audio model, the brightness keys through the battery model (OD17 step 2).
+//! audio model, the brightness keys through the battery model (OD17 step 2), the airplane key
+//! through the network model, the media keys through the media model, and the touchpad key
+//! through cosmic-comp's override in that session; the layout and the touchpad switch come from
+//! the compositor client (OD17 step 3).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use athanor_services::audio::{self, AudioCommand, AudioState, Device};
 use athanor_services::battery::{Backlight, BatteryCommand, BatteryState};
+use athanor_services::media::{MediaCommand, MediaState};
+use athanor_services::network::NetworkState;
 
 use crate::bus;
 use crate::i18n::{tr, tr_with};
@@ -41,8 +46,14 @@ pub const BRIGHTNESS_STEP: u32 = 5;
 /// The icons of the two backlights, as the control center's brightness slider uses the first.
 pub const SCREEN_ICON: &str = "display-brightness-symbolic";
 pub const KEYBOARD_ICON: &str = "keyboard-brightness-symbolic";
+/// The icons of the states of OD9: Adwaita's, as the bar's network module uses the first.
+pub const AIRPLANE_ICON: &str = "airplane-mode-symbolic";
+pub const AIRPLANE_OFF_ICON: &str = "airplane-mode-disabled-symbolic";
+pub const TOUCHPAD_ICON: &str = "input-touchpad-symbolic";
+pub const TOUCHPAD_OFF_ICON: &str = "touchpad-disabled-symbolic";
+pub const LAYOUT_ICON: &str = "input-keyboard-symbolic";
 
-/// A method of `os.athanor.Osd1` that steps 1 and 2 serve (OD4, OD17).
+/// A method of `os.athanor.Osd1` that steps 1 to 4 serve (OD4, OD17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     VolumeUp,
@@ -54,6 +65,58 @@ pub enum Key {
     KeyboardBrightnessUp,
     KeyboardBrightnessDown,
     CycleKeyboardBrightness,
+    ToggleAirplane,
+    ToggleTouchpad,
+    PlayPause,
+    Next,
+    Previous,
+    /// The dialogs of OD18, which the program opens beside the core (`crate::dialog`).
+    AskLogOut,
+    AskRestart,
+    AskPowerOff,
+    /// Monitor identification (OD19), which the surfaces carry out (`crate::identify`).
+    IdentifyOutputs,
+    DismissOutputIdentifiers,
+}
+
+/// What reaches the core from the compositor client and the touchpad's override (OD6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Compositor {
+    /// Whether the compositor owns the touchpad switch: it offers the overlay K2's global, as
+    /// athanor-sulphur does and cosmic-comp does not; `None` while unknown.
+    Own(Option<bool>),
+    /// The names of the seat's layouts, in group order.
+    Layouts(Vec<String>),
+    /// The active layout group changed: never the group known at the start.
+    Group(u32),
+    /// The touchpads were turned on (`true`) or off: by athanor-sulphur's switch (K2), or by
+    /// the override this program wrote in cosmic-comp's session.
+    Touchpad(bool),
+}
+
+/// What a state notice is about (OD9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topic {
+    Airplane,
+    Touchpad,
+    Layout,
+    Media,
+}
+
+/// A state on screen (OD9): an icon and a short label.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub topic: Topic,
+    pub icon: &'static str,
+    /// The label, also the announcement and the surface's name (OD11).
+    pub text: String,
+}
+
+/// What is on screen until the timeout.
+#[derive(Clone, Debug, PartialEq)]
+enum Showing {
+    Level(Source),
+    Notice(Notice),
 }
 
 /// The device a level shows: the default sink, the default source, the screen's backlight or
@@ -109,6 +172,8 @@ impl Level {
 pub enum View {
     /// Show this level, or update the one on screen in place (OD5).
     Show(Level),
+    /// Show this state, in place of what is on screen (OD5, OD9).
+    Notice(Notice),
     /// Leave, after the timeout.
     Hide,
     /// Announce this text at polite priority.
@@ -120,6 +185,13 @@ pub enum View {
 pub enum Effect {
     Command(AudioCommand),
     Battery(BatteryCommand),
+    /// The network model's `NetworkCommand::Airplane`, which is neither `Clone` nor
+    /// `PartialEq`, as it carries a password in other variants.
+    Airplane(bool),
+    Media(MediaCommand),
+    /// Toggle cosmic-comp's touchpad override (OD2, M23); the new state comes back as
+    /// [`Compositor::Touchpad`].
+    ToggleTouchpadOverride,
     View(View),
 }
 
@@ -202,7 +274,20 @@ pub struct Core {
     /// The battery model's count of refused commands when the backlights' targets were set.
     battery_refused: u32,
     /// What is on screen, until the timeout.
-    shown: Option<Source>,
+    shown: Option<Showing>,
+    /// The network model's last state; `None` until NetworkManager is on the bus.
+    network: Option<NetworkState>,
+    /// The airplane mode the last key asked for, and when, while the model has not reported
+    /// it (OD6, "each key acts on the state it sees").
+    airplane: Option<(bool, Instant)>,
+    /// The network model's count of refused commands when the airplane target was set.
+    network_refused: u32,
+    /// The media model's last state.
+    media: MediaState,
+    /// Whether the compositor is athanor-sulphur; `None` while unknown or without a client.
+    own_compositor: Option<bool>,
+    /// The names of the seat's layouts, in group order.
+    layouts: Vec<String>,
     hide_at: Option<Instant>,
     announce_at: Option<Instant>,
     /// Keys that came before the model settled, replayed in order once it does.
@@ -233,6 +318,12 @@ impl Core {
             keyboard: None,
             battery_refused: 0,
             shown: None,
+            network: None,
+            airplane: None,
+            network_refused: 0,
+            media: MediaState::default(),
+            own_compositor: None,
+            layouts: Vec::new(),
             hide_at: None,
             announce_at: None,
             held: Vec::new(),
@@ -310,6 +401,17 @@ impl Core {
     /// while the audio model has not settled, each for at most [`SETTLE_WAIT`] (OD13), else
     /// carried out at once.
     pub fn key(&mut self, key: Key, state: &AudioState, now: Instant) -> Vec<Effect> {
+        match key {
+            Key::ToggleAirplane => return self.airplane(now),
+            Key::ToggleTouchpad => return self.touchpad_key(),
+            Key::PlayPause | Key::Next | Key::Previous => return self.media_key(key, now),
+            Key::AskLogOut
+            | Key::AskRestart
+            | Key::AskPowerOff
+            | Key::IdentifyOutputs
+            | Key::DismissOutputIdentifiers => return Vec::new(),
+            _ => {}
+        }
         if matches!(
             key,
             Key::BrightnessUp
@@ -379,12 +481,22 @@ impl Core {
             Key::VolumeUp => (step_up(percent, ceiling), false),
             Key::VolumeDown => (step_down(percent), muted),
             Key::ToggleMute | Key::ToggleMicMute => (percent, !muted),
-            // `key` sends the brightness keys to `light` and never holds them.
+            // `key` sends the other keys elsewhere and never holds them.
             Key::BrightnessUp
             | Key::BrightnessDown
             | Key::KeyboardBrightnessUp
             | Key::KeyboardBrightnessDown
-            | Key::CycleKeyboardBrightness => return Vec::new(),
+            | Key::CycleKeyboardBrightness
+            | Key::ToggleAirplane
+            | Key::ToggleTouchpad
+            | Key::PlayPause
+            | Key::Next
+            | Key::Previous
+            | Key::AskLogOut
+            | Key::AskRestart
+            | Key::AskPowerOff
+            | Key::IdentifyOutputs
+            | Key::DismissOutputIdentifiers => return Vec::new(),
         };
         let mut effects = Vec::new();
         if new_percent != percent {
@@ -421,11 +533,186 @@ impl Core {
 
     /// Shows `source` until the timeout and announces it after the run of keys.
     fn show(&mut self, source: Source, state: &AudioState, now: Instant) -> Option<Effect> {
-        self.shown = Some(source);
-        self.hide_at = Some(now + TIMEOUT);
-        self.announce_at = Some(now + ANNOUNCE_AFTER);
+        self.display(Showing::Level(source), now);
         self.level(state)
             .map(|level| Effect::View(View::Show(level)))
+    }
+
+    /// Shows `notice` until the timeout and announces it after the run of keys.
+    fn notify(&mut self, notice: Notice, now: Instant) -> Effect {
+        self.display(Showing::Notice(notice.clone()), now);
+        Effect::View(View::Notice(notice))
+    }
+
+    /// Puts `showing` on screen until the timeout, with its announcement after the run of keys.
+    fn display(&mut self, showing: Showing, now: Instant) {
+        self.shown = Some(showing);
+        self.hide_at = Some(now + TIMEOUT);
+        self.announce_at = Some(now + ANNOUNCE_AFTER);
+    }
+
+    /// The airplane key: both radios off, or on again, from the state the key sees (OD6). The
+    /// overlay shows the state the model confirms, in place as it changes. Without
+    /// NetworkManager the key does nothing and shows nothing.
+    fn airplane(&mut self, now: Instant) -> Vec<Effect> {
+        let Some(network) = &self.network else {
+            tracing::info!("no network state for the airplane key; nothing is done");
+            return Vec::new();
+        };
+        let seen = match self.airplane {
+            Some((target, at)) if now.duration_since(at) < PENDING_FOR => target,
+            _ => network.airplane,
+        };
+        self.airplane = Some((!seen, now));
+        self.network_refused = network.refused;
+        let notice = airplane_notice(network);
+        vec![Effect::Airplane(!seen), self.notify(notice, now)]
+    }
+
+    /// The touchpad key in cosmic-comp's session: the override is written, and its state comes
+    /// back to show. Under athanor-sulphur the compositor owns the switch and binds the key
+    /// itself (OD3), so a call does nothing; nor does one before the compositor is known.
+    fn touchpad_key(&mut self) -> Vec<Effect> {
+        match self.own_compositor {
+            Some(false) => vec![Effect::ToggleTouchpadOverride],
+            Some(true) => {
+                tracing::info!(
+                    "the compositor owns the touchpad switch; ToggleTouchpad does nothing"
+                );
+                Vec::new()
+            }
+            None => {
+                tracing::info!("no compositor client; ToggleTouchpad does nothing");
+                Vec::new()
+            }
+        }
+    }
+
+    /// A media key on the current player, shown with the action and the player's name (OD5).
+    /// Without a player nothing is done and nothing shows.
+    fn media_key(&mut self, key: Key, now: Instant) -> Vec<Effect> {
+        let Some(player) = self.media.current.and_then(|i| self.media.players.get(i)) else {
+            tracing::info!(?key, "no media player for the key; nothing is done");
+            return Vec::new();
+        };
+        let name = player.identity.as_str();
+        let (command, icon, text) = match key {
+            Key::PlayPause if player.playing => (
+                MediaCommand::PlayPause,
+                "media-playback-pause-symbolic",
+                tr_with("Pause {player}", "player", name),
+            ),
+            Key::PlayPause => (
+                MediaCommand::PlayPause,
+                "media-playback-start-symbolic",
+                tr_with("Play {player}", "player", name),
+            ),
+            Key::Next => (
+                MediaCommand::Next,
+                "media-skip-forward-symbolic",
+                tr_with("Next track in {player}", "player", name),
+            ),
+            _ => (
+                MediaCommand::Previous,
+                "media-skip-backward-symbolic",
+                tr_with("Previous track in {player}", "player", name),
+            ),
+        };
+        let notice = Notice {
+            topic: Topic::Media,
+            icon,
+            text,
+        };
+        vec![Effect::Media(command), self.notify(notice, now)]
+    }
+
+    /// A new state of the network model. A change of the hardware switch shows (OD5); a
+    /// change made elsewhere does not, but the airplane state on screen follows the model.
+    pub fn observe_network(&mut self, network: Option<&NetworkState>, now: Instant) -> Vec<Effect> {
+        let before = std::mem::replace(&mut self.network, network.cloned());
+        let Some(network) = network else {
+            self.airplane = None;
+            return Vec::new();
+        };
+        if network.refused != self.network_refused
+            || self
+                .airplane
+                .is_some_and(|(target, _)| target == network.airplane)
+        {
+            self.network_refused = network.refused;
+            self.airplane = None;
+        }
+        let switched = before
+            .as_ref()
+            .is_some_and(|before| before.hardware_blocked != network.hardware_blocked);
+        let on_screen = matches!(
+            &self.shown,
+            Some(Showing::Notice(Notice {
+                topic: Topic::Airplane,
+                ..
+            }))
+        );
+        let notice = airplane_notice(network);
+        if switched {
+            vec![self.notify(notice, now)]
+        } else if on_screen {
+            self.shown = Some(Showing::Notice(notice.clone()));
+            vec![Effect::View(View::Notice(notice))]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A new state of the media model, which the media keys act on.
+    pub fn observe_media(&mut self, media: &MediaState) {
+        self.media = media.clone();
+    }
+
+    /// What the compositor client reports: a change of the layout group or of the touchpads
+    /// shows (OD5), from any origin.
+    pub fn compositor(&mut self, event: Compositor, now: Instant) -> Vec<Effect> {
+        match event {
+            Compositor::Own(own) => {
+                self.own_compositor = own;
+                Vec::new()
+            }
+            Compositor::Layouts(names) => {
+                self.layouts = names;
+                Vec::new()
+            }
+            Compositor::Group(group) => {
+                let name = usize::try_from(group)
+                    .ok()
+                    .and_then(|group| self.layouts.get(group))
+                    .filter(|name| !name.trim().is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        tr_with(
+                            "Layout {number}",
+                            "number",
+                            &(u64::from(group) + 1).to_string(),
+                        )
+                    });
+                let notice = Notice {
+                    topic: Topic::Layout,
+                    icon: LAYOUT_ICON,
+                    text: name,
+                };
+                vec![self.notify(notice, now)]
+            }
+            Compositor::Touchpad(on) => {
+                let notice = Notice {
+                    topic: Topic::Touchpad,
+                    icon: if on { TOUCHPAD_ICON } else { TOUCHPAD_OFF_ICON },
+                    text: if on {
+                        tr("Touchpad on")
+                    } else {
+                        tr("Touchpad off")
+                    },
+                };
+                vec![self.notify(notice, now)]
+            }
+        }
     }
 
     /// A brightness key against the battery model's last state. No backlight, as on a desktop
@@ -524,7 +811,10 @@ impl Core {
         }
         if let Some(source) = changed {
             effects.extend(self.show(source, audio, now));
-        } else if matches!(self.shown, Some(Source::Screen | Source::Keyboard)) {
+        } else if matches!(
+            self.shown,
+            Some(Showing::Level(Source::Screen | Source::Keyboard))
+        ) {
             effects.extend(
                 self.level(audio)
                     .map(|level| Effect::View(View::Show(level))),
@@ -602,8 +892,12 @@ impl Core {
         }
         if self.announce_at.is_some_and(|at| at <= now) {
             self.announce_at = None;
-            if let Some(level) = self.level(state) {
-                effects.push(Effect::View(View::Announce(level.text())));
+            let text = match &self.shown {
+                Some(Showing::Notice(notice)) => Some(notice.text.clone()),
+                _ => self.level(state).map(|level| level.text()),
+            };
+            if let Some(text) = text {
+                effects.push(Effect::View(View::Announce(text)));
             }
         }
         if self.hide_at.is_some_and(|at| at <= now) {
@@ -617,7 +911,9 @@ impl Core {
     /// The level on screen, from `state` or the battery model's last state; `None` while
     /// hidden or once its device left.
     fn level(&self, state: &AudioState) -> Option<Level> {
-        let source = self.shown?;
+        let Some(Showing::Level(source)) = self.shown else {
+            return None;
+        };
         let light = match source {
             Source::Screen => Some((self.battery.backlight.as_ref(), SCREEN_ICON)),
             Source::Keyboard => Some((self.battery.keyboard.as_ref(), KEYBOARD_ICON)),
@@ -650,6 +946,24 @@ impl Core {
             max,
             icon,
         })
+    }
+}
+
+/// The airplane state on screen: on while both radios are off or a hardware switch blocks
+/// them, which shows as the same state (OD5, OD9).
+fn airplane_notice(network: &NetworkState) -> Notice {
+    let (icon, text) = match (network.airplane, network.hardware_blocked) {
+        (_, true) => (
+            AIRPLANE_ICON,
+            tr("Airplane mode on, by the hardware switch"),
+        ),
+        (true, false) => (AIRPLANE_ICON, tr("Airplane mode on")),
+        (false, false) => (AIRPLANE_OFF_ICON, tr("Airplane mode off")),
+    };
+    Notice {
+        topic: Topic::Airplane,
+        icon,
+        text,
     }
 }
 
@@ -726,7 +1040,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 Effect::Command(c) => Some(c.clone()),
-                Effect::Battery(_) | Effect::View(_) => None,
+                _ => None,
             })
             .collect()
     }
@@ -1113,7 +1427,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 Effect::Battery(c) => Some(c.clone()),
-                Effect::Command(_) | Effect::View(_) => None,
+                _ => None,
             })
             .collect()
     }
@@ -1323,6 +1637,229 @@ mod tests {
         assert_eq!(
             level(Source::Keyboard).text(),
             "Keyboard brightness 40 percent"
+        );
+    }
+
+    fn network(airplane: bool, hardware_blocked: bool) -> NetworkState {
+        NetworkState {
+            wired: None,
+            wifi: None,
+            vpns: Vec::new(),
+            airplane,
+            hardware_blocked,
+            refused: 0,
+        }
+    }
+
+    fn notice(effects: &[Effect]) -> Option<(Topic, &'static str, String)> {
+        effects.iter().find_map(|e| match e {
+            Effect::View(View::Notice(n)) => Some((n.topic, n.icon, n.text.clone())),
+            _ => None,
+        })
+    }
+
+    fn airplanes(effects: &[Effect]) -> Vec<bool> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Airplane(on) => Some(*on),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_airplane_key_acts_on_the_state_it_sees_and_shows_the_models() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::new(false);
+        assert!(
+            core.key(Key::ToggleAirplane, &audio, now).is_empty(),
+            "without NetworkManager nothing is done"
+        );
+        core.observe_network(Some(&network(false, false)), now);
+        let effects = core.key(Key::ToggleAirplane, &audio, now);
+        assert_eq!(airplanes(&effects), [true]);
+        assert_eq!(
+            notice(&effects),
+            Some((
+                Topic::Airplane,
+                AIRPLANE_OFF_ICON,
+                "Airplane mode off".into()
+            )),
+            "the state the model confirmed, until it reports the new one"
+        );
+        // A quick second press undoes the first, from its target.
+        let effects = core.key(
+            Key::ToggleAirplane,
+            &audio,
+            now + Duration::from_millis(100),
+        );
+        assert_eq!(airplanes(&effects), [false]);
+        // The model reports a change: the notice on screen follows it in place.
+        let effects = core.observe_network(Some(&network(true, false)), now);
+        assert_eq!(
+            notice(&effects),
+            Some((Topic::Airplane, AIRPLANE_ICON, "Airplane mode on".into()))
+        );
+        // Past the target's life the key acts on the model's state.
+        let later = now + PENDING_FOR + Duration::from_millis(200);
+        assert_eq!(
+            airplanes(&core.key(Key::ToggleAirplane, &audio, later)),
+            [false]
+        );
+    }
+
+    #[test]
+    fn a_hardware_switch_shows_and_a_change_from_a_shell_control_does_not() {
+        let now = Instant::now();
+        let mut core = Core::new(false);
+        assert!(
+            core.observe_network(Some(&network(false, false)), now)
+                .is_empty(),
+            "the first state"
+        );
+        assert!(
+            core.observe_network(Some(&network(true, false)), now)
+                .is_empty(),
+            "the bar's airplane switch is its own feedback"
+        );
+        let effects = core.observe_network(Some(&network(true, true)), now);
+        assert_eq!(
+            notice(&effects).map(|(topic, icon, _)| (topic, icon)),
+            Some((Topic::Airplane, AIRPLANE_ICON))
+        );
+        let effects = core.observe_network(Some(&network(false, false)), now);
+        assert_eq!(
+            notice(&effects),
+            Some((
+                Topic::Airplane,
+                AIRPLANE_OFF_ICON,
+                "Airplane mode off".into()
+            )),
+            "the switch let go"
+        );
+        assert!(
+            core.observe_network(None, now).is_empty(),
+            "NetworkManager left"
+        );
+    }
+
+    fn media(playing: bool) -> MediaState {
+        MediaState {
+            players: vec![athanor_services::media::Player {
+                bus_name: "org.mpris.MediaPlayer2.lollypop".into(),
+                identity: "Lollypop".into(),
+                track: None,
+                playing,
+                can_next: true,
+                can_previous: true,
+                can_seek: false,
+                position_us: None,
+                length_us: None,
+                art: None,
+            }],
+            current: Some(0),
+            refused: 0,
+            settled: true,
+        }
+    }
+
+    #[test]
+    fn a_media_key_shows_its_action_with_the_players_name() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::new(false);
+        assert!(
+            core.key(Key::PlayPause, &audio, now).is_empty(),
+            "no player: nothing is done"
+        );
+        core.observe_media(&media(true));
+        let effects = core.key(Key::PlayPause, &audio, now);
+        assert!(effects.contains(&Effect::Media(MediaCommand::PlayPause)));
+        assert_eq!(notice(&effects).map(|n| n.2), Some("Pause Lollypop".into()));
+        core.observe_media(&media(false));
+        let effects = core.key(Key::PlayPause, &audio, now);
+        assert_eq!(notice(&effects).map(|n| n.2), Some("Play Lollypop".into()));
+        let effects = core.key(Key::Next, &audio, now);
+        assert!(effects.contains(&Effect::Media(MediaCommand::Next)));
+        assert_eq!(
+            notice(&effects).map(|n| n.2),
+            Some("Next track in Lollypop".into())
+        );
+        let effects = core.key(Key::Previous, &audio, now);
+        assert!(effects.contains(&Effect::Media(MediaCommand::Previous)));
+    }
+
+    #[test]
+    fn the_touchpad_key_writes_the_override_only_in_cosmic_comps_session() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::new(false);
+        assert!(
+            core.key(Key::ToggleTouchpad, &audio, now).is_empty(),
+            "unknown"
+        );
+        core.compositor(Compositor::Own(Some(true)), now);
+        assert!(
+            core.key(Key::ToggleTouchpad, &audio, now).is_empty(),
+            "athanor-sulphur owns the switch"
+        );
+        core.compositor(Compositor::Own(Some(false)), now);
+        assert_eq!(
+            core.key(Key::ToggleTouchpad, &audio, now),
+            [Effect::ToggleTouchpadOverride]
+        );
+        let effects = core.compositor(Compositor::Touchpad(false), now);
+        assert_eq!(
+            notice(&effects),
+            Some((Topic::Touchpad, TOUCHPAD_OFF_ICON, "Touchpad off".into()))
+        );
+    }
+
+    #[test]
+    fn a_layout_change_shows_the_layouts_name_and_is_announced_once() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::new(false);
+        let names = vec![
+            "English (US)".to_owned(),
+            "Italian".to_owned(),
+            String::new(),
+        ];
+        assert!(core.compositor(Compositor::Layouts(names), now).is_empty());
+        let effects = core.compositor(Compositor::Group(1), now);
+        assert_eq!(
+            notice(&effects),
+            Some((Topic::Layout, LAYOUT_ICON, "Italian".into()))
+        );
+        let effects = core.compositor(Compositor::Group(2), now);
+        assert_eq!(
+            notice(&effects).map(|n| n.2),
+            Some("Layout 3".into()),
+            "no name"
+        );
+        let effects = core.tick(&audio, now + ANNOUNCE_AFTER);
+        assert_eq!(effects, [Effect::View(View::Announce("Layout 3".into()))]);
+        let effects = core.tick(&audio, now + TIMEOUT);
+        assert_eq!(effects, [Effect::View(View::Hide)]);
+    }
+
+    #[test]
+    fn a_volume_key_replaces_a_notice_on_screen() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::new(false);
+        core.compositor(Compositor::Touchpad(true), now);
+        let effects = core.key(Key::VolumeUp, &audio, now);
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, Effect::View(View::Show(_)))));
+        let effects = core.tick(&audio, now + ANNOUNCE_AFTER);
+        assert_eq!(
+            effects,
+            [Effect::View(View::Announce("Volume 40 percent".into()))],
+            "the level the model confirmed, not the notice it replaced"
         );
     }
 }

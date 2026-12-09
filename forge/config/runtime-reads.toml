@@ -1,0 +1,46 @@
+# Runtime reads of files under /usr/share/athanor/ across RPM packages (#1725).
+#
+# [owners] maps each /usr/share/athanor/ path constant (or directory prefix) in Rust
+# production code to the RPM package that ships it ("" when the path is an optional
+# directory probed if present).
+#
+# [reads] maps each RPM spec that ships a binary to the paths of other packages it
+# reads at run time. `scripts/verify.py runtime-reads` requires:
+#   1. every /usr/share/athanor/ string literal in non-test Rust code to have an owner
+#      in [owners], and
+#   2. every reading spec in [reads] to declare `Requires: <owner>` when <owner> is
+#      another package.
+#
+# A binary that links a shared library crate (for instance `athanor-idle` linking
+# `athanor-sulphur-client` for `idle`, without calling `theme` or `import`) only
+# declares the paths it actually reads at run time.
+
+schema = 1
+
+[owners]
+"/usr/share/athanor/containers" = "athanor-update"
+"/usr/share/athanor/containers/attachments-policy.json" = "athanor-update"
+"/usr/share/athanor/cosmic-variants.json" = "athanor-calmo"
+"/usr/share/athanor/favorites.toml" = "athanor-bar"
+"/usr/share/athanor/layout" = "athanor-bar"
+# Probed if present by athanor-style::appearance_engine; no package ships it.
+"/usr/share/athanor/layouts" = ""
+"/usr/share/athanor/sulphur/privileged-clients" = "athanor-sulphur"
+
+[reads]
+athanor-bar = [
+    "/usr/share/athanor/cosmic-variants.json",
+]
+athanor-control-center = [
+    "/usr/share/athanor/cosmic-variants.json",
+]
+athanor-dock = [
+    "/usr/share/athanor/favorites.toml",
+    "/usr/share/athanor/layout",
+]
+athanor-layout-chooser = [
+    "/usr/share/athanor/layout",
+]
+athanor-preferences-import = [
+    "/usr/share/athanor/cosmic-variants.json",
+]

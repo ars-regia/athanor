@@ -1,0 +1,16 @@
+[package]
+name = "athanor-state-migrate"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The one-shot move of the shell's state out of its configuration directory, on accounts where systemd linked the two (#1380)"
+authors = ["Athanor Forge <forge@athanor.os>"]
+
+[dependencies]
+athanor-unit = { path = "../athanor-unit" }
+# renameat2(2) with RENAME_EXCHANGE: the directory takes the link's name in one step.
+nix = { workspace = true, features = ["fs"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

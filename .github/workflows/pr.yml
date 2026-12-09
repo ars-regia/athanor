@@ -11,8 +11,11 @@ name: Pull Request
 # check-*: the parts of `just check`, the gate a contributor runs locally, one job and one recipe
 #   each so they run in parallel: check-static (lint, every verify.py check with
 #   scripts/ci/known-red.txt, kernel profile, Calmo), check-system and check-other (the Python
-#   test directories), check-rust (`cargo test` over the root workspace in the shell rig's build
-#   stage, and cargo-deny); tools pinned by digest.
+#   test directories), check-rust (`cargo test` over the root workspace and LN3's translation
+#   check in the shell rig's build stage, and cargo-deny); tools pinned by digest. check-anchor: when the change touches a
+#   Containerfile, a Dockerfile or keys/upstream, every reference of every build file of the tree
+#   to a release-anchored image pins the digest its anchor verifies to (`bump.py anchor
+#   --changed`, ADR-0153); otherwise it fetches nothing.
 # kernel:  the kernel check (call-kernel.yml) when changes.json selects the kernel.
 # specs:   Spec Build Check (spec-build-check.yml) when changes.json selects the specs.
 # shell:   the visual tests of the shell rig (shell-surfaces.yml) when changes.json selects shell.
@@ -137,6 +140,23 @@ jobs:
           set -euo pipefail
           just check-unit other
 
+  check-anchor:
+    runs-on: ubuntu-24.04
+    # Two archives of about 70 MB from dl.fedoraproject.org at most, and gpgv.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Release anchors of the build files (forge/specs/azoth/bump.py)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE"
+          python3 -B forge/specs/azoth/bump.py anchor --changed "$BASE"
+
   check-rust:
     runs-on: ubuntu-24.04
     # The longest part, about 11 minutes: the rig image pull and its build stage (267 s), a cold
@@ -202,7 +222,7 @@ jobs:
     uses: ./.github/workflows/rust-security-audit.yml
 
   gate:
-    needs: [changes, check-static, check-system, check-other, check-rust, kernel, specs, shell, rust_audit]
+    needs: [changes, check-static, check-system, check-other, check-anchor, check-rust, kernel, specs, shell, rust_audit]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

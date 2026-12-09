@@ -16,7 +16,6 @@ rpm cosmic-osd #1292
 rpm cosmic-randr #1292
 rpm cosmic-settings #1292
 rpm cosmic-settings-daemon #1292
-rpm cosmic-store #1292
 rpm cosmic-workspaces #1292
 rpm gtk4-layer-shell #1292
 rpm gtk-layer-shell #1292

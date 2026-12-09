@@ -2,6 +2,7 @@
 //! is tested without one.
 
 pub mod confine;
+pub mod i18n;
 pub mod logind;
 pub mod screen;
 pub mod state;

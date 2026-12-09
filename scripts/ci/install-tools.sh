@@ -40,7 +40,8 @@ CARGO_DENY_SHA256=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d
 # at COSIGN_INSTALLER installs by default (its action.yml, cosign-release). A signing job may not
 # set cosign-release (verify.py workflows, D43), so the installer commit pins the version.
 # scripts/ci/tests/test_cosign_attest.py requires every workflow to use that commit: a bump of the
-# action moves the cosign of the releases, and the check must move with it (#705).
+# action moves the cosign of the releases, and the check must move with it (#705). On a bump,
+# scripts/ci/bump_cosign_installer.py COMMIT moves the three lines together (#1718).
 # shellcheck disable=SC2034 # read by scripts/ci/tests/test_cosign_attest.py
 COSIGN_INSTALLER=881c63bd87e38389154debd8331404ce7ca8a3ab
 COSIGN_VERSION=v3.1.5

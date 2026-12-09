@@ -14,14 +14,14 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 
   | Entry         | Feature                                  | Status in the register                                     |
   | ------------- | ---------------------------------------- | ---------------------------------------------------------- |
-  | F-bar-02      | clock follows the locale                 | `have` (`clock.rs:30`)                                     |
+  | F-bar-02      | clock follows the locale                 | `have` (`forge/specs/athanor-bar/athanor-bar-1.0.0/src/clock.rs#twenty_four_hour`) |
   | F-bar-03      | clock options                            | `partial`                                                  |
   | F-bar-13      | keyboard-layout indicator with switching | `have` (`ui/input.rs`)                                     |
   | F-osd-11      | OSD on layout change                     | `missing`                                                  |
   | F-lock-05     | keyboard layout on the lock screen       | `have` via cosmic-greeter                                  |
   | F-settings-15 | language, region, date and time          | `have` via cosmic-settings                                 |
   | F-greeter-08  | date and time on the greeter             | `have`                                                     |
-  | F-greeter-09  | keyboard-layout indicator on the greeter | `partial`: label only (`ui.rs:90`), switching not verified |
+  | F-greeter-09  | keyboard-layout indicator on the greeter | `partial`: label only (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#layout_chip`), switching not verified |
   | F-greeter-15  | on-screen keyboard                       | `missing`                                                  |
   | F-launcher-15 | emoji picker                             | listed                                                     |
 
@@ -52,8 +52,8 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
     - `doc_shell.md` (row 8 of the replacement table, `doc_shell.md:75`) has cosmic-settings-daemon leave in stage 8, so all three behaviours must have a replacement by then.
   - **The live configuration on this machine.** The user's `xkb_config` is `layout:"us", variant:"intl"`. `/etc/vconsole.conf` holds `KEYMAP=us-intl`, `XKBLAYOUT=us` and `XKBVARIANT=intl`. `/etc/locale.conf` holds `LANG=it_IT.utf8`.
   - **What the shell does with layouts today.**
-    - The bar reads the layout names from the keymap and switches the active group through `zcosmic_keyboard_layout_manager_v1` (`athanor-sulphur-client`, `connection.rs:53-55, 276-282, 328-333`; `athanor-bar`, `ui/input.rs`, `keyboard.rs`).
-    - The greeter shows a read-only label (`athanor-greeter-ui`, `ui.rs:88-122`).
+    - The bar reads the layout names from the keymap and switches the active group through `zcosmic_keyboard_layout_manager_v1` (`athanor-sulphur-client`, `connection.rs:55-57, 302-308, 354-359`; `athanor-bar`, `ui/input.rs`, `keyboard.rs`).
+    - The greeter shows a read-only label (`athanor-greeter-ui`, `forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#layout_chip`).
     - `athanor-greeter-session` exports only `LANG`, `LANGUAGE`, `LC_MESSAGES` and `LC_TIME` from `/etc/locale.conf` and no XKB variable. The greeter cosmic-comp's own `~/.config/cosmic/com.system76.CosmicComp/v1/` under `/var/lib/greetd` is empty. So the greeter's layout follows neither `/etc/vconsole.conf` nor localed (inferred, spike S4).
     - The greeter's client binds the compositor's main socket (`/usr/libexec/athanor-greeter-client`), so it sees the keyboard-layout global.
 - **Input methods on cosmic-comp 1.8.0** (`src/state.rs:708-714`, tag `epoch-1.8.0`).
@@ -87,7 +87,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - **Locale data on the image** (checked on 2026-10-05, glibc 2.42-16.fc43).
   - `glibc-all-langpacks` is installed with an installed size of 237,950,035 bytes. `localedef --list-archive` lists 887 locales.
   - `system/Containerfile:408` keeps glibc-all-langpacks deliberately.
-  - `forge/config/packages.json:108-109` also install `glibc-langpack-en` (5,992,542 bytes) and `glibc-langpack-it` (3,720,981 bytes). These duplicate data that all-langpacks already ships.
+  - `forge/config/packages.json` previously also installed `glibc-langpack-en` (5,992,542 bytes) and `glibc-langpack-it` (3,720,981 bytes). These duplicate data that all-langpacks already ships (removed in LN19 step 1).
   - `/usr/share/locale` holds 699 language directories (335 MB), because Fedora keeps translations inside the main packages (`%_install_langs` is `all`).
   - composefs is enabled (`/usr/lib/ostree/prepare-root.conf`), so the two identical locale archives (`locale-archive` and `locale-archive.real`, 233,242,544 bytes each, same sha256) are stored once.
 - **Fonts** (checked on 2026-10-05).
@@ -121,8 +121,8 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - **Where the session starts today.**
   - `athanor-session` exports `XDG_CURRENT_DESKTOP` and `XDG_DATA_DIRS`, then execs cosmic-comp. It sets no XKB variable. It sources `session-environment` (`athanor-session:42-43`), which exports the user's language, region and cursor (SN13, #823).
   - `athanor-desktop` imports the names of `/usr/share/athanor-system-config/session-import` into the user manager (`athanor-desktop:35-37`): `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_TYPE` and `XDG_SESSION_CLASS`, then `LANG`, `LANGUAGE`, the `LC_*` formats of the region and the cursor variables. So the bar and every other user unit run with the user's own language and region, read by `session-environment`, and with `/etc/locale.conf` only where that script exports nothing.
-  - The greeter's `StartSession` passes only `XDG_SESSION_TYPE` and `XDG_CURRENT_DESKTOP` (`athanor-greeter-ui`, `auth.rs:331-335`).
-  - `system/athanor-oobe` is an unpackaged first-run prototype. It maps language names to locales and writes `/etc/locale.conf` and `/etc/vconsole.conf` directly when `localectl` fails (`main.rs:40-95`). It is not a model for this document. ADR-0073 deleted it from the tree.
+  - The greeter's `StartSession` passes only `XDG_SESSION_TYPE` and `XDG_CURRENT_DESKTOP` (`athanor-greeter-ui`, `forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/auth.rs:331-335`).
+  - `system/athanor-oobe` is an unpackaged first-run prototype. It maps language names to locales and writes `/etc/locale.conf` and `/etc/vconsole.conf` directly when `localectl` fails (`system/athanor-oobe/src/main.rs`). It is not a model for this document. ADR-0073 deleted it from the tree.
 
 ## 2. Decisions
 
@@ -154,7 +154,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - Every string carries context for translators where a word is ambiguous: `tr_c`, or a `TRANSLATORS:` comment above the call, which `xgettext --add-comments=TRANSLATORS:` keeps.
 - Plurals go through `tr_n`, never through a concatenated number.
 - Desktop entries, metainfo and `.policy` files are templates merged at RPM build time with `msgfmt --desktop` or `msgfmt --xml`. A feature TOML file (`doc_software.md`, SW5) keeps its English name and sentence. The Software application translates them at run time in the domain the file names (`gettext_domain` key).
-- **CI checks**, one script under `scripts/` called by the lint workflow:
+- **CI checks**, the `translations` check of `scripts/verify.py`, run by `just check-static` and again by `just check-rust` in the rig's build stage (`rig.sh translations`), where `msgfmt` and `xgettext` 0.24 or later must exist (amended 2026-12-08 with LN19 step 1, ADR-0145: the lint runner has neither tool):
   - each `.pot` is current: `update.sh` run in a temporary copy produces no change to the msgids;
   - each `.po` passes `msgfmt --check`;
   - no `.po` in `LINGUAS` has untranslated or fuzzy entries on a release branch.
@@ -266,7 +266,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - No Athanor program writes `xkb_config` for the `greetd` user.
   - **When the system and the session layouts differ.** The greeter follows the system layout; the lock, the authentication dialog and the keyring prompt follow the session's (`doc_lock_and_prompts.md` LP14). A user who set a different layout in Settings therefore types the same password with different keys at the login and at the unlock. This is documented rather than prevented: the greeter always shows the layout in use, and the account step of first run warns that the password is typed on the layout of the system (`doc_first_run.md` FR14). The greeter does not read an unauthenticated user's `xkb_config` to propose that user's layout, because that would add a surface to the trusted path (ADR-0041).
 - **Switching.** When the system has two or more layouts, the greeter's layout label becomes a switcher. It is a menu button that lists the layouts and calls `set_keyboard_group` through `athanor-sulphur-client`, which the greeter client can use because it binds the main socket.
-  - The current read-only label (`ui.rs:88-122`) is replaced.
+  - The current read-only label (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#layout_chip`) is replaced.
   - The password field keeps its focus after a switch.
 - **No input method in the greeter.** Passwords are typed with XKB layouts only. The greeter's compositor runs no input-method client, so cosmic-comp#2702 cannot occur there.
   - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1).
@@ -450,12 +450,12 @@ Applied with the approval of this document. Line numbers into code are those of 
   - the polkit rule that lets first run call `SetLocale` and `SetX11Keyboard` sorts before `40-athanor-locale1.rules` and names first run's own subject (LN5). It is a polkit change the maintainer approves.
 - **`doc_software.md`** (revision 3):
   - SW5's feature file (`doc_software.md:103`) gains the `gettext_domain` key;
-  - SW14's "gettext from the first commit" (`doc_software.md:196`) gains "through `gettext-rs` with glibc's gettext (`doc_languages.md`, LN1)";
+  - SW14's "gettext from the first commit" (`doc_software.md:197`) gains "through `gettext-rs` with glibc's gettext (`doc_languages.md`, LN1)";
   - Software applies the Chromium input-method override (LN11);
   - Software extends Flatpak's `extra-languages` if spike S3 requires it (LN14).
 - **`forge/specs/athanor-base-config/`:** adds `SOURCES/usr/share/polkit-1/rules.d/40-athanor-locale1.rules` and its `%files` line in `athanor-base-config.spec` (LN5, LN19 step 3).
 - **`forge/test/shell/Containerfile:23`:** adds `google-noto-sans-hebrew-fonts` and `google-noto-sans-cjk-vf-fonts` (LN13); `adwaita-sans-fonts` and `adwaita-mono-fonts` are there already, at `:54` (#532).
-- **`forge/config/packages.json`:** removes `glibc-langpack-en` and `glibc-langpack-it` (`packages.json:108-109`), and adds `hunspell-it` (LN4). `ibus-wayland` and `ibus-panel` are added at LN19 step 5.
+- **`forge/config/packages.json`:** removes `glibc-langpack-en` and `glibc-langpack-it`, and adds `hunspell-it` (`packages.json#upstream_core`, LN4). `ibus-wayland` and `ibus-panel` are added at LN19 step 5.
 - Amendments received, from the maintainer's rulings of 2026-10-05: LN7 gains the first-run hand-off step (`doc_first_run.md` FR15); the `system_actions` file of LN9 is defined here as the single owner of that file.
 
 ## 4. Open doubts

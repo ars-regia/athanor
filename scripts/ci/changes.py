@@ -100,7 +100,9 @@ AREAS = {
         "system/athanor-unit/",
         "system/athanor-trust-state/",
         "forge/specs/athanor-lock/",
+        "forge/specs/athanor-polkit-agent/",
         "system/athanor-auth/",
+        "system/athanor-bus-api/",
         "forge/test/shell/",
         "Cargo.toml",
         "Cargo.lock",
@@ -127,6 +129,7 @@ AREAS = {
         "scripts/ci/security-audit.sh",
         "scripts/ci/audited-lockfiles.txt",
         "scripts/ci/implicit-panics.txt",
+        "scripts/ci/missing-docs.txt",
         ".github/workflows/rust-security-audit.yml",
     ),
 }

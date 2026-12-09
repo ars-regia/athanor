@@ -371,6 +371,7 @@ fn update_words(update: UpdateState) -> String {
             tr("The offered version is held back: you went back from it, or it did not start. Only a newer one is offered")
         }
         UpdateState::OlderThanBooted => tr("This version is older than one this machine has run"),
+        UpdateState::NoRecentPromotion => tr("No stable update has been promoted for 180 days"),
     }
 }
 
@@ -969,5 +970,14 @@ mod tests {
             assert!(asked.is_some());
             assert_eq!(ui.focus(), asked);
         }
+    }
+
+    #[test]
+    fn no_recent_promotion_shows_a_notice_instead_of_up_to_date() {
+        assert_ne!(
+            update_words(UpdateState::NoRecentPromotion),
+            update_words(UpdateState::None)
+        );
+        assert!(update_words(UpdateState::NoRecentPromotion).contains("180"));
     }
 }

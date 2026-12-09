@@ -31,7 +31,17 @@ const MAGIC: u32 = 0x9504_12de;
 const CONTEXT_SEPARATOR: char = '\u{4}';
 /// Languages written right to left. The direction comes from the language of the
 /// catalog in use, never from a process-wide locale.
-const RTL_LANGUAGES: [&str; 4] = ["ar", "he", "fa", "ur"];
+const RTL_LANGUAGES: [&str; 9] = ["ar", "ckb", "fa", "he", "ps", "sd", "ug", "ur", "yi"];
+
+/// The locale category a catalog lookup follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    /// `LC_MESSAGES`, the language of the program's own text (`LANGUAGE`, `LC_ALL`,
+    /// `LC_MESSAGES`, `LANG`).
+    Messages,
+    /// `LC_TIME`, the locale of dates and times (`LC_ALL`, `LC_TIME`, `LANG`).
+    Time,
+}
 /// glibc's `_NL_TIME_FIRST_WEEKDAY`, `_NL_ITEM(LC_TIME, 104)` in `<langinfo.h>`, which the libc
 /// crate does not export.
 const NL_TIME_FIRST_WEEKDAY: libc::nl_item = (libc::LC_TIME << 16) | 104;
@@ -54,7 +64,8 @@ pub enum Error {
     UnsupportedRevision(u32),
     /// Only UTF-8 catalogs are read; `msgfmt` is told to write nothing else.
     NotUtf8,
-    /// A `Plural-Forms` rule that is not in [`PluralRule`]'s table.
+    /// A `Plural-Forms` rule that is not in [`PluralRule`]'s table. [`Catalog::parse`] does
+    /// not fail with it: such a catalog is read without plurals.
     UnknownPluralRule(String),
 }
 
@@ -130,7 +141,8 @@ pub struct Catalog {
     /// Key: `msgid`, or `msgctxt` + EOT + `msgid`. Value: the plural forms, one for a
     /// message without a plural.
     messages: HashMap<String, Vec<String>>,
-    plural: PluralRule,
+    /// `None` for a catalog whose `Plural-Forms` rule is not in [`PluralRule`]'s table.
+    plural: Option<PluralRule>,
     language: Option<String>,
 }
 
@@ -144,13 +156,16 @@ impl Catalog {
     pub fn empty() -> Self {
         Self {
             messages: HashMap::new(),
-            plural: PluralRule::NotOne,
+            plural: Some(PluralRule::NotOne),
             language: None,
         }
     }
 
     /// Parses a `.mo` file of either byte order. Every offset is bounds-checked: a
-    /// truncated or hostile file is an error, never a panic.
+    /// truncated or hostile file is an error, never a panic. A `Plural-Forms` rule that is
+    /// not in [`PluralRule`]'s table does not reject the catalog: [`Catalog::tr`] and
+    /// [`Catalog::tr_c`] translate, and [`Catalog::tr_n`] gives the English singular for 1
+    /// and the English plural otherwise, for that catalog only.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let word_at = |offset: usize, big_endian: bool| -> Result<u32, Error> {
             let raw: [u8; 4] = bytes
@@ -227,7 +242,7 @@ impl Catalog {
                         return Err(Error::NotUtf8);
                     }
                 }
-                "plural-forms" => self.plural = PluralRule::parse(value)?,
+                "plural-forms" => self.plural = PluralRule::parse(value).ok(),
                 "language" if !value.is_empty() => self.language = Some(value.to_string()),
                 _ => {}
             }
@@ -243,6 +258,14 @@ impl Catalog {
         domain: &str,
         languages: &[String],
     ) -> Result<Self, (PathBuf, Error)> {
+        Self::find_existing(locale_dir, domain, languages).map(Option::unwrap_or_default)
+    }
+
+    fn find_existing(
+        locale_dir: &Path,
+        domain: &str,
+        languages: &[String],
+    ) -> Result<Option<Self>, (PathBuf, Error)> {
         for language in languages {
             let path = locale_dir
                 .join(language)
@@ -251,10 +274,10 @@ impl Catalog {
             if let Ok(bytes) = std::fs::read(&path) {
                 let mut catalog = Self::parse(&bytes).map_err(|error| (path, error))?;
                 catalog.language.get_or_insert_with(|| language.clone());
-                return Ok(catalog);
+                return Ok(Some(catalog));
             }
         }
-        Ok(Self::empty())
+        Ok(None)
     }
 
     /// What a program calls at start: the override file when [`OVERRIDE_VARIABLE`] names
@@ -262,6 +285,14 @@ impl Catalog {
     /// `/etc/locale.conf`, or none. The error says which file was unreadable; the caller
     /// logs it and carries on in English with [`Catalog::empty`].
     pub fn load(domain: &str) -> Result<Self, (PathBuf, Error)> {
+        Self::for_category(domain, Category::Messages)
+    }
+
+    /// Loads the catalog of `domain` for `category` (`Category::Messages` or
+    /// `Category::Time`), honouring [`OVERRIDE_VARIABLE`] first. When `category` is
+    /// [`Category::Time`] and no catalog exists for the `LC_TIME` locale, it falls back
+    /// to the messages catalog (unless `LC_TIME` is `C` or `POSIX`, which stay untranslated).
+    pub fn for_category(domain: &str, category: Category) -> Result<Self, (PathBuf, Error)> {
         if let Some(path) = std::env::var_os(OVERRIDE_VARIABLE).filter(|value| !value.is_empty()) {
             let path = PathBuf::from(path);
             let bytes = std::fs::read(&path)
@@ -269,16 +300,48 @@ impl Catalog {
             return Self::parse(&bytes).map_err(|error| (path, error));
         }
         let system = std::fs::read_to_string(SYSTEM_LOCALE_FILE).ok();
-        let languages = languages(|name| std::env::var(name).ok(), system.as_deref());
-        Self::find(Path::new(LOCALE_DIR), domain, &languages)
+        Self::find_for_category(
+            Path::new(LOCALE_DIR),
+            domain,
+            |name| std::env::var(name).ok(),
+            system.as_deref(),
+            category,
+        )
+    }
+
+    fn find_for_category(
+        locale_dir: &Path,
+        domain: &str,
+        env: impl Fn(&str) -> Option<String>,
+        system_locale_conf: Option<&str>,
+        category: Category,
+    ) -> Result<Self, (PathBuf, Error)> {
+        match category {
+            Category::Messages => {
+                let langs = languages(&env, system_locale_conf);
+                Self::find(locale_dir, domain, &langs)
+            }
+            Category::Time => {
+                let time_langs = time_languages(&env, system_locale_conf);
+                if time_langs.is_empty() {
+                    return Ok(Self::empty());
+                }
+                if let Some(catalog) = Self::find_existing(locale_dir, domain, &time_langs)? {
+                    return Ok(catalog);
+                }
+                let msg_langs = languages(&env, system_locale_conf);
+                Self::find(locale_dir, domain, &msg_langs)
+            }
+        }
     }
 
     pub fn tr<'a>(&'a self, msgid: &'a str) -> &'a str {
         self.form(msgid, 0).unwrap_or(msgid)
     }
 
+    /// The plural form for `n`; with no known plural rule, `msgid` for 1 and `msgid_plural`.
     pub fn tr_n<'a>(&'a self, msgid: &'a str, msgid_plural: &'a str, n: u64) -> &'a str {
-        match self.form(msgid, self.plural.index(n)) {
+        match self.plural.and_then(|rule| self.form(msgid, rule.index(n))) {
             Some(translated) => translated,
             None if n == 1 => msgid,
             None => msgid_plural,
@@ -333,10 +396,56 @@ fn primary_language(locale: &str) -> &str {
     locale.split(['_', '.', '@']).next().unwrap_or(locale)
 }
 
-/// The catalog directories to try, most specific first: `it_IT.UTF-8@euro` gives
-/// `["it_IT", "it"]`. The locale is the first non-empty of `LC_ALL`, `LC_MESSAGES`,
-/// `LANG` in the environment, else `LANG` of `/etc/locale.conf`. `C` and `POSIX` mean
-/// untranslated.
+fn system_locale_var(system_locale_conf: Option<&str>, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    system_locale_conf?.lines().find_map(|line| {
+        let value = line.trim().strip_prefix(&prefix)?;
+        let value = value.trim_matches('"');
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+/// Whether `name` is a locale name as glibc forms a catalog directory from it: a language of two
+/// or three ASCII letters, then optionally `_` and a territory of two or three ASCII letters or
+/// digits (`it`, `it_IT`, `pt_BR`, `es_419`). Anything else names no catalog: a name from the
+/// environment is joined to the locale directory, and an absolute path or `..` would leave it.
+fn is_language_name(name: &str) -> bool {
+    let (language, territory) = match name.split_once('_') {
+        Some((language, territory)) => (language, Some(territory)),
+        None => (name, None),
+    };
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && territory.is_none_or(|territory| {
+            (2..=3).contains(&territory.len())
+                && territory.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+fn push_expanded(locale: &str, out: &mut Vec<String>) {
+    let base = locale.split(['.', '@']).next().unwrap_or("");
+    // Skipped as a language with no catalog is: `C` and `POSIX` are handled by the callers.
+    if !is_language_name(base) {
+        return;
+    }
+    if !out.iter().any(|existing| existing == base) {
+        out.push(base.to_string());
+    }
+    let primary = primary_language(base);
+    if primary != base && !out.iter().any(|existing| existing == primary) {
+        out.push(primary.to_string());
+    }
+}
+
+/// The catalog directories to try for `LC_MESSAGES`, most specific first: `it_IT.UTF-8@euro`
+/// gives `["it_IT", "it"]`. Follows glibc's order:
+///
+/// 1. `LANGUAGE`, a colon-separated priority list, when the effective `LC_MESSAGES` locale
+///    (`LC_ALL`, `LC_MESSAGES`, `LANG` in the environment, else `LANG` in `/etc/locale.conf`)
+///    is neither `C`, `POSIX`, nor unset.
+/// 2. Otherwise the effective `LC_MESSAGES` locale.
+///
+/// `C` and `POSIX` mean untranslated.
 pub fn languages(
     env: impl Fn(&str) -> Option<String>,
     system_locale_conf: Option<&str>,
@@ -344,24 +453,54 @@ pub fn languages(
     let from_env = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(|name| env(name).filter(|value| !value.is_empty()));
-    let from_system = || {
-        system_locale_conf?.lines().find_map(|line| {
-            let value = line.trim().strip_prefix("LANG=")?;
-            Some(value.trim_matches('"').to_string())
-        })
-    };
-    let Some(locale) = from_env.or_else(from_system) else {
+    let Some(locale) = from_env.or_else(|| system_locale_var(system_locale_conf, "LANG")) else {
         return Vec::new();
     };
     let base = locale.split(['.', '@']).next().unwrap_or("");
     if base.is_empty() || base == "C" || base == "POSIX" {
         return Vec::new();
     }
-    let mut found = vec![base.to_string()];
-    let primary = primary_language(base);
-    if primary != base {
-        found.push(primary.to_string());
+    if let Some(list) = env("LANGUAGE").filter(|value| !value.is_empty()) {
+        let mut found = Vec::new();
+        let mut saw_entry = false;
+        for entry in list.split(':') {
+            let entry_base = entry.split(['.', '@']).next().unwrap_or("");
+            if entry_base.is_empty() {
+                continue;
+            }
+            saw_entry = true;
+            if entry_base == "C" || entry_base == "POSIX" {
+                break;
+            }
+            push_expanded(entry, &mut found);
+        }
+        if saw_entry {
+            return found;
+        }
     }
+    let mut found = Vec::new();
+    push_expanded(&locale, &mut found);
+    found
+}
+
+/// The catalog directories to try for `LC_TIME`, most specific first. Reads the first
+/// non-empty of `LC_ALL`, `LC_TIME`, `LANG` in the environment, else `LC_TIME` or `LANG`
+/// in `/etc/locale.conf`. `LANGUAGE` is not consulted, and `C` or `POSIX` mean untranslated.
+pub fn time_languages(
+    env: impl Fn(&str) -> Option<String>,
+    system_locale_conf: Option<&str>,
+) -> Vec<String> {
+    let from_env = ["LC_ALL", "LC_TIME", "LANG"]
+        .into_iter()
+        .find_map(|name| env(name).filter(|value| !value.is_empty()));
+    let Some(locale) = from_env
+        .or_else(|| system_locale_var(system_locale_conf, "LC_TIME"))
+        .or_else(|| system_locale_var(system_locale_conf, "LANG"))
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    push_expanded(&locale, &mut found);
     found
 }
 
@@ -616,5 +755,261 @@ mod tests {
         })
         .join();
         assert_eq!(outcome.ok(), Some((true, true)));
+    }
+
+    fn env_from<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_string())
+        }
+    }
+
+    fn mo_bytes(language: &str, entries: &[(&str, &str)]) -> Vec<u8> {
+        let header_val = format!("Content-Type: text/plain; charset=UTF-8\nLanguage: {language}\n");
+        let mut pairs: Vec<(&str, &str)> = vec![("", &header_val)];
+        pairs.extend_from_slice(entries);
+        let count = pairs.len() as u32;
+        let orig_table = 28u32;
+        let trans_table = orig_table + count * 8;
+        let mut data_offset = trans_table + count * 8;
+
+        let mut orig_meta = Vec::new();
+        let mut trans_meta = Vec::new();
+        let mut data = Vec::new();
+
+        for (orig, trans) in &pairs {
+            let o_bytes = orig.as_bytes();
+            orig_meta.extend_from_slice(&(o_bytes.len() as u32).to_le_bytes());
+            orig_meta.extend_from_slice(&data_offset.to_le_bytes());
+            data.extend_from_slice(o_bytes);
+            data.push(0);
+            data_offset += o_bytes.len() as u32 + 1;
+
+            let t_bytes = trans.as_bytes();
+            trans_meta.extend_from_slice(&(t_bytes.len() as u32).to_le_bytes());
+            trans_meta.extend_from_slice(&data_offset.to_le_bytes());
+            data.extend_from_slice(t_bytes);
+            data.push(0);
+            data_offset += t_bytes.len() as u32 + 1;
+        }
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&MAGIC.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&orig_table.to_le_bytes());
+        out.extend_from_slice(&trans_table.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&orig_meta);
+        out.extend_from_slice(&trans_meta);
+        out.extend_from_slice(&data);
+        out
+    }
+
+    #[test]
+    fn language_priority_list_is_expanded_and_deduplicated() {
+        let env = env_from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "it_IT.UTF-8:it:de_DE")]);
+        assert_eq!(languages(env, None), vec!["it_IT", "it", "de_DE", "de"]);
+    }
+
+    #[test]
+    fn language_is_ignored_when_effective_locale_is_c_posix_or_unset() {
+        assert!(languages(env_from(&[("LANGUAGE", "it:de")]), None).is_empty());
+        assert!(languages(env_from(&[("LC_ALL", "C"), ("LANGUAGE", "it:de")]), None).is_empty());
+        assert!(
+            languages(
+                env_from(&[("LC_MESSAGES", "POSIX"), ("LANGUAGE", "it:de")]),
+                Some("LANG=it_IT.UTF-8\n")
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_language_that_is_not_a_locale_name_is_skipped() {
+        for bad in [
+            "/var/tmp/x",
+            "../x",
+            "it/../../x",
+            "it_IT/x",
+            "it_",
+            "_IT",
+            "i",
+            "it_I",
+        ] {
+            let pairs = [("LANG", "en_US.UTF-8"), ("LANGUAGE", bad)];
+            // Skipped: at most LANG's own names are left (`../x` has no name before its dot).
+            let found = languages(env_from(&pairs), None);
+            assert!(found.is_empty() || found == ["en_US", "en"], "LANGUAGE={bad}: {found:?}");
+            let pairs = [("LC_ALL", bad)];
+            let env = env_from(&pairs);
+            assert!(languages(&env, None).is_empty(), "LC_ALL={bad}");
+            assert!(time_languages(&env, None).is_empty(), "LC_ALL={bad}");
+        }
+        let env = env_from(&[("LANG", "it_IT.UTF-8"), ("LANGUAGE", "/var/tmp/x:de")]);
+        assert_eq!(languages(env, None), vec!["de"]);
+    }
+
+    #[test]
+    fn a_locale_name_still_names_its_catalogs() {
+        for (locale, expected) in [
+            ("it", vec!["it"]),
+            ("it_IT.UTF-8", vec!["it_IT", "it"]),
+            ("pt_BR", vec!["pt_BR", "pt"]),
+            ("sr@latin", vec!["sr"]),
+            ("es_419.UTF-8", vec!["es_419", "es"]),
+            ("ckb_IQ", vec!["ckb_IQ", "ckb"]),
+        ] {
+            assert_eq!(
+                languages(env_from(&[("LANG", locale)]), None),
+                expected,
+                "{locale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_catalog_outside_the_locale_directory_is_never_read() {
+        let root = std::env::temp_dir().join(format!("athanor-i18n-escape-{}", std::process::id()));
+        let outside = root.join("outside/LC_MESSAGES");
+        std::fs::create_dir_all(&outside).expect("fixture");
+        std::fs::create_dir_all(root.join("locale")).expect("fixture");
+        std::fs::write(
+            outside.join("demo.mo"),
+            mo_bytes("he", &[("Hello", "Shalom")]),
+        )
+        .expect("fixture");
+        let language = root.join("outside").to_string_lossy().into_owned();
+        let pairs = [("LANG", "it_IT.UTF-8"), ("LANGUAGE", language.as_str())];
+        let catalog = Catalog::find_for_category(
+            &root.join("locale"),
+            "demo",
+            env_from(&pairs),
+            None,
+            Category::Messages,
+        )
+        .expect("no catalog is an empty one");
+        assert_eq!(catalog.tr("Hello"), "Hello");
+        assert!(!catalog.is_rtl());
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn language_stops_at_c_or_posix() {
+        let env = env_from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "it:C:de")]);
+        assert_eq!(languages(env, None), vec!["it"]);
+
+        let env = env_from(&[("LANG", "en_US.UTF-8"), ("LANGUAGE", "POSIX:it")]);
+        assert!(languages(env, None).is_empty());
+    }
+
+    #[test]
+    fn time_languages_ignores_language_and_handles_c_and_posix() {
+        let env = env_from(&[
+            ("LANGUAGE", "fr"),
+            ("LC_TIME", "it_IT.UTF-8"),
+            ("LANG", "en_US.UTF-8"),
+        ]);
+        assert_eq!(time_languages(env, None), vec!["it_IT", "it"]);
+
+        let c_env = env_from(&[("LC_TIME", "C"), ("LANG", "it_IT.UTF-8")]);
+        assert!(time_languages(c_env, None).is_empty());
+
+        let posix_env = env_from(&[("LC_ALL", "POSIX"), ("LANG", "it_IT.UTF-8")]);
+        assert!(time_languages(posix_env, None).is_empty());
+    }
+
+    #[test]
+    fn for_category_time_uses_lc_time_and_falls_back_to_messages() {
+        let dir = tempfile_dir("time-category");
+        let it_dir = dir.join("it/LC_MESSAGES");
+        let en_dir = dir.join("en/LC_MESSAGES");
+        assert!(std::fs::create_dir_all(&it_dir).is_ok());
+        assert!(std::fs::create_dir_all(&en_dir).is_ok());
+        assert!(std::fs::write(
+            it_dir.join("test-domain.mo"),
+            mo_bytes("it", &[("date", "italiano")]),
+        )
+        .is_ok());
+        assert!(std::fs::write(
+            en_dir.join("test-domain.mo"),
+            mo_bytes("en", &[("date", "english")]),
+        )
+        .is_ok());
+
+        // LC_TIME=en_US finds en catalog even when LANG=it_IT.
+        let cat = Catalog::find_for_category(
+            &dir,
+            "test-domain",
+            env_from(&[("LANG", "it_IT.UTF-8"), ("LC_TIME", "en_US.UTF-8")]),
+            None,
+            Category::Time,
+        )
+        .expect("load en time catalog");
+        assert_eq!(cat.tr("date"), "english");
+
+        // LC_TIME=de_DE (no de catalog) falls back to messages catalog (it).
+        let cat = Catalog::find_for_category(
+            &dir,
+            "test-domain",
+            env_from(&[("LANG", "it_IT.UTF-8"), ("LC_TIME", "de_DE.UTF-8")]),
+            None,
+            Category::Time,
+        )
+        .expect("fall back to it messages catalog");
+        assert_eq!(cat.tr("date"), "italiano");
+
+        // LC_TIME=C stays untranslated.
+        let cat = Catalog::find_for_category(
+            &dir,
+            "test-domain",
+            env_from(&[("LANG", "it_IT.UTF-8"), ("LC_TIME", "C")]),
+            None,
+            Category::Time,
+        )
+        .expect("C time catalog");
+        assert_eq!(cat.tr("date"), "date");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tempfile_dir(name: &str) -> PathBuf {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("athanor-i18n-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn plural_rules_match_table() {
+        assert_eq!(PluralRule::One.index(0), 0);
+        assert_eq!(PluralRule::One.index(5), 0);
+        assert_eq!(PluralRule::NotOne.index(0), 1);
+        assert_eq!(PluralRule::NotOne.index(1), 0);
+        assert_eq!(PluralRule::NotOne.index(2), 1);
+        assert_eq!(PluralRule::MoreThanOne.index(0), 0);
+        assert_eq!(PluralRule::MoreThanOne.index(1), 0);
+        assert_eq!(PluralRule::MoreThanOne.index(2), 1);
+        assert_eq!(PluralRule::Arabic.index(0), 0);
+        assert_eq!(PluralRule::Arabic.index(1), 1);
+        assert_eq!(PluralRule::Arabic.index(2), 2);
+        assert_eq!(PluralRule::Arabic.index(5), 3);
+        assert_eq!(PluralRule::Arabic.index(11), 4);
+        assert_eq!(PluralRule::Arabic.index(101), 5);
+    }
+
+    #[test]
+    fn rtl_detection_covers_shipped_and_wider_table() {
+        for lang in ["ar", "ckb", "fa", "he", "ps", "sd", "ug", "ur", "yi"] {
+            let cat = Catalog::parse(&mo_bytes(lang, &[])).expect("parse rtl mo");
+            assert!(cat.is_rtl(), "{lang} should be RTL");
+        }
+        for lang in ["en", "it", "de"] {
+            let cat = Catalog::parse(&mo_bytes(lang, &[])).expect("parse ltr mo");
+            assert!(!cat.is_rtl(), "{lang} should be LTR");
+        }
     }
 }

@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-lock\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/screen.rs:128
+msgid "Screen locked"
+msgstr "Schermo bloccato"
+
+#: src/screen.rs:148
+msgid "Show Text"
+msgstr "Mostra testo"
+
+#: src/screen.rs:149
+msgid "Hide Text"
+msgstr "Nascondi testo"
+
+#: src/screen.rs:150
+msgid "Caps Lock is on"
+msgstr "Bloc Maiusc attivato"
+
+#: src/screen.rs:153
+msgid "Password"
+msgstr "Password"
+
+#: src/screen.rs:467
+msgid "Wrong password"
+msgstr "Password errata"
+
+#: src/screen.rs:472
+msgid "Authentication failed, try again"
+msgstr "Autenticazione non riuscita, riprova"

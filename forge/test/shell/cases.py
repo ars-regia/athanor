@@ -80,6 +80,9 @@ SURFACES = {
     # athanor-sulphur, in the GTK chooser's catalogs. The toolkit has no dark theme yet:
     # one variant.
     "toolkit-chooser": {"variants": ("light",), "scales": ("1.0", "1.5")},
+    # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent's dialog. It takes Sal's
+    # own theme, not the user's (LP14), and Sal has no dark theme yet: one variant.
+    "polkit-agent": {"variants": ("light",), "scales": ("1.0", "1.5")},
 }
 
 # doc_own_stack.md, OS10: the gallery, the toolkit's and its GTK twin, shows the same pages. Each
@@ -90,6 +93,8 @@ GALLERY_PAGES = {
     "buttons": 5,
     "choices": 4,
     "values": 1,
+    # Sal's grid (doc_launcher.md LA7) and list are each one Tab stop; the GTK twin's FlowBox
+    # and ListBox step Tab through their items by design (#1768).
     "lists": 3,
     "text": 1,
     "states": 1,

@@ -1,4 +1,4 @@
-//! The favourites of the bar and the dock (doc_bar.md, BR7): `~/.config/athanor/favorites.toml`,
+//! The favourites of the bar and the dock (doc_bar.md, BR7): `~/.config/athanor/bar/favorites.toml`,
 //! a schema and a list of desktop ids. They are not part of the layout document. At the
 //! first start, when the file is absent, they are imported once from COSMIC's list, else
 //! from the vendor list; afterwards the file is the only source.
@@ -67,7 +67,7 @@ impl fmt::Display for FavoritesError {
 impl Error for FavoritesError {}
 
 pub fn user_file(config_home: &Path) -> PathBuf {
-    config_home.join("athanor/favorites.toml")
+    config_home.join("athanor/bar/favorites.toml")
 }
 
 /// A desktop file name (Desktop Entry Specification, "Desktop File ID") with no path

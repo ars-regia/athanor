@@ -29,7 +29,9 @@
         # Toolset POSIX di base incluso: rpmbuild, %autosetup e i Makefile upstream
         # danno per scontati grep, diff, patch, gzip, file, which, m4, gettext.
         # dbus: the %check of athanor-update runs its bus tests on a private dbus-daemon.
-        build-tools = with pkgs; [ rpm cpio dbus createrepo-target buildah skopeo jq git gnutar xz curl wget rsync flex bison bc zstd checkpolicy perl pkg-config meson ninja gobject-introspection glibc.bin autoconf automake libtool util-linux gnugrep diffutils patch which file gzip bzip2 unzip m4 gettext python3 go ];
+        # python3 of the builder: Bazaar's scripts/countries.py imports babel and PyGObject (gi).
+        python-build = pkgs.python3.withPackages (ps: [ ps.babel ps.pygobject3 ]);
+        build-tools = with pkgs; [ rpm cpio dbus createrepo-target buildah skopeo jq git gnutar xz curl wget rsync flex bison bc zstd checkpolicy perl pkg-config meson ninja vala blueprint-compiler libxml2 desktop-file-utils gobject-introspection glibc.bin autoconf automake libtool util-linux gnugrep diffutils patch which file gzip bzip2 unzip m4 gettext python-build go ];
         system-deps = with pkgs; [ zlib openssl_4_0 policycoreutils spdlog systemd nodejs_22 nlohmann_json fmt speechd gnupg ipxe ncurses iproute2 fio gtk4 pango cairo gtk4-layer-shell glib libpulseaudio pkg-config ];
         # Header e .pc delle librerie di sistema, cioè i -devel di Fedora: in nixpkgs
         # stanno nei dev output. closePropagation segue propagatedBuildInputs come fa
@@ -49,6 +51,24 @@
         # provides. --soname=legacy gives libsqlite3.so.0, the soname of Fedora's sqlite-libs.
         sqlite-target = pkgs.sqlite.overrideAttrs (old: {
           configureFlags = old.configureFlags ++ [ "--soname=legacy" ];
+        });
+        # libdex 1.2.0, the stable series Bazaar requires (libdex-1 >= 1.2.0); nixpkgs has the
+        # unstable 1.1.0.
+        libdex-target = pkgs.libdex.overrideAttrs (old: rec {
+          version = "1.2.0";
+          src = pkgs.fetchurl {
+            url = "mirror://gnome/sources/libdex/${pkgs.lib.versions.majorMinor version}/libdex-${version}.tar.xz";
+            hash = "sha256-afWyRMIfZAKDHDq4r4WgF3L3L7EYZ3OIQ28S8yv7Btk=";
+          };
+          # nixpkgs' postPatch disables test-dbus by replacing a line that 1.2.0 changed (it added
+          # 'is_parallel': false), and --replace-fail would stop the build. The same switch on the
+          # 1.2.0 line: test-dbus reads /etc/machine-id, which the Nix sandbox lacks. The rest of
+          # the suite runs.
+          postPatch = ''
+            substituteInPlace "testsuite/meson.build" --replace-fail \
+              "'test-dbus': {'extra-sources': dbus_foo, 'disable': not have_gdbus_codegen, 'is_parallel': false}," \
+              "'test-dbus': {'extra-sources': dbus_foo, 'disable': true, 'is_parallel': false},"
+          '';
         });
         # curl (and its libssh2 and ngtcp2) on the OpenSSL of the target, and poppler on that
         # curl: the default ones propagate openssl 3, whose libssl.so and headers would sit in
@@ -78,6 +98,9 @@
           tinysparql poppler-target libseccomp fontconfig
           # athanor-greeter-ui: rusqlite reads lastlog2 through the system libsqlite3
           sqlite-target
+          # athanor-bazaar: its libraries; vala, libxml2 and desktop-file-utils (gnome.post_install) are tools
+          libadwaita webkitgtk_6_0 libdex-target libglycin libglycin-gtk4 gtksourceview5 malcontent
+          libsecret md4c flatpak appstream libxmlb libyaml libsoup_3 json-glib libproxy
         ];
         system-lib-closure = pkgs.lib.closePropagation (map pkgs.lib.getDev system-libs);
         system-dev = map pkgs.lib.getDev system-lib-closure;
@@ -256,6 +279,8 @@
                 "PKG_CONFIG_PATH=/lib/pkgconfig:/share/pkgconfig"
                 # Same union for g-ir-scanner: the .gir files of glib and friends (polkit).
                 "XDG_DATA_DIRS=/share"
+                # The typelibs of the union, for the PyGObject of python-build (Bazaar's countries.py).
+                "GI_TYPELIB_PATH=/lib/girepository-1.0"
                 # Makefile e cmake senza pkg-config (git, ananicy-cpp): header e librerie
                 # dalle union /include e /lib, che i wrapper gcc/clang di nixpkgs onorano.
                 # Gli header di glibc restano fuori da /include: su CPATH scavalcherebbero

@@ -96,9 +96,15 @@ mod tests {
         }
         assert!(Variant::Light
             .css()
-            .contains("@define-color ath_acc #2e44c2;"));
+            .contains("@define-color ath_acc #9141ac;"));
+        assert!(Variant::Light
+            .css()
+            .contains("@define-color ath_acc_fg #9141ac;"));
         assert!(Variant::Dark
             .css()
-            .contains("@define-color ath_acc #8898f7;"));
+            .contains("@define-color ath_acc #9141ac;"));
+        assert!(Variant::Dark
+            .css()
+            .contains("@define-color ath_acc_fg #a555c1;"));
     }
 }

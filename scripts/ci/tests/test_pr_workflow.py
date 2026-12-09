@@ -88,7 +88,7 @@ class GateShapeTest(unittest.TestCase):
                 self.assertNotIn("needs", self.jobs[name])
 
     def test_every_build_job_is_named_after_its_area(self):
-        build_jobs = set(self.jobs) - {"changes", "check-static", "check-system", "check-other", "check-rust", "gate"}
+        build_jobs = {name for name in self.jobs if not name.startswith("check-")} - {"changes", "gate"}
         self.assertLessEqual(build_jobs, set(changes.AREAS))
         for name in build_jobs:
             with self.subTest(job=name):
@@ -135,6 +135,13 @@ class ShellAreaTest(unittest.TestCase):
                             todo.append(posixpath.normpath(posixpath.join(crate, dep["path"])))
         shell = changes.AREAS["shell"]
         self.assertEqual(sorted(c for c in reached if not any(f"{c}/".startswith(p) for p in shell)), [])
+
+    def test_lock_e2e_runs_in_shell_surfaces_and_reports_to_alert(self):
+        jobs = yaml.safe_load(SHELL.read_text())["jobs"]
+        lock_job = jobs["lock"]
+        runs = [step.get("run", "") for step in lock_job["steps"]]
+        self.assertTrue(any("rig.sh lock-e2e" in cmd for cmd in runs))
+        self.assertIn("lock", needs(jobs["alert"]))
 
 
 class RustAuditTest(unittest.TestCase):

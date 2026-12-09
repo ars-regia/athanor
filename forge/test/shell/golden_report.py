@@ -12,7 +12,7 @@ A differing case that draws a control decision 28 hides under the own compositor
 that control's cause and issue (HIDDEN), and no case names a control it does not draw.
 
 `surfaces` prints the surfaces the report runs: every one of cases.SURFACES except the
-toolkit's and the greeter's, and the layout cases.
+toolkit's, the polkit agent's and the greeter's, and the layout cases.
 """
 
 import argparse
@@ -28,7 +28,9 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "golden"
 EXPLANATIONS = GOLDEN / "athanor-differences.toml"
 # The toolkit's surfaces have no cosmic-comp golden to match: OS10 compares them with the GTK twin.
-TOOLKIT = ("toolkit-chooser",)
+# The polkit agent's dialog is Sal's alone, with no GTK twin: its goldens are its own first run under
+# athanor-sulphur (`rig.sh surface polkit-agent`).
+TOOLKIT = ("toolkit-chooser", "polkit-agent")
 # The greeter runs on cosmic-comp in greetd's session until it moves (doc_session.md SN12,
 # doc_own_stack.md section 6 step 5): the own compositor has no allow-list line for it.
 EXCLUDED = ("greeter",)

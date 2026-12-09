@@ -162,6 +162,15 @@ status = "missing"
 purpose = "Base configuration installed first: systemd settings, polkit rules, kargs, branding, GPG keys; shipped"
 
 [[component]]
+path = "forge/specs/athanor-bazaar"
+kind = "rpm spec"
+area = "apps"
+status = "specified"
+spec = "doc_software.md"
+item = "SW15, section 10.1"
+purpose = "Bazaar, the Flatpak store, from one pinned upstream tag, with the image's curated page, blocklist and no hook"
+
+[[component]]
 path = "forge/specs/athanor-calmo"
 kind = "rpm spec"
 area = "shell"
@@ -238,6 +247,15 @@ status = "specified"
 spec = "doc_own_stack.md"
 item = "decision 38"
 purpose = "The preference import's package: the binary, its one-shot user unit run before athanor-sulphur.service, and its preset (ADR-0150)"
+
+[[component]]
+path = "forge/specs/athanor-state-migrate"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_session.md"
+item = "SN3"
+purpose = "The state move's package: the binary, its one-shot user unit run before basic.target of the user manager, and its preset (#1380)"
 
 [[component]]
 path = "forge/specs/athanor-kernel-profile"
@@ -323,7 +341,7 @@ area = "shell"
 status = "specified"
 spec = "doc_osd.md"
 item = "OD17"
-purpose = "The Athanor on-screen display: the volume, microphone and brightness keys' overlay on Sal"
+purpose = "The Athanor on-screen display: the volume, microphone, brightness, airplane, touchpad, media and keyboard layout overlay, the end-of-session dialogs and the outputs' numbers on Sal"
 
 [[component]]
 path = "forge/specs/athanor-switcher"
@@ -802,6 +820,15 @@ status = "specified"
 spec = "doc_shell.md"
 item = "SH5"
 purpose = "Calmo tokens and the generator of the shell's style"
+
+[[component]]
+path = "system/athanor-state-migrate"
+kind = "crate"
+area = "shell"
+status = "specified"
+spec = "doc_session.md"
+item = "SN3"
+purpose = "The one-shot move of the shell's state out of ~/.config/athanor into a real ~/.local/state/athanor, on accounts where systemd linked the two (#1380)"
 
 [[component]]
 path = "system/athanor-sal"

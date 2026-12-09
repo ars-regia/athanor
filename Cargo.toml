@@ -35,6 +35,7 @@ members = [
   "system/athanor-edid",
   "system/athanor-idle",
   "system/athanor-preferences-import",
+  "system/athanor-state-migrate",
   "system/athanor-sessiond",
   "forge/specs/athanor-unlockd/athanor-unlockd-1.0.0",
   "forge/specs/athanor-lock/athanor-lock-1.0.0",
@@ -98,7 +99,7 @@ wayland-scanner = "0.31"
 libpulse-binding = "2.30"
 
 # Serialization & Error Handling
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 toml = "1.1"
 thiserror = "2.0.19"

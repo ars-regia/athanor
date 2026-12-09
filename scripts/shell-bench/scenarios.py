@@ -12,7 +12,7 @@ import time
 import analysis
 import bench
 
-LAYOUT = "~/.config/athanor/layout.toml"
+LAYOUT = "~/.config/athanor/bar/layout.toml"
 DOC = 'schema = 1\n[output."*"]\ndock = "{dock}"\n'
 MS = 10**6
 # Auto-hide's delays are 0.2 s to reveal and 1 s to hide (athanor_dock::autohide); ST6's

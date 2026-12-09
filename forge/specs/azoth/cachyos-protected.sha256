@@ -1,14 +1,14 @@
 # The files the CachyOS base and its patches change, add or remove against vanilla in the
 # protected paths, with their mode and the sha256 of their content (doc_kernel_build.md,
 # section 8). Rewritten by build.sh --stage refresh; every line is reviewed before it is committed.
-100644 57bd3fadb400003c4f64fb2dddd2a902bb156e493b5e13f21cee15bea7fcb083  Makefile
+100644 ca577f8df29dda670aed43415773872eb20b6639484d8d6f59604889b5914c2c  Makefile
 100644 7a2a848d5f5cc18ac488c6b558e854ddc2c2bd539eeb4513e792a7161c59caca  arch/x86/Kconfig.cpu
-100644 d1c28399a746797091807133a033e11ef8243e7ab07f70cfc7b11c23a90e8599  arch/x86/Makefile
+100644 49ae5ce66c90bf1f44d4424b9ef7525a9460921b8bc6dbe35a02d776390503a6  arch/x86/Makefile
 100644 955ec3c53ce9c554685314740cd6137f4e772580fcba806b22bb4107e0b5e440  arch/x86/include/asm/pci.h
 100644 2f085dbec138de6faf2d7e78663f010bdd05bac46fc08f8c0283f2e4ceddb619  arch/x86/include/asm/sync_core.h
 100644 46a1b6f6059cb81b64c441215f7045314fe13de878193c33a7bfac839213681f  arch/x86/include/asm/tsc.h
 100644 df58896807a745c1b6dfdd03723717fe815c350d380b4b9ef8f49c7b7dbbf405  arch/x86/kernel/acpi/sleep.c
-100644 7a0a6d978decff23dbde5d2f9a878da250d0c3601a61d5b105e240f19c51eefa  arch/x86/kernel/cpu/amd.c
+100644 8e3f8cae0dba168bd1cebeef38c27583c94c222c23391c5695ea78141c8d94fe  arch/x86/kernel/cpu/amd.c
 100644 3919c4f101dc7d81b6e61dbf85675757a9323a83f72f1f7e3d16a8cc60f03e7c  arch/x86/kernel/cpu/bus_lock.c
 100644 c99e04aca60fa3c0af5da6c0ab15bc96770ed3cd55f2895500f41c05aed947f7  arch/x86/kernel/quirks.c
 100644 543f257db7977d766c2a662ac0505557ab61d1a0ee85d8cf5ec3cfb9d30bfc41  arch/x86/kernel/smpboot.c
@@ -19,8 +19,8 @@
 100644 1c4c16de8d4c3b0f3ee31f105b75f98335ce7e1a9a89c5145b227e5260cee074  arch/x86/realmode/rm/wakeup_asm.S
 100644 d66641a7222e7e0fd8bee4c71a207d4f71a8eb79855d1e07b619a8def0f1d613  drivers/iommu/amd/amd_iommu.h
 100644 696b28ab56595c3e1f0a42a0acdce5aa9392a81e47e458497db49d1e52025b2b  drivers/iommu/amd/amd_iommu_types.h
-100644 65f94a27ca582222f952c953e40cea5ba2f3fb335df30a05d83ca5b4fa30e91a  drivers/iommu/amd/init.c
-100644 1fd856adf2a8385aba0e6fd5c8ff34c5fe03dddd3edf0b37fca6dcfd7b79d808  drivers/iommu/amd/iommu.c
+100644 4e3aaf16d255f896d3d5c1016d4e3e31bb3907032170e82210146905e5012821  drivers/iommu/amd/init.c
+100644 d248006f1b29b75afcd48090a50ffbbab492e3a41a3b392d55280eaae830f21c  drivers/iommu/amd/iommu.c
 100644 c734d00a15e467652c18a4ed88770884e5dbb0dc532941cc60f5526dcc900d91  drivers/pci/Kconfig
 100644 85db95d9208467083f6aadb45c72aac90511e7b72028f5eaeebaad16403c24e7  drivers/pci/controller/Makefile
 100644 4973021fb516177e7bc964f54425c07d42851265e8f82926a23aebe4642c8ee8  drivers/pci/controller/intel-nvme-remap.c
@@ -30,9 +30,8 @@
 100644 260bbedfda5909c41e351b2aa4c8dc5411b62b3617edda99f7a62b11acbbc3de  kernel/exit.c
 100644 2059c6385de0a6bf74e2c424ec5b22c476a9aa3c10ecb620325fca8ea4bf5cbb  kernel/fork.c
 100644 060251053703d8b5e3a2f478875ace599d2f0619f895dd22cf42533bb367206a  mm/compaction.c
-100644 71bd1f24956245d0f6bc4aafc415cec6f6143d33f86b202fadfd10ff68c6389b  mm/huge_memory.c
-100644 64b2d57fa29aaf4caed593774ee895db1717498c5f3ff59b4d7b78a094e9c473  mm/page_alloc.c
-100644 c65857457e0e8c851a47b9f2a754ea594e23d70f7778959f608fa6bc10e91573  mm/slub.c
+100644 cb6ffa45cebb3bba098d9c9073f478b951ec2bce6eb034dcd96d41b932f95bac  mm/huge_memory.c
+100644 f0592dee4db71fb71e474e0d283af72247b70536c02da0f2eed711bcca4dc933  mm/page_alloc.c
 100644 f1860bb7d1ab8b9cd28158e8f6250e33d15054a97ee39f068e556f4c06090afc  mm/swap_state.c
 100644 95f814f5118213a608d8366d027b78e0dbadac2de83bf8a6aee8b767dcdfbba1  mm/vmscan.c
 100644 e167a6159afec1f5ffab1d616117a4b59a09862fd56bed5f44a5ca53970dffa1  scripts/Makefile.autofdo

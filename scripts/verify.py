@@ -30,6 +30,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -484,18 +485,24 @@ def alert_jobs(jobs):
 def alert_job_problems(name, jobs, event):
     """What keeps the alert jobs of workflow NAME from reporting every job of a run of EVENT: none
     uses the action, one has an `if` other than `always() && !cancelled() && github.event_name ==
-    '<event>'` (a superseded run is cancelled and is not a failure), one is not on a hosted
-    runner, one sets continue-on-error or puts an `if` on its alert step, or a job is needed by none of them."""
+    '<event>'` (or the combined schedule-or-push form when a workflow alerts on both), one is not
+    on a hosted runner, one sets continue-on-error or puts an `if` on its alert step, or a job
+    is needed by none of them."""
     alerts = alert_jobs(jobs)
     if not alerts:
         return [f"{name}: no job uses {ALERT_ACTION}, which a run on {event} needs (PL51)"]
     problems = []
     covered = set(alerts)
+    allowed_single = f"always() && !cancelled() && github.event_name == '{event}'"
+    allowed = {
+        allowed_single,
+        "always() && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push')",
+        "always() && !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule')",
+    }
     for job_id, job in alerts.items():
         condition = re.sub(r"\s+", " ", re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(job.get("if", "")))).strip()
-        allowed = f"always() && !cancelled() && github.event_name == '{event}'"
-        if condition != allowed:
-            problems.append(f"{name}: alert job {job_id} has the if {condition!r}, not {allowed!r} (PL51)")
+        if condition not in allowed:
+            problems.append(f"{name}: alert job {job_id} has the if {condition!r}, not {allowed_single!r} (PL51)")
         if not GITHUB_HOSTED.match(str(job.get("runs-on", ""))):
             problems.append(f"{name}: alert job {job_id} is not on a GitHub-hosted runner (PL51)")
         if "continue-on-error" in job:
@@ -518,8 +525,9 @@ def alert_job_problems(name, jobs, event):
 # ADR-0146: each build the merge queue skips (QUEUE_SKIPS of scripts/ci/changes.py) names the
 # workflow whose push run on iso-v0 covers it and alerts on failure, or None with the reason.
 QUEUE_COVERED_BY = {
-    "kernel": (None, "built once at the pull request head and published from that build on the "
-                     "push (ADR-0110); the Orchestrator has no push alert yet (#1353 follow-up)"),
+    "kernel": ("athanor-forge-orchestrator.yml",
+               "built once at the pull request head and published from that build on the push "
+               "(ADR-0110); the Orchestrator's push run alerts on failure"),
     "shell": ("shell-surfaces.yml", "the push run on iso-v0 builds the merged base and alerts"),
 }
 
@@ -2291,13 +2299,13 @@ def image_policy_problems(root=None):
 # Packages the image no longer ships (maintainer decision A2-10, issue #149). The check
 # reads what the image would contain: the manifest, every install and enable in the
 # Containerfile and the kickstart, the preset files, and the Requires of shipped specs.
-# cosmic-store is not listed: it stays until Software ships, as the only graphical way to
-# install an application (doc_software.md, decision 5). QEMU is not listed either: the
+# cosmic-store left with Bazaar, which replaced it (doc_software.md, section 10.1); no
+# other package requires it. QEMU is not listed either: the
 # self-hosted runner and the development VM run it from the image (ADR-0091), but the
 # qemu-kvm metapackage stays out.
 REMOVED_PACKAGES = {
     "antigravity", "astro-toolchain", "cargo-tools", "ide-bootstrap", "qa",
-    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player",
+    "cosmic-term", "cosmic-files", "cosmic-edit", "cosmic-player", "cosmic-store",
     "foot", "swaybg", "swaylock", "Thunar", "thunar-archive-plugin", "thunar-volman",
     "virt-manager", "qemu-kvm", "compiler-rt",
 }
@@ -3323,11 +3331,12 @@ COPY = {"cp", "%{__cp}", "%__cp", "/usr/bin/cp"}
 # code outside that crate makes the call, written as a method or as a path: athanor-sulphur-
 # client binds the capture globals of a window at the first `Client::capture` or `Client::capture_pixels`, those of the outputs at the first `Client::capture_outputs`, the window actions at the
 # first action of `Client::window_actions`, the keyboard group at the first
-# `Client::watch_keyboard_group`, athanor-sulphur's accessibility manager at the first
+# `Client::watch_keyboard_group`, athanor-sulphur's touchpad switch at the first
+# `Client::watch_touchpad`, its accessibility manager at the first
 # `Client::watch_accessibility`, its tiling manager at the first `Client::watch_tiling`, and the
 # toplevel list and athanor-sulphur's toplevel manager at the first `Client::watch_windows`;
-# capture.rs, capture/outputs.rs, actions.rs, keyboard_group.rs, a11y.rs, workspace_tiling.rs and
-# windows.rs hold every name of them in the crate. workspaces.rs binds the workspace manager when a client
+# capture.rs, capture/outputs.rs, actions.rs, keyboard_group.rs, touchpad.rs, a11y.rs,
+# workspace_tiling.rs and windows.rs hold every name of them in the crate. workspaces.rs binds the workspace manager when a client
 # connects with `Client::connect` or `Client::connect_wayland`, so it counts for a target only
 # when the target's files outside the crate, taken together, name `Client`, under any alias,
 # and call a `::connect` or `::connect_wayland`, in the same file or in another, as an alias
@@ -3351,6 +3360,9 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
              "system/athanor-sulphur-client/src/keyboard_group.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_keyboard_group\b|::\s*watch_keyboard_group\b(?!\s*::)")),
+             "system/athanor-sulphur-client/src/touchpad.rs":
+             ("system/athanor-sulphur-client",
+              re.compile(r"\.\s*watch_touchpad\b|::\s*watch_touchpad\b(?!\s*::)")),
              "system/athanor-sulphur-client/src/a11y.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_accessibility\b|::\s*watch_accessibility\b(?!\s*::)")),
@@ -3366,7 +3378,7 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
 CLIENT_CRATE = "system/athanor-sulphur-client"
 # Where athanor-sulphur-client names the privileged globals it binds at connect, at the
 # first capture, at the first capture of the outputs, at the first window action, at the first watch of the keyboard group, at the
-# first watch of the accessibility state, at the first watch of the tiling and at the first watch
+# first watch of the touchpad switch, at the first watch of the accessibility state, at the first watch of the tiling and at the first watch
 # of the windows. Each names at least one, or the check no longer sees what the client binds.
 CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/capture.rs": "at the first capture",
@@ -3375,6 +3387,8 @@ CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/actions.rs": "at the first window action",
                 "system/athanor-sulphur-client/src/keyboard_group.rs":
                 "at the first watch of the keyboard group",
+                "system/athanor-sulphur-client/src/touchpad.rs":
+                "at the first watch of the touchpad switch",
                 "system/athanor-sulphur-client/src/a11y.rs":
                 "at the first watch of the accessibility state",
                 "system/athanor-sulphur-client/src/workspace_tiling.rs":
@@ -3640,9 +3654,9 @@ def build_flags(spec, package):
     return set(), True, False
 
 
-# The allow-list's mark of a trusted prompt, the one name of a line that is no interface
-# (doc_own_stack.md OS5, doc_accessibility.md AX11; identity.rs `MARK`).
-TRUSTED_PROMPT = "trusted-prompt"
+# The allow-list's marks, names of a line that are no interface: a trusted prompt (doc_own_stack.md
+# OS5, doc_accessibility.md AX11) and a switcher of the layout group (doc_osd.md OD12); identity.rs.
+TRUSTED_PROMPT, GROUP_SET = "trusted-prompt", "keyboard-group-set"
 
 
 def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
@@ -3691,7 +3705,7 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
             lines[words[0]].append(words[1:])
             problems += [f"{ALLOW_LIST}: the line of {words[0]} for {words[1]} "
                          f"names {name}, which is no privileged or layer-gated row of {GLOBALS_FILE}"
-                         for name in words[2:] if name not in grantable and name != TRUSTED_PROMPT]
+                         for name in words[2:] if name not in grantable and name not in (TRUSTED_PROMPT, GROUP_SET)]
 
     bins = {}
     for manifest_path in (p for d in RS_DIRS for p in walk(root / d, "Cargo.toml")):
@@ -4609,6 +4623,8 @@ STORE_NAMERS = {
         "ConfigurationDirectory= of the import's unit, which makes the directory (ADR-0150 point 6)",
     "forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service":
         "ConfigurationDirectory= of the control center's unit, which makes the directory its appearance writes to (ADR-0150, CC2)",
+    "forge/specs/athanor-bar/athanor-bar-1.0.0/data/athanor-bar.service":
+        "ConfigurationDirectory= of the bar's unit, which makes the directory its appearance writes to (ADR-0150, BR1)",
 }
 # A file of the store a writer module of the client names: `pub const FILE: &str = "input.toml";`.
 STORE_WRITER_FILE = re.compile(r'^pub const (\w+): &str = "([\w-]+\.toml)";', re.M)
@@ -5171,6 +5187,7 @@ OWN_LICENCE = "GPL-3.0-or-later"
 # other spec, every Cargo.toml and every nfpm `license:` field is our own code and
 # must say OWN_LICENCE.
 UPSTREAM_SPECS = {
+    "forge/specs/athanor-bazaar/athanor-bazaar.spec",
     "forge/specs/athanor-cliphist/athanor-cliphist.spec",
     "forge/specs/athanor-dart-sass/athanor-dart-sass.spec",
     "forge/specs/athanor-matugen/athanor-matugen.spec",
@@ -5751,6 +5768,7 @@ SESSION_TARGET = "athanor-session.target"
 # Shipped user units that are not session units, and why.
 NOT_SESSION_UNITS = {
     "athanor-launcher-rates.service": "the launcher's exchange-rate job, started by its timer",
+    "athanor-state-migrate.service": "the move of a linked state directory out of the configuration directory, under basic.target of the user manager and before every unit of a session (doc_session.md, SN3, #1380)",
     "athanor-launcher-rates.timer": "the launcher's exchange-rate timer, under timers.target",
     "athanor-wallpaper-decode.socket": "the wallpaper decoder's static socket, wanted by athanor-wallpaper.service (doc_session_daemons.md, SD17)",
     "athanor-wallpaper-decode@.service": "the wallpaper decoder, one instance per connection to its socket",
@@ -7351,61 +7369,27 @@ def section_lines(rows, ident):
 LINE_CITATIONS_KEPT = {
     ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_software.md", "forge/config/packages.json", "2-94", None, 1):
-        "the crate is absent from the lists: the citation names the lists, and the entry is not in them",
+    ("doc_osd.md", "docs/architecture/doc_lock_and_prompts.md", "123", None, 1):
+        "the clause, \"following LP8\", names only the rule; the cgroup check it follows is in the next sentence",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
 # (document, path as written) with the project it belongs to: the path resolves to no file, sets no
 # crate, and a `:N` after it cites nothing. An entry whose path no citation of its document writes
 # fails, so the list only shrinks.
 LINE_CITATIONS_UPSTREAM = {
+    ("doc_accessibility.md", "src/main.rs"): "cosmic-settings-daemon's, not an Athanor crate's",
+    ("doc_languages.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_lock_and_prompts.md", "src/main.rs"): "cosmic-idle's, not an Athanor crate's",
+    ("doc_lock_and_prompts.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_osd.md", "src/main.rs"): "cosmic-settings-daemon's, not an Athanor crate's",
     ("doc_osd.md", "src/wayland.rs"): "cosmic-settings-daemon's, not athanor-idle's",
-    ("doc_settings.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's",
-}
-# The bare file citations that several files end with, each (document, path as written) with how
-# many of them the document holds, as the documents held them when the check came (#1574): they are
-# given a longer path, or listed in LINE_CITATIONS_UPSTREAM when another project's, in a later change.
-# More citations than the count fail as new; fewer fail until the count is lowered (or the entry
-# removed at 0), so the list only shrinks.
-LINE_CITATIONS_AMBIGUOUS = {
-    ("doc_accessibility.md", "src/main.rs"): 3,
-    ("doc_control_center.md", "audio.rs"): 1,
-    ("doc_control_center.md", "battery.rs"): 1,
-    ("doc_control_center.md", "bluetooth.rs"): 1,
-    ("doc_control_center.md", "network.rs"): 1,
-    ("doc_control_center.md", "notifications.rs"): 1,
-    ("doc_first_run.md", "main.rs"): 2,
-    ("doc_languages.md", "auth.rs"): 1,
-    ("doc_languages.md", "clock.rs"): 1,
-    ("doc_languages.md", "main.rs"): 1,
-    ("doc_languages.md", "src/state.rs"): 1,
-    ("doc_languages.md", "ui.rs"): 3,
-    ("doc_lock_and_prompts.md", "auth.rs"): 1,
-    ("doc_lock_and_prompts.md", "src/main.rs"): 2,
-    ("doc_lock_and_prompts.md", "src/state.rs"): 1,
-    ("doc_osd.md", "audio.rs"): 2,
-    ("doc_osd.md", "layer.rs"): 1,
-    ("doc_osd.md", "logind.rs"): 3,
-    ("doc_osd.md", "network.rs"): 1,
-    ("doc_osd.md", "power.rs"): 2,
-    ("doc_osd.md", "src/keyboard_group.rs"): 1,
-    ("doc_osd.md", "src/main.rs"): 2,
-    ("doc_osd.md", "src/shortcuts.rs"): 1,
-    ("doc_overview.md", "src/main.rs"): 3,
-    ("doc_overview.md", "src/state.rs"): 1,
-    ("doc_portal.md", "main.rs"): 1,
-    ("doc_session.md", "auth.rs"): 1,
-    ("doc_session.md", "layer.rs"): 1,
-    ("doc_session.md", "logind.rs"): 2,
-    ("doc_session.md", "src/main.rs"): 1,
-    ("doc_session.md", "src/state.rs"): 2,
-    ("doc_session.md", "state.rs"): 3,
-    ("doc_session_daemons.md", "src/battery.rs"): 1,
-    ("doc_session_daemons.md", "src/main.rs"): 9,
-    ("doc_session_daemons.md", "src/state.rs"): 1,
-    ("doc_settings.md", "input.rs"): 1,
-    ("doc_settings.md", "shortcuts.rs"): 1,
-    ("doc_update_delivery.md", "build-image.sh"): 2,
+    ("doc_overview.md", "src/main.rs"): "cosmic-workspaces's, not an Athanor crate's",
+    ("doc_overview.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_session.md", "src/main.rs"): "cosmic-idle 1.10.0's, not an Athanor crate's",
+    ("doc_session_daemons.md", "src/battery.rs"): "cosmic-settings-daemon's, not athanor-services's",
+    ("doc_session_daemons.md", "src/main.rs"): "cosmic-bg's, cosmic-idle's and cosmic-settings-daemon's, not an Athanor crate's",
+    ("doc_session_daemons.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
+    ("doc_settings.md", "input.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-sulphur-client's",
 }
 
 
@@ -7471,30 +7455,39 @@ CITATION_SPAN = re.compile(r"`([^`\s]*):\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*`")
 # A span of CITATION_SPAN, or a `path/file.ext:N` outside backticks (group 2).
 CITATION_SPAN_OR_BARE = re.compile(
     CITATION_SPAN.pattern + r"|(?<![\w./+`-])([\w.+-]+(?:/[\w.+-]+)*\.\w+):\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*")
+# A backtick span that cites by symbol (`path#symbol` or `#symbol`), or a bare `path/file.ext#symbol`.
+CITATION_SPAN_WITH_SYMBOLS = re.compile(
+    CITATION_SPAN_OR_BARE.pattern
+    + r"|`([^`\s]*)#[A-Za-z_][^`]*`"
+    + r"|(?<![\w./+`-])([\w.+-]+(?:/[\w.+-]+)*\.\w+)#[A-Za-z_][\w.:-]*")
 
 
-def without_citation_numbers(line, tracked, cited=False):
+def without_citation_numbers(line, tracked, cited=False, symbols=False):
     """LINE with the numbers of its citations blanked: a span whose path is a tracked file, and a short
     `:N` that follows such a span on the line. Any other `:N` (`fedora:43`, `quay.io:443`) is text.
     A `:N` after a tracked file is read as that file's citation, as the grammar says, so a change of
     such a span alone (a port after `src/x.rs:120`) is not an edit. With CITED, LINE is read as
-    the rest of a line that cites a tracked file before it."""
+    the rest of a line that cites a tracked file before it. With SYMBOLS, `path#symbol` spans of
+    tracked files are blanked the same way."""
     def blank(m):
         nonlocal cited
-        if m[2]:
+        path = m[1] or m[2] or (m[3] if symbols else None) or (m[4] if symbols else None)
+        bare = bool(m[2] or (symbols and m[4]))
+        if bare:
             # A citation written without backticks, as `shell-features.md`'s tables write them.
-            if not any(f == m[2] or f.endswith("/" + m[2]) for f in tracked):
+            if not any(f == path or f.endswith("/" + path) for f in tracked):
                 return m[0]
             cited = True
-            return f"{m[2]}:N"
-        if m[1] and not any(f == m[1] or f.endswith("/" + m[1]) for f in tracked):
+            return f"{path}:N"
+        if path and not any(f == path or f.endswith("/" + path) for f in tracked):
             return m[0]
-        if not m[1] and not cited:
+        if not path and not cited:
             return m[0]
         cited = True
-        return f"`{m[1]}:N`"
+        return f"{path or ''}:N" if symbols else f"`{path or ''}:N`"
 
-    return CITATION_SPAN_OR_BARE.sub(blank, line)
+    pattern = CITATION_SPAN_WITH_SYMBOLS if symbols else CITATION_SPAN_OR_BARE
+    return pattern.sub(blank, line)
 
 
 def moved_ranges(ranges, hunks, same=None):
@@ -7780,9 +7773,67 @@ def markdown_definitions(rows):
     return trimmed
 
 
+JSON_TOKEN = re.compile(r'\s+|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,"]+')
+
+
+def json_definitions(body):
+    """The keys of a JSON object, spelled by their dotted path (`custom_packages`,
+    `cross_compile_targets.aarch64`), each from the line of its key to the last line of its value.
+    Raises ValueError when the file does not parse as JSON."""
+    try:
+        json.loads(body)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"does not parse as JSON: {e}") from e
+    tokens, line = [], 1
+    for m in JSON_TOKEN.finditer(body):
+        tok = m.group(0)
+        start = line
+        line += tok.count("\n")
+        if not tok[0].isspace():
+            tokens.append((tok, start, line))
+    out = []
+
+    def walk(idx, prefix):
+        tok, first, last = tokens[idx]
+        if tok == "{":
+            idx += 1
+            if tokens[idx][0] == "}":
+                return idx + 1, first, tokens[idx][2]
+            while True:
+                key_tok, k_first, _ = tokens[idx]
+                key = json.loads(key_tok)
+                idx += 2  # skip key and ':'
+                name = f"{prefix}.{key}" if prefix else key if prefix is not None else None
+                entry = [{name}, k_first, k_first] if name is not None else None
+                if entry is not None:
+                    out.append(entry)
+                idx, _, v_last = walk(idx, name)
+                if entry is not None:
+                    entry[2] = v_last
+                if tokens[idx][0] == ",":
+                    idx += 1
+                else:
+                    return idx + 1, first, tokens[idx][2]
+        if tok == "[":
+            idx += 1
+            if tokens[idx][0] == "]":
+                return idx + 1, first, tokens[idx][2]
+            while True:
+                idx, _, _ = walk(idx, None)
+                if tokens[idx][0] == ",":
+                    idx += 1
+                else:
+                    return idx + 1, first, tokens[idx][2]
+        return idx + 1, first, last
+
+    if tokens:
+        walk(0, "")
+    return [(names, first, last) for names, first, last in out]
+
+
 def symbol_definitions(path, body):
     """The definitions a `path#symbol` citation may name, as [({spellings}, first line, last line)],
-    by the kind of the file: Rust, Python, shell (by extension or `#!` line), TOML, YAML and
+    by the kind of the file: Rust, Python, shell (by extension or `#!` line), TOML, YAML, JSON and
     markdown. None for a file of another kind, which has no symbol to name. Raises ValueError when
     the file cannot be read as its kind."""
     rows = body.split("\n")
@@ -7801,9 +7852,45 @@ def symbol_definitions(path, body):
         return toml_definitions(rows)
     if path.endswith((".yml", ".yaml")):
         return yaml_definitions(body)
+    if path.endswith(".json"):
+        return json_definitions(body)
     if path.endswith(".md"):
         return markdown_definitions(rows)
     return None
+
+
+# The words a clause shares with the lines it cites carry no sense of their own (#1771).
+CITATION_STOP_WORDS = frozenset("""
+a about above after again against all also an and any are as at be because been before being below
+between both but by can cannot could did do does doing done down during each either else every few
+for from further had has have having here how if in into is it its itself just less may more most
+must no nor not now of off on once one only or other our out over own per same shall should so some
+such than that the their them then there these they this those through to too under until up upon
+very was we were what when where whether which while who whom why will with within without would
+yet you your section sections line lines see says said named names name cited cites
+""".split())
+CITATION_WORD = re.compile(r"[A-Za-z]+")
+# A citation in backticks (`doc_x.md`, `a/b.rs:3`, `#anchor`, `:12`): its words name the place, not
+# what the cited lines say.
+CLAUSE_CITATION_SPAN = re.compile(r"`(?:[^`]*\.md\b[^`]*|[^`]*/[^`]*|[#:][^`]*)`")
+
+
+def citation_words(text):
+    """The content words of `text`, lowercased and cut to their first five letters, so `dialog` and
+    `dialogs`, or `interrupt` and `interrupted`, meet: no stop word, no word of under three letters
+    and no section id. A hyphenated or possessive word counts by its parts (`log-out`, `Software's`)."""
+    return {w.lower()[:5] for w in CITATION_WORD.findall(text)
+            if len(w) >= 3 and w.lower() not in CITATION_STOP_WORDS and not SECTION_ID.fullmatch(w)}
+
+
+def citing_clause(line, start, span):
+    """The clause of `line` that holds the citation at `span`: from `start` (where its sentence begins)
+    to the next `. ` after it, or the end of the line, without the citations in it. It runs past a `; `,
+    since an amendment entry (`SW2 (:82): unchanged; the target is added for Software's link`) says
+    what the cited lines hold after one."""
+    after = line[span.end():]
+    end = after.find(". ")
+    return CLAUSE_CITATION_SPAN.sub(" ", line[start + 1:span.start()] + " " + (after[:end] if end >= 0 else after))
 
 
 def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", lines_kept=None, cited=None,
@@ -7829,6 +7916,11 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     sentence that names a table row (`the Archives row`) names a word the cited lines must hold,
     and the section ids of the sentence (`BR2`) that the document has as a `**BR2.` line fix the
     sections the cited lines lie in (or name the id themselves, as a list of other documents does).
+    A citation accepted by its section that names no token must also share a content word
+    (citation_words) with the clause that cites it (citing_clause), or hold an id the clause names
+    (`SD3`, the section or another: an id is more specific than a word), so it cannot slide to a line of the section about something else (#1771). Limit: a word
+    test, not a reading; a line of the same section that shares any word with the clause passes,
+    as `doc_osd.md:269` and `:270` do for the clause of OD18 at `doc_portal.md:246`.
 
     The token is the nearest code token before the citation in its sentence (after the last `. `,
     `; `, `: `, `), ` or ` | `) that the cited file holds as a whole word; the cited lines must
@@ -7893,7 +7985,7 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
     on a line that names no file before it is a finding; after a name that resolves to no file (code
     outside the repository), it is not checked. A `path#symbol` whose path is the end of several tracked
-    files is a finding ("ambiguous"), with `:N` as with `#symbol`, unless LINE_CITATIONS_AMBIGUOUS holds it. Trade-off: an upstream crate's
+    files is a finding ("ambiguous"), with `:N` as with `#symbol`. Trade-off: an upstream crate's
     `src/main.rs#main` is reported as ambiguous, and the fix is a longer path or no `#`; a path that
     `upstream` lists for `doc` is another project's, is not ambiguous, and its `#symbol` is not checked.
 
@@ -7938,7 +8030,9 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
         return f"{abbreviations[head]}/{rest}" if slash and head in abbreviations else name
 
     def resolve(name, crate):
-        if name in foreign:
+        # An upstream path is another project's only where no crate of the repository precedes it
+        # on its line: after one, it is that crate's file and is checked.
+        if name in foreign and not (crate and f"{crate}/{name}" in known):
             return None
         for candidate in (f"{crate}/{name}" if crate else None, name):
             if candidate in known:
@@ -8070,8 +8164,8 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 before = base_file(path).split("\n") if base_file else []
                 new = moved_ranges(ranges, hunks[path], lambda old, now: path.endswith(".md")
                                    and old <= len(before) and now <= len(rows)
-                                   and without_citation_numbers(before[old - 1], tracked)
-                                   == without_citation_numbers(rows[now - 1], tracked))
+                                   and without_citation_numbers(before[old - 1], tracked, symbols=True)
+                                   == without_citation_numbers(rows[now - 1], tracked, symbols=True))
                 if new is None:
                     out.append((number, path, spec, "edited", f"{doc}:{number}: `{path}:{spec}` cites a line "
                                 "that this change edited or removed: place it again"))
@@ -8161,7 +8255,15 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 block_seen[block, path, spec] += 1
             authored = bool(hunks) and not symbol and line not in unchanged and (
                 block is None or block_seen[block, path, spec] > block_held[block][path, spec])
-            if listed and not tokens:
+            clause = citing_clause(line, start, span) if path.endswith(".md") and spans and not tokens else ""
+            if clause and not (citation_words(clause) & citation_words(held)
+                               or any(holds_token(held, i) for i in set(SECTION_ID.findall(clause)))):
+                # Section membership alone lets a citation slide to any line of the section (#1771):
+                # the cited lines must also share a word with the clause that cites them.
+                out.append((number, path, spec, None, f"{doc}:{number}: `{path}{sep}{spec}` shares no word "
+                            "with its sentence, though it is in the section the sentence names: the lines "
+                            "moved, or name what it cites in backticks"))
+            elif listed and not tokens:
                 out.append((number, path, spec, None, f"{doc}:{number}: `{path}{sep}{spec}` names no token "
                             "that the file holds: put the entry's name in backticks, or hyphenated, "
                             "in its sentence"))
@@ -8214,7 +8316,7 @@ def check_line_citations():
         shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{path}"], capture_output=True, text=True)
         return shown.stdout if shown.returncode == 0 else ""  # a file the change adds has no base text
 
-    seen, held = set(), collections.Counter()
+    seen = set()
     for doc in sorted([*(ROOT / "docs/architecture").glob("doc_*.md"),
                        ROOT / "docs/architecture/shell-features.md"]):
         counted = {}
@@ -8224,9 +8326,7 @@ def check_line_citations():
             if spec.startswith("#"):
                 continue  # a citation by name, which symbol-citations checks
             if "is ambiguous" in problem:
-                held[doc.name, path] += 1
-                if held[doc.name, path] > LINE_CITATIONS_AMBIGUOUS.get((doc.name, path), 0):
-                    r.fail(problem)
+                r.fail(problem)
                 continue
             n = counted[path, spec, token] = counted.get((path, spec, token), 0) + 1
             seen.add((doc.name, path, spec, token, n))
@@ -8234,11 +8334,6 @@ def check_line_citations():
                 r.fail(problem)
     for key in sorted(set(LINE_CITATIONS_KEPT) - seen):
         r.fail(f"LINE_CITATIONS_KEPT names {key}, which matches no finding: remove the entry")
-    for (doc, path), listed in sorted(LINE_CITATIONS_AMBIGUOUS.items()):
-        if held[doc, path] < listed:
-            now = held[doc, path]
-            r.fail(f"LINE_CITATIONS_AMBIGUOUS names `{path}` of {doc} {listed} times, and it is ambiguous {now}: "
-                   + (f"lower the count to {now}" if now else "remove the entry"))
     for problem in upstream_citation_problems(ROOT, tracked, LINE_CITATIONS_UPSTREAM):
         r.fail(problem)
     return r
@@ -10191,6 +10286,234 @@ def check_implicit_panics():
         r.fail(problem)
     return r
 
+
+# --------------------------------------------------------------------------- #
+# missing-docs — undocumented public items per library crate do not grow
+# --------------------------------------------------------------------------- #
+
+MISSING_DOCS_LINT = "missing_docs"
+MISSING_DOCS_BUDGET = "scripts/ci/missing-docs.txt"
+MISSING_DOCS_RUNS = (
+    ["--workspace", "--exclude", "athanor-preview-render", "--lib"],
+)
+MISSING_DOCS_CARGO = "ATHANOR_MISSING_DOCS_CARGO"
+
+# Existing `#[allow(missing_docs)]` sites on wayland-scanner generated protocol modules (#1722).
+# Any new `allow(missing_docs)` or `expect(missing_docs)` fails the check; the list only goes down.
+MISSING_DOCS_ALLOW = {
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/a11y.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/dock_overlap.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/fixture.rs": 8,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/fixture/wave2b.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/keyboard_group.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/material.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/toplevel_state.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/touchpad_switch.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/wl_drm.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/workspace_manager.rs": 1,
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/workspace_tiling.rs": 1,
+    "system/athanor-sulphur-client/src/protocols.rs": 1,
+}
+MISSING_DOCS_ALLOW_RE = re.compile(r"#!?\s*\[[^\]]*\b(?:allow|expect)\s*\([^)]*\bmissing_docs\b", re.DOTALL)
+
+
+def _parse_crate_budget(text, budget_path):
+    """{crate: count} of a budget file: one `crate count` line per crate, `#` comments."""
+    budget = {}
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        name, _, count = line.partition(" ")
+        if not count.strip().isdigit() or name in budget:
+            raise ValueError(f"{budget_path}:{n}: not one `crate count` line per crate: {line}")
+        budget[name] = int(count)
+    return budget
+
+
+def missing_docs_budget(text):
+    """{crate: count} of `scripts/ci/missing-docs.txt`."""
+    return _parse_crate_budget(text, MISSING_DOCS_BUDGET)
+
+
+def missing_docs_counts(lines):
+    """({crate: hits}, problems) of the JSON lines of `cargo clippy --lib -- --force-warn missing_docs`."""
+    counts, seen, problems, finished = {}, set(), [], 0
+    for line in lines:
+        if not line.startswith("{"):
+            continue
+        msg = json.loads(line)
+        if msg.get("reason") == "build-script-executed":
+            hidden = sorted({key for key, _ in msg.get("env") or [] if implicit_panic_env_key(key)})
+            if hidden:
+                problems.append(f"{package_crate(msg.get('package_id', ''))}: its build script sets "
+                                f"{', '.join(hidden)}, which changes what clippy is run with")
+            continue
+        if msg.get("reason") == "build-finished":
+            finished += 1
+            if msg.get("success") is not True:
+                problems.append("a clippy run did not succeed, so its crates were not all counted")
+            continue
+        package = msg.get("package_id", "")
+        if not package.startswith("path+") or "/vendor/" in package:
+            continue
+        crate = package_crate(package)
+        counts.setdefault(crate, 0)
+        lint = ((msg.get("message") or {}).get("code") or {}).get("code")
+        if msg.get("reason") != "compiler-message" or lint != MISSING_DOCS_LINT:
+            continue
+        spans = [(s["file_name"], s["line_start"], s["column_start"])
+                 for s in msg["message"]["spans"] if s.get("is_primary")]
+        key = (crate, *spans[:1])
+        if key not in seen:
+            seen.add(key)
+            counts[crate] += 1
+    if not finished:
+        problems.append("no clippy run finished")
+    return counts, problems
+
+
+def missing_docs_problems(counts, budget):
+    """(problems, notes) of the measured `counts` against `budget`."""
+    problems, notes = [], []
+    for crate in sorted(counts.keys() | budget.keys()):
+        have, allowed = counts.get(crate), budget.get(crate)
+        if have is None:
+            problems.append(f"{crate}: in {MISSING_DOCS_BUDGET} but built by no clippy run: remove its line")
+        elif allowed is None:
+            problems.append(f"{crate}: {have} missing_docs warnings and no line in {MISSING_DOCS_BUDGET}")
+        elif have > allowed:
+            problems.append(f"{crate}: {have} missing_docs warnings over the budget of {allowed}: "
+                            f"document the new public items")
+        elif have < allowed:
+            problems.append(f"{crate}: {have} missing_docs warnings under the budget of {allowed}: "
+                            f"lower its line in {MISSING_DOCS_BUDGET} to {have}")
+    return problems, notes
+
+
+def missing_docs_raises(budget, base):
+    """The crates whose line `budget` raises over `base`: the budget only goes down."""
+    return [f"{crate}: {MISSING_DOCS_BUDGET} raises its budget from {base[crate]} to {n}"
+            for crate, n in sorted(budget.items()) if n > base.get(crate, n)]
+
+
+def missing_docs_dropped(budget, base, crates):
+    """The crates whose line `budget` drops from `base` while their crate is still in `crates`."""
+    found = [f"{crate}: {MISSING_DOCS_BUDGET} drops its line of {base[crate]} while the crate is still in the tree"
+             for crate in sorted(base.keys() - budget.keys()) if crate in crates]
+    dropped = {crate: base[crate] for crate in base.keys() - budget.keys()}
+    added = {crate: budget[crate] for crate in budget.keys() - base.keys()}
+    if dropped and sum(added.values()) > sum(dropped.values()):
+        found.append(f"{', '.join(sorted(added))}: {MISSING_DOCS_BUDGET} adds {sum(added.values())} where it drops "
+                     f"{sum(dropped.values())} ({', '.join(sorted(dropped))}): a rename keeps at most the old count")
+    return found
+
+
+def missing_docs_unlisted(budget, lib_members):
+    """The workspace library `lib_members` with no line in `budget`: each has one, zero included."""
+    return [f"{crate}: a workspace library crate with no line in {MISSING_DOCS_BUDGET}: add it at its measured count"
+            for crate in sorted(lib_members - budget.keys())]
+
+
+def missing_docs_allows(root, tracked):
+    """Tracked `.rs` files under RS_DIRS (excluding `/vendor/`) whose `allow(missing_docs)` or
+    `expect(missing_docs)` count differs from `MISSING_DOCS_ALLOW`."""
+    found = []
+    for path in sorted(tracked):
+        if not path.endswith(".rs") or "/vendor/" in path or not any(path.startswith(f"{d}/") for d in RS_DIRS):
+            continue
+        try:
+            text = read(root / path)
+        except OSError as e:
+            found.append(f"{path}: cannot be read: {e}")
+            continue
+        have = len(MISSING_DOCS_ALLOW_RE.findall(without_literals(text)))
+        allowed = MISSING_DOCS_ALLOW.get(path, 0)
+        if have > allowed:
+            found.append(f"{path}: {have} allow/expect(missing_docs) where MISSING_DOCS_ALLOW lists {allowed}: "
+                         f"document the items instead of allowing missing_docs")
+        elif have < allowed:
+            found.append(f"{path}: {have} allow/expect(missing_docs) where MISSING_DOCS_ALLOW lists {allowed}: "
+                         f"lower or remove its entry in MISSING_DOCS_ALLOW")
+    for path in sorted(MISSING_DOCS_ALLOW.keys() - set(tracked)):
+        found.append(f"{path}: listed in MISSING_DOCS_ALLOW but not in the tree: remove its entry")
+    return found
+
+
+def workspace_lib_crates(root=None):
+    """{package name: directory} of the workspace members that define a library target."""
+    root = root or ROOT
+    crates = {}
+    for member in tomllib.loads(read(root / "Cargo.toml"))["workspace"]["members"]:
+        d = root / member
+        doc = tomllib.loads(read(d / "Cargo.toml"))
+        if "lib" in doc or (d / "src" / "lib.rs").exists():
+            crates[doc["package"]["name"]] = d
+    return crates
+
+
+@check("missing-docs", "Missing documentation comments per library crate do not grow")
+def check_missing_docs():
+    r = Result()
+    try:
+        budget = missing_docs_budget(read(ROOT / MISSING_DOCS_BUDGET))
+        crates = workspace_lib_crates()
+    except (OSError, ValueError, KeyError) as e:
+        r.fail(str(e))
+        return r
+    members = set(crates)
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True)
+    if listed.returncode:
+        r.fail(f"git ls-files failed: {listed.stderr.strip()}")
+        return r
+    tracked = [f for f in listed.stdout.split("\0") if f]
+    for problem in implicit_panic_configs(ROOT, tracked) + missing_docs_allows(ROOT, tracked):
+        r.fail(problem)
+    for problem in missing_docs_unlisted(budget, members):
+        r.fail(problem)
+    if BASE_REF is not None:
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{MISSING_DOCS_BUDGET}"],
+                               capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        try:
+            if shown.returncode == 0:
+                base = missing_docs_budget(shown.stdout)
+                for problem in missing_docs_raises(budget, base) + missing_docs_dropped(budget, base, local_crates()):
+                    r.fail(problem)
+            elif "does not exist" not in shown.stderr and "but not in" not in shown.stderr:
+                r.fail(f"git show {BASE_REF}:{MISSING_DOCS_BUDGET}: {shown.stderr.strip()}")
+        except ValueError as e:
+            r.fail(f"{BASE_REF}: {e}")
+    cargo = os.environ.get(MISSING_DOCS_CARGO)
+    if not cargo:
+        r.note(f"clippy not run, only the budget read: {MISSING_DOCS_CARGO}=\"bash forge/test/shell/rig.sh "
+               f"cargo\" measures it")
+        return r
+    lines = []
+    for run in MISSING_DOCS_RUNS:
+        args = [*cargo.split(), "clippy", "--locked", *run, "--all-features", "--message-format=json",
+                "--", "--force-warn", MISSING_DOCS_LINT]
+        try:
+            p = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, text=True, env=implicit_panic_env(os.environ))
+        except OSError as e:
+            r.fail(f"{' '.join(args)}: {e}")
+            return r
+        if p.returncode != 0:
+            r.fail(f"{' '.join(args)}: exit {p.returncode}")
+            return r
+        lines += p.stdout.split("\n")
+    try:
+        counts, problems = missing_docs_counts(lines)
+    except (ValueError, KeyError, TypeError) as e:
+        r.fail(f"clippy's JSON could not be read: {e!r}")
+        return r
+    if not problems:
+        problems, notes = missing_docs_problems(counts, budget)
+        r.notes += notes
+    for problem in problems:
+        r.fail(problem)
+    return r
+
+
 # --------------------------------------------------------------------------- #
 # panic-hook — a shipped program logs its panic before it aborts
 # --------------------------------------------------------------------------- #
@@ -10748,6 +11071,573 @@ def workspace_dep_problems(root):
 def check_workspace_deps():
     r = Result()
     for problem in workspace_dep_problems(ROOT):
+        r.fail(problem)
+    return r
+
+
+# Tracked files that carry merge-conflict markers as data, by path, with the issue that keeps them
+# (#1766): the list only shrinks. Empty: no tracked file needs one.
+CONFLICT_MARKERS_ALLOWED = {}
+# Seven characters by default, more under a `conflict-marker-size` attribute; git writes a space
+# before the label, and a tab is accepted too.
+CONFLICT_OPEN_CLOSE = re.compile(r"^(<{7,}|>{7,}|\|{7,})([ \t]|$)")
+CONFLICT_SEPARATOR = re.compile(r"^={7,}$")
+
+
+def conflict_marker_problems(root=None):
+    """#1766: no tracked text file holds a line git writes for a merge conflict: `<<<<<<<`,
+    `|||||||` (diff3) or `>>>>>>>`, of seven characters or more, alone or followed by a space or a
+    tab, and, in a file that holds one of those, a bare `=======`. A bare `=======` alone is a
+    setext heading or a rule, not a conflict. Lines are counted on `\n` alone, as git and editors
+    count them, with a trailing `\r` and a leading byte-order mark ignored. Binary files (a NUL
+    byte, which UTF-16 text also holds) are skipped; CONFLICT_MARKERS_ALLOWED lists the files that
+    carry markers as data, and an entry whose file no longer does is stale."""
+    root = Path(root or ROOT)
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    if listed.returncode:
+        return [f"git ls-files failed: {listed.stderr.decode(errors='replace').strip()}"]
+    problems, carrying = [], set()
+    # An unmerged path is listed once per stage: each is read once.
+    for rel in sorted({p.decode() for p in listed.stdout.split(b"\0") if p}):
+        try:
+            data = (root / rel).read_bytes()
+        except OSError:
+            continue  # a tracked file deleted in the worktree holds no marker
+        if b"\0" in data:
+            continue
+        text = data.decode(errors="replace").removeprefix("\ufeff")
+        lines = [line.removesuffix("\r") for line in text.split("\n")]
+        hits = [n for n, line in enumerate(lines, 1) if CONFLICT_OPEN_CLOSE.match(line)]
+        if not hits:
+            continue
+        hits += [n for n, line in enumerate(lines, 1) if CONFLICT_SEPARATOR.match(line)]
+        carrying.add(rel)
+        if rel in CONFLICT_MARKERS_ALLOWED:
+            continue
+        problems += [f"{rel}:{n}: a merge-conflict marker; resolve the conflict" for n in sorted(hits)]
+    problems += [f"CONFLICT_MARKERS_ALLOWED: {rel} no longer carries a conflict marker; remove its entry"
+                 for rel in sorted(set(CONFLICT_MARKERS_ALLOWED) - carrying)]
+    return problems
+
+
+@check("conflict-markers", "No tracked file holds a merge-conflict marker")
+def check_conflict_markers():
+    r = Result()
+    for problem in conflict_marker_problems():
+        r.fail(problem)
+    return r
+
+
+# --------------------------------------------------------------------------- #
+# runtime-reads — runtime file owners for binaries (#1725)
+# --------------------------------------------------------------------------- #
+
+RUNTIME_READS = "forge/config/runtime-reads.toml"
+RUNTIME_PATH_LITERAL = re.compile(r'"(/usr/share/athanor/[^"\n]+)"')
+
+
+def _runtime_path_owner(path, owners):
+    """Return (found, owner) for `path` in `owners` by exact match or longest parent prefix."""
+    if path in owners:
+        return True, owners[path]
+    best = None
+    for prefix, owner in owners.items():
+        norm = prefix.rstrip("/") + "/"
+        if path.startswith(norm) and (best is None or len(prefix) > len(best[0])):
+            best = (prefix, owner)
+    return (True, best[1]) if best is not None else (False, "")
+
+
+def runtime_read_problems(root=None):
+    """#1725: every /usr/share/athanor/ literal in production Rust code has an owner in
+    forge/config/runtime-reads.toml [owners], and every spec in [reads] declares
+    `Requires: <owner>` when <owner> is another package."""
+    root = Path(root or ROOT)
+    cfg_path = root / RUNTIME_READS
+    if not cfg_path.is_file():
+        return [f"{RUNTIME_READS}: missing"]
+    try:
+        data = tomllib.loads(read(cfg_path))
+    except tomllib.TOMLDecodeError as err:
+        return [f"{RUNTIME_READS}: not valid TOML ({err})"]
+
+    if data.get("schema") != 1:
+        return [f"{RUNTIME_READS}: schema must be 1"]
+    owners = data.get("owners")
+    reads = data.get("reads")
+    if not isinstance(owners, dict) or not isinstance(reads, dict):
+        return [f"{RUNTIME_READS}: must define [owners] and [reads] tables"]
+
+    problems = []
+    for path, owner in owners.items():
+        if not isinstance(path, str) or not path.startswith("/usr/share/athanor/"):
+            problems.append(f"{RUNTIME_READS}: [owners] key {path!r} must start with /usr/share/athanor/")
+        if not isinstance(owner, str):
+            problems.append(f"{RUNTIME_READS}: [owners] value for {path!r} must be a string")
+
+    for spec_name, paths in reads.items():
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            problems.append(f"{RUNTIME_READS}: [reads] entry for {spec_name!r} must be a list of paths")
+            continue
+        spec_path = root / "forge" / "specs" / spec_name / f"{spec_name}.spec"
+        if not spec_path.is_file():
+            problems.append(f"{RUNTIME_READS}: {spec_name} has no spec at forge/specs/{spec_name}/{spec_name}.spec")
+            continue
+        requires = set(spec_requires(read(spec_path)))
+        spec_rel = spec_path.relative_to(root).as_posix()
+        for path in paths:
+            found, owner = _runtime_path_owner(path, owners)
+            if not found:
+                problems.append(f"{RUNTIME_READS}: {spec_name} declares {path}, which has no owner in [owners]")
+            elif not owner:
+                problems.append(f"{RUNTIME_READS}: {spec_name} declares {path}, whose owner in [owners] is empty")
+            elif owner != spec_name and owner not in requires:
+                problems.append(
+                    f"{spec_rel}: reads {path} (owned by {owner}) at run time, "
+                    f"but does not declare Requires: {owner}"
+                )
+
+    for base in RS_DIRS:
+        for path in sorted(walk(root / base, ".rs")):
+            relative = path.relative_to(root).as_posix()
+            parts = path.relative_to(root).parts
+            if vendored(relative) or any(d in parts for d in ("tests", "benches", "examples")) or path.name == "tests.rs":
+                continue
+            code = without_comments(without_test_items(read(path)))
+            for match in RUNTIME_PATH_LITERAL.finditer(code):
+                lit = match.group(1)
+                found, _ = _runtime_path_owner(lit, owners)
+                if not found:
+                    line = code.count("\n", 0, match.start()) + 1
+                    problems.append(f"{relative}:{line}: names {lit} without an owner in {RUNTIME_READS} [owners]")
+    return problems
+
+
+@check("runtime-reads", "Every runtime /usr/share/athanor/ path has an owner, and reading specs Require the owning package")
+def check_runtime_reads():
+    r = Result()
+    for problem in runtime_read_problems():
+        r.fail(problem)
+    return r
+
+
+_DEFAULT_APP_RPMS = {
+    "Nautilus": ("nautilus",),
+    "Ptyxis": ("ptyxis",),
+    "GNOME Text Editor": ("gnome-text-editor",),
+    "Loupe": ("loupe",),
+    "Papers": ("papers-thumbnailer",),
+    "Showtime": ("showtime", "gstreamer1-plugin-libav"),
+    "Decibels": ("decibels",),
+    "GNOME Calculator": ("gnome-calculator",),
+    "GNOME System Monitor": ("gnome-system-monitor",),
+    "GNOME Disks": ("gnome-disk-utility",),
+    "GNOME Font Viewer": ("gnome-font-viewer",),
+    "Snapshot": ("snapshot",),
+}
+
+_DEFAULT_APP_DESKTOPS = {
+    "Nautilus": ("org.gnome.Nautilus.desktop",),
+    "GNOME Text Editor": ("org.gnome.TextEditor.desktop",),
+    "Loupe": ("org.gnome.Loupe.desktop",),
+    "Papers": ("org.gnome.Papers.desktop",),
+    "Showtime": ("org.gnome.Showtime.desktop",),
+    "Decibels": ("org.gnome.Decibels.desktop",),
+    "GNOME Disks": ("gnome-disk-image-mounter.desktop", "gnome-disk-image-writer.desktop"),
+    "GNOME Font Viewer": ("org.gnome.font-viewer.desktop",),
+    "Firefox": ("org.mozilla.firefox.desktop",),
+}
+
+
+def _parse_default_apps_table(doc_text):
+    lines = doc_text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("| Use") and "| Default" in line and "| Channel" in line:
+            rows = []
+            for row_line in lines[i + 2:]:
+                stripped = row_line.strip()
+                if not stripped.startswith("|"):
+                    break
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+                if len(cells) >= 5:
+                    rows.append(tuple(cells[:5]))
+            return rows
+    return None
+
+
+def _parse_mimeapps(text):
+    in_defaults = False
+    mapping = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_defaults = line == "[Default Applications]"
+            continue
+        if not in_defaults or "=" not in line:
+            continue
+        mime, rhs = line.split("=", 1)
+        mime = mime.strip()
+        desktops = [d.strip() for d in rhs.split(";") if d.strip()]
+        if mime and desktops:
+            mapping[mime] = desktops
+    return mapping
+
+
+_MIMEAPPS = "/usr/share/applications/athanor-mimeapps.list"
+_TERMINALS = "/usr/share/xdg-terminal-exec/athanor-xdg-terminals.list"
+_TERMINAL_DESKTOPS = {"Ptyxis": "org.gnome.Ptyxis.desktop"}
+
+# Types each application must open, so that a removed line fails (decision 7's table, by row).
+_DEFAULT_APP_MIMES = {
+    "Nautilus": ("inode/directory", "application/zip"),
+    "GNOME Text Editor": ("text/plain",),
+    "Loupe": ("image/png", "image/jpeg"),
+    "Papers": ("application/pdf", "application/epub+zip"),
+    "Showtime": ("video/mp4",),
+    "Decibels": ("audio/mpeg",),
+    "GNOME Disks": ("application/x-cd-image",),
+    "GNOME Font Viewer": ("font/ttf",),
+    "Firefox": ("text/html", "x-scheme-handler/http", "x-scheme-handler/https"),
+}
+
+
+def _mime_owner(mime):
+    """The application of decision 7's table that opens `mime`: by family, archives last."""
+    if mime in ("text/html", "application/xhtml+xml", "x-scheme-handler/http", "x-scheme-handler/https"):
+        return "Firefox"
+    if mime in ("application/pdf", "application/epub+zip", "application/x-cbz", "application/x-cbr",
+                "image/vnd.djvu"):
+        return "Papers"
+    if mime == "application/x-cd-image" or mime.startswith("application/x-raw-disk-image"):
+        return "GNOME Disks"
+    if mime.startswith("font/") or mime.startswith("application/x-font-"):
+        return "GNOME Font Viewer"
+    if mime.startswith("audio/") or mime == "application/ogg":
+        return "Decibels"
+    for prefix, app in (("image/", "Loupe"), ("video/", "Showtime"), ("text/", "GNOME Text Editor")):
+        if mime.startswith(prefix):
+            return app
+    return "Nautilus"  # inode/directory and the archive types
+
+
+def default_apps_problems(root=None):
+    """Assert that athanor-desktop-ui's Requires and %files, packages.json, athanor-mimeapps.list and
+    athanor-xdg-terminals.list agree with doc_software.md's table of default applications."""
+    root = root or ROOT
+    problems = []
+
+    doc_path = root / "docs/architecture/doc_software.md"
+    spec_path = root / "forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec"
+    sources = root / "forge/specs/athanor-desktop-ui/SOURCES"
+    mime_path = sources / _MIMEAPPS.lstrip("/")
+    term_path = sources / _TERMINALS.lstrip("/")
+    pkg_path = root / "forge/config/packages.json"
+
+    for p in (doc_path, spec_path, mime_path, term_path, pkg_path):
+        if not p.is_file():
+            problems.append(f"{p.relative_to(root).as_posix()}: missing required file")
+    if problems:
+        return problems
+
+    rows = _parse_default_apps_table(read(doc_path))
+    if not rows:
+        return ["docs/architecture/doc_software.md: missing default applications table"]
+
+    spec_rel = spec_path.relative_to(root).as_posix()
+    mime_rel = mime_path.relative_to(root).as_posix()
+    spec_text = read(spec_path)
+    requires = set(spec_requires(spec_text))
+    files_section = spec_text.split("\n%files", 1)[-1].split("\n%changelog", 1)[0]
+    files_lines = {line.strip() for line in files_section.splitlines()}
+    for shipped in (_MIMEAPPS, _TERMINALS):
+        if shipped not in files_lines:
+            problems.append(f"{spec_rel}: %files does not list {shipped}")
+
+    mime_map = _parse_mimeapps(read(mime_path))
+    if not mime_map:
+        problems.append(f"{mime_rel}: empty [Default Applications]")
+
+    assigned_desktops = {d for ds in mime_map.values() for d in ds}
+    allowed_desktops = set()
+
+    pkg_data = json.loads(read(pkg_path))
+    upstream_pkgs = set(pkg_data.get("upstream_desktop", [])) | set(pkg_data.get("upstream_media", []))
+    custom_pkgs = set(pkg_data.get("custom_packages", []))
+
+    doc_apps = set()
+    for use, default, channel, replaces, note in rows:
+        app_key = default.split(",", 1)[0].strip()
+        doc_apps.add(app_key)
+        if app_key == "Bazaar":
+            if "bazaar" not in custom_pkgs:
+                problems.append("forge/config/packages.json: custom_packages does not list bazaar")
+        elif app_key in _DEFAULT_APP_RPMS:
+            for rpm in _DEFAULT_APP_RPMS[app_key]:
+                if rpm not in requires:
+                    problems.append(
+                        f"{spec_rel}: missing Requires: {rpm} for {use} ({app_key} in doc_software.md)"
+                    )
+        elif app_key != "Firefox":
+            problems.append(f"docs/architecture/doc_software.md: unmapped default application {app_key!r} for {use}")
+
+        if app_key in _DEFAULT_APP_DESKTOPS:
+            expected_desktops = _DEFAULT_APP_DESKTOPS[app_key]
+            allowed_desktops.update(expected_desktops)
+            for desktop in expected_desktops:
+                if desktop not in assigned_desktops:
+                    problems.append(f"{mime_rel}: missing MIME assignment for {desktop} ({use}: {app_key})")
+            for mime in _DEFAULT_APP_MIMES.get(app_key, ()):
+                if mime not in mime_map:
+                    problems.append(f"{mime_rel}: no line for {mime} ({use}: {app_key})")
+
+        if app_key in _TERMINAL_DESKTOPS:
+            terminals = [line.strip() for line in read(term_path).splitlines()
+                         if line.strip() and not line.strip().startswith("#")]
+            if terminals[:1] != [_TERMINAL_DESKTOPS[app_key]]:
+                problems.append(
+                    f"{term_path.relative_to(root).as_posix()}: names {terminals[:1] or 'nothing'} first, "
+                    f"not {_TERMINAL_DESKTOPS[app_key]} ({use}: {app_key})"
+                )
+
+        for replaced in re.findall(r"`([^`]+)`", replaces):
+            if replaced in upstream_pkgs:
+                problems.append(
+                    f"forge/config/packages.json: still lists replaced package {replaced} "
+                    f"(replaced by {app_key} in doc_software.md)"
+                )
+            if replaced == "foot" and "foot" in requires:
+                problems.append(f"{spec_rel}: still requires foot")
+
+    for app_key, rpms in _DEFAULT_APP_RPMS.items():
+        if app_key not in doc_apps:
+            for rpm in sorted(set(rpms) & requires):
+                problems.append(f"{spec_rel}: Requires: {rpm} for {app_key}, which doc_software.md no longer names")
+
+    for mime, desktops in sorted(mime_map.items()):
+        owner = _mime_owner(mime)
+        expected = _DEFAULT_APP_DESKTOPS.get(owner, ())
+        if owner in doc_apps and not set(desktops) <= set(expected):
+            problems.append(f"{mime_rel}: {mime} opens with {';'.join(desktops)}, not {owner}'s {', '.join(expected)}")
+
+    for desktop in sorted(assigned_desktops - allowed_desktops):
+        problems.append(f"{mime_rel}: assigns {desktop}, which is not a default application in doc_software.md")
+
+    return problems
+
+
+@check("default-apps", "athanor-desktop-ui Requires and athanor-mimeapps.list agree with doc_software.md")
+def check_default_apps():
+    r = Result()
+    for problem in default_apps_problems():
+        r.fail(problem)
+    return r
+
+
+def _po_entries(text):
+    """Parse gettext .po/.pot entries into a list of dicts with msgctxt, msgid, msgid_plural, msgstrs, fuzzy."""
+    entries = []
+    cur = {"flags": set(), "msgstrs": {}}
+    key = None
+    plural_idx = None
+
+    def flush():
+        nonlocal cur, key, plural_idx
+        if "msgid" in cur:
+            entries.append(cur)
+        cur = {"flags": set(), "msgstrs": {}}
+        key = None
+        plural_idx = None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        if line.startswith("#,"):
+            cur["flags"].update(f.strip() for f in line[2:].split(",") if f.strip())
+            continue
+        if line.startswith("#"):
+            continue
+        m = re.match(r"^(msgctxt|msgid|msgid_plural)\s+\"(.*)\"$", line)
+        if m:
+            key = m.group(1)
+            plural_idx = None
+            cur[key] = m.group(2)
+            continue
+        m = re.match(r"^msgstr(?:\[(\d+)\])?\s+\"(.*)\"$", line)
+        if m:
+            key = "msgstr"
+            plural_idx = int(m.group(1)) if m.group(1) is not None else 0
+            cur["msgstrs"][plural_idx] = m.group(2)
+            continue
+        if key and line.startswith("\"") and line.endswith("\""):
+            if key == "msgstr":
+                cur["msgstrs"][plural_idx] = cur["msgstrs"].get(plural_idx, "") + line[1:-1]
+            else:
+                cur[key] = cur.get(key, "") + line[1:-1]
+    flush()
+    return entries
+
+
+def _pot_msgids(text):
+    return {
+        (e.get("msgctxt"), e["msgid"], e.get("msgid_plural"))
+        for e in _po_entries(text)
+        if e.get("msgid") != ""
+    }
+
+
+def _po_untranslated_or_fuzzy(text):
+    untranslated = 0
+    fuzzy = 0
+    for e in _po_entries(text):
+        if e.get("msgid", "") == "":
+            continue
+        if "fuzzy" in e["flags"]:
+            fuzzy += 1
+        elif not e["msgstrs"] or any(v == "" for v in e["msgstrs"].values()):
+            untranslated += 1
+    return untranslated, fuzzy
+
+
+def _xgettext_supports_rust():
+    try:
+        p = subprocess.run(["xgettext", "--version"], capture_output=True, text=True)
+    except FileNotFoundError:
+        return False
+    if p.returncode != 0:
+        return False
+    m = re.search(r"(\d+)\.(\d+)", p.stdout.splitlines()[0] if p.stdout else "")
+    if not m:
+        return False
+    return (int(m.group(1)), int(m.group(2))) >= (0, 24)
+
+
+def translations_problems(root, release_branch=False, require_tools=False):
+    """LN3 checks for every po/ directory under forge/specs: LINGUAS completeness, msgfmt --check,
+    .pot currency via update.sh, and untranslated/fuzzy entries. Without msgfmt or xgettext >= 0.24
+    the two tool checks are skipped with a note, or fail when require_tools is set."""
+    root = Path(root).resolve()
+    problems = []
+    notes = []
+    has_msgfmt = shutil.which("msgfmt") is not None
+    has_xgettext = _xgettext_supports_rust()
+    missing = problems if require_tools else notes
+    if not has_msgfmt:
+        missing.append("msgfmt is not installed: .po syntax check skipped")
+    if not has_xgettext:
+        missing.append("xgettext >= 0.24 is not installed: .pot currency check skipped")
+
+    for potfiles in sorted(walk(root / "forge/specs", "POTFILES.in")):
+        po_dir = potfiles.parent
+        crate = po_dir.parent
+        domain = crate.name.rsplit("-", 1)[0]
+        linguas_path = po_dir / "LINGUAS"
+        if not linguas_path.is_file():
+            problems.append(f"{linguas_path.relative_to(root)}: missing LINGUAS")
+        else:
+            langs = [
+                line.strip()
+                for line in read(linguas_path).splitlines()
+                if line.strip() and not line.strip().startswith("#")
+            ]
+            if not langs:
+                problems.append(f"{linguas_path.relative_to(root)}: LINGUAS lists no language")
+            for lang in langs:
+                po_path = po_dir / f"{lang}.po"
+                if not po_path.is_file():
+                    problems.append(
+                        f"{po_path.relative_to(root)}: listed in LINGUAS, but file is missing"
+                    )
+                    continue
+                if has_msgfmt:
+                    p = subprocess.run(
+                        ["msgfmt", "--check", "--output-file=/dev/null", str(po_path)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if p.returncode != 0:
+                        err = (p.stderr or p.stdout).strip().splitlines()[0] if (p.stderr or p.stdout).strip() else "failed"
+                        problems.append(f"{po_path.relative_to(root)}: msgfmt --check failed ({err})")
+                untranslated, fuzzy = _po_untranslated_or_fuzzy(read(po_path))
+                if untranslated or fuzzy:
+                    msg = (
+                        f"{po_path.relative_to(root)}: {untranslated} untranslated and "
+                        f"{fuzzy} fuzzy entries"
+                    )
+                    if release_branch:
+                        problems.append(msg)
+                    else:
+                        notes.append(f"{msg} (tolerated off release branches)")
+
+        pot_path = po_dir / f"{domain}.pot"
+        update_sh = po_dir / "update.sh"
+        if not pot_path.is_file():
+            problems.append(f"{pot_path.relative_to(root)}: missing .pot template")
+        elif not update_sh.is_file():
+            problems.append(f"{update_sh.relative_to(root)}: missing, so the template cannot be checked")
+        elif has_xgettext:
+            with tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                if (root / "system").exists():
+                    (tmp / "system").symlink_to(root / "system")
+                tmp_crate = tmp / crate.relative_to(root)
+                tmp_crate.mkdir(parents=True)
+                for item in crate.iterdir():
+                    if item.name == "po":
+                        shutil.copytree(item, tmp_crate / "po")
+                    else:
+                        (tmp_crate / item.name).symlink_to(item)
+                p = subprocess.run(
+                    ["bash", str(tmp_crate / "po/update.sh")],
+                    capture_output=True,
+                    text=True,
+                )
+                if p.returncode != 0:
+                    err = (p.stderr or p.stdout).strip().splitlines()[0] if (p.stderr or p.stdout).strip() else "failed"
+                    problems.append(f"{update_sh.relative_to(root)}: update.sh failed ({err})")
+                else:
+                    orig_ids = _pot_msgids(read(pot_path))
+                    new_ids = _pot_msgids(read(tmp_crate / f"po/{domain}.pot"))
+                    if orig_ids != new_ids:
+                        problems.append(
+                            f"{pot_path.relative_to(root)}: template is out of date "
+                            f"(run {update_sh.relative_to(root)})"
+                        )
+
+    return problems, notes
+
+
+def translations_release_branch(env):
+    """Whether the change lands on the release branch iso-v0: a push to it, a pull request into it
+    (GITHUB_BASE_REF) or its merge queue (gh-readonly-queue/iso-v0/...), or ATHANOR_RELEASE_BRANCH=1."""
+    ref = env.get("GITHUB_REF", "")
+    return (
+        env.get("ATHANOR_RELEASE_BRANCH") == "1"
+        or ref == "refs/heads/iso-v0"
+        or ref.startswith("refs/heads/gh-readonly-queue/iso-v0/")
+        or env.get("GITHUB_BASE_REF") == "iso-v0"
+    )
+
+
+@check(
+    "translations",
+    "LN3: LINGUAS, msgfmt --check, current .pot templates, and complete catalogs on release branches",
+)
+def check_translations():
+    r = Result()
+    # The ubuntu runner of check-static has no gettext with Rust support: `just check-rust` runs
+    # this check again in the rig's build image (`rig.sh translations`), where the tools must exist.
+    problems, notes = translations_problems(
+        ROOT,
+        release_branch=translations_release_branch(os.environ),
+        require_tools=os.environ.get("ATHANOR_REQUIRE_GETTEXT") == "1",
+    )
+    for note in notes:
+        r.note(note)
+    for problem in problems:
         r.fail(problem)
     return r
 

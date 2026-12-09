@@ -33,11 +33,12 @@ and usage after five failures in ten minutes. Enabled by hand until the switch.
 cargo build --release --locked -p %{name}
 cargo build --release --locked -p athanor-preview-render
 
-for catalog in forge/specs/athanor-launcher/athanor-launcher-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-launcher.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-launcher.mo" \
+        "forge/specs/athanor-launcher/athanor-launcher-1.0.0/po/$lang.po"
+done < forge/specs/athanor-launcher/athanor-launcher-1.0.0/po/LINGUAS
 
 %check
 # Drawn with Sal: neither GTK nor its layer-shell shim may come back among DT_NEEDED.
@@ -56,16 +57,15 @@ install -D -m 0644 forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/os.a
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
 rm -rf locale-build
+%find_lang athanor-launcher
 
-%files
+%files -f athanor-launcher.lang
 /usr/bin/athanor-launcher
 /usr/libexec/athanor-preview-render
 /usr/lib/systemd/user/athanor-launcher.service
 /usr/lib/systemd/user/athanor-launcher-rates.service
 /usr/lib/systemd/user/athanor-launcher-rates.timer
 /usr/share/dbus-1/services/os.athanor.Launcher1.service
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-launcher.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-launcher.mo
 
 %changelog
 * Sat Nov 07 2026 Athanor Forge <forge@athanor.os> - 1.0.0-10

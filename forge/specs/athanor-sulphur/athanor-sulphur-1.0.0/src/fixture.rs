@@ -156,6 +156,36 @@ mod athanor_keyboard_group {
     );
 }
 
+/// The client side of athanor-touchpad-v1.
+#[allow(
+    dead_code,
+    missing_docs,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    unused_imports,
+    unused_variables,
+    clippy::all
+)]
+mod athanor_touchpad {
+    use wayland_client;
+    use wayland_client::protocol::*;
+
+    pub mod __interfaces {
+        // The generated tables name `wayland_backend`, which wayland-client re-exports.
+        use wayland_client::backend as wayland_backend;
+        use wayland_client::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!(
+            "../../../../system/athanor-sulphur-client/protocols/athanor-touchpad-v1.xml"
+        );
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!(
+        "../../../../system/athanor-sulphur-client/protocols/athanor-touchpad-v1.xml"
+    );
+}
+
 /// The client side of athanor-workspace-tiling-v1.
 #[allow(
     dead_code,
@@ -468,6 +498,8 @@ struct Client {
     keyboard_groups: Vec<(ObjectId, u32)>,
     /// The names of the keyboard group objects' `layouts` events, in order.
     keyboard_layouts: Vec<String>,
+    /// The `state` events of every athanor_touchpad_switch_v1 object, in order.
+    touchpad_states: Vec<u32>,
     /// The events of every zwlr_output_power_v1 object, in order.
     power: Vec<(ObjectId, PowerEvent)>,
     /// The `state` events of every athanor_workspace_tiling_v1 object, in order, `None` for
@@ -792,6 +824,22 @@ impl Dispatch<athanor_keyboard_group::athanor_keyboard_group_v1::AthanorKeyboard
             Event::Group { group } => client.keyboard_groups.push((object.id(), group)),
             Event::Layouts { names } => client.keyboard_layouts.push(names),
         }
+    }
+}
+
+impl Dispatch<athanor_touchpad::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1, ()>
+    for Client
+{
+    fn event(
+        client: &mut Self,
+        _: &athanor_touchpad::athanor_touchpad_switch_v1::AthanorTouchpadSwitchV1,
+        event: athanor_touchpad::athanor_touchpad_switch_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let athanor_touchpad::athanor_touchpad_switch_v1::Event::State { state } = event;
+        client.touchpad_states.push(state.into());
     }
 }
 
@@ -1425,9 +1473,10 @@ const FIXTURE_ALLOW_LIST: &str = "/usr/bin/athanor-bar athanor-bar.service zwlr_
     ext_output_image_capture_source_manager_v1 ext_image_copy_capture_manager_v1 \
     ext_session_lock_manager_v1 ext_workspace_manager_v1 zwp_virtual_keyboard_manager_v1 \
     zwlr_virtual_pointer_manager_v1 zwp_input_method_manager_v2 athanor_toplevel_manager_v1 \
-    athanor_toplevel_actions_v1 athanor_keyboard_group_manager_v1 athanor_a11y_manager_v1 \
-    zwlr_output_power_manager_v1 athanor_workspace_tiling_manager_v1 \
-    athanor_dock_overlap_manager_v1 athanor_material_manager_v1 athanor_workspace_manager_v1\n\
+    athanor_toplevel_actions_v1 athanor_keyboard_group_manager_v1 keyboard-group-set \
+    athanor_a11y_manager_v1 zwlr_output_power_manager_v1 athanor_workspace_tiling_manager_v1 \
+    athanor_dock_overlap_manager_v1 athanor_material_manager_v1 athanor_workspace_manager_v1 \
+    athanor_touchpad_switch_v1\n\
     /usr/bin/athanor-control-center athanor-control-center.service zwlr_layer_shell_v1 \
     zwlr_output_manager_v1 athanor_toplevel_manager_v1 athanor_material_manager_v1\n";
 
@@ -5315,6 +5364,57 @@ fn the_keyboard_group_is_privileged() {
     *run.identity.lock().expect("identity") = (SH, OTHER_UNIT);
     let other = Local::connect(&mut run, None);
     assert!(!other.sees(MANAGER), "a client with no line");
+    run.stop();
+}
+
+/// `athanor_touchpad_switch_v1` is privileged (OS4, OS5, doc_osd.md K2): the fixture's bar,
+/// granted it, sees it; the bar's identity inside a security context, the control center and a
+/// client with no line do not.
+#[test]
+fn the_touchpad_switch_is_privileged() {
+    const SWITCH: &str = "athanor_touchpad_switch_v1";
+    let mut run = Running::start(None);
+    let bar = Local::connect(&mut run, None);
+    assert!(bar.sees(SWITCH), "the bar, granted it");
+    let context = sandbox(&run);
+    let sandboxed = Local::connect(&mut run, Some(context));
+    assert!(!sandboxed.sees(SWITCH), "the bar inside a context");
+    let control_center = Local::control_center(&mut run);
+    assert!(!control_center.sees(SWITCH), "the control center");
+    *run.identity.lock().expect("identity") = (SH, OTHER_UNIT);
+    let other = Local::connect(&mut run, None);
+    assert!(!other.sees(SWITCH), "a client with no line");
+    run.stop();
+}
+
+/// The touchpad switch's state is sent when the global is bound and at each press of the
+/// touchpad key, headless too, where no touchpad follows it (doc_osd.md K2, OD16); a second
+/// object hears each change as well, and a press while locked sends nothing.
+#[test]
+fn the_touchpad_switch_is_sent_at_bind_and_at_each_change() {
+    use athanor_touchpad::athanor_touchpad_switch_v1::{AthanorTouchpadSwitchV1, State as Wire};
+    let (on, off) = (u32::from(Wire::On), u32::from(Wire::Off));
+    let mut run = Running::start(None);
+    let mut osd = Local::connect(&mut run, None);
+    let _switch: AthanorTouchpadSwitchV1 = osd.bind(1);
+    osd.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on], "the state at bind");
+    chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
+    osd.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on, off], "the key turns them off");
+    let mut late = Local::connect(&mut run, None);
+    let _late: AthanorTouchpadSwitchV1 = late.bind(1);
+    late.roundtrip(&mut run);
+    assert_eq!(late.client.touchpad_states, [off], "a later bind hears the switch as it is");
+    chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
+    osd.roundtrip(&mut run);
+    late.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on, off, on], "and on again");
+    assert_eq!(late.client.touchpad_states, [off, on]);
+    let (_locker, _lock) = lock_session(&mut run);
+    chord(&mut run.state, &[KEY_TOUCHPAD_TOGGLE]);
+    osd.roundtrip(&mut run);
+    assert_eq!(osd.client.touchpad_states, [on, off, on], "nothing while locked");
     run.stop();
 }
 
@@ -11808,7 +11908,7 @@ fn ctrl_alt_tab_cycles_the_bar_the_dock_and_the_window() {
 fn ctrl_alt_tab_cycles_the_focused_windows_output() {
     use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity::OnDemand};
     let mut run = Running::start(None);
-    let (_window, window) = focused_window(&mut run);
+    let (_app, _toplevel, window) = full_screen::window(&mut run);
     let top = Anchor::Top | Anchor::Left | Anchor::Right;
     let (_first_bar, _, _) = top_surface_on(&mut run, "bar-1", top, OnDemand, Some(0));
     let (_second_bar, second_bar, _) = top_surface_on(&mut run, "bar-2", top, OnDemand, Some(1));
@@ -11819,8 +11919,8 @@ fn ctrl_alt_tab_cycles_the_focused_windows_output() {
             .is_some(),
         "bar-2 is on the second output"
     );
-    let at = run.state.space.output_geometry(&second).expect("placed").loc;
-    run.state.space.relocate_element(&window, at);
+    let there = workspaces_of(&run, 1)[0];
+    assert!(run.state.move_window_to(&window, there), "the window moves");
     run.state.space.refresh();
     assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
     chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
@@ -11828,6 +11928,51 @@ fn ctrl_alt_tab_cycles_the_focused_windows_output() {
         keyboard_focus(&run).as_ref(),
         Some(&second_bar),
         "the bar of the window's output"
+    );
+    run.stop();
+}
+
+/// A window spanning two outputs stays on its workspace's output for Ctrl+Alt+Tab even when
+/// the pointer sits on the other output: it reaches an output-less OnDemand layer surface
+/// opened on the workspace's output (#1746).
+#[test]
+fn ctrl_alt_tab_settles_spanning_window_by_its_workspace() {
+    use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity::OnDemand};
+    let mut run = Running::start(None);
+    let (_app, _toplevel, window) = full_screen::window(&mut run);
+    let first = output_at(&run, 0);
+    let second = output_at(&run, 1);
+    let first_geom = run.state.space.output_geometry(&first).expect("placed");
+    let second_geom = run.state.space.output_geometry(&second).expect("placed");
+    let across = Point::from((first_geom.loc.x + first_geom.size.w - 20, first_geom.loc.y));
+    run.state.space.relocate_element(&window, across);
+    run.state.space.refresh();
+    assert_eq!(
+        run.state.space.outputs_for_element(&window).len(),
+        2,
+        "the window spans both outputs"
+    );
+    let pointer = Point::from((
+        second_geom.loc.x + second_geom.size.w / 2,
+        second_geom.loc.y + second_geom.size.h / 2,
+    ))
+    .to_f64();
+    run.state.pointer_to(pointer, InputTime::now());
+    let top = Anchor::Top | Anchor::Left | Anchor::Right;
+    let (_bar_b, _bar_b_surface, _) = top_surface_on(&mut run, "bar-b", top, OnDemand, Some(1));
+    let (_panel_a, panel_a_surface, _) = top_surface_on(&mut run, "panel-a", top, OnDemand, None);
+    assert!(
+        layer_map_for_output(&first)
+            .layer_for_surface(&panel_a_surface, smithay::desktop::WindowSurfaceType::TOPLEVEL)
+            .is_some(),
+        "the output-less OnDemand layer surface was placed on A"
+    );
+    assert!(keyboard_focus(&run).is_some(), "the window has the keyboard");
+    chord(&mut run.state, &[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB]);
+    assert_eq!(
+        keyboard_focus(&run).as_ref(),
+        Some(&panel_a_surface),
+        "Ctrl+Alt+Tab reaches the OnDemand surface on A"
     );
     run.stop();
 }
@@ -13872,3 +14017,36 @@ mod positions;
 // 2026-12-03).
 #[cfg(test)]
 mod active_output;
+
+/// Switching the layout group is a right of its own (doc_osd.md OD12, as amended at OD17 step
+/// 3): a client granted the manager without `keyboard-group-set`, as athanor-osd's line is,
+/// follows the group and its `set_group` is ignored; the bar, which holds the right, switches it.
+#[test]
+fn set_group_needs_its_own_right() {
+    let mut run = Running::start(None);
+    two_layouts(&mut run);
+    run.state.allow_list = AllowList::parse(&format!(
+        "{FIXTURE_ALLOW_LIST}{} athanor-control-center.service athanor_keyboard_group_manager_v1\n",
+        CONTROL_CENTER.0
+    ))
+    .expect("allow-list");
+    let mut bar = Local::connect(&mut run, None);
+    let (_bar_keyboard, setter) = bar.keyboard_group(&mut run);
+    let mut follower = Local::control_center(&mut run);
+    let (_keyboard, follows) = follower.keyboard_group(&mut run);
+    follows.set_group(1);
+    follower.roundtrip(&mut run);
+    bar.roundtrip(&mut run);
+    assert_eq!(follower.groups_of(&follows), [0], "ignored");
+    assert_eq!(bar.groups_of(&setter), [0], "nobody heard a switch");
+    setter.set_group(1);
+    bar.roundtrip(&mut run);
+    follower.roundtrip(&mut run);
+    assert_eq!(bar.groups_of(&setter), [0, 1], "the bar switches it");
+    assert_eq!(
+        follower.groups_of(&follows),
+        [0, 1],
+        "and the follower hears it"
+    );
+    run.stop();
+}

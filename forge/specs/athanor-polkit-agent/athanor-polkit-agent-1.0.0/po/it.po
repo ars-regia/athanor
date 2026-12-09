@@ -1,0 +1,94 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-polkit-agent\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/agent.rs:301
+msgid "The authentication service cannot be reached. Try again."
+msgstr "Il servizio di autenticazione non è raggiungibile. Riprova."
+
+#: src/agent.rs:367
+msgid "Sorry, that did not work. Try again."
+msgstr "Spiacenti, non ha funzionato. Riprova."
+
+#: src/agent.rs:369
+msgid "The authentication did not finish. Try again."
+msgstr "L'autenticazione non si è conclusa. Riprova."
+
+#: src/dialog.rs:171 src/dialog.rs:186
+msgid "Authentication required"
+msgstr "Autenticazione richiesta"
+
+#: src/dialog.rs:175 src/dialog.rs:178
+msgid "Show Text"
+msgstr "Mostra testo"
+
+#: src/dialog.rs:176
+msgid "Hide Text"
+msgstr "Nascondi testo"
+
+#: src/dialog.rs:177
+msgid "Caps Lock is on"
+msgstr "Bloc Maiusc è attivo"
+
+#: src/dialog.rs:200
+#, rust-format
+msgid "Program: {program}"
+msgstr "Programma: {program}"
+
+#: src/dialog.rs:209
+#, rust-format
+msgid "Authenticate as {user}"
+msgstr "Autenticazione come {user}"
+
+#: src/dialog.rs:216
+msgid "Identity"
+msgstr "Identità"
+
+#: src/dialog.rs:219 src/dialog.rs:274
+msgid "Password"
+msgstr "Password"
+
+#: src/dialog.rs:229 src/dialog.rs:230
+msgid "Details"
+msgstr "Dettagli"
+
+#: src/dialog.rs:234
+#, rust-format
+msgid "Action: {action}"
+msgstr "Azione: {action}"
+
+#: src/dialog.rs:241
+#, rust-format
+msgid "Command: {command}"
+msgstr "Comando: {command}"
+
+#: src/dialog.rs:247
+msgid "Cancel"
+msgstr "Annulla"
+
+#: src/dialog.rs:248
+msgid "Authenticate"
+msgstr "Autentica"
+
+#: src/dialog.rs:275
+msgid "Answer"
+msgstr "Risposta"
+
+#: src/dialog.rs:326
+#, rust-format
+msgid "Keyboard layout: {layout}"
+msgstr "Disposizione della tastiera: {layout}"
+
+#: src/dialog.rs:372
+msgid "The password is too long."
+msgstr "La password è troppo lunga."
+
+#: src/dialog.rs:376
+msgid "The password holds a character that is not accepted."
+msgstr "La password contiene un carattere non accettato."

@@ -149,7 +149,7 @@ in_unit_namespace() { # in_unit_namespace SHELL-COMMAND
 # The session user's favourites file, which the dock and the bar share.
 favorites_path() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
-    in_session 'echo "${XDG_CONFIG_HOME:-$HOME/.config}/athanor/favorites.toml"'
+    in_session 'echo "${XDG_CONFIG_HOME:-$HOME/.config}/athanor/bar/favorites.toml"'
 }
 
 # The application units the session holds, one per line, sorted.

@@ -1,6 +1,9 @@
-//! `os.athanor.Osd1` (doc_osd.md OD4), with the methods of steps 1 and 2: `VolumeUp`,
+//! `os.athanor.Osd1` (doc_osd.md OD4), with the methods of steps 1 to 4: `VolumeUp`,
 //! `VolumeDown`, `ToggleMute`, `ToggleMicMute`, `BrightnessUp`, `BrightnessDown`,
-//! `KeyboardBrightnessUp`, `KeyboardBrightnessDown` and `CycleKeyboardBrightness`. Any peer on
+//! `KeyboardBrightnessUp`, `KeyboardBrightnessDown`, `CycleKeyboardBrightness`,
+//! `ToggleAirplane`, `ToggleTouchpad`, `PlayPause`, `Next`, `Previous`, and the dialogs of
+//! OD18, `AskLogOut`, `AskRestart` and `AskPowerOff`, and those of OD19's monitor
+//! identification, `IdentifyOutputs` and `DismissOutputIdentifiers`. Any peer on
 //! the session bus may call; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A method only hands its key
@@ -79,6 +82,46 @@ impl Osd {
 
     fn cycle_keyboard_brightness(&mut self, #[zbus(header)] header: Header<'_>) {
         self.key(Key::CycleKeyboardBrightness, &header);
+    }
+
+    fn toggle_airplane(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::ToggleAirplane, &header);
+    }
+
+    fn toggle_touchpad(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::ToggleTouchpad, &header);
+    }
+
+    fn play_pause(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::PlayPause, &header);
+    }
+
+    fn next(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::Next, &header);
+    }
+
+    fn previous(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::Previous, &header);
+    }
+
+    fn ask_log_out(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::AskLogOut, &header);
+    }
+
+    fn ask_restart(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::AskRestart, &header);
+    }
+
+    fn ask_power_off(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::AskPowerOff, &header);
+    }
+
+    fn identify_outputs(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::IdentifyOutputs, &header);
+    }
+
+    fn dismiss_output_identifiers(&mut self, #[zbus(header)] header: Header<'_>) {
+        self.key(Key::DismissOutputIdentifiers, &header);
     }
 }
 

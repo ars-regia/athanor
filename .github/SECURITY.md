@@ -18,8 +18,9 @@ in-place update.
 
 - The support end date of the 1.0 product line (five years from placement on the market, ADR-0081)
   is stated in this file and in each release's release notes. The `SUPPORT_END` field of
-  `/usr/lib/os-release` (`forge/specs/athanor-base-config/SOURCES/usr/lib/os-release`, the single
-  source) arrives from 1.1 (#1662, ADR-0151); 1.0 and earlier images carry no `SUPPORT_END` field,
+  `/usr/lib/os-release`, which `athanor-base-config` writes at build time from the release's version
+  and dates (its source, `forge/specs/athanor-base-config/SOURCES/usr/lib/os-release`, carries none),
+  arrives from 1.1 (#1662, ADR-0151); 1.0 and earlier images carry no `SUPPORT_END` field,
   and images before 1.0 promise no support period.
 
 ## Reporting a vulnerability
