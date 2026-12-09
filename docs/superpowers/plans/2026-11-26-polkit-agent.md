@@ -406,7 +406,7 @@ Each pull request merges on its own with its tests and leaves the agent disabled
 - *Change.*
   - `ui` and `main`;
   - the start order, with a test that the process is not dumpable after `start`, as the lock's, and a test that `confine` applies Landlock or fails;
-  - the allow-list line in `privileged-clients`, `identity.rs` and `rig-privileged-clients`; *Amended on 2026-12-08:* `rig-privileged-clients` takes no line, since `test_rig_lines_never_ship` refuses a shipped executable there: the end-to-end check runs the refused agent from a unit no list names, `rig-other-polkit-agent.service`.
+  - the allow-list line in `privileged-clients`, `identity.rs` and `rig-privileged-clients`; *Amended on 2026-12-08 (P5, #1842):* `rig-privileged-clients` takes no line, since `test_rig_lines_never_ship` refuses a shipped executable there: the end-to-end check runs the refused agent from a unit no list names, `rig-other-polkit-agent.service`.
   - the rig scenes `surface`, `atspi` and `orca polkit-agent [it]`, with the goldens of section 3.7.
 - *Waits for* #1558's `verify.py` rule and rig probe, merged.
 - *Judgement.* The maintainer judges the build on the reference laptop with cosmic-osd masked (LP18 step 5, OD17).
