@@ -19,11 +19,12 @@ unit is installed and not enabled; cosmic-osd's retirement adds its preset (OD17
 %set_build_flags
 cargo build --release --locked -p %{name}
 
-for catalog in forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/po/*.po; do
-    lang=$(basename "$catalog" .po)
+while IFS= read -r lang || [ -n "$lang" ]; do
+    case "$lang" in ""|\#*) continue ;; esac
     mkdir -p "locale-build/$lang/LC_MESSAGES"
-    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-polkit-agent.mo" "$catalog"
-done
+    msgfmt --check --output-file="locale-build/$lang/LC_MESSAGES/athanor-polkit-agent.mo" \
+        "forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/po/$lang.po"
+done < forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/po/LINGUAS
 
 %install
 install -D -m 0755 target/release/athanor-polkit-agent %{buildroot}/usr/bin/athanor-polkit-agent
@@ -32,12 +33,11 @@ install -D -m 0644 forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/d
 
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
+%find_lang athanor-polkit-agent
 
-%files
+%files -f athanor-polkit-agent.lang
 /usr/bin/athanor-polkit-agent
 /usr/lib/systemd/user/athanor-polkit-agent.service
-%lang(it) /usr/share/locale/it/LC_MESSAGES/athanor-polkit-agent.mo
-%lang(en) /usr/share/locale/en/LC_MESSAGES/athanor-polkit-agent.mo
 
 %changelog
 * Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1
