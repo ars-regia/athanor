@@ -1356,11 +1356,11 @@ mod tests {
         rig.report(Report::Event(Event::Lock));
         rig.open(2);
         let (surface, card) = rig.screen.card().expect("a card");
-        let words = &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind;
-        assert!(
-            matches!(words, Kind::Label(text) if text == "Not verified yet"),
-            "{words:?}"
-        );
+        let words = match &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind {
+            Kind::Label(text) => text.clone(),
+            _ => panic!("the seal's words are no label"),
+        };
+        assert_eq!(words, "Not verified yet", "the last lock's Check is not shown");
     }
 
     #[test]
