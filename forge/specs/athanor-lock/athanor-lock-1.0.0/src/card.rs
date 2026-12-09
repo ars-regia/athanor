@@ -11,7 +11,7 @@ use athanor_style::sal::{size, Step};
 use athanor_style::variant::Variant;
 use athanor_trust_state::Badge;
 
-use crate::account::Account;
+use crate::account::{one_line, Account, NAME_CHARS};
 use crate::i18n::tr;
 use crate::logind::Power;
 use crate::look;
@@ -97,6 +97,8 @@ pub fn seal_words(badge: Badge) -> String {
 pub struct Card {
     /// `None` when not even a transparent pixel could be made for its icon.
     pub seal: Option<WidgetId>,
+    /// The user's name; `None` when the passwd entry could not be read.
+    pub name: Option<WidgetId>,
     pub seal_words: WidgetId,
     pub field: WidgetId,
     pub notice: WidgetId,
@@ -176,12 +178,13 @@ pub fn add_card(
     // test reads them. Across, the card is a column at its own width, centred.
     let island = ui.island(Ui::ROOT, true, [0.0; 4]);
     let column = centred(ui, island, Kind::Column);
-    if let Some(account) = &face.account {
+    let name = face.account.as_ref().map(|account| {
         let initial = centred(ui, column, Kind::Label(account.initial.clone()));
         ui.set_text_style(initial, style(size::TITLE_1));
         let name = centred(ui, column, Kind::Label(account.name.clone()));
         ui.set_text_style(name, style(size::TITLE_4));
-    }
+        name
+    });
     ui.set_field_aid_names(FieldAidNames {
         show: tr("Show Text"),
         hide: tr("Hide Text"),
@@ -210,6 +213,7 @@ pub fn add_card(
 
     let card = Card {
         seal,
+        name,
         seal_words,
         field,
         notice,
@@ -222,9 +226,32 @@ pub fn add_card(
         cancel,
     };
     show_seal(ui, &card, face, badge);
-    show_layout(ui, &card, layout);
     show_power(ui, &card, None);
+    if let (Some(id), Some(account)) = (card.name, &face.account) {
+        set_fitted(ui, id, &account.name, NAME_CHARS);
+    }
+    show_layout(ui, &card, layout);
     card
+}
+
+/// The smallest output the lock's first surface must fit, in logical pixels: a surface laid out
+/// larger than its output ends the run (`athanor-sal`'s `driver.rs`).
+pub const FIT: (f32, f32) = (640.0, 480.0);
+
+/// Sets label `id` to `text` on one line in at most `most` cells ([`one_line`]), then halves
+/// the cells while the surface, measured with the fonts it is drawn with, is larger than
+/// [`FIT`]: text from the passwd database or the compositor never ends the lock's run, whatever
+/// its glyphs.
+fn set_fitted(ui: &mut Ui, id: WidgetId, text: &str, most: usize) {
+    let mut most = most;
+    loop {
+        ui.set_text(id, &one_line(text, most));
+        let (width, height) = ui.layout();
+        if (width <= FIT.0 && height <= FIT.1) || most <= 1 {
+            return;
+        }
+        most /= 2;
+    }
 }
 
 /// The seal's icon, words and accessible name for `badge`.
@@ -240,8 +267,7 @@ pub fn show_seal(ui: &mut Ui, card: &Card, face: &Face, badge: Badge) {
 /// The chip's text: the active layout's name on one line, hidden before the compositor names
 /// one.
 pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
-    let text = crate::account::one_line(layout.unwrap_or_default(), NOTICE_CHARS as usize);
-    ui.set_text(card.chip, &text);
+    set_fitted(ui, card.chip, layout.unwrap_or_default(), NOTICE_CHARS as usize);
     ui.set_visible(card.chip, layout.is_some());
 }
 

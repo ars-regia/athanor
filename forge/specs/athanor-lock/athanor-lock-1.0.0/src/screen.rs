@@ -1417,8 +1417,9 @@ mod tests {
 
     #[test]
     fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
-        // The widest Latin letter, an ideograph, an emoji and the widest ligature.
-        for wide in ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}"] {
+        // The widest Latin letter, an ideograph, an emoji, the widest ligature, and glyphs wider
+        // than the cell the table gives them: a Latin digraph, a Tibetan mark, a three-em dash.
+        for wide in ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}", "\u{01C4}", "\u{0F00}", "\u{2E3B}"] {
             let long = crate::account::Account::new(&wide.repeat(4096), "ada");
             let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
             let layout = wide.repeat(4096);

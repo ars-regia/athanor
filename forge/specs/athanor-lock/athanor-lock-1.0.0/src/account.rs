@@ -7,8 +7,8 @@
 
 use athanor_sal::is_invisible_format;
 
-/// The most cells of the name the card shows ([`one_line`]): wider would push the lock's surface
-/// past a 640-pixel output, which ends the run (`athanor-sal`'s `driver.rs`).
+/// The most cells of the name the card shows ([`one_line`]), a first bound before the card
+/// measures it (`card.rs`'s `set_fitted`).
 pub const NAME_CHARS: usize = 32;
 
 /// The name and initial of one account.
@@ -57,8 +57,8 @@ impl Account {
 /// cells, the last an ellipsis when it was longer. A character before U+1100, the Latin, Greek,
 /// Cyrillic and other narrow scripts, and the general punctuation take one cell; any later one,
 /// ideographs and emoji included, two; the word ligatures of U+FDF0 to U+FDFF twelve, since
-/// U+FDFD measures about eleven `W` on the card. A cell is the width of `W` or narrower, so the
-/// bound holds in pixels, not only in characters.
+/// U+FDFD measures about eleven `W` on the card. The table is an estimate by block, which some
+/// glyph will beat: the card measures what it shows (`card.rs`'s `set_fitted`).
 pub fn one_line(text: &str, most: usize) -> String {
     let clean: String = text
         .chars()
@@ -93,16 +93,26 @@ fn cells(c: char) -> usize {
     }
 }
 
-/// Characters drawn with no width that Sal's [`is_invisible_format`] leaves: the soft hyphen,
-/// the grapheme joiner, the zero-width space and joiners, the word joiner and invisible
-/// operators, the byte order mark, the object replacement character and the tag characters.
+/// Characters drawn with no width or no ink that Sal's [`is_invisible_format`] leaves: the soft
+/// hyphen, the grapheme joiner, the Hangul fillers, the Khmer inherent vowels, the Mongolian
+/// vowel separator, the zero-width space and joiners, the word joiner, invisible operators and
+/// deprecated format characters, the blank Braille pattern, the byte order mark, the object
+/// replacement character and the tag characters.
 fn is_zero_width(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
             | '\u{034F}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180E}'
             | '\u{200B}'..='\u{200D}'
-            | '\u{2060}'..='\u{2064}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FFA0}'
             | '\u{FEFF}'
             | '\u{FFFC}'
             | '\u{E0000}'..='\u{E007F}'
@@ -159,7 +169,9 @@ mod tests {
 
     #[test]
     fn zero_width_characters_are_not_shown() {
-        assert_eq!(Account::new("\u{200B}", "ada").name, "ada", "nothing left to show");
+        for blank in ["\u{200B}", "\u{3164}", "\u{2800}", "\u{FFA0}\u{180E}", "\u{206A}"] {
+            assert_eq!(Account::new(blank, "ada").name, "ada", "{blank:?}: nothing left to show");
+        }
         assert_eq!(Account::new("A\u{00AD}d\u{FEFF}a\u{E0041}", "x").name, "Ada");
     }
 
