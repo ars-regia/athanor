@@ -12,8 +12,8 @@ name, description, states and value, for atspi_compare.py (doc_own_stack.md, OS8
 application's node also names its toolkit and version ("GTK 4.24.1").
 AX17 (doc_accessibility.md): every showing interactive widget has extents inside its window,
 unless it lies wholly outside the viewport of the scroll panes that hold it: GTK 4 keeps a control
-scrolled out of view showing, at extents no viewport clips. One across the viewport's edge is still
-held inside its window; a
+scrolled out of view showing, at extents no viewport clips. Of one across the viewport's edge, the
+part inside the viewport is held inside its window; a
 password field gives out only the invisible character over Text.GetText and
 Text.GetStringAtOffset (AX4); with ATSPI_RING set, the focused control's ring has a contrast of
 3:1 (AX8, ring_check.py), and ATSPI_HIGH_CONTRAST=1 reads it 3 px wide. The variants of
@@ -46,7 +46,8 @@ def problems(nodes, expected, required=(), window=None):
     extents in the window's coordinates, or that and the node's own top-level window,
     (x, y, width, height), and the viewport of the scroll panes that hold it or None, as
     with_extents() gives. A showing interactive node with extents must lie inside its own window,
-    else inside `window`, unless it lies wholly outside its viewport (doc_accessibility.md, AX17)."""
+    else inside `window`, unless it lies wholly outside its viewport; of one across the viewport's
+    edge, its part inside the viewport must (doc_accessibility.md, AX17)."""
     extents = {index: node[3] for index, node in enumerate(nodes) if len(node) > 3}
     windows = {index: node[4] for index, node in enumerate(nodes) if len(node) > 4}
     viewports = {index: node[5] for index, node in enumerate(nodes) if len(node) > 5 and node[5] is not None}
@@ -68,10 +69,13 @@ def problems(nodes, expected, required=(), window=None):
                 found.append(f"the showing 'menu' {name!r} at {(x, y, w, h)} is away from its window {own}")
         if not (showing and role in INTERACTIVE and index in extents and own is not None):
             continue
-        if index in viewports and scrolled_out(extents[index], viewports[index]):
-            continue
+        box = extents[index]
+        if index in viewports and box[2] > 0 and box[3] > 0:
+            if scrolled_out(box, viewports[index]):
+                continue
+            box = intersect(box, viewports[index])
         wx, wy, ww, wh = own
-        x, y, w, h = extents[index]
+        x, y, w, h = box
         if w <= 0 or h <= 0:
             found.append(f"the showing '{role}' {name!r} has no extents")
         elif x < wx or y < wy or x + w > wx + ww or y + h > wy + wh:

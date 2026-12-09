@@ -121,10 +121,16 @@ class ExtentsTest(unittest.TestCase):
             found, ["the showing 'toggle button' 'Sticky keys' at (514, 600, 488, 42) is outside its window (0, 0, 1020, 560)"]
         )
 
-    def test_a_control_across_the_viewport_edge_is_held_inside_its_window(self):
-        found = self.page(Fake("toggle button", (514, 520, 488, 42), name="On-screen keyboard"))
-        self.assertEqual(len(found), 1)
-        self.assertIn("'On-screen keyboard'", found[0])
+    def test_a_control_across_the_viewport_edge_is_judged_by_its_part_in_view(self):
+        self.assertEqual(self.page(Fake("toggle button", (514, 520, 488, 42), name="On-screen keyboard")), [])
+
+    def test_the_part_in_view_of_a_control_across_the_edge_is_held_inside_its_window(self):
+        # The pane runs past the window: the part in view below the window's edge still fails.
+        found = self.page(Fake("toggle button", (514, 540, 488, 42), name="On-screen keyboard"),
+                          pane=(0, 280, 1020, 300))
+        self.assertEqual(
+            found, ["the showing 'toggle button' 'On-screen keyboard' at (514, 540, 488, 40) is outside its window (0, 0, 1020, 560)"]
+        )
 
     def test_a_control_outside_the_window_in_no_scroll_pane_is_a_problem(self):
         frame = Fake("frame", (0, 0, 1020, 560), [Fake("panel", (0, 40, 1020, 900),
