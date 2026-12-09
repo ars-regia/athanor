@@ -71,9 +71,13 @@ pub struct Window {
 /// A rectangle in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
+    /// The left edge.
     pub x: i32,
+    /// The top edge.
     pub y: i32,
+    /// The width.
     pub width: i32,
+    /// The height.
     pub height: i32,
 }
 
@@ -99,6 +103,7 @@ pub struct Workspace {
     /// Kept when its last window leaves it. Under athanor-sulphur false until
     /// `Client::workspace_controls`.
     pub pinned: bool,
+    /// What the compositor lets the client do to it.
     pub capabilities: WorkspaceCapabilities,
 }
 
