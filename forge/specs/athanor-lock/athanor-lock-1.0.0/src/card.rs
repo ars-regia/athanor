@@ -171,11 +171,15 @@ pub fn add_card(
     let seal_words = ui.add(top_end, Kind::Label(String::new()));
     ui.set_text_style(seal_words, style(size::CAPTION));
 
+    // The island only centres the card along the surface: the theme draws it neither filled nor
+    // outlined (`look::theme`), so the card's texts stand on the hearth, as `look`'s contrast
+    // test reads them. Across, the card is a column at its own width, centred.
     let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    let column = centred(ui, island, Kind::Column);
     if let Some(account) = &face.account {
-        let initial = centred(ui, island, Kind::Label(account.initial.clone()));
+        let initial = centred(ui, column, Kind::Label(account.initial.clone()));
         ui.set_text_style(initial, style(size::TITLE_1));
-        let name = centred(ui, island, Kind::Label(account.name.clone()));
+        let name = centred(ui, column, Kind::Label(account.name.clone()));
         ui.set_text_style(name, style(size::TITLE_4));
     }
     ui.set_field_aid_names(FieldAidNames {
@@ -184,18 +188,19 @@ pub fn add_card(
         caps_lock: tr("Caps Lock is on"),
         show_item: tr("Show Text"),
     });
-    let field = ui.trusted_password(island, &tr("Password"));
+    let field = ui.trusted_password(column, &tr("Password"));
     ui.set_sensitive(field, false);
-    let chip = centred(ui, island, Kind::Label(String::new()));
+    let chip = centred(ui, column, Kind::Label(String::new()));
     ui.set_text_style(chip, style(size::CAPTION));
-    let notice = ui.add(island, Kind::Label(String::new()));
+    let notice = ui.add(column, Kind::Label(String::new()));
     let mut wrap = Wrap::default();
     wrap.max_width_chars = std::num::NonZeroU32::new(NOTICE_CHARS);
     wrap.lines = std::num::NonZeroU32::new(NOTICE_LINES);
     ui.set_wrap(notice, Some(wrap));
 
-    let row = ui.add(Ui::ROOT, Kind::Row);
-    ui.set_align(row, [Align::Fill, Align::End]);
+    // At the bottom end, at their own widths, as the greeter's power actions.
+    let row = ui.inline(Ui::ROOT, [0.0, 0.0]);
+    ui.set_align(row, [Align::End, Align::End]);
     let suspend = ui.add(row, Kind::Button(tr("Suspend")));
     let restart = ui.add(row, Kind::Button(tr("Restart")));
     let power_off = ui.add(row, Kind::Button(tr("Power Off")));

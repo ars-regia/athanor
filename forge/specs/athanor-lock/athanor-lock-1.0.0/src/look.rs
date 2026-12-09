@@ -37,7 +37,9 @@ pub fn theme(variant: Variant) -> Theme {
     theme.border = Rgba(p.line);
     theme.focus = Rgba(p.acc_fg);
     theme.warning = Rgba(p.bad);
-    theme.island = Rgba(p.surf);
+    // The island only centres the card (`card::add_card`): nothing of it is drawn.
+    theme.island = Rgba([0, 0, 0, 0]);
+    theme.island_border = 0.0;
     theme.backdrop = backdrop(variant);
     theme
 }
