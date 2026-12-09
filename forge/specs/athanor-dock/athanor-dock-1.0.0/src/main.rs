@@ -12,7 +12,7 @@ use athanor_dock::start::{self, Prepared};
 use gtk4::prelude::*;
 use gtk4::{glib, Application};
 
-const APP_ID: &str = "os.athanor.Dock";
+use athanor_dock::APP_ID;
 
 fn main() -> glib::ExitCode {
     athanor_unit::panic::install();

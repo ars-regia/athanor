@@ -2132,7 +2132,7 @@ compositor and that the own compositor did not yet offer:
     manager and its chooser need; the rest of stage 2 stays a direction. Sal as it is at
     `89753530b`: a retained tree of widgets under generational ids (`system/athanor-sal/src/widget.rs#WidgetId`),
     one focused widget walked in tree order and by the arrows over laid-out boxes
-    (`system/athanor-sal/src/focus.rs:10`, `:132`), a vertical scroll that measures every child
+    (`system/athanor-sal/src/focus.rs#chain`, `system/athanor-sal/src/focus.rs#arrow`), a vertical scroll that measures every child
     (`system/athanor-sal/src/widget.rs#Ui::measure`), a list that chooses one row, a clipboard of
     UTF-8 text (`system/athanor-sal/src/driver/clipboard.rs:41`), and `wl_data_device` callbacks
     that do nothing (`system/athanor-sal/src/driver/clipboard.rs:537-555`). Each item is public
