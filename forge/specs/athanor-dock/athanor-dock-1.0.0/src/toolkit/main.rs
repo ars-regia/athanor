@@ -7,6 +7,7 @@
 mod dock;
 mod edge;
 mod look;
+mod unique;
 
 use std::process::ExitCode;
 
@@ -25,6 +26,26 @@ fn main() -> ExitCode {
         } => (source, favorites_file),
         Prepared::Exit(true) => return ExitCode::SUCCESS,
         Prepared::Exit(false) => return ExitCode::FAILURE,
+    };
+    // One dock per session, as the GTK dock's GApplication keeps it: the connection holds the
+    // name for as long as the dock runs.
+    let _name = match unique::claim(athanor_dock::APP_ID) {
+        Ok(unique::Claim::First(bus)) => bus,
+        Ok(unique::Claim::Taken) => {
+            tracing::info!(
+                name = athanor_dock::APP_ID,
+                "another dock runs; this one exits"
+            );
+            return ExitCode::SUCCESS;
+        }
+        Err(err) => {
+            tracing::error!(
+                error = %err,
+                name = athanor_dock::APP_ID,
+                "cannot own the dock's name on the session bus"
+            );
+            return ExitCode::FAILURE;
+        }
     };
     // GLib's main context, which the compositor client and GIO's watches run on, turns in
     // the toolkit's loop.
