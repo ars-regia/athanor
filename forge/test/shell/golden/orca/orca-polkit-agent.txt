@@ -1,0 +1,17 @@
+Screen reader on.
+Authentication required
+Authentication is needed to run `/usr/bin/true' as the super user Keyboard layout: English (US)
+Password password text
+opens popup
+tab
+root combo box
+Identity
+opens popup
+tab
+Password password text
+opens popup
+tab
+Details check box not checked
+tab
+Cancel button
+Screen reader off.

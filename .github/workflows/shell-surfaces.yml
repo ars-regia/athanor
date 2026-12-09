@@ -39,7 +39,9 @@ on:
       - "system/athanor-unit/**"
       - "system/athanor-trust-state/**"
       - "forge/specs/athanor-lock/**"
+      - "forge/specs/athanor-polkit-agent/**"
       - "system/athanor-auth/**"
+      - "system/athanor-bus-api/**"
       - "forge/test/shell/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -265,6 +267,8 @@ jobs:
         run: bash forge/test/shell/rig.sh toolkit-lock
       - name: A full-size background picture on each output
         run: bash forge/test/shell/rig.sh toolkit-picture
+      - name: A solid-colour layer surface from one pixel on each output, its memory and its close
+        run: bash forge/test/shell/rig.sh toolkit-solid
       - name: Tooltip and menu popups of a layer surface
         run: bash forge/test/shell/rig.sh toolkit-popup
       - name: A layer surface's motion on its frame callbacks
@@ -764,12 +768,54 @@ jobs:
             .scratch/shell-rig/*.log
             .scratch/shell-rig/lock-e2e*.trace
 
+  polkit-agent:
+    # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent under athanor-sulphur, whose
+    # allow-list grants it the overlay layer; its references are its own first runs, as it has no
+    # GTK version, and its surface cases are light only until Sal has a dark theme.
+    name: Polkit agent build, accessibility, Orca, surface cases and end to end
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RIG_COMPOSITOR: athanor
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rig image
+        run: bash forge/test/shell/rig.sh build-image
+      - name: Build and test the polkit agent
+        run: bash forge/test/shell/rig.sh build-polkit-agent
+      - name: Build and test athanor-sulphur
+        run: bash forge/test/shell/rig.sh build-compositor
+      - name: Accessibility tree of the agent's dialog
+        run: bash forge/test/shell/rig.sh atspi polkit-agent
+      - name: Accessibility tree of the agent's dialog in Italian
+        run: bash forge/test/shell/rig.sh atspi polkit-agent it
+      - name: Agent's dialog surface cases (6) against the goldens
+        run: bash forge/test/shell/rig.sh surface polkit-agent
+      - name: Orca's speech on the agent's dialog against its transcript
+        run: bash forge/test/shell/rig.sh orca polkit-agent
+      - name: Orca's speech on the agent's dialog in Italian against its transcript
+        run: bash forge/test/shell/rig.sh orca polkit-agent it
+      - name: End to end under athanor-sulphur (registration, attach probe, passwords, Escape, another unit)
+        run: bash forge/test/shell/rig.sh polkit-agent-e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shell-rig-polkit-agent
+          path: |
+            .scratch/shell-rig/*.log
+            .scratch/shell-rig/orca-*.txt
+            .scratch/shell-rig/atspi-polkit-agent*.json
+            .scratch/shell-rig/polkit-agent-*.png
+
   alert:
     # ADR-0146: the merge queue does not build the shell, so this push run on iso-v0 is where a
     # shell failure of the merged base is seen. A failed or cancelled job opens or updates its
     # ci-alert issue, and a success closes it (PL51). It never runs on a pull request or in the
     # merge queue, where pr.yml calls this workflow.
-    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, lock, library]
+    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, lock, polkit-agent, library]
     if: ${{ always() && !cancelled() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -29,6 +29,7 @@
 //! of `forge/specs/polkit/polkit.spec`).
 
 use std::io::{self, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -225,6 +226,14 @@ impl Attempt {
             self.ended = Some(Outcome::Broken);
         }
         sent
+    }
+}
+
+/// The connection's descriptor, for the main loop to poll it for the helper's lines (the
+/// agent's `source.rs`); every byte the agent sends still goes through [`Attempt::answer`].
+impl AsFd for Attempt {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.stream.as_fd()
     }
 }
 

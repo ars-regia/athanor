@@ -91,6 +91,8 @@
 #   rig.sh build-lock       clippy, tests and release build of athanor-lock into <out>/bin
 #   rig.sh build-switcher   clippy, tests and release build of athanor-switcher into <out>/bin
 #   rig.sh switcher-e2e     athanor-switcher under athanor-sulphur as its unit, called with gdbus: quick presses activate by the order of use, 100 openings make and destroy their layer surface without a protocol error, and a call is refused while a fake logind reports the session locked or before it answers (switcher_e2e.py; run build-switcher, build-compositor and build-compositor-client first)
+#   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
+#   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
 #   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one (lock_e2e.py; run build-lock and build-compositor first)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
@@ -731,6 +733,32 @@ capture_library() {
     done < <(python3 -B "$rig/cases.py" library)
 }
 
+# doc_lock_and_prompts.md, LP11 and LP18 step 5: the agent's dialog for pkexec's request, with
+# its two identities, under athanor-sulphur, which grants the overlay layer to the agent's unit
+# alone (polkit_agent_session.py). The agent takes Sal's own theme, which has no dark variant
+# yet: light only (cases.py).
+capture_polkit_agent() {
+    in_rig "$(rig_image)" bash -c '
+        set -euo pipefail
+        mkdir -p /out/locale/polkit-agent
+        msgfmt --check -o /out/locale/polkit-agent/de.mo /repo/forge/test/shell/locale/polkit-agent-de.po
+        python3 /repo/forge/test/shell/locale/make_pseudo_rtl.py \
+            /repo/forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/po/athanor-polkit-agent.pot /out/polkit-agent-pseudo-rtl.po
+        msgfmt -o /out/locale/polkit-agent/rtl.mo /out/polkit-agent-pseudo-rtl.po'
+    while IFS=$'\t' read -r tag _variant scale locale catalog; do
+        tags+=("$tag")
+        override=()
+        if [ "$catalog" != - ]; then
+            override+=(ATHANOR_I18N_CATALOG="/out/locale/polkit-agent/$catalog")
+        fi
+        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" "${with_account[@]}" env RIG_LOCALE="$locale" RIG_SETTLE=6 \
+            "${override[@]}" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
+            python3 -B /repo/forge/test/shell/polkit_agent_session.py
+        RIG_COMPOSITOR=athanor surface_not_closed surface polkit-agent "$tag"
+    done < <(python3 -B "$rig/cases.py" polkit-agent)
+}
+
 # doc_control_center.md, CC13: the panel with every tile its fixtures provide, and each detail
 # page, against system_fixtures.py, opened by Show(page) as the bar's button and the shell do
 # (cc_show.py). The float layout puts the bar at the top, so the panel stands under it at the
@@ -771,6 +799,7 @@ capture_surface() { # capture_surface <surface>: every case of it, its tags appe
     dock) capture_dock ;;
     launcher) capture_launcher ;;
     library) capture_library ;;
+    polkit-agent) capture_polkit_agent ;;
     control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) capture_control_center "$1" ;;
     toolkit-chooser) capture_toolkit_chooser ;;
     toolkit-gallery | gtk-gallery) capture_gallery "$1" ;;
@@ -809,6 +838,7 @@ require_for() { # require_for <surface>
     dock) require athanor-dock build-dock ;;
     launcher) require athanor-launcher build-launcher ;;
     library) require athanor-library build-library && require athanor-sulphur build-compositor ;;
+    polkit-agent) require athanor-polkit-agent build-polkit-agent && require athanor-sulphur build-compositor ;;
     control-center*) require athanor-control-center build-control-center ;;
     bar*) require athanor-bar build-bar ;;
     esac
@@ -1516,6 +1546,7 @@ atspi)
             [bar-network]="athanor-bar Modalità aereo" [bar-bluetooth]="athanor-bar Dispositivi vicini"
             [dock]="athanor-dock Avvio applicazioni" [launcher]="athanor-launcher Cerca"
             [library]="athanor-library Cerca applicazioni"
+            [polkit-agent]="athanor-polkit-agent Autenticazione richiesta"
             [control-center]="athanor-control-center Centro di controllo")
         key=${2:-}
         # A popover's own name where it has one, else the bar's, which its tree holds too.
@@ -1724,6 +1755,27 @@ atspi)
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-library${3:+-$3}.json" "/out/atspi-library${3:+-$3}.json"
         ;;
+    polkit-agent)
+        # doc_lock_and_prompts.md, LP11, and doc_accessibility.md, AX11 and AX13: the dialog of
+        # polkit_agent_session.py, an alert dialog described by the action's message, with 5
+        # interactive widgets: the identity drop-down, the password field, Details, Cancel and
+        # Authenticate. atspi_check.py fails a password field that gives out more than the
+        # invisible character. It has no GTK version, so the reference is its own first run under
+        # athanor-sulphur: copy <out>/atspi-polkit-agent[-it].json into golden/atspi/ to record it
+        # again.
+        # Under athanor-sulphur alone, whose allow-list grants the agent its layer.
+        export RIG_COMPOSITOR=athanor
+        require athanor-polkit-agent build-polkit-agent
+        require athanor-sulphur build-compositor
+        in_rig "$(rig_image)" "${with_account[@]}" env "${lang[@]}" RIG_SETTLE=6 \
+            ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/atspi-polkit-agent${3:+-$3}.json" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-polkit-agent 5" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-polkit-agent -- \
+            bash -c "$enable && exec python3 -B /repo/forge/test/shell/polkit_agent_session.py"
+        surface_not_closed atspi polkit-agent atspi-polkit-agent
+        in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
+            "/repo/forge/test/shell/golden/atspi/atspi-polkit-agent${3:+-$3}.json" "/out/atspi-polkit-agent${3:+-$3}.json"
+        ;;
     control-center)
         # One tree per page, read with the control center opened on it by Show(page) as the
         # bar's button and the shell do (cc_show.py), against system_fixtures.py: the panel
@@ -1787,9 +1839,10 @@ orca)
     bar | bar-*) component=athanor-bar ;;
     launcher) component=athanor-launcher ;;
     library) component=athanor-library ;;
+    polkit-agent) component=athanor-polkit-agent ;;
     greeter) component=athanor-greeter-ui ;;
     control-center) component=athanor-control-center ;;
-    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'library', 'greeter' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
+    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'library', 'polkit-agent', 'greeter' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
     esac
     unit=
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
@@ -1996,6 +2049,22 @@ orca)
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
         surface_not_closed orca library orca-library
         ;;
+    polkit-agent)
+        # The dialog opens with the focus in the password field: Shift+Tab goes back to the
+        # identity drop-down, Tab to the field again, then Details and Cancel (doc_lock_and_prompts.md
+        # LP11, doc_accessibility.md AX11). The reference is the agent's own first transcript, as
+        # it has no GTK version: copy <out>/orca-polkit-agent[-it].txt into golden/orca/ to record
+        # it again.
+        # Under athanor-sulphur alone, whose allow-list grants the agent its layer.
+        export RIG_COMPOSITOR=athanor
+        require athanor-polkit-agent build-polkit-agent
+        require athanor-sulphur build-compositor
+        in_rig "$(rig_image)" "${with_account[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+            RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript shift+Tab Tab*3" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-polkit-agent -- \
+            bash -c "$enable && exec python3 -B /repo/forge/test/shell/polkit_agent_session.py"
+        surface_not_closed orca polkit-agent orca-polkit-agent
+        ;;
     greeter)
         # The card of the rig's one account opens with the password focused. Seven controls are
         # focusable: Back to the list, the password, Sign in, High contrast, Suspend, Restart,
@@ -2148,6 +2217,27 @@ build-lock)
                  && cargo test --locked -p athanor-lock \
                  && cargo build --release --locked -p athanor-lock \
                  && install -m 0755 /out/target/release/athanor-lock /out/bin/'
+    ;;
+build-polkit-agent)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --locked -p athanor-polkit-agent --all-targets -- -D warnings \
+                 && cargo test --locked -p athanor-polkit-agent \
+                 && cargo build --release --locked -p athanor-polkit-agent \
+                 && install -m 0755 /out/target/release/athanor-polkit-agent /out/bin/'
+    ;;
+polkit-agent-e2e)
+    # doc_lock_and_prompts.md LP11 and LP18 step 5: the agent as the image runs it, under the
+    # compositor whose allow-list grants it the overlay layer, against fakes of logind, polkitd
+    # and polkit's helper at their real paths (polkit_agent_e2e.py). The scene's own client only
+    # holds the scene open.
+    require athanor-polkit-agent build-polkit-agent
+    require athanor-sulphur build-compositor
+    RIG_COMPOSITOR=athanor in_rig "$(rig_image)" "${with_account[@]}" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/polkit_agent_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 polkit-agent-e2e -- sleep 600
     ;;
 build-switcher)
     mkdir -p "$out/bin" "$out/target"
