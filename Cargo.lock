@@ -887,6 +887,7 @@ dependencies = [
 name = "athanor-sulphur-client"
 version = "1.0.0"
 dependencies = [
+ "athanor-i18n",
  "athanor-layout",
  "athanor-style",
  "bitflags",
