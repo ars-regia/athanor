@@ -640,6 +640,62 @@ fn a_workspace_with_two_windows_is_captured() {
     run.stop();
 }
 
+/// OV32's fixture test (doc_overview.md): the active workspace captured while the overview is
+/// shown, an opaque red layer surface over the whole output, holds its windows and not one pixel of
+/// the overview, which the output itself shows.
+#[test]
+fn a_workspace_captured_while_the_overview_is_shown_holds_no_layer_pixel() {
+    use zwlr_layer_surface_v1::Anchor;
+    const RED: [u8; 4] = [0, 0, 255, 255];
+    let mut run = Running::start(None);
+    let (mut local, manager) = overview(&mut run);
+    let (_app, green, blue) = two_windows(&mut run, &mut local);
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let shm: wl_shm::WlShm = local.bind(1);
+    let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = local.bind(4);
+    let qh = local.queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    let layer = shell.get_layer_surface(
+        &surface,
+        None,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        "athanor-overview".into(),
+        &qh,
+        (),
+    );
+    layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+    assert!(local.answer(&mut run, &surface), "the overview is configured");
+    let (serial, width, height) = local.client.layer_configure.expect("a configure");
+    layer.ack_configure(serial);
+    let (width, height) = (
+        i32::try_from(width).expect("a width"),
+        i32::try_from(height).expect("a height"),
+    );
+    let (buffer, _) = local.buffer(&shm, width, height, RED);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    local.roundtrip(&mut run);
+    let screen = run.state.capture(0).expect("frame of output 0");
+    assert!(
+        screen.as_chunks::<4>().0.iter().all(|&[r, g, b, _]| [r, g, b] == [255, 0, 0]),
+        "the overview covers the output"
+    );
+    let handles = local.handles(&mut run, 0);
+
+    let frame = captured_workspace(&mut local, &mut run, &manager, &handles[0], 0);
+    let output = OUTPUTS[0].width;
+    let (gx, gy) = centre(&run, &green, 0);
+    let (bx, by) = centre(&run, &blue, 0);
+    assert_eq!(pixel(&frame, output, gx, gy), GREEN, "the green window");
+    assert_eq!(pixel(&frame, output, bx, by), BLUE, "the blue window");
+    assert_eq!(pixel(&frame, output, 5, 795), [0; 4], "transparent where no window is");
+    assert!(
+        !frame.as_chunks::<4>().0.contains(&RED),
+        "no pixel of the overview"
+    );
+    run.stop();
+}
+
 /// An inactive workspace is captured with its windows at the places they keep; the active
 /// workspace's frame no longer holds the window moved there.
 #[test]
