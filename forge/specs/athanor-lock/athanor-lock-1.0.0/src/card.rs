@@ -7,7 +7,7 @@
 //! Suspend acts at once; Restart and Power Off ask in place first (LP6).
 
 use athanor_sal::{Align, FieldAidNames, IconTheme, Image, Kind, TextStyle, Ui, WidgetId, Wrap};
-use athanor_style::sal::size;
+use athanor_style::sal::{size, Step};
 use athanor_style::variant::Variant;
 use athanor_trust_state::Badge;
 
@@ -139,7 +139,7 @@ impl Card {
 }
 
 /// A text at the type step `step`.
-pub fn style(step: size::Step) -> TextStyle {
+pub fn style(step: Step) -> TextStyle {
     TextStyle {
         scale: step.scale,
         weight: step.weight,

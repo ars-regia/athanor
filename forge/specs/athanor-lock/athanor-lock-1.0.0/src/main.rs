@@ -36,9 +36,6 @@ fn main() -> ExitCode {
         );
     }
     athanor_lock::i18n::init();
-    // What the lock shows of its user, read once while the files are within reach: the variant
-    // of the user's appearance, never its accent, and the name from the passwd entry (LP6).
-    let face = Face::new(athanor_lock::look::variant(), Account::of_this_user());
     // Before any other thread, and failing closed: the lock never runs unconfined (LP15).
     if let Err(error) = confine(std::env::var_os("XDG_RUNTIME_DIR").as_deref()) {
         eprintln!(
@@ -46,6 +43,10 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    // What the lock shows of its user, read once: the variant of the user's appearance, never
+    // its accent, and the name from the passwd entry (LP6, LP14). After the confinement, which
+    // leaves reads open: GSettings starts GIO's threads, and they inherit it.
+    let face = Face::new(athanor_lock::look::variant(), Account::of_this_user());
     let (source, ping, watch) = match Source::new() {
         Ok(source) => source,
         Err(error) => {
