@@ -1656,7 +1656,9 @@ atspi)
         # (doc_own_stack.md, the dock plan), whose transcript must hold all the GTK dock's holds.
         # Under athanor-sulphur 2: decision 28 hides workspaces (#835) and applications (#836).
         # To record it again, copy <out>/atspi-dock[-it].json of a GTK run into golden/atspi/.
-        transcript=atspi-dock${3:+-$3}.json widgets=4 own=()
+        # athanor-sal's dock writes atspi-toolkit-dock[-it].json, which must also hold its own
+        # reference of that name, recorded under cosmic-comp as the GTK dock's (dock plan task 7).
+        transcript=atspi-${dock_tag}dock${3:+-$3}.json widgets=4 own=()
         if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=2 own=(--own-compositor - visible "${3:-en}"); fi
         seed_bar "$out/seed-atspi-dock" float top visible light
         atspi_variant "$out/seed-atspi-dock"
@@ -1667,7 +1669,11 @@ atspi)
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --client $(printf %q "$dock_bin") ${session_unit[*]}"
         surface_not_closed atspi dock atspi-dock
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
-            "/repo/forge/test/shell/golden/atspi/$transcript" "/out/$transcript" "${own[@]}"
+            "/repo/forge/test/shell/golden/atspi/atspi-dock${3:+-$3}.json" "/out/$transcript" "${own[@]}"
+        if [ -n "$dock_tag" ]; then
+            in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
+                "/repo/forge/test/shell/golden/atspi/$transcript" "/out/$transcript" "${own[@]}"
+        fi
         ;;
     launcher)
         # 1 interactive widget by atspi_check.py's list of roles: the entry, named "Search".
@@ -1860,7 +1866,10 @@ orca)
         # round to the test window. KP_Enter, "where am I", is Orca's own command, which reaches
         # Orca through the keyboard monitor; orca_dock.py fails the walk when Orca does not answer.
         # The toolkit dock's transcript sits beside the GTK dock's under its own name, in the
-        # same artifact, and holds the GTK dock's reference.
+        # same artifact, and holds the GTK dock's reference and its own, golden/orca/
+        # orca-toolkit-dock[-it].txt, recorded under athanor-sulphur less Orca's key echoes and
+        # compared there only, without the exemptions of decision 28, as it holds no hidden
+        # button (dock plan task 7).
         transcript=orca-${dock_tag}dock${3:+-$3}.txt
         seed_bar "$out/seed-orca-dock" float top visible light
         walk=(Tab*9 shift+F10 Down*4 Escape)
@@ -2019,6 +2028,10 @@ orca)
     esac
     in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/orca_compare.py \
         "/repo/forge/test/shell/golden/orca/$reference" "/out/$transcript" "${own[@]}"
+    if [ "$2" = dock ] && [ -n "$dock_tag" ] && [ -n "$unit" ]; then
+        in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/orca_compare.py \
+            "/repo/forge/test/shell/golden/orca/$transcript" "/out/$transcript"
+    fi
     ;;
 measure-chooser)
     # doc_own_stack.md, T1 task 7: the GTK chooser and athanor-sal's, with vello_cpu and with

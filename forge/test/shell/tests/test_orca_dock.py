@@ -14,7 +14,7 @@ import orca_dock
 class SpokenByTheDockTest(unittest.TestCase):
     def test_only_the_window_announcement_is_dropped(self):
         dock = ["CC Window: cc-window-1 collapsed button.", "cc-window-1 button.", "collapsed"]
-        window = ["cc-window-1", "cc-window-1 frame", "cc-window-1 cornice"]
+        window = ["cc-window-1", "cc-window-1 frame", "cc-window-1 cornice", "cc-window-2"]
         self.assertEqual(orca_dock.spoken_by_the_dock(dock + window), dock)
 
 

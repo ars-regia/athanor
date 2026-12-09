@@ -9,10 +9,12 @@ cosmic-comp gives the keyboard to a top-layer surface with on-demand interactivi
 it maps (`Shell::map_layer`), and the rig has no pointer to click it, so a dock mapped after
 the windows is the only way it holds the focus Orca walks from.
 
-After the walk it drops from the transcript the test window's own announcement: when the
+After the walk it drops from the transcript the test windows' own announcements: when the
 last popup of a grab closes, cosmic-comp 1.10 hands the keyboard to the workspace's window,
 not to the dock that opened the menu (`refresh_focus`, #614), and Orca names the window,
-with or without its role depending on timing. That line is the compositor's, not the dock's.
+with or without its role depending on timing; and under athanor-sulphur Orca names the
+second app's window when it starts, before Ctrl+Alt+Tab reaches the dock, the GTK dock's walk
+as the toolkit dock's. Those lines are the windows', not the dock's.
 
 The transcript is compared with golden/orca/ under its own name, but for the toolkit dock's,
 orca-toolkit-dock[-it].txt, which holds the GTK dock's, orca-dock[-it].txt.
@@ -31,11 +33,11 @@ MINIMISED = re.compile("cc-window-2")
 # Orca's echo of a key is one word, as "enter" (capitalised in some catalogues).
 ECHO = re.compile(r"[^\W\d_]+")
 GOLDEN = Path(__file__).resolve().parent / "golden" / "orca"
-WINDOW_FOCUSED = re.compile(r"cc-window-1(?: frame| cornice)?")
+WINDOW_FOCUSED = re.compile(r"cc-window-[12](?: frame| cornice)?")
 
 
 def spoken_by_the_dock(lines):
-    """`lines` without the test window's announcement after the menu closes."""
+    """`lines` without the test windows' announcements."""
     return [line for line in lines if not WINDOW_FOCUSED.fullmatch(line)]
 
 

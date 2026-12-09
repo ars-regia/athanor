@@ -82,10 +82,10 @@ GTK goes; GLib and GIO stay. The launch path (`launch.rs`: `gio::AppInfo`, `Desk
 
 ### Task 7: Orca and AT-SPI
 
-- [ ] Record the toolkit dock's transcripts with the walk of task 1, in English and in Italian.
-- [ ] Compare per element: name, role, state, value. AX7: the dock takes part in the Ctrl+Alt+Tab cycle and Escape returns the focus.
-- [ ] Every AccessKit gap met goes upstream first, as T1's did, and is listed with its issue.
-- [ ] Check: `orca_compare.py` and `atspi_compare.py` find nothing missing from the GTK references.
+- [x] Record the toolkit dock's transcripts with the walk of task 1, in English and in Italian.
+- [x] Compare per element: name, role, state, value. AX7: the dock takes part in the Ctrl+Alt+Tab cycle and Escape returns the focus.
+- [x] Every AccessKit gap met goes upstream first, as T1's did, and is listed with its issue.
+- [x] Check: `orca_compare.py` and `atspi_compare.py` find nothing missing from the GTK references.
 
 ### Task 8: measurements
 
