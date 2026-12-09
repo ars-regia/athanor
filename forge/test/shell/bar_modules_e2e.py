@@ -499,6 +499,13 @@ def bluetooth(ctx):
     check("the switch shows it off", wait_for(power_off, 5))
     press_again(power)
     check("and on again", wait_for(lambda: adapter("Powered") is True, 5))
+    # The mock says Powered before the bar shows it: the bar then reopens its popover at the size
+    # of the rows it shows again. The requests below start once it has, so that a read after
+    # them sees the popover they leave, not the one the power switch is still replacing (#1580).
+    check(
+        "the reopened popover shows the devices again",
+        wait_for(lambda: buttons(app, Atspi, "Headphones, connected"), 5),
+    )
 
     # Requests the person did not start from the bar (maintainer decision D8): rejected by the
     # agent before anything shows, and no open popover closes.
