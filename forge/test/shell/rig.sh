@@ -1864,7 +1864,8 @@ orca)
         # Under athanor-sulphur a layer surface takes the keyboard on a click or on
         # Ctrl+Alt+Tab (AX7), not when it maps, so the walk starts with that key. The dock shows
         # four buttons there (Workspaces and Applications are hidden, decision 28): Tab*6 goes
-        # round to the test window. KP_Enter, "where am I", is Orca's own command, which reaches
+        # round to the test window, and orca_dock.py fails the walk unless the first button
+        # Orca says after Escape is the one whose menu closed. KP_Enter, "where am I", is Orca's own command, which reaches
         # Orca through the keyboard monitor; orca_dock.py fails the walk when Orca does not answer.
         # The toolkit dock's transcript sits beside the GTK dock's under its own name, in the
         # same artifact, and holds the GTK dock's reference and its own, golden/orca/

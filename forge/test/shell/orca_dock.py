@@ -33,6 +33,9 @@ MINIMISED = re.compile("cc-window-2")
 # Orca's echo of a key is one word, as "enter" (capitalised in some catalogues).
 ECHO = re.compile(r"[^\W\d_]+")
 GOLDEN = Path(__file__).resolve().parent / "golden" / "orca"
+# Orca's echo of Escape, in English and in Italian, and of F10, in both.
+ESCAPE = {"escape", "esc"}
+F10 = "F10"
 WINDOW_FOCUSED = re.compile(r"cc-window-[12](?: frame| cornice)?")
 
 
@@ -64,6 +67,26 @@ def answered_a_command(lines, reference, size=3):
         and lines[at - size : at] == lines[at + 1 : at + 1 + size]
         for at in range(size + 1, len(lines) - size)
     )
+
+
+def focus_returned(lines, reference, size=3):
+    """Whether Escape gave the keyboard back to the button whose menu Shift+F10 opened (AX7):
+    the `size` lines Orca said for the button just before the echo of F10, all of them lines of
+    `reference`, are the first lines of the reference it says after the echo of Escape that
+    follows. A line the reference does not hold, as the toolkit dock's surface name or a
+    window's, is passed over; a line of another button, or of the menu, fails.
+
+    `size` is the three lines of the cc-window-1 button the walk opens the menu of, as in
+    answered_a_command."""
+    if F10 not in lines:
+        return False
+    opened = len(lines) - 1 - lines[::-1].index(F10)
+    closed = next((at for at in range(opened + 1, len(lines)) if lines[at] in ESCAPE), None)
+    if closed is None or opened < size:
+        return False
+    button = lines[opened - size : opened]
+    said = [line for line in lines[closed + 1 :] if line in reference]
+    return all(line in reference for line in button) and said[:size] == button
 
 
 def prepare(Atspi, name, started):
@@ -146,6 +169,15 @@ def main(argv):
         reference = set(golden.read_text(encoding="utf-8").splitlines())
         if "KP_Enter" in walk and not answered_a_command(spoken, reference):
             print("FAIL Orca did not answer KP_Enter, 'where am I'", file=sys.stderr)
+            status = 1
+        # Under cosmic-comp the keyboard goes to the window when the menu closes (#614).
+        if (
+            "Escape" in walk
+            and orca_walk.under_athanor()
+            and not focus_returned(spoken, reference)
+        ):
+            print("FAIL after Escape Orca did not say the button whose menu closed (AX7)",
+                  file=sys.stderr)
             status = 1
         transcript.write_text(
             "".join(f"{line}\n" for line in spoken_by_the_dock(spoken)), encoding="utf-8"
