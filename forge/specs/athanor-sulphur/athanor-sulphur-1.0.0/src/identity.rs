@@ -926,8 +926,10 @@ mod tests {
     /// center only draw on the overlay layer; athanor-idle blanks the outputs and draws its fade
     /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
     /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; then the
-    /// window switcher, which lists and activates windows (doc_overview.md, OV26); last the lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 14] = [
+    /// window switcher, which lists and activates windows (doc_overview.md, OV26); the overview,
+    /// which also captures them and controls and captures the workspaces (OV31, OV32); last the
+    /// lock.
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 15] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1031,6 +1033,20 @@ mod tests {
                 "ext_foreign_toplevel_list_v1",
                 "athanor_toplevel_manager_v1",
                 "athanor_toplevel_actions_v1",
+            ],
+        ),
+        (
+            "athanor-overview",
+            "athanor-overview.service",
+            &[
+                "zwlr_layer_shell_v1",
+                "ext_foreign_toplevel_list_v1",
+                "athanor_toplevel_manager_v1",
+                "athanor_toplevel_actions_v1",
+                "ext_workspace_manager_v1",
+                "athanor_workspace_manager_v1",
+                "ext_foreign_toplevel_image_capture_source_manager_v1",
+                "ext_image_copy_capture_manager_v1",
             ],
         ),
         (
