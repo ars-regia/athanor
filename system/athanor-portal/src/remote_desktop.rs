@@ -165,7 +165,11 @@ impl Sessions {
         if self.sessions.contains_key(handle) {
             return Err(format!("{handle} exists already"));
         }
-        self.created += 1;
+        // A generation reused would let a late answer reach a session created again.
+        self.created = self
+            .created
+            .checked_add(1)
+            .ok_or_else(|| "no session generation is left".to_owned())?;
         self.sessions.insert(
             handle.to_owned(),
             Session {
@@ -312,6 +316,14 @@ mod tests {
 
     const H: &str = "/org/freedesktop/portal/desktop/session/1_1/a";
     const APP: &str = "org.example.Remote";
+
+    #[test]
+    fn create_refuses_once_the_generations_run_out() {
+        let mut sessions = Sessions::new();
+        sessions.created = u64::MAX;
+        assert!(sessions.create(H, APP, "name").is_err());
+        assert!(sessions.of(H, APP).is_err(), "nothing inserted");
+    }
 
     #[test]
     fn requested_types_default_to_all_and_refuse_zero_or_unknown_bits() {
