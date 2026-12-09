@@ -1,7 +1,6 @@
 //! What every dock does before it draws (doc_bar.md, BR7; doc_shell.md SH8): the journal,
 //! `--record-exit` and the crash-loop record, the layout's source and the favourites file,
-//! Landlock with the dock's write list, and the translations. The GTK dock and the
-//! toolkit dock share it, so their inputs and their confinement stay one.
+//! Landlock with the dock's write list, and the translations.
 
 use std::env;
 use std::path::{Path, PathBuf};

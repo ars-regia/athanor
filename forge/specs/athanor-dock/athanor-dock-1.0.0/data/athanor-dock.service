@@ -23,9 +23,7 @@ Restart=on-failure
 # and leaves the unit failed until the next login.
 RestartSec=100ms
 Slice=session.slice
-# SH4: the layer surfaces are drawn with Cairo, on every GPU.
-Environment=GSK_RENDERER=cairo
-# GTK's and fontconfig's caches, inside the Landlock ruleset (BR1).
+# fontconfig's cache, inside the Landlock ruleset (BR1).
 Environment=XDG_CACHE_HOME=%C/athanor-dock
 CacheDirectory=athanor-dock
 # Budget 48 MB PSS at rest (doc_bar.md, section 5, item 17). MemoryHigh throttles well above
@@ -42,7 +40,7 @@ MemoryMax=144M
 # "dconf" because the dock reads the appearance through GSettings, which maps dconf's
 # shared-memory flag beneath %t/dconf read-write to learn that a key changed, as
 # xdg-desktop-portal-athanor.service explains; without it the dock never sees a new scheme.
-# Landlock grants the same path (main.rs).
+# Landlock grants the same path (start.rs).
 RuntimeDirectory=athanor-dock athanor dconf
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
