@@ -13,7 +13,7 @@ athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", d
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
 athanor-search = { path = "../../../../system/athanor-search" }
-athanor-style = { path = "../../../../system/athanor-style", default-features = false }
+athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["gsettings"] }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 gio = { workspace = true }
 gio-unix = { workspace = true }
