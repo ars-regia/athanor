@@ -2,8 +2,8 @@
 # version 580.196.07
 # repository https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/
 6d217253d08c3b63ae7eb429325fa9687c45897fe8ce8f4d23c19a0357f7d849  https://download1.rpmfusion.org/nonfree/fedora/releases/45/Everything/x86_64/os/Packages/n/nvidia-settings-580xx-580.196.07-1.fc45.x86_64.rpm
-6f96c1d4ba4baff3bf789ef2c8996efb490ef71e118dd61a00b007504afae991  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/n/nvidia-modprobe-620.73.04-1.fc45.x86_64.rpm
-48820fdb4ada92f8c70e66f36414ca6fa0ccf0dc823d8532ccc827d70cdef722  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/n/nvidia-persistenced-620.73.04-1.fc45.x86_64.rpm
+46e6c579226e707f2eaea58d534616fba20478cc4a057263b44c718c6bd51bfd  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/n/nvidia-modprobe-620.85.02-1.fc45.x86_64.rpm
+366b437a16956a049ec2791aded6632eba593b0736d6a1696fd8a0eb72d1efa0  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/n/nvidia-persistenced-620.85.02-1.fc45.x86_64.rpm
 4acdf730eec97d72601ee60d471b33e862a80b9a4befec000d7624eb8cfbd080  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-580.196.07-2.fc45.x86_64.rpm
 dbd2ebaf5b600c7c62b544b4f865d2e311122df2e87c0dabe19ceeea4fdb4a36  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-cuda-580.196.07-2.fc45.x86_64.rpm
 1c742a034b9e4664074397ad3873f81cdf51589db63f9c48d1a35d73755c5990  https://download1.rpmfusion.org/nonfree/fedora/updates/45/x86_64/x/xorg-x11-drv-nvidia-580xx-cuda-libs-580.196.07-2.fc45.x86_64.rpm
