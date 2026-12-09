@@ -142,11 +142,15 @@ mod tests {
                 accent: Accent::Green,
                 ..Appearance::default()
             };
-            assert_ne!(
-                sal::palette(&chosen).acc,
-                palette(variant).acc,
-                "{variant:?}"
-            );
+            // High contrast has one accent, whatever the user chose: there the test shows only
+            // that the lock's is the factory's.
+            if !variant.is_high_contrast() {
+                assert_ne!(
+                    sal::palette(&chosen).acc,
+                    palette(variant).acc,
+                    "{variant:?}"
+                );
+            }
             let factory = sal::palette(&Appearance {
                 accent: Appearance::default().accent,
                 ..chosen
