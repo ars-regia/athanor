@@ -107,7 +107,7 @@ class GoldenReportTest(unittest.TestCase):
         self.assertNotIn("polkit-agent", wanted)
         self.assertEqual(
             set(wanted),
-            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "greeter"}) | {"layout"},
+            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "settings-accessibility", "greeter"}) | {"layout"},
         )
         found = gr.expected(wanted)
         self.assertEqual(len(found), len({tag for _, tag in found}))

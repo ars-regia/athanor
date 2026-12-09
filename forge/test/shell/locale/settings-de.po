@@ -1,0 +1,138 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-settings test catalog\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "Search settings"
+msgstr "Einstellungen durchsuchen"
+
+msgid "Pages"
+msgstr "Seiten"
+
+msgid "System"
+msgstr "System"
+
+msgid "Accessibility"
+msgstr "Barrierefreiheit"
+
+msgid "About"
+msgstr "Info"
+
+msgid "Always show the accessibility menu"
+msgstr "Menü für Barrierefreiheit immer anzeigen"
+
+msgid "Keep the menu in the bar when no aid is on"
+msgstr "Das Menü in der Leiste behalten, auch wenn keine Hilfe aktiv ist"
+
+msgid "Seeing"
+msgstr "Sehen"
+
+msgid "Screen reader"
+msgstr "Bildschirmleser"
+
+msgid "Read the screen aloud"
+msgstr "Den Bildschirminhalt vorlesen"
+
+msgid "Magnifier"
+msgstr "Bildschirmlupe"
+
+msgid "Zoom in and out with Super+= and Super+-"
+msgstr "Mit Super+= und Super+- vergrößern und verkleinern"
+
+msgid "High contrast"
+msgstr "Hoher Kontrast"
+
+msgid "Text size"
+msgstr "Schriftgröße"
+
+msgid "Default"
+msgstr "Standard"
+
+msgid "Medium"
+msgstr "Mittel"
+
+msgid "Large"
+msgstr "Groß"
+
+msgid "Larger"
+msgstr "Größer"
+
+msgid "Largest"
+msgstr "Am größten"
+
+msgid "Cursor size"
+msgstr "Zeigergröße"
+
+msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
+msgstr "Anwendungen übernehmen die Größe sofort; der Zeiger, den die Arbeitsumgebung zeichnet, ändert sich bei der nächsten Anmeldung"
+
+msgid "Reduce motion"
+msgstr "Bewegung reduzieren"
+
+msgid "Nothing moves, blinks or slides"
+msgstr "Nichts bewegt sich, blinkt oder gleitet"
+
+msgid "Status shapes"
+msgstr "Statusformen"
+
+msgid "Show a state with a shape as well as a colour"
+msgstr "Einen Zustand zusätzlich zur Farbe mit einer Form anzeigen"
+
+msgid "Typing"
+msgstr "Tippen"
+
+msgid "On-screen keyboard"
+msgstr "Bildschirmtastatur"
+
+msgid "Type with a keyboard on screen"
+msgstr "Mit einer Tastatur auf dem Bildschirm tippen"
+
+msgid "Sticky keys"
+msgstr "Einrastende Tasten"
+
+msgid "Press the keys of a shortcut one at a time"
+msgstr "Die Tasten eines Tastenkürzels nacheinander drücken"
+
+msgid "Slow keys"
+msgstr "Tastenverzögerung"
+
+msgid "A key types only once it has been held"
+msgstr "Eine Taste schreibt erst, wenn sie gehalten wurde"
+
+msgid "Slow keys delay"
+msgstr "Verzögerung der Tastenverzögerung"
+
+msgid "In milliseconds"
+msgstr "In Millisekunden"
+
+msgid "Bounce keys"
+msgstr "Springende Tasten"
+
+msgid "Ignore a key pressed again at once"
+msgstr "Eine sofort erneut gedrückte Taste ignorieren"
+
+msgid "Bounce keys delay"
+msgstr "Verzögerung der springenden Tasten"
+
+msgid "Repeat delay"
+msgstr "Verzögerung der Tastenwiederholung"
+
+msgid "Repeat rate"
+msgstr "Geschwindigkeit der Tastenwiederholung"
+
+msgid "Set on the Keyboard page"
+msgstr "Wird auf der Seite Tastatur eingestellt"
+
+msgid "{} ms"
+msgstr "{} ms"
+
+msgid "{} per second"
+msgstr "{} pro Sekunde"
