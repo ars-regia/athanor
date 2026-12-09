@@ -11,9 +11,11 @@ use athanor_sal::{render_configured, Ui};
 use athanor_style::sal::hearth;
 use athanor_style::variant::Variant;
 
-/// Off a disc's edge, a channel may differ by one level: Sal mixes the palette's 8-bit colours,
-/// the generator the tokens' own.
-const LEVEL: u8 = 1;
+/// Off a disc's edge, a channel may differ by two levels: Sal mixes the palette's 8-bit colours
+/// in its 8-bit pipeline, the generator the tokens' own in floating point. Measured on
+/// 2026-12-09: at most one level in light and two in dark, where a shape that moved by a pixel
+/// would differ by tens.
+const LEVEL: u8 = 2;
 /// Within a pixel of a disc's edge, the two smooth the edge each their own way.
 const EDGE: u8 = 48;
 
