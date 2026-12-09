@@ -35,6 +35,9 @@ GOLDEN = Path(__file__).resolve().parent / "golden" / "orca"
 # Orca's echo of Escape, in English and in Italian, and of F10, in both.
 ESCAPE = {"escape", "esc"}
 F10 = "F10"
+# The dock surface's name, in every language: Orca says it when the focus comes back to the
+# surface, before the button that holds it.
+SURFACE = "Dock"
 WINDOW_FOCUSED = re.compile(r"cc-window-[12](?: frame| cornice)?")
 
 
@@ -72,7 +75,8 @@ def focus_returned(lines, reference, size=3):
     """Whether Escape gave the keyboard back to the button whose menu Shift+F10 opened (AX7):
     the `size` lines Orca said for the button just before the echo of F10, all of them lines of
     `reference`, are the first lines of the reference it says after the echo of Escape that
-    follows. A line the reference does not hold, as a window's, is passed over; a line of another button, or of the menu, fails.
+    follows. A line the reference does not hold, as a window's, and the surface's name are
+    passed over; a line of another button, or of the menu, fails.
 
     `size` is the three lines of the cc-window-1 button the walk opens the menu of, as in
     answered_a_command."""
@@ -83,7 +87,7 @@ def focus_returned(lines, reference, size=3):
     if closed is None or opened < size:
         return False
     button = lines[opened - size : opened]
-    said = [line for line in lines[closed + 1 :] if line in reference]
+    said = [line for line in lines[closed + 1 :] if line in reference and line != SURFACE]
     return all(line in reference for line in button) and said[:size] == button
 
 

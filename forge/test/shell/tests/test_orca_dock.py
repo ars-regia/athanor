@@ -20,6 +20,10 @@ class FocusReturnedTest(unittest.TestCase):
         spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "Dock", "cc-window-1", *self.BUTTON]
         self.assertTrue(orca_dock.focus_returned(spoken, self.REFERENCE))
 
+    def test_the_surface_name_is_passed_over_though_the_reference_holds_it(self):
+        spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "Dock", *self.BUTTON]
+        self.assertTrue(orca_dock.focus_returned(spoken, {*self.REFERENCE, "Dock"}))
+
     def test_italian_echo_of_escape(self):
         spoken = ["tab", *self.BUTTON, *self.MENU, "esc", *self.BUTTON]
         self.assertTrue(orca_dock.focus_returned(spoken, self.REFERENCE))
