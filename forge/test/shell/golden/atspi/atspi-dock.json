@@ -3,15 +3,19 @@
   "depth": 0,
   "role": "application",
   "name": "athanor-dock",
+  "description": "",
   "states": [],
-  "value": ""
+  "value": "",
+  "toolkit": "athanor-sal 0.1.0"
  },
  {
   "depth": 1,
   "role": "frame",
-  "name": "",
+  "name": "Dock",
+  "description": "",
   "states": [
    "active",
+   "enabled",
    "sensitive",
    "showing",
    "visible"
@@ -20,43 +24,11 @@
  },
  {
   "depth": 2,
-  "role": "grouping",
-  "name": "",
-  "states": [
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 3,
-  "role": "panel",
-  "name": "",
-  "states": [
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 4,
-  "role": "panel",
-  "name": "",
-  "states": [
-   "horizontal",
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 5,
   "role": "button",
   "name": "Launcher",
+  "description": "Launcher",
   "states": [
+   "enabled",
    "focusable",
    "focused",
    "sensitive",
@@ -66,10 +38,12 @@
   "value": ""
  },
  {
-  "depth": 5,
+  "depth": 2,
   "role": "button",
   "name": "Workspaces",
+  "description": "Workspaces",
   "states": [
+   "enabled",
    "focusable",
    "sensitive",
    "showing",
@@ -78,22 +52,12 @@
   "value": ""
  },
  {
-  "depth": 5,
-  "role": "panel",
-  "name": "",
-  "states": [
-   "horizontal",
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 6,
+  "depth": 2,
   "role": "button",
   "name": "COSMIC Settings",
+  "description": "COSMIC Settings",
   "states": [
+   "enabled",
    "expandable",
    "focusable",
    "has-popup",
@@ -104,33 +68,13 @@
   "value": ""
  },
  {
-  "depth": 7,
-  "role": "image",
-  "name": "",
-  "states": [
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 5,
+  "depth": 2,
   "role": "button",
   "name": "Applications",
+  "description": "Applications",
   "states": [
+   "enabled",
    "focusable",
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 3,
-  "role": "panel",
-  "name": "",
-  "states": [
    "sensitive",
    "showing",
    "visible"
