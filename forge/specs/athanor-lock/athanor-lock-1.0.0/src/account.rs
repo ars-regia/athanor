@@ -55,9 +55,10 @@ impl Account {
 
 /// `text` on one line, trimmed, with no control or invisible character, and cut to `most`
 /// cells, the last an ellipsis when it was longer. A character before U+1100, the Latin, Greek,
-/// Cyrillic and other narrow scripts, takes one cell; any later one, ideographs and emoji
-/// included, two; the wide ligatures of U+FDF0 to U+FDFF four. A cell is a character of the
-/// width of `W` or narrower, so the bound holds in pixels, not only in characters.
+/// Cyrillic and other narrow scripts, and the general punctuation take one cell; any later one,
+/// ideographs and emoji included, two; the word ligatures of U+FDF0 to U+FDFF twelve, since
+/// U+FDFD measures about eleven `W` on the card. A cell is the width of `W` or narrower, so the
+/// bound holds in pixels, not only in characters.
 pub fn one_line(text: &str, most: usize) -> String {
     let clean: String = text
         .chars()
@@ -85,7 +86,8 @@ pub fn one_line(text: &str, most: usize) -> String {
 /// The cells `c` takes on the card ([`one_line`]).
 fn cells(c: char) -> usize {
     match c {
-        '\u{FDF0}'..='\u{FDFF}' => 4,
+        '\u{FDF0}'..='\u{FDFF}' => 12,
+        '\u{2000}'..='\u{206F}' => 1,
         '\u{1100}'..='\u{10FFFF}' => 2,
         _ => 1,
     }
@@ -144,8 +146,8 @@ mod tests {
     }
 
     #[test]
-    fn wide_characters_take_two_cells_and_wide_ligatures_four() {
-        for (wide, each) in [("\u{4E2D}", 2), ("\u{1F600}", 2), ("\u{FDFD}", 4)] {
+    fn wide_characters_take_two_cells_and_word_ligatures_twelve() {
+        for (wide, each) in [("\u{4E2D}", 2), ("\u{1F600}", 2), ("\u{FDFD}", 12)] {
             let name = Account::new(&wide.repeat(4096), "ada").name;
             let shown = name.chars().filter(|&c| c != '\u{2026}').count();
             assert_eq!(shown, (NAME_CHARS - 1) / each, "{wide}");
