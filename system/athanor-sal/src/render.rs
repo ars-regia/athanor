@@ -1174,9 +1174,8 @@ pub fn paint<C: Canvas>(
         if focus == Some(id) && ui.quiet_focus != Some(id) {
             // A list row's and a menu item's ring stays inside it, where the list's or menu's
             // edge and a scroll's viewport do not cut it. A tile's follows its larger corners.
-            let parent = ui.widgets[id].parent.map(|p| &ui.widgets[p].kind);
             let inside = matches!(ui.widgets[id].kind, Kind::ListRow(_))
-                || matches!(parent, Some(Kind::Menu));
+                || crate::focus::menu_of(ui, id).is_some();
             let (outset, radius) = if inside {
                 (-t.focus_width / 2.0 - 1.0, t.radius - 1.0)
             } else if matches!(ui.widgets[id].kind, Kind::Tile(_)) {

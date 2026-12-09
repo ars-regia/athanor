@@ -13,7 +13,7 @@
 
 Name:           greenboot-rs
 Version:        0.16.4
-Release:        %{fedora_release}.athanor3
+Release:        %{fedora_release}.athanor4
 Summary:        Generic Health Check Framework for systemd
 # Fedora's expression, from the crates it links statically.
 License:        BSD-3-Clause AND ISC AND MIT AND Unicode-DFS-2016 AND (Apache-2.0 OR BSL-1.0) AND (Apache-2.0 OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT)
@@ -161,6 +161,10 @@ fi
 %{_unitdir}/greenboot-healthcheck.service.d/10-network-online.conf
 
 %changelog
+* Wed Dec 09 2026 Athanor Forge <forge@athanor.os> - 0.16.4-0.fc45.athanor4
+- Build with serde 1.0.228: crates.io yanked serde 1.0.229, and serde_derive 1.0.228
+  brings syn 2.0.119 back into the lock.
+
 * Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 0.16.4-0.fc45.athanor3
 - Build with serde_json 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
   RUSTSEC-2026-0659 (#1820).
