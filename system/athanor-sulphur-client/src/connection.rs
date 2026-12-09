@@ -13,12 +13,14 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::ErrorKind;
+use std::net::Shutdown;
 use std::ops::RangeInclusive;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use athanor_layout::placement::Output;
 #[cfg(feature = "gtk")]
@@ -199,13 +201,37 @@ impl Client {
         Self::attach(connection.clone(), false)
     }
 
+    /// As [`Client::connect_without_workspaces`], without blocking the calling thread: the
+    /// compositor's answers are awaited on a worker thread for at most `timeout`, while the
+    /// main loop runs. A compositor that does not answer in time fails the connection and its
+    /// socket is shut down, which ends the worker's wait: `connection` is then of no use.
+    pub async fn connect_without_workspaces_async(
+        connection: &Connection,
+        timeout: Duration,
+    ) -> Result<Client, Error> {
+        let worker = connection.clone();
+        let read = gio::spawn_blocking(move || read_initial(&worker, false));
+        match glib::future_with_timeout(timeout, read).await {
+            Ok(Ok(initial)) => Self::finish(connection.clone(), initial?),
+            Ok(Err(_)) => Err(Error::Connection("the connection's worker panicked".into())),
+            Err(_) => {
+                shut_down(connection);
+                Err(Error::Connection(format!(
+                    "the compositor did not answer within {timeout:?}"
+                )))
+            }
+        }
+    }
+
     fn attach(connection: Connection, workspaces: bool) -> Result<Client, Error> {
-        let (globals, mut queue) = registry_queue_init::<State>(&connection)
-            .map_err(|err| Error::Connection(err.to_string()))?;
+        let initial = read_initial(&connection, workspaces)?;
+        Self::finish(connection, initial)
+    }
+
+    /// Attaches the queue's source to the default main context, which must be this thread's.
+    fn finish(connection: Connection, initial: Initial) -> Result<Client, Error> {
+        let (globals, queue, state) = initial;
         let qh = queue.handle();
-        let mut state = State::bind(&globals, &qh, workspaces);
-        announce(&mut queue, &mut state)?;
-        state.events.clear();
 
         // The source holds a `Weak<Inner>`, which must stay on this thread: refuse a default
         // main context that another thread owns, as glib's own `*_local` sources do.
@@ -493,6 +519,35 @@ impl Client {
         let mut queue = self.inner.queue.borrow_mut();
         let mut state = self.inner.state.borrow_mut();
         announce(&mut queue, &mut state)
+    }
+}
+
+/// The compositor's globals, the queue, and the state bound from them with its initial events
+/// read, before the queue has a source.
+type Initial = (GlobalList, EventQueue<State>, State);
+
+/// Binds what the compositor offers and reads the initial state, in blocking roundtrips on
+/// the calling thread.
+fn read_initial(connection: &Connection, workspaces: bool) -> Result<Initial, Error> {
+    let (globals, mut queue) = registry_queue_init::<State>(connection)
+        .map_err(|err| Error::Connection(err.to_string()))?;
+    let qh = queue.handle();
+    let mut state = State::bind(&globals, &qh, workspaces);
+    announce(&mut queue, &mut state)?;
+    state.events.clear();
+    Ok((globals, queue, state))
+}
+
+/// Shuts the socket down under every clone of the connection, so that a thread blocked
+/// reading it wakes to a closed socket.
+fn shut_down(connection: &Connection) {
+    let shut = connection
+        .backend()
+        .poll_fd()
+        .try_clone_to_owned()
+        .and_then(|fd| UnixStream::from(fd).shutdown(Shutdown::Both));
+    if let Err(err) = shut {
+        tracing::warn!("the compositor's socket was not shut down: {err}");
     }
 }
 
@@ -1632,5 +1687,87 @@ mod tests {
             })
             .collect();
         assert_eq!(done, [("one".to_owned(), Some(Tiling::Tiled))]);
+    }
+
+    fn connect_async(connection: &Connection) -> Result<Client, Error> {
+        glib::MainContext::default().block_on(Client::connect_without_workspaces_async(
+            connection,
+            Duration::from_secs(5),
+        ))
+    }
+
+    /// A compositor that answers: the asynchronous connection reads its globals as the
+    /// blocking one does, and binds no window global.
+    #[test]
+    fn an_answering_compositor_connects_without_blocking() {
+        let _context = crate::MAIN_CONTEXT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let offered = &[
+            crate::windows::tests::TOPLEVEL_LIST,
+            "athanor_toplevel_manager_v1",
+        ];
+        let (_connection, client, bound) =
+            crate::windows::tests::connect_with(offered, connect_async);
+        assert!(
+            client.own_compositor(),
+            "athanor_toplevel_manager_v1 is offered"
+        );
+        assert!(!client.is_closed());
+        let bound = bound.lock().expect("lock").clone();
+        assert!(
+            !bound
+                .iter()
+                .any(|i| i == crate::windows::tests::TOPLEVEL_LIST),
+            "{bound:?}"
+        );
+    }
+
+    /// A compositor that accepts the connection and never answers (#1562): the asynchronous
+    /// connection fails within its deadline while the main loop runs a timer, and shuts the
+    /// socket down, which ends the worker's wait.
+    #[test]
+    fn a_silent_compositor_fails_the_connection_in_time_while_the_loop_runs() {
+        use std::io::Read;
+        use std::time::Instant;
+
+        let _context = crate::MAIN_CONTEXT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (ours, mut theirs) = UnixStream::pair().expect("socket pair");
+        let connection = Connection::from_socket(ours).expect("connection");
+        let ticks = Rc::new(Cell::new(0u32));
+        let counted = ticks.clone();
+        let timer = glib::timeout_add_local(Duration::from_millis(10), move || {
+            counted.set(counted.get() + 1);
+            glib::ControlFlow::Continue
+        });
+        let start = Instant::now();
+        let connected = glib::MainContext::default().block_on(
+            Client::connect_without_workspaces_async(&connection, Duration::from_millis(300)),
+        );
+        let elapsed = start.elapsed();
+        timer.remove();
+        match connected {
+            Err(Error::Connection(why)) => assert!(why.contains("did not answer"), "{why}"),
+            Err(other) => panic!("not a timeout: {other}"),
+            Ok(_) => panic!("a silent compositor connected"),
+        }
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+        assert!(
+            ticks.get() > 0,
+            "the main loop ran no timer while connecting"
+        );
+        // The socket is shut down while `connection` still lives: past the requests the client
+        // sent, the compositor's end reads the end of the stream.
+        theirs
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut sent = Vec::new();
+        theirs
+            .read_to_end(&mut sent)
+            .expect("the socket is shut down");
+        assert!(!sent.is_empty(), "the client asked for the registry");
+        drop(connection);
     }
 }
