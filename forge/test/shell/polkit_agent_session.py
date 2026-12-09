@@ -9,8 +9,9 @@ The agent talks to the real paths, never overridden. On the dbus-daemon that ses
 this uid whose LockedHint is false, and org.freedesktop.PolicyKit1, whose Authority accepts the
 agent's registration and then calls the agent's BeginAuthentication, as polkitd does. A fake
 of polkit's helper listens at /run/polkit/agent-helper.socket: it reads the user and the cookie,
-asks for a password, and answers SUCCESS for PASSWORD, a test value, else PAM's error and
-FAILURE.
+asks for a password, and answers SUCCESS for PASSWORD, a test value; FAILURE after PAM's
+information LOCKOUT alone, as pam_faillock reports a lockout, for LOCKED; else FAILURE after
+PAM's error REFUSAL.
 
 The agent runs as athanor-polkit-agent.service from /usr/bin/athanor-polkit-agent (in-unit.sh),
 so the compositor grants it the overlay layer by the shipped allow-list line. The request is
@@ -40,6 +41,8 @@ AGENT_INTERFACE = "org.freedesktop.PolicyKit1.AuthenticationAgent"
 HELPER = Path("/run/polkit/agent-helper.socket")
 PASSWORD = "rigtest"
 REFUSAL = "Authentication failure"
+LOCKED = "lockedout"
+LOCKOUT = "The account is locked due to 3 failed logins."
 TIMEOUT = 20
 ACTION = "org.freedesktop.policykit.exec"
 MESSAGE = "Authentication is needed to run `/usr/bin/true' as the super user"
@@ -259,6 +262,9 @@ class Helper:
             elif answer == PASSWORD.encode() + b"\n":
                 stream.write(b"SUCCESS\n")
                 self.verdicts.append("SUCCESS")
+            elif answer == LOCKED.encode() + b"\n":
+                stream.write(f"PAM_TEXT_INFO {LOCKOUT}\nFAILURE\n".encode())
+                self.verdicts.append("FAILURE")
             else:
                 stream.write(f"PAM_ERROR_MSG {REFUSAL}\nFAILURE\n".encode())
                 self.verdicts.append("FAILURE")

@@ -8,13 +8,16 @@ real socket.
 The agent runs as athanor-polkit-agent.service from /usr/bin/athanor-polkit-agent (in-unit.sh),
 with NOTIFY_SOCKET at a datagram socket of this script's. It must show, in order:
 
-- READY=1 only after polkitd has accepted the registration, which the fake holds for 1.5 s;
+- READY=1 only after polkitd has accepted the registration, which the fake holds for 1.5 s:
+  a thread stamps each datagram as it arrives, so one sent during the hold fails the check;
 - no process of the same uid that is not its ancestor reaches its memory (D42, D47): reading
-  its /proc/<pid>/environ is refused where a dumpable control's is allowed, and PTRACE_ATTACH
-  is refused;
+  its /proc/<pid>/environ is refused where a dumpable control's is allowed. That half is the
+  proof; PTRACE_ATTACH is refused too, which Yama's scope 1 does for any sibling anyway;
 - polkitd's BeginAuthentication: an attempt with the helper for root, the identity of this
   uid, and the dialog on the accessibility bus as an alert dialog with a password field;
-- a wrong password typed through wtype: the helper's FAILURE, and the agent's alert;
+- a wrong password typed through wtype: the helper's FAILURE after PAM's error, which the
+  alert keeps; then one whose FAILURE follows PAM's information alone, as pam_faillock's
+  lockout does: the information stays and the alert says the agent's generic text;
 - the right one, after Enter starts a new attempt: the helper's SUCCESS and polkitd's call
   answered;
 - a second request dismissed with Escape: polkitd's call answered Cancelled, and the helper's
@@ -29,6 +32,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -37,8 +41,11 @@ import gi
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atspi_check import find_application, walk
 from polkit_agent_session import (
+    LOCKED,
+    LOCKOUT,
     PKEXEC,
     PASSWORD,
+    REFUSAL,
     TIMEOUT,
     Helper,
     System,
@@ -55,6 +62,7 @@ HOLD = 1.5
 WTYPE = ["/repo/forge/test/shell/in-unit.sh", "rig-wtype.service", "/usr/bin/wtype"]
 CANCELLED = "org.freedesktop.PolicyKit1.Error.Cancelled"
 FAILED = "org.freedesktop.PolicyKit1.Error.Failed"
+GENERIC = "Sorry, that did not work. Try again."
 # Run as a separate process, a sibling of the agent rather than its ancestor, as an unconfined
 # process of the same user would be: Yama's scope 1 lets an ancestor attach.
 PROBE = r"""
@@ -113,19 +121,34 @@ def not_attachable(agent):
             f"a same-uid process reached the agent: environ {environ}, PTRACE_ATTACH {attach}"
         )
     note(
-        "the agent is not dumpable: environ refused, PTRACE_ATTACH EPERM; a dumpable control's read"
+        "the agent is not dumpable: its environ refused where a dumpable control's is read;"
+        " PTRACE_ATTACH EPERM, as Yama's scope 1 answers any sibling"
     )
 
 
-def ready_after_registration(system, notify):
+class Notifications:
+    """The agent's sd_notify datagrams, each stamped by a thread as it arrives."""
+
+    def __init__(self, notify):
+        self.notify = notify
+        # (time of arrival, datagram)
+        self.received = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            datagram = self.notify.recv(4096)
+            self.received.append((time.monotonic(), datagram))
+
+
+def ready_after_registration(system, notifications):
     """READY=1 arrives once polkitd has answered the registration, never while it is held."""
     name = system.registered()
     called, answered = system.registrations[0][:2]
     if answered - called < HOLD - 0.25:
         fail(f"polkitd's hold of {HOLD} s did not hold the registration")
-    notify.settimeout(TIMEOUT)
-    datagram = notify.recv(4096)
-    received = time.monotonic()
+    until("the agent sent no notification", lambda: notifications.received)
+    received, datagram = notifications.received[0]
     if datagram != b"READY=1":
         fail(f"the first notification is {datagram!r}, not READY=1")
     if received < answered:
@@ -177,20 +200,32 @@ def authenticate(system, helper, name, Atspi):
     until("the helper did not answer the wrong password", lambda: helper.verdicts)
     if helper.verdicts != ["FAILURE"]:
         fail(f"the helper answered {helper.verdicts}")
-    until(
-        "the refusal is not shown",
-        lambda: shown(app, Atspi, "Sorry, that did not work. Try again."),
-    )
+    until("PAM's error is not shown", lambda: shown(app, Atspi, REFUSAL))
+    if shown(app, Atspi, GENERIC):
+        fail("the agent's generic text replaced PAM's error")
     if system.results["rig-cookie-1"] is not None:
         fail("a wrong password answered polkitd")
     note(
-        "a wrong password: the helper's FAILURE, the agent's alert, polkitd still waits"
+        "a wrong password: the helper's FAILURE, PAM's error kept in the alert, polkitd still waits"
+    )
+
+    press(LOCKED)
+    press("-k", "Return")
+    until(
+        "the helper did not answer the second attempt",
+        lambda: len(helper.verdicts) == 2,
+    )
+    until("the generic refusal is not shown", lambda: shown(app, Atspi, GENERIC))
+    if not shown(app, Atspi, LOCKOUT):
+        fail("PAM's information, a lockout, was cleared at the failure")
+    note(
+        "a failure after PAM's information alone: the information kept, the agent's generic alert"
     )
 
     press(PASSWORD)
     press("-k", "Return")
     result = system.answered("rig-cookie-1")
-    if helper.verdicts != ["FAILURE", "SUCCESS"] or result != "ok":
+    if helper.verdicts != ["FAILURE", "FAILURE", "SUCCESS"] or result != "ok":
         fail(f"the right password: helper {helper.verdicts}, polkitd {result}")
     note(
         "the right password: a new attempt, the helper's SUCCESS, polkitd's call answered"
@@ -200,7 +235,8 @@ def authenticate(system, helper, name, Atspi):
 def dismiss(system, helper, name, Atspi):
     system.begin(name, "rig-cookie-2", {}, [0])
     until(
-        "the agent did not start the second attempt", lambda: len(helper.attempts) == 3
+        "the agent did not start the second request's attempt",
+        lambda: len(helper.attempts) == 4,
     )
     app = dialog(Atspi)
     time.sleep(1)
@@ -210,7 +246,7 @@ def dismiss(system, helper, name, Atspi):
     result = system.answered("rig-cookie-2")
     if result != CANCELLED:
         fail(f"Escape answered polkitd {result}, not Cancelled")
-    until("the helper's connection did not close", lambda: len(helper.verdicts) == 3)
+    until("the helper's connection did not close", lambda: len(helper.verdicts) == 4)
     if helper.verdicts[-1] != "closed":
         fail(f"Escape: the helper's attempt ended {helper.verdicts[-1]}")
     note(
@@ -261,9 +297,10 @@ def main():
     Path(NOTIFY).unlink(missing_ok=True)
     notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     notify.bind(NOTIFY)
+    notifications = Notifications(notify)
     agent = start_agent(env=dict(os.environ, NOTIFY_SOCKET=NOTIFY))
     try:
-        name = ready_after_registration(system, notify)
+        name = ready_after_registration(system, notifications)
         not_attachable(agent)
         authenticate(system, helper, name, Atspi)
         dismiss(system, helper, name, Atspi)
