@@ -103,7 +103,7 @@ pub struct Widgets {
     pub info: WidgetId,
     /// The alert of PAM's errors and the agent's refusals.
     pub error: WidgetId,
-    error_text: WidgetId,
+    pub(crate) error_text: WidgetId,
     /// The keyboard layout's label.
     pub layout: WidgetId,
     /// The "Details" check.
@@ -334,6 +334,12 @@ impl Widgets {
             ui.announce(&line, Priority::Assertive);
         }
         ui.layout();
+    }
+
+    /// Whether an error is shown: PAM's, or the agent's own, and not emptied as a line.
+    #[must_use]
+    pub fn shows_error(&self, ui: &Ui) -> bool {
+        ui.is_visible(self.error)
     }
 
     /// The keyboard layout the field takes keys in, as the compositor names it (LP14), or none.

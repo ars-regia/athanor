@@ -109,8 +109,6 @@ struct Shown {
     selected: usize,
     attempt: Option<Attempt>,
     turn: Turn,
-    /// PAM sent an error in this attempt: a failure keeps it in place of the generic text.
-    pam_error: bool,
     /// An attempt of this request failed: a dismissal answers `Failed`.
     failed: bool,
 }
@@ -307,7 +305,6 @@ impl Agent {
                 selected: choice.selected,
                 attempt: None,
                 turn: Turn::default(),
-                pam_error: false,
                 failed: false,
             });
             self.start_attempt(shell);
@@ -338,7 +335,11 @@ impl Agent {
         if shown.attempt.take().is_some() {
             self.watch.release();
         }
-        shown.pam_error = false;
+        // What PAM said in an attempt before, a fingerprint state or a lockout, is not this one's.
+        if let Some(ui) = shown.dialog.and_then(|dialog| shell.ui_mut(dialog)) {
+            shown.widgets.info(ui, "");
+            shown.widgets.error(ui, "");
+        }
         let (Some(identity), Some(request)) =
             (shown.identities.get(shown.selected), self.queue.current())
         else {
@@ -403,10 +404,7 @@ impl Agent {
                     shown.turn.visible_prompt();
                     shown.widgets.prompt(ui, Prompt::Visible, &text);
                 }
-                (HelperEvent::Error(text), Some(ui)) => {
-                    shown.pam_error = true;
-                    shown.widgets.error(ui, &text);
-                }
+                (HelperEvent::Error(text), Some(ui)) => shown.widgets.error(ui, &text),
                 (HelperEvent::Info(text), Some(ui)) => shown.widgets.info(ui, &text),
                 (HelperEvent::Ended(Outcome::Completed), _) => {
                     return self.finish(shell, Answer::Completed);
@@ -416,15 +414,8 @@ impl Agent {
                     shown.turn = Turn::default();
                     self.watch.release();
                     shown.failed |= outcome == Outcome::Failed;
-                    // PAM's own words stay: its error, and its information, through which
-                    // pam_faillock says a lockout (`faillock_message`, `pam_info`; ADR-0090).
-                    if let Some(ui) = ui.filter(|_| !shown.pam_error) {
-                        let said = if outcome == Outcome::Failed {
-                            tr("Sorry, that did not work. Try again.")
-                        } else {
-                            tr("The authentication did not finish. Try again.")
-                        };
-                        shown.widgets.error(ui, &said);
+                    if let Some(ui) = ui {
+                        failed(ui, &shown.widgets, outcome);
                     }
                     return;
                 }
@@ -463,6 +454,22 @@ impl Agent {
         };
         self.finish(shell, answer);
     }
+}
+
+/// The end of a failed or broken attempt on the dialog: PAM's own words stay, the error the
+/// dialog still shows, and its information, through which pam_faillock says a lockout
+/// (`faillock_message`, `pam_info`; ADR-0090). The generic text is said only when no error is
+/// shown: none came, one was emptied as a line, or an accepted answer cleared it (`submit`).
+fn failed(ui: &mut Ui, widgets: &Widgets, outcome: Outcome) {
+    if widgets.shows_error(ui) {
+        return;
+    }
+    let said = if outcome == Outcome::Failed {
+        tr("Sorry, that did not work. Try again.")
+    } else {
+        tr("The authentication did not finish. Try again.")
+    };
+    widgets.error(ui, &said);
 }
 
 /// A dimmed overlay on each named output.
@@ -650,6 +657,46 @@ mod tests {
         ui.set_field_text(w.secret, "123456");
         turn.enter(&mut ui, &w, &mut attempt);
         assert_eq!(received(&mut helper), b"123456\n");
+    }
+
+    #[test]
+    fn a_failure_after_an_answered_prompt_says_the_generic_text() {
+        let view = View::new("m", "a", None, None, &["ada"], 0);
+        let (mut ui, w) = dialog::dialog(&view, None);
+        let generic = "Sorry, that did not work. Try again.";
+        let error = |ui: &Ui| match &ui.widget(w.error_text).kind {
+            athanor_sal::Kind::Label(text) if ui.is_visible(w.error) => Some(text.clone()),
+            _ => None,
+        };
+        let (client, mut helper) = UnixStream::pair().expect("socket pair");
+        let mut attempt =
+            Attempt::over(client, "ada", &Cookie::new("c00k1e".to_owned())).expect("attempt");
+        received(&mut helper);
+        helper
+            .write_all(b"PAM_ERROR_MSG Verification timed out\nPAM_PROMPT_ECHO_OFF Password: \n")
+            .expect("helper");
+        let Some(HelperEvent::Error(text)) = attempt.step() else {
+            panic!("no error")
+        };
+        w.error(&mut ui, &text);
+        assert!(matches!(attempt.step(), Some(HelperEvent::SecretPrompt(_))));
+        ui.set_field_text(w.secret, "wrong");
+        Turn {
+            pending: true,
+            answered: false,
+        }
+        .answer(&mut ui, &w, &mut attempt);
+        assert_eq!(error(&ui), None, "the accepted answer cleared PAM's error");
+        failed(&mut ui, &w, Outcome::Failed);
+        assert_eq!(error(&ui), Some(generic.to_owned()));
+
+        // PAM's error at the failure stays; one that is empty as a line does not count.
+        w.error(&mut ui, "Authentication failure");
+        failed(&mut ui, &w, Outcome::Failed);
+        assert_eq!(error(&ui), Some("Authentication failure".to_owned()));
+        w.error(&mut ui, "\u{7}");
+        failed(&mut ui, &w, Outcome::Failed);
+        assert_eq!(error(&ui), Some(generic.to_owned()));
     }
 
     #[test]
