@@ -47,6 +47,7 @@ use smithay::backend::SwapBuffersError;
 use smithay::desktop::layer_map_for_output;
 use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::desktop::Window;
+use smithay::input::keyboard::LedState;
 use smithay::output::{Mode, Output};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, RegistrationToken};
@@ -62,7 +63,7 @@ use smithay::reexports::input::event::{
     TabletToolEvent, TouchEvent,
 };
 use smithay::reexports::input::{
-    Device as InputDevice, Event as LibinputEvent, Libinput,
+    Device as InputDevice, DeviceCapability, Event as LibinputEvent, Led, Libinput,
 };
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
@@ -277,6 +278,13 @@ struct Head {
 
 /// The connector of the monitor an output shows, so that a configuration finds it again.
 struct DrmConnector(connector::Handle);
+
+/// Lights `leds` on `device` and puts out the others, when it is a keyboard.
+fn show_leds(device: &mut InputDevice, leds: Led) {
+    if device.has_capability(DeviceCapability::Keyboard) {
+        device.led_update(leds);
+    }
+}
 
 /// The connector of the monitor `output` shows, if it shows one.
 fn connector_of(output: &Output) -> Option<connector::Handle> {
@@ -603,27 +611,50 @@ impl State {
         }
     }
 
-    /// Keeps the input devices, each given `input.toml` as it is added; a touchpad added while
-    /// the touchpad key has turned them off starts off (D16).
+    /// Keeps the input devices, each given `input.toml` and, a keyboard, the seat's locks as it
+    /// is added; a touchpad added while the touchpad key has turned them off starts off (D16).
     fn track_devices(&mut self, event: &InputEvent<LibinputInputBackend>) {
-        let settings = match event {
-            InputEvent::DeviceAdded { .. } => Some(self.input_settings()),
+        let added = match event {
+            InputEvent::DeviceAdded { .. } => Some((self.input_settings(), self.leds())),
             _ => None,
         };
         let off = self.touchpads_off;
         let Backend::Drm(drm) = &mut self.backend else {
             return;
         };
-        match (event, settings) {
-            (InputEvent::DeviceAdded { device }, Some(settings)) => {
+        match (event, added) {
+            (InputEvent::DeviceAdded { device }, Some((settings, leds))) => {
                 let mut device = device.clone();
                 input_settings::apply(&mut device, &settings, off);
+                show_leds(&mut device, leds);
                 drm.devices.push(device);
             }
             (InputEvent::DeviceRemoved { device }, _) => {
                 drm.devices.retain(|kept| kept != device);
             }
             _ => {}
+        }
+    }
+
+    /// The seat's Num Lock, Caps Lock and Scroll Lock as a keyboard lights them; all off without
+    /// a keyboard on the seat.
+    fn leds(&self) -> Led {
+        self.seat
+            .get_keyboard()
+            .map_or(Led::empty(), |keyboard| keyboard.led_state().into())
+    }
+
+    /// Shows `leds` on every keyboard (#1579): at the start, after each change of a lock and
+    /// of the keymap. Nested or headless, there is none.
+    pub(crate) fn show_leds(&mut self, leds: LedState) {
+        let leds = Led::from(leds);
+        #[cfg(test)]
+        self.leds_shown.push(leds);
+        let Backend::Drm(drm) = &mut self.backend else {
+            return;
+        };
+        for device in &mut drm.devices {
+            show_leds(device, leds);
         }
     }
 

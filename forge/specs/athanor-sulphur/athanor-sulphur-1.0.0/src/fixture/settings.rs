@@ -141,6 +141,50 @@ fn num_lock_is_off_by_default() {
     assert!(!keyboard.modifier_state().num_lock);
     run.stop();
 }
+
+/// The keyboards show Num Lock as it is set at the start, then each change of Caps Lock
+/// (#1579); a key that changes no lock sends nothing.
+#[test]
+fn the_keyboards_show_the_locks() {
+    use smithay::reexports::input::Led;
+    const KEY_CAPSLOCK: u32 = 58;
+    const KEY_A: u32 = 30;
+    let tap = |run: &mut Running, code| {
+        key(&mut run.state, code, true);
+        key(&mut run.state, code, false);
+    };
+    let mut run = Running::start(None);
+    let file = settings_file("leds", "input.toml");
+    write_raw(
+        &file,
+        "schema = 1\n[keyboard]\nnumlock_state = \"boot_on\"\n",
+    );
+    run.state.load_input_settings(&file);
+    run.state.set_num_lock_at_start();
+    assert_eq!(
+        run.state.leds_shown.last(),
+        Some(&Led::NUMLOCK),
+        "Num Lock at the start"
+    );
+
+    tap(&mut run, KEY_CAPSLOCK);
+    assert_eq!(
+        run.state.leds_shown.last(),
+        Some(&(Led::NUMLOCK | Led::CAPSLOCK)),
+        "Caps Lock on"
+    );
+    let shown = run.state.leds_shown.len();
+    tap(&mut run, KEY_A);
+    assert_eq!(run.state.leds_shown.len(), shown, "no lock changed");
+    tap(&mut run, KEY_CAPSLOCK);
+    assert_eq!(
+        run.state.leds_shown.last(),
+        Some(&Led::NUMLOCK),
+        "Caps Lock off"
+    );
+    run.stop();
+    std::fs::remove_dir_all(file.parent().expect("a directory")).expect("clean");
+}
 /// `active_hint` turns the focus outline off and on without a restart; a malformed file keeps
 /// the last value, a refused key is skipped alone, and a file removed gives the default back.
 #[test]

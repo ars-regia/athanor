@@ -20,6 +20,7 @@ pub mod keyboard;
 mod keyboard_group;
 mod keymap;
 mod launch;
+pub mod magnifier;
 pub mod model;
 #[cfg(feature = "gtk")]
 pub mod outputs;
