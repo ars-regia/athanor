@@ -70,7 +70,7 @@ These hold once #1356 lands.
 **Decision 41 (`doc_own_stack.md:2254-2341`).** The grant that admits the greeter to the mode is decided with this port, by a revision of `doc_own_stack.md`. It lists three options not taken, and one rejected outright: the greeter under `athanor-sulphur.service`. G1 decides that choice (section 6).
 
 **What the GTK greeter already holds:**
-- *No account pictures.* It decodes no image an account supplied (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#Avatar`).
+- *No account pictures.* It decodes no image an account supplied (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/accounts.rs#initial`: since the port, the card draws the account's initial in place of the GTK greeter's `Avatar`).
 - *The start order* (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/main.rs#main`):
   1. one thread;
   2. Landlock;
@@ -205,7 +205,7 @@ It keeps `greetd` and `athanor-calmo`, and `Requires: cosmic-icon-theme` becomes
 1. `--own=os.athanor.Greeter` (section 1, item 4).
 2. Nested user namespaces, with `--disable-userns`: no glycin decodes anything in a Sal process.
 3. The DRM, NVIDIA and `/sys` device-tree binds, the `nvidia-modprobe` mask, and `/run/udev`. `vello_cpu` over `wl_shm` opens no GPU.
-4. The AccountsService icons: no account image is decoded (`ui.rs#Avatar`).
+4. The AccountsService icons: no account image is decoded (`accounts.rs#initial`).
 5. `GTK_IM_MODULE=simple` in `athanor-greeter-session`.
 
 A shed that the rig or the VM shows to be still needed is kept, and the plan's record says why.
@@ -274,7 +274,7 @@ The session menu must hold too: a menu button named "Session" with its checked e
 | T2 | Keys reach the field from an input method, a paste or an AT-SPI `SetValue` | Physical user, AT peer | The trusted field (D38 and D40's properties); the session-bus proxy talks to `org.a11y.Bus` only. |
 | T3 | A `greetd`-uid process outside the sandbox reads the greeter's memory or attaches to it | TM7 (image services) | **Residual, not mitigated by the greeter's own flags.** *Who:* every `greetd`-uid process in the parent user namespace: the compositor (cosmic-comp, then Sulphur), which `athanor-greeter-session` execs; the `xdg-dbus-proxy` instances the wrapper starts; and the services the `greetd` user's manager runs for the greeter (Orca and the accessibility services, PipeWire, WirePlumber). *Why:* bubblewrap's `--unshare-all` creates the greeter's user namespace, owned by the `greetd` uid, so each of these holds `CAP_SYS_PTRACE` over it, which waives both the non-dumpable flag and Yama's scope 1 (`doc_kernel_profile.md`, D47). It is the case #1558 removes from user units, here with no unit to remove it from. It is also what lets Sulphur read the greeter's `exe` (G2). *What holds:* these are image software (TM7); a process of any other uid is refused, and the greeter's in-process Landlock (section 3.2) bounds what a compromised greeter does, not who reads it. *Check:* a rig probe attaches from another uid and expects a refusal; it also attaches from a `greetd`-uid process outside the sandbox and records the success as this residual, never as a pass. |
 | T4 | Another client of the `greetd` uid draws an imitation of the greeter | TM6 | On cosmic-comp: not mitigated, as today. On Sulphur: OS21's one-client mode and the grant of G1 (section 6), with the two rules this plan proposes (T11). |
-| T5 | A crafted image is decoded in the process that reads the password | TM7 | No account image is decoded (`ui.rs#Avatar`); icons come from `/usr`, read-only and signed with the image; nested user namespaces disabled after P4. |
+| T5 | A crafted image is decoded in the process that reads the password | TM7 | No account image is decoded (`accounts.rs#initial`); icons come from `/usr`, read-only and signed with the image; nested user namespaces disabled after P4. |
 | T6 | Text from PAM, NSS (a GECOS full name) or the seal reorders the card or hides content (newlines, bidi controls) | Local account data, TM7 | `athanor_unit::text::line` and `::lines` before display (`system/athanor-unit/src/text.rs#is_hidden`); Sal draws no markup. |
 | T7 | The greeter cannot draw on a GPU and nobody can sign in | none | `vello_cpu` over `wl_shm` uses no GPU; three greeter failures within 60 s start the recovery console (`doc_recovery.md` R1). |
 | T8 | Dead keys are dropped and a password with accents cannot be typed | none | xkb compose from the locale; the VM's `us(intl)` case in P3 and again in #1356. |
@@ -370,7 +370,7 @@ No other question is asked here. The approved text answers the others:
 - the mode's flag, one client, no user unit, and the failure path (OS21);
 - the accessibility gate (OS8);
 - the conversation code's move (D2, LP18 step 4);
-- account images: none is decoded (`ui.rs#Avatar`).
+- account images: none is decoded (`accounts.rs#initial`).
 
 ## 7. Rig, hardware and size
 
