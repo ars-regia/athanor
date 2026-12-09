@@ -34,6 +34,19 @@ class TestToolkitSolidCheck(unittest.TestCase):
     def test_a_full_size_solid_passes(self):
         self.assertEqual(problems(TRACE, OUTPUTS), [])
 
+    def test_an_input_region_with_a_rectangle_fails(self):
+        at = next(i for i, line in enumerate(TRACE) if "set_input_region" in line)
+        trace = [*TRACE[:at], "[1.25]  -> wl_region#31.add(0, 0, 3840, 2160)", *TRACE[at:]]
+        self.assertIn("headless-0: an input region that is not empty", problems(trace, OUTPUTS))
+
+    def test_a_region_id_used_again_is_judged_afresh(self):
+        before = [
+            "[0.1]  -> wl_compositor#3.create_region(new id wl_region#31)",
+            "[0.2]  -> wl_region#31.add(0, 0, 1, 1)",
+            "[0.3]  -> wl_region#31.destroy()",
+        ]
+        self.assertEqual(problems(before + TRACE, OUTPUTS), [])
+
     def test_a_shared_memory_buffer_fails(self):
         trace = TRACE + [
             "[2.2]  -> wl_shm_pool#4.create_buffer(new id wl_buffer#33, 0, 1, 1, 4, 0)"

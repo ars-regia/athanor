@@ -43,6 +43,7 @@ PIXEL_BUFFER = re.compile(
     r"\(new id wl_buffer#(\d+), (\d+), (\d+), (\d+), (\d+)\)"
 )
 SHM_BUFFER = re.compile(r"-> wl_shm_pool#\d+\.create_buffer\(")
+CREATE_REGION = re.compile(r"-> wl_compositor#\d+\.create_region\(new id wl_region#(\d+)\)")
 CLOSED = re.compile(r"\] zwlr_layer_surface_v1#(\d+)\.closed\(\)")
 
 
@@ -61,7 +62,9 @@ def solids(lines):
     last attached single-pixel buffer, its viewport's last destination, whether its input region
     is set and empty, and whether the compositor closed it."""
     live = set(live_surfaces(lines, SOLID))
-    names, roles, buffers, viewports, regions, seen = {}, {}, {}, {}, {}, {}
+    # {wl_region id: whether it was given a rectangle since it was created}, judged when a
+    # surface takes it: the adds come before set_input_region, and an id may be used again.
+    names, roles, buffers, viewports, added, seen = {}, {}, {}, {}, {}, {}
     for line in lines:
         if m := OUTPUT_NAME.search(line):
             names[m[1]] = m[2]
@@ -85,11 +88,12 @@ def solids(lines):
             viewports[m[1]] = m[2]
         elif (m := DESTINATION.search(line)) and viewports.get(m[1]) in seen:
             seen[viewports[m[1]]]["destination"] = (int(m[2]), int(m[3]))
+        elif m := CREATE_REGION.search(line):
+            added[m[1]] = False
+        elif m := REGION_ADD.search(line):
+            added[m[1]] = True
         elif (m := INPUT_REGION.search(line)) and m[1] in seen:
-            regions[m[2]] = m[1]
-            seen[m[1]]["empty_input"] = True
-        elif (m := REGION_ADD.search(line)) and regions.get(m[1]) in seen:
-            seen[regions[m[1]]]["empty_input"] = False
+            seen[m[1]]["empty_input"] = not added.get(m[2], False)
         elif (m := CLOSED.search(line)) and m[1] in roles:
             seen[roles[m[1]]]["closed"] = True
     return seen
