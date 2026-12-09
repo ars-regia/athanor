@@ -34,6 +34,9 @@
 # The session lock (doc_lock_and_prompts.md, LP3), installed beside cosmic-greeter's locker and
 # inert until LP18 step 3 enables its unit and drops the locker's line.
 /usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1
+# The polkit authentication agent (doc_lock_and_prompts.md, LP11; D35): its dialog on the
+# overlay layer, a trusted prompt; installed and not enabled until cosmic-osd's retirement.
+/usr/bin/athanor-polkit-agent athanor-polkit-agent.service zwlr_layer_shell_v1 trusted-prompt
 # The word keyboard-group-set grants no global either: a client granted
 # athanor_keyboard_group_manager_v1 switches the layout group with it, and without it only
 # follows the group (doc_osd.md OD12). The bar's line alone carries it.

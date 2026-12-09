@@ -1,8 +1,13 @@
-//! athanor-polkit-agent, the polkit authentication agent of doc_lock_and_prompts.md (LP11): what
-//! runs without a display, so it is tested without one; the bus is tested on a private bus.
+//! athanor-polkit-agent, the polkit authentication agent of doc_lock_and_prompts.md (LP11). Its
+//! modules are tested without a display, the dialog on Sal's headless `Ui` and the bus on a
+//! private bus; the agent on Sal's loop is tested in the rig (`polkit_agent_e2e.py`).
 
+pub mod agent;
 pub mod bus;
+pub mod confine;
+pub mod dialog;
 pub mod helper;
+pub mod i18n;
 pub mod identity;
 pub mod queue;
-pub mod subject;
+pub mod source;

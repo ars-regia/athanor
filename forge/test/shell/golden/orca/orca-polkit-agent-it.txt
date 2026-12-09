@@ -1,0 +1,17 @@
+Lettore schermo attivo.
+Autenticazione richiesta
+Authentication is needed to run `/usr/bin/true' as the super user Disposizione della tastiera: English (US)
+Password testo password
+apre un popup
+tabulazione
+root casella combinata
+Identità
+apre un popup
+tabulazione
+Password testo password
+apre un popup
+tabulazione
+Dettagli casella di spunta non spuntata
+tabulazione
+Annulla pulsante
+Lettore schermo disattivato.

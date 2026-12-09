@@ -927,7 +927,7 @@ mod tests {
     /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
     /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; then the
     /// window switcher, which lists and activates windows (doc_overview.md, OV26); last the lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 13] = [
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 14] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1037,6 +1037,11 @@ mod tests {
             "athanor-lock",
             "athanor-lock.service",
             &["ext_session_lock_manager_v1"],
+        ),
+        (
+            "athanor-polkit-agent",
+            "athanor-polkit-agent.service",
+            &["zwlr_layer_shell_v1", "trusted-prompt"],
         ),
     ];
 

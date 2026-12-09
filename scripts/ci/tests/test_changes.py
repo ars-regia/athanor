@@ -116,7 +116,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_a_crate_the_rig_does_not_draw_selects_the_audit_only(self):
         # Its unit tests run in `just check` on every change; no build area is needed for them.
-        for path in ("system/athanor-bus-api/src/lib.rs", "system/athanor-portal/src/lib.rs"):
+        for path in ("system/athanor-state-migrate/src/main.rs", "system/athanor-portal/src/lib.rs"):
             with self.subTest(path=path):
                 self.assertEqual(changes.classify([path]), {**NONE, "rust_audit": True})
 

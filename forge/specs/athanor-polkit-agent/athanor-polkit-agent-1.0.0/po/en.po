@@ -1,0 +1,94 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-polkit-agent\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=ASCII\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/agent.rs:301
+msgid "The authentication service cannot be reached. Try again."
+msgstr "The authentication service cannot be reached. Try again."
+
+#: src/agent.rs:367
+msgid "Sorry, that did not work. Try again."
+msgstr "Sorry, that did not work. Try again."
+
+#: src/agent.rs:369
+msgid "The authentication did not finish. Try again."
+msgstr "The authentication did not finish. Try again."
+
+#: src/dialog.rs:171 src/dialog.rs:186
+msgid "Authentication required"
+msgstr "Authentication required"
+
+#: src/dialog.rs:175 src/dialog.rs:178
+msgid "Show Text"
+msgstr "Show Text"
+
+#: src/dialog.rs:176
+msgid "Hide Text"
+msgstr "Hide Text"
+
+#: src/dialog.rs:177
+msgid "Caps Lock is on"
+msgstr "Caps Lock is on"
+
+#: src/dialog.rs:200
+#, rust-format
+msgid "Program: {program}"
+msgstr "Program: {program}"
+
+#: src/dialog.rs:209
+#, rust-format
+msgid "Authenticate as {user}"
+msgstr "Authenticate as {user}"
+
+#: src/dialog.rs:216
+msgid "Identity"
+msgstr "Identity"
+
+#: src/dialog.rs:219 src/dialog.rs:274
+msgid "Password"
+msgstr "Password"
+
+#: src/dialog.rs:229 src/dialog.rs:230
+msgid "Details"
+msgstr "Details"
+
+#: src/dialog.rs:234
+#, rust-format
+msgid "Action: {action}"
+msgstr "Action: {action}"
+
+#: src/dialog.rs:241
+#, rust-format
+msgid "Command: {command}"
+msgstr "Command: {command}"
+
+#: src/dialog.rs:247
+msgid "Cancel"
+msgstr "Cancel"
+
+#: src/dialog.rs:248
+msgid "Authenticate"
+msgstr "Authenticate"
+
+#: src/dialog.rs:275
+msgid "Answer"
+msgstr "Answer"
+
+#: src/dialog.rs:326
+#, rust-format
+msgid "Keyboard layout: {layout}"
+msgstr "Keyboard layout: {layout}"
+
+#: src/dialog.rs:372
+msgid "The password is too long."
+msgstr "The password is too long."
+
+#: src/dialog.rs:376
+msgid "The password holds a character that is not accepted."
+msgstr "The password holds a character that is not accepted."
