@@ -44,7 +44,8 @@ if [ "${RIG_COMPOSITOR:-cosmic}" = athanor ]; then
     if [ -n "${RIG_NESTED:-}" ]; then
         # Nested in sway's window (scene.sh, RIG_NESTED): sway's keys reach it as a keyboard of
         # its own backend, which a locked session still takes (lock_e2e.py).
-        exec /out/bin/athanor-sulphur &> "/out/${RIG_TAG:-scene}-compositor.log"
+        # Its output at the scene's scale (scene.sh exports RIG_SCALE).
+        exec /out/bin/athanor-sulphur --scale "${RIG_SCALE:-1.0}" &> "/out/${RIG_TAG:-scene}-compositor.log"
     fi
     exec /out/bin/athanor-sulphur --headless "$@" &> "/out/${RIG_TAG:-scene}-compositor.log"
 fi
