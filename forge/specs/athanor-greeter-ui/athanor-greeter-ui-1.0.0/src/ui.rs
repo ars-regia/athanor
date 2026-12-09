@@ -481,7 +481,11 @@ impl Greeter {
                     } else {
                         account.full_name.clone()
                     };
-                    ui.list_row(list, &athanor_unit::text::line(&text, TEXT_CHARS))
+                    let row = ui.list_row(list, &athanor_unit::text::line(&text, TEXT_CHARS));
+                    // Read "full name, user name" whatever the row shows (LP19, item 24).
+                    let name = athanor_unit::text::line(&account.accessible_name(), TEXT_CHARS);
+                    ui.set_accessible_name(row, Some(&name));
+                    row
                 })
                 .collect();
             rows.push(ui.list_row(list, &tr("Other user")));
