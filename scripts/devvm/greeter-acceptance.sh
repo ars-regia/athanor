@@ -35,7 +35,13 @@
 #             reads; Orca itself is not run: no athanor-a11y at the greeter yet), item 24
 #   keyboard  the keyboard alone signs in as ada from the list and through "Other user", and
 #             Escape from "Other user" returns to the list (item 24, last clause)
-#   cleanup   removes the accounts, the setting and the saved mode; run only on request
+#   deadkeys  with the system keyboard set to us(intl) through localed, which the greeter takes
+#             (doc_languages.md LN10), the greeter's layout chip names it, and eve, whose
+#             password is "café", signs in through "Other user" with é typed as the dead acute
+#             and e: the greeter composes dead keys (T8 of the plan of 2026-11-26, P3). The
+#             keyboard is put back and greetd restarted, also when the stage fails; eve stays
+#             until cleanup
+#   cleanup   removes the accounts, eve, the setting and the saved mode; run only on request
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -44,7 +50,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 source "$HERE/devvm.env"
 
 SHOTS=$ROOT/.scratch/greeter-acceptance
-STAGES=(accounts list refused order fallback timing hidden names keyboard)
+STAGES=(accounts list refused order fallback timing hidden names keyboard deadkeys)
 ACCOUNTS=(ada bea cy dan)
 FULL_NAMES=(Ada Bea Cy Dan)
 LASTLOG=/var/lib/lastlog/lastlog2.db
@@ -52,11 +58,19 @@ SETTING=/etc/athanor/greeter.toml
 PROBE_DIR=/run/greeter-acceptance
 ATTEMPTS=20
 BATCH=4
+# deadkeys' account and its password, as bytes: c, a, f and é in UTF-8.
+DEAD_USER=eve
+DEAD_NAME=Eve
+DEAD_PASSWORD=$'caf\xc3\xa9'
 STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
-MODE_SAVED='' SETTING_WRITTEN=''
+MODE_SAVED='' SETTING_WRITTEN='' KEYMAP_SAVED=''
 finish() {
+    if [[ -n $KEYMAP_SAVED ]]; then
+        guest_ssh "sudo localectl set-x11-keymap --no-convert $KEYMAP_SAVED && sudo systemctl restart greetd" ||
+            echo "NOT RESTORED: the system keyboard; set it back with localectl set-x11-keymap --no-convert $KEYMAP_SAVED, then restart greetd"
+    fi
     rm -rf "$WORK"
     [[ -z $MODE_SAVED ]] || guest_ssh sudo chmod "$MODE_SAVED" "$LASTLOG"
     [[ -z $SETTING_WRITTEN ]] || guest_ssh sudo rm -f "$SETTING"
@@ -326,6 +340,37 @@ stage_keyboard() {
     wait_until 10 list_is_shown || fail "Escape did not return to the list"
 }
 
+# PAM's password question is showing: under "Other user", once the name was sent.
+password_asked() { probe tree | jq -e 'any(.[]; .role == "password text" and .showing)' > /dev/null; }
+
+stage_deadkeys() {
+    local layout
+    guest_ssh getent passwd "$DEAD_USER" > /dev/null ||
+        guest_ssh "sudo useradd -m -c $DEAD_NAME -s /bin/bash $DEAD_USER"
+    printf '%s:%s\n' "$DEAD_USER" "$DEAD_PASSWORD" | guest_ssh sudo chpasswd
+    KEYMAP_SAVED=$(guest_ssh "busctl get-property org.freedesktop.locale1 /org/freedesktop/locale1 \
+org.freedesktop.locale1 X11Layout X11Model X11Variant X11Options" | sed 's/^s //' | paste -sd ' ') ||
+        fail "cannot read the system keyboard from org.freedesktop.locale1"
+    guest_ssh sudo localectl set-x11-keymap --no-convert us '""' intl
+    guest_ssh sudo systemctl restart greetd
+    wait_until 60 greeter_up || fail "no greeter 60 s after restarting greetd on us(intl)"
+    layout=$(probe tree | jq -r '[.[] | .name | select(startswith("Keyboard layout: "))] | first // ""')
+    [[ $layout == *intl* ]] || fail "the greeter's layout chip reads '$layout', not US-International"
+    shot deadkeys
+    probe open-other
+    type_keys "$DEAD_USER" @enter
+    wait_until 20 password_asked || fail "no password question for $DEAD_USER 20 s after the name"
+    # c, a, f, then the dead acute and e, which compose é.
+    type_keys "caf'e" @enter
+    wait_until 60 signed_in "$DEAD_USER" ||
+        fail "no session of $DEAD_USER 60 s after caf, the dead acute and e; the greeter shows: $(probe alerts 5 || echo 'no failure text')"
+    guest_ssh sudo loginctl terminate-user "$DEAD_USER"
+    wait_until 60 greeter_up || fail "no greeter 60 s after $DEAD_USER logged out"
+    guest_ssh "sudo localectl set-x11-keymap --no-convert $KEYMAP_SAVED && sudo systemctl restart greetd"
+    KEYMAP_SAVED=''
+    wait_until 60 greeter_up || fail "no greeter 60 s after the system keyboard was put back"
+}
+
 stage_cleanup() {
     local name
     guest_ssh sudo rm -f "$SETTING"
@@ -333,7 +378,7 @@ stage_cleanup() {
     guest_ssh sudo rmdir "$PROBE_DIR"
     # The mode the image ships, for a run that died between the two chmods of fallback.
     guest_ssh sudo chmod 0644 "$LASTLOG"
-    for name in "${ACCOUNTS[@]}" svc run; do
+    for name in "${ACCOUNTS[@]}" svc run "$DEAD_USER"; do
         guest_ssh "if getent passwd $name > /dev/null; then sudo userdel -r $name; fi"
     done
 }
