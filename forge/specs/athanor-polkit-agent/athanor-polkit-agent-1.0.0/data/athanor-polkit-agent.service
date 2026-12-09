@@ -16,6 +16,9 @@ ExecStart=/usr/bin/athanor-polkit-agent
 # has no gpu feature, refuse to start, so a value set in the user manager's environment never
 # reaches it.
 UnsetEnvironment=ATHANOR_SAL_RENDERER ATHANOR_TOOLKIT_RENDERER
+# A catalog named in the user manager's environment would put a same-uid process's text in the
+# dialog that holds the password: the agent reads only the catalogs it ships (i18n.rs).
+UnsetEnvironment=ATHANOR_I18N_CATALOG
 # SN6: the RESTART_RESET=1 a guard sends after 60 s of healthy running reaches the manager.
 NotifyAccess=main
 Restart=always
