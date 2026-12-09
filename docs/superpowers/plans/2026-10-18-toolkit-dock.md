@@ -82,17 +82,17 @@ GTK goes; GLib and GIO stay. The launch path (`launch.rs`: `gio::AppInfo`, `Desk
 
 ### Task 7: Orca and AT-SPI
 
-- [ ] Record the toolkit dock's transcripts with the walk of task 1, in English and in Italian.
-- [ ] Compare per element: name, role, state, value. AX7: the dock takes part in the Ctrl+Alt+Tab cycle and Escape returns the focus.
-- [ ] Every AccessKit gap met goes upstream first, as T1's did, and is listed with its issue.
-- [ ] Check: `orca_compare.py` and `atspi_compare.py` find nothing missing from the GTK references.
+- [x] Record the toolkit dock's transcripts with the walk of task 1, in English and in Italian.
+- [x] Compare per element: name, role, state, value. AX7: the dock takes part in the Ctrl+Alt+Tab cycle and Escape returns the focus.
+- [x] Every AccessKit gap met goes upstream first, as T1's did, and is listed with its issue.
+- [x] Check: `orca_compare.py` and `atspi_compare.py` find nothing missing from the GTK references.
 
 ### Task 8: measurements
 
 - [ ] Binary size (stripped), start-up time to the first frame, PSS after one minute (acceptance item 17 of `doc_bar.md`: at most 48 MB), idle CPU while hidden; against the GTK dock, on the laptop and nested on the NVIDIA desktop.
 - [ ] The ST6 auto-hide scenarios of `scripts/shell-bench/scenarios.py` against both docks.
-- [ ] The lines the dock's view took, and the lines the driver and the widgets gained.
-- [ ] The results go into `docs/spikes/t1-own-toolkit.md` as a dock section.
+- [x] The lines the dock's view took, and the lines the driver and the widgets gained.
+- [x] The results go into `docs/spikes/t1-own-toolkit.md` as a dock section.
 
 ### Task 9: the dock of visual language revision 3
 

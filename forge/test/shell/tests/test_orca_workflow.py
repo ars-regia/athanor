@@ -19,7 +19,8 @@ MATRIX = re.compile(r'"\$\{\{ matrix\.([a-z]+) \}\}"')
 def compared(workflow):
     """The transcripts the workflow's steps compare, by file name: `rig.sh orca <surface> [it]`
     compares golden/orca/orca-<surface>[-it].txt; a surface `"${{ matrix.<key> }}"` stands for
-    each value of the job's matrix key."""
+    each value of the job's matrix key. A dock step with ATHANOR_DOCK_BIN under athanor-sulphur
+    also compares athanor-sal's dock with its own, golden/orca/orca-toolkit-dock[-it].txt."""
     names = set()
     for job in workflow["jobs"].values():
         matrix = job.get("strategy", {}).get("matrix", {})
@@ -31,6 +32,9 @@ def compared(workflow):
                 match = STEP.fullmatch(run)
                 if match:
                     names.add(f"orca-{match[1]}{'-it' if match[2] else ''}.txt")
+                    env = step.get("env", {})
+                    if match[1] == "dock" and "ATHANOR_DOCK_BIN" in env and env.get("RIG_COMPOSITOR") == "athanor":
+                        names.add(f"orca-toolkit-dock{'-it' if match[2] else ''}.txt")
     return names
 
 

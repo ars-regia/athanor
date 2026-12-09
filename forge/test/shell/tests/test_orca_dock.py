@@ -11,10 +11,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import orca_dock
 
 
+class FocusReturnedTest(unittest.TestCase):
+    BUTTON = ["CC Window: cc-window-1 collapsed button", "Running", "opens popup"]
+    REFERENCE = {*BUTTON, "Launcher button", "cc-window-1 button", "New Window button"}
+    MENU = ["F10", "CC Window", "menu", "cc-window-1 button", "New Window button"]
+
+    def test_the_button_is_said_again_past_lines_the_reference_lacks(self):
+        spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "Dock", "cc-window-1", *self.BUTTON]
+        self.assertTrue(orca_dock.focus_returned(spoken, self.REFERENCE))
+
+    def test_italian_echo_of_escape(self):
+        spoken = ["tab", *self.BUTTON, *self.MENU, "esc", *self.BUTTON]
+        self.assertTrue(orca_dock.focus_returned(spoken, self.REFERENCE))
+
+    def test_another_button_after_escape_fails(self):
+        spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "Launcher button", *self.BUTTON]
+        self.assertFalse(orca_dock.focus_returned(spoken, self.REFERENCE))
+
+    def test_a_menu_item_after_escape_fails(self):
+        spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "New Window button"]
+        self.assertFalse(orca_dock.focus_returned(spoken, self.REFERENCE))
+
+    def test_the_button_said_only_before_the_menu_fails(self):
+        self.assertFalse(orca_dock.focus_returned(["tab", *self.BUTTON, *self.MENU, "escape"], self.REFERENCE))
+        self.assertFalse(orca_dock.focus_returned(["tab", *self.BUTTON, *self.MENU], self.REFERENCE))
+        self.assertFalse(orca_dock.focus_returned(["tab", *self.BUTTON, "escape", *self.BUTTON], self.REFERENCE))
+
+
 class SpokenByTheDockTest(unittest.TestCase):
     def test_only_the_window_announcement_is_dropped(self):
         dock = ["CC Window: cc-window-1 collapsed button.", "cc-window-1 button.", "collapsed"]
-        window = ["cc-window-1", "cc-window-1 frame", "cc-window-1 cornice"]
+        window = ["cc-window-1", "cc-window-1 frame", "cc-window-1 cornice", "cc-window-2"]
         self.assertEqual(orca_dock.spoken_by_the_dock(dock + window), dock)
 
 

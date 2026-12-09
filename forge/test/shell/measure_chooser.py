@@ -7,13 +7,21 @@
       launches (5), and its memory one minute after one more launch, untraced. For
       athanor-sal's chooser, ATHANOR_SAL_RENDERER (cpu or gpu) picks the renderer, and
       the record names it and the adapter wgpu picked.
+  measure_chooser.py hidden <out.json>
+      Inside a scene of rig.sh measure-dock under athanor-sulphur, whose client is a dock
+      bar_session.py started: a maximised test window over the dock, which hides both docks
+      in auto-hide (the toolkit dock's is intellihide), then the CPU the dock takes over
+      IDLE_S seconds and its memory. It fails unless the dock is hidden before and after the
+      reading: on the accessibility bus, with no showing Launcher button, as dock_e2e.py tells
+      a hidden dock. The window stays open for scene.sh's capture.
   measure_chooser.py lines <toolkit-dir>
       The toolkit's lines, split by area, counted as tokei counts code, comments and blanks.
   measure_chooser.py report <toolkit-dir> <out.json>...
       The records and the lines as Markdown tables, for docs/spikes/t1-own-toolkit.md.
 
 Start-up time to the first frame: from the exec of the binary to the first `wl_surface.commit`
-of the window's surface (the one given to `xdg_wm_base.get_xdg_surface`) after an `attach` of a
+of the window's surface (the one given to `xdg_wm_base.get_xdg_surface`, or for a dock the one
+given to `zwlr_layer_shell_v1.get_layer_surface`, rig.sh measure-dock) after an `attach` of a
 non-null buffer, as the client's own WAYLAND_DEBUG=1 trace sends it: libwayland prints it for
 both choosers, as the toolkit speaks Wayland through libwayland-client. The clock is this
 script's monotonic clock when the line arrives on the client's stderr. Tracing slows both
@@ -33,6 +41,14 @@ from pathlib import Path
 
 RUNS = 5
 MEMORY_AFTER_S = 60
+# The CPU time the client takes over the last seconds before the memory reading: at rest by
+# then, hidden for a dock seeded in auto-hide.
+IDLE_S = 30
+# bar_session.py's pid file of the client it starts, the rig's test window, and the time the
+# window takes to map and the dock to hide under it (dock_e2e.py allows 10 s).
+CLIENT_PID = Path("/tmp/athanor-bar.pid")
+COVER = Path(__file__).resolve().parent / "cc_window.py"
+COVER_S = 12
 FIRST_FRAME_TIMEOUT_S = 30
 RENDERER = "ATHANOR_SAL_RENDERER"
 # The line athanor-sal prints on stderr once wgpu has picked an adapter.
@@ -70,7 +86,7 @@ class FirstFrame:
     """Feed it trace lines; `done` turns true on the window's first commit with a buffer."""
 
     def __init__(self):
-        self.window = None  # the wl_surface id of the first xdg_surface
+        self.window = None  # the wl_surface id of the first xdg_surface or layer surface
         self.buffers = {}  # wl_buffer id: (width, height)
         self.attached = {}  # wl_surface id: the wl_buffer attached, not yet committed
         self.size = None  # the window's buffer at its first frame, (width, height)
@@ -83,7 +99,11 @@ class FirstFrame:
             return self.done
         interface, oid, request, args = match.groups()
         objects = OBJECT.findall(args)
-        if interface == "xdg_wm_base" and request == "get_xdg_surface":
+        # A window's surface, or a layer surface's: the dock's (rig.sh measure-dock).
+        if (interface, request) in (
+            ("xdg_wm_base", "get_xdg_surface"),
+            ("zwlr_layer_shell_v1", "get_layer_surface"),
+        ):
             surfaces = [o for i, o in objects if i == "wl_surface"]
             if surfaces and self.window is None:
                 self.window = surfaces[0]
@@ -213,19 +233,75 @@ def stop(proc, grace=10):
         proc.stderr.close()
 
 
-def resident(argv, after=MEMORY_AFTER_S):
-    """Run argv untraced for `after` seconds, then read its memory and stop it."""
+def cpu_ticks(pid):
+    """utime + stime of /proc/<pid>/stat, in clock ticks. The fields are counted after the
+    command's closing parenthesis, which may itself hold spaces."""
+    fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+    return int(fields[11]) + int(fields[12])
+
+
+def resident(argv, after=MEMORY_AFTER_S, idle=IDLE_S):
+    """Run argv untraced for `after` seconds, then read its memory and the share of one CPU
+    it used over the last `idle` seconds (at most `after`), and stop it."""
+    idle = min(idle, after)
     proc = spawn(argv, os.environ)
     try:
         # Keep reading stderr, so a chatty client never blocks on a full pipe.
         threading.Thread(target=proc.stderr.read, daemon=True).start()
         try:
-            code = proc.wait(timeout=after)
+            code = proc.wait(timeout=after - idle)
         except subprocess.TimeoutExpired:
-            return memory(proc.pid)
+            start = cpu_ticks(proc.pid)
+            try:
+                code = proc.wait(timeout=idle)
+            except subprocess.TimeoutExpired:
+                used = (cpu_ticks(proc.pid) - start) / os.sysconf("SC_CLK_TCK")
+                return {**memory(proc.pid), "idle_s": idle, "idle_cpu_percent": 100 * used / idle}
         raise RuntimeError(f"{argv[0]} exited with {code} before the memory reading")
     finally:
         stop(proc)
+
+
+def dock_hidden(app, launchers):
+    """Whether the dock is hidden: its application node `app` is on the accessibility bus (not
+    None), and `launchers()` counts no showing Launcher button in its tree."""
+    return app is not None and launchers() == 0
+
+
+def hidden(out, idle=IDLE_S):
+    # Imported here, not at the top: they load GLib, and the unit tests run without it.
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    from atspi_check import find_application
+    from bar_e2e import buttons, wait_for
+
+    # Left running: scene.sh's capture after this hold shows the window and the hidden dock.
+    cover = subprocess.Popen(["python3", str(COVER), "3", "maximized"], stdin=subprocess.DEVNULL)
+    app = find_application(Atspi, "athanor-dock")
+
+    def is_hidden():
+        return cover.poll() is None and dock_hidden(app, lambda: len(buttons(app, Atspi, "Launcher")))
+
+    if not wait_for(is_hidden, COVER_S):
+        sys.exit("measure_chooser: the dock is not hidden under the window")
+    pid = int(CLIENT_PID.read_text(encoding="utf-8").strip())
+    start = cpu_ticks(pid)
+    time.sleep(idle)
+    used = (cpu_ticks(pid) - start) / os.sysconf("SC_CLK_TCK")
+    if not is_hidden():
+        sys.exit("measure_chooser: the dock showed during the reading")
+    record = {
+        "binary": Path(os.readlink(f"/proc/{pid}/exe")).name,
+        "idle_s": idle,
+        "idle_cpu_percent": 100 * used / idle,
+        **memory(pid),
+        "kernel": os.uname().release,
+    }
+    Path(out).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    print(f"measure_chooser: {record['binary']} hidden: {record['idle_cpu_percent']:.2f} % of a CPU")
 
 
 def run(binary, out, runs):
@@ -363,6 +439,8 @@ def report(toolkit, outs):
 def main(argv):
     if len(argv) in (3, 4) and argv[0] == "run":
         run(argv[1], argv[2], int(argv[3]) if len(argv) == 4 else RUNS)
+    elif len(argv) == 2 and argv[0] == "hidden":
+        hidden(argv[1])
     elif len(argv) == 2 and argv[0] == "lines":
         for area, values in lines(argv[1]).items():
             print(area, *values, sep="\t")
