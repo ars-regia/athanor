@@ -17,7 +17,10 @@ with NOTIFY_SOCKET at a datagram socket of this script's. It must show, in order
   uid, and the dialog on the accessibility bus as an alert dialog with a password field;
 - a wrong password typed through wtype: the helper's FAILURE after PAM's error, which the
   alert keeps; then one whose FAILURE follows PAM's information alone, as pam_faillock's
-  lockout does: the information stays and the alert says the agent's generic text;
+  lockout does: the information stays and the alert says the agent's generic text; then one
+  whose PAM error came before the prompt, as pam_fprintd's timeout does, and whose FAILURE
+  follows nothing: the earlier attempt's information is gone and the alert says the generic
+  text;
 - the right one, after Enter starts a new attempt: the helper's SUCCESS and polkitd's call
   answered;
 - a second request dismissed with Escape: polkitd's call answered Cancelled, and the helper's
@@ -45,7 +48,9 @@ from polkit_agent_session import (
     LOCKOUT,
     PKEXEC,
     PASSWORD,
+    QUIET,
     REFUSAL,
+    TIMED_OUT,
     TIMEOUT,
     Helper,
     System,
@@ -222,10 +227,31 @@ def authenticate(system, helper, name, Atspi):
         "a failure after PAM's information alone: the information kept, the agent's generic alert"
     )
 
+    helper.preface = f"PAM_ERROR_MSG {TIMED_OUT}\n".encode()
+    press(QUIET)
+    press("-k", "Return")
+    until(
+        "the helper did not answer the third attempt",
+        lambda: len(helper.verdicts) == 3,
+    )
+    helper.preface = b""
+    until(
+        "no text after a failure whose PAM error the answer cleared",
+        lambda: shown(app, Atspi, GENERIC),
+    )
+    if shown(app, Atspi, TIMED_OUT) or shown(app, Atspi, LOCKOUT):
+        fail("an earlier PAM text survived into the next attempt's failure")
+    note(
+        "a failure after PAM's error before the prompt: the generic alert, no earlier text left"
+    )
+
     press(PASSWORD)
     press("-k", "Return")
     result = system.answered("rig-cookie-1")
-    if helper.verdicts != ["FAILURE", "FAILURE", "SUCCESS"] or result != "ok":
+    if (
+        helper.verdicts != ["FAILURE", "FAILURE", "FAILURE", "SUCCESS"]
+        or result != "ok"
+    ):
         fail(f"the right password: helper {helper.verdicts}, polkitd {result}")
     note(
         "the right password: a new attempt, the helper's SUCCESS, polkitd's call answered"
@@ -236,7 +262,7 @@ def dismiss(system, helper, name, Atspi):
     system.begin(name, "rig-cookie-2", {}, [0])
     until(
         "the agent did not start the second request's attempt",
-        lambda: len(helper.attempts) == 4,
+        lambda: len(helper.attempts) == 5,
     )
     app = dialog(Atspi)
     time.sleep(1)
@@ -246,7 +272,7 @@ def dismiss(system, helper, name, Atspi):
     result = system.answered("rig-cookie-2")
     if result != CANCELLED:
         fail(f"Escape answered polkitd {result}, not Cancelled")
-    until("the helper's connection did not close", lambda: len(helper.verdicts) == 4)
+    until("the helper's connection did not close", lambda: len(helper.verdicts) == 5)
     if helper.verdicts[-1] != "closed":
         fail(f"Escape: the helper's attempt ended {helper.verdicts[-1]}")
     note(

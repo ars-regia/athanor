@@ -9,9 +9,9 @@ The agent talks to the real paths, never overridden. On the dbus-daemon that ses
 this uid whose LockedHint is false, and org.freedesktop.PolicyKit1, whose Authority accepts the
 agent's registration and then calls the agent's BeginAuthentication, as polkitd does. A fake
 of polkit's helper listens at /run/polkit/agent-helper.socket: it reads the user and the cookie,
-asks for a password, and answers SUCCESS for PASSWORD, a test value; FAILURE after PAM's
-information LOCKOUT alone, as pam_faillock reports a lockout, for LOCKED; else FAILURE after
-PAM's error REFUSAL.
+asks for a password, after its `preface` when one is set, and answers SUCCESS for PASSWORD, a
+test value; FAILURE after PAM's information LOCKOUT alone, as pam_faillock reports a lockout,
+for LOCKED; FAILURE alone for QUIET; else FAILURE after PAM's error REFUSAL.
 
 The agent runs as athanor-polkit-agent.service from /usr/bin/athanor-polkit-agent (in-unit.sh),
 so the compositor grants it the overlay layer by the shipped allow-list line. The request is
@@ -43,6 +43,8 @@ PASSWORD = "rigtest"
 REFUSAL = "Authentication failure"
 LOCKED = "lockedout"
 LOCKOUT = "The account is locked due to 3 failed logins."
+QUIET = "quietly"
+TIMED_OUT = "Verification timed out"
 TIMEOUT = 20
 ACTION = "org.freedesktop.policykit.exec"
 MESSAGE = "Authentication is needed to run `/usr/bin/true' as the super user"
@@ -239,6 +241,8 @@ class Helper:
         # (user, cookie) of each attempt, and its verdict: SUCCESS, FAILURE or closed
         self.attempts = []
         self.verdicts = []
+        # What PAM says before the password prompt, as pam_fprintd's end does: bytes, or none.
+        self.preface = b""
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
@@ -251,7 +255,7 @@ class Helper:
             user = stream.readline().rstrip(b"\n").decode(errors="replace")
             cookie = stream.readline().rstrip(b"\n").decode(errors="replace")
             self.attempts.append((user, cookie))
-            stream.write(b"PAM_PROMPT_ECHO_OFF Password: \n")
+            stream.write(self.preface + b"PAM_PROMPT_ECHO_OFF Password: \n")
             try:
                 answer = stream.readline()
             except ConnectionResetError:
@@ -262,6 +266,9 @@ class Helper:
             elif answer == PASSWORD.encode() + b"\n":
                 stream.write(b"SUCCESS\n")
                 self.verdicts.append("SUCCESS")
+            elif answer == QUIET.encode() + b"\n":
+                stream.write(b"FAILURE\n")
+                self.verdicts.append("FAILURE")
             elif answer == LOCKED.encode() + b"\n":
                 stream.write(f"PAM_TEXT_INFO {LOCKOUT}\nFAILURE\n".encode())
                 self.verdicts.append("FAILURE")
