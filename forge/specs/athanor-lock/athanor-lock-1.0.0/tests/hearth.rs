@@ -67,6 +67,8 @@ fn matches(variant: Variant, name: &str, width: u32, height: u32) {
     let drawn = pixmap.data_as_u8_slice();
     let expected = generated(name, width, height);
     let mut worst = (0u8, 0u8);
+    let mut counts = ([0u32; 256], [0u32; 256]);
+    let mut first = None;
     for y in 0..height {
         for x in 0..width {
             let i = (y * width + x) as usize;
@@ -80,17 +82,33 @@ fn matches(variant: Variant, name: &str, width: u32, height: u32) {
             let edge = on_an_edge(x, y, width, height);
             let slot = if edge { &mut worst.1 } else { &mut worst.0 };
             *slot = (*slot).max(diff);
+            let count = if edge { &mut counts.1 } else { &mut counts.0 };
+            count[usize::from(diff)] += 1;
             let bound = if edge { EDGE } else { LEVEL };
-            assert!(
-                diff <= bound,
-                "{name} {width}x{height} at ({x}, {y}): Sal {sal:?}, generate.py {gen:?}"
-            );
+            if diff > bound && first.is_none() {
+                first = Some(format!(
+                    "{name} {width}x{height} at ({x}, {y}): Sal {sal:?}, generate.py {gen:?}"
+                ));
+            }
         }
     }
+    let spread = |count: &[u32; 256]| {
+        count
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(d, n)| format!("{d}:{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     eprintln!(
-        "{name} {width}x{height}: off the edges {}, on them {}",
-        worst.0, worst.1
+        "{name} {width}x{height}: off the edges {} [{}], on them {} [{}]",
+        worst.0,
+        spread(&counts.0),
+        worst.1,
+        spread(&counts.1)
     );
+    assert!(first.is_none(), "{}", first.unwrap_or_default());
 }
 
 #[test]
