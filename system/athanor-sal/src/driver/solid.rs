@@ -59,7 +59,8 @@ impl Solids {
     }
 
     /// Shows the solid layer surface of `wl`, if it is one, at the logical `size` its configure
-    /// gave: whether it is one.
+    /// gave: whether it is one. A size of 0 along an axis is logged and changes nothing: a
+    /// surface not yet shown stays unmapped until a configure with a size.
     pub(super) fn configure(
         &self,
         wl: &wl_surface::WlSurface,
@@ -141,8 +142,8 @@ impl Shell {
             .viewporter
             .as_ref()
             .ok_or("no solid layer: the compositor does not offer wp_viewporter")?;
-        let region = Self::region(&self.compositor, options.input_region.as_deref())?;
         let next = self.next.checked_add(1).ok_or("no surface id left")?;
+        let region = Self::region(&self.compositor, options.input_region.as_deref())?;
         let id = SurfaceId(std::mem::replace(&mut self.next, next));
 
         let qh = &self.qh;

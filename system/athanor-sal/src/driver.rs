@@ -735,8 +735,8 @@ impl Shell {
         self.surfaces.iter().find(|s| s.id == id).map(|s| &s.ui)
     }
 
-    /// Whether `id` committed a frame since its first configure: what GTK's `map` signal
-    /// tells, and a dock's Type=notify waits for. `false` once it is closed.
+    /// Whether `id` committed a frame since its first configure: what GTK's `map` signal tells,
+    /// and a dock's Type=notify waits for. `false` once it is closed, and for a solid layer surface.
     pub fn drawn(&self, id: SurfaceId) -> bool {
         self.surfaces.iter().any(|s| s.id == id && s.drawn)
     }
