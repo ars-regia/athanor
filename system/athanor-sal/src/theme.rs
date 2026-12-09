@@ -85,6 +85,31 @@ pub struct Theme {
     /// bar has a height of its own. `None`, the default, sizes it from its buttons and the
     /// padding.
     pub title_bar_height: Option<f32>,
+    /// Shapes drawn under every widget, over the background, as a wallpaper drawn at any size:
+    /// see [`Backdrop`]. `None`, the default, draws the background alone.
+    pub backdrop: Option<Backdrop>,
+}
+
+/// A picture of shapes under a surface's widgets: a linear gradient, then discs about one
+/// centre, laid on a canvas of `aspect` that is scaled to cover the surface and centred on it,
+/// as a wallpaper zoomed to fill an output. Drawn from its numbers at the surface's size and
+/// scale, it holds no pixels and has no decoder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Backdrop {
+    /// The canvas's width over its height.
+    pub aspect: f32,
+    /// The gradient's two colours, from its start to its end.
+    pub gradient: [Rgba; 2],
+    /// The gradient's direction in degrees, as CSS's `linear-gradient`: 0 runs to the top, 90
+    /// to the right. It spans the canvas: its ends are where the lines through the canvas's
+    /// corners, square to the direction, cross the line through the centre.
+    pub angle: f32,
+    /// The discs' centre, in fractions of the canvas's width and height; it may lie outside.
+    pub center: [f32; 2],
+    /// Each disc's radius, in fractions of the distance from the centre to the farthest corner
+    /// of the canvas, and its colour, whose alpha composites it over what is under it. They are
+    /// drawn in this order: the largest first, for discs that rise from the centre.
+    pub discs: Vec<(f32, Rgba)>,
 }
 
 /// How the title bar the window draws itself shows its title and its buttons.
@@ -130,6 +155,7 @@ impl Default for Theme {
             control_min_height: 0.0,
             title_bar_style: TitleBarStyle::Round,
             title_bar_height: None,
+            backdrop: None,
         }
     }
 }
