@@ -482,6 +482,56 @@ fn a_window_move_is_refused_while_locked_and_on_a_gone_workspace() {
     run.stop();
 }
 
+/// A request the overview sends before it reads that its window closed or its workspace went is
+/// harmless: a window object whose window closed moves nothing, a removed workspace's object
+/// ignores its pin, unpin and moves, and the capture of a removed workspace is refused; no
+/// request is a protocol error.
+#[test]
+fn requests_for_a_just_closed_window_or_a_removed_workspace_are_harmless() {
+    let mut run = Running::start(None);
+    let (mut local, manager) = overview(&mut run);
+    let _list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = local.bind(1);
+    let first_output = local.output(0);
+    let qh = local.queue.handle();
+    let mut app = Local::connect(&mut run, None);
+    let closing = app.another(&mut run, "closing");
+    let handle = local.handle(&mut run, "closing");
+    let window = manager.get_workspace_window(&handle, &qh, ());
+    local.window_events(&mut run, &window);
+
+    let probe = local.another(&mut run, "probe");
+    let probe = local.server_window(&run, &probe.surface);
+    let list = workspaces_of(&run, 0);
+    assert!(run.state.move_window_to(&probe, list[1]));
+    let handles = local.handles(&mut run, 0);
+    let workspace = manager.get_workspace(&handles[1], &qh, ());
+    local.roundtrip(&mut run);
+    assert!(run.state.move_window_to(&probe, list[0]));
+    assert!(!workspaces_of(&run, 0).contains(&list[1]), "removed");
+
+    closing.toplevel.destroy();
+    closing.surface.destroy();
+    app.roundtrip(&mut run);
+    let kept = workspaces_of(&run, 0);
+    window.move_to_workspace(&handles[0], &first_output);
+    workspace.pin();
+    workspace.move_before(&handles[0]);
+    workspace.move_after(&handles[0]);
+    workspace.unpin();
+    let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = local.bind(1);
+    let source = manager.get_capture_source(&handles[1], &qh, ());
+    let session = copy
+        .create_session(&source, ext_image_copy_capture_manager_v1::Options::empty(), &qh, ())
+        .id();
+    local.pump(&mut run, "the removed workspace's capture is refused", |client, _| {
+        client.stopped.contains(&session)
+    });
+    local.roundtrip(&mut run);
+    assert_eq!(workspaces_of(&run, 0), kept, "nothing moved, nothing kept");
+    assert_eq!(run.state.workspace_of(&probe), Some(list[0]));
+    run.stop();
+}
+
 /// The pixel at `x`,`y` of a frame `width` pixels wide, B, G, R, A.
 fn pixel(frame: &[u8], width: i32, x: i32, y: i32) -> [u8; 4] {
     let at = usize::try_from((y * width + x) * 4).expect("in the frame");
