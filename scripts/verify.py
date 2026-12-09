@@ -7390,7 +7390,6 @@ LINE_CITATIONS_UPSTREAM = {
     ("doc_session_daemons.md", "src/main.rs"): "cosmic-bg's, cosmic-idle's and cosmic-settings-daemon's, not an Athanor crate's",
     ("doc_session_daemons.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-lock's",
     ("doc_settings.md", "input.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's or athanor-sulphur-client's",
-    ("doc_settings.md", "src/state.rs"): "cosmic-comp 1.8.0's, not athanor-sulphur's",
 }
 
 
