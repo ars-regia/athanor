@@ -1871,7 +1871,8 @@ orca)
         ;;
     dock)
         # The reference is athanor-sal's dock under athanor-sulphur less Orca's key echoes, which
-        # holds all the GTK dock's transcript held (dock plan task 7); cosmic-comp 1.11 does not
+        # holds all the GTK dock's transcript held but the two buttons decision 28 hides (dock
+        # plan task 7); cosmic-comp 1.11 does not
         # speak the dock's Shift+F10 menu, so the walk runs under athanor-sulphur only.
         if [ -z "$unit" ]; then
             echo "rig.sh orca dock: run it as RIG_COMPOSITOR=athanor rig.sh orca dock" >&2
