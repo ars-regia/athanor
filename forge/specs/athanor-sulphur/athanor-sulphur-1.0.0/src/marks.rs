@@ -45,16 +45,14 @@ const WINDOW_RADIUS: i32 = 15;
 const SHADOW_MARGIN: i32 = 64;
 /// Past every output: a client's tree can reach as far as an `i32` does, and a ring's sums must not.
 const FAR: i32 = 1 << 24;
-/// The border's lines, outside first, each 1 px: the white one touches neither what lies around
-/// the window nor what the client paints.
-const BORDER: [[f32; 4]; 3] = [
-    [0.0, 0.0, 0.0, 1.0],
-    [1.0, 1.0, 1.0, 1.0],
-    [0.0, 0.0, 0.0, 1.0],
+/// The border's lines, outside first, each 1 px and each in its ring of a surface's `Rings`: the
+/// white one touches neither what lies around the window nor what the client paints.
+const BORDER: [(RingSlot, [f32; 4]); 3] = [
+    (RingSlot::Outer, [0.0, 0.0, 0.0, 1.0]),
+    (RingSlot::Middle, [1.0, 1.0, 1.0, 1.0]),
+    (RingSlot::Inner, [0.0, 0.0, 0.0, 1.0]),
 ];
 const BORDER_WIDTH: i32 = BORDER.len() as i32;
-/// The ring of a confined window's focus outline, after the border's in a surface's `Rings`.
-const OUTLINE_RING: usize = BORDER.len();
 /// An unconfined window's outline and every window's divider, in a surface's `Indicators`.
 const OUTLINE: usize = 0;
 const DIVIDER: usize = 1;
@@ -371,7 +369,42 @@ struct Ring {
 
 /// The rings of a surface: the border's lines and the outline.
 #[derive(Default)]
-struct Rings(RefCell<[Option<Ring>; OUTLINE_RING + 1]>);
+struct Rings(RefCell<RingSlots>);
+
+/// A ring of a surface's `Rings`: one of the border's lines, outside first, or the focus outline
+/// of a confined window, outside the border.
+#[derive(Clone, Copy)]
+enum RingSlot {
+    Outer,
+    Middle,
+    Inner,
+    Outline,
+}
+
+/// What each `RingSlot` of a surface holds, once made.
+#[derive(Default)]
+struct RingSlots {
+    outer: Option<Ring>,
+    middle: Option<Ring>,
+    inner: Option<Ring>,
+    outline: Option<Ring>,
+}
+
+impl RingSlots {
+    fn slot(&mut self, slot: RingSlot) -> &mut Option<Ring> {
+        match slot {
+            RingSlot::Outer => &mut self.outer,
+            RingSlot::Middle => &mut self.middle,
+            RingSlot::Inner => &mut self.inner,
+            RingSlot::Outline => &mut self.outline,
+        }
+    }
+
+    /// The border's rings, outside first.
+    fn border(&self) -> [&Option<Ring>; 3] {
+        [&self.outer, &self.middle, &self.inner]
+    }
+}
 
 /// How much of pixel (`across`, `down`) a quarter ring `line` thick covers in a square of side
 /// `side`, both counted from the arc's centre.
@@ -407,33 +440,28 @@ fn corner(side: i32, line: i32, colour: [f32; 4], right: bool, lower: bool) -> M
     )
 }
 
-/// The ring `slot` of `surface`, made anew when what it draws changed. `None` when `slot` is
-/// not one of a surface's rings.
-fn kept_ring(
-    surface: &WlSurface,
-    slot: usize,
-    side: i32,
-    line: i32,
-    colour: [f32; 4],
-) -> Option<Ring> {
+/// The ring `slot` of `surface`, made anew when what it draws changed.
+fn kept_ring(surface: &WlSurface, slot: RingSlot, side: i32, line: i32, colour: [f32; 4]) -> Ring {
     let key = (side, line, colour);
     with_states(surface, |states| {
         let rings = states.data_map.get_or_insert(Rings::default);
         let mut rings = rings.0.borrow_mut();
-        let kept = rings.get_mut(slot)?;
-        if let Some(ring) = kept.as_ref().filter(|ring| ring.key == key) {
-            return Some(ring.clone());
+        let kept = rings.slot(slot);
+        match kept {
+            Some(ring) if ring.key == key => ring.clone(),
+            _ => {
+                let ring = Ring {
+                    key,
+                    corners: (side > 0).then(|| {
+                        [(false, false), (true, false), (false, true), (true, true)]
+                            .map(|(right, lower)| corner(side, line, colour, right, lower))
+                    }),
+                    lines: std::array::from_fn(|_| Id::new()),
+                };
+                *kept = Some(ring.clone());
+                ring
+            }
         }
-        let ring = Ring {
-            key,
-            corners: (side > 0).then(|| {
-                [(false, false), (true, false), (false, true), (true, true)]
-                    .map(|(right, lower)| corner(side, line, colour, right, lower))
-            }),
-            lines: std::array::from_fn(|_| Id::new()),
-        };
-        *kept = Some(ring.clone());
-        Some(ring)
     })
 }
 
@@ -445,7 +473,7 @@ fn ring<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
     surface: &WlSurface,
-    slot: usize,
+    slot: RingSlot,
     rectangle: Rectangle<i32, Physical>,
     line: i32,
     (radius, round): (i32, [bool; 4]),
@@ -463,10 +491,7 @@ fn ring<R>(
     );
     let logical = radius.min(((w.min(h) / 2) as f64 / scale) as i32);
     let side = ((f64::from(logical) * scale).round() as i32).max(0);
-    let Some(kept) = kept_ring(surface, slot, side, line, colour) else {
-        tracing::error!(slot, "a mark's ring has no slot");
-        return;
-    };
+    let kept = kept_ring(surface, slot, side, line, colour);
     let inset = round.map(|round| if round { side } else { 0 });
     let [top_left, top_right, bottom_left, bottom_right] = inset;
     // Saturating at the coordinate bounds, as Smithay's own arithmetic does.
@@ -954,7 +979,7 @@ fn border<R>(
     let round = [left && top, right && top, left && bottom, right && bottom];
     let mut rectangle = shown;
     let mut radius = WINDOW_RADIUS + BORDER_WIDTH;
-    for (slot, colour) in BORDER.into_iter().enumerate() {
+    for (slot, colour) in BORDER {
         let scale = place.scale;
         let rounded = (radius, round);
         ring(
@@ -1107,7 +1132,7 @@ fn window_elements<R>(
                 renderer,
                 elements,
                 surface,
-                OUTLINE_RING,
+                RingSlot::Outline,
                 grown(
                     place.physical(frame),
                     place
@@ -1174,8 +1199,9 @@ pub fn bordered<E: Element>(
             return Vec::new();
         };
         let rings = rings.0.borrow();
-        rings[..BORDER.len()]
-            .iter()
+        rings
+            .border()
+            .into_iter()
             .flatten()
             .flat_map(|ring| ring.lines.clone())
             .collect()
