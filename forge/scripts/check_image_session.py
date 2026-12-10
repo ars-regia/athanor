@@ -10,7 +10,8 @@ cosmic-greeter as the locker, run inside the logind session by the supervisor
 /usr/libexec/athanor/session-components (SN15), which athanor-desktop and athanor-sulphur-session
 start, and cosmic-osd as the polkit agent on polkit 127's socket-activated helper; athanor-idle,
 the idle trigger since SD22's I4, is a user unit the session target wants, and the only activation
-of org.freedesktop.ScreenSaver. Each line below is a way the image has lost one of them without a
+of org.freedesktop.ScreenSaver; athanor-a11y, which starts Orca from its key, is another, and
+Orca's unit carries Athanor's drop-in (doc_accessibility.md AX3, AX4). Each line below is a way the image has lost one of them without a
 build failure: a package dropped from packages.json, a supervisor line removed, the agent's or the
 idle daemon's unit no longer wanted by the session, masked, taken out of NoNewPrivileges or given
 another ExecStart by a drop-in, a second ScreenSaver activation file, the helper socket not enabled or enabled without its unit file, the helper setuid
@@ -36,7 +37,7 @@ import sys
 from check_image_contacts import enabled_units, is_masked
 
 LAUNCHER = "usr/bin/athanor-desktop"
-BINARIES = ("usr/bin/cosmic-greeter", "usr/bin/athanor-idle", "usr/bin/cosmic-osd")
+BINARIES = ("usr/bin/cosmic-greeter", "usr/bin/athanor-idle", "usr/bin/cosmic-osd", "usr/bin/athanor-a11y")
 SUPERVISOR = "usr/libexec/athanor/session-components"
 COMPOSITOR = "usr/bin/athanor-sulphur"
 COMPOSITOR_SESSION = "usr/bin/athanor-sulphur-session"
@@ -76,6 +77,10 @@ AGENT = "cosmic-osd.service"
 AGENT_UNIT = f"{USER_UNITS[0]}/{AGENT}"
 IDLE = "athanor-idle.service"
 IDLE_BUS_NAME = "org.freedesktop.ScreenSaver"
+# doc_accessibility.md AX3 and AX4: the watcher that starts Orca from its key, and Orca's drop-in.
+A11Y = "athanor-a11y.service"
+ORCA = "orca.service"
+ORCA_DROPIN = "usr/lib/systemd/user/orca.service.d/athanor.conf"
 SESSION_TARGET = "usr/lib/systemd/user/athanor-session.target"
 HELPER = "usr/lib/polkit-1/polkit-agent-helper-1"
 HELPER_SOCKET = "polkit-agent-helper.socket"
@@ -402,16 +407,33 @@ def user_unit_problems(root, unit, role):
     return found
 
 
+def session_wants_problems(root, unit, why):
+    """[why] when athanor-session.target does not want `unit`."""
+    # systemd loads a wants link by its name, whatever it points to, except a link to /dev/null or
+    # an empty file, which it ignores; the first directory's entry shadows the later ones.
+    wants = [root / d / "athanor-session.target.wants" / unit for d in ("etc/systemd/user", USER_UNITS[0])]
+    link = next((p for p in wants if os.path.lexists(p)), None)
+    if link is None or is_masked(link.parent, unit):
+        return [f"{unit} is not wanted by athanor-session.target: {why}"]
+    return []
+
+
+def a11y_problems(root):
+    """The screen reader follows its key (doc_accessibility.md AX3, AX4): athanor-a11y's unit
+    runs as shipped and the session target wants it, and Orca's unit runs as shipped with
+    Athanor's drop-in."""
+    found = user_unit_problems(root, A11Y, "the screen reader's watcher")
+    found += session_wants_problems(root, A11Y, "the screen reader's key starts nothing")
+    if not (root / ORCA_DROPIN).is_file():
+        found.append(f"/{ORCA_DROPIN} is missing: Orca runs without Athanor's confinement")
+    return found + user_unit_problems(root, ORCA, "the screen reader")
+
+
 def idle_problems(root):
     """athanor-idle is the session's only idle lock: its unit must run as shipped, be wanted by
     athanor-session.target, and be the one activation of org.freedesktop.ScreenSaver."""
     found = user_unit_problems(root, IDLE, "the idle daemon")
-    # systemd loads a wants link by its name, whatever it points to, except a link to /dev/null or
-    # an empty file, which it ignores; the first directory's entry shadows the later ones.
-    wants = [root / d / "athanor-session.target.wants" / IDLE for d in ("etc/systemd/user", USER_UNITS[0])]
-    link = next((p for p in wants if os.path.lexists(p)), None)
-    if link is None or is_masked(link.parent, IDLE):
-        found.append(f"{IDLE} is not wanted by athanor-session.target: nothing locks an idle session")
+    found += session_wants_problems(root, IDLE, "nothing locks an idle session")
     # Matched on the Name= line, spaces around = allowed, as the Containerfile's grep does: an unrelated file the bus
     # would skip as malformed is not this check's to fail.
     owners = [
@@ -454,6 +476,7 @@ def problems(root):
         )
     found += user_unit_problems(root, AGENT, "the agent")
     found += idle_problems(root)
+    found += a11y_problems(root)
     target = root / SESSION_TARGET
     if not target.is_file() or "cosmic-osd.service" not in settings(
         target, "Wants", "Unit"

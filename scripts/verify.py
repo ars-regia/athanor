@@ -5740,6 +5740,7 @@ SESSION_UNITS = {
     "athanor-dock.service": ("surface", True, "preset"),
     "athanor-shelld.service": ("surface", False, "preset"),
     "athanor-idle.service": ("guard", True, "preset"),
+    "athanor-a11y.service": ("surface", False, "preset"),
     "athanor-lock.service": ("guard", True, "preset"),
     "athanor-polkit-agent.service": ("guard", True, "preset"),
     "athanor-wallpaper.service": ("surface", True, "preset"),

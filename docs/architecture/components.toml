@@ -231,6 +231,15 @@ purpose = "The greeter run by greetd: login, language and layout"
 
 
 [[component]]
+path = "forge/specs/athanor-a11y"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_accessibility.md"
+item = "AX3"
+purpose = "The screen reader's starter's package: the binary, its user unit and preset, and Orca's drop-in of AX4"
+
+[[component]]
 path = "forge/specs/athanor-idle"
 kind = "rpm spec"
 area = "shell"
@@ -838,6 +847,15 @@ status = "specified"
 spec = "doc_own_stack.md"
 item = "OS7"
 purpose = "Athanor's own widget toolkit: Wayland driver, widgets, Parley text, AccessKit accessibility"
+
+[[component]]
+path = "system/athanor-a11y"
+kind = "crate"
+area = "shell"
+status = "specified"
+spec = "doc_accessibility.md"
+item = "AX3"
+purpose = "The screen reader's starter: watch starts and stops orca.service as the GNOME key says, toggle flips the key"
 
 [[component]]
 path = "system/athanor-idle"

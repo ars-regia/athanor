@@ -36,6 +36,13 @@ IDLE_SOURCES = SOURCES / "athanor-idle/athanor-idle-1.0.0/data"
 IDLE_UNIT = "usr/lib/systemd/user/athanor-idle.service"
 IDLE_ETC_DROPINS = "etc/systemd/user/athanor-idle.service.d"
 IDLE_WANTS = "etc/systemd/user/athanor-session.target.wants"
+A11Y_SOURCES = SOURCES / "athanor-a11y/athanor-a11y-1.0.0/data"
+A11Y_UNIT = "usr/lib/systemd/user/athanor-a11y.service"
+A11Y_ETC_DROPINS = "etc/systemd/user/athanor-a11y.service.d"
+ORCA_UNIT = "usr/lib/systemd/user/orca.service"
+ORCA_DROPIN = "usr/lib/systemd/user/orca.service.d/athanor.conf"
+# The lines of orca 51.2's own unit that matter here.
+ORCA_UNIT_TEXT = "[Service]\nType=notify-reload\nExecStart=orca --replace\nRestart=always\n"
 SCREENSAVER = "usr/share/dbus-1/services/org.freedesktop.ScreenSaver.service"
 FAILLOCK_DROPIN_SOURCE = (
     SOURCES / "polkit/SOURCES/polkit-agent-helper-service-faillock.conf"
@@ -112,6 +119,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/cosmic-greeter",
             "usr/bin/athanor-idle",
             "usr/bin/cosmic-osd",
+            "usr/bin/athanor-a11y",
         ):
             self.write(b, "")
         self.write(LAUNCHER, LAUNCHER_SOURCE.read_text())
@@ -124,6 +132,10 @@ class ImageSession(unittest.TestCase):
         )
         self.write(IDLE_UNIT, (IDLE_SOURCES / "athanor-idle.service").read_text())
         self.enable("athanor-idle.service", IDLE_WANTS)
+        self.write(A11Y_UNIT, (A11Y_SOURCES / "athanor-a11y.service").read_text())
+        self.enable("athanor-a11y.service", IDLE_WANTS)
+        self.write(ORCA_UNIT, ORCA_UNIT_TEXT)
+        self.write(ORCA_DROPIN, (A11Y_SOURCES / "orca.service.d/athanor.conf").read_text())
         self.write(SCREENSAVER, (IDLE_SOURCES / "org.freedesktop.ScreenSaver.service").read_text())
         self.write(
             SETTINGS_DAEMON_UNIT,
@@ -184,6 +196,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/cosmic-greeter",
             "usr/bin/athanor-idle",
             "usr/bin/cosmic-osd",
+            "usr/bin/athanor-a11y",
         ):
             with self.subTest(binary=binary):
                 (self.root / binary).unlink()
@@ -312,6 +325,32 @@ class ImageSession(unittest.TestCase):
     def test_a_drop_in_that_lifts_the_idle_daemons_no_new_privileges_fails(self):
         self.write(f"{IDLE_ETC_DROPINS}/50-x.conf", "[Service]\nNoNewPrivileges=no\n")
         self.assertProblem("athanor-idle.service with its drop-ins does not set NoNewPrivileges=true")
+
+    def test_a_screen_reader_watcher_the_session_does_not_want_fails(self):
+        (self.root / IDLE_WANTS / "athanor-a11y.service").unlink()
+        self.assertProblem("athanor-a11y.service is not wanted by athanor-session.target")
+
+    def test_a_missing_screen_reader_watcher_unit_fails(self):
+        (self.root / A11Y_UNIT).unlink()
+        found = mod.problems(self.root)
+        self.assertTrue(any("athanor-a11y.service is missing" in p for p in found), found)
+
+    def test_a_drop_in_that_lifts_the_watchers_no_new_privileges_fails(self):
+        self.write(f"{A11Y_ETC_DROPINS}/50-x.conf", "[Service]\nNoNewPrivileges=no\n")
+        self.assertProblem("athanor-a11y.service with its drop-ins does not set NoNewPrivileges=true")
+
+    def test_a_missing_orca_drop_in_fails(self):
+        (self.root / ORCA_DROPIN).unlink()
+        found = mod.problems(self.root)
+        self.assertTrue(any(f"/{ORCA_DROPIN} is missing" in p for p in found), found)
+
+    def test_a_drop_in_that_replaces_orca_fails(self):
+        self.write("etc/systemd/user/orca.service.d/50-x.conf", "[Service]\nExecStart=\nExecStart=/bin/true\n")
+        self.assertProblem("overrides the screen reader's ExecStart")
+
+    def test_a_missing_orca_unit_fails(self):
+        (self.root / ORCA_UNIT).unlink()
+        self.assertProblem("orca.service is missing")
 
     def test_a_second_screensaver_activation_fails(self):
         self.write("usr/share/dbus-1/services/org.example.Idle.service",
