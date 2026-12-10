@@ -26,3 +26,7 @@ updates:
       # program on it holds one copy of the wrapper; it moves when smithay-client-toolkit moves (#1537).
       - dependency-name: "xkbcommon"
         versions: [">=0.9"]
+      # vello_gpu pins one wgpu major and athanor-sal hands wgpu's types to it, so a wgpu major can
+      # only move in the same change as the vello_gpu release that takes it, made by hand.
+      - dependency-name: "wgpu"
+        update-types: ["version-update:semver-major"]
