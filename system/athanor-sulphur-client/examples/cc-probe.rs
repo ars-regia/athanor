@@ -1,22 +1,20 @@
 //! Drives the compositor client from the command line for the end-to-end checks:
-//! `cc-probe STEP...`, each step in turn, one JSON object per line on stdout.
+//! `cc-probe STEP...`, each step in turn, one JSON object per line on stdout. The client is
+//! connected from a plain Wayland connection and read from GLib's main loop.
 //!
 //! Steps: `snapshot`, `watch SECONDS`, `activate|minimize|unminimize|close APP_ID`,
 //! `react APP_ID` (from then on, the handler unminimizes that window from inside the callback),
 //! `tiling on|off`, `group N`, `magnifier on|off`, `filter none|greyscale|protanopia|
 //! deuteranopia|tritanopia`, `drain` (from then on, each step is followed, before the main
-//! loop runs again, by a second of display syncs: another reader that empties the socket),
+//! loop runs again, by a second of roundtrips: another reader that empties the socket),
 //! `launch DESKTOP_ID`, `open launcher|app-library|workspaces`.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use athanor_sulphur_client::{
-    outputs, Client, Event, Opener, ScreenFilter, Tiling, Window, Workspace,
-};
-use gtk4::prelude::*;
-use gtk4::{gdk, glib};
+use athanor_sulphur_client::{Client, Event, Opener, ScreenFilter, Tiling, Window, Workspace};
 use serde_json::{json, Value};
+use wayland_client::Connection;
 
 fn window(window: &Window) -> Value {
     json!({
@@ -57,7 +55,7 @@ fn event(event: &Event) -> Value {
     }
 }
 
-fn snapshot(client: &Client, display: &gdk::Display) -> Value {
+fn snapshot(client: &Client) -> Value {
     json!({"snapshot": {
         "windows": client.windows().iter().map(window).collect::<Vec<_>>(),
         "workspaces": client.workspaces().iter().map(workspace).collect::<Vec<_>>(),
@@ -65,20 +63,22 @@ fn snapshot(client: &Client, display: &gdk::Display) -> Value {
         "keyboard_group": client.keyboard_group(),
         "accessibility": client.accessibility().map(|a11y| format!("{a11y:?}")),
         "own_compositor": client.own_compositor(),
-        "outputs": outputs::current(display).iter()
+        "outputs": client.outputs().iter()
             .map(|o| json!({"connector": o.connector, "width": o.width, "height": o.height}))
             .collect::<Vec<_>>(),
     }})
 }
 
-/// GDK's roundtrips read every event on the socket, those for the client's queue included,
-/// and leave the socket empty, as the EGL and Vulkan WSI do while they swap.
-fn drain(display: &gdk::Display) {
+/// Roundtrips on the connection's own queue read every event on the socket, those for the
+/// client's queue included, and leave the socket empty, as the EGL and Vulkan WSI do while
+/// they swap.
+fn drain(connection: &Connection) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(1);
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
-        display.sync();
+        connection.roundtrip().map_err(|err| err.to_string())?;
     }
+    Ok(())
 }
 
 fn on(value: &str) -> Result<bool, String> {
@@ -91,7 +91,6 @@ fn on(value: &str) -> Result<bool, String> {
 
 async fn step(
     client: &Client,
-    display: &gdk::Display,
     steps: &mut impl Iterator<Item = String>,
     verb: &str,
 ) -> Result<(), String> {
@@ -107,7 +106,7 @@ async fn step(
     let error = |err: &dyn std::fmt::Display| err.to_string();
     let actions = client.window_actions();
     match verb {
-        "snapshot" => println!("{}", snapshot(client, display)),
+        "snapshot" => println!("{}", snapshot(client)),
         "watch" => {
             let seconds: u64 = arg()?.parse().map_err(|err| error(&err))?;
             glib::timeout_future(Duration::from_secs(seconds)).await;
@@ -177,15 +176,14 @@ async fn step(
 }
 
 fn main() -> ExitCode {
-    if let Err(err) = gtk4::init() {
-        eprintln!("cc-probe: {err}");
-        return ExitCode::FAILURE;
-    }
-    let Some(display) = gdk::Display::default() else {
-        eprintln!("cc-probe: no display");
-        return ExitCode::FAILURE;
+    let connection = match Connection::connect_to_env() {
+        Ok(connection) => connection,
+        Err(err) => {
+            println!("{}", json!({"error": err.to_string()}));
+            return ExitCode::FAILURE;
+        }
     };
-    let client = match Client::connect(&display) {
+    let client = match Client::connect_wayland(&connection) {
         Ok(client) => client,
         Err(err) => {
             println!("{}", json!({"error": err.to_string()}));
@@ -217,13 +215,14 @@ fn main() -> ExitCode {
                     draining = true;
                     continue;
                 }
-                if let Err(err) = step(&client, &display, &mut steps, &verb).await {
+                let done = match step(&client, &mut steps, &verb).await {
+                    Ok(()) if draining => drain(&connection),
+                    done => done,
+                };
+                if let Err(err) = done {
                     println!("{}", json!({"error": err, "step": verb}));
                     result.set(ExitCode::FAILURE);
                     break;
-                }
-                if draining {
-                    drain(&display);
                 }
                 // Let the compositor answer before the next step reads the state.
                 glib::timeout_future(Duration::from_millis(300)).await;

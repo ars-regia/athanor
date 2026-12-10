@@ -42,10 +42,6 @@ wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-scanner = { workspace = true }
 
 [[example]]
-name = "cc-probe"
-required-features = ["gtk"]
-
-[[example]]
 name = "cc-launch"
 required-features = ["calloop"]
 
