@@ -444,7 +444,10 @@ def _hearth_rs(hearth):
     the canvas, the discs' centre and radii, and the gradient's angle; the colours are the
     palette's `bg1`, `bg2` and `d1` to `d4`."""
     width, height = HEARTH_CANVAS
-    floats = lambda values: ", ".join(repr(float(v)) for v in values)
+
+    def floats(values):
+        return ", ".join(repr(float(v)) for v in values)
+
     return [
         "/// `[hearth]`: the hearth wallpaper as `generate.py`'s `hearth_rows` draws it (VL8), on a",
         "/// canvas of the wallpaper's shape: a gradient from `bg1` to `bg2`, then the discs `d4` to",
