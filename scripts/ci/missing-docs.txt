@@ -17,6 +17,7 @@ athanor-layout 107
 athanor-library 19
 athanor-lock 20
 athanor-osd 61
+athanor-overview 0
 athanor-polkit-agent 17
 athanor-portal 33
 athanor-preview 43
