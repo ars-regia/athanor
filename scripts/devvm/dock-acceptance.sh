@@ -119,8 +119,8 @@ stage_unit() {
     local config
     # shellcheck disable=SC2016 # expanded by the guest's shell
     config=$(in_session 'echo "${XDG_CONFIG_HOME:-$HOME/.config}"')
-    config_writable "$config/athanor" ||
-        fail "creating and removing a file in $config/athanor failed inside the unit's own mount namespace"
+    config_writable "$config/athanor/bar" ||
+        fail "creating and removing a file in $config/athanor/bar failed inside the unit's own mount namespace"
 }
 
 # Proves that %t/athanor is writable from inside athanor-dock.service's own confinement,
