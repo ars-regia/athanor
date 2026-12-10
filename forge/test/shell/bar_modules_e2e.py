@@ -503,7 +503,7 @@ def bluetooth(ctx):
     # of the rows it shows again. The requests below start once it has, so that a read after
     # them sees the popover they leave, not the one the power switch is still replacing (#1580).
     check(
-        "the reopened popover shows the devices again",
+        "the popover shows the devices again",
         wait_for(lambda: buttons(app, Atspi, "Headphones, connected"), 5),
     )
 
