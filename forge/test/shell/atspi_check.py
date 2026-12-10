@@ -13,8 +13,9 @@ application's node also names its toolkit and version ("GTK 4.24.1").
 AX17 (doc_accessibility.md): every showing interactive widget has extents inside its window,
 unless it lies wholly outside the viewport of the scroll panes that hold it: GTK 4 keeps a control
 scrolled out of view showing, at extents no viewport clips. Of one across the viewport's edge, the
-part inside the viewport is held inside its window; a
-password field gives out only the invisible character over Text.GetText and
+part inside the viewport is held inside its window. A pane is any node with the role `scroll
+pane`, which GTK also gives a notebook's tab panel; a menu starts a viewport of its own.
+A password field gives out only the invisible character over Text.GetText and
 Text.GetStringAtOffset (AX4); with ATSPI_RING set, the focused control's ring has a contrast of
 3:1 (AX8, ring_check.py), and ATSPI_HIGH_CONTRAST=1 reads it 3 px wide. The variants of
 `rig.sh atspi <surface> --matrix` set the appearance and the text scale, not this script.
