@@ -32,6 +32,9 @@ STAGES=(deploy unit memory launch hotplug crash-loop cleanup)
 STAGE=
 STATE_BEFORE=
 CLEANED=0
+# The session's AT-SPI switch as the run found it: athanor-sal publishes a surface's tree only
+# while org.a11y.Status IsEnabled is true, and launch and hotplug read the dock's.
+A11Y_BEFORE=
 # The launch stage's entry, and the file its wayland-info writes the globals it sees to.
 LAUNCH_ID=os.athanor.DockAcceptanceWaylandInfo
 GLOBALS=/tmp/athanor-dock-acceptance-globals
@@ -303,6 +306,12 @@ stage_cleanup() {
         echo "cleanup: removing the launch stage's entry and globals failed" >&2
         failed=1
     }
+    if [[ $A11Y_BEFORE == "b false" ]]; then
+        a11y_enabled false || {
+            echo "cleanup: setting org.a11y.Status IsEnabled back to false failed" >&2
+            failed=1
+        }
+    fi
     if [[ $STATE_BEFORE == active ]]; then
         unit start || {
             echo "cleanup: systemctl --user start athanor-dock failed; it was running before the run" >&2
@@ -310,6 +319,10 @@ stage_cleanup() {
         }
     fi
     return "$failed"
+}
+
+a11y_enabled() { # a11y_enabled true|false
+    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "$1"
 }
 
 cleanup_on_exit() {
@@ -325,7 +338,9 @@ for STAGE in "${run[@]}"; do
     [[ " ${STAGES[*]} " == *" $STAGE "* ]] || die "unknown stage '$STAGE': one of ${STAGES[*]}"
 done
 STATE_BEFORE=$(unit show -p ActiveState --value)
+A11Y_BEFORE=$(in_session busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled)
 trap cleanup_on_exit EXIT
+a11y_enabled true || die "cannot set org.a11y.Status IsEnabled: the dock's buttons stay out of AT-SPI"
 mkdir -p "$SHOTS"
 for STAGE in "${run[@]}"; do
     "stage_$STAGE"
