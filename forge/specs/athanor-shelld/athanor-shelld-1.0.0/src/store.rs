@@ -224,7 +224,9 @@ pub fn popup_ms_left(notification: &Notification, now_ms: u64, dnd: bool) -> u32
     if content.timeout_ms == 0 {
         return u32::MAX;
     }
-    let end = notification.arrived_ms + u64::from(content.timeout_ms);
+    let end = notification
+        .arrived_ms
+        .saturating_add(u64::from(content.timeout_ms));
     u32::try_from(end.saturating_sub(now_ms)).unwrap_or(u32::MAX - 1)
 }
 

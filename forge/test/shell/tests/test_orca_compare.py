@@ -365,7 +365,7 @@ class HiddenTest(unittest.TestCase):
     exempt, each with the decision and its control's issue, from golden_report.exemptions."""
 
     def test_the_walks_without_the_buttons_decision_28_hides_pass_with_their_exemptions(self):
-        for surface, preset, dock in (("bar", "float", "-"), ("dock", None, "visible")):
+        for surface, preset, dock in (("bar", "float", "-"),):
             for lang in ("en", "it"):
                 reference = (GOLDEN / f"orca-{surface}{'-it' if lang == 'it' else ''}.txt").read_text().splitlines()
                 exempt = gr.exemptions(preset, dock, lang)
@@ -395,8 +395,21 @@ class HiddenTest(unittest.TestCase):
                                 contextlib.redirect_stderr(io.StringIO()):
                             self.assertEqual(compare.main([str(ref), str(said), *own]), code)
 
+    def test_the_docks_reference_speaks_no_button_decision_28_hides(self):
+        # Recorded under athanor-sulphur, so rig.sh compares the dock with no exemption.
+        for lang, golden in (("en", "orca-dock.txt"), ("it", "orca-dock-it.txt")):
+            with self.subTest(lang=lang):
+                reference = (GOLDEN / golden).read_text().splitlines()
+                hidden = {f"{name} {compare.BUTTON[lang]}" for name in gr.exemptions(None, "visible", lang)}
+                self.assertTrue(hidden)
+                self.assertFalse(hidden & set(reference))
+
     def test_an_exemption_for_a_spoken_or_absent_button_fails(self):
-        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines()
+        # The dock's walk under cosmic-comp, which speaks both buttons decision 28 hides.
+        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines() + [
+            "Workspaces button",
+            "Applications button",
+        ]
         exempt = gr.exemptions(None, "visible", "en")
         self.assertEqual(
             compare.compare(reference, reference, exempt)[1],

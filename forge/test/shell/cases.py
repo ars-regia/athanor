@@ -89,6 +89,9 @@ SURFACES = {
         "variants": ("light", "dark", "hc-light", "hc-dark"),
         "scales": ("1.0", "1.5"),
     },
+    # doc_lock_and_prompts.md, LP6 and LP14: the lock in the user's four variants, read from
+    # GSettings at start, over the hearth or, in high contrast, a flat background.
+    "lock": {"variants": ("light", "dark", "hc-light", "hc-dark"), "scales": ("1.0", "1.5")},
 }
 
 # doc_own_stack.md, OS10: the gallery, the toolkit's and its GTK twin, shows the same pages. Each

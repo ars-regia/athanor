@@ -1,8 +1,5 @@
-//! athanor-dock-toolkit: the dock of doc_bar.md, BR7, drawn with Athanor's own toolkit (the
-//! dock plan, task 6). It runs beside the GTK dock, which stays the shipped one until the
-//! switch (task 10), and is installed as `athanor-dock` where it runs, so that it keeps the
-//! application name on the bus and in AT-SPI. `--record-exit` is the unit's ExecStopPost,
-//! as for the GTK dock.
+//! athanor-dock: the dock of doc_bar.md, BR7, drawn with athanor-sal. `--record-exit` is the
+//! unit's ExecStopPost.
 
 mod dock;
 mod edge;
@@ -27,8 +24,7 @@ fn main() -> ExitCode {
         Prepared::Exit(true) => return ExitCode::SUCCESS,
         Prepared::Exit(false) => return ExitCode::FAILURE,
     };
-    // One dock per session, as the GTK dock's GApplication keeps it: the connection holds the
-    // name for as long as the dock runs.
+    // One dock per session: the connection holds the name for as long as the dock runs.
     let _name = match unique::claim(athanor_dock::APP_ID) {
         Ok(unique::Claim::First(bus)) => bus,
         Ok(unique::Claim::Taken) => {

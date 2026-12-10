@@ -1,0 +1,66 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: athanor-lock test catalog\n"
+"Report-Msgid-Bugs-To: forge@athanor.os\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "System image verified"
+msgstr "Systemabbild verifiziert"
+
+msgid "Not verified yet"
+msgstr "Noch nicht verifiziert"
+
+msgid "Update refused"
+msgstr "Aktualisierung abgelehnt"
+
+msgid "Show Text"
+msgstr "Text anzeigen"
+
+msgid "Hide Text"
+msgstr "Text verbergen"
+
+msgid "Caps Lock is on"
+msgstr "Feststelltaste ist aktiviert"
+
+msgid "Password"
+msgstr "Passwort"
+
+msgid "Suspend"
+msgstr "Bereitschaft"
+
+msgid "Restart"
+msgstr "Neu starten"
+
+msgid "Power Off"
+msgstr "Ausschalten"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Restart now?"
+msgstr "Jetzt neu starten?"
+
+msgid "Power off now?"
+msgstr "Jetzt ausschalten?"
+
+msgid "Suspend was refused"
+msgstr "Bereitschaft wurde abgelehnt"
+
+msgid "Restart was refused"
+msgstr "Neustart wurde abgelehnt"
+
+msgid "Power off was refused"
+msgstr "Ausschalten wurde abgelehnt"
+
+msgid "Screen locked"
+msgstr "Bildschirm gesperrt"
+
+msgid "Wrong password"
+msgstr "Falsches Passwort"
+
+msgid "Authentication failed, try again"
+msgstr "Authentifizierung fehlgeschlagen, versuchen Sie es erneut"

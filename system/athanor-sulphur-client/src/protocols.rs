@@ -102,6 +102,17 @@ pub mod dock_overlap {
     generated!("protocols/athanor-dock-overlap-v1.xml", []);
 }
 
+pub mod workspace_controls {
+    generated!(
+        "protocols/athanor-workspace-v1.xml",
+        [
+            wayland_protocols::ext::foreign_toplevel_list::v1,
+            wayland_protocols::ext::image_capture_source::v1,
+            wayland_protocols::ext::workspace::v1
+        ]
+    );
+}
+
 pub mod workspace_tiling {
     generated!(
         "protocols/athanor-workspace-tiling-v1.xml",

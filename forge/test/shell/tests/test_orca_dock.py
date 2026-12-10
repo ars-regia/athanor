@@ -20,6 +20,10 @@ class FocusReturnedTest(unittest.TestCase):
         spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "Dock", "cc-window-1", *self.BUTTON]
         self.assertTrue(orca_dock.focus_returned(spoken, self.REFERENCE))
 
+    def test_the_surface_name_is_passed_over_though_the_reference_holds_it(self):
+        spoken = ["tab", *self.BUTTON, *self.MENU, "escape", "Dock", *self.BUTTON]
+        self.assertTrue(orca_dock.focus_returned(spoken, {*self.REFERENCE, "Dock"}))
+
     def test_italian_echo_of_escape(self):
         spoken = ["tab", *self.BUTTON, *self.MENU, "esc", *self.BUTTON]
         self.assertTrue(orca_dock.focus_returned(spoken, self.REFERENCE))
@@ -105,10 +109,6 @@ class MainTest(unittest.TestCase):
     def test_a_walk_without_kp_enter_needs_no_answer(self):
         spoken = ["Launcher button.", "tab", "Workspaces button."]
         self.assertEqual(self.run_main("orca-dock.txt", spoken, ["Tab"]), 0)
-
-    def test_the_toolkit_docks_transcript_holds_the_gtk_docks_golden(self):
-        spoken = ["Launcher button.", "tab", "Workspaces button."]
-        self.assertEqual(self.run_main("orca-toolkit-dock.txt", spoken, ["Tab"]), 0)
 
     def test_a_transcript_with_no_golden_fails_with_a_message(self):
         self.assertEqual(self.run_main("orca-nothing.txt", ["x"], ["Tab"]), 1)

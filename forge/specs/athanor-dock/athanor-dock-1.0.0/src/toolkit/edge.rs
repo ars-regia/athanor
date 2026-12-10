@@ -1,6 +1,5 @@
-//! Where the toolkit dock's surface sits for a placement, as `ui/surface.rs` puts the GTK
-//! dock's: the layer surface's anchors and zone, the island's margin from Calmo's dock
-//! rules, and the sides its menus and indicators take.
+//! Where the dock's surface sits for a placement: the layer surface's anchors and zone, the
+//! island's margin from Calmo's dock rules, and the sides its menus and indicators take.
 
 use athanor_dock::placement::{Anchor, Placement};
 use athanor_style::dock;

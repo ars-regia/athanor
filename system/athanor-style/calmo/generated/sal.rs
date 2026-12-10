@@ -10,6 +10,21 @@ pub const TINT_SATURATION: u8 = 45;
 /// 4.5:1 on. A palette's `acc_ink` is already the one its accent takes.
 pub const DARK_INK: [u8; 4] = [32, 13, 38, 255];
 
+/// `[hearth]`: the hearth wallpaper as `generate.py`'s `hearth_rows` draws it (VL8), on a
+/// canvas of the wallpaper's shape: a gradient from `bg1` to `bg2`, then the discs `d4` to
+/// `d1`, the largest first.
+pub mod hearth {
+    /// The canvas's width over its height: the wallpaper's 3840 by 2160.
+    pub const ASPECT: f32 = 3840.0 / 2160.0;
+    /// The discs' centre, in fractions of the canvas's width and height.
+    pub const CENTER: [f32; 2] = [0.8, 1.22];
+    /// The radii of `d1` to `d4`, in fractions of the distance from the centre to the
+    /// farthest corner of the canvas.
+    pub const RADII: [f32; 4] = [0.22, 0.37, 0.54, 0.74];
+    /// The gradient's direction in degrees, as CSS's `linear-gradient`.
+    pub const GRADIENT_ANGLE: f32 = 165.0;
+}
+
 /// A step of the type scale: a size relative to the system font, and a weight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step {

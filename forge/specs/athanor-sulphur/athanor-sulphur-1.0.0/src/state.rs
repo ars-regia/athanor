@@ -742,13 +742,13 @@ impl State {
             .space
             .outputs()
             .filter_map(|o| self.space.output_geometry(o))
-            .map(|area| area.loc.x + area.size.w)
+            .map(|area| area.loc.x.saturating_add(area.size.w))
             .max()
             .unwrap_or(0);
         self.place_output(output, (x, 0).into());
         let reach = crate::output_management::REACH;
         let area = self.space.output_geometry(output);
-        if area.is_some_and(|area| area.loc.x + area.size.w > reach) {
+        if area.is_some_and(|area| area.loc.x.saturating_add(area.size.w) > reach) {
             self.place_output(output, (0, 0).into());
         }
         if let Some(shown) = self.space.output_geometry(output) {
@@ -822,7 +822,11 @@ impl State {
             let at = pointer.current_location();
             let carried = changed.iter().find_map(|(output, was)| {
                 let shown = self.space.output_geometry(output)?;
-                let wanted = at + (shown.loc - was.loc).to_f64();
+                let by = (
+                    f64::from(shown.loc.x.saturating_sub(was.loc.x)),
+                    f64::from(shown.loc.y.saturating_sub(was.loc.y)),
+                );
+                let wanted = Point::from((at.x + by.0, at.y + by.1));
                 let on = was.to_f64().contains(at);
                 on.then(|| crate::input::confine(&[shown], at, wanted)).flatten()
             });
@@ -865,13 +869,19 @@ impl State {
         let moved = self.home_output(window).and_then(|home| {
             let (_, was) = changed.iter().find(|(output, _)| *output == home)?;
             let shown = self.space.output_geometry(&home)?;
-            let moved = Rectangle::new(kept.loc + (shown.loc - was.loc), kept.size);
+            let by = Point::from((
+                shown.loc.x.saturating_sub(was.loc.x),
+                shown.loc.y.saturating_sub(was.loc.y),
+            ));
+            let moved = Rectangle::new(crate::dnd::moved(kept.loc, by), kept.size);
             was.overlaps(kept).then_some((shown, moved, was.contains_rect(kept)))
         });
         match (moved, self.home_area(window)) {
             (Some((shown, moved, true)), Some(area)) if !shown.contains_rect(moved) => {
+                // In i64, where the sum of two i32 is exact.
                 let fits = |at: i32, size: i32, from: i32, room: i32| {
-                    at >= from && at + size <= from + room
+                    let end = |at: i32, size: i32| i64::from(at).saturating_add(i64::from(size));
+                    at >= from && end(at, size) <= end(from, room)
                 };
                 let kept = inside(area, moved);
                 let x = fits(moved.loc.x, moved.size.w, shown.loc.x, shown.size.w);
@@ -911,15 +921,17 @@ impl State {
                 }
             }
         }
-        for index in 0..self.parked.len() {
-            let (window, at) = self.parked[index].clone();
-            let kept = Rectangle::new(at, window.geometry().size);
-            self.parked[index].1 = self.stays_whole(&window, kept, changed);
+        let stays = |(window, at): &(Window, Point<i32, Logical>)| {
+            let kept = Rectangle::new(*at, window.geometry().size);
+            self.stays_whole(window, kept, changed)
+        };
+        let parked: Vec<_> = self.parked.iter().map(stays).collect();
+        let minimised: Vec<_> = self.minimised.iter().map(stays).collect();
+        for ((_, at), to) in self.parked.iter_mut().zip(parked) {
+            *at = to;
         }
-        for index in 0..self.minimised.len() {
-            let (window, at) = self.minimised[index].clone();
-            let kept = Rectangle::new(at, window.geometry().size);
-            self.minimised[index].1 = self.stays_whole(&window, kept, changed);
+        for ((_, at), to) in self.minimised.iter_mut().zip(minimised) {
+            *at = to;
         }
     }
 
@@ -2079,8 +2091,9 @@ struct Kept {
 /// Where `window` lies inside `area`, moved no further than that takes; its top left stays in
 /// `area` when it does not fit.
 fn inside(area: Rectangle<i32, Logical>, window: Rectangle<i32, Logical>) -> Point<i32, Logical> {
-    let right = area.loc.x + area.size.w - window.size.w;
-    let bottom = area.loc.y + area.size.h - window.size.h;
+    let end = |at: i32, size: i32, less: i32| at.saturating_add(size).saturating_sub(less);
+    let right = end(area.loc.x, area.size.w, window.size.w);
+    let bottom = end(area.loc.y, area.size.h, window.size.h);
     let x = window.loc.x.min(right).max(area.loc.x);
     let y = window.loc.y.min(bottom).max(area.loc.y);
     (x, y).into()
@@ -2089,8 +2102,9 @@ fn inside(area: Rectangle<i32, Logical>, window: Rectangle<i32, Logical>) -> Poi
 /// Where the geometry's top left goes for a window of `size` to be centred in `area`: a space
 /// location, to which the geometry's offset in the buffer does not belong.
 pub fn centred(area: Rectangle<i32, Logical>, size: Size<i32, Logical>) -> Point<i32, Logical> {
-    let x = area.loc.x + ((area.size.w - size.w) / 2).max(0);
-    let y = area.loc.y + ((area.size.h - size.h) / 2).max(0);
+    let half = |room: i32, size: i32| (room.saturating_sub(size) / 2).max(0);
+    let x = area.loc.x.saturating_add(half(area.size.w, size.w));
+    let y = area.loc.y.saturating_add(half(area.size.h, size.h));
     (x, y).into()
 }
 
@@ -2143,7 +2157,7 @@ pub fn placed(
 /// output. Otherwise it opens a column: 16 above the highest of the narrow windows and 144 left
 /// of the last one, or, past the output's left edge, at `area`'s right less the last one's
 /// width and 16. It keeps 16 from `area`'s left and top, and the height returned is what fits
-/// 16 above the bottom. Every step on the window's own size saturates.
+/// 16 above the bottom. Every step saturates, so a client's geometry cannot overflow.
 pub fn cascaded(
     origin: Point<i32, Logical>,
     area: Rectangle<i32, Logical>,
@@ -2151,42 +2165,58 @@ pub fn cascaded(
     size: Size<i32, Logical>,
     min_height: i32,
 ) -> Option<(Point<i32, Logical>, i32)> {
-    let wide = (area.size.w / 4 * 3).max(360);
+    let wide = (area.size.w / 4).saturating_mul(3).max(360);
     let last = *spawned.last()?;
     if last.size.w >= wide || size.w >= wide || !area.contains_rect(last) {
         return None;
     }
     let narrow = || spawned.iter().filter(|geometry| geometry.size.w < wide);
     // In the output's own coordinates, where cosmic-comp keeps its windows.
-    let (left, top) = (area.loc.x - origin.x, area.loc.y - origin.y);
-    let bottom = top + area.size.h - 16;
-    let (last_x, last_y) = (last.loc.x - origin.x, last.loc.y - origin.y);
-    let last_right = last_x + last.size.w;
-    let mut y = last_y + 48;
+    let (left, top) = (
+        area.loc.x.saturating_sub(origin.x),
+        area.loc.y.saturating_sub(origin.y),
+    );
+    let bottom = top.saturating_add(area.size.h).saturating_sub(16);
+    let (last_x, last_y) = (
+        last.loc.x.saturating_sub(origin.x),
+        last.loc.y.saturating_sub(origin.y),
+    );
+    let last_right = last_x.saturating_add(last.size.w);
+    let mut y = last_y.saturating_add(48);
     let beside = (y.saturating_add(min_height) <= bottom)
         .then(|| {
             if narrow().count() % 2 == 0 {
-                last_right - 96 - size.w
+                last_right.saturating_sub(96).saturating_sub(size.w)
             } else {
-                last_right - size.w.saturating_sub(48).max(0)
+                last_right.saturating_sub(size.w.saturating_sub(48).max(0))
             }
         })
         .filter(|x| *x >= 0);
     let x = beside.unwrap_or_else(|| {
-        let highest = narrow().map(|geometry| geometry.loc.y - origin.y).min();
-        y = (highest.unwrap_or(last_y) - 16).max(0);
-        match last_x - 144 {
+        let highest = narrow()
+            .map(|geometry| geometry.loc.y.saturating_sub(origin.y))
+            .min();
+        y = highest.unwrap_or(last_y).saturating_sub(16).max(0);
+        match last_x.saturating_sub(144) {
             x if x >= 0 => x,
-            _ => (left + area.size.w - last.size.w - 16).max(0),
+            _ => left
+                .saturating_add(area.size.w)
+                .saturating_sub(last.size.w)
+                .saturating_sub(16)
+                .max(0),
         }
     });
-    let (x, y) = (x.max(left + 16), y.max(top + 16));
+    let (x, y) = (
+        x.max(left.saturating_add(16)),
+        y.max(top.saturating_add(16)),
+    );
     let height = if y.saturating_add(size.h) > bottom {
-        (bottom - y).max(1)
+        bottom.saturating_sub(y).max(1)
     } else {
         size.h
     };
-    Some(((origin.x + x, origin.y + y).into(), height))
+    let at = (origin.x.saturating_add(x), origin.y.saturating_add(y));
+    Some((at.into(), height))
 }
 
 /// `area`, the output's rectangle in the space, less the insets the layer map's `zone` leaves of
@@ -2203,13 +2233,17 @@ pub(crate) fn inset(
         laid.saturating_sub(at.saturating_add(size)).clamp(0, max)
     };
     let (left, top) = (near(zone.loc.x, area.size.w), near(zone.loc.y, area.size.h));
-    let right = far(zone.loc.x, zone.size.w, laid_out.w, area.size.w - left);
-    let bottom = far(zone.loc.y, zone.size.h, laid_out.h, area.size.h - top);
-    let size = Size::from((area.size.w - left - right, area.size.h - top - bottom));
+    let (wide, high) = (
+        area.size.w.saturating_sub(left),
+        area.size.h.saturating_sub(top),
+    );
+    let right = far(zone.loc.x, zone.size.w, laid_out.w, wide);
+    let bottom = far(zone.loc.y, zone.size.h, laid_out.h, high);
+    let size = Size::from((wide.saturating_sub(right), high.saturating_sub(bottom)));
     if size.w <= 0 || size.h <= 0 {
         return area;
     }
-    Rectangle::new(area.loc + Point::from((left, top)), size)
+    Rectangle::new(crate::dnd::moved(area.loc, Point::from((left, top))), size)
 }
 
 #[cfg(test)]
