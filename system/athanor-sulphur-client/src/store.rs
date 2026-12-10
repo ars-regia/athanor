@@ -159,20 +159,6 @@ impl Store {
     ) -> Result<(), Error> {
         self.lock()?.update(name, change)
     }
-}
-
-/// The store with its lock held; the lock goes with it.
-#[derive(Debug)]
-pub struct Locked<'a> {
-    store: &'a Store,
-    _lock: File,
-}
-
-impl Locked<'_> {
-    /// The store this lock belongs to.
-    pub(crate) fn store(&self) -> &Store {
-        self.store
-    }
 
     /// The path of the file `name`, which must be a plain file name ending in `.toml` and not
     /// starting with a dot, so that no name reaches outside the directory or names `.lock`.
@@ -180,15 +166,17 @@ impl Locked<'_> {
         let stem = name.strip_suffix(".toml").unwrap_or_default();
         if stem.is_empty() || stem.starts_with('.') || name.contains(['/', '\0']) {
             return Err(Error::Refused {
-                path: self.store.dir.clone(),
+                path: self.dir.clone(),
                 reason: format!("{name:?} is not a file name of the store"),
             });
         }
-        Ok(self.store.dir.join(name))
+        Ok(self.dir.join(name))
     }
 
-    /// The table of the file `name`, its `schema` checked; `None` when it is absent.
-    pub fn read(&self, name: &str) -> Result<Option<Table>, Error> {
+    /// The table of the file `name`, its `schema` checked; `None` when it is absent. It takes
+    /// no lock and creates nothing: a writer replaces the file by a rename, so this read sees
+    /// one whole version of it; `Locked::read` is the same read under the lock.
+    pub(crate) fn read(&self, name: &str) -> Result<Option<Table>, Error> {
         let path = self.file(name)?;
         let Some(file) = open(&path, false)? else {
             return Ok(None);
@@ -224,6 +212,25 @@ impl Locked<'_> {
             }),
         }
     }
+}
+
+/// The store with its lock held; the lock goes with it.
+#[derive(Debug)]
+pub struct Locked<'a> {
+    store: &'a Store,
+    _lock: File,
+}
+
+impl Locked<'_> {
+    /// The store this lock belongs to.
+    pub(crate) fn store(&self) -> &Store {
+        self.store
+    }
+
+    /// The table of the file `name`, its `schema` checked; `None` when it is absent.
+    pub fn read(&self, name: &str) -> Result<Option<Table>, Error> {
+        self.store.read(name)
+    }
 
     /// Reads the file `name`, or starts it with `schema` alone, applies `change` and replaces
     /// the file whole. Every key and table `change` leaves alone keeps its value; comments and
@@ -233,7 +240,7 @@ impl Locked<'_> {
         name: &str,
         change: impl FnOnce(&Path, &mut Table) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let path = self.file(name)?;
+        let path = self.store.file(name)?;
         let mut table = self.read(name)?.unwrap_or_else(|| {
             let mut table = Table::new();
             table.insert("schema".to_owned(), Value::Integer(SCHEMA));

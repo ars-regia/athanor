@@ -496,9 +496,10 @@ pub const FILE: &str = "bindings.toml";
 const OS13: &str = include_str!("../data/os13-bindings.toml");
 
 /// `OS13` read: the default bindings and Athanor's COSMIC bindings, each checked, the
-/// protected keys and Athanor's COSMIC system actions.
+/// protected keys and Athanor's COSMIC system actions. `defaults` is the compositor's alone.
 struct Os13 {
     bindings: Vec<Table>,
+    defaults: Vec<Table>,
     protected: Vec<String>,
     systems: Table,
 }
@@ -516,7 +517,8 @@ fn os13() -> Os13 {
                 .collect()
         };
         let cosmic = table.get("cosmic").and_then(Value::as_table);
-        let mut bindings = tables(table.get("binding"))?;
+        let defaults = tables(table.get("binding"))?;
+        let mut bindings = defaults.clone();
         bindings.extend(tables(cosmic.and_then(|c| c.get("binding")))?);
         let protected = table
             .get("protected")
@@ -531,12 +533,144 @@ fn os13() -> Os13 {
             .and_then(Value::as_table)
             .cloned()
             .unwrap_or_default();
-        Ok(Os13 { bindings, protected, systems })
+        Ok(Os13 { bindings, defaults, protected, systems })
     };
     read().unwrap_or_else(|reason| {
         tracing::error!("the compiled-in defaults of {FILE} do not read: {reason}");
-        Os13 { bindings: Vec::new(), protected: Vec::new(), systems: Table::new() }
+        Os13 { bindings: Vec::new(), defaults: Vec::new(), protected: Vec::new(), systems: Table::new() }
     })
+}
+
+/// Who put a listed binding in force.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The user, in `FILE`.
+    User,
+    /// The compositor's defaults (OS13), on a key no binding of the user's took or disabled.
+    Default,
+}
+
+/// One binding in force, as `list` finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    /// The `[[binding]]` table checked: `keys` in canonical form, `action` with its argument
+    /// under its own key, and an optional `description`.
+    pub binding: Table,
+    pub origin: Origin,
+    /// A key no binding of the user's takes, nor disables: OS13's `protected` and the terminal
+    /// switches. Only a default is. This is not Settings' "reassigned but not removed" (SE15).
+    pub protected: bool,
+}
+
+impl Listed {
+    /// The canonical keys.
+    pub fn keys(&self) -> &str {
+        self.binding.get("keys").and_then(Value::as_str).unwrap_or_default()
+    }
+
+    /// The action's name.
+    pub fn action(&self) -> &str {
+        self.binding.get("action").and_then(Value::as_str).unwrap_or_default()
+    }
+}
+
+/// What `list` reads from `FILE`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    /// The bindings in force, the user's in the file's order, then the defaults.
+    pub bindings: Vec<Listed>,
+    /// `[system_actions]`: each system action whose command line the user replaced, with it.
+    pub commands: Vec<(String, String)>,
+}
+
+/// The bindings in force and the user's system commands, read from `FILE` as the compositor
+/// reads it (`src/user_bindings.rs`), without the lock and writing nothing (SE15's conflict
+/// check). A user's binding comes first, the first on its keys alone; a default on keys the
+/// user bound or disabled is not listed. Skipped, each alone and logged: a key the file does not
+/// know, a field a binding does not know, a binding the grammar refuses, by key code, with no
+/// key or on a protected key, and the lock's or the screen reader's command or a name that is
+/// not a system action. A file `Store::read` refuses is an error and lists nothing.
+// shortcut: a key name xkbcommon does not know and an action Sulphur does not carry out are
+// listed, while the compositor skips them; the client links no xkbcommon. Upgrade if Settings
+// must hide them.
+pub fn list(store: &Store) -> Result<Listing, Error> {
+    let mut file = store.read(FILE)?.unwrap_or_default();
+    let os13 = os13();
+    let skip = |reason: String| tracing::warn!(%reason, "{FILE}: an entry is not listed");
+    let mut listing = Listing::default();
+    match file.remove("system_actions") {
+        None => {}
+        Some(Value::Table(commands)) => {
+            for (name, line) in commands {
+                let checked = match (grammar::SYSTEMS.contains(&name.as_str()), line.as_str()) {
+                    (false, _) => Err("not a system action".to_owned()),
+                    (true, _) if grammar::KEPT_SYSTEMS.contains(&name.as_str()) => Err("not the user's to replace".to_owned()),
+                    (true, Some(line)) => grammar::command(line).map(|()| line.to_owned()),
+                    (true, None) => Err("not a command line".to_owned()),
+                };
+                match checked {
+                    Ok(line) => listing.commands.push((name, line)),
+                    Err(reason) => skip(format!("system_actions.{name}: {reason}")),
+                }
+            }
+        }
+        Some(other) => skip(format!("system_actions: a {}", other.type_str())),
+    }
+    let mut disabled = Vec::new();
+    match file.remove("binding") {
+        None => {}
+        Some(Value::Array(entries)) => {
+            for (at, entry) in entries.iter().enumerate() {
+                match listed(entry, &os13.protected) {
+                    Ok(binding) => {
+                        let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default().to_owned();
+                        if binding.get("action").and_then(Value::as_str) == Some("disable") {
+                            disabled.push(keys);
+                        } else if listing.bindings.iter().any(|other| grammar::same(other.keys(), &keys)) {
+                            skip(format!("binding {}: {keys} is bound earlier in the file", at.saturating_add(1)));
+                        } else {
+                            listing.bindings.push(Listed { binding, origin: Origin::User, protected: false });
+                        }
+                    }
+                    Err(reason) => skip(format!("binding {}: {reason}", at.saturating_add(1))),
+                }
+            }
+        }
+        Some(other) => skip(format!("binding: a {}", other.type_str())),
+    }
+    for key in file.keys().filter(|key| *key != "schema") {
+        skip(format!("{key}: unknown key"));
+    }
+    for binding in os13.defaults {
+        let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default();
+        let taken = |other: &str| grammar::same(other, keys);
+        if listing.bindings.iter().any(|other| taken(other.keys())) || disabled.iter().any(|other| taken(other.as_str())) {
+            continue;
+        }
+        let protected = grammar::protected(keys, &os13.protected);
+        listing.bindings.push(Listed { binding, origin: Origin::Default, protected });
+    }
+    Ok(listing)
+}
+
+/// One `[[binding]]` entry of the user's as `list` takes it, its unknown fields left out.
+fn listed(entry: &Value, protected: &[String]) -> Result<Table, String> {
+    let table = entry.as_table().ok_or("not a table")?;
+    let binding = grammar::fields(table)?;
+    let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default();
+    for field in table.keys().filter(|field| !binding.contains_key(field.as_str())) {
+        tracing::warn!("{FILE}: {keys}: the field {field} is not known and is skipped");
+    }
+    if binding.contains_key("keycode") {
+        return Err(format!("{keys}: a binding by key code"));
+    }
+    if grammar::keyless(keys) {
+        return Err(format!("{keys}: no key"));
+    }
+    if grammar::protected(keys, protected) {
+        return Err(format!("{keys}: a protected key"));
+    }
+    Ok(binding)
 }
 
 /// The `[[binding]]` array of the file, started when absent.
@@ -1037,6 +1171,159 @@ mod tests {
 
     fn set_in_custom(path: &Path, marker: &Path) -> Option<Binding> {
         once(marker, || bind_custom(path, &["Super"], "c", CC)).unwrap()
+    }
+
+    /// A store holding `text` as `FILE`, in a directory of its own.
+    fn listed_store(name: &str, text: &str) -> (PathBuf, Store) {
+        let dir = crate::store::tests::scratch(name);
+        fs::write(dir.join(FILE), text).expect("seed");
+        (dir.clone(), Store::at(dir))
+    }
+
+    fn find<'l>(listing: &'l Listing, keys: &str) -> Option<&'l Listed> {
+        listing.bindings.iter().find(|listed| listed.keys() == keys)
+    }
+
+    /// Without the file, the defaults alone, with their holder data; the directory is not made.
+    #[test]
+    fn list_an_absent_file_gives_the_defaults() {
+        let dir = crate::store::tests::scratch("list-absent").join("store");
+        let listing = list(&Store::at(dir.clone())).expect("list");
+        assert_eq!(listing.bindings.len(), 81);
+        assert!(listing.bindings.iter().all(|listed| listed.origin == Origin::Default));
+        assert!(listing.commands.is_empty());
+        let lock = find(&listing, "Super+Escape").expect("the lock");
+        assert_eq!((lock.action(), lock.protected), ("system", true));
+        assert_eq!(lock.binding.get("system").and_then(Value::as_str), Some("lock_screen"));
+        let close = find(&listing, "Super+q").expect("close");
+        assert_eq!((close.action(), close.protected), ("close", false));
+        assert!(find(&listing, "Super+c").is_some_and(|cc| cc.action() == "control_center"), "not Athanor's COSMIC write");
+        assert!(!dir.exists(), "nothing made");
+        fs::remove_dir_all(dir.parent().expect("parent")).expect("cleanup");
+    }
+
+    /// A user's binding comes first with its keys in canonical form; a default on its keys or
+    /// disabled is gone; a system command is listed; an unknown key, an unknown action and a
+    /// binding the grammar refuses are skipped alone.
+    #[test]
+    fn list_the_users_bindings_before_the_defaults() {
+        let (dir, store) = listed_store(
+            "list-user",
+            "schema = 1\nfuture = 1\n[system_actions]\nterminal = \"foot\"\n\
+             [[binding]]\nkeys = \"super+T\"\naction = \"spawn\"\ncommand = \"foot\"\n\
+             [[binding]]\nkeys = \"Super+y\"\naction = \"explode\"\n\
+             [[binding]]\nkeys = \"Super+w\"\naction = \"workspace\"\nworkspace = 0\n\
+             [[binding]]\nkeys = \"Super+q\"\naction = \"workspace\"\nworkspace = 3\n\
+             [[binding]]\nkeys = \"Super+o\"\naction = \"disable\"\n",
+        );
+        let listing = list(&store).expect("list");
+        let user: Vec<(&str, &str)> = listing
+            .bindings
+            .iter()
+            .take_while(|listed| listed.origin == Origin::User)
+            .map(|listed| (listed.keys(), listed.action()))
+            .collect();
+        assert_eq!(user, [("Super+t", "spawn"), ("Super+q", "workspace")]);
+        assert_eq!(listing.bindings[0].binding.get("command").and_then(Value::as_str), Some("foot"));
+        assert_eq!(listing.bindings.len(), 2 + 81 - 2, "Super+q displaced, Super+o disabled");
+        assert!(find(&listing, "Super+o").is_none());
+        assert!(listing.bindings.iter().filter(|listed| listed.keys() == "Super+q").count() == 1);
+        assert_eq!(listing.commands, [("terminal".to_owned(), "foot".to_owned())]);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A file that does not parse, has a newer schema, is too large or is not a regular file is
+    /// refused whole, as `Store::read` refuses it.
+    #[test]
+    fn list_refuses_a_file_it_cannot_read() {
+        let dir = crate::store::tests::scratch("list-refused");
+        let store = Store::at(dir.clone());
+        let file = dir.join(FILE);
+        for text in ["schema = 1\n[[binding]\n", "schema = 2\n", "[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n"] {
+            fs::write(&file, text).expect("seed");
+            assert!(list(&store).is_err(), "{text}");
+        }
+        fs::write(&file, vec![b' '; crate::store::LIMIT as usize + 1]).expect("large");
+        assert!(matches!(list(&store), Err(Error::TooLarge { .. })));
+        fs::remove_file(&file).expect("remove");
+        assert!(std::process::Command::new("mkfifo").arg(&file).status().expect("mkfifo").success());
+        assert!(matches!(list(&store), Err(Error::NotRegular { .. })), "a FIFO, without blocking");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// The fixture shared with the compositor (ADR-0150 point 4) lists as its effective form,
+    /// whose user bindings are listed as written; athanor-sulphur's `user_bindings` test reads
+    /// both files to the same bindings in force.
+    #[test]
+    fn list_the_shared_fixture_as_the_compositor_does() {
+        let (dir, store) = listed_store("list-fixture", include_str!("../tests/fixtures/bindings.toml"));
+        let clean = include_str!("../tests/fixtures/bindings-effective.toml");
+        let (dir_clean, store_clean) = listed_store("list-fixture-clean", clean);
+        let listing = list(&store).expect("list");
+        assert_eq!(listing, list(&store_clean).expect("list the effective form"));
+        let written: Table = toml::from_str(clean).expect("toml");
+        let users: Vec<&Table> = written
+            .get("binding")
+            .and_then(Value::as_array)
+            .expect("bindings")
+            .iter()
+            .filter_map(Value::as_table)
+            .filter(|table| table.get("action").and_then(Value::as_str) != Some("disable"))
+            .collect();
+        let listed: Vec<&Table> = listing.bindings.iter().filter(|l| l.origin == Origin::User).map(|l| &l.binding).collect();
+        assert_eq!(listed, users);
+        // A protected key keeps its default; the lock's and the screen reader's commands are absent.
+        let lock = find(&listing, "Super+Escape").expect("the lock");
+        assert_eq!((lock.origin, lock.protected), (Origin::Default, true));
+        assert!(find(&listing, "Super+Alt+t").is_some_and(|reveal| reveal.protected));
+        assert!(listing.commands.iter().all(|(name, _)| !grammar::KEPT_SYSTEMS.contains(&name.as_str())));
+        assert_eq!(listing.commands.len(), 2);
+        fs::remove_dir_all(dir).expect("cleanup");
+        fs::remove_dir_all(dir_clean).expect("cleanup");
+    }
+
+    /// The list follows `bind`, `unbind` and `set_command`, and a second `bind` on the same keys
+    /// replaces the first.
+    #[test]
+    fn list_follows_the_writer() {
+        let dir = crate::store::tests::scratch("list-writer");
+        let store = Store::at(dir.clone());
+        let user = |store: &Store| -> Vec<(String, String)> {
+            list(store)
+                .expect("list")
+                .bindings
+                .into_iter()
+                .filter(|listed| listed.origin == Origin::User)
+                .map(|listed| (listed.keys().to_owned(), listed.binding.get("command").and_then(Value::as_str).unwrap_or_default().to_owned()))
+                .collect()
+        };
+        let spawn = |command: &str| -> Table { toml::from_str(&format!("keys = \"Super+t\"\naction = \"spawn\"\ncommand = \"{command}\"")).expect("toml") };
+        bind(&store, &spawn("foot")).expect("bind");
+        assert_eq!(user(&store), [("Super+t".to_owned(), "foot".to_owned())]);
+        bind(&store, &spawn("kitty")).expect("rebind");
+        assert_eq!(user(&store), [("Super+t".to_owned(), "kitty".to_owned())]);
+        set_command(&store, "terminal", Some("foot")).expect("command");
+        assert_eq!(list(&store).expect("list").commands, [("terminal".to_owned(), "foot".to_owned())]);
+        unbind(&store, "Super+T").expect("unbind");
+        set_command(&store, "terminal", None).expect("remove");
+        let listing = list(&store).expect("list");
+        assert_eq!((listing.bindings.len(), listing.commands.len()), (81, 0));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// The reader takes no lock and writes nothing: the file keeps its bytes and its time, and
+    /// no `.lock` is made.
+    #[test]
+    fn list_reads_without_writing() {
+        let (dir, store) = listed_store("list-read-only", include_str!("../tests/fixtures/bindings.toml"));
+        let file = dir.join(FILE);
+        let (bytes, modified) = (fs::read(&file).expect("read"), fs::metadata(&file).and_then(|m| m.modified()).expect("mtime"));
+        list(&store).expect("list");
+        assert_eq!(fs::read(&file).expect("read"), bytes);
+        assert_eq!(fs::metadata(&file).and_then(|m| m.modified()).expect("mtime"), modified);
+        let names: Vec<_> = fs::read_dir(&dir).expect("list").map(|entry| entry.expect("entry").file_name()).collect();
+        assert_eq!(names, [FILE], "no lock, no temporary");
+        fs::remove_dir_all(dir).expect("cleanup");
     }
 }
 

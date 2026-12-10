@@ -1,0 +1,88 @@
+# A bindings.toml that both readers take (ADR-0150 point 4): the client's
+# `shortcuts::list` and the compositor's `src/user_bindings.rs`. Each must find in it the
+# bindings of `bindings-effective.toml`, the same file with every row either reader skips
+# taken out. Rows that only the compositor can judge, a key name xkbcommon does not know and
+# an action it does not carry out, are not here: the client does not link xkbcommon.
+schema = 1
+future = "an unknown key, skipped"
+
+[system_actions]
+terminal = "foot"
+mute = "my-mute"
+# Not the user's to replace (decision 30).
+lock_screen = "true"
+screen_reader = "true"
+rocket = "not a system action"
+
+# Rebinds Super+t, spelled otherwise.
+[[binding]]
+keys = "super+T"
+action = "spawn"
+command = "foot"
+
+# Displaces the default close on Super+q.
+[[binding]]
+keys = "Super+q"
+action = "workspace"
+workspace = 3
+
+# Takes the default off Super+o.
+[[binding]]
+keys = "Super+o"
+action = "disable"
+
+# A system action whose command the user replaced.
+[[binding]]
+keys = "Super+Return"
+action = "system"
+system = "terminal"
+
+# An unknown field is skipped, the binding kept.
+[[binding]]
+keys = "Super+n"
+action = "close"
+colour = "red"
+
+# Shadowed by the earlier binding on the same keys.
+[[binding]]
+keys = "Super+t"
+action = "close"
+
+# Skipped: protected keys, the terminal switches included.
+[[binding]]
+keys = "Super+Escape"
+action = "spawn"
+command = "foot"
+
+[[binding]]
+keys = "Ctrl+Alt+F2"
+action = "spawn"
+command = "foot"
+
+[[binding]]
+keys = "Super+Alt+t"
+action = "disable"
+
+[[binding]]
+keys = "Super+="
+action = "close"
+
+# Skipped: an unknown action, a binding by key code, a binding with no key, and a
+# workspace out of range.
+[[binding]]
+keys = "Super+y"
+action = "explode"
+
+[[binding]]
+keys = "Super"
+keycode = 38
+action = "close"
+
+[[binding]]
+keys = "Super+Shift"
+action = "close"
+
+[[binding]]
+keys = "Super+w"
+action = "workspace"
+workspace = 0

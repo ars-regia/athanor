@@ -1,0 +1,30 @@
+# `bindings.toml` with every row a reader skips taken out, and each binding's keys in
+# canonical form: the bindings both readers must find in it (ADR-0150 point 4).
+schema = 1
+
+[system_actions]
+terminal = "foot"
+mute = "my-mute"
+
+[[binding]]
+keys = "Super+t"
+action = "spawn"
+command = "foot"
+
+[[binding]]
+keys = "Super+q"
+action = "workspace"
+workspace = 3
+
+[[binding]]
+keys = "Super+o"
+action = "disable"
+
+[[binding]]
+keys = "Super+Return"
+action = "system"
+system = "terminal"
+
+[[binding]]
+keys = "Super+n"
+action = "close"

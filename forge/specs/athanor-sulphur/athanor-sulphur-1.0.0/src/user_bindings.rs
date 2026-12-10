@@ -459,6 +459,42 @@ mod tests {
         );
     }
 
+    /// The bindings in force, the first on each trigger, a command by its text.
+    fn effective(bindings: &UserBindings) -> Vec<(Trigger, String)> {
+        let mut seen: Vec<(Trigger, String)> = Vec::new();
+        for (trigger, action) in bindings.table() {
+            if seen.iter().any(|(other, _)| other == trigger) {
+                continue;
+            }
+            let action = match action {
+                Action::Spawn(n) => format!("spawn {:?}", bindings.command(*n)),
+                other => format!("{other:?}"),
+            };
+            seen.push((*trigger, action));
+        }
+        seen
+    }
+
+    /// The fixture the client's reader shares (ADR-0150 point 4) gives the bindings of its
+    /// effective form, which skips nothing; the client lists the same (`shortcuts::list`).
+    #[test]
+    fn the_shared_fixture_reads_as_its_effective_form() {
+        let fixture = include_str!(
+            "../../../../../system/athanor-sulphur-client/tests/fixtures/bindings.toml"
+        );
+        let clean = include_str!(
+            "../../../../../system/athanor-sulphur-client/tests/fixtures/bindings-effective.toml"
+        );
+        let (read, skipped) = parse(fixture).expect("the fixture");
+        let (expected, none) = parse(clean).expect("its effective form");
+        assert!(none.is_empty(), "{none:?}");
+        assert_eq!(skipped.len(), 12, "{skipped:?}");
+        assert_eq!(effective(&read), effective(&expected));
+        // The protected keys keep their defaults, and the lock its own action.
+        assert_eq!(action(&read, SUPER, Keysym::Escape), Some(Action::Lock));
+        assert_eq!(action(&read, SUPER | ALT, Keysym::t), Some(Action::Reveal));
+    }
+
     #[test]
     fn a_file_without_its_schema_is_refused() {
         assert!(parse("[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n").is_err());

@@ -173,6 +173,16 @@ fn split(keys: &str) -> (&str, String) {
     (mods, key.to_ascii_lowercase())
 }
 
+/// Whether two canonical `keys` are the same key for the compositor (`split`).
+pub(super) fn same(keys: &str, other: &str) -> bool {
+    split(keys) == split(other)
+}
+
+/// Whether canonical `keys` hold modifiers alone, which the compositor binds to nothing.
+pub(super) fn keyless(keys: &str) -> bool {
+    MODIFIERS.contains(&keys.rsplit('+').next().unwrap_or_default())
+}
+
 /// Whether the canonical `keys` are a protected key of `protected`'s list or a terminal
 /// switch, Ctrl+Alt with F1 to F12 and any other modifier. The compositor checks again as it
 /// reads, by keysym, and skips a protected key spelled otherwise.
@@ -207,6 +217,18 @@ pub(super) fn command(line: &str) -> Result<(), String> {
 /// One `[[binding]]` table checked, its keys in canonical form: `keys`, an optional `keycode`,
 /// `action` with its argument, an optional `description`, and no other field.
 pub(super) fn binding(table: &Table) -> Result<Table, String> {
+    let out = fields(table)?;
+    if let Some(other) = table.keys().find(|key| !out.contains_key(key.as_str())) {
+        let written = out.get("keys").and_then(Value::as_str).unwrap_or_default();
+        return Err(format!("{written}: {other} is not a field of a binding"));
+    }
+    Ok(out)
+}
+
+/// The fields of one `[[binding]]` table that `binding` checks, each checked as it checks them;
+/// a field it does not know is left out, as a reader skips a key it does not know (ADR-0150
+/// point 3).
+pub(super) fn fields(table: &Table) -> Result<Table, String> {
     let mut out = Table::new();
     let Some(Value::String(written)) = table.get("keys") else {
         return Err("a binding without keys".to_owned());
@@ -219,7 +241,6 @@ pub(super) fn binding(table: &Table) -> Result<Table, String> {
         return Err(format!("{written}: {name:?} is not an action"));
     };
     out.insert("action".to_owned(), Value::String(name.clone()));
-    let mut fields = vec!["keys", "action", "keycode", "description"];
     match argument {
         Argument::None => {}
         Argument::Workspace => {
@@ -233,7 +254,6 @@ pub(super) fn binding(table: &Table) -> Result<Table, String> {
                     ))
                 }
             };
-            fields.push("workspace");
         }
         Argument::Command => {
             let Some(Value::String(line)) = table.get("command") else {
@@ -241,7 +261,6 @@ pub(super) fn binding(table: &Table) -> Result<Table, String> {
             };
             command(line).map_err(|why| format!("{written}: {why}"))?;
             out.insert("command".to_owned(), Value::String(line.clone()));
-            fields.push("command");
         }
         Argument::Choice(key, choices) => {
             match table.get(key) {
@@ -255,7 +274,6 @@ pub(super) fn binding(table: &Table) -> Result<Table, String> {
                     ))
                 }
             };
-            fields.push(key);
         }
     }
     match table.get("keycode") {
@@ -271,9 +289,6 @@ pub(super) fn binding(table: &Table) -> Result<Table, String> {
             out.insert("description".to_owned(), Value::String(text.clone()));
         }
         Some(_) => return Err(format!("{written}: description is not a string")),
-    }
-    if let Some(other) = table.keys().find(|key| !fields.contains(&key.as_str())) {
-        return Err(format!("{written}: {other} is not a field of a binding"));
     }
     Ok(out)
 }
