@@ -43,7 +43,7 @@
  },
  {
   "depth": 2,
-  "role": "panel",
+  "role": "scroll pane",
   "name": "",
   "description": "",
   "states": [
@@ -156,7 +156,7 @@
  },
  {
   "depth": 2,
-  "role": "panel",
+  "role": "scroll pane",
   "name": "",
   "description": "",
   "states": [
