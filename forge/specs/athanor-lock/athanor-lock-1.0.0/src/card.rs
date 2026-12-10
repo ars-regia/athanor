@@ -33,7 +33,7 @@ pub const NOTICE_LINES: u32 = 4;
 pub struct Face {
     pub variant: Variant,
     pub account: Option<Account>,
-    /// The seal's icon for each badge, in the order of [`badge_index`].
+    /// The seal's icon for each badge: Check, Attention, Cross.
     seals: [Option<Image>; 3],
 }
 
@@ -61,15 +61,13 @@ impl Face {
     }
 
     fn seal(&self, badge: Badge) -> Option<Image> {
-        self.seals[badge_index(badge)].clone()
-    }
-}
-
-fn badge_index(badge: Badge) -> usize {
-    match badge {
-        Badge::Check => 0,
-        Badge::Attention => 1,
-        Badge::Cross => 2,
+        let [check, attention, cross] = &self.seals;
+        match badge {
+            Badge::Check => check,
+            Badge::Attention => attention,
+            Badge::Cross => cross,
+        }
+        .clone()
     }
 }
 

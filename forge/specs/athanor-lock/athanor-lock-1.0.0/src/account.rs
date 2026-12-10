@@ -66,15 +66,15 @@ pub fn one_line(text: &str, most: usize) -> String {
         .filter(|&c| !(c.is_control() || is_invisible_format(c) || is_zero_width(c)))
         .collect();
     let clean = clean.trim();
-    if clean.chars().map(cells).sum::<usize>() <= most {
+    if clean.chars().map(cells).fold(0, usize::saturating_add) <= most {
         return clean.to_owned();
     }
     let room = most.saturating_sub(cells('\u{2026}'));
-    let mut used = 0;
+    let mut used = 0_usize;
     let mut cut: String = clean
         .chars()
         .take_while(|&c| {
-            used += cells(c);
+            used = used.saturating_add(cells(c));
             used <= room
         })
         .collect();
