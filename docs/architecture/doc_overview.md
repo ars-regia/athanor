@@ -43,7 +43,7 @@ Renaming workspaces, Stage Manager, snap layouts and tiling zones, Activities, a
     - Typing a character starts cosmic-launcher or cosmic-app-library with no text, according to cosmic-comp's `action_on_typing`, so the character is lost (`:328-345`).
   - **Gaps.** New workspace and close workspace are commented-out code (`:803`, `:918`). There is no arrow-key navigation, and no accessibility at all: iced has no AT-SPI support, and libcosmic's text inputs emit no accessibility node (pop-os/libcosmic#1429, `doc_shell.md:32`).
   - **D-Bus.** It exports `com.system76.CosmicWorkspaces` with `Show` and `Hide` (`src/dbus.rs:18-29`).
-  - **How it is opened.** cosmic-comp binds Super+W and `XF86LaunchA` to `System(WorkspaceOverview)` (`/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults:106,127`, owned by cosmic-comp-1.8.0-1.fc43.athanor1). The action runs `cosmic-workspaces` (`system_actions:57`, owned by cosmic-settings-daemon-1.8.0-1.fc43). The bar and the dock open it through `Opener::Workspaces` (`system/athanor-sulphur-client/src/launch.rs:548-616`), with `Activate` on a cold start and `Show` on a warm one.
+  - **How it is opened.** cosmic-comp binds Super+W and `XF86LaunchA` to `System(WorkspaceOverview)` (`/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults:106,127`, owned by cosmic-comp-1.8.0-1.fc43.athanor1). The action runs `cosmic-workspaces` (`system_actions:57`, owned by cosmic-settings-daemon-1.8.0-1.fc43). The bar and the dock open it through `Opener::Workspaces` (`system/athanor-sulphur-client/src/launch.rs:540-608`), with `Activate` on a cold start and `Show` on a warm one.
 - **Its defects.**
   - **A crash on NVIDIA.** On the maintainer's desktop it dies with SIGSEGV about 30 ms after a cold start that is shown at once, which is the bar's path. Its backend thread calls `vkCreateInstance` while wgpu enumerates instance extensions in the same Vulkan loader, and NVIDIA's ICD calls a null entry. Shown one second later, it does not crash (observed by the maintainer on 2026-10-01; the check is item 9 of section 5).
   - **A crash in the dev VM.** It crashes there because cosmic-comp rejects its capture buffers on the virgl render node (observed during shell package 2a, PR #68, 01d100c1; the virgl VM is described in `scripts/devvm/README.md`).
@@ -278,7 +278,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 **OV17. Retiring cosmic-workspaces.** In one change at the switch (OV19, step 5):
 
 - remove `cosmic-workspaces` from `forge/config/packages.json#upstream_desktop`;
-- point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs:550-554, 612-613`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
+- point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs:542-546, 604-605`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
 - set the `WorkspaceOverview` entry of the `system_actions` file under `/usr/share/athanor/cosmic-defaults` (LN9's bullet "The `system_actions` file", the single owner by the ruling of 2026-10-05) to a `gdbus call` of `os.athanor.Overview1.Toggle`, written as LA8 writes the launcher's;
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
 - enable `athanor-overview.service` by preset.

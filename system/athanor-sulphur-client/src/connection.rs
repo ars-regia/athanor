@@ -1,10 +1,9 @@
-//! The connection: GTK's own `wl_display` (doc_shell.md, P4), or a plain Wayland connection
-//! for a surface drawn without GTK, a private event queue on it, and the protocol events
-//! turned into our own types.
+//! The connection: a Wayland connection the caller made, shared with its toolkit, a private
+//! event queue on it, and the protocol events turned into our own types.
 //!
 //! The queue is read from the GLib main loop by a source of its own, libwayland's pattern for
-//! a second queue on a shared display. The socket has other readers: GDK's source, the EGL
-//! and Vulkan WSI dispatching their own queues while they swap, GDK's roundtrips. Each read
+//! a second queue on a shared display. The socket has other readers: the toolkit, the EGL
+//! and Vulkan WSI dispatching their own queues while they swap, roundtrips. Each read
 //! also moves the events for our queue into it and can leave the socket empty, so a watch on
 //! the descriptor alone would sleep on them. The source looks at the queue before every poll
 //! and after it, and waits on the descriptor only while the queue is empty.
@@ -23,10 +22,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use athanor_layout::placement::Output;
-#[cfg(feature = "gtk")]
-use gdk4_wayland::prelude::*;
-#[cfg(feature = "gtk")]
-use gtk4::gdk;
 use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
 #[cfg(feature = "capture")]
@@ -74,8 +69,6 @@ pub(crate) const ENGINE: &str = "os.athanor.shell";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("the display is not a Wayland display")]
-    NotWayland,
     #[error("the Wayland connection failed: {0}")]
     Connection(String),
     #[error("the compositor does not offer {0}")]
@@ -102,7 +95,7 @@ pub(crate) fn fresh() -> u64 {
 }
 
 /// The shell's view of the compositor. Every call happens on the thread that runs GLib's
-/// default main context: GTK's main thread, or the thread of a calloop loop that runs it.
+/// default main context: the thread of a calloop loop that runs it, or of a GLib main loop.
 /// One per Wayland connection: athanor-sulphur allows a connection one state object of
 /// each window, and ends a connection that makes a second (`already_made`).
 pub struct Client {
@@ -112,16 +105,7 @@ pub struct Client {
 type Handler = Box<dyn FnMut(&Client, &Event)>;
 type OutputsHandler = Box<dyn Fn(Vec<Output>)>;
 
-/// GDK's display, for a client connected through it, and its `closed` handler.
-#[cfg(feature = "gtk")]
-struct Gdk {
-    display: gdk::Display,
-    closed_handler: glib::SignalHandlerId,
-}
-
 pub(crate) struct Inner {
-    #[cfg(feature = "gtk")]
-    gdk: RefCell<Option<Gdk>>,
     connection: Connection,
     pub(crate) qh: QueueHandle<State>,
     /// The compositor's globals, for those bound only when a call needs them: the windows, the
@@ -150,46 +134,17 @@ impl Drop for Inner {
     fn drop(&mut self) {
         // Idempotent: the source may have removed itself after a failure or a close.
         self.source.destroy();
-        #[cfg(feature = "gtk")]
-        if let Some(gdk) = self.gdk.get_mut().take() {
-            gdk.display.disconnect(gdk.closed_handler);
-        }
     }
 }
 
 impl Client {
-    /// Binds what the compositor offers and reads the initial state; the windows wait for
-    /// [`Client::watch_windows`], the capture globals for the first [`Client::capture`]. A
-    /// global the compositor does not offer is not an error: its part of the API stays empty,
-    /// and its actions return [`Error::Unavailable`].
-    #[cfg(feature = "gtk")]
-    pub fn connect(display: &gdk::Display) -> Result<Client, Error> {
-        let wayland = display
-            .downcast_ref::<gdk4_wayland::WaylandDisplay>()
-            .ok_or(Error::NotWayland)?;
-        let wl_display = wayland.wl_display().ok_or(Error::NotWayland)?;
-        let backend = wl_display
-            .backend()
-            .upgrade()
-            .ok_or_else(|| Error::Connection("the display has no live backend".into()))?;
-        let client = Self::attach(Connection::from_backend(backend), true)?;
-        let closing = Rc::downgrade(&client.inner);
-        let closed_handler = display.connect_closed(move |_, _| {
-            if let Some(inner) = closing.upgrade() {
-                inner.close();
-            }
-        });
-        client.inner.gdk.replace(Some(Gdk {
-            display: display.clone(),
-            closed_handler,
-        }));
-        Ok(client)
-    }
-
-    /// As [`Client::connect`], on a Wayland connection the caller made, for a surface drawn
-    /// without GTK. The queue is still read from GLib's default main context: a calloop loop
-    /// runs that context through `glib_loop::GlibSource`. Such a connection has no
-    /// `closed` signal; a failure of the socket ends the reading, as with GDK.
+    /// Binds what the compositor offers on a Wayland connection the caller made and reads the
+    /// initial state; the windows wait for [`Client::watch_windows`], the capture globals for
+    /// the first `Client::capture_pixels`. A global the compositor does not offer is not an
+    /// error: its part of the API stays empty, and its actions return [`Error::Unavailable`].
+    /// The queue is read from GLib's default main context: a calloop loop runs that context
+    /// through `glib_loop::GlibSource`. The connection has no `closed` signal; a failure of
+    /// the socket ends the reading.
     pub fn connect_wayland(connection: &Connection) -> Result<Client, Error> {
         Self::attach(connection.clone(), true)
     }
@@ -243,8 +198,6 @@ impl Client {
             .map_err(|err| Error::Connection(err.to_string()))?;
         let fd = connection.backend().poll_fd().as_raw_fd();
         let inner = Rc::new_cyclic(|weak: &std::rc::Weak<Inner>| Inner {
-            #[cfg(feature = "gtk")]
-            gdk: RefCell::new(None),
             connection,
             qh,
             registry: globals,
@@ -277,7 +230,7 @@ impl Client {
     }
 
     /// The handler receives every output each time one is added or removed, or changes
-    /// size, rotation, scale or connector, as `outputs::watch` does for GDK's monitors.
+    /// size, rotation, scale or connector.
     /// Connecting again replaces it.
     pub fn connect_outputs(&self, handler: impl Fn(Vec<Output>) + 'static) {
         self.inner.last_outputs.replace(self.outputs());
@@ -469,29 +422,6 @@ impl Client {
         self.flush()
     }
 
-    /// An `xdg_activation_v1` token from the surface that received the last input event,
-    /// so the window it starts takes the focus. GDK waits for the token on its own queue;
-    /// what it read for ours meanwhile is dispatched here. A client on a plain connection
-    /// has none: the token needs the last input event's serial, which the application
-    /// that owns the surfaces holds.
-    pub fn activation_token(&self, app: Option<&gio::AppInfo>) -> Option<String> {
-        if self.inner.closed.get() {
-            return None;
-        }
-        let token = self.inner.startup_notify_id(app);
-        if let Err(err) = self.pump() {
-            tracing::warn!("reading from the compositor after the activation token failed: {err}");
-        }
-        token
-    }
-
-    /// Dispatches what GDK read for this queue outside the main loop's own reading, such
-    /// as during the roundtrip of an activation token. Flushes through `Inner::flush`, so
-    /// a full socket is not a failure.
-    pub(crate) fn pump(&self) -> Result<(), Error> {
-        self.inner.pump()
-    }
-
     /// Whether the client stopped for good: the display closed, or reading from the
     /// compositor failed, after which no event comes. An application on its own
     /// connection (`connect_wayland`) has no other sign of it.
@@ -506,8 +436,7 @@ impl Client {
 
     /// The compositor's socket as `WAYLAND_DISPLAY` names it for a client the shell starts:
     /// the path this connection is connected to. A connection inherited through
-    /// `WAYLAND_SOCKET` has no path; GDK's name for the display is then the only one, and a
-    /// plain connection has none.
+    /// `WAYLAND_SOCKET` has none.
     pub(crate) fn display_name(&self) -> Result<String, Error> {
         self.inner.live()?;
         let fd = self
@@ -523,7 +452,6 @@ impl Client {
         peer.as_pathname()
             .and_then(|path| path.to_str())
             .map(str::to_owned)
-            .or_else(|| self.inner.display_name())
             .ok_or_else(|| Error::Connection("the connection has no socket path".into()))
     }
 
@@ -580,8 +508,7 @@ fn announce(queue: &mut EventQueue<State>, state: &mut State) -> Result<(), Erro
 }
 
 /// A full socket is not a failure: what could not be written stays in the shared
-/// `wl_display` buffer, which GDK flushes on every main-loop iteration and our source before
-/// every poll; a read with nothing to read is not one either.
+/// `wl_display` buffer, which our source flushes before every poll; a read with nothing to read is not one either.
 fn tolerate_would_block(result: Result<(), WaylandError>) -> Result<(), WaylandError> {
     match result {
         Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
@@ -608,47 +535,6 @@ impl Inner {
     fn live_state(&self) -> Result<Ref<'_, State>, Error> {
         self.live()?;
         Ok(self.state.borrow())
-    }
-
-    #[cfg(feature = "gtk")]
-    fn startup_notify_id(&self, app: Option<&gio::AppInfo>) -> Option<String> {
-        self.gdk.borrow().as_ref().and_then(|gdk| {
-            gdk.display
-                .app_launch_context()
-                .startup_notify_id(app, &[])
-                .map(String::from)
-        })
-    }
-
-    #[cfg(not(feature = "gtk"))]
-    fn startup_notify_id(&self, _: Option<&gio::AppInfo>) -> Option<String> {
-        None
-    }
-
-    #[cfg(feature = "gtk")]
-    fn display_name(&self) -> Option<String> {
-        self.gdk
-            .borrow()
-            .as_ref()
-            .map(|gdk| gdk.display.name().to_string())
-    }
-
-    #[cfg(not(feature = "gtk"))]
-    fn display_name(&self) -> Option<String> {
-        None
-    }
-
-    /// GDK closes the display: libwayland's connection goes with it, so the source stops
-    /// polling its descriptor and nothing touches the connection again.
-    #[cfg(feature = "gtk")]
-    fn close(&self) {
-        self.closed.set(true);
-        self.source.destroy();
-        // wayland-backend destroys its proxies and its queue through libwayland when the
-        // last reference to the connection drops, which now would be freed memory. That
-        // reference is kept for the rest of the process.
-        std::mem::forget(self.connection.clone());
-        tracing::warn!("the display closed: the compositor client stops");
     }
 
     fn flush(&self) -> Result<(), Error> {
@@ -935,7 +821,7 @@ pub(crate) struct State {
     pub(crate) toplevels: HashMap<WindowId, Toplevel>,
     pub(crate) workspaces: Table<WorkspaceId, Workspace>,
     pub(crate) workspace_handles: HashMap<WorkspaceId, WorkspaceHandles>,
-    /// Each group's outputs, in the order they entered, GDK's objects included.
+    /// Each group's outputs, in the order they entered, the toolkit's objects included.
     pub(crate) groups: HashMap<ObjectId, Vec<ObjectId>>,
     group_of: HashMap<WorkspaceId, ObjectId>,
     /// Output globals by registry name, their connector names, and their modes.
@@ -1110,7 +996,7 @@ impl State {
                 .group_of
                 .get(&workspace.id)
                 .and_then(|group| self.groups.get(group))
-                // The group enters every `wl_output` of this connection, GDK's too; only
+                // The group enters every `wl_output` of this connection, the toolkit's too; only
                 // ours carry a name this client has read.
                 .and_then(|outputs| {
                     outputs

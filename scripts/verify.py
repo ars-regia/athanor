@@ -9982,7 +9982,6 @@ IMPLICIT_PANIC_CLIPPY_KEY = re.compile(
 # goes down (#1403). The code inside a listed body is still not measured: a reader reviews those few bodies.
 IMPLICIT_PANIC_NOT_FEATURE = {
     ("system/athanor-sal/src/driver.rs", '#[cfg(not(feature = "gpu"))]'): 1,
-    ("system/athanor-sulphur-client/src/connection.rs", '#[cfg(not(feature = "gtk"))]'): 2,
 }
 IMPLICIT_PANIC_NOT = re.compile(r"\bnot\s*\(")
 IMPLICIT_PANIC_FEATURE = re.compile(r"\bfeature\b")
