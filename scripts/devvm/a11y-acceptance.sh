@@ -15,6 +15,11 @@
 # - confine: orca.service runs with NoNewPrivileges=yes, and a process of the same uid is refused
 #   PTRACE_ATTACH on it, where AX4's former lines let it attach (a11y_attach_probe.py, which also
 #   names the unit speech-dispatcher runs in).
+# - score: records the exposure score of `systemd-analyze --user security` for
+#   athanor-a11y.service, athanor-shelld.service and orca.service (criterion 11). No threshold:
+#   the units drop the lines that create a user namespace (AX3, AX4 as amended), so the score
+#   is recorded for the pull request, not judged (maintainer decision, 2026-12-10). It fails
+#   only when a score cannot be read.
 # - memory: athanor-a11y.service's MemoryCurrent after 60 s is under 16 MB (open doubt 8).
 # - cleanup: the key back to its value before the run, Orca as the key says.
 #
@@ -35,7 +40,7 @@ DATA=$ROOT/forge/specs/athanor-a11y/athanor-a11y-1.0.0/data
 DROPIN=/usr/lib/systemd/user/orca.service.d/athanor.conf
 SCHEMA=org.gnome.desktop.a11y.applications
 KEY=screen-reader-enabled
-STAGES=(deploy key toggle restart confine memory cleanup)
+STAGES=(deploy key toggle restart confine score memory cleanup)
 STAGE=
 ORIGINAL=
 CLEANED=0
@@ -129,6 +134,15 @@ stage_confine() {
     guest_ssh "cat > /var/tmp/a11y_attach_probe.py" < "$HERE/a11y_attach_probe.py"
     in_session timeout 300 python3 -I /var/tmp/a11y_attach_probe.py "$DROPIN" ||
         fail "the attach probe (lines above)"
+}
+
+stage_score() {
+    local unit line
+    for unit in athanor-a11y.service athanor-shelld.service orca.service; do
+        line=$(in_session systemd-analyze --user security --no-pager "$unit" | grep 'Overall exposure level') ||
+            fail "systemd-analyze --user security $unit gave no score"
+        echo "criterion 11: $line"
+    done
 }
 
 stage_memory() {
