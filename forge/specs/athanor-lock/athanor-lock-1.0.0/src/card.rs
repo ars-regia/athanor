@@ -103,7 +103,8 @@ pub struct Card {
     pub name: Option<WidgetId>,
     /// The seal's words, shown beside its icon.
     pub seal_words: WidgetId,
-    /// The password field, insensitive.
+    /// The password field: insensitive when built, made sensitive by the screen while a
+    /// password can be typed.
     pub field: WidgetId,
     /// The notice under the field.
     pub notice: WidgetId,
