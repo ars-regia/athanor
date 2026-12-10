@@ -204,6 +204,7 @@ It keeps `greetd` and `athanor-calmo`, and `Requires: cosmic-icon-theme` becomes
 **After the port is in use (P4), the wrapper sheds, one commit and one check each:**
 1. `--own=os.athanor.Greeter` (section 1, item 4).
 2. Nested user namespaces, with `--disable-userns`: no glycin decodes anything in a Sal process.
+   - *Kept in P4 (2026-12-10), until the maintainer decides.* bubblewrap 0.13.1 refuses `--disable-userns` without an explicit `--unshare-user`, which `--unshare-all` does not imply, and implements it by writing `user.max_user_namespaces` inside the sandbox's user namespace (measured on the desktop, where SELinux is disabled). That file is `sysctl_t` (`genfscon proc /sys`). The image's targeted policy (`policy.35`, read with setools 4.7.1) grants `xdm_t` `open` and `read` on `sysctl_t` files but not `write`; `bwrap` is `bin_t`, with no transition out of `xdm_t`, and `xdm_t` is not a permissive type. Under enforcing SELinux, as on the reference laptop, bwrap would exit before it execs the greeter, and nobody could sign in. A rule granting that write would apply to greetd itself, which runs as root in `xdm_t`. This is a reading of the policy, not a run on an image. The greeter starts no program (`tests/spawns_nothing.rs`), so nothing in it uses a nested namespace either way.
 3. The DRM, NVIDIA and `/sys` device-tree binds, the `nvidia-modprobe` mask, and `/run/udev`. `vello_cpu` over `wl_shm` opens no GPU.
 4. The AccountsService icons: no account image is decoded (`accounts.rs#initial`).
 5. `GTK_IM_MODULE=simple` in `athanor-greeter-session`.
@@ -245,7 +246,7 @@ The answer's length stays bounded by `REQUEST_BUFFER_BYTES` (`auth.rs`): the fix
 - One lent copy of the password, zeroized, then `auth.rs`'s zeroized copies.
 - No account image decoded.
 - No markup in any displayed text.
-- The sandbox, which after P4 also shrinks the GPU surface and forbids nested namespaces.
+- The sandbox, which after P4 also shrinks the GPU surface. Nested namespaces stay allowed (section 3.2, item 2).
 
 **Absent, and said so:**
 - *Before #1356*, on cosmic-comp, any client of the `greetd` uid can draw over the greeter. cosmic-comp checks no identity, and the port changes nothing there.
@@ -274,7 +275,7 @@ The session menu must hold too: a menu button named "Session" with its checked e
 | T2 | Keys reach the field from an input method, a paste or an AT-SPI `SetValue` | Physical user, AT peer | The trusted field (D38 and D40's properties); the session-bus proxy talks to `org.a11y.Bus` only. |
 | T3 | A `greetd`-uid process outside the sandbox reads the greeter's memory or attaches to it | TM7 (image services) | **Residual, not mitigated by the greeter's own flags.** *Who:* every `greetd`-uid process in the parent user namespace: the compositor (cosmic-comp, then Sulphur), which `athanor-greeter-session` execs; the `xdg-dbus-proxy` instances the wrapper starts; and the services the `greetd` user's manager runs for the greeter (Orca and the accessibility services, PipeWire, WirePlumber). *Why:* bubblewrap's `--unshare-all` creates the greeter's user namespace, owned by the `greetd` uid, so each of these holds `CAP_SYS_PTRACE` over it, which waives both the non-dumpable flag and Yama's scope 1 (`doc_kernel_profile.md`, D47). It is the case #1558 removes from user units, here with no unit to remove it from. It is also what lets Sulphur read the greeter's `exe` (G2). *What holds:* these are image software (TM7); a process of any other uid is refused, and the greeter's in-process Landlock (section 3.2) bounds what a compromised greeter does, not who reads it. *Check:* a rig probe attaches from another uid and expects a refusal; it also attaches from a `greetd`-uid process outside the sandbox and records the success as this residual, never as a pass. |
 | T4 | Another client of the `greetd` uid draws an imitation of the greeter | TM6 | On cosmic-comp: not mitigated, as today. On Sulphur: OS21's one-client mode and the grant of G1 (section 6), with the two rules this plan proposes (T11). |
-| T5 | A crafted image is decoded in the process that reads the password | TM7 | No account image is decoded (`accounts.rs#initial`); icons come from `/usr`, read-only and signed with the image; nested user namespaces disabled after P4. |
+| T5 | A crafted image is decoded in the process that reads the password | TM7 | No account image is decoded (`accounts.rs#initial`); icons come from `/usr`, read-only and signed with the image. Nested user namespaces stay allowed (section 3.2, item 2), and the greeter starts no program that could use one. |
 | T6 | Text from PAM, NSS (a GECOS full name) or the seal reorders the card or hides content (newlines, bidi controls) | Local account data, TM7 | `athanor_unit::text::line` and `::lines` before display (`system/athanor-unit/src/text.rs#is_hidden`); Sal draws no markup. |
 | T7 | The greeter cannot draw on a GPU and nobody can sign in | none | `vello_cpu` over `wl_shm` uses no GPU; three greeter failures within 60 s start the recovery console (`doc_recovery.md` R1). |
 | T8 | Dead keys are dropped and a password with accents cannot be typed | none | xkb compose from the locale; the VM's `us(intl)` case in P3 and again in #1356. |
@@ -323,7 +324,7 @@ Each pull request merges on its own with its tests and is judged on the referenc
 **P4. The sandbox sheds GTK's needs.**
 - *Change.* The five sheds of section 3.2, each its own commit with its Landlock counterpart, and `test_greeter_client.py` and `greeter_probe.py` updated.
 - *Checks.*
-  - the wrapper's test asserts `--disable-userns` and the absence of `/dev/dri`, `/sys` and the NVIDIA nodes;
+  - the wrapper's test asserts `--disable-userns` and the absence of `/dev/dri`, `/sys` and the NVIDIA nodes; while nested namespaces stay allowed (section 3.2, item 2), it asserts the absences alone;
   - the greeter is started on an -nvidia image and on the laptop.
 - *Own-allow.* None retired.
 - *Size estimate.* About 150 lines, mostly removed.

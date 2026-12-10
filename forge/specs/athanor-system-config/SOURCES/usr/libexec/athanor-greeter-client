@@ -45,8 +45,8 @@
 #   - --die-with-parent ends the client with the compositor, and --new-session keeps it
 #     off the compositor's terminal.
 #
-# Nested user namespaces stay allowed: gdk-pixbuf decodes images through glycin, whose
-# loaders run in bubblewrap sandboxes of their own.
+# Nested user namespaces stay allowed: --disable-userns has bwrap write a sysctl_t file,
+# user.max_user_namespaces, which SELinux denies xdm_t, and the greeter would not start.
 #
 # Fail closed: the greeter is only ever exec'd by bwrap. If a required socket is missing,
 # the D-Bus proxy does not come up or bwrap cannot build the sandbox, this script exits
