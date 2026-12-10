@@ -285,16 +285,17 @@ struct Placement<S> {
     card: Option<S>,
     hearth: Option<S>,
     /// The card closed without the greeter asking while `output` was still announced: it opens
-    /// again once that output leaves. A compositor may close a layer before it withdraws the
-    /// output (Sulphur does), so the close alone does not tell an unplug from a refusal.
+    /// again when Sal tells that output left. A compositor may close a layer before it withdraws
+    /// the output (Sulphur does), so the close alone does not tell an unplug from a refusal, and
+    /// the output's name does not tell it later: the next output announced may take the same.
     lost: bool,
 }
 
-/// What follows a surface that closed without the greeter asking, or a turn of the event loop.
+/// What follows a surface that closed without the greeter asking, or an output that left.
 #[derive(Debug, PartialEq, Eq)]
 enum AfterClose<S> {
-    /// Nothing: another surface, or a lost card whose output is still announced, which the
-    /// compositor would refuse again (Sal asks for none there until the output leaves).
+    /// Nothing: another surface or output, or a lost card whose output is still announced,
+    /// which the compositor would refuse again (Sal asks for none there until it leaves).
     Nothing,
     /// The lost card's output left: close the hearth if it is still open, and open the card
     /// again on the output `on`, or, for `None`, on the next output announced.
@@ -330,32 +331,41 @@ impl<S: Copy + Eq> Placement<S> {
     }
 
     /// `surface` closed without the greeter asking, with `outputs` still announced. Without
-    /// this, a card whose output left would leave every output without a sign-in.
+    /// this, a card whose output left would leave every output without a sign-in. A card whose
+    /// output is no longer announced, which Sal closes once it has told the output left, opens
+    /// again at once; one whose output is still announced is lost until [`Placement::left`].
     fn closed(&mut self, surface: S, outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
         if self.hearth == Some(surface) {
             self.hearth = None;
-        } else if self.card == Some(surface) {
-            self.card = None;
-            self.lost = true;
-        }
-        self.settle(outputs)
-    }
-
-    /// After each close and each turn of the event loop, with `outputs` announced now: a lost
-    /// card whose output has left opens again on the first output still announced.
-    fn settle(&mut self, outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
-        if !self.lost {
             return AfterClose::Nothing;
         }
+        if self.card != Some(surface) {
+            return AfterClose::Nothing;
+        }
+        self.card = None;
         let remaining: Vec<u32> = outputs.collect();
         if self
             .output
             .is_some_and(|output| remaining.contains(&output))
         {
+            self.lost = true;
             return AfterClose::Nothing;
         }
+        self.reopen(remaining.into_iter())
+    }
+
+    /// `output` left, with `outputs` still announced: a card lost on it opens again.
+    fn left(&mut self, output: u32, outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
+        if !self.lost || self.output != Some(output) {
+            return AfterClose::Nothing;
+        }
+        self.reopen(outputs)
+    }
+
+    /// The card again on the first of `outputs`, or on the next output announced.
+    fn reopen(&mut self, mut outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
         self.lost = false;
-        self.output = remaining.first().copied();
+        self.output = outputs.next();
         AfterClose::Reopen {
             hearth: self.hearth.take(),
             on: self.output,
@@ -1244,6 +1254,15 @@ impl Application for Greeter {
 
     /// The card opened, or its output changed: the hearth opens under it, and the card is laid
     /// out again for another size, where an open question goes unanswered, which cancels it.
+    /// An output left: a card lost on it, closed while it was still announced, opens again on
+    /// an output still announced, or on the next one (`Placement::left`).
+    fn output_left(&mut self, shell: &mut Shell, output: &OutputInfo) {
+        let after = self
+            .placed
+            .left(output.id, shell.outputs().map(|output| output.id));
+        self.reopen(shell, after);
+    }
+
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
         if !self.placed.opened(surface, output.id) {
             return;
@@ -1385,9 +1404,6 @@ impl Application for Greeter {
         if let Some(failure) = self.failure.take() {
             return shell.fail(failure);
         }
-        // A lost card's output may leave after the card closed: Sal tells no close then.
-        let after = self.placed.settle(shell.outputs().map(|output| output.id));
-        self.reopen(shell, after);
         if let Some(card) = self.placed.card {
             self.receive(shell, card);
         }
@@ -1547,15 +1563,20 @@ mod tests {
         // what was still on it.
         let mut placed = placed_on_one();
         assert_eq!(placed.closed(10, [1, 2].into_iter()), AfterClose::Nothing);
-        assert_eq!(placed.settle([1, 2].into_iter()), AfterClose::Nothing);
         assert_eq!(
-            placed.closed(11, [2].into_iter()),
+            placed.left(2, [1].into_iter()),
+            AfterClose::Nothing,
+            "another output"
+        );
+        assert_eq!(
+            placed.left(1, [2].into_iter()),
             AfterClose::Reopen {
-                hearth: None,
+                hearth: Some(11),
                 on: Some(2)
             }
         );
-        assert_eq!(placed.settle([2].into_iter()), AfterClose::Nothing, "once");
+        assert_eq!(placed.closed(11, [2].into_iter()), AfterClose::Nothing);
+        assert_eq!(placed.left(1, [2].into_iter()), AfterClose::Nothing, "once");
         assert!(placed.opened(20, 2), "the card opened again on 2");
         assert!(!placed.ask(3), "output 3 announced: the card stays on 2");
     }
@@ -1563,13 +1584,12 @@ mod tests {
     #[test]
     fn a_card_closed_before_its_only_output_leaves_opens_on_the_next_one_announced() {
         let mut placed = placed_on_one();
-        placed.hearth = None;
         assert_eq!(placed.closed(10, [1].into_iter()), AfterClose::Nothing);
-        // No surface is left to close with the output: the turn after it left tells.
+        assert!(!placed.ask(4), "not before its output has left");
         assert_eq!(
-            placed.settle(std::iter::empty()),
+            placed.left(1, std::iter::empty()),
             AfterClose::Reopen {
-                hearth: None,
+                hearth: Some(11),
                 on: None
             }
         );
@@ -1579,9 +1599,33 @@ mod tests {
     }
 
     #[test]
-    fn a_card_closed_after_its_output_left_moves_at_once() {
-        // The output's global goes first, as Sal's output_destroyed tells it.
+    fn a_card_closed_before_its_output_leaves_opens_on_one_that_takes_its_name() {
+        // The compositor gives the output plugged in again the global name of the one that
+        // left, within one batch: the name alone would say the card's output never left.
         let mut placed = placed_on_one();
+        assert_eq!(placed.closed(10, [1].into_iter()), AfterClose::Nothing);
+        assert_eq!(
+            placed.left(1, std::iter::empty()),
+            AfterClose::Reopen {
+                hearth: Some(11),
+                on: None
+            }
+        );
+        assert!(placed.ask(1), "the new output 1 takes the card");
+        assert!(placed.opened(40, 1));
+        assert_eq!(placed.card, Some(40));
+    }
+
+    #[test]
+    fn a_card_closed_after_its_output_left_moves_at_once() {
+        // The output's global goes first, as Sal's output_destroyed tells it, and the card
+        // closes with it.
+        let mut placed = placed_on_one();
+        assert_eq!(
+            placed.left(1, [2, 3].into_iter()),
+            AfterClose::Nothing,
+            "not lost yet"
+        );
         assert_eq!(
             placed.closed(10, [2, 3].into_iter()),
             AfterClose::Reopen {
@@ -1597,16 +1641,14 @@ mod tests {
     fn a_card_the_compositor_closed_on_an_output_still_there_waits_for_it_to_leave() {
         let mut placed = placed_on_one();
         assert_eq!(placed.closed(10, [1, 2].into_iter()), AfterClose::Nothing);
-        for _ in 0..3 {
-            assert_eq!(placed.settle([1, 2].into_iter()), AfterClose::Nothing);
-        }
-        assert!(!placed.ask(2), "it would refuse it again");
+        assert_eq!(placed.left(2, [1].into_iter()), AfterClose::Nothing);
+        assert!(!placed.ask(3), "it would refuse it again");
         assert_eq!(placed.card, None);
         assert_eq!(
-            placed.settle([2].into_iter()),
+            placed.left(1, [3].into_iter()),
             AfterClose::Reopen {
                 hearth: Some(11),
-                on: Some(2)
+                on: Some(3)
             },
             "output 1 left at last"
         );
