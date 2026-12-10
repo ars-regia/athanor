@@ -3,7 +3,7 @@
 # overflow-checks (verify.py implicit-panics, #1352). Measured on 2026-11-21 in the shell rig. A line
 # only goes down; a new crate adds its own. Sulphur, shelld, the portal and athanor-edid reach zero
 # before 1.0.
-athanor-apps 3
+athanor-apps 0
 athanor-auth 14
 athanor-backup 0
 athanor-bar 12
@@ -35,7 +35,7 @@ athanor-settings 0
 athanor-settings-core 1
 athanor-shelld 0
 athanor-state-migrate 0
-athanor-style 10
+athanor-style 2
 athanor-sulphur 202
 athanor-sulphur-client 19
 athanor-switcher 7
