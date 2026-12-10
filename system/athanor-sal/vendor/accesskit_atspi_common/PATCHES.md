@@ -2,7 +2,7 @@
 
 The published crate `accesskit_atspi_common` 0.21.0 (crates.io, `MIT OR Apache-2.0`, sha256
 `52c182f9c282ac9c5638d876d551d15e5f7d397ec263349a0c6a2b61595dd5e4`, AccessKit commit
-`ce8164ba92995cfa86005b6259115e08c8244253`, `adapters/atspi-common`), with three changes. The
+`ce8164ba92995cfa86005b6259115e08c8244253`, `adapters/atspi-common`), with four changes. The
 licence files come from the AccessKit repository at that commit, as the published crate carries
 none. `[patch.crates-io]` in the repository's root `Cargo.toml` and in
 `system/athanor-sal/gallery/Cargo.toml` puts it in place of the published crate.
@@ -158,9 +158,43 @@ fails without it.
 No AccessKit issue or pull request covers it as of 2026-11-16; proposing it is the maintainer's
 decision.
 
+## 4. A scroll view is a scroll pane
+
+### Why
+
+The bridge maps `Role::ScrollView` to AT-SPI's panel, the role of a group, where GTK 4 reports
+its `GtkScrolledWindow` as a scroll pane: the references of GTK surfaces hold one for each
+scrolled area (`forge/test/shell/golden/atspi/`). The AX17 walk of `doc_accessibility.md` judges a
+control scrolled out of view by the viewport of the scroll pane that holds it
+(`forge/test/shell/atspi_check.py#problems`), so a Sal scroll that reads as a panel leaves the
+rows below it failing for lying outside the window. Core-AAM maps no ARIA role to a scroll view;
+the role only says what GTK says. Sal emits no `Role::TabPanel`, the other role mapped to scroll
+pane, so the role names its scroll alone. Neither 0.21.1 nor AccessKit's main of 2026-12-09 maps
+it so.
+
+### The change
+
+`src/node.rs`, `NodeWrapper::role`:
+
+```diff
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -221 +221,2 @@
+-            Role::Pane | Role::ScrollView => AtspiRole::Panel,
++            Role::Pane => AtspiRole::Panel,
++            Role::ScrollView => AtspiRole::ScrollPane,
+```
+
+`athanor-sal`'s test `a11y::tests::a_scroll_reaches_at_spi_as_a_scroll_pane` fails without it.
+
+### Upstream
+
+No AccessKit issue or pull request covers it as of 2026-12-09; proposing it is the maintainer's
+decision.
+
 ## When it goes
 
 With the first release of `accesskit_atspi_common` that maps both the expanded state and
-has-popup, emits the focus before the window activation and reports the expanded state with the
-focus: remove this directory, both `[patch.crates-io]` entries, the root workspace's
+has-popup, emits the focus before the window activation, reports the expanded state with the
+focus and maps a scroll view to a scroll pane: remove this directory, both `[patch.crates-io]` entries, the root workspace's
 `exclude` entry and `GALLERY_PATCH` in `scripts/verify.py`, and update the lockfiles with cargo.
