@@ -117,7 +117,8 @@ def main():
     elif not pump(GLib, TIMEOUT, lambda: PROMPT in heard):
         failures.append(f"Space on {CAPTURE} announced {heard}, expected {PROMPT!r}")
     # The capture records the next key: Escape stops it and keeps the shortcut it had.
-    subprocess.run([*wtype(), "-k", "Escape"], check=False)
+    if subprocess.run([*wtype(), "-k", "Escape"], check=False).returncode != 0:
+        failures.append("wtype failed on Escape")
 
     for line in failures:
         print(f"FAIL {line}", file=sys.stderr)
