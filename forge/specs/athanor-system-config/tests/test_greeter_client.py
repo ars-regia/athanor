@@ -52,10 +52,12 @@ class GreeterClientFilter(unittest.TestCase):
 
     def test_no_gpu_node_sysfs_or_udev_database_is_bound(self):
         # Sal draws with vello_cpu into wl_shm buffers and opens no GPU (#1591, P4).
-        for path in ("/dev/dri", "/sys", "nvidia", "/run/udev"):
+        for path in ("/dev/dri", "/sys", "/run/udev"):
             with self.subTest(path=path):
                 # A whole path: /run/dbus/system_bus_socket is not /sys.
                 self.assertIsNone(re.search(re.escape(path) + r"\b", code()))
+        # Any part of a name: /dev/nvidiactl, /dev/nvidia0, /sys/module/nvidia.
+        self.assertNotIn("nvidia", code())
 
     def test_no_account_picture_is_bound(self):
         # The card draws the account's initial (accounts.rs#initial) and decodes no picture.
