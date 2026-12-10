@@ -485,6 +485,7 @@ fn run_on(
         activation: ActivationState::bind(&globals, &qh).ok(),
         next_token: 0,
         input_surface: None,
+        keyboard: None,
     };
     let mut app = App {
         application: Box::new(application),
@@ -494,7 +495,6 @@ fn run_on(
         seat: SeatState::new(&globals, &qh),
         output: OutputState::new(&globals, &qh),
         shm,
-        keyboard: None,
         keyboard_focus: None,
         window_focus: None,
         pointer: None,
@@ -680,6 +680,8 @@ pub struct Shell {
     next_token: u64,
     /// The surface of the last press of a button or a key, whose serial `grab` keeps.
     input_surface: Option<SurfaceId>,
+    /// The seat's keyboard, while the seat has one ([`Shell::wl_keyboard`]).
+    keyboard: Option<wl_keyboard::WlKeyboard>,
 }
 
 impl Shell {
@@ -2444,7 +2446,6 @@ struct App {
     seat: SeatState,
     output: OutputState,
     shm: Shm,
-    keyboard: Option<wl_keyboard::WlKeyboard>,
     /// The surface that has the keyboard.
     keyboard_focus: Option<SurfaceId>,
     /// The surface whose accessibility adapter is the focused window.
@@ -3511,7 +3512,7 @@ impl SeatHandler for App {
         self.shell.seat = Some(seat.clone());
         self.clipboards.seat(qh, &seat);
         let result: Result<(), Error> = match capability {
-            Capability::Keyboard if self.keyboard.is_none() => {
+            Capability::Keyboard if self.shell.keyboard.is_none() => {
                 if let (Some(manager), None) = (&self.text_input_manager, &self.text_input) {
                     self.text_input = Some(manager.get_text_input(&seat, qh, TextInput));
                 }
@@ -3523,7 +3524,7 @@ impl SeatHandler for App {
                         self.loop_handle.clone(),
                         Box::new(|app: &mut App, _, event| app.repeat(event)),
                     )
-                    .map(|k| self.keyboard = Some(k))
+                    .map(|k| self.shell.keyboard = Some(k))
                     .map_err(Into::into)
             }
             Capability::Pointer if self.pointer.is_none() => {
@@ -3555,7 +3556,7 @@ impl SeatHandler for App {
     ) {
         match capability {
             Capability::Keyboard => {
-                if let Some(keyboard) = self.keyboard.take() {
+                if let Some(keyboard) = self.shell.keyboard.take() {
                     keyboard.release();
                 }
                 // No leave follows a released keyboard: the surface that had it loses it here.
@@ -5199,6 +5200,7 @@ mod tests {
         std::thread::spawn(move || {
             let mut requests = Vec::new();
             let mut registry = 0;
+            let mut seat = 0;
             loop {
                 let mut header = [0; 8];
                 match server.read_exact(&mut header) {
@@ -5236,6 +5238,19 @@ mod tests {
                     (object, 0) if object == registry && args.get(8..15) == Some(b"wl_shm\0") => {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         server.write_all(&message(id.unwrap_or(0), 0, &0u32.to_ne_bytes()))?;
+                    }
+                    // wl_registry.bind of wl_seat: the seat's id, the last word.
+                    (object, 0) if object == registry && args.get(8..16) == Some(b"wl_seat\0") => {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        seat = id.unwrap_or(0);
+                    }
+                    // wl_seat.get_keyboard: a press of KEY on the new keyboard (wl_keyboard.key).
+                    (object, 1) if seat != 0 && object == seat => {
+                        let key: Vec<u8> = [1u32, 0, KEY, 1]
+                            .iter()
+                            .flat_map(|w| w.to_ne_bytes())
+                            .collect();
+                        server.write_all(&message(new_id, 3, &key))?;
                     }
                     _ => {}
                 }
@@ -5404,6 +5419,70 @@ mod tests {
         let zero = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 0..=0, ());
         assert!(matches!(zero, Err(BindError::UnsupportedVersion)), "{zero:?}");
         drop((qh, queue, registry, event_loop, conn));
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// The key the fake compositor presses on every keyboard it makes.
+    const KEY: u32 = 30;
+
+    /// The driver's own state for the seat's keyboard: the keys it read.
+    #[derive(Default)]
+    struct Keys(Vec<u32>);
+
+    impl wayland_client::Dispatch<wl_keyboard::WlKeyboard, ()> for Keys {
+        fn event(
+            state: &mut Self,
+            _: &wl_keyboard::WlKeyboard,
+            event: wl_keyboard::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let wl_keyboard::Event::Key { key, .. } = event {
+                state.0.push(key);
+            }
+        }
+    }
+
+    impl wayland_client::Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListContents>
+        for Keys
+    {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &wayland_client::globals::GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    wayland_client::delegate_noop!(Keys: ignore wl_seat::WlSeat);
+
+    /// #1504: the seat's keyboard handed to the application ([`Shell::wl_keyboard`]) brings it
+    /// no key. The keyboard's events go to the driver's queue, which made it, with the driver's
+    /// data; the application's queue, on which it binds the global that names the keyboard,
+    /// dispatches none of them.
+    #[test]
+    fn the_keyboard_handed_to_the_application_brings_it_no_key() -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor(server, &[("wl_seat", 1)]);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut driver) = registry_queue_init::<Keys>(&conn)?;
+        let seat: wl_seat::WlSeat = globals.bind(&driver.handle(), 1..=1, ())?;
+        let keyboard = seat.get_keyboard(&driver.handle(), ());
+        let handed = keyboard.clone();
+        let mut application = conn.new_event_queue::<Formats>();
+        let mut keys = Keys::default();
+        driver.roundtrip(&mut keys)?;
+        assert_eq!(keys.0, [KEY], "the driver reads the key");
+        let mut formats = Formats::default();
+        let read = application.dispatch_pending(&mut formats)?;
+        assert_eq!(read, 0, "the application reads none");
+        assert_eq!(handed, keyboard, "the application names the driver's keyboard");
+        drop((handed, keyboard, seat, application, globals, driver, conn));
         thread.join().map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
