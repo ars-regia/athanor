@@ -1,0 +1,203 @@
+[
+ {
+  "depth": 0,
+  "role": "application",
+  "name": "athanor-lock",
+  "description": "",
+  "states": [],
+  "value": "",
+  "toolkit": "athanor-sal 0.1.0"
+ },
+ {
+  "depth": 1,
+  "role": "frame",
+  "name": "Screen locked",
+  "description": "",
+  "states": [
+   "active",
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "image",
+  "name": "Not verified yet",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Not verified yet",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "10:00 AM",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Friday 18 September",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "A",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Ada Lovelace",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "password text",
+  "name": "Password",
+  "description": "",
+  "states": [
+   "editable",
+   "enabled",
+   "focusable",
+   "focused",
+   "has-popup",
+   "selectable-text",
+   "sensitive",
+   "showing",
+   "single-line",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "toggle button",
+  "name": "Show Text",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "English (US)",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Suspend",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Restart",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Power Off",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ }
+]

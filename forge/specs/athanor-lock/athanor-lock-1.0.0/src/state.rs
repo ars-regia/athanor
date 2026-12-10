@@ -165,6 +165,7 @@ impl Machine {
         (machine, out)
     }
 
+    /// The state the machine is in.
     pub fn state(&self) -> State {
         self.state
     }
@@ -174,6 +175,7 @@ impl Machine {
         matches!(self.state, State::Locked | State::Authenticating)
     }
 
+    /// Moves the machine on `event` and returns the actions the caller carries out.
     pub fn handle(&mut self, event: Event) -> Vec<Action> {
         let mut out = Vec::new();
         match event {

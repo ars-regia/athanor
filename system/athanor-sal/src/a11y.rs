@@ -2323,6 +2323,31 @@ mod tests {
         assert_eq!(heard.activation, ["focused", "activate Gallery", "active"]);
     }
 
+    /// A scroll reaches AT-SPI as GTK's ScrolledWindow does, a scroll pane, and a group as a
+    /// panel: the AX17 walk judges a row scrolled out of view by its scroll pane's viewport
+    /// (the fourth change of `vendor/accesskit_atspi_common`).
+    #[test]
+    fn a_scroll_reaches_at_spi_as_a_scroll_pane() {
+        use accesskit_atspi_common::Role as AtspiRole;
+        let mut ui = Ui::new("Settings", Theme::default(), false);
+        let scroll = ui.scroll(Ui::ROOT, 100.0);
+        let group = ui.add(scroll, Kind::Group("Typing".into()));
+        ui.add(group, Kind::Button("Sticky keys".into()));
+        ui.layout();
+        let (adapter, _) = at_spi(&ui);
+        let root = adapter.platform_node(adapter.root_id());
+        let child = |node: &accesskit_atspi_common::PlatformNode| {
+            node.child_at_index(0).ok().flatten().map(|c| node.relative(c))
+        };
+        let pane = child(&root).expect("the scroll reaches AT-SPI");
+        assert_eq!(pane.role().expect("a role"), AtspiRole::ScrollPane);
+        let panel = child(&pane).expect("the group reaches AT-SPI");
+        assert_eq!(
+            (panel.role().expect("a role"), panel.name().expect("a name")),
+            (AtspiRole::Panel, "Typing".to_owned())
+        );
+    }
+
     /// A menu button taking the focus reports its expanded state with it the first time, as GTK
     /// 4.20 does: Orca then says "collapsed" for each one once, as for GTK's (AX6; the third
     /// change of `vendor/accesskit_atspi_common`). A plain button reports none.
