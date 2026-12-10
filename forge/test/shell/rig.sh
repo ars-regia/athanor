@@ -350,6 +350,9 @@ stage_greeter_icons() {
 # image has none in the human range: each greeter run first adds `rig`, uid 1000, to the
 # container's /etc/passwd, so the default card is Rig's.
 with_account=(bash -c 'echo "rig:x:1000:1000:Rig:/home/rig:/bin/bash" >> /etc/passwd && exec "$@"' with-account)
+# The lock names the account it runs as, root in the container, from its GECOS field (LP6): each
+# lock run first gives root a person's name, with its comma-separated fields after it.
+lock_account=(bash -c 'sed -i "s/^root:x:0:0:[^:]*:/root:x:0:0:Ada Lovelace,,,:/" /etc/passwd && exec "$@"' lock-account)
 
 # Under athanor-sulphur a client runs as its unit (OS4): the flag of bar_session.py, and
 # unit_words <binary> [args...], which sets UNIT_CMD to the command that runs a binary the scene
@@ -769,6 +772,32 @@ capture_control_center() { # capture_control_center <surface>
     done < <(python3 -B "$rig/cases.py" "$1")
 }
 
+# doc_lock_and_prompts.md, LP6 and LP14: the lock, locked by the fake logind of lock_e2e.py, in
+# each of the user's four variants as GSettings holds them at its start. Sulphur refuses every
+# capture of its own while the session is locked, so it runs nested in sway's window, at the
+# case's scale, and sway captures it (lock_session.py). The account is Ada Lovelace (lock_account).
+capture_lock() {
+    in_rig "$(rig_image)" bash -c '
+        set -euo pipefail
+        mkdir -p /out/locale/lock
+        msgfmt --check -o /out/locale/lock/de.mo /repo/forge/test/shell/locale/lock-de.po
+        python3 /repo/forge/test/shell/locale/make_pseudo_rtl.py \
+            /repo/forge/specs/athanor-lock/athanor-lock-1.0.0/po/athanor-lock.pot /out/lock-pseudo-rtl.po
+        msgfmt -o /out/locale/lock/rtl.mo /out/lock-pseudo-rtl.po'
+    while IFS=$'\t' read -r tag variant scale locale catalog; do
+        tags+=("$tag")
+        RIG_ATSPI_VARIANT="$variant@1.0" atspi_variant "$out/seed-$tag"
+        override=()
+        if [ "$catalog" != - ]; then
+            override+=(ATHANOR_I18N_CATALOG="/out/locale/lock/$catalog")
+        fi
+        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" "${lock_account[@]}" env RIG_LOCALE="$locale" RIG_SETTLE=6 \
+            RIG_NESTED=1 RIG_CONFIG_SEED="/out/seed-$tag" "${override[@]}" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
+            python3 -B /repo/forge/test/shell/lock_session.py
+    done < <(python3 -B "$rig/cases.py" lock)
+}
+
 capture_surface() { # capture_surface <surface>: every case of it, its tags appended to $tags
     case "$1" in
     greeter) capture_greeter ;;
@@ -779,6 +808,7 @@ capture_surface() { # capture_surface <surface>: every case of it, its tags appe
     launcher) capture_launcher ;;
     library) capture_library ;;
     polkit-agent) capture_polkit_agent ;;
+    lock) capture_lock ;;
     control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) capture_control_center "$1" ;;
     toolkit-chooser) capture_toolkit_chooser ;;
     toolkit-gallery | gtk-gallery) capture_gallery "$1" ;;
@@ -818,6 +848,7 @@ require_for() { # require_for <surface>
     launcher) require athanor-launcher build-launcher ;;
     library) require athanor-library build-library && require athanor-sulphur build-compositor ;;
     polkit-agent) require athanor-polkit-agent build-polkit-agent && require athanor-sulphur build-compositor ;;
+    lock) require athanor-lock build-lock && require athanor-sulphur build-compositor ;;
     control-center*) require athanor-control-center build-control-center ;;
     bar*) require athanor-bar build-bar ;;
     esac
@@ -1513,6 +1544,7 @@ atspi)
             [dock]="athanor-dock Avvio applicazioni" [launcher]="athanor-launcher Cerca"
             [library]="athanor-library Cerca applicazioni"
             [polkit-agent]="athanor-polkit-agent Autenticazione richiesta"
+            [lock]="athanor-lock Sospendi"
             [control-center]="athanor-control-center Centro di controllo")
         key=${2:-}
         # A popover's own name where it has one, else the bar's, which its tree holds too.
@@ -1735,6 +1767,23 @@ atspi)
         surface_not_closed atspi polkit-agent atspi-polkit-agent
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-polkit-agent${3:+-$3}.json" "/out/atspi-polkit-agent${3:+-$3}.json"
+        ;;
+    lock)
+        # doc_lock_and_prompts.md, LP6 and LP11, and doc_accessibility.md, AX13: the locked
+        # screen of lock_session.py, with 4 interactive widgets: the password field, Suspend,
+        # Restart and Power Off. atspi_check.py fails a password field that gives out more than
+        # the invisible character. Sal's alone: copy <out>/atspi-lock[-it].json into
+        # golden/atspi/ to record it again. Nested in sway, as its goldens are (capture_lock).
+        export RIG_COMPOSITOR=athanor
+        require athanor-lock build-lock
+        require athanor-sulphur build-compositor
+        in_rig "$(rig_image)" "${lock_account[@]}" env "${lang[@]}" RIG_SETTLE=6 RIG_NESTED=1 \
+            ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/atspi-lock${3:+-$3}.json" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-lock 4" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-lock -- \
+            bash -c "$enable && exec python3 -B /repo/forge/test/shell/lock_session.py"
+        in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
+            "/repo/forge/test/shell/golden/atspi/atspi-lock${3:+-$3}.json" "/out/atspi-lock${3:+-$3}.json"
         ;;
     control-center)
         # One tree per page, read with the control center opened on it by Show(page) as the

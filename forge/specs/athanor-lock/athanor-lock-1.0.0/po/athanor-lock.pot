@@ -16,30 +16,78 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/screen.rs:128
-msgid "Screen locked"
+#: src/card.rs:89
+msgid "System image verified"
 msgstr ""
 
-#: src/screen.rs:148
+#: src/card.rs:90
+msgid "Not verified yet"
+msgstr ""
+
+#: src/card.rs:91
+msgid "Update refused"
+msgstr ""
+
+#: src/card.rs:182 src/card.rs:185
 msgid "Show Text"
 msgstr ""
 
-#: src/screen.rs:149
+#: src/card.rs:183
 msgid "Hide Text"
 msgstr ""
 
-#: src/screen.rs:150
+#: src/card.rs:184
 msgid "Caps Lock is on"
 msgstr ""
 
-#: src/screen.rs:153
+#: src/card.rs:187
 msgid "Password"
 msgstr ""
 
-#: src/screen.rs:467
+#: src/card.rs:199
+msgid "Suspend"
+msgstr ""
+
+#: src/card.rs:200 src/card.rs:251
+msgid "Restart"
+msgstr ""
+
+#: src/card.rs:201 src/card.rs:252
+msgid "Power Off"
+msgstr ""
+
+#: src/card.rs:204
+msgid "Cancel"
+msgstr ""
+
+#: src/card.rs:251
+msgid "Restart now?"
+msgstr ""
+
+#: src/card.rs:252
+msgid "Power off now?"
+msgstr ""
+
+#: src/card.rs:265
+msgid "Suspend was refused"
+msgstr ""
+
+#: src/card.rs:266
+msgid "Restart was refused"
+msgstr ""
+
+#: src/card.rs:267
+msgid "Power off was refused"
+msgstr ""
+
+#: src/screen.rs:137 src/screen.rs:393
+msgid "Screen locked"
+msgstr ""
+
+#: src/screen.rs:560
 msgid "Wrong password"
 msgstr ""
 
-#: src/screen.rs:472
+#: src/screen.rs:565
 msgid "Authentication failed, try again"
 msgstr ""

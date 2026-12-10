@@ -9,23 +9,29 @@
 //! the session's `Lock` and `Unlock` and the Manager's `PrepareForSleep`, then reads the
 //! session's `LockedHint` and reports it as [`Report::Ready`], for `Machine::start`. From then
 //! on it hands each signal to the main loop as an [`Event`] and serves the main loop's
-//! [`Call`]s: `SetLockedHint`, and the `sleep` inhibitor in `delay` mode of LP4.
+//! [`Call`]s: `SetLockedHint`, the `sleep` inhibitor in `delay` mode of LP4, the three power
+//! actions of LP6, and the trust state of LP6's seal.
 //!
 //! Each report is sent on a channel, then the main loop is woken by the `calloop::ping` of the
-//! lock's event source. Neither channel carries any text. The thread ends on any error, and a
-//! guard dropped as it ends sends `Fatal(LogindEnded)` whatever the cause, so the process exits
-//! non-zero and the unit's restart brings the lock back (LP10).
+//! lock's event source. Neither channel carries any text. The thread ends on any error of the
+//! lock's own calls, and a guard dropped as it ends sends `Fatal(LogindEnded)` whatever the
+//! cause, so the process exits non-zero and the unit's restart brings the lock back (LP10). A
+//! power action logind refuses and a seal that cannot be read end nothing: they are reported.
 //!
 //! The signals are read on one connection and every call goes on another, which subscribes to
 //! nothing: a reply awaited on a connection whose streams the same task drains can stall behind
-//! them (issue #1035).
+//! them (issue #1035). The trust state is asked on a third, whose answer may take as long as
+//! the update service's start, and is awaited beside the loop's work, never before it.
 
-use std::future::poll_fn;
+use std::future::{poll_fn, Future};
 use std::io;
 use std::pin::Pin;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use athanor_trust_state::{
+    state_reply, Badge, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH,
+};
 use athanor_unit::logind::our_session;
 use calloop::ping::Ping;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -52,21 +58,51 @@ pub const INHIBITOR: [&str; 4] = [
     "delay",
 ];
 
+/// How long the update service gets to answer `State`, as the bar and the greeter give it.
+pub const ASK_SEAL: Duration = Duration::from_secs(5);
+
 /// What the logind thread tells the main loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
     /// The session is ours and the subscriptions hold; its `LockedHint` as read after them.
-    Ready { locked_hint: bool },
+    Ready {
+        /// The session's `LockedHint` as read after the subscriptions.
+        locked_hint: bool,
+    },
     /// A signal of logind, or the end of the thread.
     Event(Event),
+    /// logind refused the power action, or did not answer it (LP6).
+    PowerRefused(Power),
+    /// The badge the trust state backs (LP6, amended 2026-11-28).
+    Seal(Badge),
 }
 
-/// What the main loop asks of logind: the machine's actions that need it.
+/// The power actions of the lock screen, each logind's under its default polkit action for an
+/// active local session (LP6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    /// Suspend the machine.
+    Suspend,
+    /// Restart the machine.
+    Restart,
+    /// Power the machine off.
+    PowerOff,
+}
+
+/// What the main loop asks of logind: the machine's actions that need it, a power action, and
+/// the trust state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
+    /// Set the session's `LockedHint`.
     SetLockedHint(bool),
+    /// Take the sleep inhibitor.
     TakeInhibitor,
+    /// Release the sleep inhibitor.
     ReleaseInhibitor,
+    /// Ask logind for a power action.
+    Power(Power),
+    /// Ask the update service for the trust state.
+    AskSeal,
 }
 
 impl Call {
@@ -88,6 +124,10 @@ impl Call {
 )]
 trait Manager {
     fn inhibit(&self, what: &str, who: &str, why: &str, mode: &str) -> zbus::Result<OwnedFd>;
+    fn suspend(&self, interactive: bool) -> zbus::Result<()>;
+    #[zbus(name = "Reboot")]
+    fn restart(&self, interactive: bool) -> zbus::Result<()>;
+    fn power_off(&self, interactive: bool) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(
@@ -171,6 +211,8 @@ async fn run(
     let Some(watch) = connect(zbus::connection::Builder::address(address)).await else {
         return Ok(Some(Fatal::BusLost));
     };
+    // Without it the seal backs nothing; the lock itself does not need it.
+    let trust = connect(zbus::connection::Builder::address(address)).await;
 
     let path = match our_session(&query).await? {
         Ok(path) => path,
@@ -216,12 +258,21 @@ async fn run(
 
     // Held for its descriptor: closing it releases the inhibitor.
     let mut inhibitor: Option<OwnedFd> = None;
+    // The trust state asked last, until it answers; a later ask replaces it.
+    let mut seal: Option<Pin<Box<dyn Future<Output = Badge> + '_>>> = None;
     loop {
         let event = tokio::select! {
             signal = next(&mut signals) => match signal {
                 Some(message) => Some(event(&message)?),
                 None => None,
             },
+            badge = answer(&mut seal) => {
+                seal = None;
+                if !main.send(Report::Seal(badge)) {
+                    return Ok(None);
+                }
+                continue;
+            }
             call = called.recv() => {
                 match call {
                     Some(Call::SetLockedHint(hint)) => session.set_locked_hint(hint).await?,
@@ -230,6 +281,15 @@ async fn run(
                         inhibitor.replace(manager.inhibit(what, who, why, mode).await?);
                     }
                     Some(Call::ReleaseInhibitor) => drop(inhibitor.take()),
+                    Some(Call::Power(power)) => {
+                        if let Err(error) = act(&manager, power).await {
+                            eprintln!("<4>athanor-lock: logind refused {power:?}: {error}");
+                            if !main.send(Report::PowerRefused(power)) {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                    Some(Call::AskSeal) => seal = Some(Box::pin(ask_seal(trust.as_ref()))),
                     None => return Ok(None),
                 }
                 continue;
@@ -274,4 +334,190 @@ fn event(message: &Message) -> zbus::Result<Event> {
 
 async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
     poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await
+}
+
+/// `power` through logind, never interactive: the lock runs no polkit agent, and a session
+/// whose policy asks for authentication is refused (LP6).
+async fn act(manager: &ManagerProxy<'_>, power: Power) -> zbus::Result<()> {
+    match power {
+        Power::Suspend => manager.suspend(false).await,
+        Power::Restart => manager.restart(false).await,
+        Power::PowerOff => manager.power_off(false).await,
+    }
+}
+
+/// The badge of the trust state asked last, once it answers; pending while none is asked.
+async fn answer(seal: &mut Option<Pin<Box<dyn Future<Output = Badge> + '_>>>) -> Badge {
+    match seal {
+        Some(asked) => asked.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The trust state asked of the update service, which the call starts, and the badge it backs
+/// (LP6, amended 2026-11-28), as the greeter decides it (`athanor-greeter-ui`'s `seal.rs`).
+async fn ask_seal(trust: Option<&Connection>) -> Badge {
+    let Some(connection) = trust else {
+        return seal_badge(Err(None), None, now());
+    };
+    let asked = tokio::time::timeout(
+        ASK_SEAL,
+        connection.call_method(
+            Some(UPDATE_NAME),
+            UPDATE_PATH,
+            Some(UPDATE_INTERFACE),
+            STATE_METHOD,
+            &(),
+        ),
+    )
+    .await;
+    let reply = match asked {
+        Ok(reply) => reply,
+        Err(_) => {
+            eprintln!("<4>athanor-lock: the update service did not answer State in time");
+            return seal_badge(Err(None), None, now());
+        }
+    };
+    let (message, answer) = match &reply {
+        // A body that is not one string is not a state: it parses as nothing.
+        Ok(message) => (
+            message,
+            Ok(message.body().deserialize::<String>().unwrap_or_default()),
+        ),
+        Err(zbus::Error::MethodError(name, _, message)) => (message, Err(name.as_str())),
+        Err(error) => {
+            eprintln!("<4>athanor-lock: the update service did not answer State: {error}");
+            return seal_badge(Err(None), None, now());
+        }
+    };
+    let sender_uid = match message.header().sender() {
+        Some(sender) => uid_of(connection, sender).await,
+        None => None,
+    };
+    match &answer {
+        Ok(json) => seal_badge(Ok(json), sender_uid, now()),
+        Err(name) => seal_badge(Err(Some(name)), sender_uid, now()),
+    }
+}
+
+/// The badge an answer backs: only a state root sent backs more than the exclamation mark.
+pub fn seal_badge(answer: Result<&str, Option<&str>>, sender_uid: Option<u32>, now: i64) -> Badge {
+    match state_reply(answer, sender_uid) {
+        Ok(state) => athanor_trust_state::badge(&state, now),
+        Err(error) => {
+            eprintln!("<4>athanor-lock: the trust state backs nothing: {error:?}");
+            Badge::Attention
+        }
+    }
+}
+
+/// The uid the bus daemon recorded for the connection that sent the reply: the bus sets the
+/// sender, so this is who answered, not whoever owns the name by now.
+async fn uid_of(connection: &Connection, sender: &zbus::names::UniqueName<'_>) -> Option<u32> {
+    let uid = async {
+        zbus::fdo::DBusProxy::new(connection)
+            .await?
+            .get_connection_unix_user(sender.clone().into())
+            .await
+    };
+    match uid.await {
+        Ok(uid) => Some(uid),
+        Err(error) => {
+            eprintln!("<4>athanor-lock: the bus did not say who answered State: {error}");
+            None
+        }
+    }
+}
+
+/// The wall clock in seconds since the epoch, for the badge's freshness.
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_765_000_000;
+
+    #[test]
+    fn no_answer_backs_nothing() {
+        assert_eq!(seal_badge(Err(None), None, NOW), Badge::Attention);
+    }
+
+    /// A state that backs the check at `NOW`, as athanor-trust-state's tests write one.
+    fn verified() -> String {
+        use athanor_trust_state::{
+            Deployment, ErrorCode, Policy, Reason, SecureBoot, State, UpdateState, SCHEMA,
+        };
+        let booted = Deployment {
+            image: "registry.example/athanor-system:stable".into(),
+            digest: format!("sha256:{}", "1".repeat(64)),
+            version: "43.20260915.2".into(),
+            build_time: NOW - 3 * 86_400,
+        };
+        let state = State {
+            schema: SCHEMA,
+            booted: booted.clone(),
+            downloaded: None,
+            previous: None,
+            verified: Reason::Signature.into(),
+            update: UpdateState::None,
+            policy: Policy {
+                path: "/etc/containers/policy.json".into(),
+                sha256: "ab".repeat(32),
+                shipped: true,
+            },
+            secure_boot: SecureBoot {
+                secure_boot: Some(1),
+                setup_mode: Some(0),
+                mok_sb_state: None,
+                lockdown: Some("integrity".into()),
+            },
+            newest_booted_build_time: booted.build_time,
+            last_successful_check: Some(NOW - 3600),
+            last_error: ErrorCode::None,
+            last_error_host: None,
+            automatic_security_updates: true,
+            postpone: None,
+        };
+        serde_json::to_string(&state).expect("a state serialises")
+    }
+
+    #[test]
+    fn a_verified_state_from_root_is_the_check() {
+        assert_eq!(seal_badge(Ok(&verified()), Some(0), NOW), Badge::Check);
+    }
+
+    #[test]
+    fn another_sender_backs_nothing() {
+        let state = verified();
+        assert_eq!(seal_badge(Ok(&state), Some(1000), NOW), Badge::Attention);
+        assert_eq!(
+            seal_badge(Ok(&state), None, NOW),
+            Badge::Attention,
+            "no uid named"
+        );
+    }
+
+    #[test]
+    fn an_error_or_a_reply_that_is_not_a_state_backs_nothing() {
+        for name in [
+            "os.athanor.Update1.Error.NoState",
+            "os.athanor.Update1.Error.Untrusted",
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+        ] {
+            assert_eq!(
+                seal_badge(Err(Some(name)), Some(0), NOW),
+                Badge::Attention,
+                "{name}"
+            );
+        }
+        assert_eq!(seal_badge(Ok("{}"), Some(0), NOW), Badge::Attention);
+        assert_eq!(seal_badge(Ok(""), Some(0), NOW), Badge::Attention);
+    }
 }
