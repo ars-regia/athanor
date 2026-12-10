@@ -251,8 +251,9 @@ pub trait Application {
     /// `output` left: the compositor withdrew its global. [`Shell::outputs`] no longer holds it,
     /// and its surfaces are still open: each comes to [`Application::closed`] right after, but
     /// one the compositor closed before withdrawing the output came there already, while the
-    /// output was still announced. Where an application moves a surface off a departed output
-    /// that is not told apart by its name alone: a compositor may give the next output the same.
+    /// output was still announced. An application that moves such a surface to another output
+    /// tells the departed output apart here, not by `OutputInfo::id` alone: a compositor may
+    /// give the next output the same global name.
     fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {}
 
     /// An event of the widgets of `surface`. The application may change the widgets of any

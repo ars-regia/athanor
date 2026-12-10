@@ -1252,8 +1252,6 @@ impl Application for Greeter {
         }
     }
 
-    /// The card opened, or its output changed: the hearth opens under it, and the card is laid
-    /// out again for another size, where an open question goes unanswered, which cancels it.
     /// An output left: a card lost on it, closed while it was still announced, opens again on
     /// an output still announced, or on the next one (`Placement::left`).
     fn output_left(&mut self, shell: &mut Shell, output: &OutputInfo) {
@@ -1263,6 +1261,8 @@ impl Application for Greeter {
         self.reopen(shell, after);
     }
 
+    /// The card opened, or its output changed: the hearth opens under it, and the card is laid
+    /// out again for another size, where an open question goes unanswered, which cancels it.
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
         if !self.placed.opened(surface, output.id) {
             return;
