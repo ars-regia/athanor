@@ -13,7 +13,7 @@ pub(crate) mod cosmic;
 use crate::session_calls::{
     Call, Command, Job, Request, CONTROL_CENTER, LAUNCHER, LOG_OUT, MIC_MUTE, MUTE, NEXT,
     PLAY_PAUSE,
-    POWER_OFF, PREVIOUS,
+    POWER_OFF, PREVIOUS, SWITCHER_NEXT, SWITCHER_PREVIOUS,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -158,6 +158,8 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
     (on(ALT, Keysym::F4), Action::CloseFocused),
     (on(SUPER, Keysym::space), Action::NextGroup),
     (on(CTRL | ALT, Keysym::Tab), Action::FocusCycle),
+    (on(ALT, Keysym::Tab), Action::Call(&SWITCHER_NEXT)),
+    (on(ALT | SHIFT, Keysym::Tab), Action::Call(&SWITCHER_PREVIOUS)),
     (on(SUPER, Keysym::c), Action::Call(&CONTROL_CENTER)),
     (on(SUPER, Keysym::a), Action::Call(&LAUNCHER)),
     (on(0, Keysym::XF86_AudioMute), Action::Run(&MUTE)),
@@ -655,6 +657,37 @@ mod tests {
             "the set of modifiers is exact"
         );
         assert_eq!(plain(SUPER, Keysym::t, false), None);
+    }
+
+    /// Alt+Tab and Alt+Shift+Tab call the window switcher (doc_overview.md OV21), Shift+Tab read
+    /// on Tab, its first-level sym; Ctrl+Alt+Tab stays the focus cycle. Neither acts while
+    /// locked, and an inhibitor takes both.
+    #[test]
+    fn alt_tab_calls_the_switcher() {
+        assert_eq!(
+            plain(ALT, Keysym::Tab, false),
+            Some(Action::Call(&SWITCHER_NEXT))
+        );
+        assert_eq!(
+            matching(
+                ALT | SHIFT,
+                Keysym::ISO_Left_Tab,
+                &[Keysym::Tab],
+                Some(Keysym::Tab),
+                false,
+                DEFAULTS
+            ),
+            Some(Action::Call(&SWITCHER_PREVIOUS))
+        );
+        assert_eq!(plain(CTRL | ALT, Keysym::Tab, false), Some(Action::FocusCycle));
+        assert_eq!(plain(SUPER, Keysym::Tab, false), None, "Super+Tab is not bound");
+        for call in [&SWITCHER_NEXT, &SWITCHER_PREVIOUS] {
+            assert!(!call.coalesce, "every press arrives");
+            assert!(!Action::Call(call).while_locked());
+            assert!(!Action::Call(call).never_inhibited());
+        }
+        assert_eq!(plain(ALT, Keysym::Tab, true), None, "locked, the lock surface's");
+        assert!(!protected(ALT, &[Keysym::Tab]), "a user's binding may take it");
     }
 
     /// A user's binding on the sym a Russian layout gives a protected key does not take it:

@@ -1053,12 +1053,12 @@ mod store_tests {
         table(&fs::read_to_string(dir.join(FILE)).expect("read"))
     }
 
-    /// The compiled-in copy reads whole: 81 defaults and Athanor's Super+C, eight protected
+    /// The compiled-in copy reads whole: 83 defaults and Athanor's Super+C, eight protected
     /// keys, the launcher's command.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
-        assert_eq!(os13.bindings.len(), 82);
+        assert_eq!(os13.bindings.len(), 84);
         assert_eq!(os13.protected.len(), 8);
         assert!(os13.systems.contains_key("launcher"));
     }
