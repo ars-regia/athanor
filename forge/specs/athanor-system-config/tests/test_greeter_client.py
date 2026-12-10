@@ -26,6 +26,15 @@ SYSTEM_BUS = [
 SESSION_BUS = ["--talk=org.a11y.Bus"]
 
 
+def code():
+    """The wrapper without its comment lines, which name what it no longer binds."""
+    return "\n".join(
+        line
+        for line in SCRIPT.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+
 class GreeterClientFilter(unittest.TestCase):
     def test_the_filter_grants_exactly_the_listed_rules(self):
         rules = re.findall(
@@ -40,6 +49,13 @@ class GreeterClientFilter(unittest.TestCase):
         # The state is read over State(), whose reply the bus attributes to root; a bound
         # file would show root as the overflow uid, which UT7 forbids trusting.
         self.assertNotIn("/run/athanor-update", SCRIPT.read_text())
+
+    def test_no_gpu_node_sysfs_or_udev_database_is_bound(self):
+        # Sal draws with vello_cpu into wl_shm buffers and opens no GPU (#1591, P4).
+        for path in ("/dev/dri", "/sys", "nvidia", "/run/udev"):
+            with self.subTest(path=path):
+                # A whole path: /run/dbus/system_bus_socket is not /sys.
+                self.assertIsNone(re.search(re.escape(path) + r"\b", code()))
 
 
 if __name__ == "__main__":

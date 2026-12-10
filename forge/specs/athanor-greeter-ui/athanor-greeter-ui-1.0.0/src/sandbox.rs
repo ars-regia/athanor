@@ -29,14 +29,14 @@ pub fn forbid_core_dumps() -> Result<(), Box<dyn std::error::Error>> {
 /// The greeter runs inside the sandbox athanor-greeter-client builds, where $HOME and
 /// the runtime directory are private tmpfs mounts. This ruleset restates in-process what
 /// the greeter needs to write, so that the confinement survives a wrapper that lost a
-/// line: /tmp, the runtime directory, and the GPU nodes. It writes no configuration and
-/// no state. Reads are left alone: fonts, icons and catalogs come from /usr.
+/// line: /tmp and the runtime directory. No device node is granted: Sal draws with
+/// `vello_cpu` into `wl_shm` buffers and opens no GPU. It writes no configuration and no
+/// state. Reads are left alone: fonts, icons and catalogs come from /usr.
 ///
 /// Each grant is a descriptor `athanor_unit::dirs` opened inside the sandbox without following
 /// a link and checked there (#1059): /tmp and the runtime directory, the tmpfs mounts bwrap
-/// made, owned by this user (`dirs::owned_dir`); the GPU nodes, which the user namespace shows
-/// as owned by the overflow id, by `dirs::owned_node`, whose owner is not checked. No
-/// descriptor crosses bwrap: one opened outside would reach the host's tree through `..`.
+/// made, owned by this user (`dirs::owned_dir`). No descriptor crosses bwrap: one opened
+/// outside would reach the host's tree through `..`.
 ///
 /// The ruleset is a hard requirement: a kernel without Landlock, or one that cannot
 /// enforce every requested right, is an error rather than a best-effort no-op, and so is a
@@ -44,26 +44,10 @@ pub fn forbid_core_dumps() -> Result<(), Box<dyn std::error::Error>> {
 /// other thread exists (see [`ensure_single_threaded`]).
 pub fn apply_landlock_sandbox() -> Result<(), Box<dyn std::error::Error>> {
     let write = opened(&writable_paths(), dirs::owned_dir)?;
-    let write_file = opened(&device_paths(), dirs::owned_node)?;
-    athanor_unit::sandbox::restrict_writes(&write, &write_file)
+    athanor_unit::sandbox::restrict_writes(&write, &[])
 }
 
-/// The DRM device directory. GPU rendering opens its card and render nodes read-write,
-/// and under a ruleset that handles write accesses opening a file for writing needs
-/// `WriteFile`. Reads, directory listing and ioctls are not handled by the write set, so they
-/// need no grant; creating, removing or truncating anything here is not granted.
-const DRM_DEVICE_DIR: &str = "/dev/dri";
-
-/// The nodes granted `WriteFile` alone (`sandbox::restrict_writes`'s `write_file`): the DRM
-/// directory and the NVIDIA nodes. The greeter has no systemd unit -- it is confined by
-/// athanor-greeter-client and by this ruleset, and by nothing else.
-fn device_paths() -> Vec<PathBuf> {
-    let mut nodes = vec![PathBuf::from(DRM_DEVICE_DIR)];
-    nodes.extend(nvidia_device_nodes(Path::new("/dev")));
-    nodes
-}
-
-/// Each of `paths` opened and checked by `open` (`dirs::owned_dir`, `dirs::owned_node`). A
+/// Each of `paths` opened and checked by `open` (`dirs::owned_dir`). A
 /// missing one is skipped, as Landlock has nothing to hold on to; one that fails its check is
 /// an error naming the path, unlike `dirs::existing`, which leaves it out with a warning: the
 /// greeter confines itself before logging exists, so a warning would be lost.
@@ -76,34 +60,6 @@ fn opened<T>(paths: &[PathBuf], open: fn(&Path) -> io::Result<T>) -> io::Result<
             Ok(fd) => Some(Ok(fd)),
         })
         .collect()
-}
-
-/// The NVIDIA driver's nodes in `dev`, the same set athanor-greeter-client binds: the
-/// control and modeset nodes and one numbered node per GPU. The proprietary EGL stack
-/// opens them read-write next to the DRM nodes; denied, it finds no GPU and the greeter
-/// renders in software (#535). The wrapper also binds /sys/module/nvidia, without which
-/// the driver runs the setuid nvidia-modprobe that no-new-privileges refuses. Each node is
-/// granted by itself rather than `/dev` as a whole, and the nvidia-uvm nodes stay out: they
-/// serve CUDA only.
-fn nvidia_device_nodes(dev: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dev) else {
-        return Vec::new();
-    };
-    let mut nodes: Vec<_> = entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.file_name())
-        .filter(|name| {
-            name.to_str().is_some_and(|name| match name {
-                "nvidiactl" | "nvidia-modeset" => true,
-                _ => name.strip_prefix("nvidia").is_some_and(|gpu| {
-                    !gpu.is_empty() && gpu.bytes().all(|byte| byte.is_ascii_digit())
-                }),
-            })
-        })
-        .map(|name| dev.join(name))
-        .collect();
-    nodes.sort();
-    nodes
 }
 
 /// The directories the greeter writes to.
@@ -181,13 +137,6 @@ mod tests {
     }
 
     #[test]
-    fn the_device_grants_are_the_drm_directory_and_the_nvidia_nodes() {
-        let devices = device_paths();
-        assert_eq!(devices[0], PathBuf::from("/dev/dri"));
-        assert_eq!(&devices[1..], nvidia_device_nodes(Path::new("/dev")));
-    }
-
-    #[test]
     fn a_link_at_a_granted_directory_stops_the_greeter() {
         let (base, allowed, _) = probe_dirs("link");
         let link = base.join("runtime");
@@ -200,69 +149,16 @@ mod tests {
             error.to_string().contains("runtime is not granted"),
             "{error}"
         );
-        let node_link = base.join("dri");
-        std::os::unix::fs::symlink(&allowed, &node_link).expect("symlink");
-        let error = opened(&[node_link], dirs::owned_node).expect_err("a link to a node");
-        assert!(error.to_string().contains("dri is not granted"), "{error}");
         std::fs::remove_dir_all(base).expect("cleanup");
     }
 
     #[test]
-    fn a_missing_node_is_skipped() {
-        let (base, nodes, _) = probe_dirs("missing");
-        let found = opened(&[base.join("nvidia7"), nodes], dirs::owned_node)
-            .expect("a missing node is skipped, not refused");
+    fn a_missing_directory_is_skipped() {
+        let (base, allowed, _) = probe_dirs("missing");
+        let found = opened(&[base.join("absent"), allowed], dirs::owned_dir)
+            .expect("a missing directory is skipped, not refused");
         assert_eq!(found.len(), 1);
         std::fs::remove_dir_all(base).expect("cleanup");
-    }
-
-    #[test]
-    fn nvidia_grants_are_the_control_modeset_and_gpu_nodes_only() {
-        let (base, dev, _) = probe_dirs("nvidia-nodes");
-        for name in [
-            "nvidiactl",
-            "nvidia-modeset",
-            "nvidia0",
-            "nvidia12",
-            "nvidia-uvm",
-            "nvidia-uvm-tools",
-            "nvidia",
-            "nvidia0x",
-            "sda",
-        ] {
-            std::fs::write(dev.join(name), b"").expect("create the stand-in node");
-        }
-        let names: Vec<_> = nvidia_device_nodes(&dev)
-            .into_iter()
-            .map(|node| node.file_name().expect("node name").to_owned())
-            .collect();
-        assert_eq!(
-            names,
-            ["nvidia-modeset", "nvidia0", "nvidia12", "nvidiactl"]
-        );
-        std::fs::remove_dir_all(base).expect("cleanup");
-    }
-
-    #[test]
-    fn a_write_file_grant_opens_existing_nodes_read_write_but_creates_nothing() {
-        let (base, nodes, _) = probe_dirs("write-file");
-        let node = nodes.join("renderD128");
-        std::fs::write(&node, b"").expect("create the stand-in node");
-        std::thread::spawn(move || {
-            let write_file =
-                opened(std::slice::from_ref(&nodes), dirs::owned_node).expect("checked");
-            restrict_writes(&[], &write_file).expect("Landlock must be enforced, not skipped");
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&node)
-                .expect("an existing node opens read-write, as the DRM open path does");
-            std::fs::read_dir(&nodes).expect("the directory stays listable");
-            assert_denied(&nodes.join("card9"));
-        })
-        .join()
-        .expect("sandbox test thread");
-        std::fs::remove_dir_all(base).expect("cleanup outside the sandboxed thread");
     }
 
     #[test]
