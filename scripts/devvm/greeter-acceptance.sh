@@ -120,11 +120,12 @@ shot() { # shot NAME: the greeter, as greetd's user, against its own compositor
         > "$SHOTS/$1.png" || fail "no screenshot $1: grim refused"
 }
 
-# The greeter is up once its card shows the list or a field: Sal's application joins the
-# accessibility bus before the card's first frame, and a probe in between finds no card.
+# The greeter is up once its card shows the list or a field, and the layout chip: Sal's
+# application joins the accessibility bus before the card's first frame, and the chip shows once
+# the seat's keymap has come, before which a key typed is lost.
 greeter_up() {
     probe tree | jq -e 'any(.[]; .showing and (.name == "Accounts" or .name == "User name"
-        or .role == "password text"))' > /dev/null
+        or .role == "password text")) and any(.[]; .showing and (.name | startswith("Keyboard layout: ")))' > /dev/null
 }
 
 # Reads the tree only: `cards` presses Escape when the list is not shown.
