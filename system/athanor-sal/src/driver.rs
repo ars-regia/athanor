@@ -3125,14 +3125,15 @@ impl App {
         }
     }
 
-    /// Space released: the surface the keys go to activates the widget it was pressed on
-    /// ([`Ui::release_key`]), with the press's serial for a popup the activation opens.
-    fn space_released(&mut self) {
+    /// Space released with `serial`: the surface the keys go to activates the widget it was
+    /// pressed on ([`Ui::release_key`]), with the release's serial, the latest of the keyboard,
+    /// for a popup the activation opens.
+    fn space_released(&mut self, serial: u32) {
         let held = self
             .key_receiver()
             .filter(|&id| self.shell.ui(id).is_some_and(|ui| ui.space_held.is_some()));
         if let Some(id) = held {
-            self.shell.grab.repeat();
+            self.shell.grab.key(Some(serial));
             let event = self
                 .shell
                 .get_mut(id)
@@ -3695,11 +3696,11 @@ impl KeyboardHandler for App {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
         if !self.record(&event, false) && self.shell.space_code == Some(event.raw_code) {
-            self.space_released();
+            self.space_released(serial);
         }
     }
 
