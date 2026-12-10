@@ -7,17 +7,15 @@ started by bar_session.py --client athanor-dock --window --pinnable over the flo
 - the test window is a running application, and a second window groups under its button;
 - the button's menu pins and unpins the app in the favourites file (BR7), and a change
   another writer makes to the file is followed live;
-- the dock knob and the preset apply live: auto-hide leaves only the strip, none and the
-  bar preset remove the island, a bottom panel stands the dock upright, and a broken
-  document falls back to the vendor layout without stopping the dock;
-- the toolkit dock (ATHANOR_DOCK_TOOLKIT=1) takes auto-hide as intellihide (doc_bar.md BR7):
-  under cosmic-comp, which has no athanor_dock_overlap_v1, it stays; under athanor-sulphur,
-  the scenarios of doc_shell_standard.md ST6 that need no pointer, a hidden dock being out
+- the dock knob and the preset apply live: none and the bar preset remove the island, a
+  bottom panel stands the dock upright, and a broken document falls back to the vendor
+  layout without stopping the dock;
+- auto-hide is intellihide (doc_bar.md BR7): under cosmic-comp, which has no
+  athanor_dock_overlap_v1, the dock stays; under athanor-sulphur, the scenarios of doc_shell_standard.md ST6 that need no pointer, a hidden dock being out
   of the accessibility tree, and Ctrl+Alt+Tab showing a hidden dock with its focus (AX7);
 - the dock stays within 48 MB PSS at rest (acceptance item 17).
 
-Dragging to reorder, the pointer on the auto-hide strip and the pointer resting on an
-intellihidden dock's edge need a pointer the rig does not have: the unit tests of athanor-apps
+Dragging to reorder and the pointer resting on an intellihidden dock's edge need a pointer the rig does not have: the unit tests of athanor-apps
 and athanor-dock, and the dev VM, cover them.
 """
 
@@ -83,7 +81,7 @@ def cycle():
 
 
 def intellihide(app, Atspi, apply, shows, gone):
-    """The toolkit dock under auto-hide, just applied: intellihide (doc_bar.md BR7; ST6)."""
+    """The dock under auto-hide, just applied: intellihide (doc_bar.md BR7; ST6)."""
     if not under_athanor():
         check(
             "auto-hide without athanor_dock_overlap_v1: the dock stays",
@@ -223,26 +221,7 @@ def main():
     )
 
     apply(layout("float", "top", "auto-hide"))
-    if os.environ.get("ATHANOR_DOCK_TOOLKIT") == "1":
-        intellihide(app, Atspi, apply, shows, gone)
-    else:
-        check(
-            "auto-hide: the island leaves for the strip within 2 s",
-            wait_for(gone("Launcher"), 2),
-        )
-    if under_athanor() and os.environ.get("ATHANOR_DOCK_TOOLKIT") != "1":
-        # The dock's strip is the one on-demand surface of the top layer here (AX7, #828), so
-        # the cycle's first step reaches it and its second goes back to the window.
-        cycle()
-        check(
-            "auto-hide: the keyboard on the strip shows the island",
-            wait_for(shows("Launcher"), 2),
-        )
-        cycle()
-        check(
-            "auto-hide: the keyboard leaving takes the island away",
-            wait_for(gone("Launcher"), 2),
-        )
+    intellihide(app, Atspi, apply, shows, gone)
     apply(layout("float", "top", "visible"))
     check("visible: the island shows again", wait_for(shows("Launcher"), 2))
     apply(layout("float", "top", "none"))

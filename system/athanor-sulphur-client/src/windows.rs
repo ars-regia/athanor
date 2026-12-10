@@ -103,8 +103,11 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for State {
                 title: String::new(),
                 state: WindowState::default(),
                 outputs: Vec::new(),
+                workspaces: Vec::new(),
+                geometry: Vec::new(),
             },
         );
+        crate::workspace_controls::watch_window(state, id, &toplevel, qh);
         state.toplevels.insert(
             id,
             Toplevel {
@@ -133,7 +136,7 @@ pub(crate) mod tests {
     pub(crate) const TOPLEVEL_LIST: &str = "ext_foreign_toplevel_list_v1";
     const TOPLEVEL_MANAGER: &str = "athanor_toplevel_manager_v1";
 
-    fn message(object: u32, opcode: u32, args: &[u8]) -> Vec<u8> {
+    pub(crate) fn message(object: u32, opcode: u32, args: &[u8]) -> Vec<u8> {
         let size = u32::try_from(8 + args.len()).expect("size");
         let mut out = object.to_ne_bytes().to_vec();
         out.extend((size << 16 | opcode).to_ne_bytes());
@@ -141,7 +144,7 @@ pub(crate) mod tests {
         out
     }
 
-    fn string(text: &str) -> Vec<u8> {
+    pub(crate) fn string(text: &str) -> Vec<u8> {
         let mut out = u32::try_from(text.len() + 1)
             .expect("length")
             .to_ne_bytes()

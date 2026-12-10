@@ -482,6 +482,56 @@ fn a_window_move_is_refused_while_locked_and_on_a_gone_workspace() {
     run.stop();
 }
 
+/// A request the overview sends before it reads that its window closed or its workspace went is
+/// harmless: a window object whose window closed moves nothing, a removed workspace's object
+/// ignores its pin, unpin and moves, and the capture of a removed workspace is refused; no
+/// request is a protocol error.
+#[test]
+fn requests_for_a_just_closed_window_or_a_removed_workspace_are_harmless() {
+    let mut run = Running::start(None);
+    let (mut local, manager) = overview(&mut run);
+    let _list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = local.bind(1);
+    let first_output = local.output(0);
+    let qh = local.queue.handle();
+    let mut app = Local::connect(&mut run, None);
+    let closing = app.another(&mut run, "closing");
+    let handle = local.handle(&mut run, "closing");
+    let window = manager.get_workspace_window(&handle, &qh, ());
+    local.window_events(&mut run, &window);
+
+    let probe = local.another(&mut run, "probe");
+    let probe = local.server_window(&run, &probe.surface);
+    let list = workspaces_of(&run, 0);
+    assert!(run.state.move_window_to(&probe, list[1]));
+    let handles = local.handles(&mut run, 0);
+    let workspace = manager.get_workspace(&handles[1], &qh, ());
+    local.roundtrip(&mut run);
+    assert!(run.state.move_window_to(&probe, list[0]));
+    assert!(!workspaces_of(&run, 0).contains(&list[1]), "removed");
+
+    closing.toplevel.destroy();
+    closing.surface.destroy();
+    app.roundtrip(&mut run);
+    let kept = workspaces_of(&run, 0);
+    window.move_to_workspace(&handles[0], &first_output);
+    workspace.pin();
+    workspace.move_before(&handles[0]);
+    workspace.move_after(&handles[0]);
+    workspace.unpin();
+    let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = local.bind(1);
+    let source = manager.get_capture_source(&handles[1], &qh, ());
+    let session = copy
+        .create_session(&source, ext_image_copy_capture_manager_v1::Options::empty(), &qh, ())
+        .id();
+    local.pump(&mut run, "the removed workspace's capture is refused", |client, _| {
+        client.stopped.contains(&session)
+    });
+    local.roundtrip(&mut run);
+    assert_eq!(workspaces_of(&run, 0), kept, "nothing moved, nothing kept");
+    assert_eq!(run.state.workspace_of(&probe), Some(list[0]));
+    run.stop();
+}
+
 /// The pixel at `x`,`y` of a frame `width` pixels wide, B, G, R, A.
 fn pixel(frame: &[u8], width: i32, x: i32, y: i32) -> [u8; 4] {
     let at = usize::try_from((y * width + x) * 4).expect("in the frame");
@@ -637,6 +687,62 @@ fn a_workspace_with_two_windows_is_captured() {
             assert_eq!(pixel, shown, "as the output shows pixel {at}");
         }
     }
+    run.stop();
+}
+
+/// OV32's fixture test (doc_overview.md): the active workspace captured while the overview is
+/// shown, an opaque red layer surface over the whole output, holds its windows and not one pixel of
+/// the overview, which the output itself shows.
+#[test]
+fn a_workspace_captured_while_the_overview_is_shown_holds_no_layer_pixel() {
+    use zwlr_layer_surface_v1::Anchor;
+    const RED: [u8; 4] = [0, 0, 255, 255];
+    let mut run = Running::start(None);
+    let (mut local, manager) = overview(&mut run);
+    let (_app, green, blue) = two_windows(&mut run, &mut local);
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let shm: wl_shm::WlShm = local.bind(1);
+    let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = local.bind(4);
+    let qh = local.queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    let layer = shell.get_layer_surface(
+        &surface,
+        None,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        "athanor-overview".into(),
+        &qh,
+        (),
+    );
+    layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+    assert!(local.answer(&mut run, &surface), "the overview is configured");
+    let (serial, width, height) = local.client.layer_configure.expect("a configure");
+    layer.ack_configure(serial);
+    let (width, height) = (
+        i32::try_from(width).expect("a width"),
+        i32::try_from(height).expect("a height"),
+    );
+    let (buffer, _) = local.buffer(&shm, width, height, RED);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    local.roundtrip(&mut run);
+    let screen = run.state.capture(0).expect("frame of output 0");
+    assert!(
+        screen.as_chunks::<4>().0.iter().all(|&[r, g, b, _]| [r, g, b] == [255, 0, 0]),
+        "the overview covers the output"
+    );
+    let handles = local.handles(&mut run, 0);
+
+    let frame = captured_workspace(&mut local, &mut run, &manager, &handles[0], 0);
+    let output = OUTPUTS[0].width;
+    let (gx, gy) = centre(&run, &green, 0);
+    let (bx, by) = centre(&run, &blue, 0);
+    assert_eq!(pixel(&frame, output, gx, gy), GREEN, "the green window");
+    assert_eq!(pixel(&frame, output, bx, by), BLUE, "the blue window");
+    assert_eq!(pixel(&frame, output, 5, 795), [0; 4], "transparent where no window is");
+    assert!(
+        !frame.as_chunks::<4>().0.contains(&RED),
+        "no pixel of the overview"
+    );
     run.stop();
 }
 

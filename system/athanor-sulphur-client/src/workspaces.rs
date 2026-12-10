@@ -11,7 +11,7 @@ use wayland_protocols::ext::workspace::v1::client::{
 };
 
 use crate::connection::{fresh, Error, State, WorkspaceHandles};
-use crate::model::{Workspace, WorkspaceId};
+use crate::model::{Workspace, WorkspaceCapabilities, WorkspaceId};
 
 pub(crate) type Manager = ExtWorkspaceManagerV1;
 
@@ -47,6 +47,7 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for State {
                     .as_ref()
                     .map(|manager| manager.get_cosmic_workspace(&workspace, qh, id));
                 crate::workspace_tiling::watch(state, id, &workspace, qh);
+                crate::workspace_controls::watch_workspace(state, id, &workspace, qh);
                 state.workspaces.insert(
                     id,
                     Workspace {
@@ -55,6 +56,9 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for State {
                         active: false,
                         tiling: None,
                         output: None,
+                        coordinates: Vec::new(),
+                        pinned: false,
+                        capabilities: WorkspaceCapabilities::default(),
                     },
                 );
                 state.workspace_handles.insert(

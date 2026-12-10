@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # dock-acceptance.sh [stage...]
 # Package 2c of docs/architecture/doc_bar.md in the dev VM's real session, under the real
-# unit file and the real user manager: the dock starts as a Type=notify unit, its
-# confinement leaves glycin's image sandbox working and the favourites file writable, it
+# unit file and the real user manager: the dock starts as a Type=notify unit under its
+# confinement (MemoryDenyWriteExecute, @system-service, AF_UNIX only, and Landlock writes
+# without /tmp or the DRM nodes) and draws, the favourites file stays writable, it
 # stays within its memory budget (section 5, item 17), a pinned entry pressed on the dock
 # starts behind a Wayland security context in its own transient unit (item 8), an output
 # that comes and goes never restarts the process or leaks a surface, and a crash loop falls
@@ -31,6 +32,9 @@ STAGES=(deploy unit memory launch hotplug crash-loop cleanup)
 STAGE=
 STATE_BEFORE=
 CLEANED=0
+# The session's AT-SPI switch as the run found it: athanor-sal publishes a surface's tree only
+# while org.a11y.Status IsEnabled is true, and launch and hotplug read the dock's.
+A11Y_BEFORE=
 # The launch stage's entry, and the file its wayland-info writes the globals it sees to.
 LAUNCH_ID=os.athanor.DockAcceptanceWaylandInfo
 GLOBALS=/tmp/athanor-dock-acceptance-globals
@@ -105,9 +109,10 @@ stage_unit() {
     [[ $(unit is-active) == active ]] || fail "is-active: $(unit is-active)"
     sleep 5
     "$HERE/screenshot.sh" "$SHOTS/unit.png" > /dev/null
-    # glycin decodes icons in a bubblewrap sandbox; a syscall or an address family the
-    # unit forbids shows up here, and as blank icons in unit.png.
-    local journal pattern='glycin|bwrap|bubblewrap|seccomp|operation not permitted|SIGSYS'
+    # Sal draws with vello_cpu and decodes its icons in process: a syscall, an address
+    # family, executable memory or a write the unit forbids shows up here, and as a blank
+    # dock or blank icons in unit.png.
+    local journal pattern='seccomp|operation not permitted|SIGSYS'
     journal=$(in_session "journalctl --user -u athanor-dock --since @$since --no-pager -o cat")
     if grep -qEi "$pattern" <<< "$journal"; then
         fail "sandbox errors in the journal: $(grep -Ei "$pattern" <<< "$journal")"
@@ -117,8 +122,8 @@ stage_unit() {
     local config
     # shellcheck disable=SC2016 # expanded by the guest's shell
     config=$(in_session 'echo "${XDG_CONFIG_HOME:-$HOME/.config}"')
-    config_writable "$config/athanor" ||
-        fail "creating and removing a file in $config/athanor failed inside the unit's own mount namespace"
+    config_writable "$config/athanor/bar" ||
+        fail "creating and removing a file in $config/athanor/bar failed inside the unit's own mount namespace"
 }
 
 # Proves that %t/athanor is writable from inside athanor-dock.service's own confinement,
@@ -301,6 +306,12 @@ stage_cleanup() {
         echo "cleanup: removing the launch stage's entry and globals failed" >&2
         failed=1
     }
+    if [[ $A11Y_BEFORE == "b false" ]]; then
+        a11y_enabled false || {
+            echo "cleanup: setting org.a11y.Status IsEnabled back to false failed" >&2
+            failed=1
+        }
+    fi
     if [[ $STATE_BEFORE == active ]]; then
         unit start || {
             echo "cleanup: systemctl --user start athanor-dock failed; it was running before the run" >&2
@@ -308,6 +319,10 @@ stage_cleanup() {
         }
     fi
     return "$failed"
+}
+
+a11y_enabled() { # a11y_enabled true|false
+    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "$1"
 }
 
 cleanup_on_exit() {
@@ -323,7 +338,9 @@ for STAGE in "${run[@]}"; do
     [[ " ${STAGES[*]} " == *" $STAGE "* ]] || die "unknown stage '$STAGE': one of ${STAGES[*]}"
 done
 STATE_BEFORE=$(unit show -p ActiveState --value)
+A11Y_BEFORE=$(in_session busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled)
 trap cleanup_on_exit EXIT
+a11y_enabled true || die "cannot set org.a11y.Status IsEnabled: the dock's buttons stay out of AT-SPI"
 mkdir -p "$SHOTS"
 for STAGE in "${run[@]}"; do
     "stage_$STAGE"
