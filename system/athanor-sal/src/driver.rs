@@ -756,8 +756,8 @@ impl Shell {
     }
 
     /// Lets go of a Space held on any surface: its release activates nothing. Where the keys
-    /// may go elsewhere before the release: another key or a button pressed, a dialog or a
-    /// menu opened, the release itself.
+    /// may go elsewhere before the release: a key but a modifier or a button pressed, a dialog
+    /// or a menu opened, the release itself.
     fn drop_space_holds(&mut self) {
         self.space_code = None;
         for surface in &mut self.surfaces {
@@ -3148,9 +3148,11 @@ impl App {
     /// A key pressed, or `repeat`ed as it is held down: a repeat fires no accelerator, which
     /// acts once per press.
     fn key(&mut self, event: KeyEvent, repeat: bool) {
-        // Any key pressed lets go of a Space held, whoever takes the key; Space holds again
-        // below if a widget takes it.
-        self.shell.drop_space_holds();
+        // Any key pressed but a modifier lets go of a Space held, whoever takes the key; Space
+        // holds again below if a widget takes it.
+        if lets_go_of_space(event.keysym) {
+            self.shell.drop_space_holds();
+        }
         let code = event.raw_code;
         if self.record(&event, true) {
             return;
@@ -3942,6 +3944,13 @@ fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
     })
 }
 
+/// Whether a key pressed while Space is held cancels Space's activation at its release: any key
+/// but a modifier, as GTK has it, so that Shift, Ctrl, Alt, Caps Lock or Super pressed meanwhile
+/// leaves the activation armed.
+fn lets_go_of_space(keysym: Keysym) -> bool {
+    !keysym.is_modifier_key()
+}
+
 /// Whether a key held down acts only at its press, not as it repeats: Enter outside a text
 /// area and Space outside a field, which activate (Space at its release), Ctrl+C, Ctrl+X and
 /// Ctrl+V, which copy, cut and paste once per press, the Menu key and F10, which open a context
@@ -4369,6 +4378,41 @@ mod tests {
         // A held Escape closes the menu, and does not repeat into the surface's escape.
         assert!(once(Keysym::Escape, false));
         assert!(once_per_press(Keysym::Escape, false, false, false));
+    }
+
+    /// Space down, Shift down, Space up activates, as with GTK: a modifier pressed while Space
+    /// is held keeps the activation armed, and reaches no widget that would cancel it; any
+    /// other key cancels it.
+    #[test]
+    fn a_modifier_pressed_while_space_is_held_keeps_its_activation() {
+        let mut ui = Ui::new("Space", Theme::default(), false);
+        let button = ui.add(Ui::ROOT, Kind::Button("Button".into()));
+        ui.layout();
+        ui.set_focus(Some(button));
+        let modifiers = [
+            Keysym::Shift_L,
+            Keysym::Shift_R,
+            Keysym::Control_L,
+            Keysym::Alt_L,
+            Keysym::Caps_Lock,
+            Keysym::Super_L,
+            Keysym::ISO_Level3_Shift,
+        ];
+        for modifier in modifiers {
+            assert_eq!(ui.key(Key::Text(" ".into())), None, "Space down");
+            assert!(!lets_go_of_space(modifier), "{modifier:?} down");
+            // `App::key` gives a modifier to no widget: it names no key and no accelerator.
+            assert_eq!(named_key(modifier, false, true), None, "{modifier:?}");
+            assert_eq!(crate::accelerator::key_from_keysym(modifier), None, "{modifier:?}");
+            assert_eq!(
+                ui.release_key(Key::Text(" ".into())),
+                Some(Event::Clicked(button)),
+                "Space up after {modifier:?}"
+            );
+        }
+        for key in [Keysym::a, Keysym::Tab, Keysym::Escape, Keysym::Return, Keysym::space] {
+            assert!(lets_go_of_space(key), "{key:?}");
+        }
     }
 
     #[test]
