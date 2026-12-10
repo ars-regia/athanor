@@ -98,10 +98,11 @@ scripts/devvm/reset.sh             # back to the freshly installed system
   `cosmic-variants.json`. Build the binaries first with `forge/test/shell/rig.sh build-bar`
   and `build-dock`.
 - `dock-acceptance.sh [stage...]`: athanor-dock under its real unit (package 2c):
-  Type=notify, the confinement against glycin's sandbox and the favourites file, PSS within
-  48 MB, a pinned entry launched from the dock behind a security context (item 8, pressed
-  through `dock_press.py`; the session's favourites are restored afterwards), an output
-  that comes and goes (needs `GPU_OUTPUTS=2`, the default), and the crash-loop fallback to
+  Type=notify, its confinement (MemoryDenyWriteExecute, `@system-service`, AF_UNIX only,
+  Landlock without `/tmp` or `/dev/dri`) and the favourites file, PSS within 48 MB, a
+  pinned entry launched from the dock behind a security context (item 8, pressed through
+  `dock_press.py`; the session's favourites are restored afterwards), an output that comes
+  and goes (needs `GPU_OUTPUTS=2`, the default), and the crash-loop fallback to
   the vendor layout. Build the binary first with
   `forge/test/shell/rig.sh build-dock`. COSMIC's own dock keeps running beside it.
 - `notifications-acceptance.sh [stage...]`: athanor-bar and athanor-shelld under their real

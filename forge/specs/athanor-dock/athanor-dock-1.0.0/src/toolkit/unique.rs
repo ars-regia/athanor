@@ -1,6 +1,5 @@
-//! One dock per session: the toolkit dock owns the dock's name on the session bus, as the GTK
-//! dock's `GApplication` does, and a second copy that finds it owned exits instead of drawing a
-//! second dock beside the first.
+//! One dock per session: the dock owns its name on the session bus, and a second copy that
+//! finds it owned exits instead of drawing a second dock beside the first.
 
 use gio::glib;
 use gio::glib::prelude::{StaticVariantType, ToVariant};
