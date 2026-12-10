@@ -14,7 +14,9 @@
 //!   `Event::Finished` (`athanor-sal` `driver.rs`, `SessionLockHandler::finished`);
 //! - a surface event names a lock surface of the current lock; the driver closes them all on
 //!   `Shell::unlock` and on `finished`;
-//! - a timer for which the machine emitted `CancelRetry` must never deliver its event late.
+//! - a timer for which the machine emitted `CancelRetry` must never deliver its event late;
+//! - `Action::RestoreGroup` never fails and never delays what follows it: a group the
+//!   compositor cannot set is lost, and the unlock goes on (LP14).
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -100,6 +102,9 @@ pub enum Event {
     Outcome { attempt: u32, outcome: Outcome },
     /// The `RETRY` timer elapsed.
     RetryDue,
+    /// The seat's active layout group, as the compositor reports it, at each change
+    /// (`athanor_keyboard_group_v1.group`).
+    Group(u32),
     /// Something the lock cannot run without has gone.
     Fatal(Fatal),
 }
@@ -110,6 +115,9 @@ pub enum Action {
     Lock,
     /// `Shell::unlock`, which sends `unlock_and_destroy` (LP3).
     Unlock,
+    /// Sets the seat's layout group back to the one active when the lock was asked for (LP14),
+    /// before the lock ends.
+    RestoreGroup(u32),
     /// logind's `SetLockedHint` on the session.
     SetLockedHint(bool),
     /// logind's `sleep` inhibitor in `delay` mode (LP4).
@@ -142,6 +150,12 @@ pub struct Machine {
     presented: BTreeSet<Surface>,
     /// The number of the latest transaction.
     attempt: u32,
+    /// The seat's active layout group, as last reported.
+    group: Option<u32>,
+    /// The group active when the current lock was asked for, restored as it ends (LP14). Not
+    /// recorded at a start that locks at once: that instance never saw the group at the lock's
+    /// request (LP14, D-3).
+    recorded: Option<u32>,
 }
 
 impl Machine {
@@ -157,6 +171,8 @@ impl Machine {
             surfaces: BTreeSet::new(),
             presented: BTreeSet::new(),
             attempt: 0,
+            group: None,
+            recorded: None,
         };
         let mut out = vec![Action::TakeInhibitor];
         if locked_hint {
@@ -265,6 +281,7 @@ impl Machine {
                     self.answered(outcome, &mut out);
                 }
             }
+            Event::Group(group) => self.group = Some(group),
             Event::Fatal(fatal) => out.push(Action::Fail(fatal)),
         }
         out
@@ -282,7 +299,12 @@ impl Machine {
 
     fn request_lock(&mut self, out: &mut Vec<Action>) {
         match self.state {
-            State::Unlocked => self.ask(out),
+            // The one request that starts a lock: a retry, a request again after `finished`
+            // and a request that cancels a kept `Unlock` record nothing.
+            State::Unlocked => {
+                self.recorded = self.group;
+                self.ask(out);
+            }
             // A later request to lock cancels the `Unlock` kept; the lock is already asked for.
             State::Unlocking => self.state = State::Locking { waiting: false },
             State::Locking { .. } | State::Locked | State::Authenticating => {}
@@ -319,6 +341,7 @@ impl Machine {
     /// The lock's own `unlock_and_destroy`: on the helper's `SUCCESS` and on logind's `Unlock`
     /// (LP3), nowhere else.
     fn unlock(&mut self, out: &mut Vec<Action>) {
+        self.restore(out);
         out.extend([Action::ClearField, Action::Unlock]);
         self.surfaces.clear();
         self.presented.clear();
@@ -326,8 +349,17 @@ impl Machine {
     }
 
     fn end_unlocked(&mut self, out: &mut Vec<Action>) {
+        self.restore(out);
         self.state = State::Unlocked;
         self.set_hint(false, out);
+    }
+
+    /// The group recorded at the lock's request, once, on each path that ends the lock unlocked:
+    /// before the lock's own `unlock_and_destroy`, or as a kept `Unlock` ends at `finished`.
+    fn restore(&mut self, out: &mut Vec<Action>) {
+        if let Some(group) = self.recorded.take() {
+            out.push(Action::RestoreGroup(group));
+        }
     }
 
     fn set_hint(&mut self, hint: bool, out: &mut Vec<Action>) {
@@ -468,8 +500,110 @@ mod tests {
         assert_eq!(m.state(), State::Locking { waiting: false });
     }
 
+    /// A machine locked with group `at` active at the request, switched to group 1 on the lock.
+    fn locked_with_group(at: u32) -> Machine {
+        let (mut m, _) = Machine::start(false);
+        for event in [
+            Event::Group(at),
+            Event::Lock,
+            Event::SurfaceAdded(1),
+            Event::Locked,
+            Event::Group(1),
+        ] {
+            m.handle(event);
+        }
+        m
+    }
+
+    /// The restore comes before the unlock, in the same output.
+    fn restored_before_unlock(actions: &[Action], group: u32) {
+        let restore = actions
+            .iter()
+            .position(|a| *a == Action::RestoreGroup(group));
+        let unlock = actions.iter().position(|a| *a == Action::Unlock);
+        assert!(
+            matches!((restore, unlock), (Some(r), Some(u)) if r < u),
+            "{actions:?}"
+        );
+    }
+
     #[test]
-    fn nothing_else_reaches_unlock() {
+    fn the_group_at_the_request_is_restored_before_success_unlocks() {
+        let mut m = locked_with_group(0);
+        m.handle(Event::Submit);
+        let actions = m.handle(outcome(&m, Outcome::Success));
+        assert_eq!(
+            actions,
+            vec![
+                Action::RestoreGroup(0),
+                Action::ClearField,
+                Action::Unlock,
+                Action::SetLockedHint(false)
+            ]
+        );
+        restored_before_unlock(&actions, 0);
+    }
+
+    #[test]
+    fn the_group_is_restored_before_logind_unlock_unlocks() {
+        let mut m = locked_with_group(0);
+        let actions = m.handle(Event::Unlock);
+        restored_before_unlock(&actions, 0);
+        assert_eq!(m.state(), State::Unlocked);
+    }
+
+    #[test]
+    fn a_kept_unlock_ended_by_finished_restores_the_group() {
+        let (mut m, _) = Machine::start(false);
+        m.handle(Event::Group(2));
+        m.handle(Event::Lock);
+        m.handle(Event::Unlock);
+        assert_eq!(m.state(), State::Unlocking);
+        m.handle(Event::Group(0));
+        assert_eq!(
+            m.handle(Event::Finished),
+            vec![Action::RestoreGroup(2), Action::SetLockedHint(false)],
+            "the driver ended the lock: no unlock, the restore all the same"
+        );
+    }
+
+    #[test]
+    fn a_relock_after_finished_records_no_new_group() {
+        let mut m = locked_with_group(0);
+        assert_eq!(
+            m.handle(Event::Finished),
+            vec![Action::SetLockedHint(true), Action::Lock],
+            "asked again at once, with the group switched on the lock"
+        );
+        m.handle(Event::SurfaceAdded(2));
+        m.handle(Event::Locked);
+        restored_before_unlock(&m.handle(Event::Unlock), 0);
+    }
+
+    #[test]
+    fn no_restore_without_a_recorded_group() {
+        // No group reported before the request.
+        let mut m = locked();
+        m.handle(Event::Group(1));
+        let actions = m.handle(Event::Unlock);
+        assert!(unlocks(&actions));
+        assert!(!actions.iter().any(|a| matches!(a, Action::RestoreGroup(_))));
+        // A start that locks at once never saw the group at the lock's request (D-3).
+        let (mut m, _) = Machine::start(true);
+        for event in [Event::Group(1), Event::SurfaceAdded(1), Event::Locked] {
+            m.handle(event);
+        }
+        let actions = m.handle(Event::Unlock);
+        assert!(unlocks(&actions));
+        assert!(!actions.iter().any(|a| matches!(a, Action::RestoreGroup(_))));
+        // Restored once: the next lock records anew.
+        m.handle(Event::Lock);
+        m.handle(Event::Locked);
+        restored_before_unlock(&m.handle(Event::Unlock), 1);
+    }
+
+    #[test]
+    fn nothing_but_the_three_paths_reaches_unlock() {
         // Every machine reachable in seven events from either start, every event from each.
         let alphabet = |m: &Machine| {
             let mut events = vec![
@@ -484,6 +618,8 @@ mod tests {
                 Event::Presented(1),
                 Event::Submit,
                 Event::RetryDue,
+                Event::Group(0),
+                Event::Group(1),
                 Event::Fatal(Fatal::BusLost),
             ];
             for o in [
@@ -521,6 +657,15 @@ mod tests {
                         && m.state == State::Authenticating;
                     let logind = event == Event::Unlock && m.is_locked();
                     let kept = event == Event::Locked && m.state == State::Unlocking;
+                    // The restore only ends a lock, and never follows the unlock (LP14).
+                    if let Some(at) = actions
+                        .iter()
+                        .position(|a| matches!(a, Action::RestoreGroup(_)))
+                    {
+                        assert_eq!(after.state, State::Unlocked, "{m:?} on {event:?}");
+                        let unlock = actions.iter().position(|a| *a == Action::Unlock);
+                        assert!(unlock.is_none_or(|u| at < u), "{m:?} on {event:?}");
+                    }
                     if unlocks(&actions) {
                         assert!(success || logind || kept, "{m:?} unlocked on {event:?}");
                         causes[usize::from(logind) + 2 * usize::from(kept)] = true;
@@ -906,6 +1051,9 @@ mod tests {
                 Event::Fatal(f) => {
                     let _: Fatal = f;
                 }
+                Event::Group(g) => {
+                    let _: u32 = g;
+                }
             }
         }
         fn action(a: Action) {
@@ -931,6 +1079,9 @@ mod tests {
                 Action::Fail(f) => {
                     let _: Fatal = f;
                 }
+                Action::RestoreGroup(g) => {
+                    let _: u32 = g;
+                }
             }
         }
         // The machine's own fields, without `..`: a field added fails to compile here.
@@ -943,9 +1094,12 @@ mod tests {
                 surfaces,
                 presented,
                 attempt,
+                group,
+                recorded,
             } = m;
             let _: (&State, &bool, &bool, &bool) = (state, hint, sleeping, inhibitor);
             let _: (&BTreeSet<Surface>, &BTreeSet<Surface>, &u32) = (surfaces, presented, attempt);
+            let _: (&Option<u32>, &Option<u32>) = (group, recorded);
         }
         fn copy<T: Copy>() {}
         copy::<Event>();

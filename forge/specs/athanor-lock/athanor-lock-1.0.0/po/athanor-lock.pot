@@ -16,78 +16,111 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/card.rs:89
+#: src/card.rs:106
 msgid "System image verified"
 msgstr ""
 
-#: src/card.rs:90
+#: src/card.rs:107
 msgid "Not verified yet"
 msgstr ""
 
-#: src/card.rs:91
+#: src/card.rs:108
 msgid "Update refused"
 msgstr ""
 
-#: src/card.rs:182 src/card.rs:185
+#: src/card.rs:215
+msgid "High contrast"
+msgstr ""
+
+#: src/card.rs:216
+msgid "Large text"
+msgstr ""
+
+#: src/card.rs:217
+msgid "Magnifier"
+msgstr ""
+
+#: src/card.rs:273 src/card.rs:276
 msgid "Show Text"
 msgstr ""
 
-#: src/card.rs:183
+#: src/card.rs:274
 msgid "Hide Text"
 msgstr ""
 
-#: src/card.rs:184
+#: src/card.rs:275
 msgid "Caps Lock is on"
 msgstr ""
 
-#: src/card.rs:187
+#: src/card.rs:278
 msgid "Password"
 msgstr ""
 
-#: src/card.rs:199
+#: src/card.rs:282
+msgid "Change keyboard layout"
+msgstr ""
+
+#: src/card.rs:288
+msgid "Accessibility"
+msgstr ""
+
+#: src/card.rs:306
 msgid "Suspend"
 msgstr ""
 
-#: src/card.rs:200 src/card.rs:251
+#: src/card.rs:307 src/card.rs:424
 msgid "Restart"
 msgstr ""
 
-#: src/card.rs:201 src/card.rs:252
+#: src/card.rs:308 src/card.rs:425
 msgid "Power Off"
 msgstr ""
 
-#: src/card.rs:204
+#: src/card.rs:311
 msgid "Cancel"
 msgstr ""
 
-#: src/card.rs:251
+#: src/card.rs:396
+#, rust-format
+msgid "Battery {level}%"
+msgstr ""
+
+#: src/card.rs:399
+msgid "Connected"
+msgstr ""
+
+#: src/card.rs:401
+msgid "Not connected"
+msgstr ""
+
+#: src/card.rs:424
 msgid "Restart now?"
 msgstr ""
 
-#: src/card.rs:252
+#: src/card.rs:425
 msgid "Power off now?"
 msgstr ""
 
-#: src/card.rs:265
+#: src/card.rs:438
 msgid "Suspend was refused"
 msgstr ""
 
-#: src/card.rs:266
+#: src/card.rs:439
 msgid "Restart was refused"
 msgstr ""
 
-#: src/card.rs:267
+#: src/card.rs:440
 msgid "Power off was refused"
 msgstr ""
 
-#: src/screen.rs:137 src/screen.rs:393
+#: src/screen.rs:158 src/screen.rs:536
 msgid "Screen locked"
 msgstr ""
 
-#: src/screen.rs:560
+#: src/screen.rs:773
 msgid "Wrong password"
 msgstr ""
 
-#: src/screen.rs:565
+#: src/screen.rs:778
 msgid "Authentication failed, try again"
 msgstr ""

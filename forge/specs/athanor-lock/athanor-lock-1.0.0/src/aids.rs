@@ -1,0 +1,206 @@
+//! The keys of `doc_accessibility.md` AX2 that the lock's accessibility menu reads and writes
+//! through GSettings (doc_lock_and_prompts.md, LP6; AX13, AX14): high contrast, large text and
+//! the magnifier. The screen reader's row waits for what starts Orca from its key (#1599): a
+//! switch that does nothing is never shown. A key the system's schemas lack hides its row, and
+//! GSettings is never asked for a schema it does not have, which would end the process.
+//!
+//! Writes go to dconf over the session bus; the lock writes no file (LP15).
+
+use gio::prelude::*;
+
+/// One row of the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aid {
+    /// `org.gnome.desktop.a11y.interface high-contrast`.
+    HighContrast,
+    /// `org.gnome.desktop.interface text-scaling-factor`, on above 1.
+    LargeText,
+    /// `org.gnome.desktop.a11y.applications screen-magnifier-enabled`.
+    Magnifier,
+}
+
+/// The rows, in the menu's order.
+pub const AIDS: [Aid; 3] = [Aid::HighContrast, Aid::LargeText, Aid::Magnifier];
+
+/// The text scale large text writes, as GNOME's Settings writes it.
+pub const LARGE: f64 = 1.25;
+
+impl Aid {
+    /// The schema and the key.
+    pub fn key(self) -> (&'static str, &'static str) {
+        match self {
+            Aid::HighContrast => ("org.gnome.desktop.a11y.interface", "high-contrast"),
+            Aid::LargeText => ("org.gnome.desktop.interface", "text-scaling-factor"),
+            Aid::Magnifier => (
+                "org.gnome.desktop.a11y.applications",
+                "screen-magnifier-enabled",
+            ),
+        }
+    }
+}
+
+/// The keys the system has.
+pub struct Aids {
+    keys: Vec<(Aid, gio::Settings)>,
+}
+
+impl Aids {
+    /// No key: a menu with no row.
+    pub fn none() -> Aids {
+        Aids { keys: Vec::new() }
+    }
+
+    /// The keys of the system's schemas, on the default backend, dconf in a session.
+    pub fn system() -> Aids {
+        Aids::from(gio::SettingsSchemaSource::default().as_ref(), None)
+    }
+
+    /// The keys `source` has, on `backend` (the default one when `None`).
+    pub fn from(
+        source: Option<&gio::SettingsSchemaSource>,
+        backend: Option<&gio::SettingsBackend>,
+    ) -> Aids {
+        let keys = AIDS
+            .into_iter()
+            .filter_map(|aid| {
+                let (schema, key) = aid.key();
+                match source
+                    .and_then(|source| source.lookup(schema, true))
+                    .filter(|found| found.has_key(key))
+                {
+                    Some(found) => {
+                        Some((aid, gio::Settings::new_full(&found, backend, None::<&str>)))
+                    }
+                    None => {
+                        eprintln!("<4>athanor-lock: {schema} has no {key}; its row is hidden");
+                        None
+                    }
+                }
+            })
+            .collect();
+        Aids { keys }
+    }
+
+    /// The rows shown, each with its state now.
+    pub fn rows(&self) -> Vec<(Aid, bool)> {
+        self.keys
+            .iter()
+            .map(|(aid, settings)| (*aid, on(*aid, settings)))
+            .collect()
+    }
+
+    /// Whether `aid` is on; `None` without its key.
+    pub fn get(&self, aid: Aid) -> Option<bool> {
+        self.settings(aid).map(|settings| on(aid, settings))
+    }
+
+    /// Writes `aid` on or off. Large text off goes back to the key's default.
+    pub fn set(&self, aid: Aid, active: bool) -> Result<(), String> {
+        let settings = self.settings(aid).ok_or("no such key")?;
+        let (_, key) = aid.key();
+        if !settings.is_writable(key) {
+            return Err(format!("{key} is locked"));
+        }
+        let written = match aid {
+            Aid::LargeText if active => settings.set_double(key, LARGE),
+            Aid::LargeText => {
+                settings.reset(key);
+                Ok(())
+            }
+            Aid::HighContrast | Aid::Magnifier => settings.set_boolean(key, active),
+        };
+        written.map_err(|error| format!("{key}: {error}"))?;
+        gio::Settings::sync();
+        Ok(())
+    }
+
+    fn settings(&self, aid: Aid) -> Option<&gio::Settings> {
+        self.keys
+            .iter()
+            .find(|(kept, _)| *kept == aid)
+            .map(|(_, settings)| settings)
+    }
+}
+
+fn on(aid: Aid, settings: &gio::Settings) -> bool {
+    let (_, key) = aid.key();
+    match aid {
+        Aid::LargeText => settings.double(key) > 1.0,
+        Aid::HighContrast | Aid::Magnifier => settings.boolean(key),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// GNOME's three schemas reduced to the keys of the menu, `with` of them, compiled into a
+    /// directory of its own.
+    pub(crate) fn source(with: &[Aid]) -> gio::SettingsSchemaSource {
+        let key = |aid: Aid, text: &'static str| if with.contains(&aid) { text } else { "" };
+        let schemas = [
+            (
+                "org.gnome.desktop.a11y.interface",
+                key(
+                    Aid::HighContrast,
+                    r#"<key name="high-contrast" type="b"><default>false</default></key>"#,
+                ),
+            ),
+            (
+                "org.gnome.desktop.interface",
+                key(
+                    Aid::LargeText,
+                    r#"<key name="text-scaling-factor" type="d"><default>1.0</default></key>"#,
+                ),
+            ),
+            (
+                "org.gnome.desktop.a11y.applications",
+                key(
+                    Aid::Magnifier,
+                    r#"<key name="screen-magnifier-enabled" type="b"><default>false</default></key>"#,
+                ),
+            ),
+        ];
+        // One directory per call: tests run in parallel, and each removes its own.
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("athanor-lock-aids-{}-{call}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the schema directory");
+        for (id, key) in schemas {
+            let path = format!("/{}/", id.replace('.', "/"));
+            let xml = format!(
+                r#"<schemalist><schema id="{id}" path="{path}">{key}</schema></schemalist>"#
+            );
+            std::fs::write(dir.join(format!("{id}.gschema.xml")), xml).expect("the schema");
+        }
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg(&dir)
+            .status()
+            .expect("glib-compile-schemas");
+        assert!(status.success(), "glib-compile-schemas: {status}");
+        let source =
+            gio::SettingsSchemaSource::from_directory(&dir, None, false).expect("the source");
+        std::fs::remove_dir_all(&dir).expect("the schema directory removed");
+        source
+    }
+
+    #[test]
+    fn a_missing_key_hides_its_row_and_no_schema_hides_them_all() {
+        let backend = gio::memory_settings_backend_new();
+        let aids = Aids::from(Some(&source(&[Aid::Magnifier])), Some(&backend));
+        assert_eq!(aids.rows(), [(Aid::Magnifier, false)]);
+        assert!(Aids::from(None, None).rows().is_empty());
+    }
+
+    #[test]
+    fn large_text_is_on_above_one_and_off_goes_back_to_the_default() {
+        let backend = gio::memory_settings_backend_new();
+        let aids = Aids::from(Some(&source(&AIDS)), Some(&backend));
+        aids.set(Aid::LargeText, true).expect("written");
+        assert_eq!(aids.get(Aid::LargeText), Some(true));
+        aids.set(Aid::LargeText, false).expect("written");
+        assert_eq!(aids.get(Aid::LargeText), Some(false));
+    }
+}

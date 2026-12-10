@@ -8,78 +8,111 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/card.rs:89
+#: src/card.rs:106
 msgid "System image verified"
 msgstr "System image verified"
 
-#: src/card.rs:90
+#: src/card.rs:107
 msgid "Not verified yet"
 msgstr "Not verified yet"
 
-#: src/card.rs:91
+#: src/card.rs:108
 msgid "Update refused"
 msgstr "Update refused"
 
-#: src/card.rs:182 src/card.rs:185
+#: src/card.rs:215
+msgid "High contrast"
+msgstr "High contrast"
+
+#: src/card.rs:216
+msgid "Large text"
+msgstr "Large text"
+
+#: src/card.rs:217
+msgid "Magnifier"
+msgstr "Magnifier"
+
+#: src/card.rs:273 src/card.rs:276
 msgid "Show Text"
 msgstr "Show Text"
 
-#: src/card.rs:183
+#: src/card.rs:274
 msgid "Hide Text"
 msgstr "Hide Text"
 
-#: src/card.rs:184
+#: src/card.rs:275
 msgid "Caps Lock is on"
 msgstr "Caps Lock is on"
 
-#: src/card.rs:187
+#: src/card.rs:278
 msgid "Password"
 msgstr "Password"
 
-#: src/card.rs:199
+#: src/card.rs:282
+msgid "Change keyboard layout"
+msgstr "Change keyboard layout"
+
+#: src/card.rs:288
+msgid "Accessibility"
+msgstr "Accessibility"
+
+#: src/card.rs:306
 msgid "Suspend"
 msgstr "Suspend"
 
-#: src/card.rs:200 src/card.rs:251
+#: src/card.rs:307 src/card.rs:424
 msgid "Restart"
 msgstr "Restart"
 
-#: src/card.rs:201 src/card.rs:252
+#: src/card.rs:308 src/card.rs:425
 msgid "Power Off"
 msgstr "Power Off"
 
-#: src/card.rs:204
+#: src/card.rs:311
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/card.rs:251
+#: src/card.rs:396
+#, rust-format
+msgid "Battery {level}%"
+msgstr "Battery {level}%"
+
+#: src/card.rs:399
+msgid "Connected"
+msgstr "Connected"
+
+#: src/card.rs:401
+msgid "Not connected"
+msgstr "Not connected"
+
+#: src/card.rs:424
 msgid "Restart now?"
 msgstr "Restart now?"
 
-#: src/card.rs:252
+#: src/card.rs:425
 msgid "Power off now?"
 msgstr "Power off now?"
 
-#: src/card.rs:265
+#: src/card.rs:438
 msgid "Suspend was refused"
 msgstr "Suspend was refused"
 
-#: src/card.rs:266
+#: src/card.rs:439
 msgid "Restart was refused"
 msgstr "Restart was refused"
 
-#: src/card.rs:267
+#: src/card.rs:440
 msgid "Power off was refused"
 msgstr "Power off was refused"
 
-#: src/screen.rs:137 src/screen.rs:393
+#: src/screen.rs:158 src/screen.rs:536
 msgid "Screen locked"
 msgstr "Screen locked"
 
-#: src/screen.rs:560
+#: src/screen.rs:773
 msgid "Wrong password"
 msgstr "Wrong password"
 
-#: src/screen.rs:565
+#: src/screen.rs:778
 msgid "Authentication failed, try again"
 msgstr "Authentication failed, try again"

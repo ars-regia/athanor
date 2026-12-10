@@ -635,14 +635,18 @@ dependencies = [
  "athanor-auth",
  "athanor-i18n",
  "athanor-sal",
+ "athanor-services",
  "athanor-style",
  "athanor-trust-state",
  "athanor-unit",
  "calloop",
+ "gio",
  "glib",
  "nix 0.32.0",
  "serde_json",
  "tokio",
+ "wayland-client",
+ "wayland-scanner",
  "zbus 6.2.1",
 ]
 

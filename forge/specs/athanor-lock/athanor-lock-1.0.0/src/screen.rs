@@ -18,22 +18,30 @@
 //! 2026-11-25). An attempt the helper leaves unanswered ends after [`ATTEMPT_LIMIT`], as an end
 //! of stream (LP10).
 //!
+//! The chip switches to the seat's next layout group, and a layout the compositor names anew is
+//! announced politely; the lock restores at unlock the group active at the lock's request
+//! (LP14). Super+Alt+A, on any lock surface, opens the card's accessibility menu, and Escape
+//! closes it and gives the focus back to what had it (LP6, AX14). High contrast switched there
+//! restyles the lock at once, from the value the lock wrote. The status shows on the card's
+//! surface alone.
+//!
 //! [`RETRY`]: crate::state::RETRY
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use athanor_auth::{Refusal, Secret};
-use athanor_sal::{is_invisible_format, Kind, Priority, TextStyle, Ui, WidgetId};
+use athanor_sal::{is_invisible_format, Key, KeyModifiers, Kind, Priority, TextStyle, Ui, WidgetId};
 use athanor_style::sal::{font, size};
 use athanor_trust_state::Badge;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::card::{self, Card, Click, Face};
+use crate::aids::{Aid, Aids};
+use crate::card::{self, Card, Click, Face, Shows};
 #[cfg(test)]
 use crate::card::{NOTICE_CHARS, NOTICE_LINES};
 use crate::i18n::{self, tr};
-use crate::logind::{Call, Power, Report};
+use crate::logind::{Call, Power, Report, Status};
 use crate::look;
 use crate::state::{Action, Event, Machine, Notice, Outcome, State, Surface};
 use crate::unlock::{Attempt, Watch};
@@ -67,6 +75,12 @@ pub trait Compositor {
     fn ui(&self, surface: Self::Surface) -> Option<&Ui>;
     /// The widgets of `surface`, mutably, if it exists.
     fn ui_mut(&mut self, surface: Self::Surface) -> Option<&mut Ui>;
+    /// Binds `athanor_keyboard_group_manager_v1` on Sal's connection (`Shell::bind_global`).
+    /// Without it the chip names the layout and does not switch it; the lock locks all the same.
+    fn bind_group(&mut self) -> Result<(), String>;
+    /// Asks the compositor for layout group `group`. It never fails: without the manager or a
+    /// keyboard nothing is sent, and the compositor ignores a group it cannot set (LP14).
+    fn set_group(&mut self, group: u32);
 }
 
 /// The widgets of one lock surface.
@@ -76,6 +90,8 @@ pub struct Widgets {
     pub time: WidgetId,
     /// The label of the date.
     pub date: WidgetId,
+    /// The start of the top line, where the card's status goes.
+    pub top_start: WidgetId,
     /// The end of the top line, where the card's seal goes.
     pub top_end: WidgetId,
     /// The card, on the first surface of a lock.
@@ -132,16 +148,16 @@ impl Default for Clock {
 }
 
 /// The widgets of a lock surface in `face`'s look: the top line, the time in the display step
-/// and the date in the body step, and, with `card`'s badge and layout, the card of the first
-/// surface of a lock, its field insensitive until the compositor confirms the lock.
+/// and the date in the body step, and, with what `card` shows, the card of the first surface
+/// of a lock, its field insensitive until the compositor confirms the lock.
 pub fn lock_ui(
     face: &Face,
-    card: Option<(Badge, Option<&str>)>,
+    card: Option<Shows>,
     texts: Option<&(String, String)>,
 ) -> (Ui, Widgets) {
     let mut ui = Ui::new(&tr("Screen locked"), look::theme(face.variant), i18n::is_rtl());
     let top = ui.add(Ui::ROOT, Kind::CenterBox);
-    ui.inline(top, [0.0, 0.0]);
+    let top_start = ui.inline(top, [0.0, 0.0]);
     ui.inline(top, [0.0, 0.0]);
     let top_end = ui.inline(top, [0.0, 0.0]);
     let (time, date) = texts.map_or(("", ""), |(time, date)| (time.as_str(), date.as_str()));
@@ -155,13 +171,14 @@ pub fn lock_ui(
     );
     let date = card::centred(&mut ui, Ui::ROOT, Kind::Label(date.to_owned()));
     ui.set_text_style(date, card::style(size::BODY));
-    let card = card.map(|(badge, layout)| card::add_card(&mut ui, top_end, face, badge, layout));
+    let card = card.map(|shows| card::add_card(&mut ui, (top_start, top_end), face, &shows));
     ui.layout();
     (
         ui,
         Widgets {
             time,
             date,
+            top_start,
             top_end,
             card,
         },
@@ -192,6 +209,19 @@ pub struct Screen<S> {
     badge: Badge,
     /// The active layout's name, from the compositor.
     layout: Option<String>,
+    /// Whether the keyboard group's manager was bound: the chip switches the layout.
+    switchable: bool,
+    /// The manager was asked for, once, at the first turn.
+    bound: bool,
+    /// The seat's active layout group and the number of its layouts, from the compositor.
+    group: Option<u32>,
+    groups: Option<u32>,
+    /// The battery and the network, from the logind thread.
+    status: Status,
+    /// The keys of the accessibility menu.
+    aids: Aids,
+    /// While the accessibility menu is open, the widget that had the focus before it.
+    opener: Option<Option<WidgetId>>,
     /// The power action whose question is shown.
     asking: Option<Power>,
     calls: UnboundedSender<Call>,
@@ -227,13 +257,27 @@ pub struct Screen<S> {
 }
 
 impl<S: Copy + Eq> Screen<S> {
-    /// A screen with no lock held, sending its requests to logind on `calls`.
-    pub fn new(calls: UnboundedSender<Call>, watch: Watch, socket: PathBuf, face: Face) -> Self {
+    /// A screen with no lock held, sending its requests to logind on `calls`, its menu on the
+    /// keys of `aids`.
+    pub fn new(
+        calls: UnboundedSender<Call>,
+        watch: Watch,
+        socket: PathBuf,
+        face: Face,
+        aids: Aids,
+    ) -> Self {
         Screen {
             machine: None,
             face,
             badge: Badge::Attention,
             layout: None,
+            switchable: false,
+            bound: false,
+            group: None,
+            groups: None,
+            status: Status::default(),
+            aids,
+            opener: None,
             asking: None,
             calls,
             watch,
@@ -268,6 +312,9 @@ impl<S: Copy + Eq> Screen<S> {
                 let (machine, actions) = Machine::start(locked_hint);
                 self.machine = Some(machine);
                 self.apply(shell, actions);
+                if let Some(group) = self.group {
+                    self.handle(shell, Event::Group(group));
+                }
             }
             Report::Ready { .. } => shell.fail("logind: a second Ready".into()),
             Report::Event(event) => self.handle(shell, event),
@@ -281,17 +328,99 @@ impl<S: Copy + Eq> Screen<S> {
                     }
                 }
             }
+            Report::Status(status) => {
+                self.status = status;
+                if let Some((surface, card)) = self.card() {
+                    if let Some(ui) = shell.ui_mut(surface) {
+                        card::show_status(ui, &card, status);
+                        ui.layout();
+                    }
+                }
+            }
         }
     }
 
-    /// The active layout changed (`Application::layout_changed`): the chip names it.
+    /// The active layout changed (`Application::layout_changed`): the chip names it, and a
+    /// layout that replaces another is announced politely, the chip's switch or Super+Space's.
     pub fn layout_changed<C: Compositor<Surface = S>>(&mut self, shell: &mut C, name: Option<String>) {
+        let announced = name.clone().filter(|_| self.layout.is_some() && self.layout != name);
         self.layout = name;
         if let Some((surface, card)) = self.card() {
             if let Some(ui) = shell.ui_mut(surface) {
                 card::show_layout(ui, &card, self.layout.as_deref());
                 ui.layout();
+                if let Some(name) = announced {
+                    ui.announce(&name, Priority::Polite);
+                }
             }
+        }
+    }
+
+    /// What the compositor said of the seat's layout group: the active group, and the number of
+    /// the seat's layouts (`athanor_keyboard_group_v1`).
+    pub fn group<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        group: Option<u32>,
+        layouts: Option<u32>,
+    ) {
+        if layouts.is_some() {
+            self.groups = layouts;
+        }
+        if let Some(group) = group {
+            self.group = Some(group);
+            self.handle(shell, Event::Group(group));
+        }
+    }
+
+    /// A key on lock surface `surface`, before its widgets (`Application::key`): Super+Alt+A
+    /// opens the accessibility menu, from any surface, and Escape closes it. Either is taken,
+    /// so the field never types it.
+    pub fn pressed<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        _surface: S,
+        key: &Key,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        let menu_key = matches!(key, Key::Text(text) if text.eq_ignore_ascii_case("a"))
+            && modifiers.logo
+            && modifiers.alt
+            && !modifiers.ctrl;
+        if menu_key {
+            if self.opener.is_none() {
+                self.show_menu(shell, true);
+            }
+            return true;
+        }
+        if *key == Key::Escape && self.opener.is_some() {
+            self.show_menu(shell, false);
+            return true;
+        }
+        false
+    }
+
+    /// A switch of the accessibility menu (`Event::Toggled`): its key is written, and high
+    /// contrast restyles the lock at once. A key that cannot be written puts the switch back.
+    pub fn toggled<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S, widget: WidgetId) {
+        let Some((at, card)) = self.card().filter(|(at, _)| *at == surface) else {
+            return;
+        };
+        let Some(aid) = card.row(widget) else {
+            return;
+        };
+        let Some(active) = shell.ui(at).map(|ui| ui.is_active(widget)) else {
+            return;
+        };
+        if let Err(error) = self.aids.set(aid, active) {
+            eprintln!("<4>athanor-lock: cannot switch {aid:?}: {error}");
+            if let Some(ui) = shell.ui_mut(at) {
+                ui.set_active(widget, !active);
+            }
+            return;
+        }
+        if aid == Aid::HighContrast {
+            self.restyle(shell, active);
         }
     }
 
@@ -301,11 +430,16 @@ impl<S: Copy + Eq> Screen<S> {
         let Some((at, card)) = self.card().filter(|(at, _)| *at == surface) else {
             return;
         };
+        match card.click(widget, self.asking) {
+            Some(Click::Chip) => return self.next_group(shell),
+            Some(Click::Menu) => return self.show_menu(shell, self.opener.is_none()),
+            _ => {}
+        }
         if self.machine.as_ref().map(Machine::state) != Some(State::Locked) {
             return;
         }
         let asking = match card.click(widget, self.asking) {
-            None => return,
+            None | Some(Click::Chip | Click::Menu) => return,
             Some(Click::Ask(power)) => Some(power),
             Some(Click::Cancel) => None,
             Some(Click::Act(power)) => {
@@ -327,7 +461,8 @@ impl<S: Copy + Eq> Screen<S> {
     /// carries the field.
     pub fn lock_surface(&mut self) -> Ui {
         let card = !self.shown.iter().any(|s| s.widgets.card.is_some());
-        let card = card.then_some((self.badge, self.layout.as_deref()));
+        let aids = self.aids.rows();
+        let card = card.then(|| self.shows(&aids));
         let (ui, widgets) = lock_ui(&self.face, card, self.clock.texts().as_ref());
         self.built = Some(widgets);
         ui
@@ -366,11 +501,20 @@ impl<S: Copy + Eq> Screen<S> {
         let gone = self.shown.remove(at);
         if gone.widgets.card.is_some() {
             self.asking = None;
+            self.opener = None;
+            let aids = self.aids.rows();
+            // Field by field, as `shows` would borrow the whole screen beside `shown`.
+            let shows = Shows {
+                badge: self.badge,
+                layout: self.layout.as_deref(),
+                switchable: self.switchable,
+                status: self.status,
+                aids: &aids,
+            };
             if let Some(first) = self.shown.first_mut() {
                 if let Some(ui) = shell.ui_mut(first.surface) {
-                    let layout = self.layout.as_deref();
-                    let top_end = first.widgets.top_end;
-                    let card = card::add_card(ui, top_end, &self.face, self.badge, layout);
+                    let tops = (first.widgets.top_start, first.widgets.top_end);
+                    let card = card::add_card(ui, tops, &self.face, &shows);
                     first.widgets.card = Some(card);
                     ui.layout();
                 }
@@ -404,6 +548,7 @@ impl<S: Copy + Eq> Screen<S> {
     /// `Application::finished`: the driver has answered it and closed the lock surfaces.
     pub fn finished<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.shown.clear();
+        self.opener = None;
         // The next lock's field takes input only once that lock holds.
         self.sensitive = false;
         self.held = false;
@@ -434,6 +579,15 @@ impl<S: Copy + Eq> Screen<S> {
     /// After each turn of the loop: the attempt's lines and deadline, the retry, the field's
     /// floor, the clock, and the next wake-up. `now` is the monotonic clock.
     pub fn turn<C: Compositor<Surface = S>>(&mut self, shell: &mut C, now: Instant) {
+        if !self.bound {
+            self.bound = true;
+            match shell.bind_group() {
+                Ok(()) => self.switchable = true,
+                Err(error) => eprintln!(
+                    "<4>athanor-lock: the keyboard group cannot be switched ({error}); the chip names the layout only"
+                ),
+            }
+        }
         self.step(shell);
         if self.deadline.is_some_and(|at| at <= now) {
             self.give_up(shell);
@@ -485,6 +639,60 @@ impl<S: Copy + Eq> Screen<S> {
         self.card().map(|(surface, card)| (surface, card.field))
     }
 
+    /// What a new card shows, with the menu's rows `aids`.
+    fn shows<'a>(&'a self, aids: &'a [(Aid, bool)]) -> Shows<'a> {
+        Shows {
+            badge: self.badge,
+            layout: self.layout.as_deref(),
+            switchable: self.switchable,
+            status: self.status,
+            aids,
+        }
+    }
+
+    /// The chip: the seat's next layout group, after the last the first. The name follows from
+    /// the compositor (`layout_changed`).
+    fn next_group<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        if let (true, Some(group), Some(groups)) = (self.switchable, self.group, self.groups) {
+            if let Some(next) = group.wrapping_add(1).checked_rem(groups).filter(|_| groups > 1) {
+                shell.set_group(next);
+            }
+        }
+    }
+
+    /// Opens the accessibility menu, keeping the focus it takes over, or closes it and gives
+    /// the focus back.
+    fn show_menu<C: Compositor<Surface = S>>(&mut self, shell: &mut C, open: bool) {
+        let Some((surface, card)) = self.card() else {
+            return;
+        };
+        let Some(ui) = shell.ui_mut(surface) else {
+            return;
+        };
+        if open {
+            self.opener = Some(ui.focus());
+        }
+        card::show_menu(ui, &card, open);
+        if !open {
+            ui.set_focus(self.opener.take().flatten());
+        }
+        ui.layout();
+    }
+
+    /// Every lock surface in the variant with high contrast `on`, at once.
+    fn restyle<C: Compositor<Surface = S>>(&mut self, shell: &mut C, on: bool) {
+        self.face.restyle(self.face.variant.with_high_contrast(on));
+        for shown in &self.shown {
+            if let Some(ui) = shell.ui_mut(shown.surface) {
+                ui.theme = look::theme(self.face.variant);
+                if let Some(card) = shown.widgets.card {
+                    card::show_seal(ui, &card, &self.face, self.badge);
+                }
+                ui.layout();
+            }
+        }
+    }
+
     fn handle<C: Compositor<Surface = S>>(&mut self, shell: &mut C, event: Event) {
         let Some(machine) = &mut self.machine else {
             return;
@@ -529,10 +737,13 @@ impl<S: Copy + Eq> Screen<S> {
                     self.handle(shell, Event::Finished);
                 }
             },
+            // Before the unlock, never in its way (LP14).
+            Action::RestoreGroup(group) => shell.set_group(group),
             Action::Unlock => {
                 shell.unlock()?;
                 self.shown.clear();
                 self.asking = None;
+                self.opener = None;
                 self.held = false;
                 self.sensitive = false;
             }
@@ -781,6 +992,9 @@ mod tests {
         unlocks: u32,
         refuse_unlock: bool,
         failed: Option<String>,
+        refuse_bind: bool,
+        /// The groups asked for, in order.
+        groups: Vec<u32>,
     }
 
     impl Compositor for Fake {
@@ -820,6 +1034,17 @@ mod tests {
                 .find(|(s, _)| *s == surface)
                 .map(|(_, ui)| ui)
         }
+
+        fn bind_group(&mut self) -> Result<(), String> {
+            if self.refuse_bind {
+                return Err("NotPresent".into());
+            }
+            Ok(())
+        }
+
+        fn set_group(&mut self, group: u32) {
+            self.groups.push(group);
+        }
     }
 
     struct Rig {
@@ -831,11 +1056,15 @@ mod tests {
 
     impl Rig {
         fn new(socket: PathBuf) -> Rig {
+            Rig::with(socket, Fake::default(), Aids::none())
+        }
+
+        fn with(socket: PathBuf, shell: Fake, aids: Aids) -> Rig {
             let (calls, called) = unbounded_channel();
             let (source, _ping, watch) = Source::new().expect("source");
             Rig {
-                screen: Screen::new(calls, watch, socket, face()),
-                shell: Fake::default(),
+                screen: Screen::new(calls, watch, socket, face(), aids),
+                shell,
                 calls: called,
                 _source: source,
             }
@@ -859,7 +1088,12 @@ mod tests {
 
         /// Locked on two outputs, 1 and 2.
         fn locked(socket: PathBuf) -> Rig {
-            let mut rig = Rig::new(socket);
+            Rig::locked_with(Rig::new(socket))
+        }
+
+        /// `rig`, after its first turn, which binds the keyboard group, locked on two outputs.
+        fn locked_with(mut rig: Rig) -> Rig {
+            rig.screen.turn(&mut rig.shell, Instant::now());
             rig.report(Report::Ready { locked_hint: false });
             rig.report(Report::Event(Event::Lock));
             rig.open(1);
@@ -1378,7 +1612,7 @@ mod tests {
         assert!(shown(&rig, |c| c.chip));
         let (surface, card) = rig.screen.card().expect("a card");
         let chip = &rig.shell.ui(surface).expect("ui").widget(card.chip).kind;
-        assert!(matches!(chip, Kind::Label(text) if text == "English (US)"));
+        assert!(matches!(chip, Kind::Button(text) if text == "English (US)"));
     }
 
     #[test]
@@ -1403,7 +1637,7 @@ mod tests {
     fn the_first_surface_fits_640_by_480_with_the_longest_notice() {
         let (mut ui, widgets) = lock_ui(
             &face(),
-            Some((Badge::Cross, Some("English (US, intl., with dead keys)"))),
+            Some(shows(Badge::Cross, Some("English (US, intl., with dead keys)"))),
             Some(&("12:00".into(), "Wednesday 30 September".into())),
         );
         let card = widgets.card.expect("a card");
@@ -1421,10 +1655,10 @@ mod tests {
         assert!(width <= 640.0 && height <= 480.0, "asking: {width}x{height}");
     }
 
-    /// The text of label `id`.
+    /// The text of label or button `id`.
     fn label(ui: &Ui, id: WidgetId) -> String {
         match &ui.widget(id).kind {
-            Kind::Label(text) => text.clone(),
+            Kind::Label(text) | Kind::Button(text) => text.clone(),
             _ => panic!("not a label"),
         }
     }
@@ -1433,7 +1667,7 @@ mod tests {
     fn a_configured_surface_keeps_the_name_and_the_layout_whole() {
         let texts = ("12:00".to_owned(), "Wednesday 30 September".to_owned());
         // The layout named on a surface the compositor has configured to its output.
-        let (mut ui, widgets) = lock_ui(&face(), Some((Badge::Check, None)), Some(&texts));
+        let (mut ui, widgets) = lock_ui(&face(), Some(shows(Badge::Check, None)), Some(&texts));
         let card = widgets.card.expect("a card");
         (ui.min_width, ui.min_height) = (1920.0, 1080.0);
         card::show_layout(&mut ui, &card, Some("English (US)"));
@@ -1442,7 +1676,8 @@ mod tests {
         // The card moved to a surface already configured, when its output goes.
         let (mut ui, widgets) = lock_ui(&face(), None, Some(&texts));
         (ui.min_width, ui.min_height) = (1920.0, 1080.0);
-        let card = card::add_card(&mut ui, widgets.top_end, &face(), Badge::Check, Some("English (US)"));
+        let tops = (widgets.top_start, widgets.top_end);
+        let card = card::add_card(&mut ui, tops, &face(), &shows(Badge::Check, Some("English (US)")));
         assert_eq!(label(&ui, card.name.expect("a name")), "Ada Lovelace");
         assert_eq!(label(&ui, card.chip), "English (US)");
     }
@@ -1451,20 +1686,336 @@ mod tests {
     fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
         // The widest Latin letter, an ideograph, an emoji, the widest ligature, and glyphs wider
         // than the cell the table gives them: a Latin digraph, a Tibetan mark, a three-em dash.
+        // With the status row, and apart with the accessibility menu open.
+        let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
         for wide in ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}", "\u{01C4}", "\u{0F00}", "\u{2E3B}"] {
             let long = crate::account::Account::new(&wide.repeat(4096), "ada");
             let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
             let layout = wide.repeat(4096);
-            let (mut ui, widgets) = lock_ui(
-                &face,
-                Some((Badge::Cross, Some(layout.as_str()))),
-                Some(&("12:00".into(), "Wednesday 30 September".into())),
+            for menu in [false, true] {
+                let shown = Shows {
+                    status: Status {
+                        battery: Some(100),
+                        network: Some(false),
+                    },
+                    aids: &rows,
+                    ..shows(Badge::Cross, Some(layout.as_str()))
+                };
+                let (mut ui, widgets) = lock_ui(
+                    &face,
+                    Some(shown),
+                    Some(&("12:00".into(), "Wednesday 30 September".into())),
+                );
+                let card = widgets.card.expect("a card");
+                card::show_power(&mut ui, &card, Some(Power::Restart));
+                card::show_menu(&mut ui, &card, menu);
+                let (width, height) = ui.layout();
+                eprintln!("{wide}, menu {menu}: {width}x{height}");
+                assert!(width <= 640.0 && height <= 480.0, "{wide}, menu {menu}: {width}x{height}");
+            }
+        }
+    }
+
+    /// What a card shows in the tests: `badge`, `layout`, a chip that switches, no status and
+    /// no menu row.
+    fn shows(badge: Badge, layout: Option<&str>) -> Shows<'_> {
+        Shows {
+            badge,
+            layout,
+            switchable: true,
+            status: Status::default(),
+            aids: &[],
+        }
+    }
+
+    /// The card's widget `pick` and its surface's widgets.
+    fn card_ui(rig: &Rig) -> (&Ui, Card) {
+        let (surface, card) = rig.screen.card().expect("a card");
+        (rig.shell.ui(surface).expect("ui"), card)
+    }
+
+    /// Locked, the compositor naming two layouts and group 0, "English (US)", from before the
+    /// lock's request, as it does once the group is bound at the first turn.
+    fn with_two_layouts(mut rig: Rig) -> Rig {
+        rig.screen.turn(&mut rig.shell, Instant::now());
+        rig.screen.group(&mut rig.shell, Some(0), Some(2));
+        let mut rig = Rig::locked_with(rig);
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("English (US)".into()));
+        rig
+    }
+
+    #[test]
+    fn the_chip_is_a_button_named_change_keyboard_layout_with_the_layout_in_its_description() {
+        let rig = with_two_layouts(Rig::new(unreachable()));
+        let (ui, card) = card_ui(&rig);
+        assert!(matches!(&ui.widget(card.chip).kind, Kind::Button(text) if text == "English (US)"));
+        assert_eq!(ui.description(card.chip), Some("English (US)"));
+        // The name, "Change keyboard layout", is read by AT-SPI: `rig.sh atspi lock`.
+    }
+
+    #[test]
+    fn activating_the_chip_asks_for_the_next_group_and_wraps() {
+        let mut rig = with_two_layouts(Rig::new(unreachable()));
+        click(&mut rig, |c| c.chip);
+        assert_eq!(rig.shell.groups, [1]);
+        rig.screen.group(&mut rig.shell, Some(1), None);
+        click(&mut rig, |c| c.chip);
+        assert_eq!(rig.shell.groups, [1, 0], "after the last, the first");
+    }
+
+    #[test]
+    fn a_group_changed_by_super_space_updates_the_chip() {
+        let mut rig = with_two_layouts(Rig::new(unreachable()));
+        // Super+Space is the compositor's: the lock hears only the new group and name.
+        rig.screen.group(&mut rig.shell, Some(1), None);
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("Italian".into()));
+        let (ui, card) = card_ui(&rig);
+        assert!(matches!(&ui.widget(card.chip).kind, Kind::Button(text) if text == "Italian"));
+        assert!(rig.shell.groups.is_empty(), "the lock asked for nothing");
+        // And it is the group restored to, after the one at the request.
+        rig.report(Report::Event(Event::Unlock));
+        assert_eq!(rig.shell.groups, [0]);
+    }
+
+    #[test]
+    fn a_refused_bind_leaves_the_chip_a_label_and_the_lock_locks() {
+        let shell = Fake {
+            refuse_bind: true,
+            ..Fake::default()
+        };
+        let mut rig = Rig::locked_with(Rig::with(unreachable(), shell, Aids::none()));
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("English (US)".into()));
+        let (ui, card) = card_ui(&rig);
+        assert!(matches!(&ui.widget(card.chip).kind, Kind::Label(text) if text == "English (US)"));
+        click(&mut rig, |c| c.chip);
+        assert!(rig.shell.groups.is_empty());
+        assert_eq!(rig.shell.failed, None);
+        assert!(rig.screen.machine().is_some_and(Machine::is_locked));
+    }
+
+    #[test]
+    fn the_chip_change_is_announced_politely() {
+        let mut rig = with_two_layouts(Rig::new(unreachable()));
+        click(&mut rig, |c| c.chip);
+        rig.screen.group(&mut rig.shell, Some(1), None);
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("Italian".into()));
+        let (ui, _) = card_ui(&rig);
+        assert_eq!(ui.announcement(), Some(("Italian", Priority::Polite)));
+    }
+
+    /// Super+Alt+A as Sal hands it to the lock.
+    fn super_alt_a() -> (Key, KeyModifiers) {
+        let mut modifiers = KeyModifiers::default();
+        modifiers.alt = true;
+        modifiers.logo = true;
+        (Key::Text("a".into()), modifiers)
+    }
+
+    fn press(rig: &mut Rig, surface: u32, (key, modifiers): (Key, KeyModifiers)) -> bool {
+        rig.screen.pressed(&mut rig.shell, surface, &key, modifiers)
+    }
+
+    fn escape() -> (Key, KeyModifiers) {
+        (Key::Escape, KeyModifiers::default())
+    }
+
+    /// A rig whose menu has the three rows, on a memory backend: never the real dconf.
+    fn with_aids(on: &[Aid]) -> Rig {
+        let backend = gio::memory_settings_backend_new();
+        let aids = Aids::from(
+            Some(&crate::aids::tests::source(&crate::aids::AIDS)),
+            Some(&backend),
+        );
+        for aid in on {
+            aids.set(*aid, true).expect("written");
+        }
+        Rig::locked_with(Rig::with(unreachable(), Fake::default(), aids))
+    }
+
+    #[test]
+    fn super_alt_a_opens_the_menu_and_types_nothing_into_the_field() {
+        // From the card's surface and from another output's.
+        for surface in [1, 2] {
+            let mut rig = Rig::locked(unreachable());
+            assert!(press(&mut rig, surface, super_alt_a()), "taken");
+            let (ui, card) = card_ui(&rig);
+            assert!(ui.is_visible(card.menu), "from surface {surface}");
+            assert_eq!(ui.password_text(card.field), Some(""), "nothing typed");
+        }
+    }
+
+    #[test]
+    fn escape_closes_the_menu_and_returns_focus_to_its_opener() {
+        glib::MainContext::new()
+            .with_thread_default(|| {
+                let mut rig = with_aids(&[]);
+                let (_, card) = card_ui(&rig);
+                assert_eq!(card_ui(&rig).0.focus(), Some(card.field), "the field at lock");
+                assert!(press(&mut rig, 2, super_alt_a()));
+                assert_eq!(card_ui(&rig).0.focus(), card.rows[0], "the first row");
+                assert!(press(&mut rig, 1, escape()));
+                let (ui, _) = card_ui(&rig);
+                assert!(!ui.is_visible(card.menu));
+                assert_eq!(ui.focus(), Some(card.field), "back to the field");
+                // Opened by its button, it gives the focus back to the button.
+                let (surface, _) = rig.screen.card().expect("a card");
+                rig.shell
+                    .ui_mut(surface)
+                    .expect("ui")
+                    .set_focus(Some(card.menu_button));
+                click(&mut rig, |c| c.menu_button);
+                assert!(card_ui(&rig).0.is_visible(card.menu));
+                assert!(press(&mut rig, 1, escape()));
+                assert_eq!(card_ui(&rig).0.focus(), Some(card.menu_button));
+                assert!(!press(&mut rig, 1, escape()), "a closed menu takes no Escape");
+            })
+            .expect("the context");
+    }
+
+    #[test]
+    fn the_menu_rows_are_switches_with_names_and_states() {
+        glib::MainContext::new()
+            .with_thread_default(|| {
+                let rig = with_aids(&[Aid::Magnifier]);
+                let (ui, card) = card_ui(&rig);
+                let rows: Vec<_> = card
+                    .rows
+                    .iter()
+                    .map(|row| match &ui.widget(row.expect("a row")).kind {
+                        Kind::Switch { label, active, .. } => (label.clone(), *active),
+                        _ => panic!("not a switch"),
+                    })
+                    .collect();
+                assert_eq!(
+                    rows,
+                    [
+                        ("High contrast".to_owned(), false),
+                        ("Large text".to_owned(), false),
+                        ("Magnifier".to_owned(), true),
+                    ]
+                );
+            })
+            .expect("the context");
+    }
+
+    #[test]
+    fn a_menu_row_writes_its_key() {
+        glib::MainContext::new()
+            .with_thread_default(|| {
+                let mut rig = with_aids(&[]);
+                let (surface, card) = rig.screen.card().expect("a card");
+                for (at, aid) in crate::aids::AIDS.into_iter().enumerate() {
+                    let row = card.rows[at].expect("a row");
+                    rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
+                    rig.screen.toggled(&mut rig.shell, surface, row);
+                    assert_eq!(rig.screen.aids.get(aid), Some(true), "{aid:?}");
+                }
+                // High contrast restyles every lock surface at once.
+                let high = look::theme(athanor_style::variant::Variant::LightHc);
+                for (_, ui) in &rig.shell.uis {
+                    assert_eq!(ui.theme.background, high.background);
+                }
+            })
+            .expect("the context");
+    }
+
+    #[test]
+    fn the_menu_never_takes_the_accent() {
+        use athanor_style::variant::Variant;
+        let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
+        for variant in [Variant::Light, Variant::Dark, Variant::LightHc, Variant::DarkHc] {
+            let face = Face::new(variant, None);
+            let shown = Shows {
+                aids: &rows,
+                ..shows(Badge::Check, None)
+            };
+            let (ui, _) = lock_ui(&face, Some(shown), None);
+            // The factory accent of the variant, whatever the user chose (LP14).
+            assert_eq!(ui.theme.accent, look::theme(variant).accent, "{variant:?}");
+            assert_eq!(
+                ui.theme.accent.0,
+                look::palette(variant).acc,
+                "{variant:?}: the factory accent"
             );
-            let card = widgets.card.expect("a card");
-            card::show_power(&mut ui, &card, Some(Power::Restart));
-            let (width, height) = ui.layout();
-            eprintln!("{wide}: {width}x{height}");
-            assert!(width <= 640.0 && height <= 480.0, "{wide}: {width}x{height}");
+        }
+    }
+
+    fn label_text(ui: &Ui, id: WidgetId) -> Option<String> {
+        ui.is_visible(id).then(|| label(ui, id))
+    }
+
+    #[test]
+    fn the_status_shows_the_level_and_connected_only() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::Status(Status {
+            battery: Some(72),
+            network: Some(true),
+        }));
+        let (ui, card) = card_ui(&rig);
+        assert_eq!(label_text(ui, card.battery).as_deref(), Some("Battery 72%"));
+        assert_eq!(label_text(ui, card.network).as_deref(), Some("Connected"));
+        let top_start = rig.screen.shown[0].widgets.top_start;
+        assert_eq!(ui.widget(top_start).children, [card.battery, card.network], "nothing more");
+    }
+
+    #[test]
+    fn no_battery_hides_the_battery() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::Status(Status {
+            battery: None,
+            network: Some(false),
+        }));
+        let (ui, card) = card_ui(&rig);
+        assert_eq!(label_text(ui, card.battery), None);
+        assert_eq!(label_text(ui, card.network).as_deref(), Some("Not connected"));
+    }
+
+    #[test]
+    fn no_answer_hides_the_status() {
+        let mut rig = Rig::locked(unreachable());
+        let (ui, card) = card_ui(&rig);
+        assert_eq!(label_text(ui, card.battery), None);
+        assert_eq!(label_text(ui, card.network), None, "never Not connected");
+        rig.report(Report::Status(Status::default()));
+        let (ui, card) = card_ui(&rig);
+        assert_eq!(label_text(ui, card.network), None);
+    }
+
+    #[test]
+    fn the_status_is_on_the_primary_output_only() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::Status(Status {
+            battery: Some(50),
+            network: Some(true),
+        }));
+        assert_eq!(rig.screen.card().map(|(surface, _)| surface), Some(1));
+        let other = &rig.screen.shown[1].widgets;
+        let ui = rig.shell.ui(2).expect("ui");
+        assert!(ui.widget(other.top_start).children.is_empty(), "no status on output 2");
+        // The card that moves with its output takes the status with it.
+        rig.screen.closed(&mut rig.shell, 1);
+        let (ui, card) = card_ui(&rig);
+        assert_eq!(label_text(ui, card.battery).as_deref(), Some("Battery 50%"));
+    }
+
+    #[test]
+    fn tab_order_is_field_chip_menu_status_free_power() {
+        let mut rig = with_two_layouts(Rig::new(unreachable()));
+        let (surface, card) = rig.screen.card().expect("a card");
+        let ui = rig.shell.ui_mut(surface).expect("ui");
+        assert_eq!(ui.focus(), Some(card.field), "the field at lock");
+        let forward = [card.chip, card.menu_button, card.suspend, card.restart, card.power_off];
+        for expected in forward {
+            ui.key(Key::Tab);
+            assert_eq!(ui.focus(), Some(expected));
+        }
+        for expected in forward.iter().rev().skip(1).chain([&card.field]) {
+            ui.key(Key::BackTab);
+            assert_eq!(ui.focus(), Some(*expected));
         }
     }
 }

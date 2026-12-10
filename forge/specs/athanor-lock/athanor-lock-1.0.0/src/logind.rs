@@ -22,6 +22,11 @@
 //! nothing: a reply awaited on a connection whose streams the same task drains can stall behind
 //! them (issue #1035). The trust state is asked on a third, whose answer may take as long as
 //! the update service's start, and is awaited beside the loop's work, never before it.
+//!
+//! The status of LP6, the battery's level and whether the network is connected, is read on a
+//! fourth, through `athanor-services`' read-only watchers, on this thread's runtime: no command
+//! channel exists, and no text but the level and the state reaches the main loop. A watcher ends
+//! only with its connection: the status then stops changing, and ends nothing else.
 
 use std::future::{poll_fn, Future};
 use std::io;
@@ -29,12 +34,15 @@ use std::pin::Pin;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use athanor_services::{battery, network};
 use athanor_trust_state::{
     state_reply, Badge, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH,
 };
 use athanor_unit::logind::our_session;
 use calloop::ping::Ping;
+use tokio::runtime::Handle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
 use zbus::export::futures_core::Stream;
 use zbus::export::ordered_stream::{self, OrderedStreamExt};
 use zbus::proxy::CacheProperties;
@@ -75,6 +83,18 @@ pub enum Report {
     PowerRefused(Power),
     /// The badge the trust state backs (LP6, amended 2026-11-28).
     Seal(Badge),
+    /// The battery and the network, at each change (LP6).
+    Status(Status),
+}
+
+/// What the lock shows of the battery and the network: the level and connected or not, each
+/// `None` while its service has not answered or is absent, and then hidden (LP6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// The battery's level, in whole percent; `None` without a present battery.
+    pub battery: Option<u8>,
+    /// Whether NetworkManager counts the machine connected.
+    pub network: Option<bool>,
 }
 
 /// The power actions of the lock screen, each logind's under its default polkit action for an
@@ -163,7 +183,7 @@ pub fn spawn(
                     return eprintln!("<3>athanor-lock: cannot start logind's runtime: {error}")
                 }
             };
-            match runtime.block_on(run(&address, &main, called)) {
+            match runtime.block_on(run(&address, &main, called, runtime.handle())) {
                 Ok(Some(fatal)) => {
                     main.send(Report::Event(Event::Fatal(fatal)));
                 }
@@ -202,6 +222,7 @@ async fn run(
     address: &str,
     main: &Main,
     mut called: UnboundedReceiver<Call>,
+    handle: &Handle,
 ) -> zbus::Result<Option<Fatal>> {
     let Some(query) =
         connect(zbus::connection::Builder::address(address).method_timeout(ASK)).await
@@ -213,6 +234,15 @@ async fn run(
     };
     // Without it the seal backs nothing; the lock itself does not need it.
     let trust = connect(zbus::connection::Builder::address(address)).await;
+    // Without it the status hides; the lock itself does not need it.
+    let mut status = connect(zbus::connection::Builder::address(address))
+        .await
+        .map(|connection| {
+            (
+                battery::level(handle, connection.clone()),
+                network::connected(handle, connection),
+            )
+        });
 
     let path = match our_session(&query).await? {
         Ok(path) => path,
@@ -266,6 +296,12 @@ async fn run(
                 Some(message) => Some(event(&message)?),
                 None => None,
             },
+            shown = status_changed(&mut status) => {
+                if !main.send(Report::Status(shown)) {
+                    return Ok(None);
+                }
+                continue;
+            }
             badge = answer(&mut seal) => {
                 seal = None;
                 if !main.send(Report::Seal(badge)) {
@@ -303,6 +339,33 @@ async fn run(
             return Ok(None);
         }
     }
+}
+
+/// The battery's and the network's watchers.
+type Watched = (watch::Receiver<Option<u8>>, watch::Receiver<Option<bool>>);
+
+/// The status at the next change of either watcher; never, without them or once one ended.
+async fn status_changed(watched: &mut Option<Watched>) -> Status {
+    let ended = match watched {
+        Some((battery, network)) => tokio::select! {
+            changed = battery.changed() => changed.is_err(),
+            changed = network.changed() => changed.is_err(),
+        },
+        None => return std::future::pending().await,
+    };
+    // A watcher ends only with its connection, which the logind connection's loss reports as
+    // fatal: nothing more is shown.
+    if ended {
+        *watched = None;
+        return std::future::pending().await;
+    }
+    watched
+        .as_mut()
+        .map(|(battery, network)| Status {
+            battery: *battery.borrow_and_update(),
+            network: *network.borrow_and_update(),
+        })
+        .unwrap_or_default()
 }
 
 /// A connection to the bus, or `None`, logged, when the bus cannot be reached.

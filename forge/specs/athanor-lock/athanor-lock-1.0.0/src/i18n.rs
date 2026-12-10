@@ -32,6 +32,11 @@ pub fn tr(msgid: &str) -> String {
     catalog().tr(msgid).to_string()
 }
 
+/// `msgid` translated, with `{key}` replaced by `value`.
+pub fn tr_with(msgid: &str, key: &str, value: &str) -> String {
+    tr(msgid).replace(&format!("{{{key}}}"), value)
+}
+
 /// Whether the lock's catalog is written right-to-left.
 pub fn is_rtl() -> bool {
     static RTL: OnceLock<bool> = OnceLock::new();

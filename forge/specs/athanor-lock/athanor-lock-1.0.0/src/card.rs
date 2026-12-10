@@ -1,10 +1,13 @@
 //! The widgets of the lock surface that carries the field (doc_lock_and_prompts.md, LP6): the
-//! seal at the top end edge, the card with the user's initial and name, the field, the layout's
-//! chip and the notice, and the power actions at the bottom, laid out as the greeter's screen
-//! on Sal lays out its own, so that the trusted surfaces look alike. The other lock surfaces
-//! show the time and the date (`screen::lock_ui`).
+//! status at the top start edge and the seal at the top end edge, the card with the user's
+//! initial and name, the field, the layout's chip, the accessibility menu and the notice, and
+//! the power actions at the bottom, laid out as the greeter's screen on Sal lays out its own,
+//! so that the trusted surfaces look alike. The other lock surfaces show the time and the date
+//! (`screen::lock_ui`).
 //!
-//! Suspend acts at once; Restart and Power Off ask in place first (LP6).
+//! Suspend acts at once; Restart and Power Off ask in place first (LP6). The chip switches to
+//! the seat's next layout where the compositor lets the lock switch it, and is a label
+//! otherwise. The accessibility menu is drawn in the card, since a lock surface takes no popup.
 
 use athanor_sal::{Align, FieldAidNames, IconTheme, Image, Kind, TextStyle, Ui, WidgetId, Wrap};
 use athanor_style::sal::{size, Step};
@@ -12,8 +15,9 @@ use athanor_style::variant::Variant;
 use athanor_trust_state::Badge;
 
 use crate::account::{one_line, Account, NAME_CHARS};
-use crate::i18n::tr;
-use crate::logind::Power;
+use crate::aids::{Aid, AIDS};
+use crate::i18n::{tr, tr_with};
+use crate::logind::{Power, Status};
 use crate::look;
 
 /// The icon theme the image ships for release 1.0, as the greeter's; the seal is ours, in
@@ -43,25 +47,18 @@ pub struct Face {
 impl Face {
     /// The face for `variant` and `account`, with the seal's icon looked up for each badge.
     pub fn new(variant: Variant, account: Option<Account>) -> Face {
-        let icons = IconTheme::system(ICON_THEME);
-        let symbolic = look::symbolic(variant);
-        let seals = [Badge::Check, Badge::Attention, Badge::Cross].map(|badge| {
-            let name = seal_icon(badge);
-            match icons.symbolic(name, SEAL_ICON, ICON_SCALE, &symbolic) {
-                Ok(image) => Some(image),
-                // A missing icon is a transparent pixel, logged: the seal keeps its place, and
-                // its words say what it backs.
-                Err(error) => {
-                    eprintln!("<4>athanor-lock: the icon {name} is missing: {error}");
-                    Image::from_rgba8(1, 1, vec![0; 4]).ok()
-                }
-            }
-        });
         Face {
             variant,
             account,
-            seals,
+            seals: seals(variant),
         }
+    }
+
+    /// The face in `variant`, its seal's icons drawn again in it: high contrast switched in
+    /// the accessibility menu restyles the lock at once (LP6).
+    pub fn restyle(&mut self, variant: Variant) {
+        self.variant = variant;
+        self.seals = seals(variant);
     }
 
     fn seal(&self, badge: Badge) -> Option<Image> {
@@ -73,6 +70,24 @@ impl Face {
         }
         .clone()
     }
+}
+
+/// The seal's icon for each badge in `variant`: Check, Attention, Cross.
+fn seals(variant: Variant) -> [Option<Image>; 3] {
+    let icons = IconTheme::system(ICON_THEME);
+    let symbolic = look::symbolic(variant);
+    [Badge::Check, Badge::Attention, Badge::Cross].map(|badge| {
+        let name = seal_icon(badge);
+        match icons.symbolic(name, SEAL_ICON, ICON_SCALE, &symbolic) {
+            Ok(image) => Some(image),
+            // A missing icon is a transparent pixel, logged: the seal keeps its place, and
+            // its words say what it backs.
+            Err(error) => {
+                eprintln!("<4>athanor-lock: the icon {name} is missing: {error}");
+                Image::from_rgba8(1, 1, vec![0; 4]).ok()
+            }
+        }
+    })
 }
 
 /// The seal's icon for `badge`, as the greeter's.
@@ -108,8 +123,19 @@ pub struct Card {
     pub field: WidgetId,
     /// The notice under the field.
     pub notice: WidgetId,
-    /// The chip naming the active keyboard layout.
+    /// The chip naming the active keyboard layout: a button that switches it, or a label where
+    /// the compositor does not let the lock switch it.
     pub chip: WidgetId,
+    /// The button that opens the accessibility menu.
+    pub menu_button: WidgetId,
+    /// The accessibility menu, hidden until opened.
+    pub menu: WidgetId,
+    /// The menu's switches, in the order of [`AIDS`]; `None` for a key the system lacks.
+    pub rows: [Option<WidgetId>; 3],
+    /// The battery's level, at the top start edge.
+    pub battery: WidgetId,
+    /// Whether the network is connected, at the top start edge.
+    pub network: WidgetId,
     /// The Suspend button.
     pub suspend: WidgetId,
     /// The Restart button.
@@ -133,6 +159,10 @@ pub enum Click {
     Ask(Power),
     /// Drop the question.
     Cancel,
+    /// The chip: the next layout.
+    Chip,
+    /// The accessibility menu's button.
+    Menu,
 }
 
 impl Card {
@@ -148,9 +178,43 @@ impl Card {
             asking.map(Click::Act)
         } else if widget == self.cancel {
             Some(Click::Cancel)
+        } else if widget == self.chip {
+            Some(Click::Chip)
+        } else if widget == self.menu_button {
+            Some(Click::Menu)
         } else {
             None
         }
+    }
+
+    /// The menu's row that `widget` is.
+    pub fn row(&self, widget: WidgetId) -> Option<Aid> {
+        AIDS.into_iter()
+            .zip(self.rows)
+            .find_map(|(aid, row)| (row == Some(widget)).then_some(aid))
+    }
+}
+
+/// What the card shows beside the face.
+pub struct Shows<'a> {
+    /// The seal's badge.
+    pub badge: Badge,
+    /// The active layout's name, once the compositor names it.
+    pub layout: Option<&'a str>,
+    /// Whether the chip switches the layout.
+    pub switchable: bool,
+    /// The battery and the network.
+    pub status: Status,
+    /// The menu's rows with their states.
+    pub aids: &'a [(Aid, bool)],
+}
+
+/// A row's name.
+pub fn aid_name(aid: Aid) -> String {
+    match aid {
+        Aid::HighContrast => tr("High contrast"),
+        Aid::LargeText => tr("Large text"),
+        Aid::Magnifier => tr("Magnifier"),
     }
 }
 
@@ -163,6 +227,15 @@ pub fn style(step: Step) -> TextStyle {
     }
 }
 
+/// An inline centred in `parent`, for widgets side by side.
+fn centred_line(ui: &mut Ui, parent: WidgetId) -> WidgetId {
+    let line = ui.add(parent, Kind::CenterBox);
+    ui.inline(line, [0.0, 0.0]);
+    let inner = ui.inline(line, [0.0, 0.0]);
+    ui.inline(line, [0.0, 0.0]);
+    inner
+}
+
 /// `kind` centred across `parent`, between two empty ends.
 pub fn centred(ui: &mut Ui, parent: WidgetId, kind: Kind) -> WidgetId {
     let line = ui.add(parent, Kind::CenterBox);
@@ -172,15 +245,21 @@ pub fn centred(ui: &mut Ui, parent: WidgetId, kind: Kind) -> WidgetId {
     id
 }
 
-/// Adds the card to `ui`: the seal into `top_end`, the inline at the end of the surface's top
-/// line, and the card and the power row under what `ui` holds. The field is insensitive.
+/// Adds the card to `ui`: the status into `top_start` and the seal into `top_end`, the inlines
+/// at the two ends of the surface's top line, and the card and the power row under what `ui`
+/// holds. The field is insensitive.
 pub fn add_card(
     ui: &mut Ui,
-    top_end: WidgetId,
+    (top_start, top_end): (WidgetId, WidgetId),
     face: &Face,
-    badge: Badge,
-    layout: Option<&str>,
+    shows: &Shows,
 ) -> Card {
+    let badge = shows.badge;
+    // Labels: the status is read, never a stop of Tab.
+    let battery = ui.add(top_start, Kind::Label(String::new()));
+    ui.set_text_style(battery, style(size::CAPTION));
+    let network = ui.add(top_start, Kind::Label(String::new()));
+    ui.set_text_style(network, style(size::CAPTION));
     let seal = face
         .seal(badge)
         .map(|image| ui.image(top_end, image, f32::from(SEAL_ICON), ""));
@@ -207,8 +286,31 @@ pub fn add_card(
     });
     let field = ui.trusted_password(column, &tr("Password"));
     ui.set_sensitive(field, false);
-    let chip = centred(ui, column, Kind::Label(String::new()));
+    // The chip and the menu's button share a line, and the menu's rows another, so that the card
+    // with its menu open still fits 640 by 480.
+    let line = centred_line(ui, column);
+    let chip = if shows.switchable {
+        let chip = ui.add(line, Kind::Button(String::new()));
+        ui.set_accessible_name(chip, Some(&tr("Change keyboard layout")));
+        chip
+    } else {
+        ui.add(line, Kind::Label(String::new()))
+    };
     ui.set_text_style(chip, style(size::CAPTION));
+    let menu_button = ui.add(line, Kind::Button(tr("Accessibility")));
+    let menu = ui.add(column, Kind::CenterBox);
+    ui.inline(menu, [0.0, 0.0]);
+    let menu_rows = ui.inline(menu, [0.0, 0.0]);
+    ui.inline(menu, [0.0, 0.0]);
+    let mut rows = [None; 3];
+    for (aid, active) in shows.aids {
+        if let Some(at) = AIDS.iter().position(|kept| kept == aid) {
+            if let Some(row) = rows.get_mut(at) {
+                *row = Some(ui.switch(menu_rows, &aid_name(*aid), *active));
+            }
+        }
+    }
+    ui.set_visible(menu, false);
     let notice = ui.add(column, Kind::Label(String::new()));
     let mut wrap = Wrap::default();
     wrap.max_width_chars = std::num::NonZeroU32::new(NOTICE_CHARS);
@@ -232,6 +334,11 @@ pub fn add_card(
         field,
         notice,
         chip,
+        menu_button,
+        menu,
+        rows,
+        battery,
+        network,
         suspend,
         restart,
         power_off,
@@ -244,7 +351,8 @@ pub fn add_card(
     if let (Some(id), Some(account)) = (card.name, &face.account) {
         set_fitted(ui, id, &account.name, NAME_CHARS);
     }
-    show_layout(ui, &card, layout);
+    show_layout(ui, &card, shows.layout);
+    show_status(ui, &card, shows.status);
     card
 }
 
@@ -285,11 +393,43 @@ pub fn show_seal(ui: &mut Ui, card: &Card, face: &Face, badge: Badge) {
 }
 
 /// The chip's text: the active layout's name on one line, hidden before the compositor names
-/// one.
+/// one. A chip that switches the layout is named for what it does, and the layout is its
+/// description.
 pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
     // Shown first, so that the chip is measured with the rest.
     ui.set_visible(card.chip, layout.is_some());
     set_fitted(ui, card.chip, layout.unwrap_or_default(), NOTICE_CHARS as usize);
+    if let Kind::Button(shown) = &ui.widget(card.chip).kind {
+        let shown = shown.clone();
+        ui.set_description(card.chip, Some(&shown));
+    }
+}
+
+/// The status: the battery's level and whether the network is connected, each hidden while
+/// its service has not answered, and never more (LP6).
+pub fn show_status(ui: &mut Ui, card: &Card, status: Status) {
+    ui.set_visible(card.battery, status.battery.is_some());
+    let level = status.battery.unwrap_or_default().to_string();
+    ui.set_text(card.battery, &tr_with("Battery {level}%", "level", &level));
+    ui.set_visible(card.network, status.network.is_some());
+    let network = if status.network == Some(true) {
+        tr("Connected")
+    } else {
+        tr("Not connected")
+    };
+    ui.set_text(card.network, &network);
+}
+
+/// Opens or closes the accessibility menu; open, its first row takes the focus.
+pub fn show_menu(ui: &mut Ui, card: &Card, open: bool) {
+    ui.set_visible(card.menu, open);
+    // The power row gives the open menu its height, so that the card still fits 640 by 480.
+    if let Some(row) = ui.widget(card.suspend).parent {
+        ui.set_visible(row, !open);
+    }
+    if let Some(first) = card.rows.iter().flatten().next().filter(|_| open) {
+        ui.set_focus(Some(*first));
+    }
 }
 
 /// The power row: the three actions, or the question of `asking` with its two answers, the
