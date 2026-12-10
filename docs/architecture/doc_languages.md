@@ -269,7 +269,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - The current read-only label (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#layout_chip`) is replaced.
   - The password field keeps its focus after a switch.
 - **No input method in the greeter.** Passwords are typed with XKB layouts only. The greeter's compositor runs no input-method client, so cosmic-comp#2702 cannot occur there.
-  - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1).
+  - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1). *Amended on 2026-12-10 (proposed, to be approved by the maintainer with the pull request that records it; #1591, P4):* the greeter drawn with Sal has no GTK, takes its text from xkb's compose state for the locale in its environment, and keeps the trusted password field off text-input-v3; `athanor-greeter-session` no longer exports the variable.
 
 **LN11. Input methods: framework and enablement.**
 
@@ -281,7 +281,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - When the engine list is not empty, `athanor-ime.service`, a user unit started by `athanor-session.target`, runs `ibus-daemon` in Wayland mode (`ibus start --type wayland`, which runs `ibus-wayland`) with the candidate panel. When the list becomes empty, the unit stops.
   - `ibus-wayland` and `ibus-panel` join the image.
 - **The environment.** When the unit is enabled, `athanor-session` exports `XMODIFIERS=@im=ibus` (XWayland), `QT_IM_MODULES="wayland;ibus"` and `QT_IM_MODULE=ibus`, as gnome-session does when ibus-daemon is present (`leader-main.c`, d3c610c1).
-  - While no engine is enabled, `athanor-session`, `athanor-greeter-session` and the user manager's environment (`50-athanor-desktop.conf`) set `GTK_IM_MODULE=simple`, so that GTK composes dead keys itself (section 1; maintainer decision, 2026-10-08). Until `athanor-ime.service` exists, the three set it unconditionally.
+  - While no engine is enabled, `athanor-session`, `athanor-greeter-session` and the user manager's environment (`50-athanor-desktop.conf`) set `GTK_IM_MODULE=simple`, so that GTK composes dead keys itself (section 1; maintainer decision, 2026-10-08). Until `athanor-ime.service` exists, the three set it unconditionally. *Amended on 2026-12-10 (proposed, to be approved by the maintainer with the pull request that records it; #1591, P4):* `athanor-greeter-session` no longer sets it, as its greeter has no GTK (LN10); the other two do.
   - With an engine enabled, the variable is not set, and GTK 3 and 4 use text-input-v3 through their `wayland` module, which outranks IBus's module (section 1); IBus composes dead keys.
     - At login, `athanor-session` does not export it when the engine list is not empty.
     - The unit's start runs `systemctl --user unset-environment GTK_IM_MODULE`; its stop runs `systemctl --user set-environment GTK_IM_MODULE=simple`.

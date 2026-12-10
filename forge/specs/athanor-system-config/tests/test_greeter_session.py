@@ -61,6 +61,12 @@ class GreeterSession(unittest.TestCase):
         self.assertEqual(env["LC_TIME"], "de_DE.UTF-8")
         self.assertEqual(env["LANGUAGE"], "it:en")
 
+    def test_no_gtk_input_method_module_is_chosen(self):
+        # The greeter draws with Sal, which composes dead keys from xkb's compose state for
+        # the locale, with no GTK in its tree (#1591, P4).
+        env = self.session_environment("LANG=en_US.UTF-8")
+        self.assertNotIn("GTK_IM_MODULE", env)
+
     def test_the_file_is_never_run(self):
         marker = Path(tempfile.mkdtemp()) / "ran"
         env = self.session_environment(
