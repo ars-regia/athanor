@@ -471,6 +471,7 @@ fn run_on(
         closing: Vec::new(),
         closed_popups: Vec::new(),
         reduced_motion: false,
+        space_code: None,
         layouts: layout::Layouts::default(),
         settled: Vec::new(),
         // Bound as the others; where the compositor withholds it, as athanor-sulphur does from a
@@ -658,6 +659,10 @@ pub struct Shell {
     closed_popups: Vec<OpenPopup<SurfaceId>>,
     /// Whether motions only fade ([`Shell::set_reduced_motion`]).
     reduced_motion: bool,
+    /// The keycode of the Space press that holds a widget, whose release activates it
+    /// ([`Ui::release_key`]): matched by keycode, so that a layout level such as AltGr's
+    /// `nobreakspace` at the release does not matter.
+    space_code: Option<u32>,
     /// The keymap's layout names and the effective group ([`Shell::keyboard_layout`]).
     layouts: layout::Layouts,
     /// The surfaces whose motion ended since [`Application::settled`] last ran.
@@ -747,6 +752,16 @@ impl Shell {
     pub fn report_next_frame(&mut self, id: SurfaceId) {
         if let Some(surface) = self.get_mut(id) {
             surface.report = true;
+        }
+    }
+
+    /// Lets go of a Space held on any surface: its release activates nothing. Where the keys
+    /// may go elsewhere before the release: another key or a button pressed, a dialog or a
+    /// menu opened, the release itself.
+    fn drop_space_holds(&mut self) {
+        self.space_code = None;
+        for surface in &mut self.surfaces {
+            surface.ui.space_held = None;
         }
     }
 
@@ -1076,6 +1091,7 @@ impl Shell {
             }
         }
         self.dialogs.opened(id, parent);
+        self.drop_space_holds();
         // The parent's menu or tooltip closes, since the parent takes no input, and the
         // pointer's press and hover on it end at the end of the turn.
         if self.popup.is_some_and(|p| p.parent == parent) {
@@ -1252,6 +1268,10 @@ impl Shell {
         match self.adopt(ui, Shown::Popup(popup), fractional, input, (false, false)) {
             Ok(id) => {
                 self.popup = Some(open);
+                // A menu takes the keys: a Space held elsewhere activates nothing at its release.
+                if menu {
+                    self.drop_space_holds();
+                }
                 Ok(id)
             }
             Err(error) => {
@@ -2955,6 +2975,7 @@ impl App {
     /// A button pressed on `id`. A press outside the open menu closes it and goes no further,
     /// as with GTK's popovers; a press on a window's title bar outside its buttons moves it.
     fn pointer_pressed(&mut self, id: SurfaceId, (x, y): (f32, f32), button: u32, serial: u32) {
+        self.shell.drop_space_holds();
         self.shell.grab.pressed(serial);
         self.shell.input_surface = Some(id);
         self.hide_tooltip();
@@ -3107,23 +3128,30 @@ impl App {
     /// Space released: the surface the keys go to activates the widget it was pressed on
     /// ([`Ui::release_key`]), with the press's serial for a popup the activation opens.
     fn space_released(&mut self) {
-        let Some(id) = self.key_receiver() else {
-            return;
-        };
-        self.shell.grab.repeat();
-        let event = self
-            .shell
-            .get_mut(id)
-            .and_then(|surface| surface.ui.release_key(Key::Text(" ".into())));
-        if event.is_some() {
+        let held = self
+            .key_receiver()
+            .filter(|&id| self.shell.ui(id).is_some_and(|ui| ui.space_held.is_some()));
+        if let Some(id) = held {
+            self.shell.grab.repeat();
+            let event = self
+                .shell
+                .get_mut(id)
+                .and_then(|surface| surface.ui.release_key(Key::Text(" ".into())));
+            // An activation may raise no event and still change the widgets, as a shortcut
+            // capture that starts recording or a submenu that slides in.
             self.changed(id, event);
+            self.shell.grab.key(None);
         }
-        self.shell.grab.key(None);
+        self.shell.drop_space_holds();
     }
 
     /// A key pressed, or `repeat`ed as it is held down: a repeat fires no accelerator, which
     /// acts once per press.
     fn key(&mut self, event: KeyEvent, repeat: bool) {
+        // Any key pressed lets go of a Space held, whoever takes the key; Space holds again
+        // below if a widget takes it.
+        self.shell.drop_space_holds();
+        let code = event.raw_code;
         if self.record(&event, true) {
             return;
         }
@@ -3199,8 +3227,10 @@ impl App {
         let accel = accel.filter(|_| !repeat);
         let before = surface.ui.focus();
         let event = surface.ui.press_key(key, accel);
+        let held = surface.ui.space_held.is_some();
         let after = surface.ui.focus();
         let tip = after.filter(|&w| surface.ui.tooltip(w).is_some());
+        self.shell.space_code = held.then_some(code);
         self.changed(id, event);
         // The keyboard focus shows its widget's tooltip as the pointer does.
         if after != before {
@@ -3666,7 +3696,7 @@ impl KeyboardHandler for App {
         _: u32,
         event: KeyEvent,
     ) {
-        if !self.record(&event, false) && matches!(event.keysym, Keysym::space | Keysym::KP_Space) {
+        if !self.record(&event, false) && self.shell.space_code == Some(event.raw_code) {
             self.space_released();
         }
     }

@@ -3454,6 +3454,8 @@ impl Ui {
     /// asks for its context menu; the middle button gives [`Event::MiddleClick`] on a widget
     /// that is not a field or a text area, which paste the primary selection instead.
     pub fn pointer_press(&mut self, x: f32, y: f32, button: PointerButton) -> Option<Event> {
+        // A button pressed lets go of a Space held: its release activates nothing.
+        self.space_held = None;
         let id = self.hit(x, y);
         match button {
             PointerButton::Primary => {
@@ -4524,6 +4526,51 @@ mod tests {
         ui.key(Key::Text(" ".into()));
         assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(button)));
         assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+    }
+
+    #[test]
+    fn a_click_lets_go_of_a_space_held() {
+        let (mut ui, [_, check, ..]) = space_targets();
+        ui.set_focus(Some(check));
+        ui.key(Key::Text(" ".into()));
+        let r = ui.widget(check).rect;
+        assert_eq!(ui.click(r.x + 1.0, r.y + 1.0), Some(Event::Toggled(check)));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "toggled once, not twice");
+        assert!(ui.is_active(check));
+    }
+
+    #[test]
+    fn space_starts_a_shortcut_capture_at_its_release() {
+        let mut ui = Ui::new("Capture", Theme::default(), false);
+        let capture = ui.shortcut_capture(Ui::ROOT, "Terminal", "Press the new shortcut", None);
+        ui.layout();
+        ui.set_focus(Some(capture));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert!(!ui.is_recording(capture), "not at the press");
+        // No event, and the widgets changed: the driver redraws all the same.
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+        assert!(ui.is_recording(capture));
+        assert_eq!(ui.space_held, None);
+    }
+
+    #[test]
+    fn space_slides_a_submenu_in_and_out_at_its_release() {
+        let mut ui = Ui::new("Menu", Theme::default(), false);
+        let menu = ui.add(Ui::ROOT, Kind::Menu);
+        let (item, page) = ui.submenu(menu, "Volume");
+        ui.menu_radio(page, "Low", true);
+        ui.layout();
+        let title = ui.widget(page).children[0];
+        ui.set_focus(Some(item));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert!(!ui.is_visible(page), "not at the press");
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+        assert!(ui.is_visible(page) && !ui.is_visible(menu));
+        assert_eq!(ui.focus(), Some(title));
+        // Space on the page's title, its Back entry, slides out again.
+        assert_eq!(space(&mut ui), None);
+        assert!(ui.is_visible(menu) && !ui.is_visible(page));
+        assert_eq!(ui.focus(), Some(item));
     }
 
     #[test]
