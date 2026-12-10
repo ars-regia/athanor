@@ -35,7 +35,8 @@ ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
 
-BIN=$ROOT/.scratch/shell-rig/target/release/athanor-a11y
+# The rig's output, as rig.sh names it.
+BIN=${ATHANOR_RIG_OUT:-$ROOT/.scratch/shell-rig}/target/release/athanor-a11y
 DATA=$ROOT/forge/specs/athanor-a11y/athanor-a11y-1.0.0/data
 DROPIN=/usr/lib/systemd/user/orca.service.d/athanor.conf
 SCHEMA=org.gnome.desktop.a11y.applications
