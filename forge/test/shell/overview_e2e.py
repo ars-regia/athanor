@@ -1,0 +1,262 @@
+#!/usr/bin/python3
+"""overview_e2e.py - athanor-overview under athanor-sulphur (doc_overview.md OV19 step 1 under
+section 9; #1587, PR 2). Run by `rig.sh overview-e2e` as RIG_HOLD of a scene under
+RIG_COMPOSITOR=athanor whose client is one test window (cc_window.py).
+
+The overview runs as athanor-overview.service from /usr/bin/athanor-overview (in-unit.sh), so the
+compositor grants it its globals by the shipped allow-list line, and is called on the session bus
+with gdbus. Each expectation is printed; the script exits 1 if one fails.
+
+- It owns os.athanor.Overview1, and its WAYLAND_DEBUG trace binds athanor_workspace_manager_v1
+  with no protocol error (OV3, OV32).
+- Before a fake logind owns org.freedesktop.login1 every call is AccessDenied: a failed read of
+  the lock state counts as locked. With LockedHint false Show, Toggle and ShowApplication are
+  answered NotSupported until the surfaces come (decision D1), and a malformed app id
+  InvalidArgs (D5). With LockedHint true every call is AccessDenied, and the refusal is logged
+  at info (OV10, D4).
+- A second athanor-overview exits non-zero, since the name is taken, and the first keeps it.
+- No libvulkan is mapped into the process (OV30, acceptance item 9).
+- SIGTERM ends it with status 0.
+- Run again as rig-overview-ungranted.service, a unit with no line of the allow-list, it keeps
+  its name, answers every call Failed naming the globals it lacks, and ends with status 0.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+IN_UNIT = str(HERE / "in-unit.sh")
+OVERVIEW = "/out/bin/athanor-overview"
+TRACE = Path("/out/overview-e2e.trace")
+UNGRANTED_TRACE = Path("/out/overview-e2e-ungranted.trace")
+LOCKED = Path("/tmp/overview-e2e.locked")
+NAME = "os.athanor.Overview1"
+# logind as the overview reads it: the user's display session and its LockedHint, which is true
+# while LOCKED holds "true". It prints "ready" once it owns the name (switcher_e2e.py's).
+FAKE_LOGIND = """
+import sys
+from gi.repository import Gio, GLib
+SESSION = "/org/freedesktop/login1/session/c1"
+NODE = Gio.DBusNodeInfo.new_for_xml(
+    '<node><interface name="org.freedesktop.login1.User">'
+    '<property name="Display" type="(so)" access="read"/></interface>'
+    '<interface name="org.freedesktop.login1.Session">'
+    '<property name="LockedHint" type="b" access="read"/></interface></node>')
+bus = Gio.DBusConnection.new_for_address_sync(
+    "unix:path=/run/dbus/system_bus_socket",
+    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+    None, None)
+def get(_connection, _sender, _path, _interface, name):
+    if name == "Display":
+        return GLib.Variant("(so)", ("c1", SESSION))
+    with open(sys.argv[1], encoding="utf-8") as state:
+        return GLib.Variant("b", state.read().strip() == "true")
+bus.register_object("/org/freedesktop/login1/user/self", NODE.interfaces[0], None, get, None)
+bus.register_object(SESSION, NODE.interfaces[1], None, get, None)
+reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "RequestName", GLib.Variant("(su)", ("org.freedesktop.login1", 4)),
+                      GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, -1, None)
+if reply.unpack()[0] != 1:
+    raise SystemExit("org.freedesktop.login1 is owned by another process")
+print("ready", flush=True)
+GLib.MainLoop().run()
+"""
+BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, "athanor_workspace_manager_v1"')
+CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
+failures = []
+
+
+def expect(what, holds, detail=""):
+    print(("ok   " if holds else "FAIL ") + what)
+    if not holds:
+        failures.append(what)
+        if detail:
+            print("     " + str(detail), file=sys.stderr)
+
+
+def call(method, *args):
+    """Calls the overview: its return code and stderr, which names the D-Bus error."""
+    run = subprocess.run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            NAME,
+            "--object-path",
+            "/os/athanor/Overview1",
+            "--method",
+            f"{NAME}.{method}",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return run.returncode, run.stderr.strip()
+
+
+def every_call_is(error, also=""):
+    """Whether every method answers the D-Bus error `error`, its text holding `also`."""
+    answers = [call(*c) for c in CALLS]
+    held = all(
+        code != 0 and f"org.freedesktop.DBus.Error.{error}" in text and also in text
+        for code, text in answers
+    )
+    return held, answers
+
+
+def owned():
+    run = subprocess.run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.DBus",
+            "--object-path",
+            "/org/freedesktop/DBus",
+            "--method",
+            "org.freedesktop.DBus.NameHasOwner",
+            NAME,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return "true" in run.stdout
+
+
+def until(holds, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if holds():
+            return True
+        time.sleep(0.1)
+    return holds()
+
+
+def text(path):
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def start(unit, trace):
+    env = dict(os.environ, WAYLAND_DEBUG="1")
+    with trace.open("w", encoding="utf-8") as out:
+        return subprocess.Popen(
+            [IN_UNIT, unit, OVERVIEW], env=env, stdout=subprocess.DEVNULL, stderr=out
+        )
+
+
+def stop(overview, what):
+    overview.terminate()
+    try:
+        code = overview.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        overview.kill()
+        code = overview.wait(timeout=10)
+    expect(f"{what} ends with status 0 at SIGTERM", code == 0, code)
+    # What the unit's ExecStopPost does after a clean stop: the run leaves the crash-loop record.
+    subprocess.run(
+        [OVERVIEW, "--record-exit"],
+        env=dict(os.environ, SERVICE_RESULT="success"),
+        check=False,
+        timeout=10,
+    )
+    until(lambda: not owned(), 5)
+
+
+def main():
+    overview = start("athanor-overview.service", TRACE)
+    expect("the overview owns os.athanor.Overview1", until(owned, 15))
+    bound = until(lambda: BIND.search(text(TRACE)), 10)
+    trace = text(TRACE)
+    expect(
+        "its trace binds athanor_workspace_manager_v1 with no protocol error",
+        bound and not re.search(r"wl_display@1\.error\(", trace),
+        re.findall(r"wl_display@1\.error\(.*", trace),
+    )
+    held, answers = every_call_is("AccessDenied")
+    expect(
+        "without logind every call is refused: a failed read counts as locked",
+        held,
+        answers,
+    )
+
+    LOCKED.write_text("false", encoding="utf-8")
+    logind = subprocess.Popen(
+        ["python3", "-c", FAKE_LOGIND, str(LOCKED)], stdout=subprocess.PIPE, text=True
+    )
+    expect(
+        "the fake logind owns org.freedesktop.login1",
+        logind.stdout.readline().strip() == "ready",
+    )
+    held, answers = every_call_is("NotSupported", "not built")
+    expect(
+        "unlocked, every call is answered NotSupported until the surfaces come",
+        held,
+        answers,
+    )
+    code, error = call("ShowApplication", "'../org.example.App'")
+    expect(
+        "a malformed app id is InvalidArgs",
+        code != 0 and "org.freedesktop.DBus.Error.InvalidArgs" in error,
+        (code, error),
+    )
+
+    LOCKED.write_text("true", encoding="utf-8")
+    held, answers = every_call_is("AccessDenied", "locked")
+    expect("with LockedHint true every call is refused", held, answers)
+    expect(
+        "each refusal is logged at info",
+        len(
+            re.findall(r"(INFO|<6>).*the session is locked; the call is refused", text(TRACE))
+        )
+        >= 6,
+        text(TRACE)[-2000:],
+    )
+    LOCKED.write_text("false", encoding="utf-8")
+
+    second = subprocess.run(
+        [IN_UNIT, "athanor-overview.service", OVERVIEW],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    expect(
+        "a second overview exits non-zero and the first keeps the name",
+        second.returncode != 0 and owned() and overview.poll() is None,
+        (second.returncode, second.stderr[-1000:]),
+    )
+
+    maps = Path(f"/proc/{overview.pid}/maps").read_text(
+        encoding="utf-8", errors="replace"
+    )
+    expect("no libvulkan is mapped", "libvulkan" not in maps)
+    expect("the overview still runs", overview.poll() is None)
+    stop(overview, "the overview")
+
+    ungranted = start("rig-overview-ungranted.service", UNGRANTED_TRACE)
+    expect(
+        "without its line of the allow-list it still owns os.athanor.Overview1",
+        until(owned, 15),
+    )
+    held, answers = every_call_is("Failed", "athanor_workspace_manager_v1")
+    expect(
+        "without its line every call is Failed, naming the globals it lacks",
+        held,
+        answers,
+    )
+    expect("without its line it does not crash", ungranted.poll() is None)
+    stop(ungranted, "the ungranted overview")
+
+    logind.terminate()
+    logind.wait(timeout=10)
+
+
+main()
+sys.exit(1 if failures else 0)
