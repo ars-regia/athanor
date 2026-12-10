@@ -2228,7 +2228,7 @@ toolkit-clipboard)
 toolkit-space)
     # #1578: Space from wtype's keyboard activates a check of the gallery at its release, once
     # however long it is held, and the shortcut capture, whose activation raises no event,
-    # still reaches the accessibility bus (toolkit_space_check.py).
+    # still reaches the accessibility bus, as a menu that Space opens (toolkit_space_check.py).
     require athanor-sal-gallery build-toolkit
     in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=4 \
         RIG_HOLD="python3 /repo/forge/test/shell/toolkit_space_check.py" \

@@ -6,7 +6,10 @@ page, in English:
 - Space held down on the check "Option one" for longer than the key's repeat delay leaves it
   checked; its release unchecks it, with one change of the state and no more;
 - Space pressed and released on the shortcut capture starts its recording, which raises no
-  event of its own: its prompt is announced all the same, so the window took the activation.
+  event of its own: its prompt is announced all the same, so the window took the activation;
+- Space on the page toggle "Menus" shows its page, and Space on its button "Open a menu" opens
+  the menu, which stays open: the popup's grab names the serial of Space's release, which a
+  compositor that refuses it answers by dismissing the popup at once.
 
 The focus moves through AT-SPI (`grab_focus`); only the keys come from the keyboard.
 """
@@ -24,6 +27,9 @@ APP = "athanor-sal-gallery"
 CHECK = ("check box", "Option one")
 CAPTURE = ("button", "Open a terminal: Super+T")
 PROMPT = "Press the new shortcut"
+PAGE = ("toggle button", "Menus")
+MENU_BUTTON = ("push button", "Open a menu")
+MENU_ITEM = ("menu item", "New window")
 # Longer than any key repeat delay the compositor sets, so that a repeat would show.
 HOLD_MS = 1500
 TIMEOUT = 10
@@ -58,6 +64,44 @@ def focus(Atspi, GLib, node):
     return pump(
         GLib, TIMEOUT, lambda: node.get_state_set().contains(Atspi.StateType.FOCUSED)
     )
+
+
+def space():
+    """Presses and releases Space; whether wtype succeeded."""
+    return subprocess.run([*wtype(), "-k", "space"], check=False).returncode == 0
+
+
+def menu_on_space(Atspi, GLib, app):
+    """Space shows the menus page from its toggle and opens the menu from its button, which stays
+    open; the failures."""
+    showing = Atspi.StateType.SHOWING
+
+    def shown(role_name):
+        node = descendant(app, *role_name)
+        return node if node is not None and node.get_state_set().contains(showing) else None
+
+    page = descendant(app, *PAGE)
+    if page is None or not focus(Atspi, GLib, page):
+        return [f"{PAGE} missing or did not take the focus"]
+    if not space():
+        return ["wtype failed on Space"]
+    if not pump(GLib, TIMEOUT, lambda: shown(MENU_BUTTON) is not None):
+        return [f"Space on {PAGE} did not show {MENU_BUTTON}"]
+    if not focus(Atspi, GLib, shown(MENU_BUTTON)):
+        return [f"{MENU_BUTTON} did not take the focus"]
+    if not space():
+        return ["wtype failed on Space"]
+    failures = []
+    if not pump(GLib, TIMEOUT, lambda: shown(MENU_ITEM) is not None):
+        failures.append(f"Space on {MENU_BUTTON} opened no menu with {MENU_ITEM}")
+    else:
+        # A popup whose grab the compositor refuses is dismissed at once.
+        pump(GLib, 1, lambda: False)
+        if shown(MENU_ITEM) is None:
+            failures.append(f"the menu Space opened from {MENU_BUTTON} closed by itself")
+    if subprocess.run([*wtype(), "-k", "Escape"], check=False).returncode != 0:
+        failures.append("wtype failed on Escape")
+    return failures
 
 
 def main():
@@ -119,6 +163,8 @@ def main():
     # The capture records the next key: Escape stops it and keeps the shortcut it had.
     if subprocess.run([*wtype(), "-k", "Escape"], check=False).returncode != 0:
         failures.append("wtype failed on Escape")
+
+    failures += menu_on_space(Atspi, GLib, app)
 
     for line in failures:
         print(f"FAIL {line}", file=sys.stderr)
