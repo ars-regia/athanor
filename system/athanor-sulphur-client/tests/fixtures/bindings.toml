@@ -13,6 +13,8 @@ mute = "my-mute"
 lock_screen = "true"
 screen_reader = "true"
 rocket = "not a system action"
+# A carriage return and an escape are no NUL: the compositor runs them.
+home_folder = "nautilus\r"
 
 # Rebinds Super+t, spelled otherwise.
 [[binding]]
@@ -42,6 +44,28 @@ system = "terminal"
 keys = "Super+n"
 action = "close"
 colour = "red"
+
+# A description that is not a string is skipped, the binding kept.
+[[binding]]
+keys = "Super+d"
+action = "close"
+description = 3
+
+# Commands with a carriage return and an escape run.
+[[binding]]
+keys = "Super+e"
+action = "spawn"
+command = "foot\r"
+
+[[binding]]
+keys = "Super+x"
+action = "spawn"
+command = "a\u001bb"
+
+# A modifier named twice is named once.
+[[binding]]
+keys = "Super+Super+u"
+action = "close"
 
 # Shadowed by the earlier binding on the same keys.
 [[binding]]
@@ -86,3 +110,15 @@ action = "close"
 keys = "Super+w"
 action = "workspace"
 workspace = 0
+
+# Skipped: a system action with no default and no command of the user's, and a focus the
+# compositor does not carry out.
+[[binding]]
+keys = "Super+b"
+action = "system"
+system = "web_browser"
+
+[[binding]]
+keys = "Super+i"
+action = "focus"
+direction = "in"

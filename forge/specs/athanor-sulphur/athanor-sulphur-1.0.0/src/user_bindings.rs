@@ -488,11 +488,34 @@ mod tests {
         let (read, skipped) = parse(fixture).expect("the fixture");
         let (expected, none) = parse(clean).expect("its effective form");
         assert!(none.is_empty(), "{none:?}");
-        assert_eq!(skipped.len(), 12, "{skipped:?}");
+        assert_eq!(skipped.len(), 14, "{skipped:?}");
         assert_eq!(effective(&read), effective(&expected));
         // The protected keys keep their defaults, and the lock its own action.
         assert_eq!(action(&read, SUPER, Keysym::Escape), Some(Action::Lock));
         assert_eq!(action(&read, SUPER | ALT, Keysym::t), Some(Action::Reveal));
+    }
+
+    /// The system actions with a default action are those the client's copy binds by default:
+    /// the client's reader lists a user's `system` binding with neither a default nor a command
+    /// by that copy (`shortcuts::list`).
+    #[test]
+    fn the_systems_with_a_default_are_those_the_defaults_bind() {
+        let copy: Table = toml::from_str(OS13).expect("toml");
+        let mut bound: Vec<&str> = copy["binding"]
+            .as_array()
+            .expect("bindings")
+            .iter()
+            .filter_map(|binding| binding.get("system").and_then(Value::as_str))
+            .collect();
+        bound.sort_unstable();
+        bound.dedup();
+        let mut defaulted: Vec<&str> = SYSTEMS
+            .iter()
+            .filter(|(_, action)| action.is_some())
+            .map(|(name, _)| *name)
+            .collect();
+        defaulted.sort_unstable();
+        assert_eq!(bound, defaulted);
     }
 
     #[test]

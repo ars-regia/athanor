@@ -5,6 +5,7 @@ schema = 1
 [system_actions]
 terminal = "foot"
 mute = "my-mute"
+home_folder = "nautilus\r"
 
 [[binding]]
 keys = "Super+t"
@@ -27,4 +28,22 @@ system = "terminal"
 
 [[binding]]
 keys = "Super+n"
+action = "close"
+
+[[binding]]
+keys = "Super+d"
+action = "close"
+
+[[binding]]
+keys = "Super+e"
+action = "spawn"
+command = "foot\r"
+
+[[binding]]
+keys = "Super+x"
+action = "spawn"
+command = "a\u001bb"
+
+[[binding]]
+keys = "Super+u"
 action = "close"

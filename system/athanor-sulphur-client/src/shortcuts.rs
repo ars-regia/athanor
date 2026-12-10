@@ -556,6 +556,7 @@ pub struct Listed {
     /// The `[[binding]]` table checked: `keys` in canonical form, `action` with its argument
     /// under its own key, and an optional `description`.
     pub binding: Table,
+    /// Who put it in force; Settings names a default's holder from its action (SE15).
     pub origin: Origin,
     /// A key no binding of the user's takes, nor disables: OS13's `protected` and the terminal
     /// switches. Only a default is. This is not Settings' "reassigned but not removed" (SE15).
@@ -583,16 +584,19 @@ pub struct Listing {
     pub commands: Vec<(String, String)>,
 }
 
-/// The bindings in force and the user's system commands, read from `FILE` as the compositor
-/// reads it (`src/user_bindings.rs`), without the lock and writing nothing (SE15's conflict
+/// The bindings in force and the user's system commands, read from `FILE` by the compositor's
+/// rules (`src/user_bindings.rs#parse`), without the lock and writing nothing (SE15's conflict
 /// check). A user's binding comes first, the first on its keys alone; a default on keys the
 /// user bound or disabled is not listed. Skipped, each alone and logged: a key the file does not
 /// know, a field a binding does not know, a binding the grammar refuses, by key code, with no
-/// key or on a protected key, and the lock's or the screen reader's command or a name that is
-/// not a system action. A file `Store::read` refuses is an error and lists nothing.
-// shortcut: a key name xkbcommon does not know and an action Sulphur does not carry out are
-// listed, while the compositor skips them; the client links no xkbcommon. Upgrade if Settings
-// must hide them.
+/// key or on a protected key, a `focus` inwards or outwards, a `system` action with neither a
+/// default (OS13 binds every one that has) nor the user's command, and the lock's or the screen
+/// reader's command or a name that is not a system action. A file `Store::read` refuses is an
+/// error and lists nothing.
+// shortcut: a key name xkbcommon does not know, and an action of COSMIC's that Sulphur does not
+// carry out (`maximize`, `orientation` and the like), are listed while the compositor skips
+// them: the client links no xkbcommon and holds no list of Sulphur's actions. Upgrade if
+// Settings must hide them.
 pub fn list(store: &Store) -> Result<Listing, Error> {
     let mut file = store.read(FILE)?.unwrap_or_default();
     let os13 = os13();
@@ -605,7 +609,7 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
                 let checked = match (grammar::SYSTEMS.contains(&name.as_str()), line.as_str()) {
                     (false, _) => Err("not a system action".to_owned()),
                     (true, _) if grammar::KEPT_SYSTEMS.contains(&name.as_str()) => Err("not the user's to replace".to_owned()),
-                    (true, Some(line)) => grammar::command(line).map(|()| line.to_owned()),
+                    (true, Some(line)) => grammar::runnable(line).map(|()| line.to_owned()),
                     (true, None) => Err("not a command line".to_owned()),
                 };
                 match checked {
@@ -621,7 +625,7 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
         None => {}
         Some(Value::Array(entries)) => {
             for (at, entry) in entries.iter().enumerate() {
-                match listed(entry, &os13.protected) {
+                match listed(entry, &os13, &listing.commands) {
                     Ok(binding) => {
                         let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default().to_owned();
                         if binding.get("action").and_then(Value::as_str) == Some("disable") {
@@ -653,13 +657,24 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
     Ok(listing)
 }
 
-/// One `[[binding]]` entry of the user's as `list` takes it, its unknown fields left out.
-fn listed(entry: &Value, protected: &[String]) -> Result<Table, String> {
+/// One `[[binding]]` entry of the user's as `list` takes it, its unknown fields left out;
+/// `commands` are the user's system commands.
+fn listed(entry: &Value, os13: &Os13, commands: &[(String, String)]) -> Result<Table, String> {
     let table = entry.as_table().ok_or("not a table")?;
-    let binding = grammar::fields(table)?;
+    let binding = grammar::fields(table, grammar::Check::Read)?;
     let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default();
     for field in table.keys().filter(|field| !binding.contains_key(field.as_str())) {
-        tracing::warn!("{FILE}: {keys}: the field {field} is not known and is skipped");
+        tracing::warn!("{FILE}: {keys}: the field {field} is skipped");
+    }
+    let text = |key: &str| binding.get(key).and_then(Value::as_str);
+    if text("action") == Some("focus") && matches!(text("direction"), Some("in" | "out")) {
+        return Err(format!("{keys}: focus in or out is not carried out by the compositor"));
+    }
+    if let (Some("system"), Some(system)) = (text("action"), text("system")) {
+        let defaulted = os13.defaults.iter().any(|default| default.get("system").and_then(Value::as_str) == Some(system));
+        if !defaulted && !commands.iter().any(|(name, _)| name == system) {
+            return Err(format!("{keys}: {system} has no command"));
+        }
     }
     if binding.contains_key("keycode") {
         return Err(format!("{keys}: a binding by key code"));
@@ -667,7 +682,7 @@ fn listed(entry: &Value, protected: &[String]) -> Result<Table, String> {
     if grammar::keyless(keys) {
         return Err(format!("{keys}: no key"));
     }
-    if grammar::protected(keys, protected) {
+    if grammar::protected(keys, &os13.protected) {
         return Err(format!("{keys}: a protected key"));
     }
     Ok(binding)
@@ -1277,7 +1292,7 @@ mod tests {
         assert_eq!((lock.origin, lock.protected), (Origin::Default, true));
         assert!(find(&listing, "Super+Alt+t").is_some_and(|reveal| reveal.protected));
         assert!(listing.commands.iter().all(|(name, _)| !grammar::KEPT_SYSTEMS.contains(&name.as_str())));
-        assert_eq!(listing.commands.len(), 2);
+        assert_eq!(listing.commands.len(), 3);
         fs::remove_dir_all(dir).expect("cleanup");
         fs::remove_dir_all(dir_clean).expect("cleanup");
     }
@@ -1308,6 +1323,20 @@ mod tests {
         set_command(&store, "terminal", None).expect("remove");
         let listing = list(&store).expect("list");
         assert_eq!((listing.bindings.len(), listing.commands.len()), (81, 0));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A link in place of the file is followed, as the compositor follows it; a writer still
+    /// refuses it.
+    #[test]
+    fn list_follows_a_link() {
+        let (dir, _) = listed_store("list-link", "schema = 1\n[[binding]]\nkeys = \"Super+t\"\naction = \"close\"\n");
+        let store = Store::at(dir.join("store"));
+        fs::create_dir(store.dir()).expect("store");
+        std::os::unix::fs::symlink(dir.join(FILE), store.dir().join(FILE)).expect("link");
+        let listing = list(&store).expect("list");
+        assert!(find(&listing, "Super+t").is_some_and(|listed| listed.origin == Origin::User));
+        assert!(matches!(unbind(&store, "Super+t"), Err(Error::Link { .. })));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 

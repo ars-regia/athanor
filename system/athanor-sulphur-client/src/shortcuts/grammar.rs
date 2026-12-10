@@ -117,6 +117,14 @@ pub(super) const ACTIONS: &[(&str, Argument)] = &[
     ("control_center", Argument::None),
 ];
 
+/// Who checks: a writer, which refuses what is not in the file's form, or a reader, which takes
+/// what the compositor's reader takes (`src/user_bindings.rs#row`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Check {
+    Write,
+    Read,
+}
+
 /// The modifiers, in the order the canonical form writes them.
 const MODIFIERS: [&str; 4] = ["Super", "Ctrl", "Alt", "Shift"];
 
@@ -124,6 +132,11 @@ const MODIFIERS: [&str; 4] = ["Super", "Ctrl", "Alt", "Shift"];
 /// Super, Ctrl, Alt, Shift, then the key, if any. A key is one character, written in lower
 /// case as COSMIC reads it, or a key symbol's name, of letters, digits and underscores.
 pub(super) fn keys(keys: &str) -> Result<String, String> {
+    canonical(keys, Check::Write)
+}
+
+/// `keys` as `keys` gives it; a reader takes a modifier named twice, as the compositor does.
+fn canonical(keys: &str, check: Check) -> Result<String, String> {
     let mut held = [false; 4];
     let mut key = None;
     for token in keys.split('+').map(str::trim) {
@@ -132,7 +145,7 @@ pub(super) fn keys(keys: &str) -> Result<String, String> {
             .zip(MODIFIERS)
             .find(|(_, m)| m.eq_ignore_ascii_case(token))
         {
-            if std::mem::replace(on, true) {
+            if std::mem::replace(on, true) && check == Check::Write {
                 return Err(format!("{keys:?} names {name} twice"));
             }
             continue;
@@ -214,10 +227,19 @@ pub(super) fn command(line: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A command line as the compositor runs it (`src/user_bindings.rs#command_line`): not empty and
+/// with no NUL. A writer checks `command` as well.
+pub(super) fn runnable(line: &str) -> Result<(), String> {
+    if line.trim().is_empty() || line.contains('\0') {
+        return Err("not a command line".to_owned());
+    }
+    Ok(())
+}
+
 /// One `[[binding]]` table checked, its keys in canonical form: `keys`, an optional `keycode`,
 /// `action` with its argument, an optional `description`, and no other field.
 pub(super) fn binding(table: &Table) -> Result<Table, String> {
-    let out = fields(table)?;
+    let out = fields(table, Check::Write)?;
     if let Some(other) = table.keys().find(|key| !out.contains_key(key.as_str())) {
         let written = out.get("keys").and_then(Value::as_str).unwrap_or_default();
         return Err(format!("{written}: {other} is not a field of a binding"));
@@ -225,15 +247,15 @@ pub(super) fn binding(table: &Table) -> Result<Table, String> {
     Ok(out)
 }
 
-/// The fields of one `[[binding]]` table that `binding` checks, each checked as it checks them;
-/// a field it does not know is left out, as a reader skips a key it does not know (ADR-0150
-/// point 3).
-pub(super) fn fields(table: &Table) -> Result<Table, String> {
+/// The fields of one `[[binding]]` table that `binding` checks, each checked as `check` asks; a
+/// field it does not know is left out, as a reader skips a key it does not know (ADR-0150
+/// point 3), and so is, for a reader, a `description` that is not a string.
+pub(super) fn fields(table: &Table, check: Check) -> Result<Table, String> {
     let mut out = Table::new();
     let Some(Value::String(written)) = table.get("keys") else {
         return Err("a binding without keys".to_owned());
     };
-    out.insert("keys".to_owned(), Value::String(self::keys(written)?));
+    out.insert("keys".to_owned(), Value::String(canonical(written, check)?));
     let Some(Value::String(name)) = table.get("action") else {
         return Err(format!("{written}: no action"));
     };
@@ -259,7 +281,11 @@ pub(super) fn fields(table: &Table) -> Result<Table, String> {
             let Some(Value::String(line)) = table.get("command") else {
                 return Err(format!("{written}: no command"));
             };
-            command(line).map_err(|why| format!("{written}: {why}"))?;
+            match check {
+                Check::Write => command(line),
+                Check::Read => runnable(line),
+            }
+            .map_err(|why| format!("{written}: {why}"))?;
             out.insert("command".to_owned(), Value::String(line.clone()));
         }
         Argument::Choice(key, choices) => {
@@ -288,6 +314,7 @@ pub(super) fn fields(table: &Table) -> Result<Table, String> {
         Some(Value::String(text)) => {
             out.insert("description".to_owned(), Value::String(text.clone()));
         }
+        Some(_) if check == Check::Read => {}
         Some(_) => return Err(format!("{written}: description is not a string")),
     }
     Ok(out)

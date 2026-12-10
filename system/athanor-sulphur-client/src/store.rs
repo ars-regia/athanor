@@ -129,7 +129,7 @@ impl Store {
     pub fn lock(&self) -> Result<Locked<'_>, Error> {
         self.create_dir()?;
         let path = self.dir.join(LOCK);
-        let file = open(&path, true)?
+        let file = open(&path, true, false)?
             .ok_or_else(|| Error::io(&path, io::Error::from(io::ErrorKind::NotFound)))?;
         let start = Instant::now();
         loop {
@@ -175,10 +175,15 @@ impl Store {
 
     /// The table of the file `name`, its `schema` checked; `None` when it is absent. It takes
     /// no lock and creates nothing: a writer replaces the file by a rename, so this read sees
-    /// one whole version of it; `Locked::read` is the same read under the lock.
+    /// one whole version of it. It follows a symbolic link, as Sulphur's readers do
+    /// (`src/xkb_config.rs#read`); `Locked::read`, the writers' read, refuses one.
     pub(crate) fn read(&self, name: &str) -> Result<Option<Table>, Error> {
+        self.read_file(name, true)
+    }
+
+    fn read_file(&self, name: &str, follow: bool) -> Result<Option<Table>, Error> {
         let path = self.file(name)?;
-        let Some(file) = open(&path, false)? else {
+        let Some(file) = open(&path, false, follow)? else {
             return Ok(None);
         };
         let mut text = String::new();
@@ -227,9 +232,10 @@ impl Locked<'_> {
         self.store
     }
 
-    /// The table of the file `name`, its `schema` checked; `None` when it is absent.
+    /// The table of the file `name`, its `schema` checked; `None` when it is absent. A
+    /// symbolic link is refused, since a rewrite would replace it with a file.
     pub fn read(&self, name: &str) -> Result<Option<Table>, Error> {
-        self.store.read(name)
+        self.store.read_file(name, false)
     }
 
     /// Reads the file `name`, or starts it with `schema` alone, applies `change` and replaces
@@ -258,21 +264,22 @@ impl Locked<'_> {
     }
 }
 
-/// Opens `path` without following a link and without blocking, so a FIFO or a device never
-/// hangs the writer; `create` makes an absent file, mode 0600. `None` when it is absent and
-/// not created.
-fn open(path: &Path, create: bool) -> Result<Option<File>, Error> {
+/// Opens `path` without blocking, so a FIFO or a device never hangs the writer, and without
+/// following a link unless `follow`; `create` makes an absent file, mode 0600. `None` when it is
+/// absent and not created.
+fn open(path: &Path, create: bool, follow: bool) -> Result<Option<File>, Error> {
+    let nofollow = if follow { 0 } else { libc::O_NOFOLLOW };
     let opened = OpenOptions::new()
         .read(true)
         .write(create)
         .create(create)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY)
+        .custom_flags(nofollow | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY)
         .open(path);
     let file = match opened {
         Ok(file) => file,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+        Err(err) if !follow && err.raw_os_error() == Some(libc::ELOOP) => {
             return Err(Error::Link {
                 path: path.to_owned(),
             })
