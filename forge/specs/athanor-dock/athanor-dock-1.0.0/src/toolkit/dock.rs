@@ -1,8 +1,7 @@
-//! The toolkit dock's surfaces (doc_bar.md, BR7), as `ui/` draws the GTK dock's: one layer
-//! surface per output, placed by `athanor_dock::placement::place`; the island with the
-//! openers, the favourites and the running applications; their menus; reordering by drag;
-//! intellihide. Its inputs are the GTK dock's: the layout's layers and the favourites file,
-//! watched live, the appearance, the installed applications and the compositor's windows;
+//! The dock's surfaces (doc_bar.md, BR7): one layer surface per output, placed by
+//! `athanor_dock::placement::place`; the island with the openers, the favourites and the
+//! running applications; their menus; reordering by drag; intellihide. Its inputs: the
+//! layout's layers and the favourites file, watched live, the appearance, the installed applications and the compositor's windows;
 //! under athanor-sulphur, also whether a window covers it. GLib's callbacks only queue a
 //! change, which `turn` applies with the shell in hand.
 

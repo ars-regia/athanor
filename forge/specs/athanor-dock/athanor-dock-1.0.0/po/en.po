@@ -8,45 +8,45 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../../../system/athanor-apps/src/entries.rs:89
-#: ../../../../system/athanor-apps/src/entries.rs:243
-#: ../../../../system/athanor-apps/src/entries.rs:245
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:249
+#: ../../../../system/athanor-apps/src/entries.rs:251
 msgid "Unknown application"
 msgstr "Unknown application"
 
-#: ../../../../system/athanor-apps/src/entries.rs:105
+#: ../../../../system/athanor-apps/src/entries.rs:111
 #, rust-format
 msgid "{app}: {title}"
 msgstr "{app}: {title}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:111
+#: ../../../../system/athanor-apps/src/entries.rs:117
 #, rust-format
 msgid "{app} ({count} windows)"
 msgstr "{app} ({count} windows)"
 
-#: ../../../../system/athanor-apps/src/entries.rs:121
-#: ../../../../system/athanor-apps/src/entries.rs:301
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:307
 msgid "Untitled window"
 msgstr "Untitled window"
 
-#: ../../../../system/athanor-apps/src/entries.rs:138
+#: ../../../../system/athanor-apps/src/entries.rs:144
 msgid "Launcher"
 msgstr "Launcher"
 
-#: ../../../../system/athanor-apps/src/entries.rs:139
+#: ../../../../system/athanor-apps/src/entries.rs:145
 msgid "Applications"
 msgstr "Applications"
 
-#: ../../../../system/athanor-apps/src/entries.rs:140
+#: ../../../../system/athanor-apps/src/entries.rs:146
 msgid "Workspaces"
 msgstr "Workspaces"
 
-#: ../../../../system/athanor-apps/src/entries.rs:190
+#: ../../../../system/athanor-apps/src/entries.rs:196
 #, rust-format
 msgid "{name} could not start"
 msgstr "{name} could not start"
 
-#: ../../../../system/athanor-apps/src/entries.rs:191
+#: ../../../../system/athanor-apps/src/entries.rs:197
 msgid "The reason is in the system journal."
 msgstr "The reason is in the system journal."
 
@@ -55,40 +55,40 @@ msgid "Running applications"
 msgstr "Running applications"
 
 #: ../../../../system/athanor-apps/src/row.rs:160
-#: ../../../../system/athanor-apps/src/sal.rs:163
+#: ../../../../system/athanor-apps/src/sal.rs:164
 msgid "Running"
 msgstr "Running"
 
 #: ../../../../system/athanor-apps/src/row.rs:388
-#: ../../../../system/athanor-apps/src/sal.rs:303
+#: ../../../../system/athanor-apps/src/sal.rs:307
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
 #: ../../../../system/athanor-apps/src/row.rs:392
-#: ../../../../system/athanor-apps/src/sal.rs:314
+#: ../../../../system/athanor-apps/src/sal.rs:318
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
 
 #: ../../../../system/athanor-apps/src/row.rs:419
-#: ../../../../system/athanor-apps/src/sal.rs:331
+#: ../../../../system/athanor-apps/src/sal.rs:335
 msgid "Open"
 msgstr "Open"
 
 #: ../../../../system/athanor-apps/src/row.rs:421
-#: ../../../../system/athanor-apps/src/sal.rs:333
+#: ../../../../system/athanor-apps/src/sal.rs:337
 msgid "New Window"
 msgstr "New Window"
 
-#: src/toolkit/dock.rs:326 src/toolkit/dock.rs:634 src/ui/surface.rs:292
+#: src/toolkit/dock.rs:451 src/toolkit/dock.rs:781
 msgid "Dock"
 msgstr "Dock"
 
-#: src/toolkit/dock.rs:579 src/ui/mod.rs:256
+#: src/toolkit/dock.rs:714
 msgid "Unpin from Dock"
 msgstr "Unpin from Dock"
 
-#: src/toolkit/dock.rs:581 src/ui/mod.rs:258
+#: src/toolkit/dock.rs:716
 msgid "Pin to Dock"
 msgstr "Pin to Dock"

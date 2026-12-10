@@ -1,6 +1,6 @@
 Screen reader on.
+Dock
 Launcher button
-Workspaces button
 COSMIC Settings collapsed button
 opens popup
 CC Window: cc-window-1 collapsed button
@@ -9,17 +9,23 @@ opens popup
 org.athanor.CcWindow2: cc-window-2 collapsed button
 Running
 opens popup
-Applications button
 Launcher button
-Workspaces button
 COSMIC Settings collapsed button
 opens popup
 CC Window: cc-window-1 collapsed button
 Running
 opens popup
+CC Window: cc-window-1 collapsed button
+Running
+opens popup
+CC Window
+menu
 cc-window-1 button
+Minimise cc-window-1 button
+Close cc-window-1 button
 New Window button
 Pin to Dock button
+Dock
 CC Window: cc-window-1 collapsed button
 Running
 opens popup

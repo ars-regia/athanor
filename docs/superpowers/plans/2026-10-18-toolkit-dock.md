@@ -103,7 +103,7 @@ GTK goes; GLib and GIO stay. The launch path (`launch.rs`: `gio::AppInfo`, `Desk
 ### Task 10: the switch
 
 - [ ] Before it starts: the revision of `doc_bar.md` that names the toolkit for the dock, approved by the maintainer.
-- [ ] The toolkit dock becomes `athanor-dock`; the GTK view, its `gtk` feature and the dock's GTK dependencies are deleted; the unit, the preset and the package are unchanged for the user.
+- [x] The toolkit dock becomes `athanor-dock`; the GTK view, its `gtk` feature and the dock's GTK dependencies are deleted; the unit, the preset and the package are unchanged for the user.
 - [ ] Check: `just check`; the rig's dock jobs and the dev VM's `dock-acceptance.sh` pass against the shipped dock.
 
 ## Follow-ups
