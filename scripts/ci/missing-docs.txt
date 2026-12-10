@@ -10,6 +10,7 @@ athanor-controls 10
 athanor-dock 27
 athanor-edid 0
 athanor-fuzz-entries 1
+athanor-greeter-ui 17
 athanor-i18n 3
 athanor-idle 65
 athanor-launcher 32

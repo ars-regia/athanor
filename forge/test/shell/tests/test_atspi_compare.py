@@ -744,7 +744,7 @@ class FieldAidTranslationTest(unittest.TestCase):
             lang = path.stem.rsplit("-", 1)[-1]
             if len(lang) != 2 or lang == "en":
                 continue
-            if path.name in compare.GTK_NON_ENGLISH_REFERENCES:
+            if path.name in compare.ENGLISH_AID_REFERENCES:
                 continue
             tree = json.loads(path.read_text(encoding="utf-8"))
             problems.extend(compare.untranslated_field_aid_problems(tree, path.name))

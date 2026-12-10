@@ -11,7 +11,7 @@ athanor-apps = { path = "../../../../system/athanor-apps", default-features = fa
 athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop"] }
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
-athanor-style = { path = "../../../../system/athanor-style", default-features = false }
+athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["gsettings"] }
 athanor-sal = { path = "../../../../system/athanor-sal" }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 gio = { workspace = true }
