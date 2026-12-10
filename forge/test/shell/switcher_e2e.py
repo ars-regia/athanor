@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """switcher_e2e.py - athanor-switcher under athanor-sulphur (doc_overview.md OV28 step 3; the
-acceptance of section 8, item 12). Run by `rig.sh switcher-e2e` as RIG_HOLD of a
-scene under RIG_COMPOSITOR=athanor whose client is the first of three test windows
+acceptance of section 8, item 12; OV21 and OV28 step 4). Run by `rig.sh switcher-e2e` as
+RIG_HOLD of two scenes under RIG_COMPOSITOR=athanor, Sulphur on a headless output, then with
+RIG_NESTED=1 nested in sway's window, whose client is the first of three test windows
 (cc_window.py); the switcher starts, then the other two open and are activated in turn, so
 that the order of use is 3, 2, 1.
 
@@ -19,11 +20,22 @@ cc-probe as rig-cc-probe.service. Each expectation is printed; the script exits 
 - The lock state, read from a fake logind on the rig's system bus (lock_e2e.py's address):
   before the fake owns org.freedesktop.login1 a call is refused, as a failed read counts as
   locked; with LockedHint true a call is refused and opens no card (OV24).
-- What it does not prove: a card held open by a held modifier, its AT-SPI rows, their selection
-  and focus, and the release. Alt held through wtype's virtual keyboard did not reach the card:
-  it closed as on a quick press. Proving them needs the nested scene's keyboard, sway's virtual
-  keyboard read by Sulphur as physical (lock_e2e.py, type_keys); the selection and focus at map
-  are proven by Sal's unit tests meanwhile.
+
+Alt held through wtype's virtual keyboard does not reach the card: it closes as on a quick
+press. So the keys run nested, where Sulphur reads sway's virtual keyboard as its own physical
+one (lock_e2e.py, SwayKeyboard), and Sulphur's own bindings make the calls:
+
+- Alt+Tab, a quick press, activates cc-window-2, the window used before; Alt+Shift+Tab, a quick
+  press, then activates the last of the order, cc-window-1 (OV24).
+- Alt held with Tab pressed twice, then released, activates the window two places back,
+  cc-window-3.
+
+With `--hold <command>...`, nested, the setup above is followed by Alt held and Tab: with the
+card open on cc-window-2, the command runs (`rig.sh atspi switcher` reads the AT-SPI tree), then
+Escape closes the card and Alt is released; the script exits with the command's code. With
+`--orca <transcript>`, nested, Orca's transcript of OV25 is recorded through orca_walk.py: Alt+Tab
+held, Tab, Shift+Tab, Escape; then Alt+Tab held, Tab, Alt released; then Alt+Tab held, Tab,
+Enter.
 """
 
 import json
@@ -35,11 +47,13 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+NESTED = bool(os.environ.get("RIG_NESTED"))
 IN_UNIT = str(HERE / "in-unit.sh")
 SWITCHER = "/out/bin/athanor-switcher"
 PROBE = "/out/bin/cc-probe"
 WINDOW = str(HERE / "cc_window.py")
-TRACE = Path("/out/switcher-e2e.trace")
+TRACE = Path(f"/out/{os.environ.get('RIG_TAG', 'switcher-e2e')}.trace")
 LOCKED = Path("/tmp/switcher-e2e.locked")
 # logind as the switcher reads it: the user's display session and its LockedHint, which is true
 # while LOCKED holds "true". It prints "ready" once it owns the name.
@@ -72,6 +86,8 @@ print("ready", flush=True)
 GLib.MainLoop().run()
 """
 NAME = "os.athanor.Switcher1"
+# Evdev codes of the keys pressed nested.
+ALT, SHIFT, TAB, ESCAPE, ENTER = 56, 42, 15, 1, 28
 failures = []
 
 
@@ -162,7 +178,8 @@ def layer_counts():
     return made, gone, errors
 
 
-def main():
+def start():
+    """The switcher, the fake logind and three windows used in the order 3, 2, 1."""
     # The switcher starts with cc-window-1 alone, so that it sees the next two open and
     # activated: its order of use is then 3, 2, 1 (OV23).
     env = dict(os.environ, WAYLAND_DEBUG="1")
@@ -189,6 +206,11 @@ def main():
     expect("three windows, cc-window-3 activated",
            len(windows()) == 3 and active() == "cc-window-3", windows())
 
+    return switcher, logind
+
+
+def by_gdbus(switcher):
+    """The calls as gdbus makes them: quick presses, 100 openings, and the lock."""
     code, error = call("Next")
     expect(
         "a quick press activates the window used before: cc-window-2",
@@ -226,12 +248,98 @@ def main():
     expect("while LockedHint is true a call is refused and opens no card",
            code != 0 and "locked" in error and layer_counts()[0] == made_before, (code, error))
     LOCKED.write_text("false", encoding="utf-8")
-    logind.terminate()
-    logind.wait(timeout=10)
-
-    switcher.terminate()
-    switcher.wait(timeout=10)
 
 
-main()
-sys.exit(1 if failures else 0)
+def card_open():
+    made, gone, _ = layer_counts()
+    return made > gone
+
+
+def by_keys(keyboard):
+    """Sulphur's bindings, pressed on sway's keyboard."""
+    keyboard.send((ALT, 1), (TAB, 1), (TAB, 0), (ALT, 0))
+    expect("Alt+Tab, a quick press, activates the window used before: cc-window-2",
+           until(lambda: active() == "cc-window-2", 5), active())
+    keyboard.send((ALT, 1), (SHIFT, 1), (TAB, 1), (TAB, 0), (SHIFT, 0), (ALT, 0))
+    expect("Alt+Shift+Tab, a quick press, activates the last of the order: cc-window-1",
+           until(lambda: active() == "cc-window-1", 5), active())
+    keyboard.send((ALT, 1), (TAB, 1), (TAB, 0))
+    expect("Alt held with Tab keeps the card open", until(card_open, 5), layer_counts())
+    keyboard.send((TAB, 1), (TAB, 0))
+    time.sleep(1)
+    keyboard.send((ALT, 0))
+    expect("Tab twice with Alt held, then Alt released, activates cc-window-3",
+           until(lambda: active() == "cc-window-3", 5) and until(lambda: not card_open(), 5),
+           (active(), layer_counts()))
+
+
+def hold(keyboard, command):
+    """Alt+Tab held while `command` runs: its return code."""
+    keyboard.send((ALT, 1), (TAB, 1), (TAB, 0))
+    expect("Alt held with Tab keeps the card open", until(card_open, 5), layer_counts())
+    time.sleep(2)
+    code = subprocess.run(command, check=False).returncode
+    # atspi_compare.py takes "focused" for a momentary state: focus at map is proven here (OV25).
+    if path := os.environ.get("ATSPI_TRANSCRIPT"):
+        rows = [node for node in json.loads(Path(path).read_text(encoding="utf-8"))
+                if node["role"] == "list item"]
+        expect("the tree's selected row, cc-window-2, is focused at map",
+               any("cc-window-2" in row["name"] and {"selected", "focused"} <= set(row["states"])
+                   for row in rows), rows)
+    keyboard.send((ESCAPE, 1), (ESCAPE, 0), (ALT, 0))
+    expect("Escape closes the card and leaves cc-window-3 activated",
+           until(lambda: not card_open(), 5) and active() == "cc-window-3",
+           (active(), layer_counts()))
+    return code
+
+
+def orca(keyboard, transcript):
+    """OV25's walk under Orca, through orca_walk.py: its return code."""
+    import orca_walk
+
+    pause = orca_walk.PAUSE
+
+    def keys(*steps):
+        for step in steps:
+            keyboard.send(*step)
+            time.sleep(pause)
+
+    def walk():
+        held_tab = [(ALT, 1), (TAB, 1), (TAB, 0)]
+        tab = [(TAB, 1), (TAB, 0)]
+        keys(held_tab, tab, [(SHIFT, 1), (TAB, 1), (TAB, 0), (SHIFT, 0)],
+             [(ESCAPE, 1), (ESCAPE, 0)], [(ALT, 0)])
+        keys(held_tab, tab, [(ALT, 0)])
+        keys(held_tab, tab, [(ENTER, 1), (ENTER, 0)], [(ALT, 0)])
+        return None
+
+    return orca_walk.main([transcript], before=walk)
+
+
+def main(argv):
+    switcher, logind = start()
+    code = 0
+    try:
+        if not NESTED:
+            by_gdbus(switcher)
+        else:
+            from lock_e2e import SwayKeyboard
+
+            with SwayKeyboard() as keyboard:
+                if argv[:1] == ["--hold"]:
+                    code = hold(keyboard, argv[1:])
+                elif argv[:1] == ["--orca"]:
+                    code = orca(keyboard, argv[1])
+                else:
+                    by_keys(keyboard)
+    finally:
+        LOCKED.write_text("false", encoding="utf-8")
+        logind.terminate()
+        logind.wait(timeout=10)
+        switcher.terminate()
+        switcher.wait(timeout=10)
+    return code or (1 if failures else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
