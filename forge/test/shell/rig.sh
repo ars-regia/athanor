@@ -17,7 +17,7 @@
 #   rig.sh build-greeter    release build of athanor-greeter-ui into <out>/bin
 #   rig.sh build-layout     clippy, tests and release build of athanor-layout, the chooser and athanor-unit into <out>/bin
 #   rig.sh build-compositor-client  clippy, tests and release build of cc-probe and cc-launch, into <out>/bin
-#   rig.sh no-gtk           athanor-apps, the compositor client and athanor-style without gtk, and athanor-dock: no GTK crate in their tree, clippy and tests
+#   rig.sh no-gtk           athanor-apps, the compositor client, athanor-style, athanor-dock, athanor-osd and athanor-switcher: no GTK crate in their tree, clippy and tests
 #   rig.sh build-shelld     clippy, tests and release build of athanor-shelld into <out>/bin
 #   rig.sh build-compositor clippy, tests and release build of athanor-sulphur into <out>/bin
 #   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin,
