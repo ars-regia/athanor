@@ -10,15 +10,15 @@ msgstr ""
 
 #: src/card.rs:89
 msgid "System image verified"
-msgstr ""
+msgstr "System image verified"
 
 #: src/card.rs:90
 msgid "Not verified yet"
-msgstr ""
+msgstr "Not verified yet"
 
 #: src/card.rs:91
 msgid "Update refused"
-msgstr ""
+msgstr "Update refused"
 
 #: src/card.rs:182 src/card.rs:185
 msgid "Show Text"
@@ -38,39 +38,39 @@ msgstr "Password"
 
 #: src/card.rs:199
 msgid "Suspend"
-msgstr ""
+msgstr "Suspend"
 
 #: src/card.rs:200 src/card.rs:251
 msgid "Restart"
-msgstr ""
+msgstr "Restart"
 
 #: src/card.rs:201 src/card.rs:252
 msgid "Power Off"
-msgstr ""
+msgstr "Power Off"
 
 #: src/card.rs:204
 msgid "Cancel"
-msgstr ""
+msgstr "Cancel"
 
 #: src/card.rs:251
 msgid "Restart now?"
-msgstr ""
+msgstr "Restart now?"
 
 #: src/card.rs:252
 msgid "Power off now?"
-msgstr ""
+msgstr "Power off now?"
 
 #: src/card.rs:265
 msgid "Suspend was refused"
-msgstr ""
+msgstr "Suspend was refused"
 
 #: src/card.rs:266
 msgid "Restart was refused"
-msgstr ""
+msgstr "Restart was refused"
 
 #: src/card.rs:267
 msgid "Power off was refused"
-msgstr ""
+msgstr "Power off was refused"
 
 #: src/screen.rs:137 src/screen.rs:393
 msgid "Screen locked"
