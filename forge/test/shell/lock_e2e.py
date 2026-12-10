@@ -34,8 +34,22 @@ value, else PAM's text REFUSAL and FAILURE. There, after logind's Lock:
 
 - a wrong password: PAM's text on the accessibility bus, and no unlock;
 - the right one: `unlock_and_destroy`, no lock surface, and LockedHint false.
+
+The nested scene also runs LP6's chip, menu and status (#1504, PR 3). Sulphur has two layouts,
+us and it, and cc-probe, as rig-cc-probe.service, reads the group throughout. NetworkManager and
+UPower are system_fixtures.py's mocks on the fake logind's bus, with sentinels: an SSID, a VPN's
+name, an access point's address and a time to empty. Once locked:
+
+- no sentinel is on the accessibility bus or in the lock's journal, and the status names only
+  the level and "Connected";
+- Super+Alt+A, pressed on sway's keyboard, opens the menu; Escape closes it and the field has
+  the focus again;
+- Tab to the chip and Space switch to group 1; the right password restores group 0;
+- locked again by logind, Super+Space switches to group 1, and logind's Unlock restores group 0;
+- the mocks' logs hold no call that would change NetworkManager or UPower.
 """
 
+import json
 import os
 import re
 import signal
@@ -51,6 +65,7 @@ import gi
 from gi.repository import Gio, GLib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import system_fixtures
 from atspi_check import collect, find_application, walk
 
 LOCK = "/out/bin/athanor-lock"
@@ -76,6 +91,18 @@ CODES = {
 KEYMAP = (
     b'xkb_keymap { xkb_keycodes { include "evdev" }; xkb_types { include "complete" }; '
     b'xkb_compat { include "complete" }; xkb_symbols { include "pc+us" }; };\0'
+)
+# The keys of the keyboard-only steps, as evdev codes.
+TAB, SPACE, ESCAPE, LEFT_ALT, LEFT_META, LEFT_SHIFT = 15, 57, 1, 56, 125, 42
+CC_PROBE = "/out/bin/cc-probe"
+# What the status must never show (LP6): the lock reads the level and the manager's state only.
+SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS = "SENTINEL-SSID", "SENTINEL-VPN", "00:11:22:33:44:99"
+TIME_TO_EMPTY = 4321
+SENTINELS = (SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS, str(TIME_TO_EMPTY))
+# A call that would change NetworkManager or UPower, as dbusmock logs its method's name.
+CONTROL = re.compile(
+    r"\b(RequestScan|ActivateConnection|AddAndActivateConnection|DeactivateConnection|Enable"
+    r"|Set|RegisterAgent|Register|Sleep|Hibernate)\b"
 )
 TIMEOUT = 10
 LOG = Path(f"/out/{os.environ.get('RIG_TAG', 'lock-e2e')}-check.log")
@@ -280,9 +307,16 @@ def events(wire, done, found):
 
 
 def type_keys(text):
-    """Types `text`, then Return, on a virtual keyboard of sway's: sway hands the keys to the
-    nested Sulphur's window. Raw wire protocol, as the rig has no Wayland binding for Python,
-    and wtype numbers its keys in a keymap of its own, which Sulphur's backend does not read."""
+    """Types `text`, then Return (see `strokes`)."""
+    strokes([[CODES[char]] for char in text + "\n"])
+
+
+def strokes(chords):
+    """Presses each chord of evdev codes, in order, and releases it in reverse, on a virtual
+    keyboard of sway's: sway hands the keys to the nested Sulphur's window, which decodes them
+    with its own keymap and modifier state. Raw wire protocol, as the rig has no Wayland binding
+    for Python, and wtype numbers its keys in a keymap of its own, which Sulphur's backend does
+    not read."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wire:
         wire.connect(
             os.path.join(
@@ -323,12 +357,12 @@ def type_keys(text):
         finally:
             os.close(keymap)
         time.sleep(0.5)
-        for char in text + "\n":
-            for state in (1, 0):
+        for chord in chords:
+            for code, state in [(code, 1) for code in chord] + [
+                (code, 0) for code in reversed(chord)
+            ]:
                 stamp = time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
-                wire.sendall(
-                    message(keyboard, 1, struct.pack("=III", stamp, CODES[char], state))
-                )
+                wire.sendall(message(keyboard, 1, struct.pack("=III", stamp, code, state)))
                 time.sleep(0.05)
         wire.sendall(message(1, 0, struct.pack("=I", 7)))
         events(wire, 7, {})
@@ -385,18 +419,188 @@ def surfaces_on_every_output(lock, trace, step):
         fail(f"{step}: lock surfaces {surfaces} for {OUTPUTS} outputs")
 
 
-def passwords(logind, lock, trace, helper):
-    """The nested scene's steps, once locked: a wrong password, then the right one."""
-    type_keys("nottheone")
-    until("the helper did not answer the wrong password", lambda: helper.verdicts)
-    if helper.verdicts != ["FAILURE"]:
-        fail(f"the helper answered {helper.verdicts}")
+class Fixtures:
+    """system_fixtures.py's NetworkManager and UPower on the fake logind's bus, each logging its
+    calls, with the sentinels added (LP6, Status)."""
+
+    def __init__(self):
+        system_fixtures.SYSTEM_BUS = SYSTEM_BUS
+        bus = system_fixtures.system_bus()
+        tag = os.environ.get("RIG_TAG", "lock-e2e")
+        self.logs = [Path(f"/out/{tag}-networkmanager.log"), Path(f"/out/{tag}-upower.log")]
+        # No secret agent runs here, so the NetworkManager mock's log holds no secret.
+        self.processes = [
+            system_fixtures.networkmanager(bus, log=str(self.logs[0])),
+            system_fixtures.upower(bus, str(self.logs[1])),
+        ]
+
+        def mock(method, signature, args):
+            return system_fixtures.call(
+                bus, system_fixtures.NM, system_fixtures.NM_MOCK_PATH, system_fixtures.MOCK,
+                method, signature, args, "(s)",
+            )[0]
+
+        wlan = mock("AddWiFiDevice", "(ssi)", ("wlan1", "wlan1", 100))
+        point = mock(
+            "AddAccessPoint",
+            "(ssssuuuyu)",
+            (wlan, "sentinel", SENTINEL_SSID, SENTINEL_ADDRESS, 2, 2412, 54000, 90, 0x100),
+        )
+        held = mock("AddWiFiConnection", "(ssss)", (wlan, "sentinel", SENTINEL_SSID, "wpa-psk"))
+        mock("AddActiveConnection", "(assssu)", ([wlan], held, point, "sentinel", 2))
+        vpn = GLib.Variant(
+            "(a{sa{sv}})",
+            (
+                {
+                    "connection": {
+                        "id": GLib.Variant("s", SENTINEL_VPN),
+                        "type": GLib.Variant("s", "vpn"),
+                        "uuid": GLib.Variant("s", "5e471ae1-0000-4000-8000-000000000001"),
+                    },
+                    "vpn": {
+                        "service-type": GLib.Variant("s", "org.freedesktop.NetworkManager.openvpn")
+                    },
+                },
+            ),
+        )
+        bus.call_sync(
+            system_fixtures.NM, system_fixtures.NM_SETTINGS,
+            "org.freedesktop.NetworkManager.Settings", "AddConnection",
+            vpn, GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, 5000, None,
+        )
+        # Discharging at 72 %, with the sentinel's time to empty.
+        system_fixtures.call(
+            bus, system_fixtures.UPOWER, "/org/freedesktop/UPower", system_fixtures.MOCK,
+            "SetupDisplayDevice", "(uuddddxxbsu)",
+            (2, 2, 72.0, 36.0, 50.0, 10.0, TIME_TO_EMPTY, 0, True, "battery-good-symbolic", 1),
+        )
+        # The lock's calls are those logged from here on.
+        self.start = [log.stat().st_size if log.exists() else 0 for log in self.logs]
+
+    def control_calls(self):
+        """The lines of the mocks' logs, since the lock started, that would change a service."""
+        found = []
+        for log, start in zip(self.logs, self.start):
+            with log.open("rb") as text:
+                text.seek(start)
+                found += [
+                    line
+                    for line in text.read().decode(errors="replace").splitlines()
+                    if CONTROL.search(line)
+                ]
+        return found
+
+    def stop(self):
+        for process in self.processes:
+            process.terminate()
+            process.wait(TIMEOUT)
+
+
+class GroupProbe:
+    """cc-probe as rig-cc-probe.service, which the rig's allow-list grants the keyboard group:
+    the groups the compositor reports, in order, read throughout."""
+
+    def __init__(self):
+        self.groups = []
+        self.lines = []
+        # The snapshot gives the group at start, which no event announces.
+        self.process = subprocess.Popen(
+            [IN_UNIT, "rig-cc-probe.service", CC_PROBE, "snapshot", "watch", "600"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.process.stdout:
+            if line.startswith("{"):
+                self.lines.append(line.strip())
+                read = json.loads(line)
+                group = (read.get("event") or read.get("snapshot") or {}).get("keyboard_group")
+                if group is not None:
+                    self.groups.append(group)
+
+    def at(self, group, step):
+        until(
+            f"{step}: the probe never read group {group}, only {self.groups}: {self.lines[-3:]}",
+            lambda: self.groups[-1:] == [group],
+        )
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(TIMEOUT)
+
+
+def lock_app():
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 
     app = find_application(Atspi, "athanor-lock")
     if app is None:
         fail("athanor-lock is not on the accessibility bus")
+    return Atspi, app
+
+
+def texts(app, Atspi):
+    """Every name and description the lock shows on the accessibility bus."""
+    found = []
+    for node in collect(app, lambda node: True):
+        found += [node.get_name() or "", node.get_description() or ""]
+    return found
+
+
+def status_and_privacy(app, Atspi, trace):
+    """LP6, Status: the level and "Connected", and no sentinel anywhere the lock writes."""
+    until(
+        "the status does not show the battery's level and Connected",
+        lambda: {"Battery 72%", "Connected"} <= set(texts(app, Atspi)),
+    )
+    shown = [text for text in texts(app, Atspi) if any(s in text for s in SENTINELS)]
+    logged = [line for line in lines(trace) if any(s in line for s in SENTINELS)]
+    if shown or logged:
+        fail(f"a sentinel reached the screen {shown} or the journal {logged}")
+    note("the status: Battery 72% and Connected, and no SSID, VPN, address or time left")
+
+
+def field_focused(app, Atspi):
+    return collect(
+        app,
+        lambda node: (
+            node.get_role_name() == "password text"
+            and node.get_state_set().contains(Atspi.StateType.FOCUSED)
+        ),
+    )
+
+
+def menu(app, Atspi):
+    """LP6, Accessibility: Super+Alt+A from sway's keyboard opens the menu, Escape closes it."""
+
+    def rows_showing():
+        return [
+            name
+            for _, name, showing, _ in walk(app, Atspi)
+            if showing and name in ("High contrast", "Large text", "Magnifier")
+        ]
+
+    if rows_showing():
+        fail("the menu is open before Super+Alt+A")
+    strokes([[LEFT_META, LEFT_ALT, CODES["a"]]])
+    until("Super+Alt+A did not open the menu", lambda: len(rows_showing()) == 3)
+    strokes([[ESCAPE]])
+    until(
+        "Escape did not close the menu and give the field the focus",
+        lambda: not rows_showing() and field_focused(app, Atspi),
+    )
+    note("Super+Alt+A opened the menu, Escape closed it, the field has the focus")
+
+
+def passwords(logind, lock, trace, helper):
+    """The nested scene's steps, once locked: a wrong password, then the right one."""
+    type_keys("nottheone")
+    until("the helper did not answer the wrong password", lambda: helper.verdicts)
+    if helper.verdicts != ["FAILURE"]:
+        fail(f"the helper answered {helper.verdicts}")
+    Atspi, app = lock_app()
     until(
         f"PAM's text {REFUSAL!r} is not shown",
         lambda: any(name == REFUSAL for _, name, _, _ in walk(app, Atspi)),
@@ -520,8 +724,10 @@ def cpu_at_rest(lock):
 def main():
     LOG.write_text("", encoding="utf-8")
     logind = Logind()
-    helper = None
+    helper = fixtures = groups = None
     if NESTED:
+        fixtures = Fixtures()
+        groups = GroupProbe()
         subprocess.run(
             [
                 "busctl",
@@ -557,7 +763,37 @@ def main():
             f"logind's Lock: LockedHint true, locked, one lock surface on each of {OUTPUTS} outputs"
         )
         if helper is not None:
+            groups.at(0, "Lock")
+            Atspi, app = lock_app()
+            status_and_privacy(app, Atspi, first)
+            menu(app, Atspi)
+            strokes([[TAB], [SPACE]])
+            groups.at(1, "Tab to the chip and Space")
+            note("the chip, reached by Tab and pressed with Space: group 1")
+            strokes([[LEFT_SHIFT, TAB]])
+            until("Shift+Tab did not give the field the focus back", lambda: field_focused(app, Atspi))
             passwords(logind, lock, first, helper)
+            groups.at(0, "the right password")
+            note("the right password restored group 0")
+
+            logind.lock()
+            until("logind's second Lock did not lock", lambda: locks(first) == 2)
+            surfaces_on_every_output(lock, first, "the second Lock")
+            strokes([[LEFT_META, SPACE]])
+            groups.at(1, "Super+Space")
+            logind.unlock()
+            until(
+                "logind's Unlock after Super+Space did not unlock",
+                lambda: sum(bool(UNLOCK.search(line)) for line in lines(first)) == 2
+                and not live(first),
+            )
+            groups.at(0, "logind's Unlock")
+            note("Super+Space on the lock: group 1; logind's Unlock restored group 0")
+            if calls := fixtures.control_calls():
+                fail(f"the lock called NetworkManager or UPower to change them: {calls}")
+            if any(any(s in line for s in SENTINELS) for line in lines(first)):
+                fail("a sentinel reached the lock's journal")
+            note("NetworkManager and UPower: no call that changes them")
             return
         not_attachable(lock)
         cpu_at_rest(lock)
@@ -596,6 +832,9 @@ def main():
     finally:
         lock.terminate()
         lock.wait(TIMEOUT)
+        for running in (groups, fixtures):
+            if running is not None:
+                running.stop()
 
 
 if __name__ == "__main__":
