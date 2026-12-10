@@ -136,7 +136,7 @@ pub(super) fn keys(keys: &str) -> Result<String, String> {
 }
 
 /// `keys` as `keys` gives it; a reader takes a modifier named twice, as the compositor does.
-fn canonical(keys: &str, check: Check) -> Result<String, String> {
+pub(super) fn canonical(keys: &str, check: Check) -> Result<String, String> {
     let mut held = [false; 4];
     let mut key = None;
     for token in keys.split('+').map(str::trim) {

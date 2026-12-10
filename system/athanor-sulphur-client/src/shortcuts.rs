@@ -700,13 +700,15 @@ fn bindings_mut<'t>(path: &Path, table: &'t mut Table) -> Result<&'t mut Vec<Val
         })
 }
 
-/// Whether the binding `value` is on `keys` (canonical) and `keycode`.
+/// Whether the binding `value` is on `keys` (canonical) and `keycode`. The written keys are read
+/// as `list` reads them, so that a line it shows, a modifier named twice included, is the line
+/// a writer finds.
 fn on_keys(value: &Value, keys: &str, keycode: Option<&Value>) -> bool {
     let Some(table) = value.as_table() else {
         return false;
     };
     let written = table.get("keys").and_then(Value::as_str);
-    written.is_some_and(|w| grammar::keys(w).is_ok_and(|w| w == keys))
+    written.is_some_and(|w| grammar::canonical(w, grammar::Check::Read).is_ok_and(|w| w == keys))
         && table.get("keycode") == keycode
 }
 
@@ -1405,6 +1407,25 @@ mod store_tests {
         let file = written(&dir);
         assert_eq!(file["binding"].as_array().map(Vec::len), Some(1));
         assert!(file["system_actions"].as_table().is_some_and(Table::is_empty));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A hand-written line that names a modifier twice, which `list` shows as `Super+u`, is the
+    /// line `bind` replaces and `unbind` removes.
+    #[test]
+    fn the_writer_finds_a_line_with_a_doubled_modifier() {
+        let dir = scratch("bindings-doubled");
+        let seed = "schema = 1\n[[binding]]\nkeys = \"Super+Super+u\"\naction = \"close\"\n";
+        fs::write(dir.join(FILE), seed).expect("seed");
+        let store = Store::at(dir.clone());
+        bind(&store, &table("keys = \"Super+u\"\naction = \"spawn\"\ncommand = \"foot\"")).expect("bind");
+        let file = written(&dir);
+        let list = file["binding"].as_array().expect("bindings");
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0]["command"].as_str(), Some("foot"));
+        fs::write(dir.join(FILE), seed).expect("reseed");
+        unbind(&store, "Super+u").expect("unbind");
+        assert_eq!(written(&dir)["binding"].as_array().map(Vec::len), Some(0));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
