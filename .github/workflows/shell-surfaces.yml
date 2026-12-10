@@ -25,6 +25,7 @@ on:
       - "forge/specs/athanor-dock/**"
       - "forge/specs/athanor-osd/**"
       - "forge/specs/athanor-switcher/**"
+      - "forge/specs/athanor-overview/**"
       - "system/athanor-search/**"
       - "system/athanor-preview/**"
       - "system/athanor-preview-render/**"
@@ -729,6 +730,31 @@ jobs:
             .scratch/shell-rig/*.log
             .scratch/shell-rig/switcher-e2e.trace
 
+  overview:
+    name: Workspace overview build and end to end under athanor-sulphur
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rig image
+        run: bash forge/test/shell/rig.sh build-image
+      - name: Build and test the overview
+        run: bash forge/test/shell/rig.sh build-overview
+      - name: Build and test athanor-sulphur
+        run: bash forge/test/shell/rig.sh build-compositor
+      - name: End to end under athanor-sulphur (name, grant, lock, NotSupported, second instance)
+        run: bash forge/test/shell/rig.sh overview-e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shell-rig-overview
+          path: |
+            .scratch/shell-rig/*.log
+            .scratch/shell-rig/overview-e2e*.trace
+
   lock:
     name: Session lock build and end to end under athanor-sulphur
     needs: lint
@@ -801,7 +827,7 @@ jobs:
     # shell failure of the merged base is seen. A failed or cancelled job opens or updates its
     # ci-alert issue, and a success closes it (PL51). It never runs on a pull request or in the
     # merge queue, where pr.yml calls this workflow.
-    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, lock, polkit-agent, library]
+    needs: [lint, css-parse, greeter, layout, compositor, no-gtk, toolkit-clipboard, toolkit-surfaces, shelld, bar, build-bar, bar-scenes, bar-popovers, dock, dock-scene, control-center, control-center-scenes, launcher, switcher, lock, polkit-agent, library, overview]
     if: ${{ always() && !cancelled() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
