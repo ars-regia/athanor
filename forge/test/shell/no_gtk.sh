@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# no_gtk.sh - the shell's shared crates without their gtk feature, for a surface drawn
-# without GTK (plan 2026-10-18-toolkit-dock, task 2): no GTK crate in their tree, and clippy
+# no_gtk.sh - the shell's shared crates, for a surface drawn without GTK (plan
+# 2026-10-18-toolkit-dock, task 2): no GTK crate in their tree, and clippy
 # and the tests pass, the compositor client with its calloop source, athanor-dock (task 10), athanor-osd, drawn with Sal alone (doc_osd.md OD17), and athanor-switcher (doc_overview.md OV20). Runs in the
 # build stage of the rig: rig.sh no-gtk.
 set -euo pipefail

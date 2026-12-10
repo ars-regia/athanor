@@ -20,5 +20,4 @@ rpm cosmic-workspaces #1292
 rpm gtk4-layer-shell #1292
 rpm gtk-layer-shell #1292
 rpm pop-launcher #1292
-crate athanor-style #1292
 crate calmo-cosmic-theme #1292
