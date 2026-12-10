@@ -23,6 +23,9 @@ pub fn look(appearance: &Appearance) -> Look {
     let mut theme = Theme::default();
     theme.background = Rgba(palette.surf);
     theme.surface = Rgba(palette.surf2);
+    // The sheet of the search field and the list of pages, dark in the dark variants under their
+    // light text, as the launcher's: Sal's default is white.
+    theme.view = Rgba(palette.surf2);
     theme.text = Rgba(palette.ink);
     theme.accent = Rgba(palette.acc);
     theme.on_accent = Rgba(palette.acc_ink);
