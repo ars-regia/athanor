@@ -122,7 +122,8 @@ fn child() {
     for path in [
         home.join("x"),
         dirs.runtime.join("stray"),
-        PathBuf::from("/tmp/x"),
+        // The temporary directory, outside the base the test made in it.
+        std::env::temp_dir().join(format!("athanor-overview-stray-{}", std::process::id())),
     ] {
         let error = fs::write(&path, b"x").expect_err("a write outside the grants");
         refused(&path, error);
