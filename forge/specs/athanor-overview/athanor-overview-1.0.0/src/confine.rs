@@ -30,7 +30,9 @@ use athanor_unit::sandbox;
 /// What the overview reads and the directory it writes, held open.
 #[derive(Debug)]
 pub struct Grants {
+    /// The paths read beneath.
     pub read: Vec<PathBuf>,
+    /// The directories written beneath, each opened by the check it passed.
     pub write: Vec<Checked>,
 }
 
