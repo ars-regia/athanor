@@ -27,17 +27,21 @@ const ICON_SCALE: u16 = 2;
 /// long as the helper's line, 4096 bytes, and a lock surface whose widgets lay out larger than
 /// the output ends the run (`Application::lock_surface`).
 pub const NOTICE_CHARS: u32 = 40;
+/// The most lines the notice takes.
 pub const NOTICE_LINES: u32 = 4;
 
 /// What the lock shows of its user, and how: read once, at start.
 pub struct Face {
+    /// The look the lock is drawn in.
     pub variant: Variant,
+    /// The user's account; `None` when its passwd entry could not be read.
     pub account: Option<Account>,
     /// The seal's icon for each badge: Check, Attention, Cross.
     seals: [Option<Image>; 3],
 }
 
 impl Face {
+    /// The face for `variant` and `account`, with the seal's icon looked up for each badge.
     pub fn new(variant: Variant, account: Option<Account>) -> Face {
         let icons = IconTheme::system(ICON_THEME);
         let symbolic = look::symbolic(variant);
@@ -97,15 +101,25 @@ pub struct Card {
     pub seal: Option<WidgetId>,
     /// The user's name; `None` when the passwd entry could not be read.
     pub name: Option<WidgetId>,
+    /// The seal's words, shown beside its icon.
     pub seal_words: WidgetId,
+    /// The password field, insensitive.
     pub field: WidgetId,
+    /// The notice under the field.
     pub notice: WidgetId,
+    /// The chip naming the active keyboard layout.
     pub chip: WidgetId,
+    /// The Suspend button.
     pub suspend: WidgetId,
+    /// The Restart button.
     pub restart: WidgetId,
+    /// The Power Off button.
     pub power_off: WidgetId,
+    /// The question shown while a Restart or a Power Off is asked.
     pub question: WidgetId,
+    /// The button that confirms the question.
     pub confirm: WidgetId,
+    /// The button that drops the question.
     pub cancel: WidgetId,
 }
 
@@ -116,6 +130,7 @@ pub enum Click {
     Act(Power),
     /// Ask first.
     Ask(Power),
+    /// Drop the question.
     Cancel,
 }
 

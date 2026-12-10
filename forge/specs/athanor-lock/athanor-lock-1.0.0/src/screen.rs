@@ -55,6 +55,7 @@ pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(310);
 
 /// What the screen asks of Sal's `Shell`.
 pub trait Compositor {
+    /// The caller's key for one lock surface.
     type Surface: Copy + Eq;
     /// `Shell::lock`.
     fn lock(&mut self) -> Result<(), String>;
@@ -62,14 +63,18 @@ pub trait Compositor {
     fn unlock(&mut self) -> Result<(), String>;
     /// `Shell::fail`.
     fn fail(&mut self, error: String);
+    /// The widgets of `surface`, if it exists.
     fn ui(&self, surface: Self::Surface) -> Option<&Ui>;
+    /// The widgets of `surface`, mutably, if it exists.
     fn ui_mut(&mut self, surface: Self::Surface) -> Option<&mut Ui>;
 }
 
 /// The widgets of one lock surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Widgets {
+    /// The label of the time.
     pub time: WidgetId,
+    /// The label of the date.
     pub date: WidgetId,
     /// The end of the top line, where the card's seal goes.
     pub top_end: WidgetId,
@@ -222,6 +227,7 @@ pub struct Screen<S> {
 }
 
 impl<S: Copy + Eq> Screen<S> {
+    /// A screen with no lock held, sending its requests to logind on `calls`.
     pub fn new(calls: UnboundedSender<Call>, watch: Watch, socket: PathBuf, face: Face) -> Self {
         Screen {
             machine: None,

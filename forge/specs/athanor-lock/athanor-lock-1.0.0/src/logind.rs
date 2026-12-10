@@ -65,7 +65,10 @@ pub const ASK_SEAL: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
     /// The session is ours and the subscriptions hold; its `LockedHint` as read after them.
-    Ready { locked_hint: bool },
+    Ready {
+        /// The session's `LockedHint` as read after the subscriptions.
+        locked_hint: bool,
+    },
     /// A signal of logind, or the end of the thread.
     Event(Event),
     /// logind refused the power action, or did not answer it (LP6).
@@ -78,8 +81,11 @@ pub enum Report {
 /// active local session (LP6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
+    /// Suspend the machine.
     Suspend,
+    /// Restart the machine.
     Restart,
+    /// Power the machine off.
     PowerOff,
 }
 
@@ -87,10 +93,15 @@ pub enum Power {
 /// the trust state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
+    /// Set the session's `LockedHint`.
     SetLockedHint(bool),
+    /// Take the sleep inhibitor.
     TakeInhibitor,
+    /// Release the sleep inhibitor.
     ReleaseInhibitor,
+    /// Ask logind for a power action.
     Power(Power),
+    /// Ask the update service for the trust state.
     AskSeal,
 }
 

@@ -14,7 +14,9 @@ pub const NAME_CHARS: usize = 32;
 /// The name and initial of one account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
+    /// The name the card shows.
     pub name: String,
+    /// The initial the card shows above the name.
     pub initial: String,
 }
 
