@@ -398,6 +398,8 @@ mkdir -p "$SHOTS"
 # Once per run, since any stage may be the first after a boot; order pushes it again after its
 # own reboot.
 push_probe
+# A stage that types from its first step, as keyboard does, needs the greeter ready to take keys.
+[[ ${run[*]} == cleanup ]] || wait_until 120 greeter_up || fail "no greeter 120 s after the run began"
 for STAGE in "${run[@]}"; do
     "stage_$STAGE"
     echo "PASS $STAGE"
