@@ -68,7 +68,8 @@ pub struct Picture {
 /// One capture in flight. Dropping it destroys its protocol objects.
 pub(crate) struct Pending {
     /// A window's capture ends with the window: it is dropped when the toplevel closes, so no
-    /// object of the capture outlives the handle it was made from. `None` for an output's.
+    /// object of the capture outlives the handle it was made from. `None` for an output's and
+    /// a workspace's.
     pub(crate) window: Option<WindowId>,
     source: ExtImageCaptureSourceV1,
     session: ExtImageCopyCaptureSessionV1,
@@ -266,6 +267,20 @@ where
     slot.clone()
 }
 
+/// The copy manager, bound at the first capture, where `wl_shm` takes its buffers.
+pub(crate) fn copy_manager(
+    state: &mut State,
+    registry: &GlobalList,
+    qh: &QueueHandle<State>,
+) -> Result<ExtImageCopyCaptureManagerV1, Error> {
+    let manager = bound(&mut state.globals.capture.image_copy, registry, qh, 1..=1)
+        .ok_or(Error::Unavailable("ext_image_copy_capture_manager_v1"))?;
+    if state.globals.shm.is_none() {
+        return Err(Error::Unavailable("wl_shm"));
+    }
+    Ok(manager)
+}
+
 /// Ends a capture, whichever way its call ends.
 struct Forget<'a> {
     client: &'a Client,
@@ -302,22 +317,30 @@ impl Client {
     /// them.
     pub async fn capture_pixels(&self, window: WindowId) -> Result<Picture, Error> {
         self.live()?;
-        let id = fresh();
-        {
+        let (source, manager) = {
             let mut state = self.inner.state.borrow_mut();
             let state = &mut *state;
-            let toplevel = state.toplevels.get(&window).ok_or(Error::NoWindow)?;
+            let toplevel = state.toplevels.get(&window).ok_or(Error::NoWindow)?.ext.clone();
             let (registry, qh) = (&self.inner.registry, &self.inner.qh);
             let sources = bound(&mut state.globals.capture.sources, registry, qh, 1..=1)
                 .ok_or(Error::Unavailable("ext_foreign_toplevel_image_capture_source_manager_v1"))?;
-            let manager = bound(&mut state.globals.capture.image_copy, registry, qh, 1..=1)
-                .ok_or(Error::Unavailable("ext_image_copy_capture_manager_v1"))?;
-            if state.globals.shm.is_none() {
-                return Err(Error::Unavailable("wl_shm"));
-            }
-            let source = sources.create_source(&toplevel.ext, qh, ());
-            state.captures.insert(id, Pending::new(Some(window), source, &manager, None, id, qh));
-        }
+            let manager = copy_manager(state, registry, qh)?;
+            (sources.create_source(&toplevel, qh, ()), manager)
+        };
+        self.capture_from(Some(window), source, &manager).await
+    }
+
+    /// Captures `source` once, a capture that ends with `window` when one is named, and destroys
+    /// the source with it.
+    pub(crate) async fn capture_from(
+        &self,
+        window: Option<WindowId>,
+        source: ExtImageCaptureSourceV1,
+        manager: &ExtImageCopyCaptureManagerV1,
+    ) -> Result<Picture, Error> {
+        let id = fresh();
+        let pending = Pending::new(window, source, manager, None, id, &self.inner.qh);
+        self.inner.state.borrow_mut().captures.insert(id, pending);
         // Removes the capture when the call ends or is dropped before it does.
         let guard = Forget { client: self, id };
         let answer = self.taken(id, TIMEOUT).await;
