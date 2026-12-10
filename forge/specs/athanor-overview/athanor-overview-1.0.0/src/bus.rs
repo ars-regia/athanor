@@ -184,10 +184,13 @@ pub async fn serve(grant: Result<(), String>) -> zbus::Result<Connection> {
         turn: Mutex::new(()),
         grant,
     };
-    // The builder requests the name with DoNotQueue: taken, the build fails.
+    // zbus asks by default to replace an owner and to be replaceable: a second overview would
+    // take the name from the first. With only DoNotQueue left, a taken name fails the build.
     connection::Builder::session()
         .serve_at(PATH, overview)
         .name(NAME)
+        .replace_existing_names(false)
+        .allow_name_replacements(false)
         .build()
         .await
 }

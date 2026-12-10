@@ -65,7 +65,7 @@ if reply.unpack()[0] != 1:
 print("ready", flush=True)
 GLib.MainLoop().run()
 """
-BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, "athanor_workspace_manager_v1"')
+BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, Some\("athanor_workspace_manager_v1"\)')
 CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
 failures = []
 
