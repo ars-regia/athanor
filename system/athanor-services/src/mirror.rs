@@ -128,6 +128,35 @@ async fn run(
     }
 }
 
+/// What `read` makes of each snapshot `source` publishes, published only when it changes, from
+/// `handle`'s runtime, until the mirror or every reader ends: a reader of one value wakes for
+/// that value alone, not for each change of the service's other properties.
+pub fn map<T>(
+    handle: &Handle,
+    mut source: watch::Receiver<Snapshot>,
+    read: impl Fn(&Snapshot) -> T + Send + 'static,
+) -> watch::Receiver<T>
+where
+    T: PartialEq + Send + Sync + 'static,
+{
+    let (tx, rx) = watch::channel(read(&source.borrow()));
+    handle.spawn(async move {
+        loop {
+            tokio::select! {
+                changed = source.changed() => if changed.is_err() { return },
+                () = tx.closed() => return,
+            }
+            let value = read(&source.borrow_and_update());
+            tx.send_if_modified(|shown| {
+                let changed = *shown != value;
+                *shown = value;
+                changed
+            });
+        }
+    });
+    rx
+}
+
 /// A load in flight: each reply with its receive position, or nothing for a call that failed.
 type Load = Pin<Box<dyn Future<Output = Vec<(Sequence, Event)>> + Send>>;
 

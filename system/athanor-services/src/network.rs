@@ -74,6 +74,8 @@ const INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(120);
 /// What the shell has not taken yet: a request is refused rather than queued behind one.
 const PROMPTS: usize = 4;
 
+/// `NM_STATE_CONNECTED_LOCAL`: from it on, NetworkManager counts the machine connected.
+const STATE_CONNECTED_LOCAL: u32 = 50;
 const TYPE_ETHERNET: u32 = 1;
 const TYPE_WIFI: u32 = 2;
 const DEVICE_ACTIVATED: u32 = 100;
@@ -280,6 +282,20 @@ fn networks(
     });
     networks.truncate(MAX_NETWORKS);
     networks
+}
+
+/// Whether NetworkManager counts the machine connected, from its manager's `State`, for a
+/// reader that shows that and nothing else, and commands nothing (doc_lock_and_prompts.md,
+/// LP6): `None` until NetworkManager answers, and while it is absent, so that no answer is
+/// never shown as not connected. Only the manager's object is mirrored, on `connection` from
+/// `handle`'s runtime: no device, access point, connection or secret is read, and there is no
+/// command channel.
+pub fn connected(handle: &Handle, connection: Connection) -> watch::Receiver<Option<bool>> {
+    let manager = mirror::spawn(handle, connection, NM, Source::Fixed(vec![(NM_PATH, NM)]));
+    mirror::map(handle, manager, |snapshot| {
+        let manager = props::lookup(&snapshot.objects, NM_PATH, NM)?;
+        props::get_u32(manager, "State").map(|state| state >= STATE_CONNECTED_LOCAL)
+    })
 }
 
 /// The module's state; `None` when NetworkManager is absent, and then the module hides.
@@ -3210,5 +3226,38 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(paths.len(), total);
+    }
+
+    /// NetworkManager's manager object, with its `State` alone.
+    struct FakeState(u32);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+    impl FakeState {
+        #[zbus(property)]
+        fn state(&self) -> u32 {
+            self.0
+        }
+    }
+
+    /// LP6: connected or not, from the manager's `State`; nothing before NetworkManager answers.
+    #[tokio::test(flavor = "current_thread")]
+    async fn connected_follows_the_managers_state_and_no_answer_is_none() {
+        for (state, expected) in [(70, true), (60, true), (50, true), (20, false)] {
+            let bus = TestBus::start();
+            let mut rx = connected(&Handle::current(), bus.client().await);
+            assert_eq!(*rx.borrow(), None, "nothing before NetworkManager answers");
+            let _server = bus
+                .builder()
+                .serve_at(NM_PATH, FakeState(state))
+                .name(NM)
+                .build()
+                .await
+                .expect("server");
+            let shown = *tokio::time::timeout(testbus::WAIT, rx.wait_for(Option::is_some))
+                .await
+                .expect("the state in time")
+                .expect("the watcher is running");
+            assert_eq!(shown, Some(expected), "State {state}");
+        }
     }
 }

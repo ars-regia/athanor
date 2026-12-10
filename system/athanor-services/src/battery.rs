@@ -286,6 +286,25 @@ impl Backlight {
     }
 }
 
+/// The display device's level alone, in whole percent, for a reader that shows the level and
+/// nothing else, and commands nothing (doc_lock_and_prompts.md, LP6): `None` until UPower
+/// answers, and while the display device is not a present battery. Only the display device is
+/// mirrored, on `connection` from `handle`'s runtime, and the receiver changes with the level
+/// alone; there is no command channel.
+pub fn level(handle: &Handle, connection: Connection) -> watch::Receiver<Option<u8>> {
+    let upower = mirror::spawn(
+        handle,
+        connection,
+        UPOWER,
+        Source::Fixed(vec![(DISPLAY_DEVICE, DEVICE_IFACE)]),
+    );
+    mirror::map(handle, upower, |snapshot| {
+        let device = props::lookup(&snapshot.objects, DISPLAY_DEVICE, DEVICE_IFACE)?;
+        // At most 100, as `battery` clamps it, so the cast cannot truncate.
+        battery(device).map(|battery| battery.percent.round() as u8)
+    })
+}
+
 /// What the battery module shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BatteryState {
@@ -932,6 +951,20 @@ mod tests {
         );
         assert_eq!(state.profiles.unwrap().active, "balanced");
         assert_eq!(state.backlight, None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_level_alone_is_published_and_nothing_before_upower_answers() {
+        let bus = TestBus::start();
+        let client = bus.client().await;
+        let mut rx = level(&Handle::current(), client);
+        assert_eq!(*rx.borrow(), None, "nothing before UPower answers");
+        let _server = serve(&bus).await;
+        let level = *tokio::time::timeout(testbus::WAIT, rx.wait_for(Option::is_some))
+            .await
+            .expect("the level in time")
+            .expect("the watcher is running");
+        assert_eq!(level, Some(55));
     }
 
     #[tokio::test(flavor = "current_thread")]
