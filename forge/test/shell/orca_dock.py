@@ -13,12 +13,10 @@ After the walk it drops from the transcript the test windows' own announcements:
 last popup of a grab closes, cosmic-comp 1.10 hands the keyboard to the workspace's window,
 not to the dock that opened the menu (`refresh_focus`, #614), and Orca names the window,
 with or without its role depending on timing; and under athanor-sulphur Orca names the
-second app's window when it starts, before Ctrl+Alt+Tab reaches the dock, the GTK dock's walk
-as the toolkit dock's. Those lines are the windows', not the dock's.
+second app's window when it starts, before Ctrl+Alt+Tab reaches the dock. Those lines are the
+windows', not the dock's.
 
-rig.sh compares the GTK dock's transcript with golden/orca/orca-dock[-it].txt. The toolkit dock's,
-orca-toolkit-dock[-it].txt, is compared twice: with the GTK dock's reference, which this script
-also reads, and under athanor-sulphur with its own golden of the same name.
+rig.sh compares the transcript with golden/orca/orca-dock[-it].txt, which this script also reads.
 """
 
 import re
@@ -37,6 +35,9 @@ GOLDEN = Path(__file__).resolve().parent / "golden" / "orca"
 # Orca's echo of Escape, in English and in Italian, and of F10, in both.
 ESCAPE = {"escape", "esc"}
 F10 = "F10"
+# The dock surface's name, in every language: Orca says it when the focus comes back to the
+# surface, before the button that holds it.
+SURFACE = "Dock"
 WINDOW_FOCUSED = re.compile(r"cc-window-[12](?: frame| cornice)?")
 
 
@@ -56,7 +57,7 @@ def answered_a_command(lines, reference, size=3):
     "where am I", on a button, and Orca says again what it said when the last Tab gave the button
     the focus, between the echoes of the two keys. Without the keyboard monitor (AX4) the key
     goes to the button instead, which opens its menu and says nothing of the kind. `reference`
-    is the set of utterances of the GTK walk.
+    is the set of utterances of the reference walk.
 
     `size` is the three lines Orca says for the cc-window-1 button the walk ends on: its name
     and "collapsed button", "Running" and "opens popup" (golden/orca/orca-dock.txt). A change
@@ -74,8 +75,8 @@ def focus_returned(lines, reference, size=3):
     """Whether Escape gave the keyboard back to the button whose menu Shift+F10 opened (AX7):
     the `size` lines Orca said for the button just before the echo of F10, all of them lines of
     `reference`, are the first lines of the reference it says after the echo of Escape that
-    follows. A line the reference does not hold, as the toolkit dock's surface name or a
-    window's, is passed over; a line of another button, or of the menu, fails.
+    follows. A line the reference does not hold, as a window's, and the surface's name are
+    passed over; a line of another button, or of the menu, fails.
 
     `size` is the three lines of the cc-window-1 button the walk opens the menu of, as in
     answered_a_command."""
@@ -86,7 +87,7 @@ def focus_returned(lines, reference, size=3):
     if closed is None or opened < size:
         return False
     button = lines[opened - size : opened]
-    said = [line for line in lines[closed + 1 :] if line in reference]
+    said = [line for line in lines[closed + 1 :] if line in reference and line != SURFACE]
     return all(line in reference for line in button) and said[:size] == button
 
 
@@ -162,7 +163,7 @@ def main(argv):
     transcript = Path(walk[0])
     if transcript.exists():
         spoken = transcript.read_text(encoding="utf-8").splitlines()
-        golden = GOLDEN / transcript.name.replace("orca-toolkit-", "orca-", 1)
+        golden = GOLDEN / transcript.name
         if not golden.is_file():
             print(f"FAIL no golden transcript {golden} to compare {transcript.name} with",
                   file=sys.stderr)

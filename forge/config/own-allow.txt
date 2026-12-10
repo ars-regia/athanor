@@ -21,7 +21,6 @@ rpm gtk4-layer-shell #1292
 rpm gtk-layer-shell #1292
 rpm pop-launcher #1292
 crate athanor-apps #1292
-crate athanor-dock #1292
 crate athanor-greeter-ui #1292
 crate athanor-style #1292
 crate athanor-sulphur-client #1292
