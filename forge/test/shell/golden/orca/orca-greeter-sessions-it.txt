@@ -1,0 +1,15 @@
+Lettore schermo attivo.
+Athanor
+Password di Rig testo password
+tabulazione
+Sessione contratto pulsante
+Athanor
+apre un popup
+invio
+menù
+Athanor voce di menù radio selezionato
+Athanor su cosmic-comp voce di menù radio non selezionato
+Panoramica degli spazi di lavoro e Alt+Tab
+invio
+selezionato
+Lettore schermo disattivato.
