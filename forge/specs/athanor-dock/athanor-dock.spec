@@ -1,13 +1,14 @@
 %global debug_package %{nil}
 Name:           athanor-dock
 Version:        1.0.0
-Release:        12%{?athanor_content}%{?dist}
+Release:        13%{?athanor_content}%{?dist}
 Summary:        The Athanor dock
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config gtk4-devel glib2-devel gtk4-layer-shell-devel binutils python3 gettext
-# athanor-bar ships the vendor favourites, /usr/share/athanor/favorites.toml, that both read.
-Requires:       gtk4 gtk4-layer-shell athanor-calmo athanor-bar
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel binutils python3 gettext
+# Inter, the interface font, and the symbolic icons the dock draws. athanor-bar ships the vendor
+# favourites, /usr/share/athanor/favorites.toml, that both read.
+Requires:       athanor-calmo adwaita-icon-theme athanor-bar
 
 %description
 One layer-shell surface per output, on the edge the user's layout document gives it:
@@ -42,8 +43,8 @@ cp -a locale-build/. %{buildroot}/usr/share/locale/
 %find_lang athanor-dock
 
 %check
-# doc_shell.md, SH4: the layer-shell shim must load before libwayland-client and GTK.
-python3 -B forge/scripts/check_shim_link_order.py target/release/athanor-dock
+# Drawn with Sal (doc_bar.md, BR7): neither GTK nor its layer-shell shim may come back among DT_NEEDED.
+python3 -B forge/scripts/check_shim_link_order.py --without-gtk target/release/athanor-dock
 
 %files -f athanor-dock.lang
 /usr/bin/athanor-dock
@@ -51,6 +52,17 @@ python3 -B forge/scripts/check_shim_link_order.py target/release/athanor-dock
 /usr/lib/systemd/user-preset/80-athanor-dock.preset
 
 %changelog
+* Wed Dec 09 2026 Athanor Forge <forge@athanor.os> - 1.0.0-13
+- The dock is drawn with athanor-sal (doc_bar.md, BR7; #1585): the GTK dock, its gtk feature
+  and its GTK, GDK and gtk4-layer-shell dependencies are gone, and %check fails when a GTK
+  library is in the binary's DT_NEEDED. It requires the interface font (athanor-calmo) and the
+  symbolic icons (adwaita-icon-theme) in place of gtk4 and gtk4-layer-shell, and builds against
+  fontconfig and libxkbcommon in place of gtk4-devel and gtk4-layer-shell-devel.
+- The unit sets no GSK_RENDERER and takes the bar's confinement: MemoryDenyWriteExecute=yes,
+  SystemCallFilter=@system-service without @mount, and RestrictAddressFamilies=AF_UNIX
+  without AF_NETLINK. Landlock no longer grants writes to /tmp or the DRM nodes. The preset
+  and the package's files are unchanged.
+
 * Sat Nov 07 2026 Athanor Forge <forge@athanor.os> - 1.0.0-12
 - Landlock grants the dock's writes by descriptors athanor_unit::dirs opened and checked
   (#1052): a directory that is a link or another user's is left out with a warning, and the

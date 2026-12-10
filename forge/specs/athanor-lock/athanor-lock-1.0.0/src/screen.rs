@@ -3,10 +3,11 @@
 //! the machine returns. The binary hands it Sal's `Shell` through [`Compositor`]; the tests hand
 //! it a fake, so every path between an event and an action runs without a display.
 //!
-//! The first lock surface asked of each lock carries the password field, under the time and the
-//! date; the others show the time and the date (LP6). The field's text leaves it only at the
-//! helper's prompt, as a borrow copied byte by byte into the attempt's zeroising [`Secret`],
-//! and the field is cleared in the same turn (LP1, LP8).
+//! The first lock surface asked of each lock carries the card of `card.rs`, the seal, the user,
+//! the password field and the power actions, under the time and the date; the others show the
+//! time and the date (LP6). The field's text leaves it only at the helper's prompt, as a borrow
+//! copied byte by byte into the attempt's zeroising [`Secret`], and the field is cleared in the
+//! same turn (LP1, LP8).
 //!
 //! A refused `Shell::lock`, the compositor offering no `ext_session_lock_manager_v1`, is the
 //! compositor's `finished`: the hint stays set and the lock asks again after [`RETRY`], logged
@@ -23,11 +24,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use athanor_auth::{Refusal, Secret};
-use athanor_sal::{is_invisible_format, FieldAidNames, Kind, TextStyle, Theme, Ui, WidgetId, Wrap};
+use athanor_sal::{is_invisible_format, Kind, Priority, TextStyle, Ui, WidgetId};
+use athanor_style::sal::{font, size};
+use athanor_trust_state::Badge;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::card::{self, Card, Click, Face};
+#[cfg(test)]
+use crate::card::{NOTICE_CHARS, NOTICE_LINES};
 use crate::i18n::{self, tr};
-use crate::logind::{Call, Report};
+use crate::logind::{Call, Power, Report};
+use crate::look;
 use crate::state::{Action, Event, Machine, Notice, Outcome, State, Surface};
 use crate::unlock::{Attempt, Watch};
 
@@ -37,11 +44,6 @@ pub const PASSWORD: &str = "Password";
 pub const WRONG_PASSWORD: &str = "Wrong password";
 /// An attempt that ended without a verdict (LP10).
 pub const TRY_AGAIN: &str = "Authentication failed, try again";
-/// The most characters a line of the notice takes, and its most lines: PAM's text can be as
-/// long as the helper's line, 4096 bytes, and a lock surface whose widgets lay out larger than
-/// the output ends the run (`Application::lock_surface`).
-const NOTICE_CHARS: u32 = 40;
-const NOTICE_LINES: u32 = 4;
 /// The most characters the notice shows, in pieces of at most `NOTICE_CHARS`.
 const NOTICE_MOST: usize = 160;
 const NOTICE_PIECE: usize = 40;
@@ -53,6 +55,7 @@ pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(310);
 
 /// What the screen asks of Sal's `Shell`.
 pub trait Compositor {
+    /// The caller's key for one lock surface.
     type Surface: Copy + Eq;
     /// `Shell::lock`.
     fn lock(&mut self) -> Result<(), String>;
@@ -60,17 +63,23 @@ pub trait Compositor {
     fn unlock(&mut self) -> Result<(), String>;
     /// `Shell::fail`.
     fn fail(&mut self, error: String);
+    /// The widgets of `surface`, if it exists.
     fn ui(&self, surface: Self::Surface) -> Option<&Ui>;
+    /// The widgets of `surface`, mutably, if it exists.
     fn ui_mut(&mut self, surface: Self::Surface) -> Option<&mut Ui>;
 }
 
 /// The widgets of one lock surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Widgets {
+    /// The label of the time.
     pub time: WidgetId,
+    /// The label of the date.
     pub date: WidgetId,
-    /// The password field and the notice under it, on the first surface of a lock.
-    pub field: Option<(WidgetId, WidgetId)>,
+    /// The end of the top line, where the card's seal goes.
+    pub top_end: WidgetId,
+    /// The card, on the first surface of a lock.
+    pub card: Option<Card>,
 }
 
 /// The time and the date as the lock shows them, in the thread's time locale
@@ -122,42 +131,50 @@ impl Default for Clock {
     }
 }
 
-/// The widgets of a lock surface: the time and the date, and on the first surface of a lock the
-/// password field, insensitive until the compositor confirms the lock, and its notice.
-pub fn lock_ui(field: bool, texts: Option<&(String, String)>) -> (Ui, Widgets) {
-    let mut ui = Ui::new(&tr("Screen locked"), Theme::default(), i18n::is_rtl());
+/// The widgets of a lock surface in `face`'s look: the top line, the time in the display step
+/// and the date in the body step, and, with `card`'s badge and layout, the card of the first
+/// surface of a lock, its field insensitive until the compositor confirms the lock.
+pub fn lock_ui(
+    face: &Face,
+    card: Option<(Badge, Option<&str>)>,
+    texts: Option<&(String, String)>,
+) -> (Ui, Widgets) {
+    let mut ui = Ui::new(&tr("Screen locked"), look::theme(face.variant), i18n::is_rtl());
+    let top = ui.add(Ui::ROOT, Kind::CenterBox);
+    ui.inline(top, [0.0, 0.0]);
+    ui.inline(top, [0.0, 0.0]);
+    let top_end = ui.inline(top, [0.0, 0.0]);
     let (time, date) = texts.map_or(("", ""), |(time, date)| (time.as_str(), date.as_str()));
-    let time = ui.add(Ui::ROOT, Kind::Label(time.to_owned()));
+    let time = card::centred(&mut ui, Ui::ROOT, Kind::Label(time.to_owned()));
     ui.set_text_style(
         time,
         TextStyle {
-            scale: 3.0,
-            weight: 300,
-            features: vec![*b"tnum"],
+            features: vec![digits()],
+            ..card::style(size::DISPLAY)
         },
     );
-    let date = ui.add(Ui::ROOT, Kind::Label(date.to_owned()));
-    let field = field.then(|| add_field(&mut ui));
+    let date = card::centred(&mut ui, Ui::ROOT, Kind::Label(date.to_owned()));
+    ui.set_text_style(date, card::style(size::BODY));
+    let card = card.map(|(badge, layout)| card::add_card(&mut ui, top_end, face, badge, layout));
     ui.layout();
-    (ui, Widgets { time, date, field })
+    (
+        ui,
+        Widgets {
+            time,
+            date,
+            top_end,
+            card,
+        },
+    )
 }
 
-/// Adds the password field, insensitive, and its empty notice under the widgets of `ui`.
-fn add_field(ui: &mut Ui) -> (WidgetId, WidgetId) {
-    ui.set_field_aid_names(FieldAidNames {
-        show: tr("Show Text"),
-        hide: tr("Hide Text"),
-        caps_lock: tr("Caps Lock is on"),
-        show_item: tr("Show Text"),
-    });
-    let field = ui.trusted_password(Ui::ROOT, &tr("Password"));
-    ui.set_sensitive(field, false);
-    let notice = ui.add(Ui::ROOT, Kind::Label(String::new()));
-    let mut wrap = Wrap::default();
-    wrap.max_width_chars = std::num::NonZeroU32::new(NOTICE_CHARS);
-    wrap.lines = std::num::NonZeroU32::new(NOTICE_LINES);
-    ui.set_wrap(notice, Some(wrap));
-    (field, notice)
+/// Calmo's figures for the clock, `tnum`: digits of one width, so the time does not move.
+fn digits() -> [u8; 4] {
+    let mut tag = [b' '; 4];
+    for (slot, byte) in tag.iter_mut().zip(font::FEATURES.bytes()) {
+        *slot = byte;
+    }
+    tag
 }
 
 /// One lock surface: the compositor's key, the machine's, and its widgets.
@@ -170,6 +187,13 @@ struct Shown<S> {
 /// The lock's state beside the machine's: the surfaces, the attempt, the retry and the field.
 pub struct Screen<S> {
     machine: Option<Machine>,
+    face: Face,
+    /// The badge the trust state backed when last asked; nothing until it answers.
+    badge: Badge,
+    /// The active layout's name, from the compositor.
+    layout: Option<String>,
+    /// The power action whose question is shown.
+    asking: Option<Power>,
     calls: UnboundedSender<Call>,
     watch: Watch,
     /// The helper's socket, `unlock::SOCKET` outside the tests.
@@ -203,9 +227,14 @@ pub struct Screen<S> {
 }
 
 impl<S: Copy + Eq> Screen<S> {
-    pub fn new(calls: UnboundedSender<Call>, watch: Watch, socket: PathBuf) -> Self {
+    /// A screen with no lock held, sending its requests to logind on `calls`.
+    pub fn new(calls: UnboundedSender<Call>, watch: Watch, socket: PathBuf, face: Face) -> Self {
         Screen {
             machine: None,
+            face,
+            badge: Badge::Attention,
+            layout: None,
+            asking: None,
             calls,
             watch,
             socket,
@@ -242,6 +271,54 @@ impl<S: Copy + Eq> Screen<S> {
             }
             Report::Ready { .. } => shell.fail("logind: a second Ready".into()),
             Report::Event(event) => self.handle(shell, event),
+            Report::PowerRefused(power) => self.show_notice(shell, &card::refused(power)),
+            Report::Seal(badge) => {
+                self.badge = badge;
+                if let Some((surface, card)) = self.card() {
+                    if let Some(ui) = shell.ui_mut(surface) {
+                        card::show_seal(ui, &card, &self.face, badge);
+                        ui.layout();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The active layout changed (`Application::layout_changed`): the chip names it.
+    pub fn layout_changed<C: Compositor<Surface = S>>(&mut self, shell: &mut C, name: Option<String>) {
+        self.layout = name;
+        if let Some((surface, card)) = self.card() {
+            if let Some(ui) = shell.ui_mut(surface) {
+                card::show_layout(ui, &card, self.layout.as_deref());
+                ui.layout();
+            }
+        }
+    }
+
+    /// A button of the card (`Event::Clicked`): Suspend acts, Restart and Power Off ask first,
+    /// and only while the lock holds.
+    pub fn clicked<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S, widget: WidgetId) {
+        let Some((at, card)) = self.card().filter(|(at, _)| *at == surface) else {
+            return;
+        };
+        if self.machine.as_ref().map(Machine::state) != Some(State::Locked) {
+            return;
+        }
+        let asking = match card.click(widget, self.asking) {
+            None => return,
+            Some(Click::Ask(power)) => Some(power),
+            Some(Click::Cancel) => None,
+            Some(Click::Act(power)) => {
+                if self.calls.send(Call::Power(power)).is_err() {
+                    return shell.fail("the logind thread has ended".into());
+                }
+                None
+            }
+        };
+        self.asking = asking;
+        if let Some(ui) = shell.ui_mut(at) {
+            card::show_power(ui, &card, asking);
+            ui.layout();
         }
     }
 
@@ -249,8 +326,9 @@ impl<S: Copy + Eq> Screen<S> {
     /// its key. The first surface of a lock, or the first after the one with the field left,
     /// carries the field.
     pub fn lock_surface(&mut self) -> Ui {
-        let field = !self.shown.iter().any(|s| s.widgets.field.is_some());
-        let (ui, widgets) = lock_ui(field, self.clock.texts().as_ref());
+        let card = !self.shown.iter().any(|s| s.widgets.card.is_some());
+        let card = card.then_some((self.badge, self.layout.as_deref()));
+        let (ui, widgets) = lock_ui(&self.face, card, self.clock.texts().as_ref());
         self.built = Some(widgets);
         ui
     }
@@ -286,10 +364,14 @@ impl<S: Copy + Eq> Screen<S> {
             return;
         };
         let gone = self.shown.remove(at);
-        if gone.widgets.field.is_some() {
+        if gone.widgets.card.is_some() {
+            self.asking = None;
             if let Some(first) = self.shown.first_mut() {
                 if let Some(ui) = shell.ui_mut(first.surface) {
-                    first.widgets.field = Some(add_field(ui));
+                    let layout = self.layout.as_deref();
+                    let top_end = first.widgets.top_end;
+                    let card = card::add_card(ui, top_end, &self.face, self.badge, layout);
+                    first.widgets.card = Some(card);
                     ui.layout();
                 }
             }
@@ -311,6 +393,12 @@ impl<S: Copy + Eq> Screen<S> {
     pub fn locked<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.refused_logged = false;
         self.handle(shell, Event::Locked);
+        // For a screen reader, once the lock holds (LP6).
+        if let Some((surface, _)) = self.card() {
+            if let Some(ui) = shell.ui_mut(surface) {
+                ui.announce(&tr("Screen locked"), Priority::Polite);
+            }
+        }
     }
 
     /// `Application::finished`: the driver has answered it and closed the lock surfaces.
@@ -385,11 +473,16 @@ impl<S: Copy + Eq> Screen<S> {
             .map(|s| s.key)
     }
 
-    /// The field's surface and widget.
-    fn field(&self) -> Option<(S, WidgetId)> {
+    /// The card's surface and widgets.
+    fn card(&self) -> Option<(S, Card)> {
         self.shown
             .iter()
-            .find_map(|s| s.widgets.field.map(|(field, _)| (s.surface, field)))
+            .find_map(|s| s.widgets.card.map(|card| (s.surface, card)))
+    }
+
+    /// The field's surface and widget.
+    fn field(&self) -> Option<(S, WidgetId)> {
+        self.card().map(|(surface, card)| (surface, card.field))
     }
 
     fn handle<C: Compositor<Surface = S>>(&mut self, shell: &mut C, event: Event) {
@@ -422,15 +515,24 @@ impl<S: Copy + Eq> Screen<S> {
                 .map_err(|_| "the logind thread has ended".to_owned());
         }
         match action {
-            Action::Lock => {
-                if let Err(error) = shell.lock() {
+            Action::Lock => match shell.lock() {
+                // Each lock shows the trust state as it is now (LP6): what the last lock was
+                // told backs nothing until this one's answer.
+                Ok(()) => {
+                    self.badge = Badge::Attention;
+                    self.calls
+                        .send(Call::AskSeal)
+                        .map_err(|_| "the logind thread has ended".to_owned())?;
+                }
+                Err(error) => {
                     self.log_refused(&error);
                     self.handle(shell, Event::Finished);
                 }
-            }
+            },
             Action::Unlock => {
                 shell.unlock()?;
                 self.shown.clear();
+                self.asking = None;
                 self.held = false;
                 self.sensitive = false;
             }
@@ -575,12 +677,8 @@ impl<S: Copy + Eq> Screen<S> {
 
     fn show_notice<C: Compositor<Surface = S>>(&mut self, shell: &mut C, text: &str) {
         text.clone_into(&mut self.notice);
-        let notice = self
-            .shown
-            .iter()
-            .find_map(|s| s.widgets.field.map(|(_, notice)| (s.surface, notice)));
-        if let Some((surface, notice)) = notice {
-            set_label(shell, surface, notice, &bounded(text));
+        if let Some((surface, card)) = self.card() {
+            set_label(shell, surface, card.notice, &bounded(text));
         }
     }
 
@@ -736,7 +834,7 @@ mod tests {
             let (calls, called) = unbounded_channel();
             let (source, _ping, watch) = Source::new().expect("source");
             Rig {
-                screen: Screen::new(calls, watch, socket),
+                screen: Screen::new(calls, watch, socket, face()),
                 shell: Fake::default(),
                 calls: called,
                 _source: source,
@@ -776,13 +874,8 @@ mod tests {
         }
 
         fn notice(&self) -> String {
-            let (surface, notice) = self
-                .screen
-                .shown
-                .iter()
-                .find_map(|s| s.widgets.field.map(|(_, notice)| (s.surface, notice)))
-                .expect("a notice");
-            match &self.shell.ui(surface).expect("ui").widget(notice).kind {
+            let (surface, card) = self.screen.card().expect("a card");
+            match &self.shell.ui(surface).expect("ui").widget(card.notice).kind {
                 Kind::Label(text) => text.clone(),
                 _ => panic!("the notice is no label"),
             }
@@ -853,7 +946,7 @@ mod tests {
             .screen
             .shown
             .iter()
-            .map(|s| (s.surface, s.widgets.field.is_some()))
+            .map(|s| (s.surface, s.widgets.card.is_some()))
             .collect();
         assert_eq!(fields, [(1, true), (2, false)]);
         assert_eq!(rig.shell.locks, 1);
@@ -881,7 +974,7 @@ mod tests {
         assert_eq!(rig.shell.locks, 1);
         assert_eq!(
             rig.calls(),
-            [Call::TakeInhibitor, Call::SetLockedHint(true)]
+            [Call::TakeInhibitor, Call::SetLockedHint(true), Call::AskSeal]
         );
     }
 
@@ -900,7 +993,11 @@ mod tests {
         assert_eq!(rig.calls(), Vec::<Call>::new(), "not before the second");
         rig.shell.refuse_lock = false;
         rig.screen.turn(&mut rig.shell, now + RETRY);
-        assert_eq!(rig.calls(), [Call::SetLockedHint(true)], "the hint again");
+        assert_eq!(
+            rig.calls(),
+            [Call::SetLockedHint(true), Call::AskSeal],
+            "the hint again, and the seal of the lock that holds"
+        );
         assert_eq!(rig.shell.locks, 1, "asked again");
     }
 
@@ -1116,7 +1213,7 @@ mod tests {
         rig.shell.uis.clear();
         rig.screen.finished(&mut rig.shell);
         assert_eq!(rig.shell.locks, 2);
-        assert_eq!(rig.calls(), [Call::SetLockedHint(true)]);
+        assert_eq!(rig.calls(), [Call::SetLockedHint(true), Call::AskSeal]);
         assert_eq!(rig.shell.unlocks, 0);
         rig.open(3);
         assert_eq!(
@@ -1167,21 +1264,207 @@ mod tests {
         assert_eq!(bounded("a\u{202E}b\u{7}c\u{200F}\nd\te"), "abc d e");
     }
 
+    fn face() -> Face {
+        Face::new(
+            athanor_style::variant::Variant::Light,
+            Some(crate::account::Account::new("Ada Lovelace", "ada")),
+        )
+    }
+
+    /// The button `pick` of the card, as the shell shows it.
+    fn button(rig: &Rig, pick: fn(&Card) -> WidgetId) -> (u32, WidgetId) {
+        let (surface, card) = rig.screen.card().expect("a card");
+        (surface, pick(&card))
+    }
+
+    fn click(rig: &mut Rig, pick: fn(&Card) -> WidgetId) {
+        let (surface, widget) = button(rig, pick);
+        rig.screen.clicked(&mut rig.shell, surface, widget);
+    }
+
+    fn shown(rig: &Rig, pick: fn(&Card) -> WidgetId) -> bool {
+        let (surface, widget) = button(rig, pick);
+        rig.shell.ui(surface).expect("ui").is_visible(widget)
+    }
+
+    #[test]
+    fn suspend_acts_at_once_and_restart_and_power_off_ask_first() {
+        let mut rig = Rig::locked(unreachable());
+        click(&mut rig, |c| c.suspend);
+        assert_eq!(rig.calls(), [Call::Power(Power::Suspend)]);
+
+        for (pick, power) in [
+            ((|c: &Card| c.restart) as fn(&Card) -> WidgetId, Power::Restart),
+            (|c: &Card| c.power_off, Power::PowerOff),
+        ] {
+            click(&mut rig, pick);
+            assert_eq!(rig.calls(), Vec::<Call>::new(), "{power:?} asks first");
+            assert!(shown(&rig, |c| c.question) && shown(&rig, |c| c.confirm));
+            assert!(!shown(&rig, |c| c.restart), "the actions give way to the question");
+            click(&mut rig, |c| c.cancel);
+            assert_eq!(rig.calls(), Vec::<Call>::new(), "Cancel does nothing");
+            assert!(shown(&rig, |c| c.restart) && !shown(&rig, |c| c.question));
+
+            click(&mut rig, pick);
+            click(&mut rig, |c| c.confirm);
+            assert_eq!(rig.calls(), [Call::Power(power)]);
+            assert!(!shown(&rig, |c| c.question), "the question goes once answered");
+        }
+    }
+
+    #[test]
+    fn the_power_actions_wait_for_the_lock_to_hold() {
+        let mut rig = Rig::new(unreachable());
+        rig.report(Report::Ready { locked_hint: false });
+        rig.report(Report::Event(Event::Lock));
+        rig.open(1);
+        rig.calls();
+        click(&mut rig, |c| c.suspend);
+        assert_eq!(rig.calls(), Vec::<Call>::new(), "not before the compositor's locked");
+    }
+
+    #[test]
+    fn a_refused_power_action_shows_a_notice_and_the_lock_holds() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::PowerRefused(Power::Restart));
+        assert_eq!(rig.notice(), "Restart was refused");
+        assert_eq!(rig.shell.unlocks, 0);
+        assert_eq!(rig.shell.failed, None);
+        assert_eq!(rig.screen.machine().map(Machine::state), Some(State::Locked));
+    }
+
+    #[test]
+    fn each_lock_asks_for_the_seal_and_shows_what_it_backs() {
+        let mut rig = Rig::new(unreachable());
+        rig.report(Report::Ready { locked_hint: false });
+        rig.report(Report::Event(Event::Lock));
+        assert!(rig.calls().contains(&Call::AskSeal));
+        rig.open(1);
+        let words = |rig: &Rig| {
+            let (surface, card) = rig.screen.card().expect("a card");
+            match &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind {
+                Kind::Label(text) => text.clone(),
+                _ => panic!("the seal's words are no label"),
+            }
+        };
+        assert_eq!(words(&rig), "Not verified yet", "nothing backed before the answer");
+        rig.report(Report::Seal(Badge::Check));
+        assert_eq!(words(&rig), "System image verified");
+        rig.report(Report::Seal(Badge::Cross));
+        assert_eq!(words(&rig), "Update refused");
+    }
+
+    #[test]
+    fn a_new_lock_forgets_what_the_last_one_was_told() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::Seal(Badge::Check));
+        rig.report(Report::Event(Event::Unlock));
+        rig.report(Report::Event(Event::Lock));
+        rig.open(2);
+        let (surface, card) = rig.screen.card().expect("a card");
+        let words = match &rig.shell.ui(surface).expect("ui").widget(card.seal_words).kind {
+            Kind::Label(text) => text.clone(),
+            _ => panic!("the seal's words are no label"),
+        };
+        assert_eq!(words, "Not verified yet", "the last lock's Check is not shown");
+    }
+
+    #[test]
+    fn the_chip_names_the_layout_once_the_compositor_does() {
+        let mut rig = Rig::locked(unreachable());
+        assert!(!shown(&rig, |c| c.chip));
+        rig.screen
+            .layout_changed(&mut rig.shell, Some("English (US)".into()));
+        assert!(shown(&rig, |c| c.chip));
+        let (surface, card) = rig.screen.card().expect("a card");
+        let chip = &rig.shell.ui(surface).expect("ui").widget(card.chip).kind;
+        assert!(matches!(chip, Kind::Label(text) if text == "English (US)"));
+    }
+
+    #[test]
+    fn the_lock_is_announced_once_it_holds() {
+        let mut rig = Rig::new(unreachable());
+        rig.report(Report::Ready { locked_hint: false });
+        rig.report(Report::Event(Event::Lock));
+        rig.open(1);
+        let surface = rig.screen.card().expect("a card").0;
+        assert_eq!(rig.shell.ui(surface).expect("ui").announcement(), None);
+        rig.screen.locked(&mut rig.shell);
+        assert_eq!(
+            rig.shell.ui(surface).expect("ui").announcement(),
+            Some(("Screen locked", Priority::Polite))
+        );
+    }
+
     const REFUSAL_TEXT: &str =
         "The account is locked due to 5 failed logins. (10 minutes left to unlock)";
 
     #[test]
     fn the_first_surface_fits_640_by_480_with_the_longest_notice() {
         let (mut ui, widgets) = lock_ui(
-            true,
+            &face(),
+            Some((Badge::Cross, Some("English (US, intl., with dead keys)"))),
             Some(&("12:00".into(), "Wednesday 30 September".into())),
         );
-        let (_, notice) = widgets.field.expect("a field");
+        let card = widgets.card.expect("a card");
+        let notice = card.notice;
         // PAM's longest line, in one word and in many, as the notice shows it.
         for text in ["W".repeat(4096), "Wide ".repeat(819), REFUSAL_TEXT.into()] {
             ui.set_text(notice, &bounded(&text));
             let (width, height) = ui.layout();
             assert!(width <= 640.0 && height <= 480.0, "{width}x{height}");
+        }
+        // The power row while it asks, in the catalogue the test runs with (English): a longer
+        // translation is not measured here.
+        card::show_power(&mut ui, &card, Some(Power::PowerOff));
+        let (width, height) = ui.layout();
+        assert!(width <= 640.0 && height <= 480.0, "asking: {width}x{height}");
+    }
+
+    /// The text of label `id`.
+    fn label(ui: &Ui, id: WidgetId) -> String {
+        match &ui.widget(id).kind {
+            Kind::Label(text) => text.clone(),
+            _ => panic!("not a label"),
+        }
+    }
+
+    #[test]
+    fn a_configured_surface_keeps_the_name_and_the_layout_whole() {
+        let texts = ("12:00".to_owned(), "Wednesday 30 September".to_owned());
+        // The layout named on a surface the compositor has configured to its output.
+        let (mut ui, widgets) = lock_ui(&face(), Some((Badge::Check, None)), Some(&texts));
+        let card = widgets.card.expect("a card");
+        (ui.min_width, ui.min_height) = (1920.0, 1080.0);
+        card::show_layout(&mut ui, &card, Some("English (US)"));
+        assert_eq!(label(&ui, card.chip), "English (US)");
+        assert_eq!((ui.min_width, ui.min_height), (1920.0, 1080.0), "the output's size kept");
+        // The card moved to a surface already configured, when its output goes.
+        let (mut ui, widgets) = lock_ui(&face(), None, Some(&texts));
+        (ui.min_width, ui.min_height) = (1920.0, 1080.0);
+        let card = card::add_card(&mut ui, widgets.top_end, &face(), Badge::Check, Some("English (US)"));
+        assert_eq!(label(&ui, card.name.expect("a name")), "Ada Lovelace");
+        assert_eq!(label(&ui, card.chip), "English (US)");
+    }
+
+    #[test]
+    fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
+        // The widest Latin letter, an ideograph, an emoji, the widest ligature, and glyphs wider
+        // than the cell the table gives them: a Latin digraph, a Tibetan mark, a three-em dash.
+        for wide in ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}", "\u{01C4}", "\u{0F00}", "\u{2E3B}"] {
+            let long = crate::account::Account::new(&wide.repeat(4096), "ada");
+            let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
+            let layout = wide.repeat(4096);
+            let (mut ui, widgets) = lock_ui(
+                &face,
+                Some((Badge::Cross, Some(layout.as_str()))),
+                Some(&("12:00".into(), "Wednesday 30 September".into())),
+            );
+            let card = widgets.card.expect("a card");
+            card::show_power(&mut ui, &card, Some(Power::Restart));
+            let (width, height) = ui.layout();
+            eprintln!("{wide}: {width}x{height}");
+            assert!(width <= 640.0 && height <= 480.0, "{wide}: {width}x{height}");
         }
     }
 }

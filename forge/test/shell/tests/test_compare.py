@@ -21,20 +21,20 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(compare.verdict(64))
         self.assertFalse(compare.verdict(65))
 
-    def test_a_toolkit_dock_case_fails_without_its_running_indicator(self):
+    def test_a_dock_case_fails_without_its_running_indicator(self):
         # The indicator is 2 px across a 32 px button at scale 1.0: 64 pixels, which the
         # default tolerance would let through.
         missing_indicator = 2 * 32
         dock = Path("/repo/forge/test/shell/golden/dock")
-        toolkit = compare.tolerance(dock, "toolkit-dock-light-1.0-en")
-        self.assertFalse(compare.verdict(missing_indicator, toolkit))
-        self.assertTrue(compare.verdict(0, toolkit))
+        allowed = compare.tolerance(dock, "dock-light-1.0-en")
+        self.assertEqual(allowed, 16)
+        self.assertFalse(compare.verdict(missing_indicator, allowed))
+        self.assertTrue(compare.verdict(0, allowed))
 
-    def test_the_gtk_dock_and_other_surfaces_keep_the_default_tolerance(self):
-        dock = Path("/repo/forge/test/shell/golden/dock")
-        self.assertEqual(compare.tolerance(dock, "dock-light-1.0-en"), compare.TOLERANCE)
-        self.assertEqual(compare.tolerance(Path("golden/bar"), "toolkit-bar"), compare.TOLERANCE)
-
+    def test_other_surfaces_keep_the_default_tolerance(self):
+        self.assertEqual(compare.tolerance(Path("golden/bar"), "bar-light"), compare.TOLERANCE)
+        self.assertEqual(compare.tolerance(Path("golden/layout"), "layout-float-top-visible-2o-1.0-land"),
+                         compare.TOLERANCE)
 
 if __name__ == "__main__":
     unittest.main()

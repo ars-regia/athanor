@@ -4,6 +4,7 @@
     generate.py css | cosmic | icons | all     write calmo/generated/
     generate.py --check                        fail when generated/ differs from the tokens
     generate.py wallpaper <variant> <w> <h> <out.png>
+    generate.py hearth-rgb <variant> <w> <h>   (the wallpaper's RGB rows on stdout)
 
 The wallpaper is rendered at package build time and is not committed.
 """
@@ -433,6 +434,38 @@ def _sal_table(name, table, lines):
     lines.append("}")
 
 
+# The size athanor-calmo.spec builds the hearth wallpaper at, whose shape the toolkit's drawing
+# of it takes as its canvas.
+HEARTH_CANVAS = (3840, 2160)
+
+
+def _hearth_rs(hearth):
+    """`[hearth]` as the module the toolkit draws the hearth from, with `hearth_rows`'s rules:
+    the canvas, the discs' centre and radii, and the gradient's angle; the colours are the
+    palette's `bg1`, `bg2` and `d1` to `d4`."""
+    width, height = HEARTH_CANVAS
+
+    def floats(values):
+        return ", ".join(repr(float(v)) for v in values)
+
+    return [
+        "/// `[hearth]`: the hearth wallpaper as `generate.py`'s `hearth_rows` draws it (VL8), on a",
+        "/// canvas of the wallpaper's shape: a gradient from `bg1` to `bg2`, then the discs `d4` to",
+        "/// `d1`, the largest first.",
+        "pub mod hearth {",
+        f"    /// The canvas's width over its height: the wallpaper's {width} by {height}.",
+        f"    pub const ASPECT: f32 = {width}.0 / {height}.0;",
+        "    /// The discs' centre, in fractions of the canvas's width and height.",
+        f"    pub const CENTER: [f32; 2] = [{floats(hearth['center'])}];",
+        "    /// The radii of `d1` to `d4`, in fractions of the distance from the centre to the",
+        "    /// farthest corner of the canvas.",
+        f"    pub const RADII: [f32; {len(hearth['radii'])}] = [{floats(hearth['radii'])}];",
+        "    /// The gradient's direction in degrees, as CSS's `linear-gradient`.",
+        f"    pub const GRADIENT_ANGLE: f32 = {float(hearth['gradient_angle'])!r};",
+        "}",
+    ]
+
+
 def sal_rs(tokens):
     """The toolkit's theme as Rust that athanor-style includes as `sal`: the `[sal.*]` tables,
     and the colours of the four variants tinted on the factory accent, which is their `acc`."""
@@ -456,6 +489,8 @@ def sal_rs(tokens):
         "/// The dark variant's `acc_ink` of the tokens: the text on an accent white does not reach",
         "/// 4.5:1 on. A palette's `acc_ink` is already the one its accent takes.",
         f"pub const DARK_INK: [u8; 4] = {_rgba8(quantize(tk.colors(themed, 'dark')['acc_ink']))};",
+        "",
+        *_hearth_rs(tokens["hearth"]),
         "",
         "/// A step of the type scale: a size relative to the system font, and a weight.",
         "#[derive(Clone, Copy, Debug, PartialEq)]",
@@ -531,6 +566,11 @@ def main(argv):
         problems = check(tokens)
         print("\n".join(problems) if problems else "generated/ matches tokens.toml")
         return 1 if problems else 0
+    if len(argv) == 4 and argv[0] == "hearth-rgb":
+        # The wallpaper's pixels unencoded, for the toolkit's test of its own drawing.
+        for row in hearth_rows(tokens, argv[1], int(argv[2]), int(argv[3])):
+            sys.stdout.buffer.write(row)
+        return 0
     if len(argv) == 5 and argv[0] == "wallpaper":
         Path(argv[4]).write_bytes(
             wallpaper(tokens, argv[1], int(argv[2]), int(argv[3]))
