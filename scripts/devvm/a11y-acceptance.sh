@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# a11y-acceptance.sh [stage...]
+# athanor-a11y in the dev VM's real session, under the real user manager (doc_accessibility.md
+# AX3, AX4; #1599, PR 1). The shell rig has no user manager, so these run here.
+#
+# - deploy: installs athanor-a11y, its unit and Orca's drop-in in the guest's /usr overlay
+#   (deploy.sh; gone at the next guest boot) and starts athanor-a11y.service. Build the binary
+#   first with forge/test/shell/rig.sh cargo build --locked --release -p athanor-a11y.
+# - key: setting screen-reader-enabled true makes orca.service active within 2 s, false makes it
+#   inactive within 1 s (acceptance 1).
+# - toggle: `athanor-a11y toggle screen-reader` twice flips the key true then false, and Orca
+#   follows.
+# - restart: Orca killed with SIGKILL is back within 2 s (acceptance 2); athanor-a11y killed with
+#   SIGKILL is restarted, and Orca's state follows the key afterwards.
+# - confine: orca.service runs with NoNewPrivileges=yes, and a process of the same uid is refused
+#   PTRACE_ATTACH on it, where AX4's former lines let it attach (a11y_attach_probe.py, which also
+#   names the unit speech-dispatcher runs in).
+# - memory: athanor-a11y.service's MemoryCurrent after 60 s is under 16 MB (open doubt 8).
+# - cleanup: the key back to its value before the run, Orca as the key says.
+#
+# Not covered here: Orca's debug log of a spoken control, Sulphur admitting Orca to the
+# keyboard monitor, and KP_Enter (switch-acceptance.sh's orca stage drives keys through uinput).
+# With no argument it runs every stage in order; with arguments, only those. Prints PASS <stage>
+# or FAIL <stage>: <what was read>, and exits non-zero on the first failure. Cleanup always runs
+# on exit, through a trap.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/devvm.env"
+
+BIN=$ROOT/.scratch/shell-rig/target/release/athanor-a11y
+DATA=$ROOT/forge/specs/athanor-a11y/athanor-a11y-1.0.0/data
+DROPIN=/usr/lib/systemd/user/orca.service.d/athanor.conf
+SCHEMA=org.gnome.desktop.a11y.applications
+KEY=screen-reader-enabled
+STAGES=(deploy key toggle restart confine memory cleanup)
+STAGE=
+ORIGINAL=
+CLEANED=0
+
+# Runs a command as the session user, with the session's bus.
+in_session() {
+    # shellcheck disable=SC2016 # expanded by the guest's shell
+    guest_ssh "export XDG_RUNTIME_DIR=/run/user/\$(id -u) \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; $*"
+}
+
+fail() { # fail WHAT-WAS-READ
+    echo "FAIL $STAGE: $*"
+    exit 1
+}
+
+key() { in_session gsettings get "$SCHEMA" "$KEY"; }
+set_key() { in_session gsettings set "$SCHEMA" "$KEY" "$1"; }
+orca_state() { in_session systemctl --user show -P ActiveState orca.service; }
+main_pid() { in_session systemctl --user show -P MainPID "$1"; }
+
+# wait_state SECONDS STATE: orca.service reaches STATE within SECONDS.
+wait_state() {
+    local deadline=$((SECONDS + $1))
+    while ((SECONDS <= deadline)); do
+        [[ $(orca_state) == "$2" ]] && return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+stage_deploy() {
+    [[ -x $BIN ]] || fail "no $BIN: run forge/test/shell/rig.sh cargo build --locked --release -p athanor-a11y"
+    "$HERE/deploy.sh" \
+        "$BIN:/usr/bin/athanor-a11y" \
+        "$DATA/athanor-a11y.service:/usr/lib/systemd/user/athanor-a11y.service" \
+        "$DATA/orca.service.d/athanor.conf:$DROPIN" > /dev/null
+    in_session systemctl --user daemon-reload
+    in_session systemctl --user restart athanor-a11y.service ||
+        fail "athanor-a11y.service does not start"
+}
+
+stage_key() {
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
+    set_key true
+    wait_state 2 active || fail "orca.service is $(orca_state) 2 s after the key became true"
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) 1 s after the key became false"
+}
+
+stage_toggle() {
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
+    in_session athanor-a11y toggle screen-reader || fail "the first toggle failed"
+    [[ $(key) == true ]] || fail "the key is $(key) after the first toggle"
+    wait_state 2 active || fail "orca.service is $(orca_state) after the first toggle"
+    in_session athanor-a11y toggle screen-reader || fail "the second toggle failed"
+    [[ $(key) == false ]] || fail "the key is $(key) after the second toggle"
+    wait_state 1 inactive || fail "orca.service is $(orca_state) after the second toggle"
+}
+
+stage_restart() {
+    local before after
+    set_key true
+    wait_state 2 active || fail "orca.service is $(orca_state) with the key true"
+    before=$(main_pid orca.service)
+    in_session kill -9 "$before"
+    sleep 2
+    after=$(main_pid orca.service)
+    [[ $(orca_state) == active && $after != "$before" && $after != 0 ]] ||
+        fail "orca.service is $(orca_state), pid $after, 2 s after SIGKILL of $before"
+    before=$(main_pid athanor-a11y.service)
+    in_session systemctl --user kill -s KILL athanor-a11y.service
+    sleep 2
+    after=$(main_pid athanor-a11y.service)
+    [[ $after != "$before" && $after != 0 ]] ||
+        fail "athanor-a11y.service was not restarted after SIGKILL (pid $before, then $after)"
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) after the restarted watcher read false"
+}
+
+stage_confine() {
+    local nnp
+    set_key true
+    wait_state 2 active || fail "orca.service is $(orca_state) with the key true"
+    nnp=$(in_session systemctl --user show -P NoNewPrivileges orca.service)
+    [[ $nnp == yes ]] || fail "orca.service has NoNewPrivileges=$nnp"
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
+    guest_ssh "cat > /var/tmp/a11y_attach_probe.py" < "$HERE/a11y_attach_probe.py"
+    in_session timeout 300 python3 -I /var/tmp/a11y_attach_probe.py "$DROPIN" ||
+        fail "the attach probe (lines above)"
+}
+
+stage_memory() {
+    local current
+    sleep 60
+    current=$(in_session systemctl --user show -P MemoryCurrent athanor-a11y.service)
+    echo "athanor-a11y.service MemoryCurrent after 60 s: $current bytes"
+    if ! [[ $current =~ ^[0-9]+$ ]] || ((current >= 16 * 1024 * 1024)); then
+        fail "MemoryCurrent is $current, not under 16 MB"
+    fi
+}
+
+stage_cleanup() {
+    CLEANED=1
+    [[ -n $ORIGINAL ]] && set_key "$ORIGINAL"
+}
+
+cleanup() {
+    ((CLEANED)) || stage_cleanup
+}
+trap cleanup EXIT
+
+ORIGINAL=$(key)
+stages=("$@")
+((${#stages[@]})) || stages=("${STAGES[@]}")
+for STAGE in "${stages[@]}"; do
+    [[ " ${STAGES[*]} " == *" $STAGE "* ]] || {
+        echo "unknown stage: $STAGE (${STAGES[*]})" >&2
+        exit 2
+    }
+    "stage_$STAGE"
+    echo "PASS $STAGE"
+done
