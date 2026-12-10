@@ -218,14 +218,14 @@ fn covered(
     if view.w <= 0 || view.h <= 0 {
         return None;
     }
-    let end = region.loc + region.size;
+    let end = moved(region.loc, Point::from((region.size.w, region.size.h)));
     let start = (
-        scaled(region.loc.x, view.w, size.w, true),
-        scaled(region.loc.y, view.h, size.h, true),
+        scaled(region.loc.x, view.w, size.w, true)?,
+        scaled(region.loc.y, view.h, size.h, true)?,
     );
     let end = (
-        scaled(end.x, view.w, size.w, false),
-        scaled(end.y, view.h, size.h, false),
+        scaled(end.x, view.w, size.w, false)?,
+        scaled(end.y, view.h, size.h, false)?,
     );
     (end.0 > start.0 && end.1 > start.1).then(|| Rectangle::from_extremities(start, end))
 }
@@ -233,12 +233,13 @@ fn covered(
 /// The physical edge of logical edge `at` of a surface `view` wide stretched over `size` pixels,
 /// rounded up or down. In integers: the ratio as a float, size / view, puts the far edge of a
 /// whole surface a rounding error short of `size`, and the floor then drops its last row.
-fn scaled(at: i32, view: i32, size: i32, up: bool) -> i32 {
-    let product = i64::from(at.clamp(0, view)) * i64::from(size);
+/// `None` when `view` is not positive: the product of two `i32` fits an `i64`.
+fn scaled(at: i32, view: i32, size: i32, up: bool) -> Option<i32> {
+    let product = i64::from(at.clamp(0, view)).checked_mul(i64::from(size))?;
     let view = i64::from(view);
-    let rounding = if up { view - 1 } else { 0 };
+    let rounding = if up { view.checked_sub(1)? } else { 0 };
     // At most `size`, since the edge is clamped to the surface.
-    ((product + rounding) / view) as i32
+    i32::try_from(product.checked_add(rounding)?.checked_div(view)?).ok()
 }
 
 /// The elements of `surface`'s tree, as `render_elements_from_surface_tree` makes them, each
@@ -331,11 +332,32 @@ fn framed(
     }
 }
 
+/// `rectangle` grown by `by` on every side, saturating at the coordinate bounds as Smithay's
+/// own arithmetic on points and sizes does.
 fn grown<Kind>(rectangle: Rectangle<i32, Kind>, by: i32) -> Rectangle<i32, Kind> {
+    let twice = by.saturating_mul(2);
     Rectangle::new(
-        rectangle.loc - Point::from((by, by)),
-        rectangle.size + Size::from((by * 2, by * 2)),
+        less(rectangle.loc, Point::from((by, by))),
+        Size::from((
+            rectangle.size.w.saturating_add(twice),
+            rectangle.size.h.saturating_add(twice),
+        )),
     )
+}
+
+/// `at` less `by`, saturating at the coordinate bounds as Smithay's own arithmetic does.
+fn less<Kind>(at: Point<i32, Kind>, by: Point<i32, Kind>) -> Point<i32, Kind> {
+    Point::from((at.x.saturating_sub(by.x), at.y.saturating_sub(by.y)))
+}
+
+/// The bytes of a `w` by `h` bitmap of four bytes a pixel, as a capacity: 0 when they do not
+/// fit a `usize`, which leaves the vector to grow as it fills.
+fn bitmap_bytes(w: i32, h: i32) -> usize {
+    let side = |n: i32| usize::try_from(n).unwrap_or(0);
+    side(w)
+        .checked_mul(side(h))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .unwrap_or(0)
 }
 
 /// One ring's corners and the ids of its lines. A window keeps its own, since the damage
@@ -354,7 +376,7 @@ struct Rings(RefCell<[Option<Ring>; OUTLINE_RING + 1]>);
 /// How much of pixel (`across`, `down`) a quarter ring `line` thick covers in a square of side
 /// `side`, both counted from the arc's centre.
 fn coverage(side: i32, line: i32, across: i32, down: i32) -> f32 {
-    let (outer, inner) = (side as f32, (side - line) as f32);
+    let (outer, inner) = (side as f32, side.saturating_sub(line) as f32);
     let from = (across as f32 + 0.5).hypot(down as f32 + 0.5);
     (outer - from + 0.5).clamp(0.0, 1.0) * (from - inner + 0.5).clamp(0.0, 1.0)
 }
@@ -363,11 +385,13 @@ fn coverage(side: i32, line: i32, across: i32, down: i32) -> f32 {
 /// name.
 fn corner(side: i32, line: i32, colour: [f32; 4], right: bool, lower: bool) -> MemoryRenderBuffer {
     let [red, green, blue, alpha] = colour;
-    let mut bytes = Vec::with_capacity((side * side * 4) as usize);
+    let mut bytes = Vec::with_capacity(bitmap_bytes(side, side));
+    // The pixel as far from the other end: `at` is below `side`, so nothing saturates.
+    let far = |at: i32| side.saturating_sub(at).saturating_sub(1);
     for y in 0..side {
         for x in 0..side {
-            let across = if right { x } else { side - 1 - x };
-            let down = if lower { y } else { side - 1 - y };
+            let across = if right { x } else { far(x) };
+            let down = if lower { y } else { far(y) };
             let cover = coverage(side, line, across, down) * alpha;
             let byte = |channel: f32| (channel * cover * 255.0).round() as u8;
             bytes.extend([byte(blue), byte(green), byte(red), byte(1.0)]);
@@ -383,27 +407,33 @@ fn corner(side: i32, line: i32, colour: [f32; 4], right: bool, lower: bool) -> M
     )
 }
 
-/// The ring `slot` of `surface`, made anew when what it draws changed.
-fn kept_ring(surface: &WlSurface, slot: usize, side: i32, line: i32, colour: [f32; 4]) -> Ring {
+/// The ring `slot` of `surface`, made anew when what it draws changed. `None` when `slot` is
+/// not one of a surface's rings.
+fn kept_ring(
+    surface: &WlSurface,
+    slot: usize,
+    side: i32,
+    line: i32,
+    colour: [f32; 4],
+) -> Option<Ring> {
     let key = (side, line, colour);
     with_states(surface, |states| {
         let rings = states.data_map.get_or_insert(Rings::default);
         let mut rings = rings.0.borrow_mut();
-        match &rings[slot] {
-            Some(ring) if ring.key == key => ring.clone(),
-            _ => {
-                let ring = Ring {
-                    key,
-                    corners: (side > 0).then(|| {
-                        [(false, false), (true, false), (false, true), (true, true)]
-                            .map(|(right, lower)| corner(side, line, colour, right, lower))
-                    }),
-                    lines: std::array::from_fn(|_| Id::new()),
-                };
-                rings[slot] = Some(ring.clone());
-                ring
-            }
+        let kept = rings.get_mut(slot)?;
+        if let Some(ring) = kept.as_ref().filter(|ring| ring.key == key) {
+            return Some(ring.clone());
         }
+        let ring = Ring {
+            key,
+            corners: (side > 0).then(|| {
+                [(false, false), (true, false), (false, true), (true, true)]
+                    .map(|(right, lower)| corner(side, line, colour, right, lower))
+            }),
+            lines: std::array::from_fn(|_| Id::new()),
+        };
+        *kept = Some(ring.clone());
+        Some(ring)
     })
 }
 
@@ -433,22 +463,37 @@ fn ring<R>(
     );
     let logical = radius.min(((w.min(h) / 2) as f64 / scale) as i32);
     let side = ((f64::from(logical) * scale).round() as i32).max(0);
-    let kept = kept_ring(surface, slot, side, line, colour);
+    let Some(kept) = kept_ring(surface, slot, side, line, colour) else {
+        tracing::error!(slot, "a mark's ring has no slot");
+        return;
+    };
     let inset = round.map(|round| if round { side } else { 0 });
     let [top_left, top_right, bottom_left, bottom_right] = inset;
+    // Saturating at the coordinate bounds, as Smithay's own arithmetic does.
+    let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
+    let between = |length: i32, from: i32, to: i32| length.saturating_sub(from).saturating_sub(to);
     let lines = [
-        ((x + top_left, y), (w - top_left - top_right, line)),
         (
-            (x + bottom_left, y + h - line),
-            (w - bottom_left - bottom_right, line),
+            (x.saturating_add(top_left), y),
+            (between(w, top_left, top_right), line),
         ),
         (
-            (x, y + top_left.max(line)),
-            (line, h - top_left.max(line) - bottom_left.max(line)),
+            (x.saturating_add(bottom_left), bottom.saturating_sub(line)),
+            (between(w, bottom_left, bottom_right), line),
         ),
         (
-            (x + w - line, y + top_right.max(line)),
-            (line, h - top_right.max(line) - bottom_right.max(line)),
+            (x, y.saturating_add(top_left.max(line))),
+            (line, between(h, top_left.max(line), bottom_left.max(line))),
+        ),
+        (
+            (
+                right.saturating_sub(line),
+                y.saturating_add(top_right.max(line)),
+            ),
+            (
+                line,
+                between(h, top_right.max(line), bottom_right.max(line)),
+            ),
         ),
     ];
     let [red, green, blue, alpha] = colour;
@@ -467,12 +512,8 @@ fn ring<R>(
     let Some(corners) = &kept.corners else {
         return;
     };
-    let places = [
-        (x, y),
-        (x + w - side, y),
-        (x, y + h - side),
-        (x + w - side, y + h - side),
-    ];
+    let (far_x, far_y) = (right.saturating_sub(side), bottom.saturating_sub(side));
+    let places = [(x, y), (far_x, y), (x, far_y), (far_x, far_y)];
     for ((buffer, place), round) in corners.iter().zip(places).zip(round) {
         if !round {
             continue;
@@ -514,11 +555,11 @@ struct Rounded {
 }
 
 impl Rounded {
-    /// The radius of `corner`, no more than half the shorter side holds.
-    fn radius(&self, corner: usize) -> f64 {
+    /// The radius of each corner, no more than half the shorter side holds.
+    fn radii(&self) -> [f64; 4] {
         let [left, top, right, bottom] = self.sides;
         let half = ((right - left).min(bottom - top) / 2.0).max(0.0);
-        self.radius[corner].clamp(0.0, half)
+        self.radius.map(|radius| radius.clamp(0.0, half))
     }
 
     /// The signed distance from (`x`, `y`) to the boundary, negative inside. A point lies
@@ -528,13 +569,13 @@ impl Rounded {
     /// sides; anywhere else the boundary nearest to it is the nearer side.
     fn distance(&self, x: f64, y: f64) -> f64 {
         let [left, top, right, bottom] = self.sides;
-        let corner = match (x < (left + right) / 2.0, y < (top + bottom) / 2.0) {
-            (true, true) => 0,
-            (false, true) => 1,
-            (false, false) => 2,
-            (true, false) => 3,
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii();
+        let radius = match (x < (left + right) / 2.0, y < (top + bottom) / 2.0) {
+            (true, true) => top_left,
+            (false, true) => top_right,
+            (false, false) => bottom_right,
+            (true, false) => bottom_left,
         };
-        let radius = self.radius(corner);
         let past_x = (left - x).max(x - right);
         let past_y = (top - y).max(y - bottom);
         let (from_x, from_y) = (past_x + radius, past_y + radius);
@@ -561,8 +602,9 @@ fn runs(range: std::ops::Range<i32>, covered: impl Fn(i32) -> bool) -> Vec<(i32,
     let mut runs: Vec<(i32, i32)> = Vec::new();
     for at in range.filter(|&at| covered(at)) {
         match runs.last_mut() {
-            Some((_, end)) if *end == at => *end = at + 1,
-            _ => runs.push((at, at + 1)),
+            // `at` lies in `range`, so one past it does not saturate.
+            Some((_, end)) if *end == at => *end = at.saturating_add(1),
+            _ => runs.push((at, at.saturating_add(1))),
         }
     }
     runs
@@ -618,14 +660,27 @@ impl Indicator {
             f64::from(self.pixels.w) - right,
             f64::from(self.pixels.h) - bottom,
         ];
-        let corners = [[0, 3], [0, 1], [1, 2], [2, 3]];
-        std::array::from_fn(|side| {
-            corners[side].iter().fold(insets[side], |reach, &corner| {
-                reach
-                    .max(outer.radius(corner))
-                    .max(insets[side] + inner.radius(corner))
-            })
-        })
+        // The two corners at the ends of each side, in the order of `insets`.
+        let by_side = |radii: [f64; 4]| {
+            let [top_left, top_right, bottom_right, bottom_left] = radii;
+            [
+                [top_left, bottom_left],
+                [top_left, top_right],
+                [top_right, bottom_right],
+                [bottom_right, bottom_left],
+            ]
+        };
+        let mut reach = insets;
+        let corners = by_side(outer.radii())
+            .into_iter()
+            .zip(by_side(inner.radii()));
+        for (reach, (outer, inner)) in reach.iter_mut().zip(corners) {
+            let inset = *reach;
+            for (outer, inner) in outer.into_iter().zip(inner) {
+                *reach = reach.max(outer).max(inset + inner);
+            }
+        }
+        reach
     }
 
     /// The ring's pieces in `colour`: its corners' bitmaps and its lines' ids.
@@ -664,13 +719,18 @@ impl Indicator {
             .take_while(|&y| centre(y) > height - bottom)
             .count() as i32;
         // On a ring too small for its corners, they meet and take every pixel between them.
-        let (right, bottom) = (right.min(w - left), bottom.min(h - top));
-        let (middle_w, middle_h) = (w - left - right, h - top - bottom);
+        // Each count lies in 0..=w or 0..=h, so no difference saturates.
+        let (right, bottom) = (
+            right.min(w.saturating_sub(left)),
+            bottom.min(h.saturating_sub(top)),
+        );
+        let (far_x, far_y) = (w.saturating_sub(right), h.saturating_sub(bottom));
+        let (middle_w, middle_h) = (far_x.saturating_sub(left), far_y.saturating_sub(top));
         let cells = [
             ((0, 0), (left, top)),
-            ((w - right, 0), (right, top)),
-            ((0, h - bottom), (left, bottom)),
-            ((w - right, h - bottom), (right, bottom)),
+            ((far_x, 0), (right, top)),
+            ((0, far_y), (left, bottom)),
+            ((far_x, far_y), (right, bottom)),
         ];
         let bitmaps = cells
             .into_iter()
@@ -679,16 +739,24 @@ impl Indicator {
             .collect();
         let mut lines = Vec::new();
         if middle_w > 0 {
-            for rows in [0..top, h - bottom..h] {
+            for rows in [0..top, far_y..h] {
                 for (from, to) in runs(rows, |y| self.coverage(left, y) >= 1.0) {
-                    lines.push(Rectangle::new((left, from).into(), (middle_w, to - from).into()));
+                    let length = to.saturating_sub(from);
+                    lines.push(Rectangle::new(
+                        (left, from).into(),
+                        (middle_w, length).into(),
+                    ));
                 }
             }
         }
         if middle_h > 0 {
-            for columns in [0..left, w - right..w] {
+            for columns in [0..left, far_x..w] {
                 for (from, to) in runs(columns, |x| self.coverage(x, top) >= 1.0) {
-                    lines.push(Rectangle::new((from, top).into(), (to - from, middle_h).into()));
+                    let length = to.saturating_sub(from);
+                    lines.push(Rectangle::new(
+                        (from, top).into(),
+                        (length, middle_h).into(),
+                    ));
                 }
             }
         }
@@ -698,9 +766,10 @@ impl Indicator {
     /// `cell` of the ring in `colour`, straight, as a premultiplied bitmap.
     fn bitmap(&self, cell: Rectangle<i32, Physical>, colour: [f32; 4]) -> MemoryRenderBuffer {
         let [red, green, blue, alpha] = colour;
-        let mut bytes = Vec::with_capacity((cell.size.w * cell.size.h * 4) as usize);
-        for y in cell.loc.y..cell.loc.y + cell.size.h {
-            for x in cell.loc.x..cell.loc.x + cell.size.w {
+        let mut bytes = Vec::with_capacity(bitmap_bytes(cell.size.w, cell.size.h));
+        let end = moved(cell.loc, Point::from((cell.size.w, cell.size.h)));
+        for y in cell.loc.y..end.y {
+            for x in cell.loc.x..end.x {
                 let cover = self.coverage(x, y) as f32 * alpha;
                 let byte = |channel: f32| (channel * cover * 255.0).round() as u8;
                 bytes.extend([byte(blue), byte(green), byte(red), byte(1.0)]);
@@ -793,14 +862,14 @@ fn indicator<R>(
     for (id, line) in pieces.lines {
         elements.push(Stacked::Line(SolidColorRenderElement::new(
             id,
-            Rectangle::new(at + line.loc, line.size),
+            Rectangle::new(moved(at, line.loc), line.size),
             CommitCounter::default(),
             solid,
             Kind::Unspecified,
         )));
     }
     for (buffer, cell) in &pieces.bitmaps {
-        let loc = at + cell.loc;
+        let loc = moved(at, cell.loc);
         let drawn = MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             Point::<f64, Physical>::from((f64::from(loc.x), f64::from(loc.y))),
@@ -832,8 +901,8 @@ struct Place {
 impl Place {
     fn physical(&self, rectangle: Rectangle<i32, Logical>) -> Rectangle<i32, Physical> {
         let near = |at: Point<i32, Logical>| (at.x.clamp(-FAR, FAR), at.y.clamp(-FAR, FAR));
-        let start = rectangle.loc - self.origin;
-        let end = start + Point::from((rectangle.size.w, rectangle.size.h));
+        let start = less(rectangle.loc, self.origin);
+        let end = moved(start, Point::from((rectangle.size.w, rectangle.size.h)));
         Rectangle::<i32, Logical>::from_extremities(near(start), near(end))
             .to_physical_precise_round(Scale::from(self.scale))
     }
@@ -916,7 +985,7 @@ where
     surface_elements::<_, Stacked<R>>(
         renderer,
         surface,
-        (at - place.origin).to_physical_precise_round(place.scale),
+        less(at, place.origin).to_physical_precise_round(place.scale),
         place.scale,
         1.0,
         Kind::Unspecified,
@@ -987,7 +1056,7 @@ fn window_elements<R>(
     let located = Rectangle::new(moved(located.loc, shift), located.size);
     let surface = toplevel.wl_surface();
     let offset = window.geometry().loc;
-    let drawn_at = located.loc - offset;
+    let drawn_at = less(located.loc, offset);
     let (full_screen, maximised) = committed(toplevel);
     let cut = if full_screen {
         place.output
@@ -998,8 +1067,8 @@ fn window_elements<R>(
     for (popup, at) in PopupManager::popups_for_surface(surface) {
         let geometry = popup.geometry();
         let popup_surface = popup.wl_surface();
-        let corner = located.loc + at;
-        let tree_at = corner - geometry.loc;
+        let corner = moved(located.loc, at);
+        let tree_at = less(corner, geometry.loc);
         if is_confined || confined(popup_surface) {
             let tree = bbox_from_surface_tree(popup_surface, tree_at);
             // A popup with nothing mapped shows nothing to border.
@@ -1020,7 +1089,7 @@ fn window_elements<R>(
         }
         elements.extend(surface_tree(renderer, popup_surface, tree_at, place));
     }
-    let tree = Rectangle::new(window.bbox().loc + drawn_at, window.bbox().size);
+    let tree = Rectangle::new(moved(window.bbox().loc, drawn_at), window.bbox().size);
     let frame = if is_confined {
         framed(located, tree)
     } else {
@@ -1041,10 +1110,16 @@ fn window_elements<R>(
                 OUTLINE_RING,
                 grown(
                     place.physical(frame),
-                    BORDER_WIDTH * place.pixels(1) + place.pixels(outline.width),
+                    place
+                        .pixels(1)
+                        .saturating_mul(BORDER_WIDTH)
+                        .saturating_add(place.pixels(outline.width)),
                 ),
                 place.pixels(outline.width),
-                (WINDOW_RADIUS + BORDER_WIDTH + outline.width, [true; 4]),
+                (
+                    (WINDOW_RADIUS + BORDER_WIDTH).saturating_add(outline.width),
+                    [true; 4],
+                ),
                 place.scale,
                 outline.colour,
             );
@@ -1053,7 +1128,7 @@ fn window_elements<R>(
             // width, with corners concentric with the window's, in the hint's colour without its
             // alpha.
             let width = outline.width;
-            let radius = marks.edge.radius.map(|corner| corner + width);
+            let radius = marks.edge.radius.map(|corner| corner.saturating_add(width));
             let shape = place.indicator(grown(located, width), width, radius);
             let [red, green, blue, _] = outline.colour;
             indicator(renderer, elements, surface, OUTLINE, shape, [red, green, blue, 1.0]);
@@ -1175,8 +1250,8 @@ where
                     )
                 };
                 for (popup, offset) in PopupManager::popups_for_surface(surface) {
-                    let offset = (offset - popup.geometry().loc).to_physical_precise_round(scale);
-                    elements.extend(tree(renderer, popup.wl_surface(), at + offset));
+                    let offset = less(offset, popup.geometry().loc).to_physical_precise_round(scale);
+                    elements.extend(tree(renderer, popup.wl_surface(), moved(at, offset)));
                 }
                 elements.extend(tree(renderer, surface, at));
             }
