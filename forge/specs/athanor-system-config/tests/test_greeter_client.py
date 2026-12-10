@@ -22,7 +22,8 @@ SYSTEM_BUS = [
     # or GoBack.
     "--call=os.athanor.Update1=os.athanor.Update1.State@/os/athanor/Update1",
 ]
-SESSION_BUS = ["--own=os.athanor.Greeter", "--talk=org.a11y.Bus"]
+# The greeter owns no name: Sal reaches AT-SPI through org.a11y.Bus alone.
+SESSION_BUS = ["--talk=org.a11y.Bus"]
 
 
 class GreeterClientFilter(unittest.TestCase):

@@ -36,10 +36,10 @@
 #     needs no rule: the proxy lets that call of the bus driver through for any name, so
 #     the greeter can learn the uid of any peer, as every bus client can. Nothing else is
 #     asked of the system bus.
-#   - The session bus is filtered the same way, for accessibility: the greeter may own
-#     its GApplication name and talk to org.a11y.Bus, which hands out the address of the
-#     AT-SPI bus, and that bus's socket alone is bound read-only, so a screen reader can
-#     reach the greeter. The greetd user's session bus comes from the
+#   - The session bus is filtered the same way, for accessibility: the greeter owns no
+#     name and may talk only to org.a11y.Bus, which hands out the address of the AT-SPI
+#     bus, and that bus's socket alone is bound read-only, so a screen reader can reach
+#     the greeter. The greetd user's session bus comes from the
 #     user manager logind starts for the greeter session; where there is none, the
 #     greeter runs without accessibility and says so in the journal.
 #   - --die-with-parent ends the client with the compositor, and --new-session keeps it
@@ -91,7 +91,7 @@ set -- unix:path=/run/dbus/system_bus_socket "$dbus_dir/system" \
 session_bus=$XDG_RUNTIME_DIR/bus
 if [ -S "$session_bus" ]; then
     set -- "$@" "unix:path=$session_bus" "$dbus_dir/session" \
-        --filter --own=os.athanor.Greeter --talk=org.a11y.Bus
+        --filter --talk=org.a11y.Bus
 fi
 xdg-dbus-proxy --fd=3 "$@" 3> "$dbus_dir/ready" &
 exec 4< "$dbus_dir/ready"
