@@ -664,6 +664,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-overview"
+version = "1.0.0"
+dependencies = [
+ "athanor-sulphur-client",
+ "athanor-unit",
+ "glib",
+ "tokio",
+ "tracing",
+ "wayland-client",
+ "zbus 6.2.1",
+]
+
+[[package]]
 name = "athanor-polkit-agent"
 version = "1.0.0"
 dependencies = [
