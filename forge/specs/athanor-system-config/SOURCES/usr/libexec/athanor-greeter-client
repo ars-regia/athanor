@@ -16,10 +16,10 @@
 #     cgroup and network namespaces. The client has no network: every socket it talks
 #     to is a filesystem socket bound in below.
 #   - The filesystem is empty except for what is bound in: /usr and /etc read-only,
-#     the Wayland socket of this compositor, greetd's IPC socket ($GREETD_SOCK), a
-#     filtered system bus and the AccountsService avatars. No GPU node, no /sys and no
-#     udev database: the greeter draws with vello_cpu into wl_shm buffers. /tmp, $HOME and
-#     $XDG_RUNTIME_DIR are private tmpfs mounts. No home directory, no /var.
+#     the Wayland socket of this compositor, greetd's IPC socket ($GREETD_SOCK) and a
+#     filtered system bus. No GPU node, no /sys and no udev database: the greeter draws
+#     with vello_cpu into wl_shm buffers. No account picture: it decodes none. /tmp, $HOME
+#     and $XDG_RUNTIME_DIR are private tmpfs mounts. No home directory, no /var.
 #   - The system bus is not the real one. The process that reads the password would
 #     otherwise hold every call polkit grants an active local session (udisks2,
 #     NetworkManager, ...). xdg-dbus-proxy runs outside the sandbox, as the same user, and
@@ -133,8 +133,8 @@ else
     echo "athanor-greeter-client: no session bus at $session_bus, the greeter runs without accessibility" >&2
 fi
 
-# The avatar and font cache directories and pam_lastlog2's database directory are bound
-# where they exist.
+# The font cache directory and pam_lastlog2's database directory are bound where they
+# exist.
 # /var/lib/lastlog is read-only: the greeter orders its account list by the latest greetd
 # sign-in recorded there, and opens the database read-only without waiting on a lock
 # (doc_lock_and_prompts.md, LP19, D22). Without it the list follows the name order.
@@ -153,7 +153,6 @@ exec bwrap \
     --dev /dev \
     --tmpfs /tmp \
     --ro-bind-try /var/cache/fontconfig /var/cache/fontconfig \
-    --ro-bind-try /var/lib/AccountsService/icons /var/lib/AccountsService/icons \
     --ro-bind-try /var/lib/lastlog /var/lib/lastlog \
     --symlink ../run /var/run \
     --ro-bind "$dbus_dir/system" /run/dbus/system_bus_socket \

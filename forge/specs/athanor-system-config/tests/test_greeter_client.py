@@ -57,6 +57,10 @@ class GreeterClientFilter(unittest.TestCase):
                 # A whole path: /run/dbus/system_bus_socket is not /sys.
                 self.assertIsNone(re.search(re.escape(path) + r"\b", code()))
 
+    def test_no_account_picture_is_bound(self):
+        # The card draws the account's initial (accounts.rs#initial) and decodes no picture.
+        self.assertNotIn("AccountsService", code())
+
 
 if __name__ == "__main__":
     unittest.main()
