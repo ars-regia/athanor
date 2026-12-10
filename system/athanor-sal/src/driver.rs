@@ -3104,6 +3104,23 @@ impl App {
         }
     }
 
+    /// Space released: the surface the keys go to activates the widget it was pressed on
+    /// ([`Ui::release_key`]), with the press's serial for a popup the activation opens.
+    fn space_released(&mut self) {
+        let Some(id) = self.key_receiver() else {
+            return;
+        };
+        self.shell.grab.repeat();
+        let event = self
+            .shell
+            .get_mut(id)
+            .and_then(|surface| surface.ui.release_key(Key::Text(" ".into())));
+        if event.is_some() {
+            self.changed(id, event);
+        }
+        self.shell.grab.key(None);
+    }
+
     /// A key pressed, or `repeat`ed as it is held down: a repeat fires no accelerator, which
     /// acts once per press.
     fn key(&mut self, event: KeyEvent, repeat: bool) {
@@ -3649,7 +3666,9 @@ impl KeyboardHandler for App {
         _: u32,
         event: KeyEvent,
     ) {
-        self.record(&event, false);
+        if !self.record(&event, false) && matches!(event.keysym, Keysym::space | Keysym::KP_Space) {
+            self.space_released();
+        }
     }
 
     fn update_modifiers(
@@ -3894,9 +3913,9 @@ fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
 }
 
 /// Whether a key held down acts only at its press, not as it repeats: Enter outside a text
-/// area and Space outside a field, which activate, Ctrl+C, Ctrl+X and Ctrl+V, which copy, cut
-/// and paste once per press, the Menu key and F10, which open a context menu, and Escape, which
-/// closes it.
+/// area and Space outside a field, which activate (Space at its release), Ctrl+C, Ctrl+X and
+/// Ctrl+V, which copy, cut and paste once per press, the Menu key and F10, which open a context
+/// menu, and Escape, which closes it.
 fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> bool {
     match keysym {
         Keysym::Return | Keysym::KP_Enter => !in_area,

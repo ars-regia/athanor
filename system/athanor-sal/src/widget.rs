@@ -1103,6 +1103,9 @@ pub struct Ui {
     pub(crate) natural: (f32, f32),
     hover: Option<WidgetId>,
     press: Option<Press>,
+    /// The widget Space was pressed on, which the key's release activates: see
+    /// [`Ui::release_key`].
+    pub(crate) space_held: Option<WidgetId>,
     /// The widget under the pointer the wheel last turned over, and the turns on each axis,
     /// in 120ths, that made no whole step yet ([`Ui::pointer_wheel`]).
     wheel: Option<(WidgetId, [i32; 2])>,
@@ -1181,6 +1184,7 @@ impl Ui {
             natural: (0.0, 0.0),
             hover: None,
             press: None,
+            space_held: None,
             wheel: None,
             clips: Vec::new(),
             offered: None,
@@ -2514,6 +2518,8 @@ impl Ui {
             Some(id) if old.quiet_focus.is_some() => self.focus_quietly(id),
             _ => self.set_focus(id),
         }
+        // A Space held on `old`'s focus activates its counterpart at the release.
+        self.space_held = old.space_held.and(self.focus);
     }
 
     /// Moves the focus to `to`. A field that loses it ends its input method's composition: the
@@ -2522,6 +2528,7 @@ impl Ui {
         if to == self.focus {
             return;
         }
+        self.space_held = None;
         self.end_composition();
         // A shortcut capture the focus leaves stops recording, as at Escape.
         self.stop_recording();
@@ -3714,8 +3721,8 @@ impl Ui {
     }
 
     /// Handles a key: a focused field takes text, deletion and the horizontal arrows; otherwise
-    /// Tab and Shift+Tab walk the logical order, the arrows the visual one, and Enter or Space
-    /// activates. A focused slider takes the arrows (Right moves the knob right, which lowers the
+    /// Tab and Shift+Tab walk the logical order, the arrows the visual one, and Enter activates;
+    /// Space activates at its release ([`Ui::release_key`]). A focused slider takes the arrows (Right moves the knob right, which lowers the
     /// value when mirrored; Up and Down are not mirrored), Page Up and Page Down (ten steps) and
     /// Home and End (the least and the greatest value). A focused list row takes Up, Down, Page
     /// Up, Page Down (a viewport), Home and End, which choose a row of its list. A focused text
@@ -3729,6 +3736,18 @@ impl Ui {
         self.press_key(Some(key), None)
     }
 
+    /// Handles a key released: Space activates the widget it was pressed on, unless the focus
+    /// left that widget or another key was pressed since; any other key's release does nothing.
+    /// GTK's buttons also activate at Space's release, and waiting for it lets an assistive
+    /// technology hear the key before the activation closes or opens a window (#1578).
+    pub fn release_key(&mut self, key: Key) -> Option<Event> {
+        if key != Key::Text(" ".into()) {
+            return None;
+        }
+        let id = self.space_held.take()?;
+        (self.focus == Some(id)).then(|| self.activate(id)).flatten()
+    }
+
     /// Handles a key press with its [`Accelerator`] (if any): offers `key` to the focused widget
     /// first, and fires a matching registered accelerator when the widget does not take the key
     /// (doc_own_stack.md SR11).
@@ -3736,6 +3755,8 @@ impl Ui {
     /// Tests call this directly without a compositor.
     pub fn press_key(&mut self, key: Option<Key>, accelerator: Option<Accelerator>) -> Option<Event> {
         self.quiet_focus = None;
+        // Another key pressed while Space is held cancels its activation; Space arms it again.
+        self.space_held = None;
         if let Some(accel) = &accelerator {
             if accelerator_first(accel) {
                 if let Some(id) = self.match_accelerator(accel) {
@@ -3976,8 +3997,10 @@ impl Ui {
         match key {
             Key::Enter => focused
                 .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
-            Key::Text(s) if s == " " => focused
-                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
+            Key::Text(s) if s == " " => focused.map_or(KeyOutcome::ignored(), |id| {
+                self.space_held = Some(id);
+                KeyOutcome::taken(None)
+            }),
             Key::Menu => focused
                 .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(Some(Event::ContextMenu(id)))),
             key => self.navigate_key(key),
@@ -4371,7 +4394,7 @@ mod tests {
             [false, true, false, true]
         );
         ui.set_focus(Some(c));
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Selected(c)));
+        assert_eq!(space(&mut ui), Some(Event::Selected(c)));
         assert_eq!(
             [a, b, c, d].map(|id| ui.is_active(id)),
             [false, false, true, true]
@@ -4398,11 +4421,122 @@ mod tests {
         // Checks under one parent are independent, unlike toggles.
         assert_eq!([a, b].map(|id| ui.is_active(id)), [true, true]);
         assert_eq!(ui.focus(), Some(a));
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Toggled(a)));
+        assert_eq!(space(&mut ui), Some(Event::Toggled(a)));
         assert_eq!([a, b].map(|id| ui.is_active(id)), [false, true]);
         ui.set_focus(Some(b));
         assert_eq!(ui.key(Key::Enter), Some(Event::Toggled(b)));
         assert_eq!([a, b].map(|id| ui.is_active(id)), [false, false]);
+    }
+
+    /// Space pressed and released on the focused widget: what the release raises, once the
+    /// press raised nothing.
+    fn space(ui: &mut Ui) -> Option<Event> {
+        assert_eq!(ui.key(Key::Text(" ".into())), None, "Space activates nothing at its press");
+        ui.release_key(Key::Text(" ".into()))
+    }
+
+    /// A button, a check and a list of two rows.
+    fn space_targets() -> (Ui, [WidgetId; 4]) {
+        let mut ui = Ui::new("Space", Theme::default(), false);
+        let button = ui.add(Ui::ROOT, Kind::Button("Button".into()));
+        let check = ui.add(
+            Ui::ROOT,
+            Kind::Check {
+                label: "Check".into(),
+                active: false,
+            },
+        );
+        let list = ui.list(Ui::ROOT, "Rows");
+        let first = ui.list_row(list, "First");
+        let second = ui.list_row(list, "Second");
+        ui.layout();
+        (ui, [button, check, first, second])
+    }
+
+    #[test]
+    fn space_activates_at_its_release_and_enter_at_its_press() {
+        let (mut ui, [button, check, _, second]) = space_targets();
+        ui.set_focus(Some(button));
+        assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(button)));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert_eq!(ui.space_held, Some(button), "the press holds the button");
+        assert_eq!(ui.release_key(Key::Enter), None, "another key's release does nothing");
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(button))
+        );
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "one press, one activation");
+
+        // A check changes, and a list row is chosen, only at the release.
+        ui.set_focus(Some(check));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert!(!ui.is_active(check));
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            Some(Event::Toggled(check))
+        );
+        assert!(ui.is_active(check));
+        ui.set_focus(Some(second));
+        assert_eq!(space(&mut ui), Some(Event::Selected(second)));
+        assert_eq!(ui.focus(), Some(second));
+    }
+
+    #[test]
+    fn space_released_after_the_focus_moved_activates_nothing() {
+        let (mut ui, [button, check, ..]) = space_targets();
+        ui.set_focus(Some(button));
+        ui.key(Key::Text(" ".into()));
+        ui.key(Key::Tab);
+        assert_eq!(ui.focus(), Some(check));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "neither the button nor the check");
+        assert!(!ui.is_active(check));
+
+        // Moved away and back before the release, the focus holds no press either.
+        ui.set_focus(Some(button));
+        ui.key(Key::Text(" ".into()));
+        ui.set_focus(Some(check));
+        ui.set_focus(Some(button));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+
+        // Nor does a window that lost the keyboard.
+        ui.key(Key::Text(" ".into()));
+        ui.keyboard_left();
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+    }
+
+    #[test]
+    fn a_held_space_activates_once() {
+        let (mut ui, [button, ..]) = space_targets();
+        ui.set_focus(Some(button));
+        // The driver hands no widget Space's repeats (`once_per_press`); a press that came
+        // again would only hold the same widget.
+        for _ in 0..3 {
+            assert_eq!(ui.key(Key::Text(" ".into())), None);
+        }
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(button))
+        );
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+
+        // Enter pressed while Space is held activates once, at its press, and the release of
+        // Space nothing more.
+        ui.key(Key::Text(" ".into()));
+        assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(button)));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+    }
+
+    #[test]
+    fn a_rebuilt_window_keeps_the_space_held_on_its_focus() {
+        let (mut old, [button, ..]) = space_targets();
+        old.set_focus(Some(button));
+        old.key(Key::Text(" ".into()));
+        let (mut new, [rebuilt, ..]) = space_targets();
+        new.carry_focus(&old, Some(rebuilt));
+        assert_eq!(
+            new.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(rebuilt))
+        );
     }
 
     #[test]
@@ -4574,7 +4708,7 @@ mod tests {
         ui.set_focus(Some(before));
         ui.key(Key::Tab);
         assert_eq!(ui.focus(), Some(row), "Tab reaches the switch");
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Toggled(row)));
+        assert_eq!(space(&mut ui), Some(Event::Toggled(row)));
         assert!(ui.is_active(row));
         ui.key(Key::Tab);
         assert_eq!(ui.focus(), Some(after), "and passes its second line over");
@@ -4924,7 +5058,7 @@ mod tests {
         ui.set_focus(Some(second));
         assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(second)));
         ui.set_focus(Some(third));
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Clicked(third)));
+        assert_eq!(space(&mut ui), Some(Event::Clicked(third)));
         let r = ui.widget(first).rect;
         assert_eq!(ui.click(r.x + 1.0, r.y + 1.0), Some(Event::Clicked(first)));
         assert_eq!(ui.focus(), Some(first));
