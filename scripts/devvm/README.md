@@ -171,11 +171,14 @@ scripts/devvm/reset.sh             # back to the freshly installed system
   runs 20 wrong passwords each as `nobody-here` and `dan` under "Other user", 4 at a time with
   `faillock --user dan --reset` between, and compares the failure text and the medians of the
   seconds to it against the interquartile range of the first (the bound is provisional until
-  the first run measures it); `hidden`, `names` and `keyboard` are item 24. The other cards
+  the first run measures it); `hidden`, `names` and `keyboard` are item 24. `deadkeys` sets the system keyboard to
+  `us(intl)` through localed, reads the greeter's layout chip, and signs `eve`, whose password is
+  "café", in through "Other user" with é typed as the dead acute and e (T8 of the plan of
+  2026-11-26); it puts the keyboard back and restarts greetd, also when it fails. The other cards
   of the list, the VM's own user among them, are ignored. Orca is not run: the greeter has no
   `athanor-a11y` yet, so `names` reads the cards' accessible names, which Orca would read.
   The list is read from the AT-SPI tree, so it needs the greeter on greetd's accessibility
-  bus; the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
+  bus, which Sal joins once `org.a11y.Status IsEnabled` is true there: each probe sets it first; the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
   `cleanup` removes the accounts and the settings the stages made, and is not part of a run.
 - `default-session-acceptance.sh [stage...]` checks items 9 to 15 and 17 to 19 of
   `doc_session.md` section 5 (revision 4: the own compositor's session as the greeter's
