@@ -32,6 +32,7 @@ mod touchpad;
 mod unit;
 mod windows;
 pub mod window_management;
+mod workspace_controls;
 mod workspace_tiling;
 mod workspaces;
 
@@ -44,6 +45,9 @@ pub use actions::WindowActions;
 #[cfg(feature = "capture")]
 pub use capture::{OutputPicture, Picture, PixelFormat};
 pub use connection::{Client, Error};
+#[cfg(feature = "capture")]
+pub use workspace_controls::WorkspacePicture;
+pub use workspace_controls::WorkspaceControls;
 pub use cosmic_config::toggle_touchpad_override;
 pub use launch::{LaunchError, Opener};
 /// `athanor_dock_overlap_v1` (doc_own_stack.md decision 35), the one protocol whose types leave
@@ -51,6 +55,6 @@ pub use launch::{LaunchError, Opener};
 pub use protocols::dock_overlap::client as dock_overlap;
 pub use shortcuts::SETTINGS_PAGE_PREFIX;
 pub use model::{
-    Accessibility, Event, KeyboardAid, KeyboardAids, Modifier, ScreenFilter, Tiling, Window,
-    WindowId, WindowState, Workspace, WorkspaceId, MAX_AID_DELAY,
+    Accessibility, Event, KeyboardAid, KeyboardAids, Modifier, Rect, ScreenFilter, Tiling, Window,
+    WindowId, WindowState, Workspace, WorkspaceCapabilities, WorkspaceId, MAX_AID_DELAY,
 };

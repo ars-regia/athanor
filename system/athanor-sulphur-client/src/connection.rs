@@ -50,7 +50,7 @@ use wayland_protocols::wp::security_context::v1::client::{
 use crate::keymap::{self, MAX_KEYMAP};
 use crate::model::{
     Accessibility, Change, Event, KeyboardAids, ScreenFilter, Table, Tiling, Window, WindowId,
-    WindowState, Workspace, WorkspaceId,
+    WindowState, Workspace, WorkspaceCapabilities, WorkspaceId,
 };
 use crate::protocols::keyboard_layout::client::{
     zcosmic_keyboard_layout_manager_v1::ZcosmicKeyboardLayoutManagerV1,
@@ -90,6 +90,8 @@ pub enum Error {
     Closed,
     #[error("the picture was not taken: {0}")]
     Capture(&'static str),
+    #[error("the workspace does not allow {0}")]
+    NotAllowed(&'static str),
 }
 
 /// Ids are handed out in creation order across every client of the process, so an id is
@@ -292,14 +294,30 @@ impl Client {
             .collect()
     }
 
+    /// In the compositor's order per output: by output, then by ext-workspace-v1's
+    /// `coordinates`, else in the order of creation (doc_overview.md OV3).
     pub fn workspaces(&self) -> Vec<Workspace> {
-        self.inner
-            .state
-            .borrow()
-            .workspaces
-            .values()
-            .cloned()
-            .collect()
+        let mut workspaces: Vec<Workspace> =
+            self.inner.state.borrow().workspaces.values().cloned().collect();
+        // Stable: workspaces without coordinates keep the order of creation.
+        workspaces.sort_by(|a, b| (&a.output, &a.coordinates).cmp(&(&b.output, &b.coordinates)));
+        workspaces
+    }
+
+    /// Activates `workspace` through ext-workspace-v1 and commits it. A workspace whose
+    /// capabilities do not allow it is refused here.
+    pub fn activate_workspace(&self, workspace: WorkspaceId) -> Result<(), Error> {
+        let state = self.inner.live_state()?;
+        let manager = crate::workspaces::manager(&state)?;
+        state.allows(workspace, |can| can.activate, "activate")?;
+        let handles = state
+            .workspace_handles
+            .get(&workspace)
+            .ok_or(Error::NoWorkspace)?;
+        handles.ext.activate();
+        manager.commit();
+        drop(state);
+        self.flush()
     }
 
     /// The configured layouts in group order: under cosmic-comp those of LN9's store once there
@@ -882,6 +900,8 @@ pub(crate) struct Globals {
     pub(crate) touchpad: crate::touchpad::Globals,
     /// athanor-sulphur's tiling of the workspaces, bound at the first watch.
     pub(crate) workspace_tiling: crate::workspace_tiling::Globals,
+    /// athanor-sulphur's control of the workspaces, bound at `Client::workspace_controls`.
+    pub(crate) workspace_controls: crate::workspace_controls::Globals,
     /// The workspaces, bound at connect unless the client connects without them.
     pub(crate) workspace_manager: Option<crate::workspaces::Manager>,
     pub(crate) cosmic_workspaces: Option<ZcosmicWorkspaceManagerV2>,
@@ -973,6 +993,7 @@ impl State {
             keyboard_group: crate::keyboard_group::Globals::default(),
             touchpad: crate::touchpad::Globals::default(),
             workspace_tiling: crate::workspace_tiling::Globals::default(),
+            workspace_controls: crate::workspace_controls::Globals::default(),
             cosmic_workspaces: bind(globals, qh, 2..=2),
             keyboard_layouts: bind(globals, qh, 1..=1),
             a11y: crate::a11y::bind_cosmic(globals, qh),
@@ -1076,7 +1097,7 @@ impl State {
         }
     }
 
-    fn push_window(&mut self, change: Change<Window>) {
+    pub(crate) fn push_window(&mut self, change: Change<Window>) {
         self.events.push(match change {
             Change::Added(window) => Event::WindowAdded(window),
             Change::Changed(window) => Event::WindowChanged(window),
@@ -1122,17 +1143,60 @@ impl State {
     /// workspace, and a reader that has seen it gets that value alone at once. What else is
     /// pending still waits for the manager's `done`; a workspace no reader has seen waits whole.
     pub(crate) fn set_workspace_tiling(&mut self, id: WorkspaceId, tiling: Option<Tiling>) {
+        self.amend_workspace(id, |workspace| workspace.tiling = tiling);
+    }
+
+    /// As `set_workspace_tiling`, for every value that comes with no `done`: athanor_workspace_v1's
+    /// pin and capabilities too.
+    pub(crate) fn amend_workspace(&mut self, id: WorkspaceId, change: impl Fn(&mut Workspace)) {
         let Some(workspace) = self.workspaces.pending(&id) else {
             return;
         };
-        workspace.tiling = tiling;
+        change(workspace);
         if let Some(seen) = self.workspaces.committed(&id) {
-            if seen.tiling != tiling {
-                seen.tiling = tiling;
+            let before = seen.clone();
+            change(seen);
+            if *seen != before {
                 let seen = seen.clone();
                 self.events.push(Event::WorkspaceChanged(seen));
             }
         }
+    }
+
+    /// `Ok` when the workspace, as a reader has seen it, allows `action`, which `can` reads from
+    /// its capabilities.
+    pub(crate) fn allows(
+        &self,
+        id: WorkspaceId,
+        can: fn(&WorkspaceCapabilities) -> bool,
+        action: &'static str,
+    ) -> Result<(), Error> {
+        let workspace = self
+            .workspaces
+            .values()
+            .find(|workspace| workspace.id == id)
+            .ok_or(Error::NoWorkspace)?;
+        if can(&workspace.capabilities) {
+            Ok(())
+        } else {
+            Err(Error::NotAllowed(action))
+        }
+    }
+
+    /// The name this client read for `output`, as `Window::outputs` holds it.
+    pub(crate) fn output_name(&self, output: &wl_output::WlOutput) -> Option<&String> {
+        self.output_names.get(&output.id())
+    }
+
+    /// The `wl_output` of the workspace's group that this client named: the workspace's own.
+    pub(crate) fn workspace_output(&self, id: WorkspaceId) -> Option<wl_output::WlOutput> {
+        let outputs = self.groups.get(self.group_of.get(&id)?)?;
+        self.outputs
+            .values()
+            .find(|output| {
+                outputs.contains(&output.id()) && self.output_names.contains_key(&output.id())
+            })
+            .cloned()
     }
 
     pub(crate) fn set_accessibility(&mut self, next: Accessibility) {
@@ -1338,6 +1402,7 @@ impl Dispatch<ExtForeignToplevelHandleV1, WindowId> for State {
                     capture.wake();
                     false
                 });
+                crate::workspace_controls::forget_window(state, id);
                 if let Some(toplevel) = state.toplevels.remove(id) {
                     if let Some(cosmic) = toplevel.cosmic {
                         cosmic.destroy();
@@ -1500,8 +1565,26 @@ impl Dispatch<ExtWorkspaceHandleV1, WorkspaceId> for State {
                         u32::from(bits) & ext_workspace_handle_v1::State::Active.bits() != 0;
                 }
             }
+            ext_workspace_handle_v1::Event::Coordinates { coordinates } => {
+                if let Some(workspace) = state.workspaces.pending(id) {
+                    workspace.coordinates = coordinates
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|chunk| u32::from_ne_bytes(*chunk))
+                        .collect();
+                }
+            }
+            ext_workspace_handle_v1::Event::Capabilities { capabilities } => {
+                if let Some(workspace) = state.workspaces.pending(id) {
+                    workspace.capabilities.activate = u32::from(capabilities)
+                        & ext_workspace_handle_v1::WorkspaceCapabilities::Activate.bits()
+                        != 0;
+                }
+            }
             ext_workspace_handle_v1::Event::Removed => {
                 crate::workspace_tiling::forget(state, id);
+                crate::workspace_controls::forget_workspace(state, id);
                 if let Some(handles) = state.workspace_handles.remove(id) {
                     if let Some(cosmic) = handles.cosmic {
                         cosmic.destroy();
@@ -1606,6 +1689,9 @@ mod tests {
                 active: true,
                 tiling: None,
                 output: Some("DP-1".to_owned()),
+                coordinates: Vec::new(),
+                pinned: false,
+                capabilities: WorkspaceCapabilities::default(),
             },
         );
         state.workspaces.commit_all();
@@ -1619,6 +1705,9 @@ mod tests {
                 active: false,
                 tiling: None,
                 output: None,
+                coordinates: Vec::new(),
+                pinned: false,
+                capabilities: WorkspaceCapabilities::default(),
             },
         );
         state.set_workspace_tiling(id, Some(Tiling::Tiled));
@@ -1660,6 +1749,9 @@ mod tests {
                 active: true,
                 tiling: None,
                 output: None,
+                coordinates: Vec::new(),
+                pinned: false,
+                capabilities: WorkspaceCapabilities::default(),
             },
         );
         state.workspaces.commit_all();

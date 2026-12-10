@@ -1,6 +1,7 @@
 //! The `image-data` hint (doc_bar.md BR4): accepted only when its fields agree with its
 //! length and stay within bounds, then scaled down to the size a popup draws. The bounds
-//! keep every product below 2^23, so no arithmetic here can overflow.
+//! keep every product below 2^23; the arithmetic is still checked, and a result out of range
+//! refuses the image instead of ending the daemon.
 
 /// The largest width or height accepted, in pixels.
 pub const MAX_SIDE: i32 = 1024;
@@ -56,71 +57,86 @@ pub fn accept(raw: &Raw<'_>) -> Option<Image> {
         usize::try_from(raw.width).ok()?,
         usize::try_from(raw.height).ok()?,
     );
-    let row = width * channels;
+    let row = width.checked_mul(channels)?;
     let stride = usize::try_from(raw.rowstride).ok()?;
-    if stride < row || stride > row + MAX_PADDING {
+    if stride
+        .checked_sub(row)
+        .is_none_or(|padding| padding > MAX_PADDING)
+    {
         return None;
     }
     // GdkPixbuf leaves the last row unpadded; others pad every row.
-    let tight = stride * (height - 1) + row;
-    if raw.data.len() != tight && raw.data.len() != stride * height {
+    let padded = stride.checked_mul(height)?;
+    let tight = padded.checked_sub(stride)?.checked_add(row)?;
+    if raw.data.len() != tight && raw.data.len() != padded {
         return None;
     }
-    Some(scale(raw.data, width, height, stride, channels))
+    scale(raw.data, width, height, stride, channels)
 }
 
 /// Box filter over premultiplied samples, down to `SHOWN_SIDE` on the longer side; never up.
-fn scale(data: &[u8], width: usize, height: usize, stride: usize, channels: usize) -> Image {
+/// `None` only if a bound [`accept`] checks did not hold: a row shorter than `width` pixels,
+/// or a sum out of range.
+fn scale(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    channels: usize,
+) -> Option<Image> {
     let longest = width.max(height);
     let (target_w, target_h) = if longest <= SHOWN_SIDE {
         (width, height)
     } else {
         (
-            (width * SHOWN_SIDE / longest).max(1),
-            (height * SHOWN_SIDE / longest).max(1),
+            width.checked_mul(SHOWN_SIDE)?.checked_div(longest)?.max(1),
+            height.checked_mul(SHOWN_SIDE)?.checked_div(longest)?.max(1),
         )
     };
-    let mut rgba = Vec::with_capacity(target_w * target_h * 4);
+    let row = width.checked_mul(channels)?;
+    let rows = data
+        .chunks(stride)
+        .map(|line| line.get(..row))
+        .collect::<Option<Vec<_>>>()?;
+    let mut rgba = Vec::with_capacity(target_w.checked_mul(target_h)?.checked_mul(4)?);
     for ty in 0..target_h {
-        let (y0, y1) = span(ty, target_h, height);
+        let (y0, y1) = span(ty, target_h, height)?;
         for tx in 0..target_w {
-            let (x0, x1) = span(tx, target_w, width);
-            let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let at = y * stride + x * channels;
-                    let alpha = if channels == 4 {
-                        u64::from(data[at + 3])
-                    } else {
-                        255
+            let (x0, x1) = span(tx, target_w, width)?;
+            // Premultiplied red, green and blue, then the alpha and the pixel count.
+            let (mut sums, mut a, mut n) = ([0u64; 3], 0u64, 0u64);
+            for line in rows.get(y0..y1)? {
+                for pixel in line.chunks_exact(channels).take(x1).skip(x0) {
+                    let (samples, alpha) = match *pixel {
+                        [r, g, b, alpha] => ([r, g, b], u64::from(alpha)),
+                        [r, g, b] => ([r, g, b], 255),
+                        _ => return None,
                     };
-                    r += u64::from(data[at]) * alpha;
-                    g += u64::from(data[at + 1]) * alpha;
-                    b += u64::from(data[at + 2]) * alpha;
-                    a += alpha;
-                    n += 1;
+                    for (sum, sample) in sums.iter_mut().zip(samples) {
+                        *sum = sum.checked_add(u64::from(sample).checked_mul(alpha)?)?;
+                    }
+                    a = a.checked_add(alpha)?;
+                    n = n.checked_add(1)?;
                 }
             }
-            let pixel = [
-                r.checked_div(a).unwrap_or(0) as u8,
-                g.checked_div(a).unwrap_or(0) as u8,
-                b.checked_div(a).unwrap_or(0) as u8,
-                (a / n) as u8,
-            ];
-            rgba.extend_from_slice(&pixel);
+            // A fully transparent box keeps black: its colour is never seen.
+            let [r, g, b] = sums.map(|sum| sum.checked_div(a).unwrap_or(0) as u8);
+            rgba.extend_from_slice(&[r, g, b, a.checked_div(n)? as u8]);
         }
     }
-    Image {
+    Some(Image {
         width: target_w as u32,
         height: target_h as u32,
         rgba,
-    }
+    })
 }
 
-/// The source pixels `[start, end)` that target pixel `t` of `target` covers, on an axis of `source`.
-fn span(t: usize, target: usize, source: usize) -> (usize, usize) {
-    let start = t * source / target;
-    (start, ((t + 1) * source / target).max(start + 1))
+/// The source pixels `[start, end)` that target pixel `t` of `target` covers, on an axis of
+/// `source`. `None` when `target` is 0 or a product is out of range.
+fn span(t: usize, target: usize, source: usize) -> Option<(usize, usize)> {
+    let start = t.checked_mul(source)?.checked_div(target)?;
+    let end = t.checked_add(1)?.checked_mul(source)?.checked_div(target)?;
+    Some((start, end.max(start.checked_add(1)?)))
 }
 
 #[cfg(test)]

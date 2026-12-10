@@ -33,10 +33,10 @@ athanor-services 23
 athanor-sessiond 0
 athanor-settings 0
 athanor-settings-core 1
-athanor-shelld 29
+athanor-shelld 0
 athanor-state-migrate 0
 athanor-style 10
-athanor-sulphur 302
+athanor-sulphur 264
 athanor-sulphur-client 19
 athanor-switcher 7
 athanor-trust-state 0
