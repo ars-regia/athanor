@@ -15,6 +15,7 @@ use crate::info::Info;
 use crate::look::Look;
 
 pub(crate) mod about;
+pub mod accessibility;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
 /// the window redraws or refreshes the active page on the next turn.
@@ -91,10 +92,16 @@ pub struct PageDef {
 }
 
 /// The pages this build draws (SE26), in no particular order: the registry orders the sidebar.
-pub const PAGES: &[PageDef] = &[PageDef {
-    id: "about",
-    new: about::new,
-}];
+pub const PAGES: &[PageDef] = &[
+    PageDef {
+        id: "accessibility",
+        new: accessibility::new,
+    },
+    PageDef {
+        id: "about",
+        new: about::new,
+    },
+];
 
 /// Whether this build draws the page `id`.
 pub fn built(id: &str) -> bool {
