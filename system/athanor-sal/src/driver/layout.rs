@@ -79,6 +79,18 @@ impl Layouts {
         }
     }
 
+    /// The character the key `raw_code` gives at the first level of the first layout where that
+    /// is a printable ASCII one, as compositors match the keys of their bindings; `None` before a
+    /// keymap, and for a key no layout gives one for.
+    pub(crate) fn latin(&self, raw_code: u32) -> Option<char> {
+        let keymap = self.keymap.as_ref()?;
+        let key = xkb::Keycode::new(raw_code.saturating_add(8));
+        (0..keymap.num_layouts()).find_map(|group| match keymap.key_get_syms_by_level(key, group, 0) {
+            [one] => one.key_char().filter(char::is_ascii_graphic),
+            _ => None,
+        })
+    }
+
     /// The masks of a `wl_keyboard.modifiers` event, `[depressed, latched, locked]`, read through
     /// the keymap's indices of the real modifiers: Mod1 is Alt and Mod4 Super, as xkbcommon names
     /// them. Before a keymap, none is held.
@@ -141,6 +153,46 @@ mod tests {
     }};
 }};"#
         )
+    }
+
+    /// A keymap whose one key, A of a US keyboard, gives `syms` in its groups, each group's
+    /// symbol as xkb names it.
+    fn groups(syms: &[&str]) -> Layouts {
+        let groups: Vec<String> = syms.iter().map(|sym| format!("[ {sym} ]")).collect();
+        let text = format!(
+            r#"xkb_keymap {{
+    xkb_keycodes "test" {{ minimum = 8; maximum = 255; <AC01> = 38; }};
+    xkb_types "test" {{
+        type "ONE_LEVEL" {{ modifiers = none; level_name[Level1] = "Any"; }};
+    }};
+    xkb_compat "test" {{ }};
+    xkb_symbols "test" {{
+        key <AC01> {{ {} }};
+    }};
+}};"#,
+            groups.join(", ")
+        );
+        let mut layouts = Layouts::default();
+        layouts.keymap(&text);
+        layouts
+    }
+
+    /// #1504: a shortcut names its key by the first layout that gives it a Latin character,
+    /// whichever layout is active: with Russian active after US, the key that types `ф` is `a`;
+    /// with Russian first, the US layout after it names it; a key no layout gives one for has
+    /// none.
+    #[test]
+    fn a_shortcut_names_its_key_by_the_first_latin_layout() {
+        let mut us_ru = groups(&["a", "Cyrillic_ef"]);
+        us_ru.group(1);
+        assert_eq!(us_ru.latin(30), Some('a'));
+        let mut ru_us = groups(&["Cyrillic_ef", "q"]);
+        assert_eq!(ru_us.latin(30), Some('q'));
+        ru_us.group(1);
+        assert_eq!(ru_us.latin(30), Some('q'));
+        assert_eq!(groups(&["Cyrillic_ef", "Greek_alpha"]).latin(30), None);
+        assert_eq!(Layouts::default().latin(30), None, "no keymap");
+        assert_eq!(us_ru.latin(31), None, "a key the keymap lacks");
     }
 
     /// A keymap of two layouts whose keys give another symbol with Shift, as a compositor sends
