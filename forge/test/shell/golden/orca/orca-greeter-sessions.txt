@@ -1,0 +1,15 @@
+Screen reader on.
+Athanor
+Password for Rig password text
+tab
+Session collapsed button
+Athanor
+opens popup
+return
+menu
+Athanor radio menu item selected
+Athanor on cosmic-comp radio menu item not selected
+Workspace overview and Alt+Tab
+return
+selected
+Screen reader off.

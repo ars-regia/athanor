@@ -2,7 +2,8 @@
 //! predate Calmo and the lint gate, and keep their warnings silenced (doc_shell.md, SH4).
 //!
 //! Without the `gtk` feature only `appearance`, `variant`, `dock` and `sal` remain: what a surface
-//! drawn without GTK reads.
+//! drawn without GTK reads. Without `gsettings` too, `appearance` keeps its types and colour rules
+//! but reads, follows and writes no store, and the crate links no GIO.
 
 pub mod appearance;
 #[cfg(feature = "gtk")]

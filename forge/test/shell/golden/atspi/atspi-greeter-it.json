@@ -240,7 +240,7 @@
  },
  {
   "depth": 9,
-  "role": "image",
+  "role": "toggle button",
   "name": "Show Text",
   "states": [
    "sensitive",

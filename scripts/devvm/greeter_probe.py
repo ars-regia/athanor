@@ -12,7 +12,8 @@ not appear.
   cards                     the open card, then Escape to the list: card names in order, the selected one
   open-card FULL-NAME       to the list with Escape, to the card by its first letter, Enter
   open-other                the same for "Other user"; leaves its name field showing
-  alerts SECONDS            waits for a "Sign-in failed" text; prints every showing alert
+  alerts SECONDS            waits for a "Sign-in failed" text; prints every showing alert, the
+                            role AccessKit gives Sal's alert on AT-SPI: notification
   attempts NAME PW COUNT    COUNT sign-ins through "Other user"; prints, one per line, the
                             seconds from the Enter that submits the password to the failure
                             text, a tab, and the name of the password question answered
@@ -128,7 +129,9 @@ class Greeter:
                     "role": role,
                     "name": name,
                     "description": node.get_description() or "",
-                    "text": self.text(node, name) if role in ("label", "alert") else "",
+                    "text": self.text(node, name)
+                    if role in ("label", "notification")
+                    else "",
                     "showing": states.contains(self.Atspi.StateType.SHOWING),
                     "selected": states.contains(self.Atspi.StateType.SELECTED),
                     "focused": states.contains(self.Atspi.StateType.FOCUSED),
@@ -193,7 +196,9 @@ def open_card_name(tree):
 
 def alerts(tree):
     return [
-        n["text"] for n in tree if n["role"] == "alert" and n["showing"] and n["text"]
+        n["text"]
+        for n in tree
+        if n["role"] == "notification" and n["showing"] and n["text"]
     ]
 
 
