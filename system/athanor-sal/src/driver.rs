@@ -248,6 +248,14 @@ pub trait Application {
     /// time it changes: its scale, mode or position. The surface follows the scale by itself.
     fn output_changed(&mut self, _shell: &mut Shell, _surface: SurfaceId, _output: &OutputInfo) {}
 
+    /// `output` left: the compositor withdrew its global. [`Shell::outputs`] no longer holds it,
+    /// and its surfaces are still open: each comes to [`Application::closed`] right after, but
+    /// one the compositor closed before withdrawing the output came there already, while the
+    /// output was still announced. An application that moves such a surface to another output
+    /// tells the departed output apart here, not by `OutputInfo::id` alone: a compositor may
+    /// give the next output the same global name.
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {}
+
     /// An event of the widgets of `surface`. The application may change the widgets of any
     /// surface through `shell`.
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event);
@@ -1478,6 +1486,12 @@ fn menu_max_height(output: Option<f32>, outputs: &[f32], own: u32) -> Option<f32
         .filter(known)
         .or_else(|| outputs.iter().copied().filter(known).reduce(f32::min))
         .or_else(|| (own > 0).then_some(own as f32))
+}
+
+/// Takes `output` out of `outputs`: its info, once, for [`Application::output_left`].
+fn withdraw<O: PartialEq, I>(outputs: &mut Vec<(O, I)>, output: &O) -> Option<I> {
+    let at = outputs.iter().position(|(o, _)| o == output)?;
+    Some(outputs.remove(at).1)
 }
 
 /// Calls `lost` on the surface `next` finds in `state` until it finds none, so that one `lost`
@@ -3297,9 +3311,12 @@ impl OutputHandler for App {
         _: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
-        self.shell.outputs.retain(|(o, _)| *o != output);
+        let left = withdraw(&mut self.shell.outputs, &output);
         self.shell.lock_asked.retain(|o| *o != output);
         self.outputs.left(&output);
+        if let Some(info) = left {
+            self.application.output_left(&mut self.shell, &info);
+        }
         for id in self.shell.solids.left(&output) {
             self.application.closed(&mut self.shell, id);
         }
@@ -3941,6 +3958,15 @@ mod solid;
 mod tests {
     use super::*;
     use crate::widget::Priority;
+
+    /// An output withdrawn gives its info once, for one `output_left`, and the others stay.
+    #[test]
+    fn an_output_withdrawn_gives_its_info_once() {
+        let mut outputs = vec![(1, "first"), (2, "second")];
+        assert_eq!(withdraw(&mut outputs, &1), Some("first"));
+        assert_eq!(withdraw(&mut outputs, &1), None, "once");
+        assert_eq!(outputs, vec![(2, "second")]);
+    }
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use wayland_client::globals::BindError;

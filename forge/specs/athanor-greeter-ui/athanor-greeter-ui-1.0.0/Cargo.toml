@@ -8,13 +8,15 @@ description = "The Athanor greeter: one surface, one binary, the process that re
 
 [dependencies]
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
-athanor-style = { path = "../../../../system/athanor-style" }
+athanor-sal = { path = "../../../../system/athanor-sal" }
+# The palettes and the variants, without the GSettings part: the greeter reads no user setting.
+athanor-style = { path = "../../../../system/athanor-style", default-features = false }
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 # Landlock by checked descriptors (`dirs`, `sandbox`); without the bus-caller feature it adds no zbus.
 athanor-unit = { path = "../../../../system/athanor-unit" }
-gtk4 = { workspace = true }
-gtk4-layer-shell = { workspace = true }
-glib = { workspace = true }
+# The hearth's path, without the wallpaper daemon.
+athanor-wallpaper = { path = "../../../../system/athanor-wallpaper", default-features = false }
+calloop = { workspace = true }
 zbus = { workspace = true }
 tokio = { workspace = true, features = ["full", "rt-multi-thread", "time"] }
 greetd_ipc = { workspace = true }
@@ -26,6 +28,7 @@ zeroize = { workspace = true }
 tracing = { workspace = true }
 # NSS (getpwent) and the locale's collation (newlocale, strcoll) for the account list (LP19).
 libc = { workspace = true }
+png = { workspace = true }
 # lastlog2, read-only, for the order of the account list (LP19, D20).
 rusqlite = { workspace = true }
 # /etc/athanor/greeter.toml, the switch that hides the account list (LP19, D23).
