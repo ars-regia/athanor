@@ -28,7 +28,8 @@ CHECK = ("check box", "Option one")
 CAPTURE = ("button", "Open a terminal: Super+T")
 PROMPT = "Press the new shortcut"
 PAGE = ("toggle button", "Menus")
-MENU_BUTTON = ("push button", "Open a menu")
+# AccessKit names AT-SPI's push button "button".
+MENU_BUTTON = ("button", "Open a menu")
 MENU_ITEM = ("menu item", "New window")
 # Longer than any key repeat delay the compositor sets, so that a repeat would show.
 HOLD_MS = 1500
