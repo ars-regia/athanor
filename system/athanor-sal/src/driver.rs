@@ -3187,6 +3187,30 @@ impl App {
                 None => None,
             },
         };
+        // Before a key that types nothing is dropped: a dead key, such as `'` of US-Intl, types
+        // nothing on its press and is still a shortcut's key. Once per press: a shortcut held
+        // does not act again at the repeat rate. The surface is the one the key goes to.
+        let latin = (!repeat && (self.modifiers.alt || self.modifiers.logo))
+            .then(|| self.shell.layouts.latin(event.raw_code))
+            .flatten();
+        if let (Some(latin), Some(id)) = (latin, self.key_receiver()) {
+            if self.shell.get_mut(id).is_some()
+                && self
+                    .application
+                    .shortcut(&mut self.shell, id, latin, modifiers)
+            {
+                self.hide_tooltip();
+                // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
+                if let Some(ui) = self.shell.ui_mut(id) {
+                    ui.quiet_focus = None;
+                }
+                self.changed(id, None);
+                if let Some(ref mut k) = key {
+                    forget(k);
+                }
+                return;
+            }
+        }
         if key.is_none() && accel.is_none() {
             return;
         }
@@ -3211,23 +3235,6 @@ impl App {
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
         if let Some(ui) = self.shell.ui_mut(id) {
             ui.quiet_focus = None;
-        }
-        // Once per press: a shortcut held does not act again at the repeat rate.
-        let latin = (!repeat && (self.modifiers.alt || self.modifiers.logo))
-            .then(|| self.shell.layouts.latin(event.raw_code))
-            .flatten();
-        if let Some(latin) = latin {
-            if self.shell.get_mut(id).is_some()
-                && self
-                    .application
-                    .shortcut(&mut self.shell, id, latin, modifiers)
-            {
-                self.changed(id, None);
-                if let Some(ref mut k) = key {
-                    forget(k);
-                }
-                return;
-            }
         }
         if let Some(ref mut k) = key {
             let arrow = k.control_arrow();
@@ -5622,9 +5629,10 @@ mod tests {
         }
     }
 
-    /// A keymap of two layouts, US then Russian, whose one key is A of a US keyboard.
+    /// A keymap of two layouts, US then Russian, whose keys are A and the apostrophe of a US
+    /// keyboard.
     const US_RU: &str = r#"xkb_keymap {
-    xkb_keycodes "test" { minimum = 8; maximum = 255; <AC01> = 38; };
+    xkb_keycodes "test" { minimum = 8; maximum = 255; <AC01> = 38; <AC11> = 48; };
     xkb_types "test" {
         type "ONE_LEVEL" { modifiers = none; level_name[Level1] = "Any"; };
     };
@@ -5633,6 +5641,7 @@ mod tests {
         name[Group1] = "English (US)";
         name[Group2] = "Russian";
         key <AC01> { [ a ], [ Cyrillic_ef ] };
+        key <AC11> { [ apostrophe ], [ Cyrillic_e ] };
     };
 };"#;
 
@@ -5711,6 +5720,20 @@ mod tests {
             ["shortcut a".to_owned(), typed.clone()]
         );
         assert_eq!(handed((false, false, true, false), ef())?, [typed]);
+        Ok(())
+    }
+
+    /// #1504: a dead key, as `'` of US-Intl, types nothing on its press, and is still a
+    /// shortcut's key: Super with it reaches [`Application::shortcut`], named `'`, which takes it.
+    #[test]
+    fn a_dead_key_reaches_the_shortcut() -> Result<(), Error> {
+        let dead = KeyEvent {
+            time: 0,
+            raw_code: 40,
+            keysym: Keysym::dead_acute,
+            utf8: None,
+        };
+        assert_eq!(handed((false, true, true, false), dead)?, ["shortcut '"]);
         Ok(())
     }
 
