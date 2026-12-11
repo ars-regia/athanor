@@ -66,8 +66,8 @@ impl Shell {
     /// while the seat has no keyboard. Its events stay the driver's: they are dispatched on the
     /// driver's queue, with the driver's data, and a clone receives none of them, so no key
     /// reaches the application through it. The driver releases it when the seat loses its
-    /// keyboard, which ends the clone and every object made from it; the application never
-    /// releases it.
+    /// keyboard, and then answers `None`; an object made from it is the application's to
+    /// destroy.
     pub fn wl_keyboard(&self) -> Option<WlKeyboard> {
         self.keyboard.clone()
     }
