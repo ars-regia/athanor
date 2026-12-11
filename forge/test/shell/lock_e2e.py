@@ -287,6 +287,14 @@ class SwayKeyboard:
 
     def __enter__(self):
         self.wire = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            return self.open()
+        except BaseException:
+            self.wire.close()
+            raise
+
+    def open(self):
+        """Binds the virtual keyboard and hands sway its keymap."""
         self.wire.connect(
             os.path.join(
                 os.environ["XDG_RUNTIME_DIR"], os.environ["RIG_PARENT_DISPLAY"]
