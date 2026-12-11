@@ -1,17 +1,11 @@
-//! Athanor's style crate. `calmo` is the identity; the accent and appearance engines below
-//! predate Calmo and the lint gate, and keep their warnings silenced (doc_shell.md, SH4).
-//!
-//! Without the `gtk` feature only `appearance`, `variant`, `dock` and `sal` remain: what a surface
-//! drawn without GTK reads. Without `gsettings` too, `appearance` keeps its types and colour rules
-//! but reads, follows and writes no store, and the crate links no GIO.
+//! Athanor's style crate, Calmo's identity for the surfaces: `appearance`, `variant`, `dock`
+//! and `sal`. Without the `gsettings` feature `appearance` keeps its types and colour rules but
+//! reads, follows and writes no store, and the crate links no GIO.
 
 pub mod appearance;
-#[cfg(feature = "gtk")]
-pub mod calmo;
 pub mod variant;
 
-/// The dock's measures in pixels, from `calmo/tokens.toml`: the GTK dock reads them through
-/// the stylesheet, a dock drawn without GTK from here.
+/// The dock's measures in pixels, from `calmo/tokens.toml`.
 pub mod dock {
     include!("../calmo/generated/dock.rs");
 }
@@ -81,15 +75,3 @@ pub mod sal {
         }
     }
 }
-
-#[cfg(feature = "gtk")]
-#[allow(clippy::all, deprecated)]
-pub mod accent_engine;
-#[cfg(feature = "gtk")]
-#[allow(clippy::all)]
-pub mod appearance_engine;
-
-#[cfg(feature = "gtk")]
-pub use accent_engine::*;
-#[cfg(feature = "gtk")]
-pub use appearance_engine::*;

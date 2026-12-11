@@ -71,12 +71,9 @@ libc = "0.2.189"
 zbus = { version = "6.2.1", features = ["tokio"] }
 
 # GUI, Display & Wayland Ecosystem
-gtk4 = { version = "0.11.4", features = ["v4_18"] }
-gtk4-layer-shell = "0.9.0"
 glib = "0.22.9"
 relm4 = "0.11.0"
 bitflags = "2"
-gdk4-wayland = { version = "0.11", features = ["wayland_crate"] }
 gio = "0.22"
 gio-unix = "0.22"
 tracker-rs = { version = "0.8", features = ["v3_1"] }
