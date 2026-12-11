@@ -113,6 +113,7 @@ enum Control {
     Delay(&'static str),
 }
 
+/// The Accessibility page, with nothing drawn yet, on GSettings' default backend.
 pub fn new() -> Box<dyn Page> {
     Box::new(Accessibility {
         store: Store::default(),
@@ -120,6 +121,7 @@ pub fn new() -> Box<dyn Page> {
     })
 }
 
+/// The page of SE18: AX2's preferences, each read from and written to its key in SE7's table.
 pub struct Accessibility {
     store: Store,
     /// The controls drawn, and what each writes.
