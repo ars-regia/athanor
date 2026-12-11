@@ -986,6 +986,8 @@ mod tests {
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
+    use athanor_services::network::Reach;
+
     use super::*;
     use crate::state::{Fatal, RETRY};
     use crate::unlock::Source;
@@ -1703,7 +1705,7 @@ mod tests {
                 let shown = Shows {
                     status: Status {
                         battery: Some(100),
-                        network: Some(false),
+                        network: Some(Reach::Limited),
                     },
                     aids: &rows,
                     ..shows(Badge::Cross, Some(layout.as_str()))
@@ -1989,7 +1991,7 @@ mod tests {
         let mut rig = Rig::locked(unreachable());
         rig.report(Report::Status(Status {
             battery: Some(72),
-            network: Some(true),
+            network: Some(Reach::Full),
         }));
         let (ui, card) = card_ui(&rig);
         assert_eq!(label_text(ui, card.battery).as_deref(), Some("Battery 72%"));
@@ -2003,11 +2005,24 @@ mod tests {
         let mut rig = Rig::locked(unreachable());
         rig.report(Report::Status(Status {
             battery: None,
-            network: Some(false),
+            network: Some(Reach::Offline),
         }));
         let (ui, card) = card_ui(&rig);
         assert_eq!(label_text(ui, card.battery), None);
         assert_eq!(label_text(ui, card.network).as_deref(), Some("Not connected"));
+    }
+
+    /// Maintainer decision, 2026-12-11: "Connected" at full connectivity alone; the local and
+    /// site states show a limited connection.
+    #[test]
+    fn a_connection_without_full_connectivity_is_limited() {
+        let mut rig = Rig::locked(unreachable());
+        rig.report(Report::Status(Status {
+            battery: None,
+            network: Some(Reach::Limited),
+        }));
+        let (ui, card) = card_ui(&rig);
+        assert_eq!(label_text(ui, card.network).as_deref(), Some("Limited connection"));
     }
 
     #[test]
@@ -2026,7 +2041,7 @@ mod tests {
         let mut rig = Rig::locked(unreachable());
         rig.report(Report::Status(Status {
             battery: Some(50),
-            network: Some(true),
+            network: Some(Reach::Full),
         }));
         assert_eq!(rig.screen.card().map(|(surface, _)| surface), Some(1));
         let other = &rig.screen.shown[1].widgets;

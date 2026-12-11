@@ -16,6 +16,7 @@ use athanor_trust_state::Badge;
 
 use crate::account::{one_line, Account, NAME_CHARS};
 use crate::aids::{Aid, AIDS};
+use athanor_services::network::Reach;
 use crate::i18n::{tr, tr_with};
 use crate::logind::{Power, Status};
 use crate::look;
@@ -412,17 +413,17 @@ pub fn show_layout(ui: &mut Ui, card: &Card, layout: Option<&str>) {
     }
 }
 
-/// The status: the battery's level and whether the network is connected, each hidden while
-/// its service has not answered, and never more (LP6).
+/// The status: the battery's level and how far the network reaches, connected only with full
+/// connectivity, each hidden while its service has not answered, and never more (LP6).
 pub fn show_status(ui: &mut Ui, card: &Card, status: Status) {
     ui.set_visible(card.battery, status.battery.is_some());
     let level = status.battery.unwrap_or_default().to_string();
     ui.set_text(card.battery, &tr_with("Battery {level}%", "level", &level));
     ui.set_visible(card.network, status.network.is_some());
-    let network = if status.network == Some(true) {
-        tr("Connected")
-    } else {
-        tr("Not connected")
+    let network = match status.network {
+        Some(Reach::Full) => tr("Connected"),
+        Some(Reach::Limited) => tr("Limited connection"),
+        Some(Reach::Offline) | None => tr("Not connected"),
     };
     ui.set_text(card.network, &network);
 }

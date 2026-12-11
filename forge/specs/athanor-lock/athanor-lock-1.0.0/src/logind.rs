@@ -23,7 +23,7 @@
 //! them (issue #1035). The trust state is asked on a third, whose answer may take as long as
 //! the update service's start, and is awaited beside the loop's work, never before it.
 //!
-//! The status of LP6, the battery's level and whether the network is connected, is read on a
+//! The status of LP6, the battery's level and how far the network reaches, is read on a
 //! fourth, through `athanor-services`' read-only watchers, on this thread's runtime: no command
 //! channel exists, and no text but the level and the state reaches the main loop. A watcher ends
 //! only with its connection: the status then stops changing, and ends nothing else.
@@ -87,14 +87,14 @@ pub enum Report {
     Status(Status),
 }
 
-/// What the lock shows of the battery and the network: the level and connected or not, each
-/// `None` while its service has not answered or is absent, and then hidden (LP6).
+/// What the lock shows of the battery and the network: the level and how far the network
+/// reaches, each `None` while its service has not answered or is absent, and then hidden (LP6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     /// The battery's level, in whole percent; `None` without a present battery.
     pub battery: Option<u8>,
-    /// Whether NetworkManager counts the machine connected.
-    pub network: Option<bool>,
+    /// How far NetworkManager says the machine reaches.
+    pub network: Option<network::Reach>,
 }
 
 /// The power actions of the lock screen, each logind's under its default polkit action for an
@@ -342,7 +342,10 @@ async fn run(
 }
 
 /// The battery's and the network's watchers.
-type Watched = (watch::Receiver<Option<u8>>, watch::Receiver<Option<bool>>);
+type Watched = (
+    watch::Receiver<Option<u8>>,
+    watch::Receiver<Option<network::Reach>>,
+);
 
 /// The status at the next change of either watcher; never, without them or once one ended.
 async fn status_changed(watched: &mut Option<Watched>) -> Status {

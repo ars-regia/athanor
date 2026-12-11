@@ -76,6 +76,8 @@ const PROMPTS: usize = 4;
 
 /// `NM_STATE_CONNECTED_LOCAL`: from it on, NetworkManager counts the machine connected.
 const STATE_CONNECTED_LOCAL: u32 = 50;
+/// `NM_STATE_CONNECTED_GLOBAL`: connected, with full connectivity.
+const STATE_CONNECTED_GLOBAL: u32 = 70;
 const TYPE_ETHERNET: u32 = 1;
 const TYPE_WIFI: u32 = 2;
 const DEVICE_ACTIVATED: u32 = 100;
@@ -284,17 +286,40 @@ fn networks(
     networks
 }
 
-/// Whether NetworkManager counts the machine connected, from its manager's `State`, for a
-/// reader that shows that and nothing else, and commands nothing (doc_lock_and_prompts.md,
-/// LP6): `None` until NetworkManager answers, and while it is absent, so that no answer is
-/// never shown as not connected. Only the manager's `State` is kept, mirrored on `connection`
-/// from `handle`'s runtime: no device, access point, connection or secret is held, and there is
-/// no command channel.
-pub fn connected(handle: &Handle, connection: Connection) -> watch::Receiver<Option<bool>> {
+/// How far NetworkManager's manager `State` says the machine reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// `NM_STATE_CONNECTED_GLOBAL`, 70: connected, with full connectivity.
+    Full,
+    /// `NM_STATE_CONNECTED_LOCAL` or `NM_STATE_CONNECTED_SITE`, 50 or 60: connected, with no
+    /// full connectivity.
+    Limited,
+    /// Any state below 50: not connected.
+    Offline,
+}
+
+impl Reach {
+    /// The reach of the manager's `State` `state`.
+    pub fn of(state: u32) -> Reach {
+        match state {
+            STATE_CONNECTED_GLOBAL.. => Reach::Full,
+            STATE_CONNECTED_LOCAL.. => Reach::Limited,
+            _ => Reach::Offline,
+        }
+    }
+}
+
+/// How far the machine reaches, from NetworkManager's manager `State`, for a reader that shows
+/// that and nothing else, and commands nothing (doc_lock_and_prompts.md, LP6): `None` until
+/// NetworkManager answers, and while it is absent, so that no answer is never shown as not
+/// connected. Only the manager's `State` is kept, mirrored on `connection` from `handle`'s
+/// runtime: no device, access point, connection or secret is held, and there is no command
+/// channel.
+pub fn connected(handle: &Handle, connection: Connection) -> watch::Receiver<Option<Reach>> {
     let manager = mirror::spawn(handle, connection, NM, Source::Only(NM_PATH, NM, &["State"]));
     mirror::map(handle, manager, |snapshot| {
         let manager = props::lookup(&snapshot.objects, NM_PATH, NM)?;
-        props::get_u32(manager, "State").map(|state| state >= STATE_CONNECTED_LOCAL)
+        props::get_u32(manager, "State").map(Reach::of)
     })
 }
 
@@ -3239,10 +3264,20 @@ mod tests {
         }
     }
 
-    /// LP6: connected or not, from the manager's `State`; nothing before NetworkManager answers.
+    /// LP6: full at `NM_STATE_CONNECTED_GLOBAL` alone, limited at the local and site states,
+    /// offline below them, from the manager's `State`; nothing before NetworkManager answers
+    /// (maintainer decision, 2026-12-11).
     #[tokio::test(flavor = "current_thread")]
     async fn connected_follows_the_managers_state_and_no_answer_is_none() {
-        for (state, expected) in [(70, true), (60, true), (50, true), (20, false)] {
+        let states = [
+            (70, Reach::Full),
+            (60, Reach::Limited),
+            (50, Reach::Limited),
+            (40, Reach::Offline),
+            (20, Reach::Offline),
+            (0, Reach::Offline),
+        ];
+        for (state, expected) in states {
             let bus = TestBus::start();
             let mut rx = connected(&Handle::current(), bus.client().await);
             assert_eq!(*rx.borrow(), None, "nothing before NetworkManager answers");
