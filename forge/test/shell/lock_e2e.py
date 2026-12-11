@@ -101,6 +101,8 @@ CC_PROBE = "/out/bin/cc-probe"
 SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS = "SENTINEL-SSID", "SENTINEL-VPN", "00:11:22:33:44:99"
 TIME_TO_EMPTY = 4321
 SENTINELS = (SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS, str(TIME_TO_EMPTY))
+# A sentinel as a whole word: the trace's clock, such as [2243219.681], holds 4321 by chance.
+SENTINEL = re.compile(r"\b(?:" + "|".join(map(re.escape, SENTINELS)) + r")\b")
 # A call that would change NetworkManager or UPower, as dbusmock logs its method's name.
 CONTROL = re.compile(
     r"\b(RequestScan|ActivateConnection|AddAndActivateConnection|DeactivateConnection|Enable"
@@ -557,8 +559,8 @@ def status_and_privacy(app, Atspi, trace):
         "the status does not show the battery's level and Connected",
         lambda: {"Battery 72%", "Connected"} <= set(texts(app, Atspi)),
     )
-    shown = [text for text in texts(app, Atspi) if any(s in text for s in SENTINELS)]
-    logged = [line for line in lines(trace) if any(s in line for s in SENTINELS)]
+    shown = [text for text in texts(app, Atspi) if SENTINEL.search(text)]
+    logged = [line for line in lines(trace) if SENTINEL.search(line)]
     if shown or logged:
         fail(f"a sentinel reached the screen {shown} or the journal {logged}")
     note("the status: Battery 72% and Connected, and no SSID, VPN, address or time left")
@@ -813,7 +815,7 @@ def main():
             note("Super+Space on the lock: group 1; logind's Unlock restored group 0")
             if calls := fixtures.control_calls():
                 fail(f"the lock called NetworkManager or UPower to change them: {calls}")
-            if any(any(s in line for s in SENTINELS) for line in lines(first)):
+            if any(SENTINEL.search(line) for line in lines(first)):
                 fail("a sentinel reached the lock's journal")
             if warned := [line for line in lines(first) if "dconf" in line.lower()]:
                 fail(f"dconf warned in the lock's journal: {warned}")
