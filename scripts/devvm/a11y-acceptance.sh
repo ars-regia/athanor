@@ -6,11 +6,11 @@
 # - deploy: installs athanor-a11y, its unit and Orca's drop-in in the guest's /usr overlay
 #   (deploy.sh; gone at the next guest boot) and starts athanor-a11y.service. Build the binary
 #   first with forge/test/shell/rig.sh cargo build --locked --release -p athanor-a11y.
-# - key: setting screen-reader-enabled true makes orca.service active within START seconds, false
-#   makes it inactive within 1 s (acceptance 1), and prints how long the start took by the
-#   guest's clock. Acceptance 1's 2 s is judged on the reference hardware: in the dev VM on
-#   2026-12-11 Orca's first start in a session took 3.06 s from Starting to Started, later
-#   ones 1.06 s and 1.07 s, so START leaves the first start a margin over its measured time.
+# - key: setting screen-reader-enabled true makes orca.service leave inactive within REQUEST ms
+#   of the key's write, by the guest's monotonic clock (acceptance 1: what athanor-a11y does);
+#   false makes it inactive within 1 s. Orca's own start, from Starting to Started, is upstream's
+#   and only printed, with START seconds as a sanity bound: in the dev VM on 2026-12-11 the
+#   first start in a session took 3.06 s, later ones 1.06 s and 1.07 s.
 # - toggle: `athanor-a11y toggle screen-reader` twice flips the key true then false, and Orca
 #   follows.
 # - restart: Orca killed with SIGKILL is back within 2 s (acceptance 2); athanor-a11y killed with
@@ -51,6 +51,7 @@ DROPIN=/usr/lib/systemd/user/orca.service.d/athanor.conf
 SCHEMA=org.gnome.desktop.a11y.applications
 KEY=screen-reader-enabled
 STAGES=(deploy key toggle restart confine score memory cleanup)
+REQUEST=200
 START=5
 STAGE=
 ORIGINAL=
@@ -137,12 +138,33 @@ stage_deploy() {
         fail "athanor-a11y.service does not start"
 }
 
+# written_at VALUE: writes the key from the session and prints the guest's CLOCK_MONOTONIC, in
+# microseconds, just before the write: the clock systemd's *TimestampMonotonic properties use.
+written_at() {
+    in_session "python3 - $1" << EOF
+import sys, time
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio
+settings = Gio.Settings.new("$SCHEMA")
+before = time.monotonic_ns() // 1000
+settings.set_boolean("$KEY", sys.argv[1] == "true")
+Gio.Settings.sync()
+print(before)
+EOF
+}
+
 stage_key() {
+    local written left requested
     set_key false
     wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
-    set_key true
+    written=$(written_at true) || fail "the key could not be written"
     wait_state "$START" active || fail "orca.service is $(orca_state) $START s after the key became true"
-    echo "orca.service started in $(started_in) after the key became true"
+    left=$(in_session systemctl --user show -P InactiveExitTimestampMonotonic orca.service)
+    requested=$(((left - written) / 1000))
+    echo "orca.service left inactive $requested ms after the key's write, and started in $(started_in)"
+    ((requested >= 0 && requested < REQUEST)) ||
+        fail "orca.service left inactive $requested ms after the key's write, not within $REQUEST ms"
     set_key false
     wait_state 1 inactive || fail "orca.service is $(orca_state) 1 s after the key became false"
 }
