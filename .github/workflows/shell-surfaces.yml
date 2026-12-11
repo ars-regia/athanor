@@ -734,6 +734,8 @@ jobs:
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      RIG_COMPOSITOR: athanor
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -748,6 +750,10 @@ jobs:
         run: bash forge/test/shell/rig.sh build-compositor-client
       - name: End to end under athanor-sulphur (Lock, kill -9, Unlock, passwords, status, menu, layout)
         run: bash forge/test/shell/rig.sh lock-e2e
+      - name: Orca's speech on the locked screen against its transcript
+        run: bash forge/test/shell/rig.sh orca lock
+      - name: Orca's speech on the locked screen in Italian against its transcript
+        run: bash forge/test/shell/rig.sh orca lock it
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
