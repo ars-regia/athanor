@@ -404,7 +404,7 @@ fn new_app(
     gpu: bool,
     actions: Sender<FromBus>,
 ) -> Result<App, Error> {
-    #[cfg(not(feature = "gpu"))]
+    // Without the gpu feature the shell has no field for it: read it here, under no cfg.
     let _ = gpu;
     let shm = Shm::bind(globals, qh)?;
     let shell = Shell {
