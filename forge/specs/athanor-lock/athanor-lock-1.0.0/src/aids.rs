@@ -56,8 +56,9 @@ impl Aid {
 /// The keys the system has.
 pub struct Aids {
     keys: Vec<(Aid, gio::Settings)>,
-    /// The text scale before the lock first wrote it, `None` inside for a key at its default;
-    /// `None` until then.
+    /// The text scale before the lock last wrote it and the scale the lock wrote, each `None`
+    /// for a key at its default; `None` until the lock writes the key, and again from the next
+    /// lock once the lock has reset it.
     scale: Cell<Option<(Option<f64>, Option<f64>)>>,
 }
 
