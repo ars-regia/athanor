@@ -22,8 +22,6 @@ mod keymap;
 mod launch;
 pub mod magnifier;
 pub mod model;
-#[cfg(feature = "gtk")]
-pub mod outputs;
 mod protocols;
 pub mod shortcuts;
 pub mod store;

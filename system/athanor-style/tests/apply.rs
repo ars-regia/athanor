@@ -7,8 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use athanor_style::appearance::{self, Accent, AccentMode, Appearance, Rgb};
-use gtk4::gio;
-use gtk4::prelude::*;
+use gio::prelude::*;
 
 const SCHEMA: &str = "org.athanor.desktop.appearance.gschema.xml";
 
