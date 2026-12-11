@@ -5726,6 +5726,25 @@ mod tests {
         Ok(())
     }
 
+    /// #1504: Alt alone and Super alone each make a key a shortcut's; AltGr, which xkb reads as
+    /// ISO_Level3 and as neither, leaves the text it types to [`Application::key`] and never
+    /// reaches [`Application::shortcut`], even on a key a layout names `a` and an application that
+    /// would take every shortcut, as US-Intl's AltGr+A, which types `á`.
+    #[test]
+    fn alt_or_super_alone_make_a_shortcut_and_altgr_types() -> Result<(), Error> {
+        assert_eq!(handed((true, false, true, false), ef())?, ["shortcut a"], "Alt");
+        assert_eq!(handed((false, true, true, false), ef())?, ["shortcut a"], "Super");
+        let acute = KeyEvent {
+            time: 0,
+            raw_code: 30,
+            keysym: Keysym::aacute,
+            utf8: Some("á".into()),
+        };
+        let typed = format!("key {:?}", Key::Text("á".into()));
+        assert_eq!(handed((false, false, true, false), acute)?, [typed], "AltGr");
+        Ok(())
+    }
+
     /// #1504: a dead key, as `'` of US-Intl, types nothing on its press, and is still a
     /// shortcut's key: Super with it reaches [`Application::shortcut`], named `'`, which takes it.
     #[test]
