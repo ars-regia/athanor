@@ -616,7 +616,8 @@ fn fill_on(accent: Rgb, dark_ink: Rgb) -> Rgb {
     last
 }
 
-fn contrast(a: Rgb, b: Rgb) -> f64 {
+/// WCAG 2.2's contrast ratio of two opaque colours, from their relative luminance.
+pub fn contrast(a: Rgb, b: Rgb) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

@@ -751,6 +751,7 @@ dependencies = [
  "accesskit_atspi_common",
  "accesskit_unix",
  "athanor-i18n",
+ "athanor-style",
  "parley",
  "resvg",
  "smithay-client-toolkit",
