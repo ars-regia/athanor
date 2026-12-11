@@ -765,7 +765,7 @@ jobs:
     name: Session lock build and end to end under athanor-sulphur
     needs: lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       RIG_COMPOSITOR: athanor
     steps:
@@ -782,6 +782,12 @@ jobs:
         run: bash forge/test/shell/rig.sh build-compositor-client
       - name: End to end under athanor-sulphur (Lock, kill -9, Unlock, passwords, status, menu, layout)
         run: bash forge/test/shell/rig.sh lock-e2e
+      - name: Accessibility tree of the locked screen
+        run: bash forge/test/shell/rig.sh atspi lock
+      - name: Accessibility tree of the locked screen in Italian
+        run: bash forge/test/shell/rig.sh atspi lock it
+      - name: Locked screen surface cases (48, with the accessibility menu's) against the goldens
+        run: bash forge/test/shell/rig.sh surface lock
       - name: Orca's speech on the locked screen against its transcript
         run: bash forge/test/shell/rig.sh orca lock
       - name: Orca's speech on the locked screen in Italian against its transcript
@@ -793,6 +799,9 @@ jobs:
           path: |
             .scratch/shell-rig/*.log
             .scratch/shell-rig/lock-e2e*.trace
+            .scratch/shell-rig/orca-*.txt
+            .scratch/shell-rig/atspi-lock*.json
+            .scratch/shell-rig/lock-*.png
 
   polkit-agent:
     # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent under athanor-sulphur, whose
