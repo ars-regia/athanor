@@ -7,6 +7,8 @@
 //! Writes go to dconf over the session bus, queued and never waited for on the lock's loop; the
 //! lock writes no file (LP15).
 
+use std::cell::Cell;
+
 use gio::prelude::*;
 
 /// One row of the menu.
@@ -43,12 +45,18 @@ impl Aid {
 /// The keys the system has.
 pub struct Aids {
     keys: Vec<(Aid, gio::Settings)>,
+    /// The text scale before the lock first wrote it, `None` inside for a key at its default;
+    /// `None` until then.
+    scale: Cell<Option<Option<f64>>>,
 }
 
 impl Aids {
     /// No key: a menu with no row.
     pub fn none() -> Aids {
-        Aids { keys: Vec::new() }
+        Aids {
+            keys: Vec::new(),
+            scale: Cell::new(None),
+        }
     }
 
     /// The keys of the system's schemas, on the default backend, dconf in a session.
@@ -79,7 +87,10 @@ impl Aids {
                 }
             })
             .collect();
-        Aids { keys }
+        Aids {
+            keys,
+            scale: Cell::new(None),
+        }
     }
 
     /// The rows shown, each with its state now.
@@ -95,8 +106,11 @@ impl Aids {
         self.settings(aid).map(|settings| on(aid, settings))
     }
 
-    /// Writes `aid` on or off: the write is queued, and never waited for. Large text off goes back
-    /// to the key's default.
+    /// Writes `aid` on or off: the write is queued, and never waited for. Large text gives back
+    /// the scale the key had before the lock first wrote it when that scale is on the side asked
+    /// for, so a custom 1.5 turned off and on again is 1.5, and a 0.9 turned on and off again is
+    /// 0.9; otherwise it writes [`LARGE`] for on and resets the key for off. That scale is the
+    /// process's: a restart of the lock forgets it.
     pub fn set(&self, aid: Aid, active: bool) -> Result<(), String> {
         let settings = self.settings(aid).ok_or("no such key")?;
         let (_, key) = aid.key();
@@ -104,10 +118,21 @@ impl Aids {
             return Err(format!("{key} is locked"));
         }
         let written = match aid {
-            Aid::LargeText if active => settings.set_double(key, LARGE),
             Aid::LargeText => {
-                settings.reset(key);
-                Ok(())
+                let before = self.scale.get().unwrap_or_else(|| {
+                    settings
+                        .user_value(key)
+                        .and_then(|value| value.get::<f64>())
+                });
+                self.scale.set(Some(before));
+                match before.filter(|scale| (*scale > 1.0) == active) {
+                    Some(scale) => settings.set_double(key, scale),
+                    None if active => settings.set_double(key, LARGE),
+                    None => {
+                        settings.reset(key);
+                        Ok(())
+                    }
+                }
             }
             Aid::HighContrast | Aid::Magnifier => settings.set_boolean(key, active),
         };
@@ -200,7 +225,33 @@ pub(crate) mod tests {
         let aids = Aids::from(Some(&source(&AIDS)), Some(&backend));
         aids.set(Aid::LargeText, true).expect("written");
         assert_eq!(aids.get(Aid::LargeText), Some(true));
+        assert_eq!(scale(&aids), (LARGE, true));
         aids.set(Aid::LargeText, false).expect("written");
         assert_eq!(aids.get(Aid::LargeText), Some(false));
+        assert_eq!(scale(&aids), (1.0, false), "back to the default, unset");
+    }
+
+    /// The scale the large-text key holds, and whether it is set.
+    fn scale(aids: &Aids) -> (f64, bool) {
+        let settings = aids.settings(Aid::LargeText).expect("the key");
+        let (_, key) = Aid::LargeText.key();
+        (settings.double(key), settings.user_value(key).is_some())
+    }
+
+    /// Maintainer decision, 2026-12-11: large text gives back the user's own scale, a custom 1.5
+    /// turned off and on again, or a 0.9 turned on and off again.
+    #[test]
+    fn large_text_gives_back_the_scale_the_user_had() {
+        for (custom, first) in [(1.5, false), (0.9, true)] {
+            let backend = gio::memory_settings_backend_new();
+            let aids = Aids::from(Some(&source(&AIDS)), Some(&backend));
+            let (_, key) = Aid::LargeText.key();
+            let settings = aids.settings(Aid::LargeText).expect("the key");
+            settings.set_double(key, custom).expect("the user's scale");
+            aids.set(Aid::LargeText, first).expect("written");
+            assert_eq!(aids.get(Aid::LargeText), Some(first), "{custom}");
+            aids.set(Aid::LargeText, !first).expect("written");
+            assert_eq!(scale(&aids), (custom, true), "{custom} given back");
+        }
     }
 }
