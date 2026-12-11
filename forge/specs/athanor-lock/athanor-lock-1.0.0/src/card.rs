@@ -115,6 +115,8 @@ pub fn seal_words(badge: Badge) -> String {
 pub struct Card {
     /// `None` when not even a transparent pixel could be made for its icon.
     pub seal: Option<WidgetId>,
+    /// The user's initial, drawn large above the name; `None` as the name is.
+    pub initial: Option<WidgetId>,
     /// The user's name; `None` when the passwd entry could not be read.
     pub name: Option<WidgetId>,
     /// The seal's words, shown beside its icon.
@@ -280,13 +282,14 @@ pub fn add_card(
     // test reads them. Across, the card is a column at its own width, centred.
     let island = ui.island(Ui::ROOT, true, [0.0; 4]);
     let column = centred(ui, island, Kind::Column);
-    let name = face.account.as_ref().map(|account| {
+    let face_widgets = face.account.as_ref().map(|account| {
         let initial = centred(ui, column, Kind::Label(account.initial.clone()));
         ui.set_text_style(initial, style(size::TITLE_1));
         let name = centred(ui, column, Kind::Label(account.name.clone()));
         ui.set_text_style(name, style(size::TITLE_4));
-        name
+        (initial, name)
     });
+    let (initial, name) = face_widgets.unzip();
     ui.set_field_aid_names(FieldAidNames {
         show: tr("Show Text"),
         hide: tr("Hide Text"),
@@ -296,7 +299,8 @@ pub fn add_card(
     let field = ui.trusted_password(column, &tr("Password"));
     ui.set_sensitive(field, false);
     // The chip and the menu's button share a line, and the menu's four rows stand two by two on
-    // two lines, so that the card with its menu open still fits 640 by 480.
+    // two lines; the open menu takes the initial's and the power row's room (`show_menu`), so
+    // that the card still fits 640 by 480.
     let line = centred_line(ui, column);
     let chip = if shows.switchable {
         let chip = ui.add(line, Kind::Button(String::new()));
@@ -337,6 +341,7 @@ pub fn add_card(
     let cancel = ui.add(row, Kind::Button(tr("Cancel")));
 
     let card = Card {
+        initial,
         seal,
         name,
         seal_words,
@@ -432,9 +437,11 @@ pub fn show_status(ui: &mut Ui, card: &Card, status: Status) {
 /// Opens or closes the accessibility menu; open, its first row takes the focus.
 pub fn show_menu(ui: &mut Ui, card: &Card, open: bool) {
     ui.set_visible(card.menu, open);
-    // The power row gives the open menu its height, so that the card still fits 640 by 480.
-    if let Some(row) = ui.widget(card.suspend).parent {
-        ui.set_visible(row, !open);
+    // The initial, which only adorns the name, and the power row give the open menu their
+    // height, so that the card still fits 640 by 480.
+    let initial = card.initial.and_then(|initial| ui.widget(initial).parent);
+    for room in initial.into_iter().chain(ui.widget(card.suspend).parent) {
+        ui.set_visible(room, !open);
     }
     if let Some(first) = card.rows.iter().flatten().next().filter(|_| open) {
         ui.set_focus(Some(*first));

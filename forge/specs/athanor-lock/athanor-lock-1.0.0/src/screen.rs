@@ -1909,6 +1909,8 @@ mod tests {
             assert!(press(&mut rig, surface, super_alt_a()), "taken");
             let (ui, card) = card_ui(&rig);
             assert!(ui.is_visible(card.menu), "from surface {surface}");
+            let initial = card.initial.and_then(|initial| ui.widget(initial).parent);
+            assert_eq!(initial.map(|line| ui.is_visible(line)), Some(false), "no initial");
             assert_eq!(ui.password_text(card.field), Some(""), "nothing typed");
         }
     }
