@@ -525,15 +525,16 @@ name = "athanor-greeter-ui"
 version = "1.0.0"
 dependencies = [
  "athanor-i18n",
+ "athanor-sal",
  "athanor-style",
  "athanor-trust-state",
  "athanor-unit",
- "glib",
+ "athanor-wallpaper",
+ "calloop",
  "greetd_ipc",
- "gtk4",
- "gtk4-layer-shell",
  "libc",
  "nix 0.32.0",
+ "png",
  "rusqlite",
  "serde_json",
  "tokio",
@@ -654,6 +655,19 @@ dependencies = [
  "athanor-sal",
  "athanor-services",
  "athanor-style",
+ "athanor-sulphur-client",
+ "athanor-unit",
+ "glib",
+ "tokio",
+ "tracing",
+ "wayland-client",
+ "zbus 6.2.1",
+]
+
+[[package]]
+name = "athanor-overview"
+version = "1.0.0"
+dependencies = [
  "athanor-sulphur-client",
  "athanor-unit",
  "glib",

@@ -15,7 +15,7 @@ athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
 athanor-sal = { path = "../../../../system/athanor-sal" }
 athanor-services = { path = "../../../../system/athanor-services" }
-athanor-style = { path = "../../../../system/athanor-style", default-features = false }
+athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["gsettings"] }
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 gio = { workspace = true }
