@@ -307,11 +307,14 @@ pub trait Application {
         false
     }
 
-    /// A key pressed with Alt or Super held, on the surface that has the keyboard focus, named
-    /// as compositors name the keys of their bindings: by the character it gives at the first
-    /// level of the first layout where that is a printable ASCII one, so that a shortcut on a
-    /// letter works whichever layout is active, as Super+Alt+A on the key that types `ф` in a
-    /// Russian layout after a US one. Called before [`Application::key`]; `true` takes the key,
+    /// A key pressed with Alt or Super held, on the surface the key goes to: an open menu's,
+    /// whichever surface the compositor sends it to, else the one the compositor focused, or
+    /// the topmost dialog that blocks it, as for [`Application::key`]. Named as compositors
+    /// name the keys of their bindings: by the character it gives at the first level of the
+    /// first layout where that is a printable ASCII one, so that a shortcut on a letter works
+    /// whichever layout is active, as Super+Alt+A on the key that types `ф` in a Russian layout
+    /// after a US one, and a dead key that types nothing on its press is named too. Called
+    /// before [`Application::key`]; `true` takes the key,
     /// which then reaches neither [`Application::key`] nor the widgets. Called once per press,
     /// never for the repeats of a key held down, so that a shortcut held does not act again at
     /// the repeat rate; a repeat goes to [`Application::key`] alone. Not called for a key no
