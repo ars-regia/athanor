@@ -84,7 +84,7 @@ main_pid() { in_session systemctl --user show -P MainPID "$1"; }
 wait_until() {
     local deadline=$((SECONDS + $1))
     shift
-    until "$@" 2> /dev/null; do
+    until "$@"; do
         ((SECONDS < deadline)) || return 1
         sleep 1
     done
