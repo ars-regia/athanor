@@ -165,39 +165,26 @@ fn hovered(fill: [u8; 4], ink: [u8; 4]) -> [u8; 4] {
     ]
 }
 
-/// The cells of `the_switch_states_read_on_every_colour_behind_them` below criterion 14's 4.5:1,
-/// and 7:1 in high contrast, on 2026-12-11, each with the least ratio it may fall to. Sal draws
-/// every application's switch from the theme's stock tokens, so raising them is a decision
-/// for Sal's look, not the lock's (#1504, PR 3): the list only shrinks, and a cell that comes
-/// to pass must leave it.
+/// The cells of `the_switch_states_read_on_every_colour_behind_them` below the 3:1 of a
+/// non-text control on 2026-12-11, each with the least ratio it may fall to. Sal draws every
+/// application's switch from the theme's stock tokens, and its own pull request brings them to
+/// 3:1 (#1890): until then the list only shrinks, and a cell that comes to pass must leave it.
 const SHORT: &[(Variant, &str, f32)] = &[
     (Variant::Light, "knob off track off", 1.28),
     (Variant::Light, "knob off track off hovered", 1.16),
     (Variant::Light, "outline off on the ground", 1.00),
-    (Variant::Light, "track on on the ground", 3.27),
     (Variant::Dark, "knob off track off", 1.52),
     (Variant::Dark, "knob off track off hovered", 1.35),
     (Variant::Dark, "outline off on the ground", 1.03),
     (Variant::Dark, "track on on the ground", 2.01),
-    (Variant::LightHc, "knob on track on", 5.90),
-    (Variant::LightHc, "knob on track on hovered", 5.31),
-    (Variant::LightHc, "knob off track off", 4.84),
-    (Variant::LightHc, "knob off track off hovered", 4.39),
-    (Variant::LightHc, "outline off on the ground", 4.64),
-    (Variant::LightHc, "track on on the ground", 5.16),
-    (Variant::DarkHc, "knob on track on", 5.90),
-    (Variant::DarkHc, "knob on track on hovered", 5.31),
-    (Variant::DarkHc, "knob off track off", 4.51),
-    (Variant::DarkHc, "knob off track off hovered", 3.99),
-    (Variant::DarkHc, "outline off on the ground", 4.70),
-    (Variant::DarkHc, "track on on the ground", 3.08),
 ];
 
 /// The accessibility menu's switches in every state, on every colour the hearth shows behind
 /// them, since the card is not filled (`look::theme`): the knob on its track, off and on,
 /// hovered or not, and the off track's outline and the on track against the ground. The off
 /// track's fill is the ground's own colour by design, its outline the boundary, so it is not a
-/// cell. Criterion 14 of #1504's PR 3 asks 4.5:1, and 7:1 in high contrast.
+/// cell. A switch is a control, not a text: its states hold 3:1 in every variant, as WCAG
+/// 1.4.11 asks (#1504's PR 3, criterion 14, maintainer decision, 2026-12-11).
 #[test]
 fn the_switch_states_read_on_every_colour_behind_them() {
     let mut table = String::new();
@@ -208,7 +195,7 @@ fn the_switch_states_read_on_every_colour_behind_them() {
         Variant::LightHc,
         Variant::DarkHc,
     ] {
-        let least = if variant.is_high_contrast() { 7.0 } else { 4.5 };
+        let least = 3.0;
         let t = look::theme(variant);
         let grounds = look::behind_text(variant);
         let on_ground = |c: [u8; 4]| {
