@@ -90,7 +90,8 @@ def row(name, props, paths):
         text=True,
         check=False,
     )
-    sandbox = "no" if UNSANDBOXED in run.stderr else "yes"
+    # Read only when the unit ran: a failed systemd-run says nothing of glycin.
+    sandbox = "n/a" if run.returncode else "no" if UNSANDBOXED in run.stderr else "yes"
     print(f"{name}: exit {run.returncode}, glycin sandbox {sandbox}")
     print(run.stdout, end="")
     if run.returncode:
