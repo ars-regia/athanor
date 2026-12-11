@@ -83,6 +83,12 @@ SURFACES = {
     # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent's dialog. It takes Sal's
     # own theme, not the user's (LP14), and Sal has no dark theme yet: one variant.
     "polkit-agent": {"variants": ("light",), "scales": ("1.0", "1.5")},
+    # doc_settings.md SE18 and SE25: Settings on its Accessibility page, in the user's four
+    # variants, read from GSettings when the window opens.
+    "settings-accessibility": {
+        "variants": ("light", "dark", "hc-light", "hc-dark"),
+        "scales": ("1.0", "1.5"),
+    },
     # doc_lock_and_prompts.md, LP6 and LP14: the lock in the user's four variants, read from
     # GSettings at start, over the hearth or, in high contrast, a flat background.
     "lock": {"variants": ("light", "dark", "hc-light", "hc-dark"), "scales": ("1.0", "1.5")},
