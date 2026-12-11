@@ -14,8 +14,10 @@
 #   1.12 s, with Orca's drop-in or without.
 # - toggle: `athanor-a11y toggle screen-reader` twice flips the key true then false, and Orca
 #   follows.
-# - restart: Orca killed with SIGKILL is back within 2 s (acceptance 2); athanor-a11y killed with
-#   SIGKILL is restarted, and Orca's state follows the key afterwards.
+# - restart: after Orca's main process is killed with SIGKILL, systemd starts a new one within
+#   RESPAWN ms, through the unit's Restart= and RestartSec=, by the guest's monotonic clock
+#   (acceptance 2); the new Orca is active within START seconds, a sanity bound of the stage.
+#   athanor-a11y killed with SIGKILL is restarted, and Orca's state follows the key afterwards.
 # - confine: orca.service runs with NoNewPrivileges=yes, and a process of the same uid is refused
 #   PTRACE_ATTACH on it, where AX4's former lines let it attach (a11y_attach_probe.py, which also
 #   names the unit speech-dispatcher runs in); and a PNG and an SVG icon decode through glycin,
@@ -53,6 +55,7 @@ SCHEMA=org.gnome.desktop.a11y.applications
 KEY=screen-reader-enabled
 STAGES=(deploy key toggle restart confine score memory cleanup)
 REQUEST=200
+RESPAWN=1000
 START=5
 STAGE=
 ORIGINAL=
@@ -181,16 +184,37 @@ stage_toggle() {
     wait_state 1 inactive || fail "orca.service is $(orca_state) after the second toggle"
 }
 
+# killed_at PID: kills PID with SIGKILL in the session and prints the guest's CLOCK_MONOTONIC, in
+# microseconds, just before the kill.
+killed_at() {
+    in_session "python3 - $1" << 'EOF'
+import os, signal, sys, time
+before = time.monotonic_ns() // 1000
+os.kill(int(sys.argv[1]), signal.SIGKILL)
+print(before)
+EOF
+}
+
+# orca_back PID: orca.service is active with a main process other than PID.
+orca_back() {
+    local pid
+    pid=$(main_pid orca.service)
+    [[ $(orca_state) == active && $pid != "$1" && $pid != 0 ]]
+}
+
 stage_restart() {
-    local before after
+    local before after killed started respawned
     set_key true
     wait_state "$START" active || fail "orca.service is $(orca_state) with the key true"
     before=$(main_pid orca.service)
-    in_session kill -9 "$before"
-    sleep 2
-    after=$(main_pid orca.service)
-    [[ $(orca_state) == active && $after != "$before" && $after != 0 ]] ||
-        fail "orca.service is $(orca_state), pid $after, 2 s after SIGKILL of $before"
+    killed=$(killed_at "$before") || fail "Orca's main process $before could not be killed"
+    wait_until "$START" orca_back "$before" ||
+        fail "orca.service is $(orca_state), pid $(main_pid orca.service), $START s after SIGKILL of $before"
+    started=$(in_session systemctl --user show -P ExecMainStartTimestampMonotonic orca.service)
+    respawned=$(((started - killed) / 1000))
+    echo "orca.service started a new Orca $respawned ms after SIGKILL of $before"
+    ((respawned >= 0 && respawned < RESPAWN)) ||
+        fail "orca.service started a new Orca $respawned ms after SIGKILL, not within $RESPAWN ms"
     before=$(main_pid athanor-a11y.service)
     in_session systemctl --user kill -s KILL athanor-a11y.service
     sleep 2
