@@ -4,7 +4,8 @@
 //! switch that does nothing is never shown. A key the system's schemas lack hides its row, and
 //! GSettings is never asked for a schema it does not have, which would end the process.
 //!
-//! Writes go to dconf over the session bus; the lock writes no file (LP15).
+//! Writes go to dconf over the session bus, queued and never waited for on the lock's loop; the
+//! lock writes no file (LP15).
 
 use gio::prelude::*;
 
@@ -94,7 +95,8 @@ impl Aids {
         self.settings(aid).map(|settings| on(aid, settings))
     }
 
-    /// Writes `aid` on or off. Large text off goes back to the key's default.
+    /// Writes `aid` on or off: the write is queued, and never waited for. Large text off goes back
+    /// to the key's default.
     pub fn set(&self, aid: Aid, active: bool) -> Result<(), String> {
         let settings = self.settings(aid).ok_or("no such key")?;
         let (_, key) = aid.key();
@@ -109,9 +111,7 @@ impl Aids {
             }
             Aid::HighContrast | Aid::Magnifier => settings.set_boolean(key, active),
         };
-        written.map_err(|error| format!("{key}: {error}"))?;
-        gio::Settings::sync();
-        Ok(())
+        written.map_err(|error| format!("{key}: {error}"))
     }
 
     fn settings(&self, aid: Aid) -> Option<&gio::Settings> {

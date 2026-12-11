@@ -42,8 +42,10 @@ name, an access point's address and a time to empty. Once locked:
 
 - no sentinel is on the accessibility bus or in the lock's journal, and the status names only
   the level and "Connected";
-- Super+Alt+A, pressed on sway's keyboard, opens the menu; Escape closes it and the field has
-  the focus again;
+- Super+Alt+A, pressed on sway's keyboard, opens the menu; Tab to the large-text row and Space
+  write 1.25 to `text-scaling-factor`, which gsettings reads back from dconf, written by the
+  confined lock with no dconf warning in its journal, and still there after the unlock; Escape
+  closes the menu and the field has the focus again;
 - Tab to the chip and Space switch to group 1; the right password restores group 0;
 - locked again by logind, Super+Space switches to group 1, and logind's Unlock restores group 0;
 - the mocks' logs hold no call that would change NetworkManager or UPower.
@@ -572,8 +574,19 @@ def field_focused(app, Atspi):
     )
 
 
+def large_text():
+    """The large-text key as gsettings reads it from dconf, as the lock's process sees it."""
+    return subprocess.run(
+        ["gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 def menu(app, Atspi):
-    """LP6, Accessibility: Super+Alt+A from sway's keyboard opens the menu, Escape closes it."""
+    """LP6, Accessibility: Super+Alt+A from sway's keyboard opens the menu, the large-text row
+    writes its key, and Escape closes the menu."""
 
     def rows_showing():
         return [
@@ -586,6 +599,11 @@ def menu(app, Atspi):
         fail("the menu is open before Super+Alt+A")
     strokes([[LEFT_META, LEFT_ALT, CODES["a"]]])
     until("Super+Alt+A did not open the menu", lambda: len(rows_showing()) == 3)
+    if large_text() != "1.0":
+        fail(f"large text is {large_text()} before the row is switched")
+    strokes([[TAB], [SPACE]])
+    until("the large-text row did not write 1.25 to dconf", lambda: large_text() == "1.25")
+    note("Tab and Space on the large-text row: gsettings reads 1.25 from dconf")
     strokes([[ESCAPE]])
     until(
         "Escape did not close the menu and give the field the focus",
@@ -775,6 +793,9 @@ def main():
             passwords(logind, lock, first, helper)
             groups.at(0, "the right password")
             note("the right password restored group 0")
+            if large_text() != "1.25":
+                fail(f"large text is {large_text()} after the unlock")
+            note("large text, switched at the lock, stays after the unlock")
 
             logind.lock()
             until("logind's second Lock did not lock", lambda: locks(first) == 2)
@@ -793,6 +814,8 @@ def main():
                 fail(f"the lock called NetworkManager or UPower to change them: {calls}")
             if any(any(s in line for s in SENTINELS) for line in lines(first)):
                 fail("a sentinel reached the lock's journal")
+            if warned := [line for line in lines(first) if "dconf" in line.lower()]:
+                fail(f"dconf warned in the lock's journal: {warned}")
             note("NetworkManager and UPower: no call that changes them")
             return
         not_attachable(lock)

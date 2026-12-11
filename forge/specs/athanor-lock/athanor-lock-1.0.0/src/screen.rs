@@ -671,6 +671,13 @@ impl<S: Copy + Eq> Screen<S> {
         };
         if open {
             self.opener = Some(ui.focus());
+            // The switches show the keys as they are now, a write dconf refused after the lock
+            // queued it included.
+            for (aid, active) in self.aids.rows() {
+                if let Some(row) = card.switch(aid) {
+                    ui.set_active(row, active);
+                }
+            }
         }
         card::show_menu(ui, &card, open);
         if !open {
@@ -1919,6 +1926,35 @@ mod tests {
                 for (_, ui) in &rig.shell.uis {
                     assert_eq!(ui.theme.background, high.background);
                 }
+            })
+            .expect("the context");
+    }
+
+    /// A key that cannot be written leaves the row as it was, and the lock as it was; the menu,
+    /// opened again, shows each key as it is.
+    #[test]
+    fn a_refused_write_leaves_the_row_as_it_was() {
+        glib::MainContext::new()
+            .with_thread_default(|| {
+                // Every key of the null backend is read-only.
+                let backend = gio::null_settings_backend_new();
+                let aids = Aids::from(
+                    Some(&crate::aids::tests::source(&crate::aids::AIDS)),
+                    Some(&backend),
+                );
+                let mut rig = Rig::locked_with(Rig::with(unreachable(), Fake::default(), aids));
+                let (surface, card) = rig.screen.card().expect("a card");
+                let row = card.switch(Aid::HighContrast).expect("a row");
+                rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
+                rig.screen.toggled(&mut rig.shell, surface, row);
+                let (ui, _) = card_ui(&rig);
+                assert!(!ui.is_active(row), "the row as it was");
+                let light = look::theme(athanor_style::variant::Variant::Light);
+                assert_eq!(ui.theme.background, light.background, "no restyle");
+                // A switch that shows what the key does not hold is put right when the menu opens.
+                rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
+                assert!(press(&mut rig, 1, super_alt_a()));
+                assert!(!card_ui(&rig).0.is_active(row), "the key as it is");
             })
             .expect("the context");
     }

@@ -193,6 +193,13 @@ impl Card {
             .zip(self.rows)
             .find_map(|(aid, row)| (row == Some(widget)).then_some(aid))
     }
+
+    /// The menu's switch of `aid`; `None` for a key the system lacks.
+    pub fn switch(&self, aid: Aid) -> Option<WidgetId> {
+        AIDS.into_iter()
+            .zip(self.rows)
+            .find_map(|(kept, row)| row.filter(|_| kept == aid))
+    }
 }
 
 /// What the card shows beside the face.
