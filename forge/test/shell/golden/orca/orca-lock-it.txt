@@ -1,0 +1,29 @@
+Lettore schermo attivo.
+Schermo bloccato
+Password testo password
+apre un popup
+tabulazione
+Cambia layout della tastiera pulsante
+English (US)
+spazio
+Italian
+super sinistro
+Contrasto elevato pulsante di commutazione non premuto
+tabulazione
+Testo grande pulsante di commutazione non premuto
+tabulazione
+Lente d'ingrandimento pulsante di commutazione non premuto
+esc
+Cambia layout della tastiera pulsante
+Italian
+maiuscolo sinistro
+Password testo password
+apre un popup
+●
+●
+●
+●
+●
+●
+●
+Lettore schermo disattivato.

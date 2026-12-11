@@ -24,6 +24,32 @@
  },
  {
   "depth": 2,
+  "role": "label",
+  "name": "Battery 72%",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Connected",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
   "role": "image",
   "name": "Not verified yet",
   "description": "",
@@ -134,11 +160,26 @@
  },
  {
   "depth": 2,
-  "role": "label",
-  "name": "English (US)",
+  "role": "button",
+  "name": "Change keyboard layout",
+  "description": "English (US)",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Accessibility",
   "description": "",
   "states": [
    "enabled",
+   "focusable",
    "sensitive",
    "showing",
    "visible"

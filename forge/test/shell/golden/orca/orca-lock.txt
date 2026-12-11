@@ -1,0 +1,29 @@
+Screen reader on.
+Screen locked
+Password password text
+opens popup
+tab
+Change keyboard layout button
+English (US)
+space
+Italian
+left super
+High contrast toggle button not pressed
+tab
+Large text toggle button not pressed
+tab
+Magnifier toggle button not pressed
+escape
+Change keyboard layout button
+Italian
+left shift
+Password password text
+opens popup
+●
+●
+●
+●
+●
+●
+●
+Screen reader off.
