@@ -126,22 +126,26 @@ stage_restart() {
     wait_state 1 inactive || fail "orca.service is $(orca_state) after the restarted watcher read false"
 }
 
+# Runs scripts/devvm/PROBE in the guest on Orca's drop-in, as the session's user: FAIL when it
+# cannot be uploaded or exits non-zero, WARN when it cannot be removed afterwards.
+run_probe() { # run_probe PROBE SECONDS
+    local probe=$1 status=0
+    guest_ssh "cat > /var/tmp/$probe" < "$HERE/$probe" || fail "$probe could not be uploaded to the guest"
+    in_session timeout "$2" python3 -I "/var/tmp/$probe" "$DROPIN" || status=$?
+    guest_ssh rm -f "/var/tmp/$probe" || echo "WARN $STAGE: /var/tmp/$probe is left in the guest"
+    ((status == 0)) || fail "$probe exited $status (lines above)"
+}
+
 stage_confine() {
-    local nnp status=0
+    local nnp
     set_key true
     wait_state 2 active || fail "orca.service is $(orca_state) with the key true"
     nnp=$(in_session systemctl --user show -P NoNewPrivileges orca.service)
     [[ $nnp == yes ]] || fail "orca.service has NoNewPrivileges=$nnp"
     set_key false
     wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
-    guest_ssh "cat > /var/tmp/a11y_attach_probe.py" < "$HERE/a11y_attach_probe.py"
-    in_session timeout 300 python3 -I /var/tmp/a11y_attach_probe.py "$DROPIN" || status=$?
-    guest_ssh rm -f /var/tmp/a11y_attach_probe.py
-    ((status == 0)) || fail "the attach probe exited $status (lines above)"
-    guest_ssh "cat > /var/tmp/a11y_decode_probe.py" < "$HERE/a11y_decode_probe.py"
-    in_session timeout 120 python3 -I /var/tmp/a11y_decode_probe.py "$DROPIN" || status=$?
-    guest_ssh rm -f /var/tmp/a11y_decode_probe.py
-    ((status == 0)) || fail "the decode probe exited $status (lines above)"
+    run_probe a11y_attach_probe.py 300
+    run_probe a11y_decode_probe.py 120
 }
 
 stage_score() {
