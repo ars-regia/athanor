@@ -2,8 +2,8 @@
 //! the toolkit so that its rules are tested and the screen that calls it can change: the
 //! type-ahead of the account list, PAM's lines across the steps of a sign-in, the sign-in
 //! that owns the card, the clock, the seal's schedule and the session checked at start. No
-//! widget is named here; the clock still formats with GLib's date and time, as the screen
-//! has always drawn it.
+//! widget is named here; the clock formats with strftime, in the time locale of the thread that
+//! draws the screen (`athanor_i18n::use_time_locale`), as GLib's date and time did under GTK.
 
 use athanor_trust_state::{ReadError, State};
 
@@ -30,19 +30,21 @@ pub fn seal_retry(read: &Result<State, ReadError>, missed: usize) -> Option<u32>
 /// The clock's pattern; the date's is the catalog's translation of "%A %-d %B".
 pub const CLOCK_FORMAT: &str = "%H:%M";
 
-/// The local time now in `format`, a g_date_time_format() pattern; empty when it cannot be
-/// read or formatted.
+/// The local time now in `format`, a strftime(3) pattern, in the calling thread's time locale;
+/// empty when it cannot be read or formatted.
 pub fn now_text(format: &str) -> String {
-    glib::DateTime::now_local()
-        .map(|now| time_text(&now, format))
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok());
+    now.and_then(|seconds| athanor_i18n::local_time_text(seconds, format))
         .unwrap_or_default()
 }
 
-/// `time` in `format`, a g_date_time_format() pattern; empty when it cannot be formatted.
-pub fn time_text(time: &glib::DateTime, format: &str) -> String {
-    time.format(format)
-        .map(|text| text.to_string())
-        .unwrap_or_default()
+/// The seconds until the clock's minute changes after `seconds` past the epoch, at least one: when
+/// the clock is drawn again.
+pub fn until_next_minute(seconds: u64) -> u64 {
+    60_u64.saturating_sub(seconds % 60)
 }
 
 /// The entry a typed `letter` moves to: the next after `from` whose name starts with it,
@@ -123,6 +125,12 @@ impl Turn {
         self.attempt += 1;
     }
 
+    /// Whether sign-in `attempt` is under way and owns the card: what it says, a line of PAM's
+    /// or a question, is drawn; what a sign-in the person left says is not.
+    pub fn owns(&self, attempt: u64) -> bool {
+        self.conversing && self.attempt == attempt
+    }
+
     /// Sign-in `attempt` is over: whether its outcome is still the card's to draw.
     pub fn end(&mut self, attempt: u64) -> bool {
         self.conversing = false;
@@ -135,8 +143,8 @@ mod tests {
     use athanor_trust_state::ReadError;
 
     use super::{
-        checked_at_start, next_match, seal_retry, time_text, Notices, Session, Turn, CLOCK_FORMAT,
-        SEAL_RETRY_SECS,
+        checked_at_start, next_match, seal_retry, until_next_minute, Notices, Session, Turn,
+        CLOCK_FORMAT, SEAL_RETRY_SECS,
     };
 
     #[test]
@@ -193,8 +201,10 @@ mod tests {
             None,
             "no second session while the first talks to greetd"
         );
+        assert!(turn.owns(first), "the sign-in under way draws on the card");
         // The person goes back to the list: the first sign-in cancels and ends unseen.
         turn.leave();
+        assert!(!turn.owns(first), "what a left sign-in says is not drawn");
         assert!(!turn.end(first), "a left sign-in does not draw on the card");
         let second = turn
             .begin()
@@ -220,13 +230,23 @@ mod tests {
 
     #[test]
     fn the_clock_pads_the_hour_and_the_date_does_not_pad_the_day() {
-        let morning = glib::DateTime::from_utc(2026, 11, 2, 9, 5, 0.0).expect("a valid time");
-        assert_eq!(time_text(&morning, CLOCK_FORMAT), "09:05");
+        let text = |seconds, format| athanor_i18n::utc_time_text(seconds, format);
+        // Monday 2 November 2026, 09:05:00 UTC.
+        let morning = 1_793_610_300;
+        assert_eq!(text(morning, CLOCK_FORMAT).as_deref(), Some("09:05"));
         // Tests run in the C locale: the names are English.
-        assert_eq!(time_text(&morning, "%A %-d %B"), "Monday 2 November");
-        let evening = glib::DateTime::from_utc(2026, 12, 31, 23, 59, 59.0).expect("a valid time");
-        assert_eq!(time_text(&evening, CLOCK_FORMAT), "23:59");
-        assert_eq!(time_text(&evening, "%A %-d %B"), "Thursday 31 December");
+        assert_eq!(text(morning, "%A %-d %B").as_deref(), Some("Monday 2 November"));
+        // Thursday 31 December 2026, 23:59:59 UTC.
+        let evening = 1_798_761_599;
+        assert_eq!(text(evening, CLOCK_FORMAT).as_deref(), Some("23:59"));
+        assert_eq!(text(evening, "%A %-d %B").as_deref(), Some("Thursday 31 December"));
+    }
+
+    #[test]
+    fn the_clock_is_drawn_again_when_its_minute_changes() {
+        assert_eq!(until_next_minute(1_793_610_300), 60, "on the minute, the next one");
+        assert_eq!(until_next_minute(1_793_610_359), 1);
+        assert_eq!(until_next_minute(1_793_610_330), 30);
     }
 
     #[test]

@@ -11,12 +11,16 @@
 //! service here, so every schema and key is looked up before it is touched. One that is
 //! missing reads as its default and refuses writes.
 
+#[cfg(feature = "gsettings")]
 use std::cell::Cell;
 #[cfg(feature = "gtk")]
 use std::cell::RefCell;
+#[cfg(feature = "gsettings")]
 use std::io;
+#[cfg(feature = "gsettings")]
 use std::rc::Rc;
 
+#[cfg(feature = "gsettings")]
 use gio::prelude::*;
 #[cfg(feature = "gtk")]
 use gtk4::gdk;
@@ -25,8 +29,11 @@ use gtk4::gdk;
 use crate::calmo;
 use crate::variant::Variant;
 
+#[cfg(feature = "gsettings")]
 const INTERFACE: &str = "org.gnome.desktop.interface";
+#[cfg(feature = "gsettings")]
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
+#[cfg(feature = "gsettings")]
 const ATHANOR: &str = "org.athanor.desktop.appearance";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +234,7 @@ fn font_px(font_name: &str, scaling: f64) -> (f32, String) {
 /// Logs `problem`, a correction of the system font's size, unless it is the one the last store
 /// read made, so that a store read again with the same keys does not log it again; an empty
 /// `problem`, a read with nothing to correct, forgets the last one. Returns whether it logged.
+#[cfg(feature = "gsettings")]
 fn warn_once(problem: String) -> bool {
     thread_local! {
         static LAST: Cell<String> = const { Cell::new(String::new()) };
@@ -256,11 +264,13 @@ impl Default for Appearance {
 }
 
 /// One schema of the store, opened only when the system has it.
+#[cfg(feature = "gsettings")]
 struct Store {
     settings: gio::Settings,
     schema: gio::SettingsSchema,
 }
 
+#[cfg(feature = "gsettings")]
 impl Store {
     fn open(id: &str) -> Option<Store> {
         let schema = gio::SettingsSchemaSource::default()?.lookup(id, true)?;
@@ -316,12 +326,14 @@ impl Store {
 }
 
 /// The three schemas of the store; a missing one is `None` and reads as its defaults.
+#[cfg(feature = "gsettings")]
 struct Stores {
     interface: Option<Store>,
     a11y: Option<Store>,
     athanor: Option<Store>,
 }
 
+#[cfg(feature = "gsettings")]
 impl Stores {
     fn open() -> Stores {
         let open = |id| {
@@ -387,11 +399,13 @@ impl Stores {
 }
 
 /// A value `apply` writes to one key.
+#[cfg(feature = "gsettings")]
 enum Value<'a> {
     Text(&'a str),
     Flag(bool),
 }
 
+#[cfg(feature = "gsettings")]
 fn required<'a>(store: &'a Option<Store>, id: &str) -> io::Result<&'a Store> {
     store.as_ref().ok_or_else(|| {
         io::Error::new(
@@ -403,6 +417,7 @@ fn required<'a>(store: &'a Option<Store>, id: &str) -> io::Result<&'a Store> {
 
 impl Appearance {
     /// The user's appearance from the store.
+    #[cfg(feature = "gsettings")]
     pub fn read() -> Appearance {
         Stores::open().read()
     }
@@ -652,6 +667,7 @@ pub fn load(display: &gdk::Display, appearance: &Appearance) {
 /// Calls `on_change` with the new appearance each time a key of the store changes it, for
 /// the rest of the process: every surface follows the appearance for its whole life, so
 /// the handlers own the settings they listen to and nothing has to hold the watch.
+#[cfg(feature = "gsettings")]
 pub fn watch(on_change: impl Fn(Appearance) + 'static) {
     let stores = Rc::new(Stores::open());
     let on_change = Rc::new(on_change);
@@ -680,6 +696,7 @@ pub fn watch(on_change: impl Fn(Appearance) + 'static) {
 /// reads them and follows, and the compositor keeps the last outline it read. The caller
 /// logs the error; nothing is rolled back. What `compositor` logs and does not return, as `theme::write` does for COSMIC's
 /// keys alone, leaves the result `Ok`.
+#[cfg(feature = "gsettings")]
 pub fn apply(
     change: impl FnOnce(&mut Appearance),
     compositor: impl FnOnce(&Appearance) -> io::Result<()>,
@@ -767,6 +784,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "gsettings")]
     fn a_correction_of_the_font_size_is_logged_once_until_the_keys_change() {
         // As `Stores::read` does: the defaults first, then the store's keys.
         let read = |name| {
