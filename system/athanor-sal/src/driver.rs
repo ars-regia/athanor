@@ -5572,6 +5572,102 @@ mod tests {
         Ok(())
     }
 
+    /// An application that records the shortcuts and the keys it is handed, takes every key,
+    /// and takes a shortcut when `take` says so.
+    struct Shortcuts {
+        take: bool,
+        seen: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl Application for Shortcuts {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+
+        fn shortcut(&mut self, _: &mut Shell, _: SurfaceId, key: char, _: KeyModifiers) -> bool {
+            self.seen.borrow_mut().push(format!("shortcut {key}"));
+            self.take
+        }
+
+        fn key(&mut self, _: &mut Shell, _: SurfaceId, key: &Key, _: KeyModifiers) -> bool {
+            self.seen.borrow_mut().push(format!("key {key:?}"));
+            true
+        }
+    }
+
+    /// A keymap of two layouts, US then Russian, whose one key is A of a US keyboard.
+    const US_RU: &str = r#"xkb_keymap {
+    xkb_keycodes "test" { minimum = 8; maximum = 255; <AC01> = 38; };
+    xkb_types "test" {
+        type "ONE_LEVEL" { modifiers = none; level_name[Level1] = "Any"; };
+    };
+    xkb_compat "test" { };
+    xkb_symbols "test" {
+        name[Group1] = "English (US)";
+        name[Group2] = "Russian";
+        key <AC01> { [ a ], [ Cyrillic_ef ] };
+    };
+};"#;
+
+    /// #1504: a key pressed with Alt or Super reaches [`Application::shortcut`] first, named by
+    /// the first layout that gives it a Latin letter, here `a` with Russian active: a shortcut
+    /// taken ends the key there, one refused goes on to [`Application::key`] with the text the
+    /// active layout types, and a key without Alt or Super never reaches `shortcut`. Driven
+    /// through the driver's own key handling, on a window of a fake compositor.
+    #[test]
+    fn a_shortcut_comes_before_the_key_and_one_taken_ends_it() -> Result<(), Error> {
+        let typed = format!("key {:?}", Key::Text("ф".into()));
+        let cases: [(bool, bool, Vec<String>); 3] = [
+            (true, true, vec!["shortcut a".into()]),
+            (true, false, vec!["shortcut a".into(), typed.clone()]),
+            (false, true, vec![typed]),
+        ];
+        for (held, take, expected) in cases {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let seen = std::rc::Rc::default();
+            let application = Shortcuts {
+                take,
+                seen: std::rc::Rc::clone(&seen),
+            };
+            let mut app = new_app(
+                Box::new(application),
+                &conn,
+                &globals,
+                &qh,
+                event_loop.handle(),
+                false,
+                actions,
+            )?;
+            let ui = Ui::new("Shortcuts", Theme::default(), false);
+            let id = app.shell.open_window(ui, "shortcuts")?;
+            app.keyboard_focus = Some(id);
+            assert!(app.shell.layouts.keymap(US_RU), "the keymap read");
+            app.shell.layouts.group(1);
+            app.modifiers.alt = held;
+            app.modifiers.logo = held;
+            let event = KeyEvent {
+                time: 0,
+                raw_code: 30,
+                keysym: Keysym::Cyrillic_ef,
+                utf8: Some("ф".into()),
+            };
+            app.key(event, false);
+            assert_eq!(*seen.borrow(), expected, "Alt and Super {held}, taken {take}");
+            // The window's requests answered before the connection closes.
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
+        }
+        Ok(())
+    }
+
     /// #1504: the seat's keyboard handed to the application ([`Shell::wl_keyboard`]) brings it
     /// no key. The keyboard's events go to the driver's queue, which made it, with the driver's
     /// data; the application's queue, on which it binds the global that names the keyboard,
