@@ -214,7 +214,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
   - Escape;
   - a second `Toggle()`;
   - logind's `LockedHint` turning true, which the lock specification sets (decided by the maintainer on 2026-10-05, USBGuard).
-  - `Show()` while `LockedHint` is true is refused and logged at info. The lock covers every layer surface anyway (`ext-session-lock-v1`).
+  - `Show()` while `LockedHint` is true is refused and logged at info. The lock covers every layer surface anyway (`ext-session-lock-v1`). *Amended on 2026-12-10 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* `Toggle()` and `ShowApplication` are refused alike, each with `AccessDenied` and the same line at info, and a lock state that cannot be read within two seconds counts as locked, as the window switcher's calls are (OV24).
 - **Motion** (VL9).
   - Opening and closing take 300 ms, a large change, on VL9's one curve: the overview fades in while the cards move from their windows' positions to their places in the grid, and the reverse on closing.
   - With `enable-animations` off, both are instant.

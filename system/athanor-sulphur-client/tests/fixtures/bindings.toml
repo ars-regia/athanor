@@ -1,0 +1,124 @@
+# A bindings.toml that both readers take (ADR-0150 point 4): the client's
+# `shortcuts::list` and the compositor's `src/user_bindings.rs`. Each must find in it the
+# bindings of `bindings-effective.toml`, the same file with every row either reader skips
+# taken out. Rows that only the compositor can judge, a key name xkbcommon does not know and
+# an action it does not carry out, are not here: the client does not link xkbcommon.
+schema = 1
+future = "an unknown key, skipped"
+
+[system_actions]
+terminal = "foot"
+mute = "my-mute"
+# Not the user's to replace (decision 30).
+lock_screen = "true"
+screen_reader = "true"
+rocket = "not a system action"
+# A carriage return and an escape are no NUL: the compositor runs them.
+home_folder = "nautilus\r"
+
+# Rebinds Super+t, spelled otherwise.
+[[binding]]
+keys = "super+T"
+action = "spawn"
+command = "foot"
+
+# Displaces the default close on Super+q.
+[[binding]]
+keys = "Super+q"
+action = "workspace"
+workspace = 3
+
+# Takes the default off Super+o.
+[[binding]]
+keys = "Super+o"
+action = "disable"
+
+# A system action whose command the user replaced.
+[[binding]]
+keys = "Super+Return"
+action = "system"
+system = "terminal"
+
+# An unknown field is skipped, the binding kept.
+[[binding]]
+keys = "Super+n"
+action = "close"
+colour = "red"
+
+# A description that is not a string is skipped, the binding kept.
+[[binding]]
+keys = "Super+d"
+action = "close"
+description = 3
+
+# Commands with a carriage return and an escape run.
+[[binding]]
+keys = "Super+e"
+action = "spawn"
+command = "foot\r"
+
+[[binding]]
+keys = "Super+x"
+action = "spawn"
+command = "a\u001bb"
+
+# A modifier named twice is named once.
+[[binding]]
+keys = "Super+Super+u"
+action = "close"
+
+# Shadowed by the earlier binding on the same keys.
+[[binding]]
+keys = "Super+t"
+action = "close"
+
+# Skipped: protected keys, the terminal switches included.
+[[binding]]
+keys = "Super+Escape"
+action = "spawn"
+command = "foot"
+
+[[binding]]
+keys = "Ctrl+Alt+F2"
+action = "spawn"
+command = "foot"
+
+[[binding]]
+keys = "Super+Alt+t"
+action = "disable"
+
+[[binding]]
+keys = "Super+="
+action = "close"
+
+# Skipped: an unknown action, a binding by key code, a binding with no key, and a
+# workspace out of range.
+[[binding]]
+keys = "Super+y"
+action = "explode"
+
+[[binding]]
+keys = "Super"
+keycode = 38
+action = "close"
+
+[[binding]]
+keys = "Super+Shift"
+action = "close"
+
+[[binding]]
+keys = "Super+w"
+action = "workspace"
+workspace = 0
+
+# Skipped: a system action with no default and no command of the user's, and a focus the
+# compositor does not carry out.
+[[binding]]
+keys = "Super+b"
+action = "system"
+system = "web_browser"
+
+[[binding]]
+keys = "Super+i"
+action = "focus"
+direction = "in"

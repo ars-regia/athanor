@@ -9,6 +9,7 @@ members = [
   "forge/specs/athanor-dock/athanor-dock-1.0.0",
   "forge/specs/athanor-osd/athanor-osd-1.0.0",
   "forge/specs/athanor-switcher/athanor-switcher-1.0.0",
+  "forge/specs/athanor-overview/athanor-overview-1.0.0",
   "forge/specs/athanor-launcher/athanor-launcher-1.0.0",
   "forge/specs/athanor-library/athanor-library-1.0.0",
   "forge/specs/athanor-control-center/athanor-control-center-1.0.0",
