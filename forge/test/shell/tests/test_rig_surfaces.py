@@ -41,8 +41,9 @@ class GreeterOnlyUnderCosmicComp(unittest.TestCase):
 
 class AtspiReferences(unittest.TestCase):
     def test_bar_launcher_and_greeter_write_and_compare_their_transcripts(self):
-        # The bar's case serves each popover's, bar-calendar among them, the surface's name in $2.
-        for label, surface in (("bar | bar-*", "$2"), ("launcher", "launcher"), ("greeter", "greeter")):
+        # The bar's case serves each popover's, bar-calendar among them, and the greeter's serves
+        # greeter-sessions: the surface's name in $2.
+        for label, surface in (("bar | bar-*", "$2"), ("launcher", "launcher"), ("greeter | greeter-sessions", "$2")):
             body = case(label, "atspi")
             name = f"atspi-{surface}${{3:+-$3}}.json"
             self.assertIn(f'ATSPI_TRANSCRIPT="/out/{name}"', body, surface)

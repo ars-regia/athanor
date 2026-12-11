@@ -379,8 +379,9 @@ def compare(reference, transcript, exempt=None, indicator=False, arrows=False):
 # FieldAidNames::default, matching GTK). A non-English AT-SPI reference of a Sal surface
 # must translate them (#1780).
 ENGLISH_FIELD_AID_NAMES = frozenset({"Show Text", "Hide Text", "Caps Lock is on"})
-# Non-English AT-SPI references of surfaces still on GTK4 until their Sal migration lands (#1591).
-GTK_NON_ENGLISH_REFERENCES = frozenset({"atspi-greeter-it.json"})
+# Non-English AT-SPI references whose trusted field keeps Sal's English aid names: the greeter's,
+# until #1780 translates them (maintainer decision of 2026-12-05 on #1591).
+ENGLISH_AID_REFERENCES = frozenset({"atspi-greeter-it.json", "atspi-greeter-sessions-it.json"})
 
 
 def untranslated_field_aid_problems(tree, path_name=""):

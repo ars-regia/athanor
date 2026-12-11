@@ -2945,7 +2945,7 @@ SHELL_BUDGETS = {
     "forge/build": 7,
     "forge/builder": 1,
     "forge/scripts": 14,
-    "forge/test": 9,
+    "forge/test": 8,
     "forge/tools": 0,
     "scripts": 40,
     "system": 7,
@@ -5752,6 +5752,9 @@ SESSION_UNITS = {
     "athanor-osd.service": ("surface", True, "activated"),
     # D-Bus-activated; nothing calls it until OV28 step 4 binds Alt+Tab (doc_overview.md OV20).
     "athanor-switcher.service": ("surface", True, "activated"),
+    # D-Bus-activated; nothing calls it until the bar, the dock and the keys reach it, and a
+    # preset enables it with the indicator and the hot corner (#1587, doc_overview.md OV2).
+    "athanor-overview.service": ("surface", True, "activated"),
     "athanor-update-notify.service": ("surface", False, "preset"),
     "athanor-sessiond.service": ("guard", False, "preset"),
     # SN6 names no class for the Super+C oneshot (doc_control_center.md, CC9); it runs once

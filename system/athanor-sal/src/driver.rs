@@ -248,6 +248,14 @@ pub trait Application {
     /// time it changes: its scale, mode or position. The surface follows the scale by itself.
     fn output_changed(&mut self, _shell: &mut Shell, _surface: SurfaceId, _output: &OutputInfo) {}
 
+    /// `output` left: the compositor withdrew its global. [`Shell::outputs`] no longer holds it,
+    /// and its surfaces are still open: each comes to [`Application::closed`] right after, but
+    /// one the compositor closed before withdrawing the output came there already, while the
+    /// output was still announced. An application that moves such a surface to another output
+    /// tells the departed output apart here, not by `OutputInfo::id` alone: a compositor may
+    /// give the next output the same global name.
+    fn output_left(&mut self, _shell: &mut Shell, _output: &OutputInfo) {}
+
     /// An event of the widgets of `surface`. The application may change the widgets of any
     /// surface through `shell`.
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event);
@@ -1520,6 +1528,12 @@ fn menu_max_height(output: Option<f32>, outputs: &[f32], own: u32) -> Option<f32
         .filter(known)
         .or_else(|| outputs.iter().copied().filter(known).reduce(f32::min))
         .or_else(|| (own > 0).then_some(own as f32))
+}
+
+/// Takes `output` out of `outputs`: its info, once, for [`Application::output_left`].
+fn withdraw<O: PartialEq, I>(outputs: &mut Vec<(O, I)>, output: &O) -> Option<I> {
+    let at = outputs.iter().position(|(o, _)| o == output)?;
+    Some(outputs.remove(at).1)
 }
 
 /// Calls `lost` on the surface `next` finds in `state` until it finds none, so that one `lost`
@@ -3354,9 +3368,12 @@ impl OutputHandler for App {
         _: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
-        self.shell.outputs.retain(|(o, _)| *o != output);
+        let left = withdraw(&mut self.shell.outputs, &output);
         self.shell.lock_asked.retain(|o| *o != output);
         self.outputs.left(&output);
+        if let Some(info) = left {
+            self.application.output_left(&mut self.shell, &info);
+        }
         for id in self.shell.solids.left(&output) {
             self.application.closed(&mut self.shell, id);
         }
@@ -3998,6 +4015,15 @@ mod solid;
 mod tests {
     use super::*;
     use crate::widget::Priority;
+
+    /// An output withdrawn gives its info once, for one `output_left`, and the others stay.
+    #[test]
+    fn an_output_withdrawn_gives_its_info_once() {
+        let mut outputs = vec![(1, "first"), (2, "second")];
+        assert_eq!(withdraw(&mut outputs, &1), Some("first"));
+        assert_eq!(withdraw(&mut outputs, &1), None, "once");
+        assert_eq!(outputs, vec![(2, "second")]);
+    }
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use wayland_client::globals::BindError;
@@ -5569,6 +5595,102 @@ mod tests {
         conn.flush()?;
         drop(conn);
         thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// An application that records the shortcuts and the keys it is handed, takes every key,
+    /// and takes a shortcut when `take` says so.
+    struct Shortcuts {
+        take: bool,
+        seen: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl Application for Shortcuts {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+
+        fn shortcut(&mut self, _: &mut Shell, _: SurfaceId, key: char, _: KeyModifiers) -> bool {
+            self.seen.borrow_mut().push(format!("shortcut {key}"));
+            self.take
+        }
+
+        fn key(&mut self, _: &mut Shell, _: SurfaceId, key: &Key, _: KeyModifiers) -> bool {
+            self.seen.borrow_mut().push(format!("key {key:?}"));
+            true
+        }
+    }
+
+    /// A keymap of two layouts, US then Russian, whose one key is A of a US keyboard.
+    const US_RU: &str = r#"xkb_keymap {
+    xkb_keycodes "test" { minimum = 8; maximum = 255; <AC01> = 38; };
+    xkb_types "test" {
+        type "ONE_LEVEL" { modifiers = none; level_name[Level1] = "Any"; };
+    };
+    xkb_compat "test" { };
+    xkb_symbols "test" {
+        name[Group1] = "English (US)";
+        name[Group2] = "Russian";
+        key <AC01> { [ a ], [ Cyrillic_ef ] };
+    };
+};"#;
+
+    /// #1504: a key pressed with Alt or Super reaches [`Application::shortcut`] first, named by
+    /// the first layout that gives it a Latin letter, here `a` with Russian active: a shortcut
+    /// taken ends the key there, one refused goes on to [`Application::key`] with the text the
+    /// active layout types, and a key without Alt or Super never reaches `shortcut`. Driven
+    /// through the driver's own key handling, on a window of a fake compositor.
+    #[test]
+    fn a_shortcut_comes_before_the_key_and_one_taken_ends_it() -> Result<(), Error> {
+        let typed = format!("key {:?}", Key::Text("ф".into()));
+        let cases: [(bool, bool, Vec<String>); 3] = [
+            (true, true, vec!["shortcut a".into()]),
+            (true, false, vec!["shortcut a".into(), typed.clone()]),
+            (false, true, vec![typed]),
+        ];
+        for (held, take, expected) in cases {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let seen = std::rc::Rc::default();
+            let application = Shortcuts {
+                take,
+                seen: std::rc::Rc::clone(&seen),
+            };
+            let mut app = new_app(
+                Box::new(application),
+                &conn,
+                &globals,
+                &qh,
+                event_loop.handle(),
+                false,
+                actions,
+            )?;
+            let ui = Ui::new("Shortcuts", Theme::default(), false);
+            let id = app.shell.open_window(ui, "shortcuts")?;
+            app.keyboard_focus = Some(id);
+            assert!(app.shell.layouts.keymap(US_RU), "the keymap read");
+            app.shell.layouts.group(1);
+            app.modifiers.alt = held;
+            app.modifiers.logo = held;
+            let event = KeyEvent {
+                time: 0,
+                raw_code: 30,
+                keysym: Keysym::Cyrillic_ef,
+                utf8: Some("ф".into()),
+            };
+            app.key(event, false);
+            assert_eq!(*seen.borrow(), expected, "Alt and Super {held}, taken {take}");
+            // The window's requests answered before the connection closes.
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
+        }
         Ok(())
     }
 

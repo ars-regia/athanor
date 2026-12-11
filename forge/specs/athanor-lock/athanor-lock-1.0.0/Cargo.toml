@@ -15,7 +15,7 @@ athanor-sal = { path = "../../../../system/athanor-sal" }
 # The battery's level and whether the network is connected, read-only (LP6 Status, D-4).
 athanor-services = { path = "../../../../system/athanor-services" }
 # The four variants and the hearth, without GTK (LP6, LP14).
-athanor-style = { path = "../../../../system/athanor-style", default-features = false }
+athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["gsettings"] }
 # The seal's badge, decided as the greeter and the bar decide it (LP6, amended 2026-11-28).
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["logind"] }

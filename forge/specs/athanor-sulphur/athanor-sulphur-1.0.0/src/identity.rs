@@ -673,10 +673,11 @@ mod tests {
         assert!(!shipped.grants(&bar(), BAR_PID, &Files).all().is_empty());
     }
 
-    /// The shipped allow-list lets the bar, the dock, the launcher, the control center and the
-    /// window switcher read every window's state, and all but the control center act on windows.
+    /// The shipped allow-list lets the bar, the dock, the launcher, the control center, the
+    /// window switcher and the overview read every window's state, and all but the control
+    /// center act on windows.
     #[test]
-    fn only_the_bar_the_dock_the_launcher_and_the_switcher_act_on_windows() {
+    fn only_the_bar_the_dock_the_launcher_the_switcher_and_the_overview_act_on_windows() {
         /// Every path is the file of every process.
         struct Any;
         impl Process for Any {
@@ -701,6 +702,7 @@ mod tests {
             ("athanor-dock", true),
             ("athanor-launcher", true),
             ("athanor-switcher", true),
+            ("athanor-overview", true),
         ] {
             let client = Identity {
                 executable: format!("/usr/bin/{name}").into(),
@@ -714,6 +716,54 @@ mod tests {
                 "{name} acts"
             );
         }
+    }
+
+    /// The overview's line alone grants athanor_workspace_manager_v1, the control and capture of
+    /// the workspaces (doc_overview.md OV32, acceptance item 15), and the compiled list grants it
+    /// to the overview's unit.
+    #[test]
+    fn only_the_overview_controls_the_workspaces() {
+        /// Every path is the file of every process.
+        struct Any;
+        impl Process for Any {
+            fn executable(&self, _: i32) -> io::Result<PathBuf> {
+                Err(io::ErrorKind::NotFound.into())
+            }
+            fn cgroup(&self, _: i32) -> io::Result<String> {
+                Err(io::ErrorKind::NotFound.into())
+            }
+            fn executable_file(&self, _: i32) -> io::Result<FileId> {
+                Ok(BAR_FILE)
+            }
+            fn file(&self, _: &Path) -> io::Result<FileId> {
+                Ok(BAR_FILE)
+            }
+        }
+        let text = include_str!("../data/privileged-clients");
+        let lines: Vec<(&str, &str)> = text
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let (executable, unit) = (words.next()?, words.next()?);
+                words
+                    .any(|word| word == "athanor_workspace_manager_v1")
+                    .then_some((executable, unit))
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [("/usr/bin/athanor-overview", "athanor-overview.service")]
+        );
+        let shipped = AllowList::parse(text).expect("allow-list");
+        let overview = Identity {
+            executable: "/usr/bin/athanor-overview".into(),
+            unit: Some("athanor-overview.service".into()),
+        };
+        assert!(shipped
+            .grants(&overview, BAR_PID, &Any)
+            .all()
+            .contains(&Privilege::WorkspaceControls));
     }
 
     /// The shipped allow-list lets the bar alone switch the accessibility features, and the bar
@@ -928,8 +978,10 @@ mod tests {
     /// center only draw on the overlay layer; athanor-idle blanks the outputs and draws its fade
     /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
     /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; then the
-    /// window switcher, which lists and activates windows (doc_overview.md, OV26); last the lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 14] = [
+    /// window switcher, which lists and activates windows (doc_overview.md, OV26); the overview,
+    /// which also captures them and controls and captures the workspaces (OV31, OV32); last the
+    /// lock.
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 15] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1033,6 +1085,20 @@ mod tests {
                 "ext_foreign_toplevel_list_v1",
                 "athanor_toplevel_manager_v1",
                 "athanor_toplevel_actions_v1",
+            ],
+        ),
+        (
+            "athanor-overview",
+            "athanor-overview.service",
+            &[
+                "zwlr_layer_shell_v1",
+                "ext_foreign_toplevel_list_v1",
+                "athanor_toplevel_manager_v1",
+                "athanor_toplevel_actions_v1",
+                "ext_workspace_manager_v1",
+                "athanor_workspace_manager_v1",
+                "ext_foreign_toplevel_image_capture_source_manager_v1",
+                "ext_image_copy_capture_manager_v1",
             ],
         ),
         (

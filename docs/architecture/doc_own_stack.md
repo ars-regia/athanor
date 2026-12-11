@@ -588,7 +588,7 @@ filtered buses of `athanor-greeter-client`.
   for each greeter session. *Amended on 2026-11-28 (approved by the maintainer on 2026-11-28 with the pull request that records it; maintainer decision, 2026-11-28, #1591):* the grant is the mode's own, as decision 41's amendment sets out: the executable `/usr/bin/athanor-greeter-ui` in the compositor's own logind session scope, read at start, with no allow-list line.
 - **What the greeter is granted.** `zwlr_layer_shell_v1` with the top and overlay layers, on which
   the greeter draws its card with the keyboard exclusive
-  (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#build_ui`), and the standard
+  (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#card_options`), and the standard
   globals of OS17. No other privileged or unconfined global is offered in the mode: no session lock,
   since no session is open; no capture of windows or outputs (OS16); no data control, virtual
   keyboard or input method; no workspace, toplevel or window-action interface; no EIS (decision 33).

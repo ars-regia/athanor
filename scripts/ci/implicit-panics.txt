@@ -13,7 +13,7 @@ athanor-controls 12
 athanor-dock 7
 athanor-edid 0
 athanor-fuzz-entries 17
-athanor-greeter-ui 11
+athanor-greeter-ui 8
 athanor-i18n 2
 athanor-idle 36
 athanor-launcher 13
@@ -22,6 +22,7 @@ athanor-layout 1
 athanor-layout-chooser 0
 athanor-lock 1
 athanor-osd 7
+athanor-overview 0
 athanor-polkit-agent 0
 athanor-portal 0
 athanor-preferences-import 0
