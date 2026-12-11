@@ -2064,6 +2064,7 @@ mod tests {
     /// never the 1.5 the user gave up (maintainer decision, 2026-12-11).
     #[test]
     fn a_reset_in_settings_between_locks_is_respected() {
+        use gio::prelude::SettingsExt;
         glib::MainContext::new()
             .with_thread_default(|| {
                 let backend = gio::memory_settings_backend_new();
