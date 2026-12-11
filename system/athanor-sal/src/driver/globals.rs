@@ -68,6 +68,10 @@ impl Shell {
     /// reaches the application through it. The driver releases it when the seat loses its
     /// keyboard, and then answers `None`; an object made from it is the application's to
     /// destroy.
+    ///
+    /// The caller must never release the keyboard, nor destroy it any other way: the driver
+    /// would keep the dead object as the seat's keyboard, read no key from it, and never ask
+    /// for another until the seat loses its keyboard and gains one again.
     pub fn wl_keyboard(&self) -> Option<WlKeyboard> {
         self.keyboard.clone()
     }
