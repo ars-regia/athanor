@@ -23,8 +23,12 @@
 #   is recorded for the pull request, not judged (maintainer decision, 2026-12-10). It fails
 #   only when a score cannot be read.
 # - memory: athanor-a11y.service's MemoryCurrent after 60 s is under 16 MB (open doubt 8).
-# - cleanup: the key back to its value before the run, Orca as the key says.
+# - cleanup: the key back to its value before the run, Orca as the key says, and greetd's
+#   configuration back to the image's own.
 #
+# Before any stage it logs the guest user in on seat0 when no session is there: the dev VM
+# boots to the greeter, and without a graphical session Orca exits at once ("cannot connect to
+# the Desktop"). It does so through greetd's initial_session, as switch-acceptance.sh does.
 # Not covered here: Orca's debug log of a spoken control, Sulphur admitting Orca to the
 # keyboard monitor, and KP_Enter (switch-acceptance.sh's orca stage drives keys through uinput).
 # With no argument it runs every stage in order; with arguments, only those. Prints PASS <stage>
@@ -47,6 +51,8 @@ STAGES=(deploy key toggle restart confine score memory cleanup)
 STAGE=
 ORIGINAL=
 CLEANED=0
+GREETD_OWN=/usr/share/athanor-system-config/greetd.toml
+GREETD_CHANGED=0
 
 # Runs a command as the session user, with the session's bus.
 in_session() {
@@ -64,6 +70,39 @@ key() { in_session gsettings get "$SCHEMA" "$KEY"; }
 set_key() { in_session gsettings set "$SCHEMA" "$KEY" "$1"; }
 orca_state() { in_session systemctl --user show -P ActiveState orca.service; }
 main_pid() { in_session systemctl --user show -P MainPID "$1"; }
+
+# wait_until SECONDS COMMAND...: COMMAND succeeds within SECONDS.
+wait_until() {
+    local deadline=$((SECONDS + $1))
+    shift
+    until "$@" 2> /dev/null; do
+        ((SECONDS < deadline)) || return 1
+        sleep 1
+    done
+}
+
+seat_session() {
+    guest_ssh loginctl list-sessions --no-legend |
+        awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { found = 1 } END { exit !found }'
+}
+
+# Logs the guest user in on seat0 unless a session is there: greetd's initial_session, which
+# runs only on greetd's first start, so the runfile goes before the restart (greetd(5)).
+start_session() {
+    seat_session && return 0
+    if ! guest_ssh "grep -qF '[initial_session]' $GREETD_OWN"; then
+        {
+            guest_ssh cat "$GREETD_OWN"
+            printf '\n[initial_session]\ncommand = "/usr/bin/athanor-session"\nuser = "%s"\n' "$GUEST_USER"
+        } | guest_ssh "sudo install -m 0644 /dev/stdin /etc/greetd/config.toml" ||
+            fail "greetd's configuration with initial_session could not be written"
+        GREETD_CHANGED=1
+    fi
+    guest_ssh "sudo rm -f /run/greetd.run && sudo systemctl restart greetd" || fail "greetd did not restart"
+    wait_until 90 seat_session || fail "greetd's initial_session left no session of $GUEST_USER on seat0"
+    wait_until 90 in_session "systemctl --user is-active --quiet athanor-bar.service" ||
+        fail "athanor-bar.service is not active in the session"
+}
 
 # wait_state SECONDS STATE: orca.service reaches STATE within SECONDS.
 wait_state() {
@@ -169,6 +208,10 @@ stage_memory() {
 
 stage_cleanup() {
     CLEANED=1
+    if ((GREETD_CHANGED)); then
+        guest_ssh sudo ln -sfn "$GREETD_OWN" /etc/greetd/config.toml ||
+            echo "WARN $STAGE: /etc/greetd/config.toml still logs $GUEST_USER in"
+    fi
     [[ -n $ORIGINAL ]] && set_key "$ORIGINAL"
 }
 
@@ -177,6 +220,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+STAGE=session
+start_session
 ORIGINAL=$(key)
 stages=("$@")
 ((${#stages[@]})) || stages=("${STAGES[@]}")
