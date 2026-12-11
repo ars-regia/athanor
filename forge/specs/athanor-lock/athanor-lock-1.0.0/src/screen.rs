@@ -744,6 +744,7 @@ impl<S: Copy + Eq> Screen<S> {
                 // told backs nothing until this one's answer.
                 Ok(()) => {
                     self.badge = Badge::Attention;
+                    self.aids.new_lock();
                     self.calls
                         .send(Call::AskSeal)
                         .map_err(|_| "the logind thread has ended".to_owned())?;
@@ -2054,6 +2055,31 @@ mod tests {
                 rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
                 assert!(super_alt_a(&mut rig, 1));
                 assert!(!card_ui(&rig).0.is_active(row), "the key as it is");
+            })
+            .expect("the context");
+    }
+
+    /// The audit's sequence: large text turned off at a lock, the key reset in Settings after
+    /// the unlock, and large text turned on at the next lock writes [`crate::aids::LARGE`],
+    /// never the 1.5 the user gave up (maintainer decision, 2026-12-11).
+    #[test]
+    fn a_reset_in_settings_between_locks_is_respected() {
+        glib::MainContext::new()
+            .with_thread_default(|| {
+                let backend = gio::memory_settings_backend_new();
+                let source = crate::aids::tests::source(&crate::aids::AIDS);
+                let (schema, key) = Aid::LargeText.key();
+                let schema = source.lookup(schema, true).expect("the schema");
+                let settings = gio::Settings::new_full(&schema, Some(&backend), None::<&str>);
+                settings.set_double(key, 1.5).expect("the user's scale");
+                let aids = Aids::from(Some(&source), Some(&backend));
+                let mut rig = Rig::locked_with(Rig::with(unreachable(), Fake::default(), aids));
+                rig.screen.aids.set(Aid::LargeText, false).expect("written");
+                rig.report(Report::Event(Event::Unlock));
+                settings.reset(key);
+                rig.report(Report::Event(Event::Lock));
+                rig.screen.aids.set(Aid::LargeText, true).expect("written");
+                assert_eq!(settings.double(key), crate::aids::LARGE, "never 1.5");
             })
             .expect("the context");
     }

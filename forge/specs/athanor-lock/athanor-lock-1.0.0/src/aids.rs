@@ -70,6 +70,15 @@ impl Aids {
         }
     }
 
+    /// A lock starts: a scale kept from a key the lock reset is forgotten, since a reset by
+    /// Settings after the unlock leaves the key as the lock left it (maintainer decision,
+    /// 2026-12-11). A scale kept from a key the lock wrote stays.
+    pub fn new_lock(&self) {
+        if let Some((_, None)) = self.scale.get() {
+            self.scale.set(None);
+        }
+    }
+
     /// The keys of the system's schemas, on the default backend, dconf in a session.
     pub fn system() -> Aids {
         Aids::from(gio::SettingsSchemaSource::default().as_ref(), None)
@@ -122,8 +131,9 @@ impl Aids {
     /// so a custom 1.5 turned off and on again is 1.5, and a 0.9 turned on and off again is 0.9;
     /// otherwise it writes [`LARGE`] for on and resets the key for off. That scale is kept while
     /// the key holds what the lock last wrote: once another program, such as Settings after the
-    /// unlock, has written it, the key's value then is the scale to give back. The process
-    /// keeps it: a restart of the lock forgets it.
+    /// unlock, has written it, the key's value then is the scale to give back. When the lock
+    /// reset the key, the scale is kept only until the next lock starts ([`Aids::new_lock`]).
+    /// The process keeps it: a restart of the lock forgets it.
     pub fn set(&self, aid: Aid, active: bool) -> Result<(), String> {
         let settings = self.settings(aid).ok_or("no such key")?;
         let (_, key) = aid.key();
@@ -318,11 +328,28 @@ pub(crate) mod tests {
         settings
             .set_double(key, 2.0)
             .expect("Settings, after the unlock");
+        aids.new_lock();
         aids.set(Aid::LargeText, true).expect("written");
         assert_eq!(scale(&aids), (2.0, true), "the new scale, not 1.5");
         aids.set(Aid::LargeText, false).expect("written");
         assert_eq!(scale(&aids), (1.0, false), "off");
         aids.set(Aid::LargeText, true).expect("written");
         assert_eq!(scale(&aids), (2.0, true), "2.0 given back");
+    }
+
+    /// Maintainer decision, 2026-12-11: a scale the lock reset is given back within that lock
+    /// only, so 1.5 turned off at one lock and on at a later one is [`LARGE`].
+    #[test]
+    fn a_scale_the_lock_reset_is_forgotten_at_the_next_lock() {
+        let backend = gio::memory_settings_backend_new();
+        let aids = Aids::from(Some(&source(&AIDS)), Some(&backend));
+        let (_, key) = Aid::LargeText.key();
+        let settings = aids.settings(Aid::LargeText).expect("the key");
+        settings.set_double(key, 1.5).expect("the user's scale");
+        aids.set(Aid::LargeText, false).expect("written");
+        assert_eq!(scale(&aids), (1.0, false), "off at the first lock");
+        aids.new_lock();
+        aids.set(Aid::LargeText, true).expect("written");
+        assert_eq!(scale(&aids), (LARGE, true), "on at the next lock");
     }
 }
