@@ -8,7 +8,7 @@ that the order of use is 3, 2, 1.
 
 The switcher runs as athanor-switcher.service from /usr/bin/athanor-switcher (in-unit.sh), so the
 compositor grants it its globals by the shipped allow-list line, and is called on the session
-bus as Alt+Tab will call it, with gdbus. The windows are read and their activation seen through
+bus as athanor-sulphur's binding calls it, with gdbus. The windows are read and their activation seen through
 cc-probe as rig-cc-probe.service. Each expectation is printed; the script exits 1 if one fails.
 
 - A quick press: with no modifier held, Next() opens the card, the first modifiers event after
@@ -100,7 +100,7 @@ def expect(what, holds, detail=""):
 
 
 def call(method):
-    """Calls the switcher as athanor-sulphur's binding will: its return code and stderr."""
+    """Calls the switcher as athanor-sulphur's binding does: its return code and stderr."""
     run = subprocess.run(
         [
             "gdbus",
