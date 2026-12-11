@@ -267,13 +267,18 @@ stage_memory() {
     fi
 }
 
+# Restores greetd's configuration and the key, and fails, so the run exits non-zero, when
+# either is not restored.
 stage_cleanup() {
+    local failed=
     CLEANED=1
-    if ((GREETD_CHANGED)); then
-        guest_ssh sudo ln -sfn "$GREETD_OWN" /etc/greetd/config.toml ||
-            echo "WARN $STAGE: /etc/greetd/config.toml still logs $GUEST_USER in"
+    if ((GREETD_CHANGED)) && ! guest_ssh sudo ln -sfn "$GREETD_OWN" /etc/greetd/config.toml; then
+        failed="/etc/greetd/config.toml may still log $GUEST_USER in"
     fi
-    [[ -n $ORIGINAL ]] && set_key "$ORIGINAL"
+    if [[ -n $ORIGINAL ]] && ! set_key "$ORIGINAL"; then
+        failed+="${failed:+; }the key is not back to $ORIGINAL"
+    fi
+    [[ -z $failed ]] || fail "$failed"
 }
 
 cleanup() {
