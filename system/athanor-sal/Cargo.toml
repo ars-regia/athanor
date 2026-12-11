@@ -37,6 +37,8 @@ gpu = ["dep:vello_gpu", "dep:wgpu", "dep:wayland-backend"]
 athanor-i18n = { path = "../athanor-i18n" }
 # The AT-SPI bridge accesskit_unix runs, read in-process: a node's states as Orca gets them.
 accesskit_atspi_common = "0.21"
+# Calmo's palettes and WCAG's contrast ratio, which the switch's contrast test measures with.
+athanor-style = { path = "../athanor-style", default-features = false }
 
 [package.metadata.docs.rs]
 all-features = true
