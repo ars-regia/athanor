@@ -101,8 +101,11 @@ CC_PROBE = "/out/bin/cc-probe"
 SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS = "SENTINEL-SSID", "SENTINEL-VPN", "00:11:22:33:44:99"
 TIME_TO_EMPTY = 4321
 SENTINELS = (SENTINEL_SSID, SENTINEL_VPN, SENTINEL_ADDRESS, str(TIME_TO_EMPTY))
-# A sentinel as a whole word: the trace's clock, such as [2243219.681], holds 4321 by chance.
-SENTINEL = re.compile(r"\b(?:" + "|".join(map(re.escape, SENTINELS)) + r")\b")
+# A sentinel anywhere, but the time to empty as a whole number: the trace's clock, such as
+# [2243219.681], holds 4321 by chance.
+SENTINEL = re.compile(
+    "|".join(map(re.escape, SENTINELS[:-1])) + rf"|(?<!\d){TIME_TO_EMPTY}(?!\d)"
+)
 # A call that would change NetworkManager or UPower, as dbusmock logs its method's name.
 CONTROL = re.compile(
     r"\b(RequestScan|ActivateConnection|AddAndActivateConnection|DeactivateConnection|Enable"
