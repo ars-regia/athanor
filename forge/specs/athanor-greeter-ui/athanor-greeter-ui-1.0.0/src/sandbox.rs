@@ -137,6 +137,26 @@ mod tests {
     }
 
     #[test]
+    fn no_device_node_opens_for_writing() {
+        // The greeter's ruleset passes no WriteFile grant (`apply_landlock_sandbox`): a device
+        // node, here /dev/null, does not open read-write, as /dev/dri's nodes would not.
+        let (base, allowed, _) = probe_dirs("devices");
+        std::thread::spawn(move || {
+            let write = opened(&[allowed], dirs::owned_dir).expect("checked");
+            restrict_writes(&write, &[]).expect("Landlock must be enforced, not skipped");
+            let err = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/null")
+                .expect_err("a device node must not open for writing");
+            assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        })
+        .join()
+        .expect("sandbox test thread");
+        std::fs::remove_dir_all(base).expect("cleanup outside the sandboxed thread");
+    }
+
+    #[test]
     fn a_link_at_a_granted_directory_stops_the_greeter() {
         let (base, allowed, _) = probe_dirs("link");
         let link = base.join("runtime");
