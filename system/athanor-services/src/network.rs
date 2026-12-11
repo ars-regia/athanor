@@ -287,11 +287,11 @@ fn networks(
 /// Whether NetworkManager counts the machine connected, from its manager's `State`, for a
 /// reader that shows that and nothing else, and commands nothing (doc_lock_and_prompts.md,
 /// LP6): `None` until NetworkManager answers, and while it is absent, so that no answer is
-/// never shown as not connected. Only the manager's object is mirrored, on `connection` from
-/// `handle`'s runtime: no device, access point, connection or secret is read, and there is no
-/// command channel.
+/// never shown as not connected. Only the manager's `State` is kept, mirrored on `connection`
+/// from `handle`'s runtime: no device, access point, connection or secret is held, and there is
+/// no command channel.
 pub fn connected(handle: &Handle, connection: Connection) -> watch::Receiver<Option<bool>> {
-    let manager = mirror::spawn(handle, connection, NM, Source::Fixed(vec![(NM_PATH, NM)]));
+    let manager = mirror::spawn(handle, connection, NM, Source::Only(NM_PATH, NM, &["State"]));
     mirror::map(handle, manager, |snapshot| {
         let manager = props::lookup(&snapshot.objects, NM_PATH, NM)?;
         props::get_u32(manager, "State").map(|state| state >= STATE_CONNECTED_LOCAL)

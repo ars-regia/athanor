@@ -288,15 +288,20 @@ impl Backlight {
 
 /// The display device's level alone, in whole percent, for a reader that shows the level and
 /// nothing else, and commands nothing (doc_lock_and_prompts.md, LP6): `None` until UPower
-/// answers, and while the display device is not a present battery. Only the display device is
-/// mirrored, on `connection` from `handle`'s runtime, and the receiver changes with the level
+/// answers, and while the display device is not a present battery. Only the three properties of
+/// the display device that make its level are kept, mirrored on `connection` from `handle`'s
+/// runtime, so no time to empty or to full is held, and the receiver changes with the level
 /// alone; there is no command channel.
 pub fn level(handle: &Handle, connection: Connection) -> watch::Receiver<Option<u8>> {
     let upower = mirror::spawn(
         handle,
         connection,
         UPOWER,
-        Source::Fixed(vec![(DISPLAY_DEVICE, DEVICE_IFACE)]),
+        Source::Only(
+            DISPLAY_DEVICE,
+            DEVICE_IFACE,
+            &["Type", "IsPresent", "Percentage"],
+        ),
     );
     mirror::map(handle, upower, |snapshot| {
         let device = props::lookup(&snapshot.objects, DISPLAY_DEVICE, DEVICE_IFACE)?;
