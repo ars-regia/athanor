@@ -196,23 +196,18 @@ mod tests {
         }
     }
 
-    /// The controls of PR 3, in every state: the chip and the menu's button carry the text on
-    /// the button's fill, 4.5:1 and 7:1 in high contrast, as every text; a switch's knob, on,
-    /// stands out of its track at the 3:1 of a control's parts, which high contrast does not
-    /// raise (WCAG 1.4.11; LP6, AX9).
+    /// The chip and the menu's button carry the text on the button's fill, 4.5:1 and 7:1 in
+    /// high contrast, as every text (LP6, AX9). The switches' states are `tests/hearth.rs`'s.
     #[test]
-    fn the_controls_read_in_every_state() {
+    fn the_buttons_text_reads_on_their_fill() {
         for variant in VARIANTS {
-            let hc = variant.is_high_contrast();
+            let least = if variant.is_high_contrast() { 7.0 } else { 4.5 };
             let t = theme(variant);
-            let least = if hc { 7.0 } else { 4.5 };
             let button = contrast(t.text, t.surface);
             assert!(
                 button >= least,
                 "{variant:?}: a button's text is {button:.2}:1"
             );
-            let on = contrast(t.on_accent, t.accent);
-            assert!(on >= 3.0, "{variant:?}: a switch's knob on is {on:.2}:1");
         }
     }
 }

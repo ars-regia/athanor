@@ -121,3 +121,136 @@ fn the_lock_draws_the_wallpapers_hearth() {
         matches(Variant::Dark, "dark", width, height);
     }
 }
+
+/// WCAG's relative luminance of an opaque sRGB colour.
+fn luminance(c: [u8; 4]) -> f32 {
+    let linear = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+}
+
+fn contrast(a: [u8; 4], b: [u8; 4]) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `top` at its alpha over `under`, as the canvas draws it.
+fn over(top: [u8; 4], under: [u8; 4]) -> [u8; 4] {
+    let a = f32::from(top[3]) / 255.0;
+    let mix = |t: u8, u: u8| (f32::from(t) * a + f32::from(u) * (1.0 - a)).round() as u8;
+    [
+        mix(top[0], under[0]),
+        mix(top[1], under[1]),
+        mix(top[2], under[2]),
+        255,
+    ]
+}
+
+/// A hovered switch's track, as Sal draws it (`render.rs`, `mix` and `HOVER`): 5 percent of its
+/// ink mixed into its fill.
+fn hovered(fill: [u8; 4], ink: [u8; 4]) -> [u8; 4] {
+    let channel =
+        |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * 0.05).round() as u8;
+    [
+        channel(fill[0], ink[0]),
+        channel(fill[1], ink[1]),
+        channel(fill[2], ink[2]),
+        fill[3],
+    ]
+}
+
+/// The cells of `the_switch_states_read_on_every_colour_behind_them` below criterion 14's 4.5:1,
+/// and 7:1 in high contrast, on 2026-12-11, each with the least ratio it may fall to. Sal draws
+/// every application's switch from the theme's stock tokens, so raising them is a decision
+/// for Sal's look, not the lock's (#1504, PR 3): the list only shrinks, and a cell that comes
+/// to pass must leave it.
+const SHORT: &[(Variant, &str, f32)] = &[
+    (Variant::Light, "knob off track off", 1.3),
+    (Variant::Light, "knob off track off hovered", 1.2),
+    (Variant::Light, "outline off on the ground", 1.0),
+    (Variant::Light, "track on on the ground", 3.3),
+    (Variant::Dark, "knob off track off", 1.5),
+    (Variant::Dark, "knob off track off hovered", 1.4),
+    (Variant::Dark, "outline off on the ground", 1.0),
+    (Variant::Dark, "track on on the ground", 2.0),
+    (Variant::LightHc, "knob on track on", 5.9),
+    (Variant::LightHc, "knob on track on hovered", 5.3),
+    (Variant::LightHc, "knob off track off", 4.8),
+    (Variant::LightHc, "knob off track off hovered", 4.4),
+    (Variant::LightHc, "outline off on the ground", 4.6),
+    (Variant::LightHc, "track on on the ground", 5.2),
+    (Variant::DarkHc, "knob on track on", 5.9),
+    (Variant::DarkHc, "knob on track on hovered", 5.3),
+    (Variant::DarkHc, "knob off track off", 4.5),
+    (Variant::DarkHc, "knob off track off hovered", 4.0),
+    (Variant::DarkHc, "outline off on the ground", 4.7),
+    (Variant::DarkHc, "track on on the ground", 3.1),
+];
+
+/// The accessibility menu's switches in every state, on every colour the hearth shows behind
+/// them, since the card is not filled (`look::theme`): the knob on its track, off and on,
+/// hovered or not, and the off track's outline and the on track against the ground. The off
+/// track's fill is the ground's own colour by design, its outline the boundary, so it is not a
+/// cell. Criterion 14 of #1504's PR 3 asks 4.5:1, and 7:1 in high contrast.
+#[test]
+fn the_switch_states_read_on_every_colour_behind_them() {
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for variant in [
+        Variant::Light,
+        Variant::Dark,
+        Variant::LightHc,
+        Variant::DarkHc,
+    ] {
+        let least = if variant.is_high_contrast() { 7.0 } else { 4.5 };
+        let t = look::theme(variant);
+        let grounds = look::behind_text(variant);
+        let on_ground = |c: [u8; 4]| {
+            grounds
+                .iter()
+                .map(|g| contrast(over(c, g.0), g.0))
+                .fold(f32::INFINITY, f32::min)
+        };
+        let (accent, surface) = (t.accent.0, t.surface.0);
+        let cells = [
+            ("knob on track on", contrast(t.on_accent.0, accent)),
+            (
+                "knob on track on hovered",
+                contrast(t.on_accent.0, hovered(accent, t.on_accent.0)),
+            ),
+            ("knob off track off", contrast(t.border.0, surface)),
+            (
+                "knob off track off hovered",
+                contrast(t.border.0, hovered(surface, t.text.0)),
+            ),
+            ("outline off on the ground", on_ground(t.border.0)),
+            ("track on on the ground", on_ground(accent)),
+        ];
+        for (cell, ratio) in cells {
+            table.push_str(&format!("{variant:?}\t{cell}\t{ratio:.3}\n"));
+            let listed = SHORT
+                .iter()
+                .find(|(v, c, _)| *v == variant && *c == cell)
+                .map(|(_, _, floor)| *floor);
+            match listed {
+                None if ratio < least => {
+                    wrong.push(format!("{variant:?} {cell}: {ratio:.3}, unlisted"))
+                }
+                Some(_) if ratio >= least => {
+                    wrong.push(format!("{variant:?} {cell}: {ratio:.3} passes, unlist it"))
+                }
+                Some(floor) if ratio < floor => {
+                    wrong.push(format!("{variant:?} {cell}: {ratio:.3} under {floor}"))
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}
