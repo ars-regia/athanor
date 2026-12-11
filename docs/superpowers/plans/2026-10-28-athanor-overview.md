@@ -1,5 +1,7 @@
 # athanor-overview, the replacement of cosmic-workspaces Implementation Plan
 
+**Superseded on 2026-12-10** by `docs/superpowers/plans/2026-12-10-athanor-overview-sal.md`, which builds the overview in Sal for athanor-sulphur alone (`doc_overview.md` revision 4).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Athanor's own workspace overview, `athanor-overview` (`doc_overview.md` OV1 to OV19), replaces cosmic-workspaces under both compositors the release line ships: cosmic-comp, the default session until the switch of `doc_own_stack.md` decision 28 (#810), and athanor-compositor, the default after it. The bar's Workspaces module, the dock's workspaces button, Super+W and `XF86LaunchA` open it; cosmic-workspaces leaves the image in the last change of the plan.

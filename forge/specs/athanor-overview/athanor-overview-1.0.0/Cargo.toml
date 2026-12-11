@@ -1,0 +1,23 @@
+[package]
+name = "athanor-overview"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The Athanor workspace overview: the workspaces of each output as a strip and the windows of one as a grid"
+authors = ["Athanor Forge <forge@athanor.os>"]
+
+# doc_overview.md OV2 and OV30: a library with the overview's rules, tested without a display,
+# and a binary that serves os.athanor.Overview1. The surfaces, drawn with Sal without its gpu
+# feature, come with the next step of #1587; no gtk4 in the tree (`rig.sh no-gtk`). GLib's main
+# context reads the compositor client's queue.
+[dependencies]
+athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false }
+athanor-unit = { path = "../../../../system/athanor-unit" }
+glib = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+wayland-client = { workspace = true }
+zbus = { workspace = true }
+
+[lints]
+workspace = true
