@@ -17,6 +17,7 @@ use crate::bindings::{cosmic, on, protected, Action, Trigger, ALT, CTRL, DEFAULT
 use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
     CONTROL_CENTER, LAUNCHER, LOG_OUT, MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS,
+    SWITCHER_NEXT, SWITCHER_PREVIOUS,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -88,8 +89,11 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
     ("volume_lower", Some(Action::Call(&cosmic::VOLUME_DOWN))),
     ("volume_raise", Some(Action::Call(&cosmic::VOLUME_UP))),
     ("web_browser", None),
-    ("window_switcher", None),
-    ("window_switcher_previous", None),
+    ("window_switcher", Some(Action::Call(&SWITCHER_NEXT))),
+    (
+        "window_switcher_previous",
+        Some(Action::Call(&SWITCHER_PREVIOUS)),
+    ),
     ("workspace_overview", None),
 ];
 
