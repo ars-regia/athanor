@@ -215,14 +215,14 @@ fn color(c: Rgba) -> Color {
 
 /// `base` with `part` of `ink` mixed in: a hovered control's fill, darker or lighter toward its
 /// text as libadwaita's, whose buttons go from 10 to 15 percent of the text colour on hover.
-fn mix(base: Rgba, ink: Rgba, part: f32) -> Rgba {
+pub(crate) fn mix(base: Rgba, ink: Rgba, part: f32) -> Rgba {
     let channel = |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * part).round() as u8;
     let ([r, g, b, a], [ri, gi, bi, _]) = (base.0, ink.0);
     Rgba([channel(r, ri), channel(g, gi), channel(b, bi), a])
 }
 
 /// How much of its text colour a hovered control's fill takes.
-const HOVER: f32 = 0.05;
+pub(crate) const HOVER: f32 = 0.05;
 /// How much of its opacity an insensitive widget keeps: half, as Adwaita's.
 const INSENSITIVE: f32 = 0.5;
 
@@ -231,8 +231,8 @@ const OTHER_MONTH: f32 = 0.35;
 /// The width of an icon button's indicator, as the GTK dock's inset shadow.
 const INDICATOR: f64 = 2.0;
 
-/// The box of a check, or the track of a switch, in `mark` with corners of `radius`: the accent
-/// when on, the surface with a border when off, each a little toward its ink under the pointer.
+/// The box of a check in `mark` with corners of `radius`: the accent when on, the surface with a
+/// border when off, each a little toward its ink under the pointer.
 fn draw_box<C: Canvas>(
     ctx: &mut C,
     t: &Theme,
@@ -1091,15 +1091,23 @@ pub fn paint<C: Canvas>(
                 let is_switch = matches!(widget.kind, Kind::Switch { .. });
                 let size = mark_size(is_switch, t.font_size);
                 let mark = mark_rect(r, ui.rtl, size, is_switch);
-                let radius = if is_switch { mark.h / 2.0 } else { mark.h / 4.0 };
-                draw_box(ctx, &t, mark, radius, active, hover == Some(id));
                 if is_switch {
+                    let colours = t.switch_colours(active, hover == Some(id));
+                    let radius = mark.h / 2.0;
+                    ctx.set_paint(color(colours.track));
+                    ctx.fill_path(&rounded(mark, 0.0, radius));
+                    ctx.set_paint(color(colours.outline));
+                    ctx.set_stroke(Stroke::new(1.0));
+                    ctx.stroke_path(&rounded(mark, -0.5, radius));
                     let knob = knob_rect(mark, ui.rtl, active);
                     let centre = (f64::from(knob.center_x()), f64::from(knob.y + knob.h / 2.0));
-                    ctx.set_paint(color(if active { t.on_accent } else { t.border }));
+                    ctx.set_paint(color(colours.knob));
                     ctx.fill_path(&Circle::new(centre, f64::from(knob.w / 2.0)).to_path(0.1));
-                } else if active {
-                    draw_tick(ctx, &t, mark);
+                } else {
+                    draw_box(ctx, &t, mark, mark.h / 4.0, active, hover == Some(id));
+                    if active {
+                        draw_tick(ctx, &t, mark);
+                    }
                 }
                 if let Some(layout) = &widget.text {
                     let x = label_x(r, mark, ui.rtl, is_switch, t.gap, layout.width());
@@ -1512,11 +1520,19 @@ mod tests {
                 (t.surface, t.text)
             };
             let (fill, m) = (mix(fill, ink, HOVER).0, mark_rect(r, false, (w, h), is_switch));
+            let knob = t.switch_colours(active, true).knob.0;
             // A corner of the mark's fill, clear of the knob and the tick.
             let (x, y) = (m.x + m.w * if active { 0.25 } else { 0.75 }, m.y + m.h * 0.8);
             let hovered = render(&mut ui, 1.0)?;
             let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
             assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), fill.to_vec());
+            if is_switch {
+                // The knob's centre, in the colour the theme gives it (#1890).
+                let k = knob_rect(m, false, active);
+                let (x, y) = (k.center_x(), k.y + k.h / 2.0);
+                let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
+                assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), knob.to_vec());
+            }
             ui.pointer_leave();
             assert_eq!(hash(&render(&mut ui, 1.0)?), hash(&plain));
         }
