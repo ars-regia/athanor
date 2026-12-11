@@ -312,7 +312,9 @@ pub trait Application {
     /// level of the first layout where that is a printable ASCII one, so that a shortcut on a
     /// letter works whichever layout is active, as Super+Alt+A on the key that types `ф` in a
     /// Russian layout after a US one. Called before [`Application::key`]; `true` takes the key,
-    /// which then reaches neither [`Application::key`] nor the widgets. Not called for a key no
+    /// which then reaches neither [`Application::key`] nor the widgets. Called once per press,
+    /// never for the repeats of a key held down, so that a shortcut held does not act again at
+    /// the repeat rate; a repeat goes to [`Application::key`] alone. Not called for a key no
     /// layout gives such a character for, nor before the seat's keymap. The default takes none.
     fn shortcut(
         &mut self,
@@ -3210,7 +3212,8 @@ impl App {
         if let Some(ui) = self.shell.ui_mut(id) {
             ui.quiet_focus = None;
         }
-        let latin = (self.modifiers.alt || self.modifiers.logo)
+        // Once per press: a shortcut held does not act again at the repeat rate.
+        let latin = (!repeat && (self.modifiers.alt || self.modifiers.logo))
             .then(|| self.shell.layouts.latin(event.raw_code))
             .flatten();
         if let Some(latin) = latin {
@@ -5633,64 +5636,91 @@ mod tests {
     };
 };"#;
 
+    /// What a [`Shortcuts`] application, on a window of a fake compositor that has the keyboard
+    /// focus, is handed for `event` on [`US_RU`] with Russian active, through the driver's own
+    /// key handling: Alt held when `alt`, Super when `logo`, a shortcut taken when `take`, and
+    /// the key pressed, or repeated as it is held down when `repeat`.
+    fn handed(
+        (alt, logo, take, repeat): (bool, bool, bool, bool),
+        event: KeyEvent,
+    ) -> Result<Vec<String>, Error> {
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let seen = std::rc::Rc::default();
+        let application = Shortcuts {
+            take,
+            seen: std::rc::Rc::clone(&seen),
+        };
+        let mut app = new_app(
+            Box::new(application),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        let ui = Ui::new("Shortcuts", Theme::default(), false);
+        let id = app.shell.open_window(ui, "shortcuts")?;
+        app.keyboard_focus = Some(id);
+        assert!(app.shell.layouts.keymap(US_RU), "the keymap read");
+        app.shell.layouts.group(1);
+        app.modifiers.alt = alt;
+        app.modifiers.logo = logo;
+        if repeat {
+            app.repeat(event);
+        } else {
+            app.key(event, false);
+        }
+        let handed = seen.borrow().clone();
+        // The window's requests answered before the connection closes.
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(handed)
+    }
+
+    /// The key A of a US keyboard, which types `ф` with the Russian layout active.
+    fn ef() -> KeyEvent {
+        KeyEvent {
+            time: 0,
+            raw_code: 30,
+            keysym: Keysym::Cyrillic_ef,
+            utf8: Some("ф".into()),
+        }
+    }
+
     /// #1504: a key pressed with Alt or Super reaches [`Application::shortcut`] first, named by
     /// the first layout that gives it a Latin letter, here `a` with Russian active: a shortcut
     /// taken ends the key there, one refused goes on to [`Application::key`] with the text the
-    /// active layout types, and a key without Alt or Super never reaches `shortcut`. Driven
-    /// through the driver's own key handling, on a window of a fake compositor.
+    /// active layout types, and a key without Alt or Super never reaches `shortcut`.
     #[test]
     fn a_shortcut_comes_before_the_key_and_one_taken_ends_it() -> Result<(), Error> {
         let typed = format!("key {:?}", Key::Text("ф".into()));
-        let cases: [(bool, bool, Vec<String>); 3] = [
-            (true, true, vec!["shortcut a".into()]),
-            (true, false, vec!["shortcut a".into(), typed.clone()]),
-            (false, true, vec![typed]),
-        ];
-        for (held, take, expected) in cases {
-            let (client, server) = UnixStream::pair()?;
-            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
-            let thread = compositor(server, offered);
-            let conn = Connection::from_socket(client)?;
-            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
-            let qh = queue.handle();
-            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
-            let (actions, receiver) = channel::channel();
-            let seen = std::rc::Rc::default();
-            let application = Shortcuts {
-                take,
-                seen: std::rc::Rc::clone(&seen),
-            };
-            let mut app = new_app(
-                Box::new(application),
-                &conn,
-                &globals,
-                &qh,
-                event_loop.handle(),
-                false,
-                actions,
-            )?;
-            let ui = Ui::new("Shortcuts", Theme::default(), false);
-            let id = app.shell.open_window(ui, "shortcuts")?;
-            app.keyboard_focus = Some(id);
-            assert!(app.shell.layouts.keymap(US_RU), "the keymap read");
-            app.shell.layouts.group(1);
-            app.modifiers.alt = held;
-            app.modifiers.logo = held;
-            let event = KeyEvent {
-                time: 0,
-                raw_code: 30,
-                keysym: Keysym::Cyrillic_ef,
-                utf8: Some("ф".into()),
-            };
-            app.key(event, false);
-            assert_eq!(*seen.borrow(), expected, "Alt and Super {held}, taken {take}");
-            // The window's requests answered before the connection closes.
-            queue.roundtrip(&mut app)?;
-            drop((app, receiver, event_loop, qh, queue, globals));
-            conn.flush()?;
-            drop(conn);
-            thread.join().map_err(|_| "the compositor's thread panicked")??;
-        }
+        assert_eq!(handed((true, true, true, false), ef())?, ["shortcut a"]);
+        assert_eq!(
+            handed((true, true, false, false), ef())?,
+            ["shortcut a".to_owned(), typed.clone()]
+        );
+        assert_eq!(handed((false, false, true, false), ef())?, [typed]);
+        Ok(())
+    }
+
+    /// #1504: a shortcut held down does not act again at the repeat rate: the repeat of a key
+    /// held with Alt and Super never reaches [`Application::shortcut`], and goes to
+    /// [`Application::key`] alone.
+    #[test]
+    fn a_repeat_never_reaches_the_shortcut() -> Result<(), Error> {
+        let typed = format!("key {:?}", Key::Text("ф".into()));
+        assert_eq!(handed((true, true, true, true), ef())?, [typed]);
         Ok(())
     }
 
