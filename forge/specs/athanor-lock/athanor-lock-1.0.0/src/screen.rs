@@ -1660,12 +1660,17 @@ mod tests {
         );
         let card = widgets.card.expect("a card");
         let notice = card.notice;
-        // PAM's longest line, in one word and in many, as the notice shows it.
-        for text in ["W".repeat(4096), "Wide ".repeat(819), REFUSAL_TEXT.into()] {
-            ui.set_text(notice, &bounded(&text));
-            let (width, height) = ui.layout();
-            assert!(width <= 640.0 && height <= 480.0, "{width}x{height}");
+        // PAM's longest line, in one word and in many, as the notice shows it, with the
+        // accessibility menu shut and open.
+        for menu in [false, true] {
+            card::show_menu(&mut ui, &card, menu);
+            for text in ["W".repeat(4096), "Wide ".repeat(819), REFUSAL_TEXT.into()] {
+                ui.set_text(notice, &bounded(&text));
+                let (width, height) = ui.layout();
+                assert!(width <= 640.0 && height <= 480.0, "menu {menu}: {width}x{height}");
+            }
         }
+        card::show_menu(&mut ui, &card, false);
         // The power row while it asks, in the catalogue the test runs with (English): a longer
         // translation is not measured here.
         card::show_power(&mut ui, &card, Some(Power::PowerOff));
