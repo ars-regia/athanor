@@ -2,8 +2,8 @@
 Description=Athanor window switcher
 Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_overview.md
 # D-Bus-activated through os.athanor.Switcher1 (doc_overview.md OV20), so the program never
-# runs outside its unit. Nothing calls it until athanor-sulphur binds Alt+Tab and a preset
-# enables the unit (OV28 step 4); until then it is opened by hand with gdbus.
+# runs outside its unit. athanor-sulphur calls it on Alt+Tab and Alt+Shift+Tab (OV28 step 4);
+# the preset that enables the unit is still to come.
 After=graphical-session.target athanor-desktop.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
