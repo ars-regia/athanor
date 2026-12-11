@@ -14,7 +14,9 @@
 #   SIGKILL is restarted, and Orca's state follows the key afterwards.
 # - confine: orca.service runs with NoNewPrivileges=yes, and a process of the same uid is refused
 #   PTRACE_ATTACH on it, where AX4's former lines let it attach (a11y_attach_probe.py, which also
-#   names the unit speech-dispatcher runs in).
+#   names the unit speech-dispatcher runs in); and a PNG and an SVG icon decode through glycin,
+#   GdkPixbuf and GdkTexture under the drop-in's lines as under none, recording whether glycin
+#   had its bubblewrap sandbox (a11y_decode_probe.py).
 # - score: records the exposure score of `systemd-analyze --user security` for
 #   athanor-a11y.service, athanor-shelld.service and orca.service (criterion 11). No threshold:
 #   the units drop the lines that create a user namespace (AX3, AX4 as amended), so the score
@@ -136,6 +138,10 @@ stage_confine() {
     in_session timeout 300 python3 -I /var/tmp/a11y_attach_probe.py "$DROPIN" || status=$?
     guest_ssh rm -f /var/tmp/a11y_attach_probe.py
     ((status == 0)) || fail "the attach probe exited $status (lines above)"
+    guest_ssh "cat > /var/tmp/a11y_decode_probe.py" < "$HERE/a11y_decode_probe.py"
+    in_session timeout 120 python3 -I /var/tmp/a11y_decode_probe.py "$DROPIN" || status=$?
+    guest_ssh rm -f /var/tmp/a11y_decode_probe.py
+    ((status == 0)) || fail "the decode probe exited $status (lines above)"
 }
 
 stage_score() {
