@@ -124,8 +124,9 @@ impl Dispatch2<AthanorKeyboardGroupV1, State> for GroupObject {
         use athanor_keyboard_group_v1::Request;
         match request {
             // An inert object switches nothing.
-            // Only a client also granted `keyboard-group-set`, the bar, switches the group;
-            // athanor-osd's `set_group` is ignored (doc_osd.md OD12, as amended at OD17 step 3).
+            // Only a client also granted `keyboard-group-set`, the bar or the lock, switches the
+            // group; athanor-osd's `set_group` is ignored (doc_osd.md OD12, as amended at OD17
+            // step 3 and for LP6's chip).
             Request::SetGroup { group } if state.keyboard_groups.contains(object) => {
                 if granted(client, Privilege::KeyboardGroupSet) {
                     state.set_keyboard_group(group);

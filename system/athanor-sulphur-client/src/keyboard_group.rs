@@ -1,5 +1,6 @@
 //! The keyboard's layouts and group under athanor-sulphur, which offers them apart from
-//! cosmic-comp's keyboard layout manager to the bar alone (doc_own_stack.md OS5, decision 19). A
+//! cosmic-comp's keyboard layout manager to the clients its allow-list names: the bar, the
+//! on-screen display and the session lock (doc_own_stack.md OS5, decision 19). A
 //! manager of version 2 names the seat's layouts, in place of `wl_keyboard.keymap`, which also
 //! brings every virtual keyboard's keymap to an unfocused client. This crate binds
 //! it at the first watch (`Client::watch_keyboard_group`), so a client that never watches the
