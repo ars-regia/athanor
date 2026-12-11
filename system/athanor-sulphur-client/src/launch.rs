@@ -273,8 +273,6 @@ const COMMAND_ID: &str = "os.athanor.Command.desktop";
 struct Start<'a> {
     id: &'a str,
     name: &'a str,
-    /// For the activation token; none for a command.
-    info: Option<&'a gio::AppInfo>,
     working_directory: String,
     /// Starts on the main socket instead of behind a security context of its own.
     main_socket: bool,
@@ -365,7 +363,6 @@ impl Client {
         let start = Start {
             id: &id,
             name: &name,
-            info: Some(app.upcast_ref()),
             working_directory,
             main_socket: keeps_main_socket(&id, location.as_deref()),
         };
@@ -429,7 +426,6 @@ impl Client {
         let start = Start {
             id: COMMAND_ID,
             name,
-            info: None,
             working_directory: "~".to_owned(),
             main_socket: false,
         };
@@ -515,11 +511,7 @@ impl Client {
         display: &str,
         runtime_directory: Option<String>,
     ) -> Unit {
-        let mut environment = vec![format!("WAYLAND_DISPLAY={display}")];
-        if let Some(token) = self.activation_token(start.info) {
-            environment.push(format!("XDG_ACTIVATION_TOKEN={token}"));
-            environment.push(format!("DESKTOP_STARTUP_ID={token}"));
-        }
+        let environment = vec![format!("WAYLAND_DISPLAY={display}")];
         Unit {
             name,
             description: start.name.to_owned(),
@@ -682,12 +674,7 @@ impl Client {
                 waited += POLL;
             }
         }
-        let mut platform_data = HashMap::<&str, Variant>::new();
-        if let Some(token) = self.activation_token(None) {
-            platform_data.insert("activation-token", token.to_variant());
-            platform_data.insert("desktop-startup-id", token.to_variant());
-        }
-        let (interface, method, parameters) = opener.show_call(cold, platform_data);
+        let (interface, method, parameters) = opener.show_call(cold, HashMap::new());
         bus.call_future(
             Some(name),
             &opener.path(),

@@ -3,7 +3,7 @@
 cosmic-comp of a scene, through its cc-probe example. Two windows of our own
 (cc_window.py) are the subjects. The same probe against the parent sway, which offers
 none of the COSMIC globals, must fail each request with an error and never crash. The
-client built without GTK (cc-launch: a plain Wayland connection, GLib's main context in a
+client run from calloop (cc-launch: a plain Wayland connection, GLib's main context in a
 calloop loop) reads the output from wl_output and launches a desktop entry behind a
 security context, through fake_systemd.py. Under RIG_COMPOSITOR=athanor the probe runs
 against athanor-sulphur instead, as its rig unit (rig-cc-probe.service, which
@@ -199,8 +199,9 @@ def cosmic_comp():
     expect("a handler that acts from inside the callback works",
            code == 0 and {"reacted": True} in lines and True in changed and changed[-1:] == [False], lines)
 
-    # Another reader (here GDK's roundtrips) empties the socket after moving the client's
-    # events into its queue: they must still arrive, with no further traffic to wake anyone.
+    # Another reader (here roundtrips on the connection's own queue) empties the socket after
+    # moving the client's events into its queue: they must still arrive, with no further
+    # traffic to wake anyone.
     code, lines = probe("drain", "minimize", FIRST, "watch", "1")
     changed = [w["minimized"] for w in events(lines, "window_changed") if w["app_id"] == FIRST]
     restored, _ = probe("unminimize", FIRST)

@@ -3,23 +3,10 @@ name = "athanor-style"
 version = "1.0.0"
 license = "GPL-3.0-or-later"
 edition = "2021"
-description = "Calmo, the Athanor visual identity: the appearance preferences and the one function that applies them, the four variants with their GTK stylesheets and the toolkit's theme, and the accent and appearance engines"
+description = "Calmo, the Athanor visual identity: the appearance preferences and the one function that applies them, the four variants with their GTK stylesheets and the toolkit's theme"
 authors = ["Athanor Architect <architect@athanor.os>"]
 
 [features]
-default = ["gtk"]
-# The GTK stylesheets and the pre-Calmo accent and appearance engines. Without it, the
-# appearance and the variants build for a surface that does not use GTK.
-gtk = [
-    "gsettings",
-    "dep:gtk4",
-    "dep:gtk4-layer-shell",
-    "dep:glib",
-    "dep:serde",
-    "dep:toml",
-    "dep:zbus",
-    "dep:tokio",
-]
 # The appearance read from GSettings, followed and written there (`appearance::Appearance::read`,
 # `watch`, `apply`), through GIO. Without it the crate links neither GIO nor GLib: the palettes,
 # the variants and the dock's measures alone, for the greeter, which reads no user setting.
@@ -27,18 +14,11 @@ gsettings = ["dep:gio", "dep:tracing"]
 
 [dependencies]
 gio = { workspace = true, optional = true }
-gtk4 = { workspace = true, optional = true }
-gtk4-layer-shell = { workspace = true, optional = true }
-glib = { workspace = true, optional = true }
-serde = { workspace = true, features = ["derive"], optional = true }
-toml = { workspace = true, optional = true }
-zbus = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["full"], optional = true }
 tracing = { workspace = true, optional = true }
 
 [[test]]
 name = "apply"
-required-features = ["gtk"]
+required-features = ["gsettings"]
 
 [lints]
 workspace = true
