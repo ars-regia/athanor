@@ -100,12 +100,13 @@ seat_session() {
 start_session() {
     seat_session && return 0
     if ! guest_ssh "grep -qF '[initial_session]' $GREETD_OWN"; then
+        # Set first: an install that fails midway can leave a partial file for cleanup to replace.
+        GREETD_CHANGED=1
         {
             guest_ssh cat "$GREETD_OWN"
             printf '\n[initial_session]\ncommand = "/usr/bin/athanor-session"\nuser = "%s"\n' "$GUEST_USER"
         } | guest_ssh "sudo install -m 0644 /dev/stdin /etc/greetd/config.toml" ||
             fail "greetd's configuration with initial_session could not be written"
-        GREETD_CHANGED=1
     fi
     guest_ssh "sudo rm -f /run/greetd.run && sudo systemctl restart greetd" || fail "greetd did not restart"
     wait_until 90 seat_session || fail "greetd's initial_session left no session of $GUEST_USER on seat0"
