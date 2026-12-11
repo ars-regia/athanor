@@ -9,8 +9,9 @@
 # - key: setting screen-reader-enabled true makes orca.service leave inactive within REQUEST ms
 #   of the key's write, by the guest's monotonic clock (acceptance 1: what athanor-a11y does);
 #   false makes it inactive within 1 s. Orca's own start, from Starting to Started, is upstream's
-#   and only printed, with START seconds as a sanity bound: in the dev VM on 2026-12-11 the
-#   first start in a session took 3.06 s, later ones 1.06 s and 1.07 s.
+#   and only printed, with START seconds as a sanity bound: in the dev VM on 2026-12-11, over
+#   six fresh boots, its first start in a session took 2.13 to 2.57 s and a later one 1.04 to
+#   1.12 s, with Orca's drop-in or without.
 # - toggle: `athanor-a11y toggle screen-reader` twice flips the key true then false, and Orca
 #   follows.
 # - restart: Orca killed with SIGKILL is back within 2 s (acceptance 2); athanor-a11y killed with
