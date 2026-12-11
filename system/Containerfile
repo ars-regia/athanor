@@ -77,7 +77,7 @@ RUN dnf5 upgrade -y && dnf5 install -y --setopt=install_weak_deps=False rpm-buil
 
 # Fedora's atomic desktop base (S1): the bootc base of Silverblue and Kinoite, pinned by
 # digest and moved by the bump bot.
-FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:c5762376f80b9e15a6d9a91a3f6946a6fd5895236a901329a0a010df955a8917 AS system
+FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:7d399f2ccf42d686b649a2d25d4149f6d26dbb037a00ceaaad0e784516ddb407 AS system
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG FEDORA_VERSION=45
 ENV FEDORA_VERSION=$FEDORA_VERSION
