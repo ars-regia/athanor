@@ -36,6 +36,37 @@ pub enum Source {
     Fixed(Vec<(&'static str, &'static str)>),
 }
 
+impl Source {
+    /// What the mirror keeps of `change`: all of it for a managed tree; for fixed objects, their
+    /// listed interfaces alone, so an object the service announces elsewhere, as NetworkManager
+    /// announces its devices and access points, is never held.
+    fn keep(&self, change: Change) -> Option<Change> {
+        let Source::Fixed(list) = self else {
+            return Some(change);
+        };
+        let listed = |path: &str, interface: &str| {
+            list.iter()
+                .any(|(at, name)| *at == path && *name == interface)
+        };
+        match change {
+            Change::Properties {
+                ref path,
+                ref interface,
+                ..
+            } if !listed(path, interface) => None,
+            Change::Added {
+                path,
+                mut interfaces,
+            } => {
+                interfaces.retain(|interface, _| listed(&path, interface));
+                (!interfaces.is_empty()).then_some(Change::Added { path, interfaces })
+            }
+            Change::Removed { ref path, .. } if !list.iter().any(|(at, _)| at == path) => None,
+            change => Some(change),
+        }
+    }
+}
+
 /// The mirrored service as its readers see it.
 #[derive(Debug, Default)]
 pub struct Snapshot {
@@ -216,7 +247,8 @@ impl Mirror<'_> {
         if sender.is_none() || sender != self.owner.as_deref() {
             return;
         }
-        let Some(change) = props::change(message) else {
+        let Some(change) = props::change(message).and_then(|change| self.source.keep(change))
+        else {
             return;
         };
         if self.load.is_some() {
@@ -431,6 +463,24 @@ mod tests {
         testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(10)).await;
         testbus::set_level(&server, "/root/a", 11).await;
         testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(11)).await;
+    }
+
+    /// A fixed source holds its listed objects alone: an object the service announces elsewhere,
+    /// as NetworkManager announces its devices and access points, is never kept.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_fixed_source_keeps_no_object_it_does_not_list() {
+        let (_bus, server, client) = testbus::start(NAME).await;
+        testbus::add_object(&server, "/root/a", "Alpha", 10).await;
+        let source = Source::Fixed(vec![("/root/a", testbus::INTERFACE)]);
+        let mut rx = spawn(&Handle::current(), client, NAME, source);
+        testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(10)).await;
+        testbus::announce(&server, "/root/b", 7).await;
+        testbus::add_object(&server, "/root/c", "Gamma", 3).await;
+        testbus::set_level(&server, "/root/c", 4).await;
+        // Signals arrive in order: once the listed object's change shows, the others were read.
+        testbus::set_level(&server, "/root/a", 11).await;
+        let snap = testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(11)).await;
+        assert_eq!(snap.objects.keys().collect::<Vec<_>>(), ["/root/a"]);
     }
 
     #[tokio::test(flavor = "current_thread")]
