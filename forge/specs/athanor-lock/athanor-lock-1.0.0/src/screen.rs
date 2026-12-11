@@ -373,26 +373,35 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
-    /// A key on lock surface `surface`, before its widgets (`Application::key`): Super+Alt+A
-    /// opens the accessibility menu, from any surface, and Escape closes it. Either is taken,
-    /// so the field never types it.
+    /// A key pressed with Alt or Super on lock surface `surface`, named by the first layout
+    /// that gives it a Latin character (`Application::shortcut`): Super+Alt+A opens the
+    /// accessibility menu, from any surface and whichever layout is active, as the compositor's
+    /// bindings match their keys. It is taken, so the field never types it.
+    pub fn shortcut<C: Compositor<Surface = S>>(
+        &mut self,
+        shell: &mut C,
+        _surface: S,
+        key: char,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        if key != 'a' || !modifiers.logo || !modifiers.alt || modifiers.ctrl {
+            return false;
+        }
+        if self.opener.is_none() {
+            self.show_menu(shell, true);
+        }
+        true
+    }
+
+    /// A key on lock surface `surface`, before its widgets (`Application::key`): Escape closes
+    /// the accessibility menu, and is then taken.
     pub fn pressed<C: Compositor<Surface = S>>(
         &mut self,
         shell: &mut C,
         _surface: S,
         key: &Key,
-        modifiers: KeyModifiers,
+        _modifiers: KeyModifiers,
     ) -> bool {
-        let menu_key = matches!(key, Key::Text(text) if text.eq_ignore_ascii_case("a"))
-            && modifiers.logo
-            && modifiers.alt
-            && !modifiers.ctrl;
-        if menu_key {
-            if self.opener.is_none() {
-                self.show_menu(shell, true);
-            }
-            return true;
-        }
         if *key == Key::Escape && self.opener.is_some() {
             self.show_menu(shell, false);
             return true;
@@ -1873,11 +1882,17 @@ mod tests {
     }
 
     /// Super+Alt+A as Sal hands it to the lock.
-    fn super_alt_a() -> (Key, KeyModifiers) {
+    fn super_alt() -> KeyModifiers {
         let mut modifiers = KeyModifiers::default();
         modifiers.alt = true;
         modifiers.logo = true;
-        (Key::Text("a".into()), modifiers)
+        modifiers
+    }
+
+    /// Super+Alt+A as Sal hands it to the lock: the key `a` of the first Latin layout.
+    fn super_alt_a(rig: &mut Rig, surface: u32) -> bool {
+        rig.screen
+            .shortcut(&mut rig.shell, surface, 'a', super_alt())
     }
 
     fn press(rig: &mut Rig, surface: u32, (key, modifiers): (Key, KeyModifiers)) -> bool {
@@ -1906,13 +1921,31 @@ mod tests {
         // From the card's surface and from another output's.
         for surface in [1, 2] {
             let mut rig = Rig::locked(unreachable());
-            assert!(press(&mut rig, surface, super_alt_a()), "taken");
+            assert!(super_alt_a(&mut rig, surface), "taken");
             let (ui, card) = card_ui(&rig);
             assert!(ui.is_visible(card.menu), "from surface {surface}");
             let initial = card.initial.and_then(|initial| ui.widget(initial).parent);
             assert_eq!(initial.map(|line| ui.is_visible(line)), Some(false), "no initial");
             assert_eq!(ui.password_text(card.field), Some(""), "nothing typed");
         }
+    }
+
+    /// Maintainer decision, 2026-12-11: Super+Alt+A is the physical A key, as the compositor's
+    /// bindings match it. With a Russian layout active, the key types `ф`: the lock takes no
+    /// such text as the shortcut, and opens the menu on the key Sal names `a` by the first Latin
+    /// layout; another letter, or Ctrl held too, opens nothing.
+    #[test]
+    fn super_alt_a_is_the_a_key_whichever_layout_is_active() {
+        let mut rig = Rig::locked(unreachable());
+        assert!(!press(&mut rig, 1, (Key::Text("ф".into()), super_alt())));
+        assert!(!card_ui(&rig).0.is_visible(card_ui(&rig).1.menu));
+        let mut ctrl = super_alt();
+        ctrl.ctrl = true;
+        assert!(!rig.screen.shortcut(&mut rig.shell, 1, 'a', ctrl));
+        assert!(!rig.screen.shortcut(&mut rig.shell, 1, 'q', super_alt()));
+        assert!(!card_ui(&rig).0.is_visible(card_ui(&rig).1.menu));
+        assert!(super_alt_a(&mut rig, 1), "the a key, whatever it types");
+        assert!(card_ui(&rig).0.is_visible(card_ui(&rig).1.menu));
     }
 
     #[test]
@@ -1922,7 +1955,7 @@ mod tests {
                 let mut rig = with_aids(&[]);
                 let (_, card) = card_ui(&rig);
                 assert_eq!(card_ui(&rig).0.focus(), Some(card.field), "the field at lock");
-                assert!(press(&mut rig, 2, super_alt_a()));
+                assert!(super_alt_a(&mut rig, 2));
                 assert_eq!(card_ui(&rig).0.focus(), card.rows[0], "the first row");
                 assert!(press(&mut rig, 1, escape()));
                 let (ui, _) = card_ui(&rig);
@@ -2014,7 +2047,7 @@ mod tests {
                 assert_eq!(ui.theme.background, light.background, "no restyle");
                 // A switch that shows what the key does not hold is put right when the menu opens.
                 rig.shell.ui_mut(surface).expect("ui").set_active(row, true);
-                assert!(press(&mut rig, 1, super_alt_a()));
+                assert!(super_alt_a(&mut rig, 1));
                 assert!(!card_ui(&rig).0.is_active(row), "the key as it is");
             })
             .expect("the context");

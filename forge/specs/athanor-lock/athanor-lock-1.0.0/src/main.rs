@@ -182,6 +182,17 @@ impl Application for Lock {
             .pressed(&mut Sal(shell, &mut self.group), surface, key, modifiers)
     }
 
+    fn shortcut(
+        &mut self,
+        shell: &mut Shell,
+        surface: SurfaceId,
+        key: char,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        self.screen
+            .shortcut(&mut Sal(shell, &mut self.group), surface, key, modifiers)
+    }
+
     fn layout_changed(&mut self, shell: &mut Shell) {
         let name = shell.keyboard_layout().map(|(_, name)| name);
         self.screen
