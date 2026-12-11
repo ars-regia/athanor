@@ -172,7 +172,7 @@ fn hovered(fill: [u8; 4], ink: [u8; 4]) -> [u8; 4] {
 /// to pass must leave it.
 const SHORT: &[(Variant, &str, f32)] = &[
     (Variant::Light, "knob off track off", 1.28),
-    (Variant::Light, "knob off track off hovered", 1.17),
+    (Variant::Light, "knob off track off hovered", 1.16),
     (Variant::Light, "outline off on the ground", 1.00),
     (Variant::Light, "track on on the ground", 3.27),
     (Variant::Dark, "knob off track off", 1.52),
