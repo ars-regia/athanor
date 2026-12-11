@@ -17,6 +17,7 @@ use athanor_settings::pages::{accessibility, Ctx, Notifier, Page};
 use athanor_settings_core::registry::Registry;
 use athanor_settings_core::writes::{handle, keys_of};
 use athanor_style::appearance::Appearance;
+use athanor_sulphur_client::keyboard;
 
 /// GNOME's schemas the page writes, with the enumerations the interface schema names.
 const GNOME: &[&str] = &[
@@ -59,17 +60,17 @@ fn private_session() -> PathBuf {
         .expect("glib-compile-schemas");
     assert!(status.success(), "the schemas compile: {status}");
     let config = dir.join("config");
-    let xkb = config.join("cosmic/com.system76.CosmicComp/v1");
-    std::fs::create_dir_all(&xkb).expect("mkdir");
-    std::fs::write(
-        xkb.join("xkb_config"),
-        "(rules: \"\", model: \"pc105\", layout: \"us\", variant: \"\", options: None, repeat_delay: 250, repeat_rate: 40)",
-    )
-    .expect("the keyboard record");
     std::env::set_var("GSETTINGS_BACKEND", "keyfile");
     std::env::set_var("GSETTINGS_SCHEMA_DIR", &schemas);
     std::env::set_var("XDG_CONFIG_HOME", &config);
     std::env::set_var("HOME", &dir);
+    // The keyboard record, written by the client that owns it, as the Keyboard page writes it.
+    keyboard::write(&keyboard::XkbLayouts {
+        repeat_delay: 250,
+        repeat_rate: 40,
+        ..keyboard::XkbLayouts::default()
+    })
+    .expect("the keyboard record");
     config.join("glib-2.0/settings/keyfile")
 }
 
