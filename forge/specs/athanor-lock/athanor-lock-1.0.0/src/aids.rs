@@ -58,7 +58,7 @@ pub struct Aids {
     keys: Vec<(Aid, gio::Settings)>,
     /// The text scale before the lock first wrote it, `None` inside for a key at its default;
     /// `None` until then.
-    scale: Cell<Option<Option<f64>>>,
+    scale: Cell<Option<(Option<f64>, Option<f64>)>>,
 }
 
 impl Aids {
@@ -118,10 +118,12 @@ impl Aids {
     }
 
     /// Writes `aid` on or off: the write is queued, and never waited for. Large text gives back
-    /// the scale the key had before the lock first wrote it when that scale is on the side asked
-    /// for, so a custom 1.5 turned off and on again is 1.5, and a 0.9 turned on and off again is
-    /// 0.9; otherwise it writes [`LARGE`] for on and resets the key for off. That scale is the
-    /// process's: a restart of the lock forgets it.
+    /// the scale the key had before the lock wrote it when that scale is on the side asked for,
+    /// so a custom 1.5 turned off and on again is 1.5, and a 0.9 turned on and off again is 0.9;
+    /// otherwise it writes [`LARGE`] for on and resets the key for off. That scale is kept while
+    /// the key holds what the lock last wrote: once another program, such as Settings after the
+    /// unlock, has written it, the key's value then is the scale to give back. The process
+    /// keeps it: a restart of the lock forgets it.
     pub fn set(&self, aid: Aid, active: bool) -> Result<(), String> {
         let settings = self.settings(aid).ok_or("no such key")?;
         let (_, key) = aid.key();
@@ -130,15 +132,22 @@ impl Aids {
         }
         let written = match aid {
             Aid::LargeText => {
-                let before = self.scale.get().unwrap_or_else(|| {
-                    settings
-                        .user_value(key)
-                        .and_then(|value| value.get::<f64>())
-                });
-                self.scale.set(Some(before));
-                match before.filter(|scale| (*scale > 1.0) == active) {
+                let now = settings
+                    .user_value(key)
+                    .and_then(|value| value.get::<f64>());
+                // The scale kept, while the key holds what the lock last wrote, or else its own.
+                let before = match self.scale.get() {
+                    Some((before, wrote)) if wrote == now => before,
+                    _ => now,
+                };
+                let scale = match before.filter(|scale| (*scale > 1.0) == active) {
+                    Some(scale) => Some(scale),
+                    None if active => Some(LARGE),
+                    None => None,
+                };
+                self.scale.set(Some((before, scale)));
+                match scale {
                     Some(scale) => settings.set_double(key, scale),
-                    None if active => settings.set_double(key, LARGE),
                     None => {
                         settings.reset(key);
                         Ok(())
@@ -292,5 +301,28 @@ pub(crate) mod tests {
             aids.set(Aid::LargeText, !first).expect("written");
             assert_eq!(scale(&aids), (custom, true), "{custom} given back");
         }
+    }
+
+    /// A scale written after the lock's own write, as by Settings after the unlock, is the one
+    /// given back from then on, never the scale kept from the lock before: a 1.5 turned off at
+    /// one lock, then set to 2.0 in Settings, stays 2.0 when large text is turned on at the next.
+    #[test]
+    fn a_scale_written_since_the_lock_wrote_is_the_one_given_back() {
+        let backend = gio::memory_settings_backend_new();
+        let aids = Aids::from(Some(&source(&AIDS)), Some(&backend));
+        let (_, key) = Aid::LargeText.key();
+        let settings = aids.settings(Aid::LargeText).expect("the key");
+        settings.set_double(key, 1.5).expect("the user's scale");
+        aids.set(Aid::LargeText, false).expect("written");
+        assert_eq!(scale(&aids), (1.0, false), "off at the first lock");
+        settings
+            .set_double(key, 2.0)
+            .expect("Settings, after the unlock");
+        aids.set(Aid::LargeText, true).expect("written");
+        assert_eq!(scale(&aids), (2.0, true), "the new scale, not 1.5");
+        aids.set(Aid::LargeText, false).expect("written");
+        assert_eq!(scale(&aids), (1.0, false), "off");
+        aids.set(Aid::LargeText, true).expect("written");
+        assert_eq!(scale(&aids), (2.0, true), "2.0 given back");
     }
 }
