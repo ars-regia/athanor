@@ -299,6 +299,23 @@ pub trait Application {
         false
     }
 
+    /// A key pressed with Alt or Super held, on the surface that has the keyboard focus, named
+    /// as compositors name the keys of their bindings: by the character it gives at the first
+    /// level of the first layout where that is a printable ASCII one, so that a shortcut on a
+    /// letter works whichever layout is active, as Super+Alt+A on the key that types `ф` in a
+    /// Russian layout after a US one. Called before [`Application::key`]; `true` takes the key,
+    /// which then reaches neither [`Application::key`] nor the widgets. Not called for a key no
+    /// layout gives such a character for, nor before the seat's keymap. The default takes none.
+    fn shortcut(
+        &mut self,
+        _shell: &mut Shell,
+        _surface: SurfaceId,
+        _key: char,
+        _modifiers: KeyModifiers,
+    ) -> bool {
+        false
+    }
+
     /// Runs after each turn of the event loop, once its events are handled: where the
     /// application applies what its own source (see [`run_with`]) changed since.
     fn turn(&mut self, _shell: &mut Shell) {}
@@ -377,6 +394,92 @@ pub fn run_window(ui: Ui, app_id: &str, on_event: Handler) -> Result<(), Error> 
     })
 }
 
+/// The driver's state on `conn`, its globals read into `globals`, before any surface opens.
+fn new_app(
+    application: Box<dyn Application>,
+    conn: &Connection,
+    globals: &wayland_client::globals::GlobalList,
+    qh: &QueueHandle<App>,
+    loop_handle: LoopHandle<'static, App>,
+    gpu: bool,
+    actions: Sender<FromBus>,
+) -> Result<App, Error> {
+    #[cfg(not(feature = "gpu"))]
+    let _ = gpu;
+    let shm = Shm::bind(globals, qh)?;
+    let shell = Shell {
+        conn: conn.clone(),
+        registry: globals.registry().clone(),
+        #[cfg(feature = "gpu")]
+        gpu,
+        qh: qh.clone(),
+        pool: SlotPool::new(4096, &shm)?,
+        compositor: CompositorState::bind(globals, qh)?,
+        // Each is required only by the surfaces of its role, and refused when one is opened.
+        xdg_shell: XdgShell::bind(globals, qh).ok(),
+        layer_shell: LayerShell::bind(globals, qh).ok(),
+        // Optional: without them, the integer scale of wl_surface.
+        fractional_scale: globals.bind(qh, 1..=1, Scaling).ok(),
+        viewporter: globals.bind(qh, 1..=1, Scaling).ok(),
+        actions,
+        next: 0,
+        surfaces: Vec::new(),
+        popup: None,
+        seat: None,
+        grab: GrabSerial::default(),
+        exit: false,
+        failure: None,
+        first_frames: Vec::new(),
+        outputs: Vec::new(),
+        closing: Vec::new(),
+        closed_popups: Vec::new(),
+        reduced_motion: false,
+        layouts: layout::Layouts::default(),
+        settled: Vec::new(),
+        // Bound as the others; where the compositor withholds it, as athanor-sulphur does from a
+        // client its allow-list does not name, Shell::lock is refused.
+        session_lock_state: SessionLockState::new(globals, qh),
+        session_lock: None,
+        lock_asked: Vec::new(),
+        dialogs: dialog::Dialogs::bind(globals, qh),
+        solids: solid::Solids::bind(globals, qh),
+        blocking: Vec::new(),
+        // Optional: without it, an application this one starts gets no token.
+        activation: ActivationState::bind(globals, qh).ok(),
+        next_token: 0,
+        input_surface: None,
+        keyboard: None,
+    };
+    Ok(App {
+        application,
+        shell,
+        outputs: PerOutput::default(),
+        registry: RegistryState::new(globals),
+        seat: SeatState::new(globals, qh),
+        output: OutputState::new(globals, qh),
+        shm,
+        keyboard_focus: None,
+        window_focus: None,
+        pointer: None,
+        // Optional: without it, the pointer keeps the compositor's cursor.
+        cursor_shape: CursorShapeManager::bind(globals, qh).ok(),
+        cursor_shape_device: None,
+        pointer_seat: None,
+        // Optional: without it, text comes from the keyboard alone.
+        text_input_manager: globals.bind(qh, 1..=1, TextInput).ok(),
+        text_input: None,
+        ime: Ime::default(),
+        loop_handle,
+        modifiers: Modifiers::default(),
+        // Optional: without them, a field copies and pastes nothing.
+        clipboards: clipboard::Clipboards::bind(globals, qh),
+        own_menu: None,
+        pressed_at: None,
+        tooltip: Tooltip::default(),
+        error: None,
+    })
+}
+
 /// Runs `application` until a window closes ([`Application::close_ends_run`]), until
 /// [`Shell::quit`], or until an error.
 pub fn run(application: impl Application + 'static) -> Result<(), Error> {
@@ -443,78 +546,15 @@ fn run_on(
         })
         .map_err(|e| e.error.to_string())?;
 
-    let shm = Shm::bind(&globals, &qh)?;
-    let shell = Shell {
-        conn: conn.clone(),
-        registry: globals.registry().clone(),
-        #[cfg(feature = "gpu")]
+    let mut app = new_app(
+        Box::new(application),
+        &conn,
+        &globals,
+        &qh,
+        event_loop.handle(),
         gpu,
-        qh: qh.clone(),
-        pool: SlotPool::new(4096, &shm)?,
-        compositor: CompositorState::bind(&globals, &qh)?,
-        // Each is required only by the surfaces of its role, and refused when one is opened.
-        xdg_shell: XdgShell::bind(&globals, &qh).ok(),
-        layer_shell: LayerShell::bind(&globals, &qh).ok(),
-        // Optional: without them, the integer scale of wl_surface.
-        fractional_scale: globals.bind(&qh, 1..=1, Scaling).ok(),
-        viewporter: globals.bind(&qh, 1..=1, Scaling).ok(),
         actions,
-        next: 0,
-        surfaces: Vec::new(),
-        popup: None,
-        seat: None,
-        grab: GrabSerial::default(),
-        exit: false,
-        failure: None,
-        first_frames: Vec::new(),
-        outputs: Vec::new(),
-        closing: Vec::new(),
-        closed_popups: Vec::new(),
-        reduced_motion: false,
-        layouts: layout::Layouts::default(),
-        settled: Vec::new(),
-        // Bound as the others; where the compositor withholds it, as athanor-sulphur does from a
-        // client its allow-list does not name, Shell::lock is refused.
-        session_lock_state: SessionLockState::new(&globals, &qh),
-        session_lock: None,
-        lock_asked: Vec::new(),
-        dialogs: dialog::Dialogs::bind(&globals, &qh),
-        solids: solid::Solids::bind(&globals, &qh),
-        blocking: Vec::new(),
-        // Optional: without it, an application this one starts gets no token.
-        activation: ActivationState::bind(&globals, &qh).ok(),
-        next_token: 0,
-        input_surface: None,
-        keyboard: None,
-    };
-    let mut app = App {
-        application: Box::new(application),
-        shell,
-        outputs: PerOutput::default(),
-        registry: RegistryState::new(&globals),
-        seat: SeatState::new(&globals, &qh),
-        output: OutputState::new(&globals, &qh),
-        shm,
-        keyboard_focus: None,
-        window_focus: None,
-        pointer: None,
-        // Optional: without it, the pointer keeps the compositor's cursor.
-        cursor_shape: CursorShapeManager::bind(&globals, &qh).ok(),
-        cursor_shape_device: None,
-        pointer_seat: None,
-        // Optional: without it, text comes from the keyboard alone.
-        text_input_manager: globals.bind(&qh, 1..=1, TextInput).ok(),
-        text_input: None,
-        ime: Ime::default(),
-        loop_handle: event_loop.handle(),
-        modifiers: Modifiers::default(),
-        // Optional: without them, a field copies and pastes nothing.
-        clipboards: clipboard::Clipboards::bind(&globals, &qh),
-        own_menu: None,
-        pressed_at: None,
-        tooltip: Tooltip::default(),
-        error: None,
-    };
+    )?;
     for (ui, role) in app.application.start() {
         app.shell.open(ui, role, None)?;
     }
@@ -3156,6 +3196,22 @@ impl App {
         if let Some(ui) = self.shell.ui_mut(id) {
             ui.quiet_focus = None;
         }
+        let latin = (self.modifiers.alt || self.modifiers.logo)
+            .then(|| self.shell.layouts.latin(event.raw_code))
+            .flatten();
+        if let Some(latin) = latin {
+            if self.shell.get_mut(id).is_some()
+                && self
+                    .application
+                    .shortcut(&mut self.shell, id, latin, modifiers)
+            {
+                self.changed(id, None);
+                if let Some(ref mut k) = key {
+                    forget(k);
+                }
+                return;
+            }
+        }
         if let Some(ref mut k) = key {
             let arrow = k.control_arrow();
             if self.shell.get_mut(id).is_some()
@@ -5191,7 +5247,8 @@ mod tests {
     }
 
     /// A compositor on `server` that offers `globals`, each an interface and its version,
-    /// answers each wl_display.sync, and returns the requests it read once the client closed
+    /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away once the
+    /// client has asked for it, and returns the requests it read once the client closed
     /// the connection: closing it any earlier would fail a flush the client still makes.
     fn compositor(
         mut server: UnixStream,
@@ -5239,18 +5296,23 @@ mod tests {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         server.write_all(&message(id.unwrap_or(0), 0, &0u32.to_ne_bytes()))?;
                     }
-                    // wl_registry.bind of wl_seat: the seat's id, the last word.
+                    // wl_registry.bind of wl_seat: the seat's id, the last word, and a seat that
+                    // has a keyboard (wl_seat.capabilities).
                     (object, 0) if object == registry && args.get(8..16) == Some(b"wl_seat\0") => {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         seat = id.unwrap_or(0);
+                        server.write_all(&message(seat, 0, &KEYBOARD.to_ne_bytes()))?;
                     }
-                    // wl_seat.get_keyboard: a press of KEY on the new keyboard (wl_keyboard.key).
+                    // wl_seat.get_keyboard: a press of KEY on the new keyboard (wl_keyboard.key),
+                    // then a seat that has lost its keyboard, in one write.
                     (object, 1) if seat != 0 && object == seat => {
                         let key: Vec<u8> = [1u32, 0, KEY, 1]
                             .iter()
                             .flat_map(|w| w.to_ne_bytes())
                             .collect();
-                        server.write_all(&message(new_id, 3, &key))?;
+                        let mut out = message(new_id, 3, &key);
+                        out.extend(message(seat, 0, &0u32.to_ne_bytes()));
+                        server.write_all(&out)?;
                     }
                     _ => {}
                 }
@@ -5426,6 +5488,9 @@ mod tests {
     /// The key the fake compositor presses on every keyboard it makes.
     const KEY: u32 = 30;
 
+    /// The keyboard bit of wl_seat.capability.
+    const KEYBOARD: u32 = 2;
+
     /// The driver's own state for the seat's keyboard: the keys it read.
     #[derive(Default)]
     struct Keys(Vec<u32>);
@@ -5460,6 +5525,52 @@ mod tests {
     }
 
     wayland_client::delegate_noop!(Keys: ignore wl_seat::WlSeat);
+
+    /// An application that opens nothing.
+    struct Idle;
+
+    impl Application for Idle {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+    }
+
+    /// #1504: [`Shell::wl_keyboard`] of the driver's own state follows the seat: `None` before
+    /// the seat has a keyboard, the driver's keyboard once it has one, `None` again once the
+    /// seat loses it.
+    #[test]
+    fn the_shell_hands_the_keyboard_the_seat_has() -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        // wl_seat 3 or later, so that the keyboard the driver releases knows wl_keyboard.release.
+        let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("wl_seat", 7)];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        assert_eq!(app.shell.wl_keyboard(), None, "no keyboard before the seat has one");
+        // The seat bound, and its capabilities: the driver asks for the keyboard.
+        queue.roundtrip(&mut app)?;
+        let keyboard = app.shell.wl_keyboard();
+        assert!(keyboard.is_some(), "the seat's keyboard once it has one");
+        assert_eq!(keyboard, app.shell.wl_keyboard(), "the same keyboard each time");
+        // A key, then capabilities without the keyboard: the driver releases it.
+        queue.roundtrip(&mut app)?;
+        assert_eq!(app.shell.wl_keyboard(), None, "none once the seat lost it");
+        drop((keyboard, app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
 
     /// #1504: the seat's keyboard handed to the application ([`Shell::wl_keyboard`]) brings it
     /// no key. The keyboard's events go to the driver's queue, which made it, with the driver's
