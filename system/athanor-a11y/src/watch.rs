@@ -78,18 +78,22 @@ fn refusal(on: bool, error: &zbus::Error) -> String {
     format!("the user manager refused {call} of {ORCA}: {error}; still watching the key")
 }
 
-/// Whether `error` says that the user manager is gone, rather than that it refused the call.
-/// zbus reports a reply named by the bus's own errors as `Error::FDO`, any other as
-/// `Error::MethodError`, and a failure of the connection as one of its other variants.
+/// Whether `error` says that the user manager is gone, rather than that it refused the call or
+/// answered oddly. zbus reports a reply named by the bus's own errors as `Error::FDO`, and a
+/// failure of the connection's socket as `Error::InputOutput` or `Error::Connection`; every
+/// other error, a reply of the wrong type included, is the manager's answer to this call.
 fn lost(error: &zbus::Error) -> bool {
     use zbus::fdo::Error as Bus;
     match error {
         zbus::Error::FDO(reply) => matches!(
             **reply,
-            Bus::ServiceUnknown(_) | Bus::NameHasNoOwner(_) | Bus::NoReply(_) | Bus::Disconnected(_)
+            Bus::ServiceUnknown(_)
+                | Bus::NameHasNoOwner(_)
+                | Bus::NoReply(_)
+                | Bus::Disconnected(_)
         ),
-        zbus::Error::MethodError(..) => false,
-        _ => true,
+        zbus::Error::InputOutput(_) | zbus::Error::Connection(..) => true,
+        _ => false,
     }
 }
 
@@ -165,6 +169,12 @@ mod tests {
                 .await
                 .expect("a connection")
         }
+
+        /// Kills the daemon, which drops every connection to it.
+        fn stop(&mut self) {
+            self.daemon.kill().expect("kill");
+            self.daemon.wait().expect("wait");
+        }
     }
 
     impl Drop for Bus {
@@ -212,11 +222,7 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
     impl FakeManager {
-        async fn start_unit(
-            &self,
-            name: String,
-            mode: String,
-        ) -> Result<OwnedObjectPath, Refusal> {
+        async fn start_unit(&self, name: String, mode: String) -> Result<OwnedObjectPath, Refusal> {
             self.record("StartUnit", name, mode);
             if let Some(starting) = &self.starting {
                 starting.acquire().await.expect("open").forget();
@@ -224,43 +230,66 @@ mod tests {
             self.answer()
         }
 
-        async fn stop_unit(
-            &self,
-            name: String,
-            mode: String,
-        ) -> Result<OwnedObjectPath, Refusal> {
+        async fn stop_unit(&self, name: String, mode: String) -> Result<OwnedObjectPath, Refusal> {
             self.record("StopUnit", name, mode);
             self.answer()
         }
     }
 
+    /// A user manager that answers both calls with a type they do not declare.
+    struct OddManager {
+        calls: Calls,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+    impl OddManager {
+        async fn start_unit(&self, name: String, mode: String) -> u32 {
+            self.calls
+                .lock()
+                .expect("the calls")
+                .push(("StartUnit".into(), name, mode));
+            1
+        }
+
+        async fn stop_unit(&self, name: String, mode: String) -> u32 {
+            self.calls
+                .lock()
+                .expect("the calls")
+                .push(("StopUnit".into(), name, mode));
+            1
+        }
+    }
+
     /// A bus with the fake user manager on it and a client connection.
     struct Session {
-        _bus: Bus,
+        bus: Bus,
         calls: Calls,
         manager: zbus::Connection,
         client: zbus::Connection,
     }
 
     async fn session(starting: Option<Arc<Semaphore>>, refuse: bool) -> Session {
-        let bus = Bus::start();
         let calls = Calls::default();
+        let manager = FakeManager {
+            calls: calls.clone(),
+            starting,
+            refuse,
+        };
+        serve(manager, calls).await
+    }
+
+    /// A session whose user manager is `manager`, recording its calls in `calls`.
+    async fn serve(manager: impl zbus::object_server::Interface, calls: Calls) -> Session {
+        let bus = Bus::start();
         let manager = zbus::connection::Builder::address(bus.address.as_str())
-            .serve_at(
-                SYSTEMD_PATH,
-                FakeManager {
-                    calls: calls.clone(),
-                    starting,
-                    refuse,
-                },
-            )
+            .serve_at(SYSTEMD_PATH, manager)
             .name(SYSTEMD)
             .build()
             .await
             .expect("the user manager");
         let client = bus.connect().await;
         Session {
-            _bus: bus,
+            bus,
             calls,
             manager,
             client,
@@ -433,6 +462,48 @@ mod tests {
             let watch = watching(&session, &key);
             calls(&session.calls, 1).await;
             session.manager.clone().close().await.expect("closed");
+            set(&key, true);
+            let ended = watch.await.expect("the watch task");
+            let error = ended.expect_err("the watch ends with an error, so the unit restarts it");
+            assert!(lost(&error), "{error}");
+        });
+    }
+
+    #[test]
+    fn an_odd_reply_is_logged_and_the_watcher_keeps_watching() {
+        run(|| async {
+            let recorded = Calls::default();
+            let manager = OddManager {
+                calls: recorded.clone(),
+            };
+            let session = serve(manager, recorded).await;
+            let key = testing::key(true);
+            let watch = watching(&session, &key);
+            calls(&session.calls, 1).await;
+            set(&key, false);
+            assert_eq!(
+                names(&calls(&session.calls, 2).await),
+                ["StartUnit", "StopUnit"]
+            );
+            assert!(!watch.is_finished(), "an odd reply ended the watch");
+            let odd = ManagerProxy::new(&session.client)
+                .await
+                .expect("a proxy")
+                .start_unit(ORCA, MODE)
+                .await
+                .expect_err("a reply of the wrong type");
+            assert!(!lost(&odd), "{odd}");
+        });
+    }
+
+    #[test]
+    fn a_dropped_connection_ends_watch_with_failure() {
+        run(|| async {
+            let mut session = session(None, false).await;
+            let key = testing::key(false);
+            let watch = watching(&session, &key);
+            calls(&session.calls, 1).await;
+            session.bus.stop();
             set(&key, true);
             let ended = watch.await.expect("the watch task");
             let error = ended.expect_err("the watch ends with an error, so the unit restarts it");
