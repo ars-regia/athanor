@@ -362,6 +362,15 @@ item = "OV20"
 purpose = "The window switcher on Alt+Tab, in Sal: the windows in order of use on os.athanor.Switcher1"
 
 [[component]]
+path = "forge/specs/athanor-overview"
+kind = "rpm spec"
+area = "shell"
+status = "specified"
+spec = "doc_overview.md"
+item = "OV2"
+purpose = "The workspace overview, which replaces cosmic-workspaces: the workspaces of each output and their windows, on os.athanor.Overview1"
+
+[[component]]
 path = "forge/specs/athanor-polkit-agent"
 kind = "rpm spec"
 area = "security"

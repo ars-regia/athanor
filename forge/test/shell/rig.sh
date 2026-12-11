@@ -28,6 +28,7 @@
 #   rig.sh verify-bin <name>...  refuse <out>/bin/<name> unless SEALED names this commit and the sha256 matches; the build recipes' stand-in
 #   rig.sh build-bar        clippy, tests and release build of athanor-bar (and athanor-apps and athanor-controls) into <out>/bin, with the check that no GTK library is in its DT_NEEDED
 #   rig.sh build-control-center   clippy, tests and release build of athanor-control-center (with athanor-services and the Sal pages of athanor-controls) into <out>/bin, with the check that no GTK library is in its DT_NEEDED
+#   rig.sh build-settings   clippy, tests and release build of athanor-settings (and athanor-settings-core) into <out>/bin, with the DT_NEEDED check (no GTK)
 #   rig.sh toolkit-gpu      the toolkit's GPU tests on llvmpipe; fails when no adapter is found or no test ran
 #   rig.sh translations     verify.py translations (LN3) in the build stage, where msgfmt and xgettext >= 0.24 are required
 #   rig.sh cargo <args>     any cargo command in the build stage (read-only checkout); passes ATHANOR_REQUIRE_QALC through;
@@ -49,9 +50,9 @@
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit, and checks that a client run as athanor-lock's line keeps the session lock only when it turns non-dumpable after connecting (D42; run build-compositor first)
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
 #   rig.sh bar-preview      one capture of the bar per factory layout, for the eye
-#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|control-center|toolkit-chooser|gallery>   every interactive widget has a role and a name
-#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|dock|launcher|library|control-center> it   the same in Italian, with the shipped catalog
-#                           (library: RIG_COMPOSITOR=athanor only, after build-library and build-compositor)
+#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|switcher|control-center|settings-accessibility|toolkit-chooser|gallery>   every interactive widget has a role and a name
+#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|dock|launcher|library|switcher|control-center> it   the same in Italian, with the shipped catalog
+#                           (library: RIG_COMPOSITOR=athanor only, after build-library and build-compositor; switcher: nested under athanor-sulphur, after build-switcher, build-compositor and build-compositor-client)
 #                           greeter-sessions: the greeter with the own compositor's session script installed, so with its session menu (doc_session.md SN14)
 #                           ATHANOR_GREETER_BIN runs another greeter in `atspi greeter[-sessions]` and `orca greeter[-sessions]`
 #   rig.sh atspi <bar|bar-<popover>|bar-modules|dock|launcher|control-center> --matrix   AX17: the walk in light, dark and both high-contrast
@@ -60,7 +61,7 @@
 #                           bar: RIG_COMPOSITOR=athanor runs it under athanor-sulphur, as its unit (run build-compositor first)
 #   rig.sh atspi gallery [it]   each page's tree holds all of golden/atspi's, the GTK twin's; ATHANOR_GALLERY_BIN runs another gallery
 #                           chooser: the transcript must hold all of golden/atspi's; ATHANOR_CHOOSER_BIN runs another chooser
-#   rig.sh orca <chooser|dock|gallery|bar|bar-<popover>|launcher|library|greeter|greeter-sessions|control-center> [it]   Orca's speech for a scripted walk holds the GTK surface's (OS8; RIG_COMPOSITOR=athanor runs it under athanor-sulphur)
+#   rig.sh orca <chooser|dock|gallery|bar|bar-<popover>|launcher|library|switcher|greeter|greeter-sessions|control-center> [it]   Orca's speech for a scripted walk holds the GTK surface's (OS8; RIG_COMPOSITOR=athanor runs it under athanor-sulphur)
 #                           gallery: one walk per page, ATHANOR_GALLERY_BIN runs another gallery
 #                           control-center: the panel's walk, then one walk per detail page, against system_fixtures.py
 #   rig.sh measure-chooser  stripped size, start-up time to the first frame and memory after a minute of the GTK chooser and of the toolkit's with each renderer, and the toolkit's lines (T1 task 7; run build-layout and build-toolkit first)
@@ -80,14 +81,16 @@
 #                           RIG_COMPOSITOR=athanor runs them under athanor-sulphur, the launcher as its unit (run build-compositor first)
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail (RIG_COMPOSITOR=athanor: as launcher-e2e)
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
-#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery>  capture every case of a surface and compare with the goldens
+#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-accessibility (run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery>  capture every case of a surface and compare with the goldens
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   RIG_COMPOSITOR=athanor only: every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
 #                           fails on a difference without an explanation in golden/athanor-differences.toml, and on an explanation without a difference
 #   rig.sh build-lock       clippy, tests and release build of athanor-lock into <out>/bin
 #   rig.sh build-switcher   clippy, tests and release build of athanor-switcher into <out>/bin
-#   rig.sh switcher-e2e     athanor-switcher under athanor-sulphur as its unit, called with gdbus: quick presses activate by the order of use, 100 openings make and destroy their layer surface without a protocol error, and a call is refused while a fake logind reports the session locked or before it answers (switcher_e2e.py; run build-switcher, build-compositor and build-compositor-client first)
+#   rig.sh switcher-e2e     athanor-switcher under athanor-sulphur as its unit, called with gdbus: quick presses activate by the order of use, 100 openings make and destroy their layer surface without a protocol error, and a call is refused while a fake logind reports the session locked or before it answers; then nested in sway, Alt+Tab and Alt+Shift+Tab pressed on sway's keyboard call it through athanor-sulphur's bindings (switcher_e2e.py; run build-switcher, build-compositor and build-compositor-client first)
+#   rig.sh build-overview   clippy, tests and release build of athanor-overview into <out>/bin
+#   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered NotSupported otherwise; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
 #   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
 #   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one (lock_e2e.py; run build-lock and build-compositor first)
@@ -803,6 +806,44 @@ capture_control_center() { # capture_control_center <surface>
     done < <(python3 -B "$rig/cases.py" "$1")
 }
 
+# The seed of a Settings case: the keyboard record, so the Accessibility page shows a known
+# repeat (doc_settings.md SE18), set after atspi_variant, which writes the seed's appearance.
+seed_settings() { # seed_settings <dir>
+    mkdir -p "$1/cosmic/com.system76.CosmicComp/v1"
+    printf '(rules: "", model: "pc105", layout: "us", variant: "", options: None, repeat_delay: 600, repeat_rate: 25)' \
+        > "$1/cosmic/com.system76.CosmicComp/v1/xkb_config"
+}
+
+# doc_settings.md SE18 and SE25: Settings on a page, opened by Show as the bar and the shell open
+# it (settings_show.py), in the user's four variants as GSettings holds them when the window opens,
+# under athanor-sulphur, run as its unit. Its window is at least 860x560, which a 1280x800 output
+# at 1.5 does not hold: the scenes are 1920x1080.
+capture_settings() { # capture_settings <surface>
+    local page=${1#settings-}
+    in_rig "$(rig_image)" bash -c '
+        set -euo pipefail
+        mkdir -p /out/locale/settings
+        msgfmt --check -o /out/locale/settings/de.mo /repo/forge/test/shell/locale/settings-de.po
+        python3 /repo/forge/test/shell/locale/make_pseudo_rtl.py \
+            /repo/forge/specs/athanor-settings/athanor-settings-1.0.0/po/athanor-settings.pot /out/settings-pseudo-rtl.po
+        msgfmt -o /out/locale/settings/rtl.mo /out/settings-pseudo-rtl.po'
+    while IFS=$'\t' read -r tag variant scale locale catalog; do
+        tags+=("$tag")
+        RIG_ATSPI_VARIANT="$variant@1.0" atspi_variant "$out/seed-$tag"
+        seed_settings "$out/seed-$tag"
+        override=()
+        if [ "$catalog" != - ]; then
+            override+=(ATHANOR_I18N_CATALOG="/out/locale/settings/$catalog")
+        fi
+        RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE="$locale" RIG_SETTLE=4 \
+            RIG_CONFIG_SEED="/out/seed-$tag" "${override[@]}" \
+            RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py $page" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
+            python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit
+        RIG_COMPOSITOR=athanor surface_not_closed surface "$1" "$tag"
+    done < <(python3 -B "$rig/cases.py" "$1")
+}
+
 # doc_lock_and_prompts.md, LP6 and LP14: the lock, locked by the fake logind of lock_e2e.py, in
 # each of the user's four variants as GSettings holds them at its start. Sulphur refuses every
 # capture of its own while the session is locked, so it runs nested in sway's window, at the
@@ -839,6 +880,8 @@ capture_surface() { # capture_surface <surface>: every case of it, its tags appe
     launcher) capture_launcher ;;
     library) capture_library ;;
     polkit-agent) capture_polkit_agent ;;
+    settings-accessibility) capture_settings "$1" ;;
+
     lock) capture_lock ;;
     control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) capture_control_center "$1" ;;
     toolkit-chooser) capture_toolkit_chooser ;;
@@ -881,6 +924,7 @@ require_for() { # require_for <surface>
     polkit-agent) require athanor-polkit-agent build-polkit-agent && require athanor-sulphur build-compositor ;;
     lock) require athanor-lock build-lock && require athanor-sulphur build-compositor ;;
     control-center*) require athanor-control-center build-control-center ;;
+    settings-*) require athanor-settings build-settings && require athanor-sulphur build-compositor ;;
     bar*) require athanor-bar build-bar ;;
     esac
 }
@@ -1290,6 +1334,20 @@ build-control-center)
                         echo "rig.sh: athanor-control-center links GTK (doc_own_stack.md OS8)" >&2; exit 1; \
                     fi'
     ;;
+build-settings)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --locked -p athanor-settings-core -p athanor-settings --all-targets -- -D warnings \
+                 && cargo test --locked -p athanor-settings-core -p athanor-settings \
+                 && cargo build --release --locked -p athanor-settings \
+                 && install -m 0755 /out/target/release/athanor-settings /out/bin/ \
+                 && needed=$(readelf -d /out/bin/athanor-settings) \
+                 && if grep -E "\(NEEDED\).*lib(gtk|gdk|adwaita)" <<<"$needed"; then \
+                        echo "rig.sh: athanor-settings links GTK (doc_settings.md SE2)" >&2; exit 1; \
+                    fi'
+    ;;
 build-dock)
     mkdir -p "$out/bin" "$out/target"
     podman run --rm --memory 6g --security-opt label=disable \
@@ -1567,7 +1625,9 @@ atspi)
             [bar-network]="athanor-bar Modalità aereo" [bar-bluetooth]="athanor-bar Dispositivi vicini"
             [dock]="athanor-dock Avvio applicazioni" [launcher]="athanor-launcher Cerca"
             [library]="athanor-library Cerca applicazioni"
+            [switcher]="athanor-switcher Selettore delle finestre"
             [polkit-agent]="athanor-polkit-agent Autenticazione richiesta"
+            [settings-accessibility]="athanor-settings Tasti permanenti"
             [lock]="athanor-lock Sospendi"
             [control-center]="athanor-control-center Centro di controllo")
         key=${2:-}
@@ -1776,6 +1836,25 @@ atspi)
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-library${3:+-$3}.json" "/out/atspi-library${3:+-$3}.json"
         ;;
+    switcher)
+        # doc_overview.md OV25 and OV28 step 3: the card held open by Alt+Tab, on cc-window-2 of
+        # three windows, with the selected row focused at map; its rows are list items, outside
+        # atspi_check.py's list of roles, so the window's name is required instead. Nested in
+        # sway, whose keyboard Sulphur reads as physical: an Alt held on wtype's does not reach
+        # the card (switcher_e2e.py). It has no GTK version, so the reference is its own first
+        # run: copy <out>/atspi-switcher[-it].json into golden/atspi/ to record it again.
+        export RIG_COMPOSITOR=athanor
+        require athanor-switcher build-switcher
+        require athanor-sulphur build-compositor
+        require cc-probe build-compositor-client
+        in_rig "$(rig_image)" env "${lang[@]}" RIG_SETTLE=2 RIG_NESTED=1 \
+            ATSPI_REQUIRED_NAME="${required:-Window switcher}" ATSPI_TRANSCRIPT="/out/atspi-switcher${3:+-$3}.json" \
+            RIG_HOLD="python3 -B /repo/forge/test/shell/switcher_e2e.py --hold python3 -B /repo/forge/test/shell/atspi_check.py athanor-switcher 0" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-switcher -- \
+            bash -c "$enable && exec python3 /repo/forge/test/shell/cc_window.py 1"
+        in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
+            "/repo/forge/test/shell/golden/atspi/atspi-switcher${3:+-$3}.json" "/out/atspi-switcher${3:+-$3}.json"
+        ;;
     polkit-agent)
         # doc_lock_and_prompts.md, LP11, and doc_accessibility.md, AX11 and AX13: the dialog of
         # polkit_agent_session.py, an alert dialog described by the action's message, with 5
@@ -1796,6 +1875,24 @@ atspi)
         surface_not_closed atspi polkit-agent atspi-polkit-agent
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-polkit-agent${3:+-$3}.json" "/out/atspi-polkit-agent${3:+-$3}.json"
+        ;;
+    settings-accessibility)
+        # doc_settings.md SE18 and doc_accessibility.md AX2: Settings opened on its Accessibility
+        # page by Show (settings_show.py), with at least 15 interactive widgets: the search, ten
+        # switches, the text and cursor sizes and the two delays. Sal's alone: copy
+        # <out>/atspi-settings-accessibility[-it].json into golden/atspi/ to record it again.
+        export RIG_COMPOSITOR=athanor
+        require athanor-settings build-settings
+        require athanor-sulphur build-compositor
+        seed_settings "$out/seed-atspi-settings"
+        in_rig "$(rig_image)" env "${lang[@]}" RIG_SETTLE=4 RIG_CONFIG_SEED=/out/seed-atspi-settings \
+            ATSPI_REQUIRED_NAME="${required:-Sticky keys}" ATSPI_TRANSCRIPT="/out/atspi-settings-accessibility${3:+-$3}.json" \
+            RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py accessibility -- python3 /repo/forge/test/shell/atspi_check.py athanor-settings 15" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 1.0 atspi-settings-accessibility -- \
+            bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit"
+        surface_not_closed atspi settings-accessibility atspi-settings-accessibility
+        in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
+            "/repo/forge/test/shell/golden/atspi/atspi-settings-accessibility${3:+-$3}.json" "/out/atspi-settings-accessibility${3:+-$3}.json"
         ;;
     lock)
         # doc_lock_and_prompts.md, LP6 and LP11, and doc_accessibility.md, AX13: the locked
@@ -1877,10 +1974,11 @@ orca)
     bar | bar-*) component=athanor-bar ;;
     launcher) component=athanor-launcher ;;
     library) component=athanor-library ;;
+    switcher) component=athanor-switcher ;;
     polkit-agent) component=athanor-polkit-agent ;;
     greeter | greeter-sessions) component=athanor-greeter-ui ;;
     control-center) component=athanor-control-center ;;
-    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'library', 'polkit-agent', 'greeter', 'greeter-sessions' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
+    *) echo "rig.sh orca: the surface is 'chooser', 'dock', 'gallery', 'bar', 'bar-<popover>', 'launcher', 'library', 'switcher', 'polkit-agent', 'greeter', 'greeter-sessions' or 'control-center', not '${2:-}'" >&2; exit 2 ;;
     esac
     unit=
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
@@ -2081,6 +2179,23 @@ orca)
             bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
         surface_not_closed orca library orca-library
+        ;;
+    switcher)
+        # doc_overview.md OV25: with three windows, Alt+Tab held, Tab, Shift+Tab, Escape; then
+        # Alt+Tab held, Tab, Alt released; then Alt+Tab held, Tab, Enter; pressed on sway's
+        # keyboard, nested, as `rig.sh atspi switcher` does (switcher_e2e.py --orca). The
+        # reference is the switcher's own first transcript, as it has no GTK version: copy
+        # <out>/orca-switcher[-it].txt into golden/orca/ to record it again.
+        if [ "${RIG_COMPOSITOR:-}" != athanor ]; then
+            echo "rig.sh orca switcher: runs under athanor-sulphur only (RIG_COMPOSITOR=athanor; doc_overview.md OV21)" >&2
+            exit 2
+        fi
+        require athanor-switcher build-switcher
+        require cc-probe build-compositor-client
+        in_rig "$(rig_image)" env "${lang[@]}" RIG_SETTLE=2 RIG_NESTED=1 \
+            RIG_HOLD="python3 -B /repo/forge/test/shell/switcher_e2e.py --orca /out/$transcript" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-switcher -- \
+            bash -c "$enable && exec python3 /repo/forge/test/shell/cc_window.py 1"
         ;;
     polkit-agent)
         # The dialog opens with the focus in the password field: Shift+Tab goes back to the
@@ -2287,6 +2402,33 @@ switcher-e2e)
     RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
         RIG_HOLD="python3 -B /repo/forge/test/shell/switcher_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 switcher-e2e -- \
+        python3 /repo/forge/test/shell/cc_window.py 1
+    # OV21: Alt+Tab and Alt+Shift+Tab through Sulphur's bindings, nested in sway, whose keyboard
+    # Sulphur reads as physical (switcher_e2e.py).
+    RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 RIG_NESTED=1 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/switcher_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 switcher-e2e-nested -- \
+        python3 /repo/forge/test/shell/cc_window.py 1
+    ;;
+build-overview)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --locked -p athanor-overview --all-targets -- -D warnings \
+                 && cargo test --locked -p athanor-overview \
+                 && cargo build --release --locked -p athanor-overview \
+                 && install -m 0755 /out/target/release/athanor-overview /out/bin/'
+    ;;
+overview-e2e)
+    # doc_overview.md OV19 step 1 under section 9 (#1587, PR 2): the overview as the image runs
+    # it, under the compositor whose allow-list grants it its globals (overview_e2e.py). The
+    # scene's client is a window for the overview to follow.
+    require athanor-overview build-overview
+    require athanor-sulphur build-compositor
+    RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/overview_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 overview-e2e -- \
         python3 /repo/forge/test/shell/cc_window.py 1
     ;;
 lock-e2e)

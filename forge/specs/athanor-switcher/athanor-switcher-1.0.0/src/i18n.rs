@@ -8,8 +8,9 @@ pub const DOMAIN: &str = "athanor-switcher";
 
 static CATALOG: OnceLock<Catalog> = OnceLock::new();
 
-/// Loads the catalog for the language of the environment. A catalog that cannot be read is
-/// logged and the switcher speaks English.
+/// Loads the catalog for the language of the environment, and its direction, before the
+/// Landlock ruleset (main.rs). A catalog that cannot be read is logged and the switcher speaks
+/// English.
 pub fn init() {
     let catalog = Catalog::load(DOMAIN).unwrap_or_else(|(path, err)| {
         tracing::error!(path = %path.display(), error = %err, "translations are unavailable");
@@ -20,6 +21,8 @@ pub fn init() {
     }
     // athanor-apps' strings are in this catalog too (POTFILES.in).
     athanor_apps::i18n::set_catalog(self::catalog());
+    // athanor_i18n::is_rtl reads the catalog file again, which the ruleset may not grant later.
+    is_rtl();
 }
 
 fn catalog() -> &'static Catalog {
