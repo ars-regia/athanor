@@ -299,6 +299,23 @@ pub trait Application {
         false
     }
 
+    /// A key pressed with Alt or Super held, on the surface that has the keyboard focus, named
+    /// as compositors name the keys of their bindings: by the character it gives at the first
+    /// level of the first layout where that is a printable ASCII one, so that a shortcut on a
+    /// letter works whichever layout is active, as Super+Alt+A on the key that types `ф` in a
+    /// Russian layout after a US one. Called before [`Application::key`]; `true` takes the key,
+    /// which then reaches neither [`Application::key`] nor the widgets. Not called for a key no
+    /// layout gives such a character for, nor before the seat's keymap. The default takes none.
+    fn shortcut(
+        &mut self,
+        _shell: &mut Shell,
+        _surface: SurfaceId,
+        _key: char,
+        _modifiers: KeyModifiers,
+    ) -> bool {
+        false
+    }
+
     /// Runs after each turn of the event loop, once its events are handled: where the
     /// application applies what its own source (see [`run_with`]) changed since.
     fn turn(&mut self, _shell: &mut Shell) {}
@@ -3178,6 +3195,22 @@ impl App {
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
         if let Some(ui) = self.shell.ui_mut(id) {
             ui.quiet_focus = None;
+        }
+        let latin = (self.modifiers.alt || self.modifiers.logo)
+            .then(|| self.shell.layouts.latin(event.raw_code))
+            .flatten();
+        if let Some(latin) = latin {
+            if self.shell.get_mut(id).is_some()
+                && self
+                    .application
+                    .shortcut(&mut self.shell, id, latin, modifiers)
+            {
+                self.changed(id, None);
+                if let Some(ref mut k) = key {
+                    forget(k);
+                }
+                return;
+            }
         }
         if let Some(ref mut k) = key {
             let arrow = k.control_arrow();
