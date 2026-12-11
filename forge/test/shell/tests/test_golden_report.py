@@ -108,7 +108,7 @@ class GoldenReportTest(unittest.TestCase):
         self.assertNotIn("lock", wanted)
         self.assertEqual(
             set(wanted),
-            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "greeter"})
+            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "settings-accessibility", "greeter"})
             | {"layout"},
         )
         found = gr.expected(wanted)

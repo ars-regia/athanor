@@ -597,15 +597,20 @@ mod tests {
                 .iter()
                 .map(|(_, t)| *t)
                 .collect::<Vec<_>>(),
-            vec![Target::Page("about")]
+            vec![Target::Page("accessibility"), Target::Page("about")]
         );
         let mut ui = settings.ui.take().expect("not started");
         settings.fill_nav(&mut ui, "network");
         assert!(settings.nav_rows.is_empty(), "Network is not built yet");
         settings.fill_nav(&mut ui, "ABOUT");
         assert_eq!(settings.nav_rows.len(), 1);
+        settings.fill_nav(&mut ui, "sticky keys");
+        assert_eq!(
+            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            vec![Target::Page("accessibility")]
+        );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 1);
+        assert_eq!(settings.nav_rows.len(), 2);
     }
 
     #[test]
