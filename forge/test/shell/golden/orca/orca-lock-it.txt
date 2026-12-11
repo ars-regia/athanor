@@ -8,9 +8,11 @@ English (US)
 spazio
 Italian
 super sinistro
-Contrasto elevato pulsante di commutazione non premuto
+Lettore dello schermo pulsante di commutazione non premuto
 tabulazione
 Testo grande pulsante di commutazione non premuto
+tabulazione
+Contrasto elevato pulsante di commutazione non premuto
 tabulazione
 Lente d'ingrandimento pulsante di commutazione non premuto
 esc

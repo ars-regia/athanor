@@ -8,9 +8,11 @@ English (US)
 space
 Italian
 left super
-High contrast toggle button not pressed
+Screen reader toggle button not pressed
 tab
 Large text toggle button not pressed
+tab
+High contrast toggle button not pressed
 tab
 Magnifier toggle button not pressed
 escape
