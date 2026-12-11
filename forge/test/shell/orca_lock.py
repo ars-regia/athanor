@@ -8,7 +8,7 @@ It serves lock_e2e.py's fake logind, starts the lock as its unit, has logind ask
 and starts Orca (orca_walk.py). Sulphur reads no virtual keyboard while locked, so the keys are
 pressed on sway's (lock_e2e.py, `strokes`): Tab to the chip and Space, which switches to the
 second of the seeded layouts; Super+Alt+A, which opens the menu on its first row, Tab through
-the other two rows and Escape; then Shift+Tab to the field and the password's letters, without Return.
+the other three rows and Escape; then Shift+Tab to the field and the password's letters, without Return.
 
 The transcript must hold "Screen locked", the field's name, the chip's name with the layout,
 the layout after the switch, and each row of the menu; and no utterance may be one of the
@@ -79,7 +79,7 @@ def steps(tr, seen):
     time.sleep(orca_walk.PAUSE)
     strokes([[LEFT_META, LEFT_ALT, CODES["a"]]])
     time.sleep(orca_walk.PAUSE)
-    strokes([[TAB], [TAB], [ESCAPE]])
+    strokes([[TAB], [TAB], [TAB], [ESCAPE]])
     time.sleep(orca_walk.PAUSE)
     # Escape gave the focus back to the chip, which opened the menu: the field is before it.
     strokes([[LEFT_SHIFT, TAB]])
@@ -131,8 +131,9 @@ def main(argv):
         seen["field"],
         tr("Change keyboard layout"),
         *seen["layouts"],
-        tr("High contrast"),
+        tr("Screen reader"),
         tr("Large text"),
+        tr("High contrast"),
         tr("Magnifier"),
     ]
     missing = [want for want in wanted if not want or want not in text]

@@ -29,91 +29,95 @@ msgid "Update refused"
 msgstr ""
 
 #: src/card.rs:223
-msgid "High contrast"
+msgid "Screen reader"
 msgstr ""
 
 #: src/card.rs:224
-msgid "Large text"
+msgid "High contrast"
 msgstr ""
 
 #: src/card.rs:225
+msgid "Large text"
+msgstr ""
+
+#: src/card.rs:226
 msgid "Magnifier"
 msgstr ""
 
-#: src/card.rs:290 src/card.rs:293
+#: src/card.rs:291 src/card.rs:294
 msgid "Show Text"
 msgstr ""
 
-#: src/card.rs:291
+#: src/card.rs:292
 msgid "Hide Text"
 msgstr ""
 
-#: src/card.rs:292
+#: src/card.rs:293
 msgid "Caps Lock is on"
 msgstr ""
 
-#: src/card.rs:295
+#: src/card.rs:296
 msgid "Password"
 msgstr ""
 
-#: src/card.rs:302
+#: src/card.rs:303
 msgid "Change keyboard layout"
 msgstr ""
 
-#: src/card.rs:308
+#: src/card.rs:309
 msgid "Accessibility"
 msgstr ""
 
-#: src/card.rs:331
+#: src/card.rs:332
 msgid "Suspend"
 msgstr ""
 
-#: src/card.rs:332 src/card.rs:453
+#: src/card.rs:333 src/card.rs:454
 msgid "Restart"
 msgstr ""
 
-#: src/card.rs:333 src/card.rs:454
+#: src/card.rs:334 src/card.rs:455
 msgid "Power Off"
 msgstr ""
 
-#: src/card.rs:336
+#: src/card.rs:337
 msgid "Cancel"
 msgstr ""
 
-#: src/card.rs:421
+#: src/card.rs:422
 #, rust-format
 msgid "Battery {level}%"
 msgstr ""
 
-#: src/card.rs:424
+#: src/card.rs:425
 msgid "Connected"
 msgstr ""
 
-#: src/card.rs:425
+#: src/card.rs:426
 msgid "Limited connection"
 msgstr ""
 
-#: src/card.rs:426
+#: src/card.rs:427
 msgid "Not connected"
 msgstr ""
 
-#: src/card.rs:453
+#: src/card.rs:454
 msgid "Restart now?"
 msgstr ""
 
-#: src/card.rs:454
+#: src/card.rs:455
 msgid "Power off now?"
 msgstr ""
 
-#: src/card.rs:467
+#: src/card.rs:468
 msgid "Suspend was refused"
 msgstr ""
 
-#: src/card.rs:468
+#: src/card.rs:469
 msgid "Restart was refused"
 msgstr ""
 
-#: src/card.rs:469
+#: src/card.rs:470
 msgid "Power off was refused"
 msgstr ""
 

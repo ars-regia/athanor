@@ -1691,17 +1691,67 @@ mod tests {
         assert_eq!(label(&ui, card.chip), "English (US)");
     }
 
+    /// The longest of `msgid`'s texts: itself, and its translations in the lock's catalogs and in
+    /// the rig's German one, which the goldens show.
+    fn longest(msgid: &str) -> String {
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let catalogs = [
+            crate_dir.join("po/it.po"),
+            crate_dir.join("po/en.po"),
+            crate_dir.join("../../../test/shell/locale/lock-de.po"),
+        ];
+        let wanted = format!("msgid \"{msgid}\"");
+        let mut texts = vec![msgid.to_owned()];
+        for catalog in catalogs {
+            let text = std::fs::read_to_string(&catalog).expect("the catalog");
+            let mut lines = text.lines();
+            while let Some(line) = lines.next() {
+                if line == wanted {
+                    let translated = lines
+                        .next()
+                        .and_then(|line| line.strip_prefix("msgstr \""))
+                        .and_then(|line| line.strip_suffix('"'));
+                    texts.extend(translated.map(str::to_owned));
+                }
+            }
+        }
+        texts
+            .into_iter()
+            .max_by_key(|text| text.chars().count())
+            .unwrap_or_default()
+    }
+
+    /// The card's texts of PR 3 at their longest in the catalogs, laid out right to left as the
+    /// RTL catalogue lays them out.
+    fn translated(ui: &mut Ui, card: &Card) {
+        ui.rtl = true;
+        for (aid, row) in crate::aids::AIDS.into_iter().zip(card.rows) {
+            if let Some(row) = row {
+                ui.set_text(row, &longest(&card::aid_name(aid)));
+            }
+        }
+        ui.set_text(card.menu_button, &longest("Accessibility"));
+        ui.set_text(card.battery, &longest("Battery {level}%").replace("{level}", "100"));
+        ui.set_text(card.network, &longest("Limited connection"));
+    }
+
     #[test]
     fn the_first_surface_fits_640_by_480_with_the_longest_name_and_layout() {
         // The widest Latin letter, an ideograph, an emoji, the widest ligature, and glyphs wider
         // than the cell the table gives them: a Latin digraph, a Tibetan mark, a three-em dash.
-        // With the status row, and apart with the accessibility menu open.
+        // With the status row, and apart with the accessibility menu open; in English, and with
+        // the longest catalogued texts laid out right to left.
         let rows: Vec<_> = crate::aids::AIDS.iter().map(|aid| (*aid, true)).collect();
-        for wide in ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}", "\u{01C4}", "\u{0F00}", "\u{2E3B}"] {
+        let wides = ["W", "\u{4E2D}", "\u{1F600}", "\u{FDFD}", "\u{01C4}", "\u{0F00}", "\u{2E3B}"];
+        for (wide, menu, longest) in wides
+            .into_iter()
+            .flat_map(|wide| [false, true].map(|menu| (wide, menu)))
+            .flat_map(|(wide, menu)| [false, true].map(|longest| (wide, menu, longest)))
+        {
             let long = crate::account::Account::new(&wide.repeat(4096), "ada");
             let face = Face::new(athanor_style::variant::Variant::Light, Some(long));
             let layout = wide.repeat(4096);
-            for menu in [false, true] {
+            {
                 let shown = Shows {
                     status: Status {
                         battery: Some(100),
@@ -1716,11 +1766,17 @@ mod tests {
                     Some(&("12:00".into(), "Wednesday 30 September".into())),
                 );
                 let card = widgets.card.expect("a card");
+                if longest {
+                    translated(&mut ui, &card);
+                }
                 card::show_power(&mut ui, &card, Some(Power::Restart));
                 card::show_menu(&mut ui, &card, menu);
                 let (width, height) = ui.layout();
-                eprintln!("{wide}, menu {menu}: {width}x{height}");
-                assert!(width <= 640.0 && height <= 480.0, "{wide}, menu {menu}: {width}x{height}");
+                eprintln!("{wide}, menu {menu}, longest {longest}: {width}x{height}");
+                assert!(
+                    width <= 640.0 && height <= 480.0,
+                    "{wide}, menu {menu}, longest {longest}: {width}x{height}"
+                );
             }
         }
     }
@@ -1832,7 +1888,7 @@ mod tests {
         (Key::Escape, KeyModifiers::default())
     }
 
-    /// A rig whose menu has the three rows, on a memory backend: never the real dconf.
+    /// A rig whose menu has the four rows, on a memory backend: never the real dconf.
     fn with_aids(on: &[Aid]) -> Rig {
         let backend = gio::memory_settings_backend_new();
         let aids = Aids::from(
@@ -1902,8 +1958,9 @@ mod tests {
                 assert_eq!(
                     rows,
                     [
-                        ("High contrast".to_owned(), false),
+                        ("Screen reader".to_owned(), false),
                         ("Large text".to_owned(), false),
+                        ("High contrast".to_owned(), false),
                         ("Magnifier".to_owned(), true),
                     ]
                 );

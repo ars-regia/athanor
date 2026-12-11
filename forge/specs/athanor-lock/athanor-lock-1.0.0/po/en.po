@@ -21,91 +21,95 @@ msgid "Update refused"
 msgstr "Update refused"
 
 #: src/card.rs:223
+msgid "Screen reader"
+msgstr "Screen reader"
+
+#: src/card.rs:224
 msgid "High contrast"
 msgstr "High contrast"
 
-#: src/card.rs:224
+#: src/card.rs:225
 msgid "Large text"
 msgstr "Large text"
 
-#: src/card.rs:225
+#: src/card.rs:226
 msgid "Magnifier"
 msgstr "Magnifier"
 
-#: src/card.rs:290 src/card.rs:293
+#: src/card.rs:291 src/card.rs:294
 msgid "Show Text"
 msgstr "Show Text"
 
-#: src/card.rs:291
+#: src/card.rs:292
 msgid "Hide Text"
 msgstr "Hide Text"
 
-#: src/card.rs:292
+#: src/card.rs:293
 msgid "Caps Lock is on"
 msgstr "Caps Lock is on"
 
-#: src/card.rs:295
+#: src/card.rs:296
 msgid "Password"
 msgstr "Password"
 
-#: src/card.rs:302
+#: src/card.rs:303
 msgid "Change keyboard layout"
 msgstr "Change keyboard layout"
 
-#: src/card.rs:308
+#: src/card.rs:309
 msgid "Accessibility"
 msgstr "Accessibility"
 
-#: src/card.rs:331
+#: src/card.rs:332
 msgid "Suspend"
 msgstr "Suspend"
 
-#: src/card.rs:332 src/card.rs:453
+#: src/card.rs:333 src/card.rs:454
 msgid "Restart"
 msgstr "Restart"
 
-#: src/card.rs:333 src/card.rs:454
+#: src/card.rs:334 src/card.rs:455
 msgid "Power Off"
 msgstr "Power Off"
 
-#: src/card.rs:336
+#: src/card.rs:337
 msgid "Cancel"
 msgstr "Cancel"
 
-#: src/card.rs:421
+#: src/card.rs:422
 #, rust-format
 msgid "Battery {level}%"
 msgstr "Battery {level}%"
 
-#: src/card.rs:424
+#: src/card.rs:425
 msgid "Connected"
 msgstr "Connected"
 
-#: src/card.rs:425
+#: src/card.rs:426
 msgid "Limited connection"
 msgstr "Limited connection"
 
-#: src/card.rs:426
+#: src/card.rs:427
 msgid "Not connected"
 msgstr "Not connected"
 
-#: src/card.rs:453
+#: src/card.rs:454
 msgid "Restart now?"
 msgstr "Restart now?"
 
-#: src/card.rs:454
+#: src/card.rs:455
 msgid "Power off now?"
 msgstr "Power off now?"
 
-#: src/card.rs:467
+#: src/card.rs:468
 msgid "Suspend was refused"
 msgstr "Suspend was refused"
 
-#: src/card.rs:468
+#: src/card.rs:469
 msgid "Restart was refused"
 msgstr "Restart was refused"
 
-#: src/card.rs:469
+#: src/card.rs:470
 msgid "Power off was refused"
 msgstr "Power off was refused"
 

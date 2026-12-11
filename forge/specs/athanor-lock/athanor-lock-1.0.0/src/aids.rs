@@ -1,8 +1,8 @@
 //! The keys of `doc_accessibility.md` AX2 that the lock's accessibility menu reads and writes
-//! through GSettings (doc_lock_and_prompts.md, LP6; AX13, AX14): high contrast, large text and
-//! the magnifier. The screen reader's row waits for what starts Orca from its key (#1599): a
-//! switch that does nothing is never shown. A key the system's schemas lack hides its row, and
-//! GSettings is never asked for a schema it does not have, which would end the process.
+//! through GSettings (doc_lock_and_prompts.md, LP6; AX13, AX14): the screen reader, whose key
+//! `athanor-a11y watch` acts on, large text, high contrast and the magnifier. A key the system's
+//! schemas lack hides its row, and GSettings is never asked for a schema it does not have, which
+//! would end the process.
 //!
 //! Writes go to dconf over the session bus, queued and never waited for on the lock's loop; the
 //! lock writes no file (LP15).
@@ -14,16 +14,23 @@ use gio::prelude::*;
 /// One row of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aid {
-    /// `org.gnome.desktop.a11y.interface high-contrast`.
-    HighContrast,
+    /// `org.gnome.desktop.a11y.applications screen-reader-enabled`.
+    ScreenReader,
     /// `org.gnome.desktop.interface text-scaling-factor`, on above 1.
     LargeText,
+    /// `org.gnome.desktop.a11y.interface high-contrast`.
+    HighContrast,
     /// `org.gnome.desktop.a11y.applications screen-magnifier-enabled`.
     Magnifier,
 }
 
-/// The rows, in the menu's order.
-pub const AIDS: [Aid; 3] = [Aid::HighContrast, Aid::LargeText, Aid::Magnifier];
+/// The rows, in the menu's order (maintainer decision, 2026-12-11).
+pub const AIDS: [Aid; 4] = [
+    Aid::ScreenReader,
+    Aid::LargeText,
+    Aid::HighContrast,
+    Aid::Magnifier,
+];
 
 /// The text scale large text writes, as GNOME's Settings writes it.
 pub const LARGE: f64 = 1.25;
@@ -32,6 +39,10 @@ impl Aid {
     /// The schema and the key.
     pub fn key(self) -> (&'static str, &'static str) {
         match self {
+            Aid::ScreenReader => (
+                "org.gnome.desktop.a11y.applications",
+                "screen-reader-enabled",
+            ),
             Aid::HighContrast => ("org.gnome.desktop.a11y.interface", "high-contrast"),
             Aid::LargeText => ("org.gnome.desktop.interface", "text-scaling-factor"),
             Aid::Magnifier => (
@@ -134,7 +145,9 @@ impl Aids {
                     }
                 }
             }
-            Aid::HighContrast | Aid::Magnifier => settings.set_boolean(key, active),
+            Aid::ScreenReader | Aid::HighContrast | Aid::Magnifier => {
+                settings.set_boolean(key, active)
+            }
         };
         written.map_err(|error| format!("{key}: {error}"))
     }
@@ -151,7 +164,7 @@ fn on(aid: Aid, settings: &gio::Settings) -> bool {
     let (_, key) = aid.key();
     match aid {
         Aid::LargeText => settings.double(key) > 1.0,
-        Aid::HighContrast | Aid::Magnifier => settings.boolean(key),
+        Aid::ScreenReader | Aid::HighContrast | Aid::Magnifier => settings.boolean(key),
     }
 }
 
@@ -182,11 +195,16 @@ pub(crate) mod tests {
             (
                 "org.gnome.desktop.a11y.applications",
                 key(
-                    Aid::Magnifier,
-                    r#"<key name="screen-magnifier-enabled" type="b"><default>false</default></key>"#,
+                    Aid::ScreenReader,
+                    r#"<key name="screen-reader-enabled" type="b"><default>false</default></key>"#,
                 ),
             ),
         ];
+        // The magnifier's key is in the screen reader's schema.
+        let magnifier = key(
+            Aid::Magnifier,
+            r#"<key name="screen-magnifier-enabled" type="b"><default>false</default></key>"#,
+        );
         // One directory per call: tests run in parallel, and each removes its own.
         static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -194,6 +212,11 @@ pub(crate) mod tests {
             std::env::temp_dir().join(format!("athanor-lock-aids-{}-{call}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("the schema directory");
         for (id, key) in schemas {
+            let key = if id == "org.gnome.desktop.a11y.applications" {
+                format!("{key}{magnifier}")
+            } else {
+                key.to_owned()
+            };
             let path = format!("/{}/", id.replace('.', "/"));
             let xml = format!(
                 r#"<schemalist><schema id="{id}" path="{path}">{key}</schema></schemalist>"#
@@ -209,6 +232,22 @@ pub(crate) mod tests {
             gio::SettingsSchemaSource::from_directory(&dir, None, false).expect("the source");
         std::fs::remove_dir_all(&dir).expect("the schema directory removed");
         source
+    }
+
+    /// The screen reader's row is the first, and writes AX2's key, which `athanor-a11y watch`
+    /// acts on.
+    #[test]
+    fn the_screen_reader_row_writes_its_key() {
+        let backend = gio::memory_settings_backend_new();
+        let source = source(&AIDS);
+        let aids = Aids::from(Some(&source), Some(&backend));
+        assert_eq!(aids.rows().first(), Some(&(Aid::ScreenReader, false)));
+        aids.set(Aid::ScreenReader, true).expect("written");
+        let schema = source
+            .lookup("org.gnome.desktop.a11y.applications", true)
+            .expect("the schema");
+        let read = gio::Settings::new_full(&schema, Some(&backend), None::<&str>);
+        assert!(read.boolean("screen-reader-enabled"));
     }
 
     #[test]

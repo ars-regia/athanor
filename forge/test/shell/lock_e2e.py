@@ -592,13 +592,14 @@ def menu(app, Atspi):
         return [
             name
             for _, name, showing, _ in walk(app, Atspi)
-            if showing and name in ("High contrast", "Large text", "Magnifier")
+            if showing
+            and name in ("Screen reader", "Large text", "High contrast", "Magnifier")
         ]
 
     if rows_showing():
         fail("the menu is open before Super+Alt+A")
     strokes([[LEFT_META, LEFT_ALT, CODES["a"]]])
-    until("Super+Alt+A did not open the menu", lambda: len(rows_showing()) == 3)
+    until("Super+Alt+A did not open the menu", lambda: len(rows_showing()) == 4)
     if large_text() != "1.0":
         fail(f"large text is {large_text()} before the row is switched")
     strokes([[TAB], [SPACE]])

@@ -132,7 +132,7 @@ pub struct Card {
     /// The accessibility menu, hidden until opened.
     pub menu: WidgetId,
     /// The menu's switches, in the order of [`AIDS`]; `None` for a key the system lacks.
-    pub rows: [Option<WidgetId>; 3],
+    pub rows: [Option<WidgetId>; 4],
     /// The battery's level, at the top start edge.
     pub battery: WidgetId,
     /// Whether the network is connected, at the top start edge.
@@ -220,6 +220,7 @@ pub struct Shows<'a> {
 /// A row's name.
 pub fn aid_name(aid: Aid) -> String {
     match aid {
+        Aid::ScreenReader => tr("Screen reader"),
         Aid::HighContrast => tr("High contrast"),
         Aid::LargeText => tr("Large text"),
         Aid::Magnifier => tr("Magnifier"),
@@ -294,8 +295,8 @@ pub fn add_card(
     });
     let field = ui.trusted_password(column, &tr("Password"));
     ui.set_sensitive(field, false);
-    // The chip and the menu's button share a line, and the menu's rows another, so that the card
-    // with its menu open still fits 640 by 480.
+    // The chip and the menu's button share a line, and the menu's four rows stand two by two on
+    // two lines, so that the card with its menu open still fits 640 by 480.
     let line = centred_line(ui, column);
     let chip = if shows.switchable {
         let chip = ui.add(line, Kind::Button(String::new()));
@@ -306,15 +307,15 @@ pub fn add_card(
     };
     ui.set_text_style(chip, style(size::CAPTION));
     let menu_button = ui.add(line, Kind::Button(tr("Accessibility")));
-    let menu = ui.add(column, Kind::CenterBox);
-    ui.inline(menu, [0.0, 0.0]);
-    let menu_rows = ui.inline(menu, [0.0, 0.0]);
-    ui.inline(menu, [0.0, 0.0]);
-    let mut rows = [None; 3];
+    let menu = ui.add(column, Kind::Column);
+    let gap = ui.theme.gap;
+    ui.set_spacing(menu, Some(gap));
+    let lines = [centred_line(ui, menu), centred_line(ui, menu)];
+    let mut rows = [None; 4];
     for (aid, active) in shows.aids {
         if let Some(at) = AIDS.iter().position(|kept| kept == aid) {
-            if let Some(row) = rows.get_mut(at) {
-                *row = Some(ui.switch(menu_rows, &aid_name(*aid), *active));
+            if let (Some(row), Some(line)) = (rows.get_mut(at), lines.get(at / 2)) {
+                *row = Some(ui.switch(*line, &aid_name(*aid), *active));
             }
         }
     }
