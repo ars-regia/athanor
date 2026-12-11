@@ -125,7 +125,7 @@ stage_restart() {
 }
 
 stage_confine() {
-    local nnp
+    local nnp status=0
     set_key true
     wait_state 2 active || fail "orca.service is $(orca_state) with the key true"
     nnp=$(in_session systemctl --user show -P NoNewPrivileges orca.service)
@@ -133,8 +133,9 @@ stage_confine() {
     set_key false
     wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
     guest_ssh "cat > /var/tmp/a11y_attach_probe.py" < "$HERE/a11y_attach_probe.py"
-    in_session timeout 300 python3 -I /var/tmp/a11y_attach_probe.py "$DROPIN" ||
-        fail "the attach probe (lines above)"
+    in_session timeout 300 python3 -I /var/tmp/a11y_attach_probe.py "$DROPIN" || status=$?
+    guest_ssh rm -f /var/tmp/a11y_attach_probe.py
+    ((status == 0)) || fail "the attach probe exited $status (lines above)"
 }
 
 stage_score() {
