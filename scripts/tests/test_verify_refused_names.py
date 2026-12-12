@@ -443,6 +443,18 @@ class RefusedNames(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("is not listed at HEAD; the list only shrinks", problems[0])
 
+    def test_a_kept_entry_whose_citation_is_placed_again_is_the_base_s(self):
+        cited = "ADR-0141 removes libadwaita from the shell (`src/a.rs:3`, `:9`)."
+        self.write(DOC, APPROVED + f"## 2. Decisions\n\n{cited}\n")
+        self.kept(text=cited)
+        self.commit()
+        moved = cited.replace("`src/a.rs:3`, `:9`", "`src/a.rs#run`")
+        self.write(DOC, APPROVED + f"## 2. Decisions\n\n{moved}\n")
+        self.kept(text=moved)
+        self.assertEqual(self.problems("HEAD"), [])
+        self.kept(text=moved.replace("the shell", "the bar"))
+        self.assertTrue(any("is not listed at HEAD" in p for p in self.problems("HEAD")))
+
     def test_a_base_without_the_lists_is_noted(self):
         self.git(
             "rm",

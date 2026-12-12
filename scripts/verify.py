@@ -9190,6 +9190,15 @@ def refused_base_text(root, base, path):
     return shown.stdout
 
 
+def refused_cited(text):
+    """TEXT with each citation span, `path:N` or `path#name`, and each run of them that `, ` joins, as
+    one `@`: a kept entry whose sentence only placed its citations again, by line or by symbol
+    (#1278), is the entry the base lists."""
+    spans = re.sub(r"`([^`]+)`", lambda m: "`@`" if LINE_CITATION.fullmatch(m[1]) or SYMBOL_CITATION.fullmatch(m[1])
+                   else m[0], text)
+    return re.sub(r"`@`(?:, `@`)+", "`@`", spans)
+
+
 def refused_blank(text, tracked, pattern, cited=False):
     """TEXT as refused-names matches a kept entry: a symbol citation of a tracked file
     (`path#name`, as symbol-citations reads it) is read as a line citation of that file, and the
@@ -9328,7 +9337,7 @@ def refused_names_report(root=None, base=None, today=None):
         old_kept = refused_base_text(root, base, REFUSED_NAMES_KEPT)
         old_scope = refused_base_text(root, base, REFUSED_NAMES_SCOPE)
         before = None if old_allow is None else {(d, n): (r.split(), c) for d, n, r, c in parse_refused_allow(old_allow)}
-        kept_before = None if old_kept is None else {(d, n, t) for d, n, t, _ in parse_refused_kept(old_kept)}
+        kept_before = None if old_kept is None else {(d, n, refused_cited(t)) for d, n, t, _ in parse_refused_kept(old_kept)}
         scope_before = None if old_scope is None else {(k, v.lower()) for k, v in refused_scope_lines(parse_refused_scope(old_scope))}
     except ValueError as err:
         return problems + [f"{REFUSED_NAMES_ALLOW} or {REFUSED_NAMES_KEPT} at {base}: {err}"], notes
@@ -9348,7 +9357,7 @@ def refused_names_report(root=None, base=None, today=None):
         if count > was_count:
             problems.append(f"{REFUSED_NAMES_ALLOW}: {doc} {name}: count rose from {was_count} to {count}")
     for doc, name, text, _ in kept if kept_before is not None else []:
-        if (doc, name, text) not in kept_before:
+        if (doc, name, refused_cited(text)) not in kept_before:
             problems.append(f"{REFUSED_NAMES_KEPT}: {doc} {name} is not listed at {base}; the list only shrinks: {text}")
     for kind, value in refused_scope_lines(scope) if scope_before is not None else []:
         if (kind, value.lower()) not in scope_before:
