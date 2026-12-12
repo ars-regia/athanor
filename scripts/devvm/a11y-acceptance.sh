@@ -69,6 +69,7 @@ SCHEMA=org.gnome.desktop.a11y.applications
 KEY=screen-reader-enabled
 STAGES=(deploy key toggle restart confine score memory shortcut cleanup)
 REQUEST=200
+LOGGED=50
 RESPAWN=1000
 START=5
 STAGE=
@@ -76,6 +77,7 @@ ORIGINAL=
 CLEANED=0
 GREETD_OWN=/usr/share/athanor-system-config/greetd.toml
 GREETD_CHANGED=0
+OWN_SIGNED_IN=0
 
 # Runs a command as the session user, with the session's bus.
 in_session() {
@@ -296,20 +298,35 @@ seat_session_id() {
         awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { print $1 }'
 }
 
+# no_seat_session: the guest's sessions were listed, and none of the guest user is on seat0.
+no_seat_session() {
+    local list
+    list=$(guest_ssh loginctl list-sessions --no-legend) || return 1
+    ! awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { found = 1 } END { exit !found }' <<< "$list"
+}
+
 own_session() { in_session systemctl --user is-active --quiet athanor-sulphur.service; }
 key_is() { [[ $(key) == "$1" ]]; }
 
 # pressed: presses Super+Alt+S through keyboard_type.py, uploaded beside this helper, and
-# prints the guest's CLOCK_MONOTONIC, in microseconds, at the first key's press.
+# prints the guest's CLOCK_MONOTONIC, in microseconds, just before S's key-down, the event the
+# binding acts on (keyboard_type.py holds 30 ms after each earlier key-down).
 pressed() {
     guest_ssh "sudo python3 -I - @super+alt+s" << 'EOF'
 import sys, time
 sys.path.insert(0, "/var/tmp")
 import keyboard_type as kt
-plain = kt.press
-def press(*args, **kwargs):
-    print(time.monotonic_ns() // 1000, flush=True)
-    plain(*args, **kwargs)
+plain_press, plain_emit = kt.press, kt.emit
+def press(fd, codes, *args, **kwargs):
+    def emit(fd_, kind, code, value):
+        if kind == kt.EV_KEY and code == codes[-1] and value == 1:
+            print(time.monotonic_ns() // 1000, flush=True)
+        plain_emit(fd_, kind, code, value)
+    kt.emit = emit
+    try:
+        plain_press(fd, codes, *args, **kwargs)
+    finally:
+        kt.emit = plain_emit
 kt.press = press
 sys.exit(kt.main())
 EOF
@@ -328,15 +345,22 @@ flipped_after() {
 
 # key_units_gone: no transient unit of the key is loaded: each ended and was collected
 # (CollectMode=inactive-or-failed).
-key_units_gone() { [[ -z $(in_session "systemctl --user list-units --all --plain --no-legend '$KEY_UNITS'") ]]; }
+key_units_gone() {
+    local units
+    units=$(in_session "systemctl --user list-units --all --plain --no-legend '$KEY_UNITS'") || return 1
+    [[ -z $units ]]
+}
 
 # ended_well SINCE: the key's units since SINCE ended, and none failed. The user manager logs a
 # unit's successful end only at debug level, so success is the toggle's own line (logged only
 # when the write succeeded, before it exits 0) with no failure line of the manager.
 ended_well() {
+    local journal messages
     wait_until 5 key_units_gone || return 1
-    ! key_journal "$1" | jq -r 'select((.MESSAGE | type) == "string") | .MESSAGE' |
-        grep -qE 'Failed with result|Main process exited'
+    journal=$(key_journal "$1") || return 1
+    messages=$(jq -r 'select((.MESSAGE | type) == "string") | .MESSAGE' <<< "$journal") || return 1
+    grep -qF 'key flipped' <<< "$messages" || return 1
+    ! grep -qE 'Failed with result|Main process exited' <<< "$messages"
 }
 
 # orca_journal SINCE: orca.service's last lines since SINCE, in seconds, for a failure message.
@@ -358,10 +382,11 @@ stage_shortcut() {
     [[ -x $COMPOSITOR_BIN ]] ||
         fail "no $COMPOSITOR_BIN: run forge/test/shell/rig.sh cargo build --locked --release -p athanor-sulphur"
     greetd_initial "$OWN_SESSION"
+    OWN_SIGNED_IN=1
     id=$(seat_session_id)
     if [[ -n $id ]]; then
         guest_ssh sudo loginctl terminate-session "$id" || fail "the session $id could not be ended"
-        wait_until 30 eval '! seat_session' || fail "the session $id is still on seat0"
+        wait_until 30 no_seat_session || fail "the session $id is still on seat0"
     fi
     guest_ssh sudo rm -f /run/greetd.run || fail "greetd's runfile could not be removed"
     "$HERE/deploy.sh" --restart-session \
@@ -384,12 +409,17 @@ stage_shortcut() {
     wait_until 5 flipped_after "$press" "$since" > /dev/null ||
         fail "no \"key flipped\" in the journal of $KEY_UNITS after the first press"
     written=$(flipped_after "$press" "$since")
-    left=$(in_session systemctl --user show -P InactiveExitTimestampMonotonic orca.service)
-    # The journal's stamp follows the write, so the request can precede it by a little.
+    left=$(in_session systemctl --user show -P InactiveExitTimestampMonotonic orca.service) ||
+        fail "orca.service's InactiveExitTimestampMonotonic could not be read"
+    if ! [[ $left =~ ^[0-9]+$ ]] || ((left <= press)); then
+        fail "orca.service left inactive at '$left', not after the press at $press"
+    fi
+    # The journal's stamp follows the write, so the request can precede it by a little:
+    # LOGGED ms at most, the time the toggle takes to log once the write returns.
     requested=$(((left - written) / 1000))
     echo "Super+Alt+S: the key written $(((written - press) / 1000)) ms after the press; orca.service left inactive $requested ms after the write"
-    ((requested < REQUEST)) ||
-        fail "orca.service left inactive $requested ms after the key's write, not within $REQUEST ms"
+    ((requested >= -LOGGED && requested < REQUEST)) ||
+        fail "orca.service left inactive $requested ms after the key's write, not within -$LOGGED to $REQUEST ms"
     ended_well "$since" || fail "the first press's unit did not end successfully: $(key_journal "$since" | jq -r .MESSAGE)"
 
     [[ $(orca_state) == active ]] ||
@@ -422,6 +452,18 @@ stage_cleanup() {
     fi
     if [[ -n $ORIGINAL ]] && ! set_key "$ORIGINAL"; then
         failed+="${failed:+; }the key is not back to $ORIGINAL"
+    fi
+    # The other stages expect cosmic-comp's athanor-session, and start_session keeps any
+    # session it finds: the own compositor's session ends, and the greeter comes back.
+    if ((OWN_SIGNED_IN)); then
+        local id
+        if ! id=$(seat_session_id); then
+            failed+="${failed:+; }the guest's sessions could not be listed"
+        elif [[ -n $id ]] && ! guest_ssh sudo loginctl terminate-session "$id"; then
+            failed+="${failed:+; }the own compositor's session $id is still signed in"
+        elif ! wait_until 30 no_seat_session; then
+            failed+="${failed:+; }a session of $GUEST_USER is still on seat0"
+        fi
     fi
     [[ -z $failed ]] || fail "$failed"
 }
