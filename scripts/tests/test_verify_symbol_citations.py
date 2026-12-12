@@ -174,6 +174,10 @@ class Forms(unittest.TestCase):
         self.assertEqual(len(messages("- then `grant` at `:5`.", lines_kept={})), 1)
         self.assertEqual(messages("- then `grant` at `:5`."), [])
 
+    def test_a_run_id_is_no_line_number(self):
+        self.assertEqual(messages("The tag (`:37691917204`) names one build.", lines_kept={}), [])
+        self.assertEqual(len(messages("The line (`:12`) names one.", lines_kept={})), 1)
+
     def test_a_colour_is_no_citation(self):
         self.assertEqual(
             messages("`src/x.rs#grant` paints `#e62d42` and `#rrggbb`."), []
@@ -371,13 +375,12 @@ class Check(unittest.TestCase):
             result.problems,
         )
 
-    def test_the_line_form_waits_for_the_migration(self):
-        with mock.patch.object(verify, "CITATION_LINES_RETIRED", True):
-            retired = verify.check_symbol_citations()
-        self.assertTrue(
-            any("cites lines: cite a symbol" in p for p in retired.problems)
-        )
+    def test_the_documents_cite_by_symbol(self):
+        self.assertTrue(verify.CITATION_LINES_RETIRED)
         self.assertEqual(verify.check_symbol_citations().problems, [])
+        with mock.patch.object(verify, "CITATION_LINES_KEPT", {}):
+            problems = verify.check_symbol_citations().problems
+        self.assertTrue(any("cites lines: cite a symbol" in p for p in problems))
 
 
 class Signatures(unittest.TestCase):
