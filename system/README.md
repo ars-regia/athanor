@@ -97,14 +97,15 @@ loader it has (#1912). Nothing masks the unit: no drop-in, no condition on it an
 
    If fwupd offers no db update, the procedure stops here: the machine keeps its boot loader,
    and the firmware's vendor is the way on.
-3. **Apply the db update:**
+3. **Apply the db update alone,** naming its device: the identifier `fwupdmgr get-updates`
+   prints for the "UEFI CA" device.
 
    ```bash
-   fwupdmgr update
+   fwupdmgr update DEVICE-ID
    ```
 
-   If fwupd also offers the UEFI dbx update, do not apply it here: revocations take their own
-   decision. A refused KEK update is expected on some firmware, changes nothing and is not
+   A bare `fwupdmgr update` would also apply every other update fwupd offers, the UEFI dbx update
+   included. Leave dbx out here: revocations take their own decision. A refused KEK update is expected on some firmware, changes nothing and is not
    needed. On the reference laptop on 2026-12-12 the firmware refused the KEK update
    ("Permission denied" from efivarfs), and the db update alone was enough (#1912).
 4. **Restart.** With a TPM plus PIN keyslot, the boot asks for the passphrase or the recovery
