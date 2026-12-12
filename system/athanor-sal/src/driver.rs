@@ -4006,7 +4006,7 @@ fn by_id<T>(items: &[T], id: SurfaceId, id_of: impl Fn(&T) -> SurfaceId) -> Opti
 
 /// The longest token, in bytes, that xdg_activation_v1.activate carries.
 // Header 8, length 4, token, NUL and padding to 4, surface 4: at most the 4096 bytes of a message.
-const MAX_TOKEN_LEN: usize = 4096 - 8 - 4 - 4 - 1;
+pub const MAX_TOKEN_LEN: usize = 4096 - 8 - 4 - 4 - 1;
 
 /// Asks `activation` to raise `surface` with `token`: whether there were both to ask with and
 /// a token the request can carry. The request sends the token as a C string, and its

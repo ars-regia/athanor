@@ -14,9 +14,8 @@ pub const NAME: &str = "os.athanor.Settings1";
 pub const PATH: &str = "/os/athanor/Settings1";
 /// The key of `platform_data` that carries the caller's xdg-activation token (SE-Q9).
 pub const ACTIVATION_TOKEN: &str = "activation-token";
-/// The longest token kept, in bytes: the most one Wayland message carries, which Sal's
-/// `Shell::activate_window` refuses past anyway.
-const MAX_TOKEN: usize = 4096;
+/// The longest token kept, in bytes: the longest Sal's `Shell::activate_window` asks with.
+const MAX_TOKEN: usize = athanor_sal::driver::MAX_TOKEN_LEN;
 
 /// More `Show` calls than a person makes before the window draws once: a caller that sends
 /// more is told so, rather than growing the queue.
