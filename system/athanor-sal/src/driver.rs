@@ -5982,12 +5982,14 @@ mod tests {
     #[test]
     fn without_the_activation_global_the_action_runs_at_once() -> Result<(), Error> {
         let given = Given::default();
-        tokens_on(&[("wl_compositor", 4), ("wl_shm", 1)], true, |app, _, _| {
+        tokens_on(&[("wl_compositor", 4), ("wl_shm", 1)], true, |app, queue, _| {
             let into = std::rc::Rc::clone(&given);
             app.shell
                 .with_activation_token(move |token| into.borrow_mut().push(token));
             assert_eq!(*given.borrow(), [None]);
             assert!(app.shell.waiting.is_empty());
+            // Read what the compositor sent, which a close would otherwise reset.
+            queue.roundtrip(app)?;
             Ok(())
         })?;
         Ok(())
