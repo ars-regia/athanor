@@ -5,7 +5,7 @@
 //!
 //! The interactive overlay and the colour picker are drawn by the backend in Sal (PT2); until
 //! they are built, an interactive `Screenshot` and every `PickColor` answer 2 with a journal
-//! line, and the frontend's configuration routes the interface to no backend.
+//! line.
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
