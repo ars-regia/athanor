@@ -23,8 +23,10 @@ cannot be activated, FileChooser routed to none, which fails every Open and Save
 application (#144), the root greeter daemon of CVE-2026-25704 enabled, and the GSettings
 schema directory that does not compile or no longer yields the vendor defaults of the appearance
 store (#472): glib2's transfiletriggerin hides a failed glib-compile-schemas, which leaves every
-key of every schema invisible. That last check runs the image's own tools, so only on the
-running image's /.
+key of every schema invisible, and a font directory without a valid system cache, which
+fontconfig's scriptlets delete when SOURCE_DATE_EPOCH is set (system/Containerfile), so a program
+with no writable cache, such as the greeter, rescans every font at each start. The last two checks
+run the image's own tools, so only on the running image's /.
 """
 
 import configparser
@@ -123,6 +125,8 @@ SESSION_SERVICE_DIRS = (
 FILE_CHOOSER = "org.freedesktop.impl.portal.FileChooser"
 GREETER_DAEMON = "cosmic-greeter-daemon.service"
 SCHEMA_DIR = "/usr/share/glib-2.0/schemas"
+FONT_DIR = "/usr/share/fonts"
+FONT_CACHE_VALID = ": skipping, existing cache is valid: "
 # What 90_athanor-appearance.gschema.override, 90_athanor-network.gschema.override and
 # org.athanor.desktop.appearance.gschema.xml ship: (schema, key, the value gsettings prints).
 SCHEMA_DEFAULTS = (
@@ -563,6 +567,40 @@ def schema_problems(schema_dir=SCHEMA_DIR):
     return found
 
 
+def font_cache_problems(font_dir=FONT_DIR):
+    """Every directory under font_dir must be one that fc-cache, run in the C locale by a user who
+    cannot write the cache, as the greeter cannot, reports with a valid cache: root would write a
+    missing cache before reporting it valid, and an empty or reworded report leaves every
+    directory a finding."""
+    try:
+        run = subprocess.run(
+            ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups",
+             "fc-cache", "--system-only", "--verbose"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={"PATH": os.environ["PATH"], "HOME": "/nonexistent", "LC_ALL": "C"},
+        )
+    except OSError as e:
+        return [f"fc-cache cannot run in the image: {e}"]
+    if run.returncode:
+        return [f"fc-cache --system-only --verbose as nobody fails: {run.stderr.strip()}"]
+    valid = {
+        line.split(FONT_CACHE_VALID)[0]
+        for line in run.stdout.splitlines()
+        if FONT_CACHE_VALID in line
+    }
+    root = pathlib.Path(font_dir)
+    dirs = sorted(str(d) for d in (root, *root.rglob("*")) if d.is_dir())
+    if not dirs:
+        return [f"{font_dir} holds no font directory"]
+    return [
+        f"{d} has no valid system font cache: a program with no writable cache rescans it at each start"
+        for d in dirs
+        if d not in valid
+    ]
+
+
 def main(argv):
     if len(argv) > 2:
         print(__doc__, file=sys.stderr)
@@ -570,7 +608,7 @@ def main(argv):
     root = pathlib.Path(argv[1] if len(argv) == 2 else "/")
     found = problems(root)
     if root.resolve() == pathlib.Path("/"):
-        found += schema_problems()
+        found += schema_problems() + font_cache_problems()
     for line in found:
         print(line, file=sys.stderr)
     return 1 if found else 0

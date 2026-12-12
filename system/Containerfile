@@ -339,6 +339,24 @@ RUN for pkg in greenboot greenboot-default-health-checks; do \
     systemd-tmpfiles --cat-config \
         | grep -xF 'L+ /etc/greenboot/greenboot.conf - - - - /usr/share/athanor-system-config/greenboot.conf' > /dev/null
 
+# The system font cache, after the last install. fontconfig's file triggers run fc-cache -s in
+# each transaction that adds or removes font files, but with SOURCE_DATE_EPOCH it records the epoch
+# as each directory's time and its clean-up compares the directory's real time: it deletes the
+# cache of every directory newer than the epoch and exits 0. Without a cache, a program with no
+# writable cache directory, such as the greeter in its sandbox, rescans every font at each start.
+# The font directories take the epoch, as --timestamp gives them in the layer, so the cache is
+# valid in the container; ostree then sets every time to 0, which fontconfig accepts for any cache.
+# The step fails unless a second run, as a user who cannot write the cache, as the greeter cannot,
+# reports every font directory's cache valid: root would write a missing cache before reporting it
+# valid, and an empty or reworded report fails (forge/scripts/check_image_session.py does the same).
+RUN export LC_ALL=C && \
+    find /usr/share/fonts -type d -exec touch -d "@${SOURCE_DATE_EPOCH}" {} + && \
+    fc-cache --system-only --really-force && \
+    valid=$(setpriv --reuid=65534 --regid=65534 --clear-groups env -i PATH=/usr/bin HOME=/nonexistent LC_ALL=C \
+        fc-cache --system-only --verbose | sed -n 's/: skipping, existing cache is valid: .*//p' | sort) && \
+    missing=$(find /usr/share/fonts -type d | sort | comm -23 - <(printf '%s\n' "$valid")) && \
+    if [ -n "$missing" ]; then echo "font directories without a valid cache: $missing" >&2; exit 1; fi
+
 # The last step of the system stage, before the rechunk: the build state, and the repository
 # metadata of the installs that run without a cache mount.
 ARG BUILD_STATE
