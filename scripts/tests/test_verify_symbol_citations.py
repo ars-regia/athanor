@@ -342,6 +342,13 @@ class Kinds(unittest.TestCase):
         self.assertEqual(len(messages("In AB2, `docs/other.md#AB1`.")), 1)
         self.assertEqual(messages("The Archives row of `docs/other.md#archives`."), [])
 
+    def test_a_repeated_heading_takes_github_s_numbered_anchor(self):
+        extra = {"docs/r.md": "# R\n\n## Bar\n\nalpha\n\n## Counts\n\n### Bar\n\nbeta\n\n### Bar\n\ngamma\n"}
+        self.assertEqual(lines("docs/r.md", "bar", extra), [(3, 5)])
+        self.assertEqual(lines("docs/r.md", "bar-1", extra), [(9, 11)])
+        self.assertEqual(lines("docs/r.md", "bar-2", extra), [(13, 15)])
+        self.assertEqual(messages("The `alpha` row of `docs/r.md#bar`.", extra), [])
+
 
 class Check(unittest.TestCase):
     def test_a_kept_file_that_no_citation_cites_fails(self):

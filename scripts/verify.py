@@ -7756,7 +7756,8 @@ def markdown_slug(heading):
 def markdown_definitions(rows):
     """The sections of a markdown document: a `**SH3.` section, to the next such line or heading of
     level 1 to 3 (as section_lines reads it), spelled by its id; and a heading, to the next heading
-    of its level or above, spelled by its GitHub anchor and by the id it starts with (`CT3.`). Lines
+    of its level or above, spelled by its GitHub anchor and by the id it starts with (`CT3.`). A
+    repeated anchor takes GitHub's suffix, `-1` on its second heading, `-2` on its third. Lines
     in a fenced block are no heading."""
     heads, fenced = [], False
     for n, row in enumerate(rows, 1):
@@ -7764,10 +7765,12 @@ def markdown_definitions(rows):
             fenced = not fenced
         elif not fenced and (m := MARKDOWN_HEADING.fullmatch(row)):
             heads.append((n, len(m.group(1)), m.group(2)))
-    out = []
+    out, slugs = [], collections.Counter()
     for i, (n, level, title) in enumerate(heads):
         end = next((h - 1 for h, lv, _ in heads[i + 1:] if lv <= level), len(rows))
-        names = {markdown_slug(title)}
+        slug = markdown_slug(title)
+        names = {f"{slug}-{slugs[slug]}" if slugs[slug] else slug}
+        slugs[slug] += 1
         if (m := re.match(r"([A-Z]{1,4}\d+[a-z]?)\.", title)):
             names.add(m.group(1))
         out.append((names, n, end))
