@@ -38,7 +38,7 @@ fn run(id: &str) -> Result<Value, String> {
     glib::MainContext::default().spawn_local({
         let launched = launched.clone();
         async move {
-            let result = client.launch(&app).await.map_err(|e| e.to_string());
+            let result = client.launch(&app, None).await.map_err(|e| e.to_string());
             launched.replace(Some(result));
         }
     });

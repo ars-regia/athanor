@@ -157,7 +157,7 @@ async fn step(
         "launch" => {
             let id = arg()?;
             let app = gio_unix::DesktopAppInfo::new(&id).ok_or(format!("no desktop entry {id}"))?;
-            let unit = client.launch(&app).await.map_err(|e| error(&e))?;
+            let unit = client.launch(&app, None).await.map_err(|e| error(&e))?;
             println!("{}", json!({"launched": unit}));
         }
         "open" => {
@@ -167,7 +167,7 @@ async fn step(
                 "workspaces" => Opener::Workspaces,
                 other => return Err(format!("no opener named {other}")),
             };
-            client.open(opener).await.map_err(|e| error(&e))?;
+            client.open(opener, None).await.map_err(|e| error(&e))?;
             println!("{}", json!({"opened": format!("{opener:?}")}));
         }
         other => return Err(format!("no step named {other}")),

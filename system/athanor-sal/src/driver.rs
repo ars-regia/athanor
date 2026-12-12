@@ -374,7 +374,9 @@ pub trait Application {
     fn finished(&mut self, _shell: &mut Shell) {}
 
     /// The compositor's token for the request [`Shell::request_activation_token`] numbered
-    /// `request`.
+    /// `request`. A token asked for by [`Shell::with_activation_token`] goes to its own closure
+    /// instead, and one that comes after its wait ran out comes here, under a number this
+    /// application was never given.
     fn activation_token(&mut self, _shell: &mut Shell, _request: u64, _token: String) {}
 
     /// [`Shell::keyboard_layout`] changed: the compositor switched the layout group, or sent a
@@ -461,6 +463,8 @@ fn new_app(
         // Optional: without it, an application this one starts gets no token.
         activation: ActivationState::bind(globals, qh).ok(),
         next_token: 0,
+        waiting: Vec::new(),
+        loop_handle: loop_handle.clone(),
         input_surface: None,
         keyboard: None,
     };
@@ -736,11 +740,23 @@ pub struct Shell {
     /// xdg_activation_v1, and the number of the next token asked for.
     activation: Option<ActivationState>,
     next_token: u64,
+    /// The requests of [`Shell::with_activation_token`] the compositor has not answered yet,
+    /// each with what runs with its token.
+    waiting: Vec<(u64, TokenThen)>,
+    /// The driver's event loop, which ends the wait of [`Shell::with_activation_token`].
+    loop_handle: LoopHandle<'static, App>,
     /// The surface of the last press of a button or a key, whose serial `grab` keeps.
     input_surface: Option<SurfaceId>,
     /// The seat's keyboard, while the seat has one ([`Shell::wl_keyboard`]).
     keyboard: Option<wl_keyboard::WlKeyboard>,
 }
+
+/// What [`Shell::with_activation_token`] runs with the token the compositor gives.
+type TokenThen = Box<dyn FnOnce(Option<String>)>;
+
+/// How long [`Shell::with_activation_token`] waits for the compositor's token. A compositor
+/// answers at once; one that has not by then is taken never to.
+const TOKEN_WAIT: Duration = Duration::from_secs(1);
 
 impl Shell {
     /// The surface and the serial of the last press of a button or a key, after it ended too:
@@ -783,6 +799,40 @@ impl Shell {
             },
         );
         Some(request)
+    }
+
+    /// Asks the compositor for an xdg-activation-v1 token naming the surface and the serial of
+    /// the last press ([`Shell::last_input`]), and runs `then` with it once the compositor
+    /// answers: the token a launch that the press started hands the application it starts, so
+    /// that its window takes the focus (doc_bar.md BR2). Without the global, `then` runs at
+    /// once with `None`, and with `None` too after a second without an answer, so that the
+    /// action still happens, its window without the focus. The compositor decides whether the
+    /// token activates anything.
+    pub fn with_activation_token(&mut self, then: impl FnOnce(Option<String>) + 'static) {
+        let input = self.last_input();
+        let surface = input.map(|(surface, _)| surface);
+        let Some(request) = self.request_activation_token(surface, input.map(|(_, s)| s)) else {
+            return then(None);
+        };
+        self.waiting.push((request, Box::new(then)));
+        let timer = Timer::from_duration(TOKEN_WAIT);
+        let inserted = self
+            .loop_handle
+            .insert_source(timer, move |_, _, app: &mut App| {
+                if let Some(then) = app.shell.take_waiting(request) {
+                    then(None);
+                }
+                TimeoutAction::Drop
+            });
+        if let Err(error) = inserted {
+            self.fail(error.error.to_string().into());
+        }
+    }
+
+    /// What waits for the token of `request`, which no longer waits.
+    fn take_waiting(&mut self, request: u64) -> Option<TokenThen> {
+        let at = self.waiting.iter().position(|(asked, _)| *asked == request)?;
+        Some(self.waiting.remove(at).1)
     }
 
     /// The surfaces open, in the order they were opened.
@@ -3979,8 +4029,12 @@ impl TokenHandler for App {
     type RequestUdata = u64;
 
     fn new_token(&mut self, token: String, data: &RequestData<u64>) {
-        self.application
-            .activation_token(&mut self.shell, data.udata, token);
+        match self.shell.take_waiting(data.udata) {
+            Some(then) => then(Some(token)),
+            None => self
+                .application
+                .activation_token(&mut self.shell, data.udata, token),
+        }
     }
 }
 
@@ -5465,16 +5519,29 @@ mod tests {
 
     /// A compositor on `server` that offers `globals`, each an interface and its version,
     /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away once the
-    /// client has asked for it, and returns the requests it read once the client closed
-    /// the connection: closing it any earlier would fail a flush the client still makes.
+    /// client has asked for it, answers each xdg-activation token request with `token-<n>`,
+    /// `n` counting from 0, and returns the requests it read once the client closed the
+    /// connection: closing it any earlier would fail a flush the client still makes.
     fn compositor(
+        server: UnixStream,
+        globals: &'static [(&'static str, u32)],
+    ) -> std::thread::JoinHandle<std::io::Result<Vec<Request>>> {
+        compositor_answering(server, globals, true)
+    }
+
+    /// [`compositor`], which answers no token request unless `answer` says so.
+    fn compositor_answering(
         mut server: UnixStream,
         globals: &'static [(&'static str, u32)],
+        answer: bool,
     ) -> std::thread::JoinHandle<std::io::Result<Vec<Request>>> {
         std::thread::spawn(move || {
             let mut requests = Vec::new();
             let mut registry = 0;
             let mut seat = 0;
+            let mut activation = 0;
+            let mut tokens = Vec::new();
+            let mut answered = 0;
             loop {
                 let mut header = [0; 8];
                 match server.read_exact(&mut header) {
@@ -5530,6 +5597,23 @@ mod tests {
                         let mut out = message(new_id, 3, &key);
                         out.extend(message(seat, 0, &0u32.to_ne_bytes()));
                         server.write_all(&out)?;
+                    }
+                    // wl_registry.bind of xdg_activation_v1: its id, the last word.
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..26) == Some(b"xdg_activation_v1\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        activation = id.unwrap_or(0);
+                    }
+                    // xdg_activation_v1.get_activation_token: a token request, answered at its
+                    // commit.
+                    (object, 1) if activation != 0 && object == activation => tokens.push(new_id),
+                    // xdg_activation_token_v1.commit: xdg_activation_token_v1.done.
+                    (object, 3) if answer && tokens.contains(&object) => {
+                        let token = string(&format!("token-{answered}"));
+                        answered += 1;
+                        server.write_all(&message(object, 0, &token))?;
                     }
                     _ => {}
                 }
@@ -5786,6 +5870,128 @@ mod tests {
         conn.flush()?;
         drop(conn);
         thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// An application that records the tokens [`Application::activation_token`] is handed.
+    struct Tokens(std::rc::Rc<std::cell::RefCell<Vec<(u64, String)>>>);
+
+    impl Application for Tokens {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+
+        fn activation_token(&mut self, _: &mut Shell, request: u64, token: String) {
+            self.0.borrow_mut().push((request, token));
+        }
+    }
+
+    /// The globals the driver needs, and xdg_activation_v1.
+    const TOKENS: &[(&str, u32)] = &[
+        ("wl_compositor", 4),
+        ("wl_shm", 1),
+        ("xdg_activation_v1", 1),
+    ];
+
+    /// Runs `act` on the driver's state, its queue and its event loop, on a [`compositor`] that
+    /// offers `offered` and answers token requests when `answer` says so, with a [`Tokens`]
+    /// application: what it was handed.
+    fn tokens_on(
+        offered: &'static [(&'static str, u32)],
+        answer: bool,
+        act: impl FnOnce(
+            &mut App,
+            &mut wayland_client::EventQueue<App>,
+            &mut EventLoop<'static, App>,
+        ) -> Result<(), Error>,
+    ) -> Result<Vec<(u64, String)>, Error> {
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor_answering(server, offered, answer);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let mut event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let handed = std::rc::Rc::default();
+        let tokens = Tokens(std::rc::Rc::clone(&handed));
+        let mut app = new_app(
+            Box::new(tokens),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        act(&mut app, &mut queue, &mut event_loop)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(handed.take())
+    }
+
+    /// The tokens a [`Shell::with_activation_token`] closure is given, in order.
+    type Given = std::rc::Rc<std::cell::RefCell<Vec<Option<String>>>>;
+
+    /// #1878: the token asked for by [`Shell::with_activation_token`] goes to its closure once
+    /// the compositor answers, and the token of [`Shell::request_activation_token`] to
+    /// [`Application::activation_token`], under its number.
+    #[test]
+    fn an_answered_token_goes_to_its_closure_and_the_applications_to_it() -> Result<(), Error> {
+        let given = Given::default();
+        let handed = tokens_on(TOKENS, true, |app, queue, _| {
+            let into = std::rc::Rc::clone(&given);
+            app.shell
+                .with_activation_token(move |token| into.borrow_mut().push(token));
+            let request = app.shell.request_activation_token(None, None);
+            assert_eq!(request, Some(1), "the second request asked for");
+            assert!(given.borrow().is_empty(), "nothing before the compositor answers");
+            queue.roundtrip(app)?;
+            assert!(app.shell.waiting.is_empty(), "nothing waits once answered");
+            Ok(())
+        })?;
+        assert_eq!(*given.borrow(), [Some("token-0".to_owned())]);
+        assert_eq!(handed, [(1, "token-1".to_owned())]);
+        Ok(())
+    }
+
+    /// #1878: a compositor that never answers still lets the action happen, without a token,
+    /// once [`TOKEN_WAIT`] has passed, and leaves nothing waiting.
+    #[test]
+    fn an_unanswered_token_lets_the_action_go_on_without_one() -> Result<(), Error> {
+        let given = Given::default();
+        let handed = tokens_on(TOKENS, false, |app, queue, event_loop| {
+            let into = std::rc::Rc::clone(&given);
+            app.shell
+                .with_activation_token(move |token| into.borrow_mut().push(token));
+            queue.roundtrip(app)?;
+            assert!(given.borrow().is_empty(), "nothing before the wait runs out");
+            let start = Instant::now();
+            while given.borrow().is_empty() && start.elapsed() < TOKEN_WAIT * 5 {
+                event_loop.dispatch(Some(Duration::from_millis(50)), app)?;
+            }
+            assert!(start.elapsed() >= TOKEN_WAIT / 2, "not before the wait");
+            assert!(app.shell.waiting.is_empty(), "nothing waits once the wait ran out");
+            Ok(())
+        })?;
+        assert_eq!(*given.borrow(), [None]);
+        assert!(handed.is_empty());
+        Ok(())
+    }
+
+    /// #1878: without xdg_activation_v1 the closure runs at once, without a token.
+    #[test]
+    fn without_the_activation_global_the_action_runs_at_once() -> Result<(), Error> {
+        let given = Given::default();
+        tokens_on(&[("wl_compositor", 4), ("wl_shm", 1)], true, |app, queue, _| {
+            let into = std::rc::Rc::clone(&given);
+            app.shell
+                .with_activation_token(move |token| into.borrow_mut().push(token));
+            assert_eq!(*given.borrow(), [None]);
+            assert!(app.shell.waiting.is_empty());
+            // Read what the compositor sent, which a close would otherwise reset.
+            queue.roundtrip(app)?;
+            Ok(())
+        })?;
         Ok(())
     }
 

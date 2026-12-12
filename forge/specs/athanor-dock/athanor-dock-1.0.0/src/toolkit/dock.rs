@@ -682,9 +682,9 @@ impl Dock {
         }
     }
 
-    fn open(&self, opener: Opener) {
+    fn open(&self, shell: &mut Shell, opener: Opener) {
         if let Some(client) = &self.client {
-            row::open(client, opener);
+            row::open(shell, client, opener);
         }
     }
 
@@ -695,7 +695,7 @@ impl Dock {
         ) else {
             return;
         };
-        if let Press::Menu = row::press(&client, state, APP) {
+        if let Press::Menu = row::press(shell, &client, state, APP) {
             self.open_menu(shell, surface, button);
         }
     }
@@ -759,12 +759,13 @@ impl Dock {
     }
 
     fn menu_act(&mut self, shell: &mut Shell, act: row::MenuAct) {
+        // Before the menu closes: a launch's token names the press on it, which
+        // Shell::last_input forgets once its surface is gone.
+        if let Some(client) = &self.client {
+            row::menu_act(shell, client, &self.favorites, act, APP);
+            self.stale = true;
+        }
         self.close_menu(shell);
-        let Some(client) = &self.client else {
-            return;
-        };
-        row::menu_act(client, &self.favorites, act, APP);
-        self.stale = true;
     }
 
     /// The desktop id of a pinned entry's button.
@@ -842,7 +843,7 @@ impl Application for Dock {
         };
         match event {
             Event::Clicked(button) => match out.act(button) {
-                Some(opener) => self.open(opener),
+                Some(opener) => self.open(shell, opener),
                 None => self.press(shell, surface, button),
             },
             Event::ContextMenu(button) => {

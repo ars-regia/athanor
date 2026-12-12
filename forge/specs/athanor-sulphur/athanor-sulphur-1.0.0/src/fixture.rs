@@ -6603,6 +6603,63 @@ fn a_click_on_a_bar_without_the_keyboard_grants_a_token() {
     run.stop();
 }
 
+/// A window of a new client whose toplevel is made and, with `token`, activated before its
+/// first buffer, as a toolkit started with `XDG_ACTIVATION_TOKEN` presents it; the surface,
+/// once the window is placed.
+fn started_window(run: &mut Running, token: Option<String>) -> WlSurface {
+    let mut app = Local::connect(run, None);
+    let compositor: wl_compositor::WlCompositor = app.bind(4);
+    let shm: wl_shm::WlShm = app.bind(1);
+    let wm_base: xdg_wm_base::XdgWmBase = app.bind(1);
+    let qh = app.queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
+    let _toplevel = xdg.get_toplevel(&qh, ());
+    surface.commit();
+    if let Some(token) = token {
+        let activation: xdg_activation_v1::XdgActivationV1 = app.bind(1);
+        activation.activate(token, &surface);
+    }
+    let serial = app.first_configure(run, &xdg);
+    xdg.ack_configure(serial);
+    let (buffer, _) = app.buffer(&shm, WIDTH, HEIGHT, [0, 0, 0, 255]);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    let id = app.id.clone().expect("an id");
+    app.pump(run, "the window is placed", |_, state| {
+        state
+            .space
+            .elements()
+            .any(|window| owned_by(window, &id) && !window.geometry().is_empty())
+    });
+    surface_of(&window_of(run, &id))
+}
+
+/// An application started from a click on the bar takes the keyboard from the window that
+/// holds it with the token the click granted, presented before its window's first buffer
+/// (doc_bar.md BR2.4, #1878); without the token its window is placed under the one typed into.
+#[test]
+fn a_token_presented_before_the_first_buffer_gives_the_started_window_the_keyboard() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    let mut other = Local::connect(&mut run, None);
+    other.toplevel(&mut run);
+    let held = keyboard_focus(&run);
+
+    started_window(&mut run, None);
+    assert_eq!(keyboard_focus(&run), held, "without a token the keyboard stays");
+    let serial = click_bar(&mut run, &bar);
+    let token = run.activation_token(&mut bar, serial);
+    let started = started_window(&mut run, Some(token));
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(started),
+        "the started window has the keyboard"
+    );
+    run.stop();
+}
+
 /// While the session is locked no client gets a token, not even the locker, which holds the
 /// keyboard on its lock surface and names its own enter serial: only the lock refuses it (L14).
 #[test]
