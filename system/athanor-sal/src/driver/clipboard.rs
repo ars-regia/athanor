@@ -700,12 +700,20 @@ mod tests {
 
     /// A paste of several reads is read into the one buffer of the bound it started with.
     #[test]
-    fn a_paste_is_read_into_one_buffer_that_never_grows() -> io::Result<()> {
+    fn a_paste_is_read_into_one_buffer_that_never_grows() -> Result<(), Box<dyn Error>> {
         let (reader, mut writer) = io::pipe()?;
         let text = "x".repeat(3 * PIPE_BUF + 1);
-        writer.write_all(text.as_bytes())?;
-        drop(writer);
-        let read = read_all(reader);
+        // The owner writes from a thread of its own, as from its own process: a new pipe holds
+        // only two pages once the user's pipes pass fs.pipe-user-pages-soft (#1887).
+        let written = text.clone();
+        let owner = thread::spawn(move || writer.write_all(written.as_bytes()));
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || sender.send(read_all(reader)));
+        // A pipe that blocks fails the test here instead of hanging it.
+        let read = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|e| format!("the paste was not read within 10 s: {e}"))?;
+        owner.join().map_err(|_| "the owner's thread panicked")??;
         assert_eq!(read.as_ref().map(String::len), Ok(text.len()));
         assert_eq!(read.map(|text| text.capacity()), Ok(READ_MAX));
         Ok(())
