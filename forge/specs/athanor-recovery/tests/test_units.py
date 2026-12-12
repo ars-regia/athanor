@@ -14,8 +14,16 @@ UNITS = SOURCES / "usr/lib/systemd/system"
 SPEC = (PACKAGE / "athanor-recovery.spec").read_text()
 
 
-def directives(path):
-    return [line.strip() for line in path.read_text().splitlines() if "=" in line and not line.lstrip().startswith("#")]
+def directives(path, section=None):
+    """The unit file's directives, or only those under `[section]` when one is named."""
+    lines, current = [], None
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+        elif "=" in line and not line.startswith("#") and section in (None, current):
+            lines.append(line)
+    return lines
 
 
 class Trigger(unittest.TestCase):
@@ -138,12 +146,44 @@ class WriteNotice(unittest.TestCase):
 
 
 class GreenbootOrder(unittest.TestCase):
+    DROP_IN = UNITS / "greenboot-healthcheck.service.d/recovery-order.conf"
+    UNIT = pathlib.Path("/usr/lib/systemd/system/greenboot-healthcheck.service")
+
     def test_the_targets_start_the_health_check_without_waiting_for_it(self):
-        lines = directives(UNITS / "greenboot-healthcheck.service.d/recovery-order.conf")
+        lines = directives(self.DROP_IN, "Unit")
+        self.assertEqual(lines, directives(self.DROP_IN), "every line sits under [Unit]")
         self.assertIn("DefaultDependencies=no", lines)
         # A service's own default dependencies, restored (systemd.service(5)).
         for line in ("Requires=sysinit.target", "After=sysinit.target basic.target", "Conflicts=shutdown.target", "Before=shutdown.target"):
             self.assertIn(line, lines)
+
+    def test_it_orders_the_check_against_neither_boot_target(self):
+        for line in directives(self.DROP_IN):
+            if line.startswith(("After=", "Before=")):
+                for target in ("multi-user.target", "graphical.target"):
+                    self.assertNotIn(target, line.split("=", 1)[1].split())
+
+    def test_systemd_loads_the_unit_with_the_drop_in_cleanly(self):
+        # greenboot's unit comes from the upstream archive, not this repository: the host's copy
+        # stands in, and the test is skipped where greenboot or systemd-analyze is absent.
+        if not self.UNIT.is_file() or shutil.which("systemd-analyze") is None:
+            self.skipTest("needs greenboot's unit and systemd-analyze on the host")
+        with tempfile.TemporaryDirectory() as root:
+            units = pathlib.Path(root, "usr/lib/systemd/system")
+            (units / "greenboot-healthcheck.service.d").mkdir(parents=True)
+            shutil.copy(self.UNIT, units)
+            shutil.copy(self.DROP_IN, units / "greenboot-healthcheck.service.d")
+            program = pathlib.Path(root, "usr/libexec/greenboot/greenboot")
+            program.parent.mkdir(parents=True)
+            program.write_text("#!/bin/sh\n")
+            program.chmod(0o755)
+            result = subprocess.run(
+                ["systemd-analyze", "verify", "--man=no", f"--root={root}", "greenboot-healthcheck.service"],
+                capture_output=True,
+                text=True,
+            )
+        # verify exits 0 on a directive it ignores, so its warnings are read too.
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
 
 class Preset(unittest.TestCase):
