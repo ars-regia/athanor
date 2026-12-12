@@ -378,6 +378,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-a11y"
+version = "1.0.0"
+dependencies = [
+ "athanor-unit",
+ "gio",
+ "glib",
+ "tokio",
+ "tracing",
+ "zbus 6.2.1",
+]
+
+[[package]]
 name = "athanor-apps"
 version = "1.0.0"
 dependencies = [

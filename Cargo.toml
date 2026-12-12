@@ -35,6 +35,7 @@ members = [
   "system/athanor-auth",
   "system/athanor-edid",
   "system/athanor-idle",
+  "system/athanor-a11y",
   "system/athanor-preferences-import",
   "system/athanor-state-migrate",
   "system/athanor-sessiond",

@@ -1,6 +1,7 @@
 # Missing documentation comments per library crate: the hits of rustc's missing_docs lint
 # (verify.py missing-docs, #1722). Measured on 2026-12-06 in the shell rig with
 # `--force-warn missing_docs`. A line only goes down; a new library crate adds its own.
+athanor-a11y 0
 athanor-apps 35
 athanor-auth 30
 athanor-bar 171

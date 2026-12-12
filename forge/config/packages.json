@@ -15,6 +15,7 @@
     "layout-chooser",
     "shelld",
     "idle",
+    "a11y",
     "preferences-import",
     "state-migrate",
     "wallpaper",
@@ -71,6 +72,7 @@
     "layout-chooser",
     "shelld",
     "idle",
+    "a11y",
     "preferences-import",
     "state-migrate",
     "wallpaper",
@@ -133,7 +135,11 @@
     "qemu-ui-spice-core",
     "squashfuse",
     "upower",
-    "libwayland-client"
+    "libwayland-client",
+    "orca",
+    "speech-dispatcher",
+    "speech-dispatcher-espeak-ng",
+    "espeak-ng"
   ],
   "upstream_desktop": [
     "cosmic-app-library",
