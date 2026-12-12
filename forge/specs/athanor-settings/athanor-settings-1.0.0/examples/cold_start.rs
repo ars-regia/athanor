@@ -17,7 +17,7 @@ fn main() -> ExitCode {
         Registry::new(),
         look::look(&Appearance::read()),
         i18n::is_rtl(),
-        First::Show(Target::Landing),
+        First::Show(Target::Landing, None),
         Default::default(),
         Default::default(),
         None,
