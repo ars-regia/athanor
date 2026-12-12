@@ -13,7 +13,8 @@
 # - granted: with the caller's `screenshot` permission `yes`, a request answers 0 with the URI
 #   of a new PNG beneath the backend's runtime directory.
 # - denied: with it `no`, a request answers 2 and no new PNG appears.
-# - interactive: an interactive request answers 2 (no overlay yet) and no new PNG appears.
+# - interactive: with the permission `yes`, an interactive request answers 2 (no overlay yet),
+#   the backend logs its refusal, and no new PNG appears.
 # - direct: the backend's Screenshot called by a peer that is not the frontend, with
 #   permission_store_checked set, is refused with AccessDenied and no new PNG appears.
 # - cleanup: the caller's permission back to its value before the run, and greetd's
@@ -44,8 +45,7 @@ PROBE=portal_screenshot.py
 # Where xdg-desktop-portal looks before /usr/share for its configuration (portals.conf(5); the
 # cosmic-defaults directory is prepended to XDG_DATA_DIRS by 60-athanor-cosmic-defaults.conf).
 # shellcheck disable=SC2088 # the tilde is expanded by the guest's shell
-CONF_DIRS='~/.config/xdg-desktop-portal /etc/xdg/xdg-desktop-portal /etc/xdg-desktop-portal '\
-'/usr/share/athanor/cosmic-defaults/xdg-desktop-portal /usr/local/share/xdg-desktop-portal'
+CONF_DIRS='~/.config/xdg-desktop-portal /etc/xdg/xdg-desktop-portal /etc/xdg-desktop-portal ''/usr/share/athanor/cosmic-defaults/xdg-desktop-portal /usr/local/share/xdg-desktop-portal'
 STAGES=(deploy granted denied interactive direct cleanup)
 STAGE=
 ORIGINAL=
@@ -107,6 +107,16 @@ pngs() {
     in_session 'd=$XDG_RUNTIME_DIR/xdg-desktop-portal-athanor; if [ -d "$d" ]; then find "$d" -maxdepth 1 -name "*.png" -printf "%f\n" | sort; fi'
 }
 
+# The cursor of the user's journal now, from which since() reads what follows.
+cursor() {
+    in_session journalctl --user -n 1 -o export | sed -n 's/^__CURSOR=//p' | grep .
+}
+
+# since UNIT CURSOR: the messages UNIT logged after CURSOR.
+since() {
+    in_session journalctl --user -u "$1" -o cat --no-pager "--after-cursor=$(printf %q "$2")"
+}
+
 # no_new_png BEFORE: no PNG is listed now that BEFORE did not list.
 no_new_png() {
     local new
@@ -115,11 +125,10 @@ no_new_png() {
 }
 
 stage_deploy() {
-    local found
+    local found mark fallbacks
     [[ -x $BIN ]] || fail "$BIN is missing: build it in the rig first"
     guest_ssh "grep -q '^/usr/libexec/xdg-desktop-portal-athanor xdg-desktop-portal-athanor.service ' $ALLOW_LIST" ||
         fail "$ALLOW_LIST has no line for the backend: the image predates #1559"
-    # shellcheck disable=SC2016 # expanded by the guest's shell
     found=$(guest_ssh "for d in $CONF_DIRS; do for n in athanor-portals.conf cosmic-portals.conf portals.conf; do if [ -e \"\$d/\$n\" ]; then echo \"\$d/\$n\"; fi; done; done")
     [[ -z $found ]] || fail "a portals.conf takes precedence over the shipped one: $found"
     "$HERE/deploy.sh" \
@@ -127,9 +136,17 @@ stage_deploy() {
         "$SOURCES/athanor-portals.conf:/usr/share/xdg-desktop-portal/athanor-portals.conf" \
         "$SOURCES/athanor.portal:/usr/share/xdg-desktop-portal/portals/athanor.portal" ||
         fail "deploy.sh failed"
+    mark=$(cursor) || fail "the user journal's cursor could not be read"
     in_session "systemctl --user stop xdg-desktop-portal-athanor.service && systemctl --user restart xdg-desktop-portal.service" ||
         fail "the portal units did not restart"
     echo "frontend: $(guest_ssh rpm -q xdg-desktop-portal)"
+    # Criterion 3 (acceptance 1): the frontend chose every backend from athanor-portals.conf.
+    # It resolves the backends at its start; the wait lets its warnings reach the journal.
+    sleep 3
+    fallbacks=$(since xdg-desktop-portal.service "$mark" | awk '/last-resort fallback|UseIn/ { n++ } END { print n + 0 }') ||
+        fail "the frontend's journal since its restart could not be read"
+    echo "criterion 3: $fallbacks last-resort fallback or UseIn lines in the frontend's journal since its restart"
+    ((fallbacks == 0)) || fail "the frontend chose a backend outside athanor-portals.conf: $(since xdg-desktop-portal.service "$mark" | grep -E 'last-resort fallback|UseIn')"
 }
 
 stage_granted() {
@@ -155,12 +172,22 @@ stage_denied() {
     no_new_png "$before"
 }
 
+# With the permission granted, so that the 2 cannot be the frontend's refusal: 1.22.1 checks the
+# permission only for a non-interactive request (screenshot.c, handle_screenshot_in_thread_func),
+# and the backend's journal line proves the answer is its own (screenshot.rs, Mode::Interactive).
 stage_interactive() {
-    local before reply
+    local before reply mark refused
+    probe perm-set yes || fail "the permission could not be set to yes"
     before=$(pngs)
+    mark=$(cursor) || fail "the user journal's cursor could not be read"
     reply=$(probe shot-interactive) || fail "the request through the frontend got no answer"
     echo "interactive: $reply"
     [[ ${reply%% *} == 2 ]] || fail "answered $reply, not 2"
+    sleep 1 # journald stores the line after the backend has answered
+    refused=$(since xdg-desktop-portal-athanor.service "$mark" | awk '/an interactive Screenshot is refused/ { n++ } END { print n + 0 }') ||
+        fail "the backend's journal since the request could not be read"
+    echo "interactive: $refused backend journal lines \"an interactive Screenshot is refused\" since the request"
+    ((refused == 1)) || fail "the backend logged $refused refusals of an interactive Screenshot, not 1: the 2 is not the backend's"
     no_new_png "$before"
 }
 
