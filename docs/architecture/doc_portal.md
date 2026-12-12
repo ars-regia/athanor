@@ -248,7 +248,7 @@ Applied with the approval of this document. Requests met, by the rule that made 
 - `doc_files.md` FM17 (`#FM17`, `#3-changes-to-other-documents`); and its Context (`#1-context`): the chooser of PT7 reuses `athanor-files-view` within the confinement of PT3, and replaces the `athanor-shell-rs` chooser.
 - `doc_disks.md` DK14 (`#DK14`, `#DK16`): images are picked through PT7; the disk utility follows the appearance through PT5.
 - `doc_software.md`:
-  - SW4 (`doc_software.md#SW4`, `#5-risks-and-declared-limits`): PT12 provides the Background backend. Amendment: the Apps group reads `BackgroundApps` of `org.freedesktop.background.Monitor`, and `doc_software.md#5-risks-and-declared-limits` no longer holds once PT18 step 2 has merged.
+  - SW4 (`doc_software.md#SW4`, `#5-risks-and-declared-limits`): PT12 provides the Background backend. Amendment: the Apps group reads `BackgroundApps` of `org.freedesktop.background.Monitor`, and the Background portal risk of `doc_software.md#5-risks-and-declared-limits` no longer holds once PT18 step 2 has merged.
   - Decision 7 (`doc_software.md#6-decisions-of-the-maintainer-2026-09-30`, acceptance item 16): the working chooser (PT18 step 1 through gtk, step 3 our own) and the Settings backend (step 1).
   - `doc_software.md#7-changes-to-other-documents`: PT14 removes `athanor-shell-rs`, the `Requires` and `foot`.
   - `doc_software.md#SW8`: folders for a container are picked through PT7 with `directory` true.
