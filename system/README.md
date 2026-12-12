@@ -105,9 +105,12 @@ loader it has (#1912). Nothing masks the unit: no drop-in, no condition on it an
    ```
 
    A bare `fwupdmgr update` would also apply every other update fwupd offers, the UEFI dbx update
-   included. Leave dbx out here: revocations take their own decision. A refused KEK update is expected on some firmware, changes nothing and is not
-   needed. On the reference laptop on 2026-12-12 the firmware refused the KEK update
-   ("Permission denied" from efivarfs), and the db update alone was enough (#1912).
+   if it is offered. Leave dbx out here: revocations take their own decision. A refused KEK
+   update is expected on some firmware, changes nothing and is not needed. On the reference
+   laptop on 2026-12-12, `fwupdmgr get-history` records two updates: the KEK update, which the
+   firmware refused ("Permission denied" from efivarfs), and the "UEFI CA" update, after which
+   db held the Microsoft UEFI CA 2023 and the Microsoft Option ROM UEFI CA 2023. That db update
+   alone was enough (#1912).
 4. **Restart.** With a TPM plus PIN keyslot, the boot asks for the passphrase or the recovery
    key, because db changed. During this boot `bootloader-update.service` updates shim and GRUB;
    then `systemctl status bootloader-update.service` shows that it succeeded, and
