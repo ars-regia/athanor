@@ -1,18 +1,14 @@
 //! How the lock looks (doc_lock_and_prompts.md, LP6, LP14): one of Calmo's four variants, read
-//! from the user's appearance once at start, always with the factory accent, so a trusted
-//! surface never changes with a preference an application can read; and the hearth under it,
-//! drawn by Sal from Calmo's numbers (`generate.py`'s `hearth_rows`), or the variant's flat
-//! background in high contrast, where nothing decorative stands behind the text.
+//! from the user's `color-scheme` and `high-contrast` at start and again at each lock (LP14,
+//! amended 2026-12-12), always with the factory accent, so a trusted surface never changes with
+//! a preference an application can read; and the hearth under it, drawn by Sal from Calmo's
+//! numbers (`generate.py`'s `hearth_rows`), or the variant's flat background in high contrast,
+//! where nothing decorative stands behind the text.
 
 use athanor_sal::{Backdrop, Rgba, Symbolic, Theme};
 use athanor_style::appearance::Appearance;
 use athanor_style::sal::{self, hearth, Palette};
 use athanor_style::variant::Variant;
-
-/// The user's variant, read once: dark or light, and high contrast. The accent is not read.
-pub fn variant() -> Variant {
-    Appearance::read().variant()
-}
 
 /// Calmo's colours for `variant`, with the factory accent.
 pub fn palette(variant: Variant) -> Palette {

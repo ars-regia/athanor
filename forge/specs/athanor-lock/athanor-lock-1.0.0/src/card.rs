@@ -35,7 +35,8 @@ pub const NOTICE_CHARS: u32 = 40;
 /// The most lines the notice takes.
 pub const NOTICE_LINES: u32 = 4;
 
-/// What the lock shows of its user, and how: read once, at start.
+/// What the lock shows of its user, and how: the account read once, at start; the variant read
+/// at start and again at each lock (LP14, amended 2026-12-12).
 pub struct Face {
     /// The look the lock is drawn in.
     pub variant: Variant,
@@ -55,8 +56,9 @@ impl Face {
         }
     }
 
-    /// The face in `variant`, its seal's icons drawn again in it: high contrast switched in
-    /// the accessibility menu restyles the lock at once (LP6).
+    /// The face in `variant`, its seal's icons drawn again in it: for a variant read anew at a
+    /// lock (LP14), and for high contrast switched in the accessibility menu, which restyles the
+    /// lock at once (LP6).
     pub fn restyle(&mut self, variant: Variant) {
         self.variant = variant;
         self.seals = seals(variant);
