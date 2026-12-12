@@ -1317,7 +1317,8 @@ fn scroll_indicator(ui: &Ui, id: crate::widget::WidgetId) -> Option<crate::widge
     if content <= height || !ui.is_visible(id) {
         return None;
     }
-    let (r, w, inset) = (ui.widgets[id].rect, 3.0, 2.0);
+    let (r, w) = (ui.widgets[id].rect, crate::widget::SCROLL_BAR_WIDTH);
+    let inset = crate::widget::SCROLL_BAR_INSET;
     let h = (height * height / content).max(16.0).min(height);
     let x = if ui.rtl { r.x + inset } else { r.x + r.w - inset - w };
     let y = r.y + (height - h) * offset / (content - height);
@@ -2060,6 +2061,41 @@ mod tests {
             assert_ne!(at(edge, view.bottom() - 8.0), t.border.0.to_vec(), "rtl {rtl}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_scrolls_indicator_keeps_clear_of_what_its_content_draws_at_the_end_edge() {
+        // Settings' page: switches whose tracks end on the scroll's end edge (#1910).
+        let page = |rtl, height| {
+            let mut ui = crate::Ui::new("Scroll", crate::Theme::default(), rtl);
+            let scroll = ui.scroll(crate::Ui::ROOT, height);
+            let column = ui.add(scroll, Kind::Column);
+            let switches: Vec<_> = (1..=10)
+                .map(|n| ui.switch_row(column, &format!("Switch {n}"), "A second line", false))
+                .collect();
+            let natural = ui.layout().0;
+            (ui, scroll, column, switches, natural)
+        };
+        for rtl in [false, true] {
+            // A viewport of about half the content, so that the indicator runs down several rows.
+            let (ui, scroll, column, switches, natural) = page(rtl, 300.0);
+            let bar = scroll_indicator(&ui, scroll).expect("the switches overflow the scroll");
+            let size = mark_size(true, ui.theme.font_size);
+            let marks: Vec<_> =
+                switches.iter().map(|&id| mark_rect(ui.widget(id).rect, rtl, size, true)).collect();
+            // Some tracks lie level with the indicator, and none under it.
+            assert!(marks.iter().any(|m| m.y < bar.bottom() && bar.y < m.bottom()));
+            for mark in marks {
+                assert!(!overlaps(bar, mark), "rtl {rtl}: {bar:?} over {mark:?}");
+            }
+            // The scroll adds the indicator's room to its content's natural width, and keeps it
+            // only while the indicator shows.
+            let (tall, tall_scroll, tall_column, _, roomy) = page(rtl, 10_000.0);
+            assert!(scroll_indicator(&tall, tall_scroll).is_none());
+            assert_eq!(tall.widget(tall_column).rect.w, tall.widget(tall_scroll).rect.w);
+            assert_eq!(ui.widget(column).rect.w, tall.widget(tall_column).rect.w, "rtl {rtl}");
+            assert!(natural > roomy, "rtl {rtl}");
+        }
     }
 
     #[test]
