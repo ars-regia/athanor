@@ -100,6 +100,12 @@ def main():
     if state != "active" or pid == 0:
         print(f"FAIL lock: {LOCK} is {state} with main process {pid}")
         return 1
+    # The shipped unit alone: no other file, and no drop-in that could add a line back.
+    fragment, dropins = show(LOCK, "FragmentPath"), show(LOCK, "DropInPaths")
+    if fragment != f"/usr/lib/systemd/user/{LOCK}" or dropins:
+        print(f"FAIL lock: {LOCK} runs from {fragment!r} with drop-ins {dropins!r}")
+        return 1
+    print(f"unit: {fragment}, no drop-in")
     restarts = show(LOCK, "NRestarts")
     got = measure(pid)
     after = (
