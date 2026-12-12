@@ -152,41 +152,16 @@ fn over(top: [u8; 4], under: [u8; 4]) -> [u8; 4] {
     ]
 }
 
-/// A hovered switch's track, as Sal draws it (`render.rs`, `mix` and `HOVER`): 5 percent of its
-/// ink mixed into its fill.
-fn hovered(fill: [u8; 4], ink: [u8; 4]) -> [u8; 4] {
-    let channel =
-        |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * 0.05).round() as u8;
-    [
-        channel(fill[0], ink[0]),
-        channel(fill[1], ink[1]),
-        channel(fill[2], ink[2]),
-        fill[3],
-    ]
-}
-
-/// The cells of `the_switch_states_read_on_every_colour_behind_them` below the 3:1 of a
-/// non-text control on 2026-12-11, each with the least ratio it may fall to. Sal draws every
-/// application's switch from the theme's stock tokens, and its own pull request brings them to
-/// 3:1 (#1890): until then the list only shrinks, and a cell that comes to pass must leave it.
-const SHORT: &[(Variant, &str, f32)] = &[
-    (Variant::Light, "knob off track off", 1.28),
-    (Variant::Light, "knob off track off hovered", 1.16),
-    (Variant::Light, "outline off on the ground", 1.00),
-    (Variant::Dark, "knob off track off", 1.52),
-    (Variant::Dark, "knob off track off hovered", 1.35),
-    (Variant::Dark, "outline off on the ground", 1.03),
-    (Variant::Dark, "track on on the ground", 2.01),
-];
-
-/// The accessibility menu's switches in every state, on every colour the hearth shows behind
-/// them, since the card is not filled (`look::theme`): the knob on its track, off and on,
-/// hovered or not, and the off track's outline and the on track against the ground. The off
-/// track's fill is the ground's own colour by design, its outline the boundary, so it is not a
-/// cell. A switch is a control, not a text: its states hold 3:1 in every variant, as WCAG
-/// 1.4.11 asks (#1504's PR 3, criterion 14, maintainer decision, 2026-12-11).
+/// The accessibility menu's switches in every state, in the colours Sal draws them in
+/// (`Theme::switch_colours`), on every colour the hearth shows behind them, since the card is not
+/// filled (`look::theme`): the knob on its track, off and on, hovered or not, and the outline
+/// around the track, off and on, against the ground. The off track's fill is the card's surface,
+/// its outline the boundary, so it is not a cell. A switch is a control, not a text: its states
+/// hold 3:1 in every variant, as WCAG 1.4.11 asks (#1504's PR 3, criterion 14, maintainer
+/// decision, 2026-12-11; #1890).
 #[test]
 fn the_switch_states_read_on_every_colour_behind_them() {
+    let least = 3.0;
     let mut table = String::new();
     let mut wrong = Vec::new();
     for variant in [
@@ -195,7 +170,6 @@ fn the_switch_states_read_on_every_colour_behind_them() {
         Variant::LightHc,
         Variant::DarkHc,
     ] {
-        let least = 3.0;
         let t = look::theme(variant);
         let grounds = look::behind_text(variant);
         let on_ground = |c: [u8; 4]| {
@@ -204,38 +178,23 @@ fn the_switch_states_read_on_every_colour_behind_them() {
                 .map(|g| contrast(over(c, g.0), g.0))
                 .fold(f32::INFINITY, f32::min)
         };
-        let (accent, surface) = (t.accent.0, t.surface.0);
+        let knob = |active, hovered| {
+            let switch = t.switch_colours(active, hovered);
+            contrast(switch.knob.0, switch.track.0)
+        };
+        let outline = |active| on_ground(t.switch_colours(active, false).outline.0);
         let cells = [
-            ("knob on track on", contrast(t.on_accent.0, accent)),
-            (
-                "knob on track on hovered",
-                contrast(t.on_accent.0, hovered(accent, t.on_accent.0)),
-            ),
-            ("knob off track off", contrast(t.border.0, surface)),
-            (
-                "knob off track off hovered",
-                contrast(t.border.0, hovered(surface, t.text.0)),
-            ),
-            ("outline off on the ground", on_ground(t.border.0)),
-            ("track on on the ground", on_ground(accent)),
+            ("knob on track on", knob(true, false)),
+            ("knob on track on hovered", knob(true, true)),
+            ("knob off track off", knob(false, false)),
+            ("knob off track off hovered", knob(false, true)),
+            ("outline off on the ground", outline(false)),
+            ("outline on on the ground", outline(true)),
         ];
         for (cell, ratio) in cells {
             table.push_str(&format!("{variant:?}\t{cell}\t{ratio:.3}\n"));
-            let listed = SHORT
-                .iter()
-                .find(|(v, c, _)| *v == variant && *c == cell)
-                .map(|(_, _, floor)| *floor);
-            match listed {
-                None if ratio < least => {
-                    wrong.push(format!("{variant:?} {cell}: {ratio:.3}, unlisted"))
-                }
-                Some(_) if ratio >= least => {
-                    wrong.push(format!("{variant:?} {cell}: {ratio:.3} passes, unlist it"))
-                }
-                Some(floor) if ratio < floor => {
-                    wrong.push(format!("{variant:?} {cell}: {ratio:.3} under {floor}"))
-                }
-                _ => {}
+            if ratio < least {
+                wrong.push(format!("{variant:?} {cell}: {ratio:.3} under {least}"));
             }
         }
     }
