@@ -211,7 +211,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - `forge/specs/athanor-tetragon/athanor-tetragon.spec` and its sources: the BPF objects move from `%{_sharedstatedir}/tetragon/bpf` to `%{_prefix}/lib/tetragon/bpf` and a `tmpfiles.d` line removes the old copies (TG2); the unit and the settings change as in TG2 and TG10; the changelog is brought to 1.7.1.
 - `doc_session.md` SN6 and SN8: none; the relay is a system unit, not a session unit.
 - `doc_bar.md` BR6: the sheet gains the row "Security events" (TG8), between the policy row and the Secure Boot row, with no effect on the badge. `doc_shell.md` SH12 is unchanged.
-- `doc_software.md` section on security services (`:274`): Tetragon is already listed among services not switched off from an application; no change.
+- `doc_software.md` section on security services (`#6-decisions-of-the-maintainer-2026-09-30`): Tetragon is already listed among services not switched off from an application; no change.
 
 ## 4. Spikes
 
@@ -260,7 +260,7 @@ Decision A2-32 (#153), 2026-10-06, answered Q1 to Q9 of revision 1; section 8 re
 
 Each step merges on its own and leaves the image working.
 
-1. **The unit and the settings.** TG2's drop-ins (`bpf-lib` among them), the move of the BPF objects to `/usr/lib/tetragon/bpf` with its `tmpfiles.d` line, TG10's unit and preset, TG11's check on the VM, `systemctl enable tetragon.service` removed from `system/Containerfile:244`, the stale `ARG TETRAGON_VERSION` and the Italian comments naming the injector removed, the specification's changelog brought to its version, the build assertion, the unit test of acceptance item 5. Spike S1 and S7 on the dev VM. Gate: acceptance items 1, 4, 5 and 6 on an image.
+1. **The unit and the settings.** TG2's drop-ins (`bpf-lib` among them), the move of the BPF objects to `/usr/lib/tetragon/bpf` with its `tmpfiles.d` line, TG10's unit and preset, TG11's check on the VM, `systemctl enable tetragon.service` removed from `system/Containerfile:248`, the stale `ARG TETRAGON_VERSION` and the Italian comments naming the injector removed, the specification's changelog brought to its version, the build assertion, the unit test of acceptance item 5. Spike S1 and S7 on the dev VM. Gate: acceptance items 1, 4, 5 and 6 on an image.
 2. **The policies.** The ten files of TG3 to TG6 and TG12 to TG16, the export settings of TG7 (`PROCESS_LSM` among them) and the policy-limit test of TG3, which covers every shipped file. Spike S2. Gate: acceptance items 2 and 8, the export-file parts of items 11 and 12, and an exec from `/tmp` appearing in the export file.
 3. **The relay.** `system/athanor-runtime-events`, its unit, its bus policy, its system user and tmpfiles line, the setuid allow-list generated at image build, the classification of TG12 to TG16 and the journal entries of Q5 (TG7). Spikes S3, S6 and S8. Gate: acceptance item 7 and the `Recent()` parts of items 3, 11 and 12.
 4. **The notice.** The subscriber in `athanor-sessiond` (needs SD1's sessiond), with its `MESSAGE_ID` journal record, and the `collaudo2` account and the probe in `forge/test/iso`. Gate: acceptance item 3 in full, in `forge/test/iso`.

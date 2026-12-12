@@ -160,7 +160,7 @@ Health is not recorded here: a list of run ids is out of date as soon as it is w
 - **Triggers:** `pull_request` to `main` only (CP4 removed it for `iso-v0`; `main` has no CI27); push to `main`, `iso-v0` on `forge/specs/azoth/**` and its two workflow files; dispatch (`stage`: `prep`, `build`). Its jobs `inputs`, `build`, `boot` and `kmod` are mirrored in CI28, and `scripts/ci/tests/test_call_kernel.py` fails when the two differ.
 - **Outputs:** `azoth`, `azoth-devel`, `azoth-debuginfo` images; artifacts `kernel-<stage>`, `kernel-boot`, `kernel-devel`, `kernel-boot-logs`, `kernel-attestations`, and `kernel-promotion` (the decision `publish` attests) when the push promotes; check `Kernel gate`.
 - **Secrets, variables:** `GITHUB_TOKEN`, `KERNEL_REGISTRY`. **Environment:** none.
-- **Runner:** `build` self-hosted (`:125`), skipped for PRs from forks (`:124`); the rest hosted. **Concurrency:** `kernel-<ref>`, cancels in progress.
+- **Runner:** `build` self-hosted (`kernel-build.yml#jobs.build`), skipped for PRs from forks (`#jobs.build.if`); the rest hosted. **Concurrency:** `kernel-<ref>`, cancels in progress.
 - **Scripts:** `forge/specs/azoth/build.sh`, `boot.sh`, `microvm/boot.sh`, `nvr.sh`, `build-inputs.py`, `publish.sh`, `retention.sh`, `system/kernel-artifacts.sh`, `scripts/ci/build-builder.sh`, `scripts/ci/kernel_promotion.py`, `scripts/ci/kernel_unchanged.py`.
 - **Health:** `gh run list --workflow kernel-build.yml --branch iso-v0 --limit 5`.
 
@@ -169,7 +169,7 @@ Health is not recorded here: a list of run ids is out of date as soon as it is w
 - **File:** `kernel-bump.yml`. **Purpose:** bump bot. Group `kernel` moves the kernel pins and opens a `kernel-bump` PR with auto-merge when prep is green, no NVIDIA lock moves and the kernel closes no Fedora security advisory (`doc_pipeline.md`, PL55); group `system` moves the base image pins and opens a `system-bump` PR; every run mirrors the locked NVIDIA RPMs (O7, O8).
 - **Triggers:** cron `17 5 * * 1` (both groups) and `17 5 * * 0,2-6` (group `system` only, ADR-0109); dispatch; push of its own file. **Outputs:** PRs; artifacts `bump-pins`, `bump-prep`; image `KERNEL_REGISTRY/athanor-nvidia-rpms`.
 - **Secrets, variables:** `BOT_APP_PRIVATE_KEY`, `BOT_APP_CLIENT_ID` (jobs `pr` and `system`: the PRs open with an App token, so that they start checks), `GITHUB_TOKEN` (the alert job also, with `issues: write`), `KERNEL_REGISTRY`. **PL51 alert:** its last job `alert` runs `scripts/ci/ci_alert.py` through `.github/actions/alert`; its output is the `ci-alert` issue of a failed job. **Environment:** `bots` (jobs `pr` and `system`).
-- **Runner:** `prep` self-hosted (`:116`), the rest hosted. **Concurrency:** `kernel-bump`, no cancel.
+- **Runner:** `prep` self-hosted (`kernel-bump.yml#jobs.prep`), the rest hosted. **Concurrency:** `kernel-bump`, no cancel.
 - **Scripts:** `forge/specs/azoth/bump.py`, `build.sh`, `lock.sh`, `nvidia.sh`, `SOURCES/sources.sh`, `nvidia/sources.sh`, `system/nvidia/mirror.sh`, `mirror-locks.sh`, `forge/scripts/bot_merge.py`.
 - **Health:** `gh run list --workflow kernel-bump.yml --branch iso-v0 --limit 5`.
 
@@ -383,7 +383,7 @@ Health is not recorded here: a list of run ids is out of date as soon as it is w
 | Id | Workflow | Cause | Evidence |
 |---|---|---|---|
 | CB1 | CI22 | **Closed.** CI22 now runs the audit in the builder image under podman, not as a job container, so the runner's `node24` no longer loads inside the image (CI22), and `flake.nix` carries `/lib/x86_64-linux-gnu` in `LD_LIBRARY_PATH`. Section 3.5 of [doc_pipeline.md](doc_pipeline.md) deletes `rust-security-audit.yml`: `cargo deny` runs in `just check` (ADR-0075) and the daily rescan moves to `maintenance.yml`. The cause as found: every job runs in the Nix `athanor-builder` container, where the runner's `node24` cannot load `libstdc++.so.6`, so `actions/checkout` and every JavaScript action fail. The nixpkgs `ld.so` of the image searched neither `/lib/x86_64-linux-gnu` nor `/usr/lib64`, where `builder-fhs-compat` links `libstdc++.so.6`, and `LD_LIBRARY_PATH` did not name them. Fixed in `flake.nix` by adding `/lib/x86_64-linux-gnu` to `LD_LIBRARY_PATH`; it takes effect when the builder image is rebuilt. | Run 37436972597 (2026-10-06): `/__e/node24/bin/node: error while loading shared libraries: libstdc++.so.6`. Runs 33735152030, 33735141194, 33735127883, 33735106788 (2026-09-03) failed. Last success 31723735366 (2026-08-13). |
-| CB2 | CI21 | Open until a run passes. The job ran in the `athanor-builder` container, CB1's cause; it now runs on the runner, with the runner's skopeo, gh and jq (#1205), and no run has proved it yet. Its schedule is removed until it keeps the tier digests that kept system images name: that is CP1's disabled state, and #1275 is its issue. A run by hand would delete those digests too, so nobody dispatches it before #1275. The rewritten `forge/scripts/clean_ghcr.sh` has never pruned in CI. The job has a 10-minute limit (`forge-ghcr-cleanup.yml:26`) against a backlog nobody has measured since. | Run 37173567085 (2026-10-04): same `libstdc++.so.6` error. Every run since 31918663684 (2026-08-16) failed; last success 31590170415 (2026-08-12). |
+| CB2 | CI21 | Open until a run passes. The job ran in the `athanor-builder` container, CB1's cause; it now runs on the runner, with the runner's skopeo, gh and jq (#1205), and no run has proved it yet. Its schedule is removed until it keeps the tier digests that kept system images name: that is CP1's disabled state, and #1275 is its issue. A run by hand would delete those digests too, so nobody dispatches it before #1275. The rewritten `forge/scripts/clean_ghcr.sh` has never pruned in CI. The job has a 10-minute limit (`forge-ghcr-cleanup.yml#jobs.cleanup-janitor.timeout-minutes`) against a backlog nobody has measured since. | Run 37173567085 (2026-10-04): same `libstdc++.so.6` error. Every run since 31918663684 (2026-08-16) failed; last success 31590170415 (2026-08-12). |
 | CB3 | CI23 | Retired. The workflow ran in the same container as CB1 and its targets, `tests/fuzz`, were deleted in `0c4e012f` (2026-08-14); every run after 2026-08-16 failed (the last 30) and it was removed. | Last success 31924793226 (2026-08-16). |
 | CB4 | CI24 | Deleted by section 3.5 of [doc_pipeline.md](doc_pipeline.md) (its triggers name a branch without a release role, and `just check` covers the flake). As found: green, but not reproducible: `cachix/install-nix-action@v25` is a tag, not a commit (the workflow's line 19); `nixos-unstable` floats (line 21). It builds `pkgs.just` (`flake.nix:127`), nothing of Athanor, and runs only for `main` (lines 5 and 7). | Runs 37436972430, 33735156990, 33735143255, 33735130648, 33735112511 success. |
 
@@ -395,11 +395,11 @@ One runner is registered (`athanor-vm-<timestamp>`, labels `self-hosted`, `Linux
 
 | Job | Why self-hosted |
 |---|---|
-| CI8 `build` (`kernel-build.yml:198`) | the kernel RPM build takes about an hour |
-| CI9 `prep` (`kernel-bump.yml:116`) | `build.sh --stage prep` of the new pins, in the same builder |
-| CI10 `repro`, `variant` (`kernel-weekly.yml:54,128`) | full kernel rebuilds |
+| CI8 `build` (`kernel-build.yml#jobs.build`) | the kernel RPM build takes about an hour |
+| CI9 `prep` (`kernel-bump.yml#jobs.prep`) | `build.sh --stage prep` of the new pins, in the same builder |
+| CI10 `repro`, `variant` (`kernel-weekly.yml#jobs`) | full kernel rebuilds |
 
-CI8 runs on every PR; its `build` job is skipped for PRs from forks (`kernel-build.yml:202`), so outside code never reaches the runner through it.
+CI8 runs on every PR; its `build` job is skipped for PRs from forks (`kernel-build.yml#jobs.build.if`), so outside code never reaches the runner through it.
 
 ## 5. Secrets, variables and environments
 
