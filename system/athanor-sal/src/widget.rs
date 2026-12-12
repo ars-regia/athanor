@@ -371,8 +371,9 @@ pub enum Kind {
     /// A viewport `height` logical pixels high onto its child, which it fills the width with and
     /// scrolls under the wheel and the touchpad, and to keep the keyboard focus in view, as GTK's
     /// `ScrolledWindow`. What lies outside the viewport is not drawn and takes no pointer input;
-    /// a thin indicator at the end edge shows the position while the child is taller. Add it
-    /// with [`Ui::scroll`].
+    /// a thin indicator at the end edge shows the position while the child is taller, and the
+    /// child then leaves it a strip of its own there, so that the indicator covers none of it.
+    /// Add it with [`Ui::scroll`].
     #[non_exhaustive]
     Scroll {
         /// The height of the viewport, in logical pixels.
@@ -2015,8 +2016,9 @@ impl Ui {
     }
 
     /// Adds a scroll whose viewport is `height` logical pixels high; add its child to the id it
-    /// returns. A height that is negative or not finite counts as 0, and one past 2^64 times
-    /// less than the largest `f32` as that length.
+    /// returns. While the child is taller than the viewport, the scroll is wider than the child by
+    /// the strip its indicator takes at the end edge. A height that is negative or not finite
+    /// counts as 0, and one past 2^64 times less than the largest `f32` as that length.
     ///
     /// # Panics
     ///
@@ -2800,7 +2802,9 @@ impl Ui {
                 // A height set through `Ui::add` is checked here; NaN falls to 0 in `max`.
                 *height = length(*height);
                 *offset = offset.min(content - *height).max(0.0);
-                (w, if natural { content.min(*height) } else { *height })
+                // The indicator's room, beside the content's width, while it shows (#1910).
+                let room = if content > *height { SCROLL_BAR_ROOM } else { 0.0 };
+                (w + room, if natural { content.min(*height) } else { *height })
             }
             // A line in the middle of a gap.
             Kind::Separator => (0.0, gap + 1.0),
@@ -3088,14 +3092,20 @@ impl Ui {
             }
             Kind::List { grid: Some(_), .. } => self.place_grid(id, x, y, outer.w),
             Kind::ListRow(_) if self.in_grid(id) => self.place_tile(id, x, y, outer.w),
+            // A scroll's content leaves the indicator its room at the end edge while it shows, so
+            // that the indicator never covers what the content draws there (#1910).
             Kind::Menu | Kind::List { .. } | Kind::Scroll { .. } => {
-                let mut cy = match self.widgets[id].kind {
-                    Kind::Scroll { offset, .. } => y - offset,
-                    _ => y,
+                let (mut cy, room) = match self.widgets[id].kind {
+                    Kind::Scroll { offset, height } => {
+                        let shown = self.content_height(id) > height;
+                        (y - offset, if shown { SCROLL_BAR_ROOM } else { 0.0 })
+                    }
+                    _ => (y, 0.0),
                 };
+                let cx = if self.rtl { x + room } else { x };
                 for c in children {
-                    self.widgets[c].rect.w = outer.w;
-                    self.place(c, x, cy);
+                    self.widgets[c].rect.w = (outer.w - room).max(0.0);
+                    self.place(c, cx, cy);
                     cy += self.widgets[c].rect.h;
                 }
             }
@@ -4199,6 +4209,13 @@ impl Ui {
         Some(Event::Edited(id))
     }
 }
+
+/// The width of a scroll's indicator, in logical pixels.
+pub(crate) const SCROLL_BAR_WIDTH: f32 = 3.0;
+/// The room kept free on either side of a scroll's indicator, in logical pixels.
+pub(crate) const SCROLL_BAR_INSET: f32 = 2.0;
+/// The strip at the end edge of a scroll that its content leaves to the indicator while it shows.
+pub(crate) const SCROLL_BAR_ROOM: f32 = SCROLL_BAR_WIDTH + 2.0 * SCROLL_BAR_INSET;
 
 /// The size of the box of a check button, or of the track of a switch, at text size `font`, in
 /// logical pixels.

@@ -33,10 +33,13 @@ pub(super) enum Step {
     Other,
 }
 
-/// How many cells `cell` wide fit across `width`, at least one.
+/// How many cells `cell` wide fit across `width`, at least one. A grid placed again, as a scroll
+/// does, measures its cells at the width its last place stretched them to, `n` of them filling
+/// `width` exactly, where rounding can leave the quotient a hair under `n`: a thousandth of a
+/// cell of slack keeps the `n` columns.
 fn columns(width: Option<f32>, cell: f32, gap: f32) -> usize {
     let Some(width) = width else { return 1 };
-    let fit = ((width + gap) / (cell + gap)).floor();
+    let fit = ((width + gap) / (cell + gap) + 1e-3).floor();
     if fit.is_finite() && fit >= 1.0 {
         fit as usize
     } else {
@@ -431,6 +434,18 @@ mod tests {
         ui.select_row(tiles[0]);
         assert_eq!(ui.grid_target(grid, &Key::Left), Some(tiles[1]));
         assert_eq!(ui.grid_target(grid, &Key::Right), None);
+    }
+
+    #[test]
+    fn cells_stretched_to_fill_the_width_keep_their_columns() {
+        // The widest cell `place_grid` leaves, the last, which ends on the grid's far edge: at
+        // 273, three of them fell to two once a scroll placed the grid again (#1910).
+        for (width, n) in [(273.0_f32, 3_u8), (280.0, 3), (500.0, 7), (1000.0, 9)] {
+            let (gap, k) = (8.0, f32::from(n));
+            let cell = (width - gap * (k - 1.0)) / k;
+            let last = width - (k - 1.0) * (cell + gap);
+            assert_eq!(columns(Some(width), cell.max(last), gap), usize::from(n), "{width} in {n}");
+        }
     }
 
     #[test]
