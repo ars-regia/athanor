@@ -147,9 +147,10 @@ pub fn opener(opener: Opener) -> (&'static str, String) {
     }
 }
 
-/// Shows the opener's component through the client, which starts it when it does not run.
-pub async fn open(client: &Client, opener: Opener) {
-    if let Err(err) = client.open(opener).await {
+/// Shows the opener's component through the client, which starts it when it does not run,
+/// handing it `token`, the activation token of the press that asked.
+pub async fn open(client: &Client, opener: Opener, token: Option<&str>) {
+    if let Err(err) = client.open(opener, token).await {
         tracing::error!(error = %err, opener = ?opener, "cannot open the component");
     }
 }
@@ -177,11 +178,11 @@ pub fn close(client: &Client, window: WindowId) {
     }
 }
 
-/// BR2: every start goes through the compositor client, behind a security context. A
-/// start that fails closed is logged at err and told to the user (BR2.6) under `app`, the
-/// program's name.
-pub async fn launch(client: &Client, info: &DesktopAppInfo, app: &str) {
-    if let Err(err) = client.launch(info).await {
+/// BR2: every start goes through the compositor client, behind a security context, with
+/// `token`, the activation token of the press that asked (BR2.4). A start that fails closed is
+/// logged at err and told to the user (BR2.6) under `app`, the program's name.
+pub async fn launch(client: &Client, info: &DesktopAppInfo, app: &str, token: Option<&str>) {
+    if let Err(err) = client.launch(info, token).await {
         let name = info.name().to_string();
         tracing::error!(error = %err, app = %name, "the application was not started");
         notify_failure(app, &name).await;

@@ -682,9 +682,9 @@ impl Dock {
         }
     }
 
-    fn open(&self, opener: Opener) {
+    fn open(&self, shell: &mut Shell, opener: Opener) {
         if let Some(client) = &self.client {
-            row::open(client, opener);
+            row::open(shell, client, opener);
         }
     }
 
@@ -695,7 +695,7 @@ impl Dock {
         ) else {
             return;
         };
-        if let Press::Menu = row::press(&client, state, APP) {
+        if let Press::Menu = row::press(shell, &client, state, APP) {
             self.open_menu(shell, surface, button);
         }
     }
@@ -763,7 +763,7 @@ impl Dock {
         let Some(client) = &self.client else {
             return;
         };
-        row::menu_act(client, &self.favorites, act, APP);
+        row::menu_act(shell, client, &self.favorites, act, APP);
         self.stale = true;
     }
 
@@ -842,7 +842,7 @@ impl Application for Dock {
         };
         match event {
             Event::Clicked(button) => match out.act(button) {
-                Some(opener) => self.open(opener),
+                Some(opener) => self.open(shell, opener),
                 None => self.press(shell, surface, button),
             },
             Event::ContextMenu(button) => {

@@ -374,7 +374,8 @@ pub trait Application {
     fn finished(&mut self, _shell: &mut Shell) {}
 
     /// The compositor's token for the request [`Shell::request_activation_token`] numbered
-    /// `request`.
+    /// `request`. A token asked for by [`Shell::with_activation_token`] goes to its own closure
+    /// instead.
     fn activation_token(&mut self, _shell: &mut Shell, _request: u64, _token: String) {}
 
     /// [`Shell::keyboard_layout`] changed: the compositor switched the layout group, or sent a
@@ -461,6 +462,7 @@ fn new_app(
         // Optional: without it, an application this one starts gets no token.
         activation: ActivationState::bind(globals, qh).ok(),
         next_token: 0,
+        waiting: Vec::new(),
         input_surface: None,
         keyboard: None,
     };
@@ -736,11 +738,17 @@ pub struct Shell {
     /// xdg_activation_v1, and the number of the next token asked for.
     activation: Option<ActivationState>,
     next_token: u64,
+    /// The requests of [`Shell::with_activation_token`] the compositor has not answered yet,
+    /// each with what runs with its token.
+    waiting: Vec<(u64, TokenThen)>,
     /// The surface of the last press of a button or a key, whose serial `grab` keeps.
     input_surface: Option<SurfaceId>,
     /// The seat's keyboard, while the seat has one ([`Shell::wl_keyboard`]).
     keyboard: Option<wl_keyboard::WlKeyboard>,
 }
+
+/// What [`Shell::with_activation_token`] runs with the token the compositor gives.
+type TokenThen = Box<dyn FnOnce(Option<String>)>;
 
 impl Shell {
     /// The surface and the serial of the last press of a button or a key, after it ended too:
@@ -783,6 +791,20 @@ impl Shell {
             },
         );
         Some(request)
+    }
+
+    /// Asks the compositor for an xdg-activation-v1 token naming the surface and the serial of
+    /// the last press ([`Shell::last_input`]), and runs `then` with it once the compositor
+    /// answers: the token a launch that the press started hands the application it starts, so
+    /// that its window takes the focus (doc_bar.md BR2). Without the global, `then` runs at
+    /// once with `None`. The compositor decides whether the token activates anything.
+    pub fn with_activation_token(&mut self, then: impl FnOnce(Option<String>) + 'static) {
+        let input = self.last_input();
+        let surface = input.map(|(surface, _)| surface);
+        match self.request_activation_token(surface, input.map(|(_, serial)| serial)) {
+            Some(request) => self.waiting.push((request, Box::new(then))),
+            None => then(None),
+        }
     }
 
     /// The surfaces open, in the order they were opened.
@@ -3979,8 +4001,16 @@ impl TokenHandler for App {
     type RequestUdata = u64;
 
     fn new_token(&mut self, token: String, data: &RequestData<u64>) {
-        self.application
-            .activation_token(&mut self.shell, data.udata, token);
+        let waiting = self.shell.waiting.iter().position(|(r, _)| *r == data.udata);
+        match waiting {
+            Some(at) => {
+                let (_, then) = self.shell.waiting.remove(at);
+                then(Some(token));
+            }
+            None => self
+                .application
+                .activation_token(&mut self.shell, data.udata, token),
+        }
     }
 }
 

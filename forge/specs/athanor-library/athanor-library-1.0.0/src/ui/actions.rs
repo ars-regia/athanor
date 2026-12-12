@@ -30,15 +30,22 @@ impl Library {
             return;
         };
         let query = self.query(shell);
-        self.hide(shell);
         let Some(info) = gio_unix::DesktopAppInfo::new(&id) else {
+            self.hide(shell);
             tracing::error!(id, "the application's desktop entry is gone");
             return;
         };
         let Some(client) = self.client.clone() else {
+            self.hide(shell);
             tracing::error!(id, "no compositor client; the application cannot start");
             return;
         };
+        // Asked before the library hides, while its key or click is still the latest input:
+        // the application started with the token takes the focus (doc_bar.md BR2.4).
+        shell.with_activation_token(move |token| {
+            glib::spawn_future_local(launch(client, info, action, token));
+        });
+        self.hide(shell);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -46,7 +53,6 @@ impl Library {
         if let Err(err) = self.usage.save(&self.usage_path) {
             tracing::warn!(error = %err, path = %self.usage_path.display(), "usage was not saved");
         }
-        glib::spawn_future_local(launch(client, info, action));
     }
 
     /// Opens the menu of application `app` beside its tile.
@@ -271,12 +277,19 @@ fn failure(unchanged: &Unchanged, refused: String) -> String {
     }
 }
 
-/// Starts `info`, or its desktop action `action`, behind a security context of its own (BR2).
-/// A failed start fails closed and says so (LA10).
-async fn launch(client: Rc<Client>, info: gio_unix::DesktopAppInfo, action: Option<String>) {
+/// Starts `info`, or its desktop action `action`, behind a security context of its own (BR2),
+/// with `token`, the activation token of the input that asked. A failed start fails closed and
+/// says so (LA10).
+async fn launch(
+    client: Rc<Client>,
+    info: gio_unix::DesktopAppInfo,
+    action: Option<String>,
+    token: Option<String>,
+) {
+    let token = token.as_deref();
     let started = match &action {
-        None => client.launch(&info).await,
-        Some(action) => client.launch_action(&info, action).await,
+        None => client.launch(&info, token).await,
+        Some(action) => client.launch_action(&info, action, token).await,
     };
     if let Err(err) = started {
         let name = info.name().to_string();

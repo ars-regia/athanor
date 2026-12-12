@@ -941,7 +941,7 @@ impl Bar {
                 if let Some(act) = rows.act(*widget) {
                     self.close_popover(shell);
                     if let Some(client) = &self.client {
-                        row::menu_act(client, &self.favorites, act, APP);
+                        row::menu_act(shell, client, &self.favorites, act, APP);
                     }
                     self.stale = true;
                 }
@@ -1066,7 +1066,7 @@ impl Bar {
         match out.act(button) {
             Some(Act::Open(opener)) => {
                 if let Some(client) = &self.client {
-                    row::open(client, opener);
+                    row::open(shell, client, opener);
                 }
             }
             Some(Act::Popover(module)) => {
@@ -1087,7 +1087,7 @@ impl Bar {
                 else {
                     return;
                 };
-                if let Press::Menu = row::press(&client, state, APP) {
+                if let Press::Menu = row::press(shell, &client, state, APP) {
                     self.open_entry_menu(shell, surface, button);
                 }
             }

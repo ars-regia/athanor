@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use athanor_layout::favorites;
+use athanor_sal::driver::Shell;
 use athanor_sal::{IconTheme, Image, Kind, Rgba, Side, Ui, WidgetId};
 use athanor_sulphur_client::{Client, Opener, WindowId};
 use gio::glib;
@@ -205,12 +206,12 @@ pub enum Press {
 
 /// Does what a press on `state`'s button does (`model::primary`). `app` names the program in
 /// a failed start's notification.
-pub fn press(client: &Rc<Client>, state: &State, app: &'static str) -> Press {
+pub fn press(shell: &mut Shell, client: &Rc<Client>, state: &State, app: &'static str) -> Press {
     let (entry, info) = state;
     match model::primary(entry) {
         Primary::Launch => {
             if let Some(info) = info {
-                launch(client, info, app);
+                launch(shell, client, info, app);
             }
         }
         Primary::Activate(id) => {
@@ -225,15 +226,25 @@ pub fn press(client: &Rc<Client>, state: &State, app: &'static str) -> Press {
 }
 
 /// BR2: every start goes through the compositor client, behind a security context
-/// (`entries::launch`).
-pub fn launch(client: &Rc<Client>, info: &DesktopAppInfo, app: &'static str) {
+/// (`entries::launch`), with the activation token of the press that started it, so that the
+/// application's window takes the focus (BR2.4).
+pub fn launch(shell: &mut Shell, client: &Rc<Client>, info: &DesktopAppInfo, app: &'static str) {
     let (client, info) = (client.clone(), info.clone());
-    glib::spawn_future_local(async move { entries::launch(&client, &info, app).await });
+    shell.with_activation_token(move |token| {
+        glib::spawn_future_local(async move {
+            entries::launch(&client, &info, app, token.as_deref()).await;
+        });
+    });
 }
 
-pub fn open(client: &Rc<Client>, opener: Opener) {
+/// Shows the opener's component, with the activation token of the press that asked.
+pub fn open(shell: &mut Shell, client: &Rc<Client>, opener: Opener) {
     let client = client.clone();
-    glib::spawn_future_local(async move { entries::open(&client, opener).await });
+    shell.with_activation_token(move |token| {
+        glib::spawn_future_local(async move {
+            entries::open(&client, opener, token.as_deref()).await;
+        });
+    });
 }
 
 /// What a row of an entry's menu does.
@@ -351,12 +362,18 @@ pub fn menu(
 }
 
 /// Does what a menu row does.
-pub fn menu_act(client: &Rc<Client>, favorites: &Store, act: MenuAct, app: &'static str) {
+pub fn menu_act(
+    shell: &mut Shell,
+    client: &Rc<Client>,
+    favorites: &Store,
+    act: MenuAct,
+    app: &'static str,
+) {
     match act {
         MenuAct::Activate(window) => entries::activate(client, &window),
         MenuAct::Minimize(id) => entries::minimize(client, id),
         MenuAct::Close(id) => entries::close(client, id),
-        MenuAct::Launch(info) => launch(client, &info, app),
+        MenuAct::Launch(info) => launch(shell, client, &info, app),
         MenuAct::Pin(id) => {
             favorites.change(|ids| favorites::pinned(ids, &id));
         }
