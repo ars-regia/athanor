@@ -1222,13 +1222,69 @@ class SchemaMainTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
             mock.patch.object(mod, "schema_problems", return_value=[]) as schemas,
+            mock.patch.object(mod, "font_cache_problems", return_value=[]) as fonts,
         ):
             self.assertEqual(mod.main(["x", tmp]), 0)
             schemas.assert_not_called()
             self.assertEqual(mod.main(["x", "/"]), 0)
             schemas.assert_called_once_with()
+            fonts.assert_called_once_with()
             schemas.return_value = ["broken"]
             self.assertEqual(mod.main(["x"]), 1)
+            schemas.return_value = []
+            fonts.return_value = ["no cache"]
+            self.assertEqual(mod.main(["x"]), 1)
+
+
+class FontCacheTest(unittest.TestCase):
+    """font_cache_problems with stub setpriv and fc-cache first on PATH, over a scratch font tree."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin = pathlib.Path(tmp.name, "bin")
+        self.fonts = pathlib.Path(tmp.name, "fonts")
+        (self.fonts / "a").mkdir(parents=True)
+        self.bin.mkdir()
+        patcher = mock.patch.dict(
+            os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        setpriv = self.bin / "setpriv"
+        setpriv.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
+        setpriv.chmod(0o755)
+
+    VALID = "skipping, existing cache is valid: 1 fonts, 0 dirs"
+
+    def stub(self, *reports):
+        path = self.bin / "fc-cache"
+        lines = "".join(f"echo '{d}: {status}'\n" for d, status in reports)
+        path.write_text(f"#!/bin/sh\n{lines}")
+        path.chmod(0o755)
+
+    def test_every_directory_valid_gives_no_finding(self):
+        self.stub((self.fonts, self.VALID), (self.fonts / "a", self.VALID))
+        self.assertEqual(mod.font_cache_problems(str(self.fonts)), [])
+
+    def test_a_directory_fc_cache_had_to_cache_is_a_finding(self):
+        self.stub(
+            (self.fonts, self.VALID),
+            (self.fonts / "a", "caching, new cache contents: 1 fonts, 0 dirs"),
+        )
+        found = mod.font_cache_problems(str(self.fonts))
+        self.assertEqual(len(found), 1)
+        self.assertIn(f"{self.fonts / 'a'} has no valid system font cache", found[0])
+
+    def test_an_empty_report_fails_every_directory(self):
+        self.stub()
+        self.assertEqual(len(mod.font_cache_problems(str(self.fonts))), 2)
+
+    def test_a_failed_run_is_a_finding(self):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}):
+            found = mod.font_cache_problems(str(self.fonts))
+        self.assertEqual(len(found), 1)
+        self.assertIn("fc-cache --system-only --verbose as nobody fails", found[0])
 
 
 class SchemaTest(unittest.TestCase):
