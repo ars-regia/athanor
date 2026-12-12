@@ -28,7 +28,9 @@ pub const APP_ID: &str = "os.athanor.Settings";
 /// xdg-activation token, which raises the window when it is already open (SE4, SE-Q9).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Show {
+    /// The page or setting the caller asked for, as it named it; `take_show` resolves it.
     pub target: String,
+    /// The caller's xdg-activation token, if it gave a usable one.
     pub token: Option<String>,
 }
 
