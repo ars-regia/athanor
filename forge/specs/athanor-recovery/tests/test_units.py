@@ -147,7 +147,29 @@ class WriteNotice(unittest.TestCase):
 
 class GreenbootOrder(unittest.TestCase):
     DROP_IN = UNITS / "greenboot-healthcheck.service.d/recovery-order.conf"
-    UNIT = pathlib.Path("/usr/lib/systemd/system/greenboot-healthcheck.service")
+    # A stand-in for greenboot's unit and its 10-network-online.conf (greenboot-rs 0.16.4), which
+    # come from the upstream archive, not this repository.
+    UNIT = """[Unit]
+Description=Greenboot Health Checks Runner
+Before=boot-complete.target
+Wants=greenboot-success.target
+OnFailureJobMode=fail
+RequiresMountsFor=/boot
+RequiresMountsFor=/etc
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/greenboot/greenboot health-check
+Restart=no
+PrivateMounts=yes
+
+[Install]
+RequiredBy=greenboot-success.target
+WantedBy=multi-user.target
+"""
+    NETWORK_ONLINE = "[Unit]\nAfter=network-online.target\nWants=network-online.target\n"
 
     def test_the_targets_start_the_health_check_without_waiting_for_it(self):
         lines = directives(self.DROP_IN, "Unit")
@@ -164,15 +186,18 @@ class GreenbootOrder(unittest.TestCase):
                     self.assertNotIn(target, line.split("=", 1)[1].split())
 
     def test_systemd_loads_the_unit_with_the_drop_in_cleanly(self):
-        # greenboot's unit comes from the upstream archive, not this repository: the host's copy
-        # stands in, and the test is skipped where greenboot or systemd-analyze is absent.
-        if not self.UNIT.is_file() or shutil.which("systemd-analyze") is None:
-            self.skipTest("needs greenboot's unit and systemd-analyze on the host")
+        if shutil.which("systemd-analyze") is None:
+            self.skipTest("needs systemd-analyze")
         with tempfile.TemporaryDirectory() as root:
             units = pathlib.Path(root, "usr/lib/systemd/system")
-            (units / "greenboot-healthcheck.service.d").mkdir(parents=True)
-            shutil.copy(self.UNIT, units)
-            shutil.copy(self.DROP_IN, units / "greenboot-healthcheck.service.d")
+            drop_ins = units / "greenboot-healthcheck.service.d"
+            drop_ins.mkdir(parents=True)
+            (units / "greenboot-healthcheck.service").write_text(self.UNIT)
+            # systemd 255 builds a start transaction and fails on a missing unit; 262 does not.
+            for target in ("sysinit", "basic", "shutdown", "network-online", "boot-complete", "greenboot-success"):
+                (units / f"{target}.target").write_text("[Unit]\nDescription=Stand-in\n")
+            (drop_ins / "10-network-online.conf").write_text(self.NETWORK_ONLINE)
+            shutil.copy(self.DROP_IN, drop_ins)
             program = pathlib.Path(root, "usr/libexec/greenboot/greenboot")
             program.parent.mkdir(parents=True)
             program.write_text("#!/bin/sh\n")
