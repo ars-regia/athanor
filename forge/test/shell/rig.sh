@@ -1799,8 +1799,8 @@ atspi)
         ;;
     launcher)
         # 1 interactive widget by atspi_check.py's list of roles: the entry, named "Search".
-        # The list ("Results") and its rows are not in that list, and a header row has no
-        # name by design; launcher_e2e.py reads the rows' names from the tree instead.
+        # The list ("Results") and its rows are not in that list; GTK's header row has no
+        # name, while Sal's heading is named; launcher_e2e.py reads the rows' names from the tree.
         # To record it again, copy <out>/atspi-launcher[-it].json of a cosmic-comp run into golden/atspi/.
         seed_bar "$out/seed-atspi-launcher" float top visible light
         # The entry takes the focus on show under athanor-sulphur; cosmic-comp leaves it
