@@ -137,6 +137,15 @@ class WriteNotice(unittest.TestCase):
         self.assertEqual(message, "/usr/share/athanor-recovery/recovery.issue")
 
 
+class GreenbootOrder(unittest.TestCase):
+    def test_the_targets_start_the_health_check_without_waiting_for_it(self):
+        lines = directives(UNITS / "greenboot-healthcheck.service.d/recovery-order.conf")
+        self.assertIn("DefaultDependencies=no", lines)
+        # A service's own default dependencies, restored (systemd.service(5)).
+        for line in ("Requires=sysinit.target", "After=sysinit.target basic.target", "Conflicts=shutdown.target", "Before=shutdown.target"):
+            self.assertIn(line, lines)
+
+
 class Preset(unittest.TestCase):
     def test_it_enables_greenboot(self):
         lines = (SOURCES / "usr/lib/systemd/system-preset/80-athanor-recovery.preset").read_text().splitlines()
