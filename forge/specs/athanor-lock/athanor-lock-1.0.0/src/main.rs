@@ -2,10 +2,10 @@
 //! then starts in the order of LP15 and of the plan of LP18 step 2 (task 5): the locale, the confinement while the process has one thread,
 //! the logind thread, then Sal's loop, whose `start` makes the process non-dumpable once the
 //! compositor has identified it (maintainer decision, 2026-11-21). In the loop it locks the session on
-//! logind's `Lock` and before sleep, and unlocks it through `athanor-unlockd` or on logind's
-//! `Unlock` (`athanor_lock::screen`). It ends non-zero on logind's fatal events, so the unit's
-//! restart brings it back, and locks again at start while the session's `LockedHint` is set
-//! (LP10).
+//! logind's `Lock` and before sleep, reading the user's variant again at each lock (LP14), and
+//! unlocks it through `athanor-unlockd` or on logind's `Unlock` (`athanor_lock::screen`). It ends
+//! non-zero on logind's fatal events, so the unit's restart brings it back, and locks again at
+//! start while the session's `LockedHint` is set (LP10).
 
 use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver};
@@ -21,6 +21,8 @@ use athanor_lock::screen::{Compositor, Screen};
 use athanor_lock::unlock::{Source, SOCKET};
 use athanor_sal::driver::{OutputInfo, Role};
 use athanor_sal::{Application, Key, KeyModifiers, Shell, SurfaceId, Ui};
+use athanor_style::variant::Variant;
+use athanor_style::variant_keys::VariantKeys;
 use athanor_unit::{journal, notify};
 use calloop::ping::Ping;
 
@@ -45,10 +47,12 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    // What the lock shows of its user, read once: the variant of the user's appearance, never
-    // its accent, and the name from the passwd entry (LP6, LP14). After the confinement, which
-    // leaves reads open: GSettings starts GIO's threads, and they inherit it.
-    let face = Face::new(athanor_lock::look::variant(), Account::of_this_user());
+    // What the lock shows of its user: the variant, from `color-scheme` and `high-contrast`
+    // alone, never the accent, read here and again at each lock (LP14, amended 2026-12-12), and
+    // the name from the passwd entry, read once (LP6). After the confinement, which leaves reads
+    // open: GSettings starts GIO's threads, and they inherit it.
+    let keys = VariantKeys::system();
+    let face = Face::new(keys.read(Variant::Light), Account::of_this_user());
     // The keys of the accessibility menu, looked up once (LP6, AX13).
     let aids = Aids::system();
     let (source, ping, watch) = match Source::new() {
@@ -73,7 +77,14 @@ fn main() -> ExitCode {
     }
     let lock = Lock {
         reports,
-        screen: Screen::new(calls, watch, SOCKET.into(), face, aids),
+        screen: Screen::new(
+            calls,
+            watch,
+            SOCKET.into(),
+            face,
+            aids,
+            Box::new(move |last| keys.read(last)),
+        ),
         group: None,
         ping,
         failure: None,
@@ -258,10 +269,17 @@ mod tests {
         let (_sender, reports) = channel();
         let (calls, _called) = tokio::sync::mpsc::unbounded_channel();
         let (_source, ping, watch) = Source::new().expect("source");
-        let face = Face::new(athanor_style::variant::Variant::Light, None);
+        let face = Face::new(Variant::Light, None);
         let mut lock = Lock {
             reports,
-            screen: Screen::new(calls, watch, SOCKET.into(), face, Aids::none()),
+            screen: Screen::new(
+                calls,
+                watch,
+                SOCKET.into(),
+                face,
+                Aids::none(),
+                Box::new(|last: Variant| last),
+            ),
             group: None,
             ping,
             failure: None,
