@@ -117,6 +117,10 @@ since() {
     in_session journalctl --user -u "$1" -o cat --no-pager "--after-cursor=$(printf %q "$2")"
 }
 
+# frontend_logged CURSOR: xdg-desktop-portal.service has a line after CURSOR.
+# Reads every line, so that no early exit breaks the pipe under pipefail.
+frontend_logged() { (($(since xdg-desktop-portal.service "$1" | awk 'END { print NR }') > 0)); }
+
 # no_new_png BEFORE: no PNG is listed now that BEFORE did not list.
 no_new_png() {
     local new
@@ -125,7 +129,7 @@ no_new_png() {
 }
 
 stage_deploy() {
-    local found mark fallbacks
+    local found mark lines fallbacks
     [[ -x $BIN ]] || fail "$BIN is missing: build it in the rig first"
     guest_ssh "grep -q '^/usr/libexec/xdg-desktop-portal-athanor xdg-desktop-portal-athanor.service ' $ALLOW_LIST" ||
         fail "$ALLOW_LIST has no line for the backend: the image predates #1559"
@@ -141,11 +145,16 @@ stage_deploy() {
         fail "the portal units did not restart"
     echo "frontend: $(guest_ssh rpm -q xdg-desktop-portal)"
     # Criterion 3 (acceptance 1): the frontend chose every backend from athanor-portals.conf.
-    # It resolves the backends at its start; the wait lets its warnings reach the journal.
-    sleep 3
+    # It resolves the backends before it takes its bus name, so before the restart's job ends; the
+    # unit's lines since the mark, at least the user manager's own, are the positive control that
+    # the unit and the cursor read the journal they mean.
+    wait_until 10 frontend_logged "$mark" || fail "no line of xdg-desktop-portal.service reached the journal since its restart"
+    lines=$(since xdg-desktop-portal.service "$mark" | awk 'END { print NR }') ||
+        fail "the frontend's journal since its restart could not be read"
     fallbacks=$(since xdg-desktop-portal.service "$mark" | awk '/last-resort fallback|UseIn/ { n++ } END { print n + 0 }') ||
         fail "the frontend's journal since its restart could not be read"
-    echo "criterion 3: $fallbacks last-resort fallback or UseIn lines in the frontend's journal since its restart"
+    echo "criterion 3: $lines lines of the frontend's journal since its restart, $fallbacks of them last-resort fallback or UseIn"
+    ((lines > 0)) || fail "the frontend's journal since its restart is empty"
     ((fallbacks == 0)) || fail "the frontend chose a backend outside athanor-portals.conf: $(since xdg-desktop-portal.service "$mark" | grep -E 'last-resort fallback|UseIn')"
 }
 
