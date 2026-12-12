@@ -80,6 +80,14 @@ unit = "logrotate.timer"
 reason = "rotates local logs"
 
 [[local]]
+unit = "fedora-atomic-desktop-appstream-cache-refresh.timer"
+reason = "rebuilds the AppStream cache from the metadata in the image, 15 minutes after boot"
+
+[[local]]
+unit = "fedora-atomic-desktop-mandb-update.timer"
+reason = "rebuilds the man-db index from the manual pages in the image, 15 minutes after boot"
+
+[[local]]
 unit = "raid-check.timer"
 reason = "scrubs local software RAID"
 

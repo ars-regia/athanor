@@ -17,6 +17,16 @@ disable systemd-networkd-wait-online.service
 disable mcelog.service
 # Runs once, before firewalld, on installs whose public zone the installer wrote (ADR-0116).
 enable athanor-firewall-zone-migrate.service
+# Fedora's 81-atomic-desktop.preset starts these two oneshots with multi-user.target. They do
+# disk I/O during boot (8.6s and 4.4s on the reference laptop) for caches nothing reads then,
+# so a timer of the same name runs each 15 minutes after boot instead.
+disable fedora-atomic-desktop-appstream-cache-refresh.service
+disable fedora-atomic-desktop-mandb-update.service
+enable fedora-atomic-desktop-appstream-cache-refresh.timer
+enable fedora-atomic-desktop-mandb-update.timer
+# Applies the choice of Fedora's third-party RPM repositories, which Athanor does not use: third-party
+# software comes from its own Flathub remote and from Nix (maintainer decision, 2026-12-12).
+disable fedora-third-party-refresh.service
 
 # Contacts the project did not choose (forge/config/contacts.toml lists what the image does
 # contact, and verify.py contacts fails when a silent unit is enabled).

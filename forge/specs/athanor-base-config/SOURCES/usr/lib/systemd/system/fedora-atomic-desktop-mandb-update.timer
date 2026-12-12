@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the man-db cache, 15 minutes after boot
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/forge/specs/athanor-base-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-base.preset
+
+[Timer]
+OnBootSec=15min
+
+[Install]
+WantedBy=timers.target
