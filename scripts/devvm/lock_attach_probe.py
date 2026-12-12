@@ -65,7 +65,15 @@ def attach(pid):
 
 
 def same_userns(pid):
-    return os.readlink(f"/proc/{pid}/ns/user") == os.readlink("/proc/self/ns/user")
+    # Read as root: the link of a process that is not dumpable is refused to its own uid.
+    target = subprocess.run(
+        ["sudo", "-n", "readlink", f"/proc/{pid}/ns/user"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.strip()
+    return target == os.readlink("/proc/self/ns/user")
 
 
 def measure(pid):
