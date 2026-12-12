@@ -7994,8 +7994,9 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     definitions that symbol_definitions reads in the file: none means it was renamed or removed,
     several that it must be qualified (`Lock::new`), and a file of a kind with no symbols cannot be
     cited so. The definition's lines are then read as cited lines, for the token and the sections
-    of the sentence; a symbol does not move, so the hunks are not read for it, and its lines may
-    span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
+    of the sentence; a run of citations by name that `, ` joins (`path#a`, `#b`) is a list, whose
+    definitions hold the token together, as the lines of a list do; a symbol does not move, so the
+    hunks are not read for it, and its lines may span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
     on a line that names no file before it is a finding; after a name that resolves to no file (code
     outside the repository), it is not checked. A `path#symbol` whose path is the end of several tracked
     files is a finding ("ambiguous"), with `:N` as with `#symbol`. Trade-off: an upstream crate's
@@ -8082,7 +8083,14 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
         last = crate = None
         named_any = False
         line = backtick_plain_paths(line)
-        for span in re.finditer(r"`([^`]+)`", line):
+        ticks = list(re.finditer(r"`([^`]+)`", line))
+        run_of = {}  # each span's run: it and the `#name` spans that follow it after `, ` (#1278)
+        for k, tick in enumerate(ticks):
+            run = run_of[ticks[k - 1].start()] if k and tick.group(1).startswith("#") and \
+                line[ticks[k - 1].end():tick.start()] == ", " else []
+            run.append(tick)
+            run_of[tick.start()] = run
+        for span in ticks:
             cite = expand(span.group(1))
             m = LINE_CITATION.fullmatch(cite)
             if not m:
@@ -8144,7 +8152,11 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 if problem:
                     out.append((number, path, spec, None, f"{doc}:{number}: `{path}{spec}` {problem}"))
                     continue
+                together = [(f, e) for m in run_of[span.start()] if m is not span
+                            and (sib := SYMBOL_CITATION.fullmatch(expand(m.group(1))))
+                            for names, f, e in defs if sib[2].strip() in names]
             else:
+                together = []
                 ranges = []
                 for part in re.split(r",\s*", spec):
                     first, _, end = part.partition("-")
@@ -8259,7 +8271,7 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 tokens = run
             else:
                 tokens = tokens[-1:]
-            held = "\n".join("\n".join(rows[f - 1:e]) for f, e in ranges)
+            held = "\n".join("\n".join(rows[f - 1:e]) for f, e in ranges + together)
             # Whether the change placed this `path:N` itself (#1482): its line is not a line of the
             # base, and the block it is in holds more citations of the file with these lines than the
             # base lines that the block replaces.

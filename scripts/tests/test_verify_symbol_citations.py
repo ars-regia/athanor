@@ -342,6 +342,13 @@ class Kinds(unittest.TestCase):
         self.assertEqual(len(messages("In AB2, `docs/other.md#AB1`.")), 1)
         self.assertEqual(messages("The Archives row of `docs/other.md#archives`."), [])
 
+    def test_a_run_of_symbols_holds_the_token_together(self):
+        self.assertEqual(messages("It reads `LIMIT` (`src/x.rs#grant`, `#LIMIT`)."), [])
+        self.assertEqual(messages("It reads `LIMIT` (`src/x.rs#LIMIT`, `#grant`)."), [])
+        alone = messages("It reads `LIMIT` (`src/x.rs#grant`) and `Key` (`#Key`).")
+        self.assertEqual(len(alone), 1, alone)
+        self.assertIn("`src/x.rs#grant` does not hold `LIMIT`", alone[0])
+
     def test_a_repeated_heading_takes_github_s_numbered_anchor(self):
         extra = {"docs/r.md": "# R\n\n## Bar\n\nalpha\n\n## Counts\n\n### Bar\n\nbeta\n\n### Bar\n\ngamma\n"}
         self.assertEqual(lines("docs/r.md", "bar", extra), [(3, 5)])
