@@ -80,12 +80,14 @@ def measure(pid):
     return same_userns(pid), environ(pid), attach(pid)
 
 
-def control(suffix, *properties):
+def control(units, suffix, *properties):
+    """Starts a transient `sleep` unit, named in `units` as soon as it may exist."""
     unit = f"{CONTROL}-{suffix}"
     args = ["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}"]
     for prop in properties:
         args += ["-p", prop]
     subprocess.run(args + ["sleep", "300"], check=True, timeout=60)
+    units.append(unit)
     pid = int(show(f"{unit}.service", "MainPID"))
     if pid == 0:
         raise RuntimeError(f"{unit}.service has no main process")
@@ -129,8 +131,7 @@ def main():
             ("dumpable", (), (True, "read", "EPERM")),
             ("userns", ("ProtectSystem=strict",), (False, "read", "attached")),
         ):
-            unit, cpid = control(name, *props)
-            units.append(unit)
+            unit, cpid = control(units, name, *props)
             rows.append(
                 (name, measure(cpid), expected, True, f"{unit}.service pid {cpid}")
             )
