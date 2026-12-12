@@ -1,7 +1,8 @@
-//! A switch holds WCAG 2.2's 3:1 for a control (1.4.11) in every state, in Calmo's four
-//! variants and with every accent preset in the light and dark ones (#1890, maintainer decision,
-//! 2026-12-11: a switch is a control, not a text). The colours are the ones Sal draws a switch
-//! in, `Theme::switch_colours`, on the themes the shell's surfaces build from Calmo's palette.
+//! A switch and a check box hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
+//! Calmo's four variants and with every accent preset in the light and dark ones (#1890, #1909,
+//! maintainer decision, 2026-12-11: a switch is a control, not a text). The colours are the ones
+//! Sal draws them in, `Theme::switch_colours` and `Theme::check_colours`, on the themes the
+//! shell's surfaces build from Calmo's palette, and a check box also on Sal's default theme.
 
 use athanor_sal::{Rgba, Theme};
 use athanor_style::appearance::{contrast, Accent, Appearance, Rgb};
@@ -60,8 +61,8 @@ fn themes(p: &Palette) -> Vec<Theme> {
     themes
 }
 
-#[test]
-fn every_state_of_a_switch_holds_three_to_one_on_every_ground() {
+/// Calmo's four variants, and each accent preset in the light and dark ones.
+fn appearances() -> Vec<(String, Appearance)> {
     let mut appearances = Vec::new();
     for (name, dark, high_contrast) in [
         ("Light", false, false),
@@ -86,6 +87,12 @@ fn every_state_of_a_switch_holds_three_to_one_on_every_ground() {
             appearances.push((format!("{name} {}", accent.name()), appearance));
         }
     }
+    appearances
+}
+
+#[test]
+fn every_state_of_a_switch_holds_three_to_one_on_every_ground() {
+    let appearances = appearances();
     let mut table = String::new();
     let mut wrong = Vec::new();
     for (name, appearance) in &appearances {
@@ -129,6 +136,50 @@ fn every_state_of_a_switch_holds_three_to_one_on_every_ground() {
                 "outline on on the ground",
                 least(&mut state(true, false).map(|c| on_ground(c.outline))),
             ),
+        ];
+        for (cell, measured) in cells {
+            table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
+            if measured < LEAST {
+                wrong.push(format!("{name} {cell}: {measured:.2} under {LEAST}"));
+            }
+        }
+    }
+    eprintln!("{table}");
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}
+
+/// The least of `cells`.
+fn least(cells: impl Iterator<Item = f64>) -> f64 {
+    cells.fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn every_state_of_a_check_box_holds_three_to_one_on_every_ground() {
+    // The shell's themes on `surf`, under the bar's popovers and their tray menus, and `surf2`,
+    // under Settings' lists; and Sal's default theme, which the polkit agent and the gallery
+    // draw with, on its window, its islands and its lists.
+    let mut cases = Vec::new();
+    for (name, appearance) in appearances() {
+        let p = sal::palette(&appearance);
+        cases.push((name, themes(&p), vec![p.surf, p.surf2]));
+    }
+    let t = Theme::default();
+    let defaults = vec![t.background.0, t.island.0, t.view.0];
+    cases.push(("Sal default".to_owned(), vec![t], defaults));
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for (name, themes, grounds) in &cases {
+        let on_ground = |c: Rgba| least(grounds.iter().map(|&g| ratio(c.0, g)));
+        let state = |active, hovered| themes.iter().map(move |t| t.check_colours(active, hovered));
+        let outline = |active| least(state(active, false).map(|c| on_ground(c.outline)));
+        let cells = [
+            ("tick on box on", least(state(true, false).map(|c| ratio(c.tick.0, c.fill.0)))),
+            (
+                "tick on box on hovered",
+                least(state(true, true).map(|c| ratio(c.tick.0, c.fill.0))),
+            ),
+            ("outline off on the ground", outline(false)),
+            ("outline on on the ground", outline(true)),
         ];
         for (cell, measured) in cells {
             table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));

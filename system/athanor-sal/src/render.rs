@@ -231,9 +231,9 @@ const OTHER_MONTH: f32 = 0.35;
 /// The width of an icon button's indicator, as the GTK dock's inset shadow.
 const INDICATOR: f64 = 2.0;
 
-/// The box of a check in `mark` with corners of `radius`: the accent when on, the surface with a
-/// border when off, each a little toward its ink under the pointer.
-fn draw_box<C: Canvas>(
+/// The box of a check in `mark` with corners of `radius`, in the colours of
+/// [`Theme::check_colours`], with its tick when checked.
+fn draw_check<C: Canvas>(
     ctx: &mut C,
     t: &Theme,
     mark: WRect,
@@ -241,25 +241,21 @@ fn draw_box<C: Canvas>(
     active: bool,
     hovered: bool,
 ) {
-    let (fill, ink) = if active {
-        (t.accent, t.on_accent)
-    } else {
-        (t.surface, t.text)
-    };
-    let fill = if hovered { mix(fill, ink, HOVER) } else { fill };
-    ctx.set_paint(color(fill));
+    let colours = t.check_colours(active, hovered);
+    ctx.set_paint(color(colours.fill));
     ctx.fill_path(&rounded(mark, 0.0, radius));
-    if !active {
-        ctx.set_paint(color(t.border));
-        ctx.set_stroke(Stroke::new(1.0));
-        ctx.stroke_path(&rounded(mark, -0.5, radius));
+    ctx.set_paint(color(colours.outline));
+    ctx.set_stroke(Stroke::new(1.0));
+    ctx.stroke_path(&rounded(mark, -0.5, radius));
+    if active {
+        draw_tick(ctx, colours.tick, mark);
     }
 }
 
-/// A check's tick in its box `mark`, drawn as two lines, as the window buttons' marks.
-fn draw_tick<C: Canvas>(ctx: &mut C, t: &Theme, mark: WRect) {
+/// A check's tick in `ink` in its box `mark`, drawn as two lines, as the window buttons' marks.
+fn draw_tick<C: Canvas>(ctx: &mut C, ink: Rgba, mark: WRect) {
     let (x, y, s) = (f64::from(mark.x), f64::from(mark.y), f64::from(mark.w));
-    ctx.set_paint(color(t.on_accent));
+    ctx.set_paint(color(ink));
     ctx.set_stroke(Stroke::new(1.8));
     for (from, to) in [((0.24, 0.52), (0.42, 0.70)), ((0.42, 0.70), (0.76, 0.30))] {
         let line = Line::new((x + from.0 * s, y + from.1 * s), (x + to.0 * s, y + to.1 * s));
@@ -826,10 +822,7 @@ pub fn paint<C: Canvas>(
                 };
                 match mark {
                     Some(Mark::Check(active)) => {
-                        draw_box(ctx, &t, start, start.h / 4.0, active, hovered);
-                        if active {
-                            draw_tick(ctx, &t, start);
-                        }
+                        draw_check(ctx, &t, start, start.h / 4.0, active, hovered);
                     }
                     Some(Mark::Radio(active)) => draw_radio(ctx, &t, start, active, hovered),
                     Some(Mark::Submenu(_)) => draw_arrow(ctx, end, ui.rtl, t.text),
@@ -1104,10 +1097,7 @@ pub fn paint<C: Canvas>(
                     ctx.set_paint(color(colours.knob));
                     ctx.fill_path(&Circle::new(centre, f64::from(knob.w / 2.0)).to_path(0.1));
                 } else {
-                    draw_box(ctx, &t, mark, mark.h / 4.0, active, hover == Some(id));
-                    if active {
-                        draw_tick(ctx, &t, mark);
-                    }
+                    draw_check(ctx, &t, mark, mark.h / 4.0, active, hover == Some(id));
                 }
                 if let Some(layout) = &widget.text {
                     let x = label_x(r, mark, ui.rtl, is_switch, t.gap, layout.width());
@@ -1521,6 +1511,7 @@ mod tests {
             };
             let (fill, m) = (mix(fill, ink, HOVER).0, mark_rect(r, false, (w, h), is_switch));
             let knob = t.switch_colours(active, true).knob.0;
+            let outline = t.check_colours(active, true).outline.0;
             // A corner of the mark's fill, clear of the knob and the tick.
             let (x, y) = (m.x + m.w * if active { 0.25 } else { 0.75 }, m.y + m.h * 0.8);
             let hovered = render(&mut ui, 1.0)?;
@@ -1532,6 +1523,11 @@ mod tests {
                 let (x, y) = (k.center_x(), k.y + k.h / 2.0);
                 let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
                 assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), knob.to_vec());
+            } else {
+                // The box's start edge, in the outline the theme gives it in both states (#1909).
+                let (x, y) = (m.x, m.y + m.h / 2.0);
+                let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
+                assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), outline.to_vec());
             }
             ui.pointer_leave();
             assert_eq!(hash(&render(&mut ui, 1.0)?), hash(&plain));
