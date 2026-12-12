@@ -10,6 +10,10 @@
 #   the frontend so that both read them. Fails when another portals.conf would take precedence,
 #   or when Sulphur's allow-list has no line for the backend. Build the backend first with
 #   forge/test/shell/rig.sh cargo build --locked --release -p xdg-desktop-portal-athanor.
+#   Criterion 3 (acceptance 1): the frontend, run with G_MESSAGES_DEBUG=all through a drop-in in
+#   the overlay's /usr/lib/systemd/user (one in the user's configuration would void its admission,
+#   #1560), logs that it chose athanor.portal for Screenshot from its configuration, and no
+#   "last-resort fallback" or "UseIn" line; 1.22.1 logs that choice at the debug level only.
 # - granted: with the caller's `screenshot` permission `yes`, a request answers 0 with the URI
 #   of a new PNG beneath the backend's runtime directory.
 # - denied: with it `no`, a request answers 2 and no new PNG appears.
@@ -17,8 +21,9 @@
 #   the backend logs its refusal, and no new PNG appears.
 # - direct: the backend's Screenshot called by a peer that is not the frontend, with
 #   permission_store_checked set, is refused with AccessDenied and no new PNG appears.
-# - cleanup: the caller's permission back to its value before the run, and greetd's
-#   configuration back to the image's own.
+# - cleanup: the caller's permission back to its value before the run, the debug drop-in
+#   removed and the frontend restarted without it, and greetd's configuration back to the
+#   image's own.
 #
 # The caller is portal_screenshot.py, run over SSH as the session's user: outside any
 # app-*.scope, so the frontend gives it the empty app id, whose permission the stages set
@@ -42,6 +47,11 @@ ALLOW_LIST=/usr/share/athanor/sulphur/privileged-clients
 SESSION_COMMAND=/usr/bin/athanor-sulphur-session
 GREETD_OWN=/usr/share/athanor-system-config/greetd.toml
 PROBE=portal_screenshot.py
+DEBUG_DROPIN=/usr/lib/systemd/user/xdg-desktop-portal.service.d/90-athanor-acceptance-debug.conf
+# What 1.22.1 logs when athanor-portals.conf names the backend of Screenshot
+# (xdp-portal-config.c, xdp_portal_config_find_impl_config); the second, its fallbacks.
+CHOSEN='Using athanor\.portal for org\.freedesktop\.impl\.portal\.Screenshot \(interface specific config\)'
+FALLBACK='last-resort fallback|UseIn'
 # Where xdg-desktop-portal looks before /usr/share for its configuration (portals.conf(5); the
 # cosmic-defaults directory is prepended to XDG_DATA_DIRS by 60-athanor-cosmic-defaults.conf).
 # shellcheck disable=SC2088 # the tilde is expanded by the guest's shell
@@ -51,6 +61,7 @@ STAGE=
 ORIGINAL=
 CLEANED=0
 GREETD_CHANGED=0
+DROPIN_ADDED=0
 
 # Runs a command as the session user, with the session's bus.
 in_session() {
@@ -112,14 +123,21 @@ cursor() {
     in_session journalctl --user -n 1 -o export | sed -n 's/^__CURSOR=//p' | grep .
 }
 
-# since UNIT CURSOR: the messages UNIT logged after CURSOR.
+# since UNIT CURSOR: the messages UNIT's own processes logged after CURSOR, without the user
+# manager's lines about the unit.
 since() {
-    in_session journalctl --user -u "$1" -o cat --no-pager "--after-cursor=$(printf %q "$2")"
+    in_session journalctl --user "_SYSTEMD_USER_UNIT=$1" -o cat --no-pager "--after-cursor=$(printf %q "$2")"
 }
 
-# frontend_logged CURSOR: xdg-desktop-portal.service has a line after CURSOR.
-# Reads every line, so that no early exit breaks the pipe under pipefail.
-frontend_logged() { (($(since xdg-desktop-portal.service "$1" | awk 'END { print NR }') > 0)); }
+# count UNIT CURSOR REGEX: how many of those lines match REGEX. Reads every line, so that no
+# early exit breaks the pipe under pipefail.
+count() {
+    # Through the environment: awk -v would read the backslashes of REGEX as escapes.
+    since "$1" "$2" | re=$3 awk '$0 ~ ENVIRON["re"] { n++ } END { print n + 0 }'
+}
+
+# chose_athanor CURSOR: the frontend logged its choice of athanor.portal for Screenshot.
+chose_athanor() { (($(count xdg-desktop-portal.service "$1" "$CHOSEN") > 0)); }
 
 # no_new_png BEFORE: no PNG is listed now that BEFORE did not list.
 no_new_png() {
@@ -129,7 +147,7 @@ no_new_png() {
 }
 
 stage_deploy() {
-    local found mark lines fallbacks
+    local found mark lines chosen fallbacks
     [[ -x $BIN ]] || fail "$BIN is missing: build it in the rig first"
     guest_ssh "grep -q '^/usr/libexec/xdg-desktop-portal-athanor xdg-desktop-portal-athanor.service ' $ALLOW_LIST" ||
         fail "$ALLOW_LIST has no line for the backend: the image predates #1559"
@@ -140,22 +158,24 @@ stage_deploy() {
         "$SOURCES/athanor-portals.conf:/usr/share/xdg-desktop-portal/athanor-portals.conf" \
         "$SOURCES/athanor.portal:/usr/share/xdg-desktop-portal/portals/athanor.portal" ||
         fail "deploy.sh failed"
+    # Set first: an install that fails midway can leave a file for cleanup to remove.
+    DROPIN_ADDED=1
+    printf '[Service]\nEnvironment=G_MESSAGES_DEBUG=all\n' |
+        guest_ssh "sudo install -D -m 0644 /dev/stdin $DEBUG_DROPIN" || fail "the frontend's debug drop-in could not be written"
     mark=$(cursor) || fail "the user journal's cursor could not be read"
-    in_session "systemctl --user stop xdg-desktop-portal-athanor.service && systemctl --user restart xdg-desktop-portal.service" ||
+    in_session "systemctl --user daemon-reload && systemctl --user stop xdg-desktop-portal-athanor.service && systemctl --user restart xdg-desktop-portal.service" ||
         fail "the portal units did not restart"
     echo "frontend: $(guest_ssh rpm -q xdg-desktop-portal)"
-    # Criterion 3 (acceptance 1): the frontend chose every backend from athanor-portals.conf.
-    # It resolves the backends before it takes its bus name, so before the restart's job ends; the
-    # unit's lines since the mark, at least the user manager's own, are the positive control that
-    # the unit and the cursor read the journal they mean.
-    wait_until 10 frontend_logged "$mark" || fail "no line of xdg-desktop-portal.service reached the journal since its restart"
-    lines=$(since xdg-desktop-portal.service "$mark" | awk 'END { print NR }') ||
-        fail "the frontend's journal since its restart could not be read"
-    fallbacks=$(since xdg-desktop-portal.service "$mark" | awk '/last-resort fallback|UseIn/ { n++ } END { print n + 0 }') ||
-        fail "the frontend's journal since its restart could not be read"
-    echo "criterion 3: $lines lines of the frontend's journal since its restart, $fallbacks of them last-resort fallback or UseIn"
-    ((lines > 0)) || fail "the frontend's journal since its restart is empty"
-    ((fallbacks == 0)) || fail "the frontend chose a backend outside athanor-portals.conf: $(since xdg-desktop-portal.service "$mark" | grep -E 'last-resort fallback|UseIn')"
+    # The frontend resolves the backends before it takes its bus name, so before the restart's
+    # job ends; the wait covers journald's delivery.
+    wait_until 10 chose_athanor "$mark" ||
+        fail "the frontend logged no choice of athanor.portal for Screenshot since its restart"
+    lines=$(count xdg-desktop-portal.service "$mark" .) || fail "the frontend's journal since its restart could not be read"
+    chosen=$(count xdg-desktop-portal.service "$mark" "$CHOSEN") || fail "the frontend's journal could not be read"
+    fallbacks=$(count xdg-desktop-portal.service "$mark" "$FALLBACK") || fail "the frontend's journal could not be read"
+    echo "criterion 3: $lines lines of the frontend's own since its restart, $chosen choosing athanor.portal for Screenshot, $fallbacks last-resort fallback or UseIn"
+    since xdg-desktop-portal.service "$mark" | grep -E "$CHOSEN|$FALLBACK" | sed 's/^/criterion 3: /'
+    ((fallbacks == 0)) || fail "the frontend chose a backend outside athanor-portals.conf"
 }
 
 stage_granted() {
@@ -193,7 +213,7 @@ stage_interactive() {
     echo "interactive: $reply"
     [[ ${reply%% *} == 2 ]] || fail "answered $reply, not 2"
     sleep 1 # journald stores the line after the backend has answered
-    refused=$(since xdg-desktop-portal-athanor.service "$mark" | awk '/an interactive Screenshot is refused/ { n++ } END { print n + 0 }') ||
+    refused=$(count xdg-desktop-portal-athanor.service "$mark" 'an interactive Screenshot is refused') ||
         fail "the backend's journal since the request could not be read"
     echo "interactive: $refused backend journal lines \"an interactive Screenshot is refused\" since the request"
     ((refused == 1)) || fail "the backend logged $refused refusals of an interactive Screenshot, not 1: the 2 is not the backend's"
@@ -210,8 +230,8 @@ stage_direct() {
     no_new_png "$before"
 }
 
-# Restores greetd's configuration and the permission, and fails, so the run exits non-zero,
-# when either is not restored.
+# Restores greetd's configuration, the permission and the frontend's unit, and fails, so the run
+# exits non-zero, when any is not restored.
 stage_cleanup() {
     local failed=
     CLEANED=1
@@ -220,6 +240,12 @@ stage_cleanup() {
     fi
     if [[ -n $ORIGINAL ]] && ! probe perm-set "$ORIGINAL"; then
         failed+="${failed:+; }the screenshot permission is not back to $ORIGINAL"
+    fi
+    if ((DROPIN_ADDED)) && ! {
+        guest_ssh sudo rm -f "$DEBUG_DROPIN" &&
+            in_session "systemctl --user daemon-reload && systemctl --user restart xdg-desktop-portal.service"
+    }; then
+        failed+="${failed:+; }the frontend may still run with $DEBUG_DROPIN"
     fi
     if ! guest_ssh rm -f "/var/tmp/$PROBE"; then
         failed+="${failed:+; }/var/tmp/$PROBE is left in the guest"
