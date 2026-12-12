@@ -48,10 +48,24 @@ name, an access point's address and a time to empty. Once locked:
   closes the menu and the field has the focus again;
 - Tab to the chip and Space switch to group 1; the right password restores group 0;
 - locked again by logind, Super+Space switches to group 1, and logind's Unlock restores group 0;
+- unlocked, `gsettings set` writes dark and high contrast, and logind's Lock locks with a lock
+  surface on each output; then, with dconf-service stopped by SIGSTOP before the Lock, the lock
+  still reaches `locked`: the variant read at each lock (LP14, amended 2026-12-12) never waits
+  on the service; and the lock's journal holds no dconf warning;
 - the mocks' logs hold no call that would change NetworkManager or UPower.
+
+With RIG_LOCK_TIMING=<n> (`rig.sh lock-timing`) the headless scene runs only n cycles of logind's
+Lock and Unlock and times each from the fake logind's Lock to the compositor's `locked`, on the
+wall clock that also stamps the lock's trace; the times and their 95th percentile go to
+/out/<tag>-timing.txt. Before each Lock it writes a key the lock never reads, so each read finds a
+database dconf has just changed; with RIG_LOCK_TIMING_CHANGE=1 it alternates the variant instead,
+so a build that reads the variant restyles at each lock.
 """
 
+import contextlib
+
 import json
+import math
 import os
 import re
 import signal
@@ -121,6 +135,23 @@ GET = re.compile(
 DESTROY = re.compile(r"-> ext_session_lock_surface_v1@(\d+)\.destroy\(\)")
 UNLOCK = re.compile(r"-> ext_session_lock_v1@\d+\.unlock_and_destroy\(\)")
 LOCKED = re.compile(r"<- ext_session_lock_v1@\d+\.locked\b")
+# wayland-rs's stamp at the start of a trace line: the wall clock's microseconds modulo 2^32,
+# printed as milliseconds and microseconds.
+STAMP = re.compile(r"^\[\s*(\d+)\.(\d{3})\]")
+WRAP = 2**32
+TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
+TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
+# A key of the session's schemas the lock never reads.
+UNREAD = ("org.gnome.desktop.interface", "cursor-size")
+# The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
+SCHEME = ("org.gnome.desktop.interface", "color-scheme")
+CONTRAST = ("org.gnome.desktop.a11y.interface", "high-contrast")
+VARIANT_KEYS = {
+    "light": ("default", "false"),
+    "dark": ("prefer-dark", "false"),
+    "hc-light": ("default", "true"),
+    "hc-dark": ("prefer-dark", "true"),
+}
 
 NODE = Gio.DBusNodeInfo.new_for_xml("""
 <node>
@@ -439,6 +470,102 @@ def live(trace):
         elif m := DESTROY.search(line):
             seen.pop(m[1], None)
     return seen
+
+
+def unlocks(trace):
+    """How many times the lock gave the session back."""
+    return sum(bool(UNLOCK.search(line)) for line in lines(trace))
+
+
+def gsettings(*args):
+    return subprocess.run(
+        ["gsettings", *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def set_variant(variant):
+    """`variant`'s two keys written as Settings writes them, and read back from dconf's
+    database, where the lock reads them, before the caller's next Lock."""
+    scheme, contrast = VARIANT_KEYS[variant]
+    gsettings("set", *SCHEME, scheme)
+    gsettings("set", *CONTRAST, contrast)
+    until(
+        f"dconf does not hold {variant}",
+        lambda: (gsettings("get", *SCHEME), gsettings("get", *CONTRAST))
+        == (f"'{scheme}'", contrast),
+    )
+
+
+@contextlib.contextmanager
+def dconf_stopped():
+    """dconf-service stopped by SIGSTOP, so a read that waited on it would never return; it
+    continues when the block ends, however it ends."""
+    pids = [
+        int(proc.name)
+        for proc in Path("/proc").iterdir()
+        if proc.name.isdigit()
+        and (proc / "comm").exists()
+        and (proc / "comm").read_text().strip() == "dconf-service"
+    ]
+    if not pids:
+        fail("no dconf-service runs to stop")
+    for pid in pids:
+        os.kill(pid, signal.SIGSTOP)
+    note(f"dconf-service {pids} stopped")
+    try:
+        yield
+    finally:
+        for pid in pids:
+            os.kill(pid, signal.SIGCONT)
+
+
+def stamp():
+    """Now, as wayland-rs stamps the lock's trace."""
+    return time.time_ns() // 1000 % WRAP
+
+
+def locked_stamps(trace):
+    """The stamp of each `locked` in the trace, in microseconds modulo 2^32."""
+    return [
+        int(m[1]) * 1000 + int(m[2])
+        for line in lines(trace)
+        if LOCKED.search(line) and (m := STAMP.match(line))
+    ]
+
+
+def timing(logind, trace):
+    """TIMING cycles of Lock and Unlock, each Lock timed to `locked`."""
+    took = []
+    for cycle in range(TIMING):
+        if TIMING_CHANGE:
+            # A build that reads the variant restyles at each lock.
+            set_variant("dark" if cycle % 2 else "light")
+        else:
+            size = str(24 + cycle % 2)
+            gsettings("set", *UNREAD, size)
+            until("dconf does not hold the cursor size", lambda: gsettings("get", *UNREAD) == size)
+        asked = stamp()
+        logind.lock()
+        until(f"cycle {cycle}: no locked", lambda: locks(trace) == cycle + 1)
+        stamps = locked_stamps(trace)
+        if len(stamps) != cycle + 1:
+            fail(f"cycle {cycle}: a locked line without its stamp")
+        took.append((stamps[cycle] - asked) % WRAP / 1000)
+        until(f"cycle {cycle}: not one lock surface on each output", lambda: len(live(trace)) == OUTPUTS)
+        logind.unlock()
+        until(
+            f"cycle {cycle}: logind's Unlock did not unlock",
+            lambda: unlocks(trace) == cycle + 1 and not live(trace) and not logind.hint,
+        )
+        time.sleep(0.5)
+    ranked = sorted(took)
+    p95 = ranked[math.ceil(0.95 * len(ranked)) - 1]
+    note(f"Lock to locked over {TIMING} cycles, ms: {', '.join(f'{t:.2f}' for t in took)}")
+    note(f"95th percentile: {p95:.2f} ms")
+    tag = os.environ.get("RIG_TAG", "lock-e2e")
+    Path(f"/out/{tag}-timing.txt").write_text(
+        json.dumps({"ms": took, "p95": p95}) + "\n", encoding="utf-8"
+    )
 
 
 def surfaces_on_every_output(lock, trace, step):
@@ -808,6 +935,8 @@ def main():
         if logind.called("SetLockedHint") or logind.hint or locks(first) or live(first):
             fail(f"a start with LockedHint false locked: {logind.calls}")
         note("the lock started: the sleep inhibitor, and no lock")
+        if TIMING:
+            return timing(logind, first)
 
         logind.lock()
         until("logind's Lock did not set LockedHint", lambda: logind.hint)
@@ -846,6 +975,29 @@ def main():
             )
             groups.at(0, "logind's Unlock")
             note("Super+Space on the lock: group 1; logind's Unlock restored group 0")
+            set_variant("hc-dark")
+            logind.lock()
+            until("the Lock after gsettings set did not lock", lambda: locks(first) == 3)
+            surfaces_on_every_output(lock, first, "the Lock after gsettings set")
+            note("gsettings set dark and high contrast while unlocked: the next Lock locked")
+            logind.unlock()
+            until(
+                "logind's third Unlock did not unlock",
+                lambda: unlocks(first) == 3 and not live(first),
+            )
+            with dconf_stopped():
+                logind.lock()
+                until(
+                    "with dconf-service stopped, the Lock did not reach locked",
+                    lambda: locks(first) == 4,
+                )
+                surfaces_on_every_output(lock, first, "the Lock with dconf-service stopped")
+            note("dconf-service stopped before the Lock: the lock still reached locked")
+            logind.unlock()
+            until(
+                "logind's fourth Unlock did not unlock",
+                lambda: unlocks(first) == 4 and not live(first),
+            )
             if calls := fixtures.control_calls():
                 fail(f"the lock called NetworkManager or UPower to change them: {calls}")
             if any(SENTINEL.search(line) for line in lines(first)):

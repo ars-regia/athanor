@@ -95,7 +95,7 @@
 #   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered NotSupported otherwise; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
 #   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
-#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first)
+#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first); `rig.sh lock-timing` runs its headless scene alone for RIG_LOCK_TIMING (20) cycles of Lock and Unlock, each after a write to a key the lock never reads or, with RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from logind's Lock to locked, the 95th percentile in <out>/lock-timing-timing.txt (LP14, amended 2026-12-12)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
 # RIG_COMPOSITOR=athanor runs a scene under athanor-sulphur on its headless backend, with
@@ -847,7 +847,7 @@ capture_settings() { # capture_settings <surface>
 }
 
 # doc_lock_and_prompts.md, LP6 and LP14: the lock, locked by the fake logind of lock_e2e.py, in
-# each of the user's four variants as GSettings holds them at its start. Sulphur refuses every
+# each of the user's four variants as GSettings holds them at the lock. Sulphur refuses every
 # capture of its own while the session is locked, so it runs nested in sway's window, at the
 # case's scale, and sway captures it (lock_session.py). The account is Ada Lovelace (lock_account).
 # The lock-menu cases are the same with the accessibility menu Super+Alt+A opens (LP6), their
@@ -941,7 +941,7 @@ require_for() { # require_for <surface>
 # The subcommands this skips are pinned by forge/test/shell/tests/test_rig_v3_guard.py.
 case "${1:-}" in
 build-image | build-image-ref | build-inputs) ;;
-build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | toolkit-* | dock-roundtrip | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | update-goldens | golden-report | cosmic-preview)
+build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | lock-timing | toolkit-* | dock-roundtrip | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | update-goldens | golden-report | cosmic-preview)
     bash "$root/scripts/ci/check-x86-64-v3.sh"
     ;;
 esac
@@ -2492,6 +2492,19 @@ lock-e2e)
         RIG_CONFIG_SEED=/out/lock-e2e-seed RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-e2e-nested -- sleep 600
     ;;
+lock-timing)
+    # LP14, amended 2026-12-12, and LP15: RIG_LOCK_TIMING (20) cycles of logind's Lock and Unlock in
+    # lock-e2e's headless scene, each Lock after a write to a key the lock never reads or, with
+    # RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from the fake logind's Lock to
+    # the compositor's `locked` on the wall clock that stamps the lock's trace (lock_e2e.py); the
+    # times and their 95th percentile go to <out>/lock-timing-timing.txt. Run it with each build of
+    # the lock in <out>/bin to compare them.
+    require athanor-lock build-lock
+    require athanor-sulphur build-compositor
+    RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+        RIG_LOCK_TIMING="${RIG_LOCK_TIMING:-20}" RIG_LOCK_TIMING_CHANGE="${RIG_LOCK_TIMING_CHANGE:-0}" RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-timing -- sleep 600
+    ;;
 toolkit-motion)
     # Sal's requirement S3 (doc_osd.md OD10): a motion advances on the surface's frame callbacks
     # and settles in its time, with and without reduced motion (toolkit_motion_check.py).
@@ -2576,6 +2589,29 @@ surface | update-goldens)
     else
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
             "/repo/forge/test/shell/golden/$surface" /out "${tags[@]}"
+        # LP14, amended 2026-12-12: the variant read again at each lock, on `surface lock` alone.
+        # Each lock-reread case is seeded with the opposite variant and set to its own with
+        # gsettings between the fake logind's Unlock and Lock (lock_session.py); its capture must
+        # match that variant's golden at 1.0 in en, so it is staged in <out>/reread under that
+        # golden's name. hc-dark's runs with dconf-service stopped from before that Lock.
+        if [ "$surface" = lock ]; then
+            reread=()
+            mkdir -p "$out/reread"
+            for pair in light:hc-dark dark:hc-light hc-light:dark hc-dark:light; do
+                variant=${pair%%:*} tag=lock-reread-${pair%%:*} stop=0
+                if [ "$variant" = hc-dark ]; then stop=1; fi
+                RIG_ATSPI_VARIANT="${pair#*:}@1.0" atspi_variant "$out/seed-$tag"
+                RIG_COMPOSITOR=athanor in_rig "$(rig_image)" "${lock_account[@]}" env RIG_LOCALE=en_US.UTF-8 \
+                    RIG_SETTLE=12 RIG_NESTED=1 RIG_CONFIG_SEED="/out/seed-$tag" RIG_LOCK_MENU=0 \
+                    RIG_LOCK_REREAD="$variant" RIG_LOCK_DCONF_STOP="$stop" \
+                    dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "$tag" -- \
+                    python3 -B /repo/forge/test/shell/lock_session.py
+                cp "$out/$tag.png" "$out/reread/lock-$variant-1.0-en.png"
+                reread+=("lock-$variant-1.0-en")
+            done
+            in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
+                "/repo/forge/test/shell/golden/lock" /out/reread "${reread[@]}"
+        fi
     fi
     ;;
 golden-report)
