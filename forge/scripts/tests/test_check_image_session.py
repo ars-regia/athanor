@@ -754,10 +754,10 @@ class ImageSession(unittest.TestCase):
     def test_a_wildcard_is_resolved_for_every_interface(self):
         self.edit(
             PORTALS_CONF,
-            "org.freedesktop.impl.portal.Screenshot=none\n",
-            "org.freedesktop.impl.portal.Screenshot=*\n",
+            "org.freedesktop.impl.portal.ScreenCast=none\n",
+            "org.freedesktop.impl.portal.ScreenCast=*\n",
         )
-        self.assertProblem("Screenshot goes to *, and no portal file lists it")
+        self.assertProblem("ScreenCast goes to *, and no portal file lists it")
 
     def test_cosmic_portals_conf_alone_is_read(self):
         none = (
@@ -830,10 +830,10 @@ class ImageSession(unittest.TestCase):
     def test_an_interface_routed_to_a_backend_that_does_not_list_it_fails(self):
         self.edit(
             PORTALS_CONF,
-            "org.freedesktop.impl.portal.Screenshot=none\n",
-            "org.freedesktop.impl.portal.Screenshot=gtk\n",
+            "org.freedesktop.impl.portal.ScreenCast=none\n",
+            "org.freedesktop.impl.portal.ScreenCast=gtk\n",
         )
-        self.assertProblem("Screenshot goes to gtk, whose portal file does not list it")
+        self.assertProblem("ScreenCast goes to gtk, whose portal file does not list it")
 
     def test_a_backend_the_bus_cannot_activate_fails(self):
         (self.root / DBUS_SERVICES / "org.freedesktop.secrets.service").unlink()
