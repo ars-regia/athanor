@@ -7529,7 +7529,8 @@ SYMBOL_CITATION = re.compile(r"([\w.+-]+(?:/[\w.+-]+)*)?#([A-Za-z_][^`]*)")
 SCHEME = re.compile(r"[A-Za-z][\w+.-]*:")
 COLOUR = re.compile(r"#(?:[0-9A-Fa-f]{3,8}|r+g+b+a*)")
 # The files whose citations stay `path:N`, each with its reason: a file with no symbol to name (a
-# data file, a generated list). An entry that no `path:N` citation names fails, so the list only shrinks.
+# data file, a generated list), or lines no symbol holds (a module doc, a script's top-level code).
+# An entry that no `path:N` citation names fails, so the list only shrinks.
 CITATION_LINES_KEPT = {
     ".gitignore":
         "an ignore list",
@@ -7570,6 +7571,8 @@ CITATION_LINES_KEPT = {
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients":
         "a data file, a list of clients",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/keyboard_group.rs":
+        "its module doc (`//!`) says what the sentence cites, and no item spells it",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/lock.rs":
         "its module doc (`//!`) says what the sentence cites, and no item spells it",
     "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-desktop":
         "a script with no function",

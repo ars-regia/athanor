@@ -603,7 +603,7 @@ class RefusedNames(unittest.TestCase):
         return self.problems("HEAD")
 
     def test_a_kept_sentence_whose_citation_is_placed_again_keeps_its_entry(self):
-        # #1548: line-citations asks for a citation to be placed again on a changed citing line,
+        # #1548: symbol-citations asks for a citation to be placed again on a changed citing line,
         # and the only change that places it with the same words is one of its numbers. The
         # cited file, `system/athanor-session`, is tracked, written by its name alone, and has no
         # extension.
