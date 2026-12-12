@@ -910,11 +910,7 @@ impl Shell {
         layer.set_exclusive_zone(options.exclusive_zone);
         layer.set_keyboard_interactivity(options.keyboard);
         surface.stretch = stretch;
-        let span = surface.span;
-        surface.span = (
-            if stretch.0 { span.0 } else { 0.0 },
-            if stretch.1 { span.1 } else { 0.0 },
-        );
+        surface.span = span_after(surface.span, stretch, (0, 0));
         surface.request_size();
         surface
             .wl_surface()
@@ -1723,6 +1719,20 @@ fn stretched(anchor: Anchor) -> (bool, bool) {
 fn spanned(min: (f32, f32), span: (f32, f32)) -> (f32, f32) {
     let axis = |min: f32, span: f32| if span > 0.0 { span } else { min };
     (axis(min.0, span.0), axis(min.1, span.1))
+}
+
+/// A layer surface's [`Surface::span`] after a configure of `new_size`, with `stretch` the axes
+/// it stretches: along a stretched axis the length configured, or the one it had for a configure
+/// of 0, which leaves the length to the surface; along any other 0. [`Shell::set_layer`] passes
+/// a size of 0, which keeps the length of an axis still stretched and drops that of one no
+/// longer stretched.
+fn span_after(span: (f32, f32), stretch: (bool, bool), new_size: (u32, u32)) -> (f32, f32) {
+    let axis = |span: f32, stretch: bool, new: u32| match (stretch, new) {
+        (false, _) => 0.0,
+        (true, 0) => span,
+        (true, new) => new as f32,
+    };
+    (axis(span.0, stretch.0, new_size.0), axis(span.1, stretch.1, new_size.1))
 }
 
 /// The size a layer surface asks for: its widgets' `size`, and 0 along a `stretch`ed axis,
@@ -3505,13 +3515,7 @@ impl LayerShellHandler for App {
         // Along a stretched axis the surface takes the size configured; along any other it
         // keeps its widgets' size whatever the compositor suggests. The surface keeps the size,
         // which each draw gives its widgets again: the application may replace them.
-        let (width, height) = configure.new_size;
-        if surface.stretch.0 && width > 0 {
-            surface.span.0 = width as f32;
-        }
-        if surface.stretch.1 && height > 0 {
-            surface.span.1 = height as f32;
-        }
+        surface.span = span_after(surface.span, surface.stretch, configure.new_size);
         let min = (surface.ui.min_width, surface.ui.min_height);
         (surface.ui.min_width, surface.ui.min_height) = spanned(min, surface.span);
         surface.configured = true;
@@ -4641,6 +4645,25 @@ mod tests {
             assert_eq!(logical_size(&ui), size, "span {span:?}, minimum {min:?}");
         }
         Ok(())
+    }
+
+    /// The span `configure` and `set_layer` keep, along each axis.
+    #[test]
+    fn a_layer_surface_keeps_the_length_configured_along_the_axes_it_stretches() {
+        let (all, across, none) = ((true, true), (true, false), (false, false));
+        // A configure gives a stretched axis its length, and none to an axis not stretched.
+        assert_eq!(span_after((0.0, 0.0), all, (1280, 800)), (1280.0, 800.0));
+        assert_eq!(span_after((0.0, 0.0), across, (1280, 40)), (1280.0, 0.0));
+        // A configure of 0 leaves the length to the surface: the one it had stays.
+        assert_eq!(span_after((1280.0, 800.0), all, (0, 0)), (1280.0, 800.0));
+        assert_eq!(span_after((1280.0, 800.0), all, (1920, 0)), (1920.0, 800.0));
+        // `set_layer` to an anchor that no longer stretches an axis drops its length...
+        assert_eq!(span_after((1280.0, 800.0), across, (0, 0)), (1280.0, 0.0));
+        assert_eq!(span_after((1280.0, 800.0), none, (0, 0)), (0.0, 0.0));
+        // ...and stretching it again takes the length of the next configure, not the old one.
+        let again = span_after((1280.0, 0.0), all, (0, 0));
+        assert_eq!(again, (1280.0, 0.0));
+        assert_eq!(span_after(again, all, (1280, 720)), (1280.0, 720.0));
     }
 
     #[test]
