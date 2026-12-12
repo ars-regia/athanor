@@ -73,6 +73,11 @@ cleanup() {
     if ((FROZEN)); then
         in_session systemctl --user thaw "$LOCKER" || echo "WARN cleanup: $LOCKER is still frozen"
     fi
+    # A lock stopped while locked would leave the compositor's lock with no client (LP10).
+    if is_locked; then
+        guest_ssh sudo loginctl unlock-session "$(seat_session)" || echo "WARN cleanup: unlock-session failed"
+        wait_until 30 is_unlocked || echo "WARN cleanup: LockedHint is $(locked_hint) after unlock-session"
+    fi
     in_session systemctl --user stop athanor-lock.service || echo "WARN cleanup: athanor-lock.service still runs"
     guest_ssh rm -f "/var/tmp/$PROBE" || echo "WARN cleanup: /var/tmp/$PROBE is left in the guest"
     if ((GREETD_CHANGED)) && ! guest_ssh sudo ln -sfn "$GREETD_OWN" /etc/greetd/config.toml; then
