@@ -1,7 +1,7 @@
 Lettore schermo attivo.
 Cerca campo inserimento cc window
 apre un popup
-Risultati Elenco con 3 voci
+Risultati Elenco con 2 voci
 cc window, Ricerca sul web
 cc window
 CC Window, Applicazione
