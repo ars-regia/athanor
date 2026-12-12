@@ -765,7 +765,9 @@ jobs:
     name: Session lock build and end to end under athanor-sulphur
     needs: lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      RIG_COMPOSITOR: athanor
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -776,8 +778,20 @@ jobs:
         run: bash forge/test/shell/rig.sh build-lock
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
-      - name: End to end under athanor-sulphur (Lock, kill -9, Unlock, wrong and right passwords)
+      - name: Build the compositor client's probe, which reads the keyboard group
+        run: bash forge/test/shell/rig.sh build-compositor-client
+      - name: End to end under athanor-sulphur (Lock, kill -9, Unlock, passwords, status, menu, layout)
         run: bash forge/test/shell/rig.sh lock-e2e
+      - name: Accessibility tree of the locked screen
+        run: bash forge/test/shell/rig.sh atspi lock
+      - name: Accessibility tree of the locked screen in Italian
+        run: bash forge/test/shell/rig.sh atspi lock it
+      - name: Locked screen surface cases (48, with the accessibility menu's) against the goldens
+        run: bash forge/test/shell/rig.sh surface lock
+      - name: Orca's speech on the locked screen against its transcript
+        run: bash forge/test/shell/rig.sh orca lock
+      - name: Orca's speech on the locked screen in Italian against its transcript
+        run: bash forge/test/shell/rig.sh orca lock it
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -785,6 +799,9 @@ jobs:
           path: |
             .scratch/shell-rig/*.log
             .scratch/shell-rig/lock-e2e*.trace
+            .scratch/shell-rig/orca-*.txt
+            .scratch/shell-rig/atspi-lock*.json
+            .scratch/shell-rig/lock-*.png
 
   polkit-agent:
     # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent under athanor-sulphur, whose

@@ -29,9 +29,9 @@ GOLDEN = HERE / "golden"
 EXPLANATIONS = GOLDEN / "athanor-differences.toml"
 # The toolkit's surfaces have no cosmic-comp golden to match: OS10 compares them with the GTK twin.
 # The polkit agent's dialog is Sal's alone, with no GTK twin: its goldens are its own first run under
-# athanor-sulphur (`rig.sh surface polkit-agent`), and so are the lock's (`rig.sh surface lock`)
-# and Settings' pages (`rig.sh surface settings-accessibility`).
-TOOLKIT = ("toolkit-chooser", "polkit-agent", "lock", "settings-accessibility")
+# athanor-sulphur (`rig.sh surface polkit-agent`), and so are the lock's (`rig.sh surface lock`
+# and `lock-menu`) and Settings' pages (`rig.sh surface settings-accessibility`).
+TOOLKIT = ("toolkit-chooser", "polkit-agent", "lock", "lock-menu", "settings-accessibility")
 # The greeter runs on cosmic-comp in greetd's session until it moves (doc_session.md SN12,
 # doc_own_stack.md section 6 step 5): the own compositor has no allow-list line for it.
 EXCLUDED = ("greeter",)

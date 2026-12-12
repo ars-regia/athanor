@@ -790,13 +790,15 @@ mod tests {
         }
         let shipped =
             AllowList::parse(include_str!("../data/privileged-clients")).expect("allow-list");
-        // Only the bar switches the group: the on-screen display follows it (OD12, as amended at
-        // OD17 step 3).
+        // The bar switches the group, and the lock from its chip and at unlock: the on-screen
+        // display follows it (OD12, as amended at OD17 step 3 and for doc_lock_and_prompts.md
+        // LP14).
         for (name, follows, switches, a11y, touchpad) in [
             ("athanor-bar", true, true, true, false),
             ("athanor-control-center", false, false, false, false),
             ("athanor-dock", false, false, false, false),
             ("athanor-launcher", false, false, false, false),
+            ("athanor-lock", true, true, false, false),
             ("athanor-osd", true, false, false, true),
         ] {
             let client = Identity {
@@ -1102,7 +1104,11 @@ mod tests {
         (
             "athanor-lock",
             "athanor-lock.service",
-            &["ext_session_lock_manager_v1"],
+            &[
+                "ext_session_lock_manager_v1",
+                "athanor_keyboard_group_manager_v1",
+                "keyboard-group-set",
+            ],
         ),
         (
             "athanor-polkit-agent",

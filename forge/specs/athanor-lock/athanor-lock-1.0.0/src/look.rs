@@ -195,4 +195,19 @@ mod tests {
             }
         }
     }
+
+    /// The chip and the menu's button carry the text on the button's fill, 4.5:1 and 7:1 in
+    /// high contrast, as every text (LP6, AX9). The switches' states are `tests/hearth.rs`'s.
+    #[test]
+    fn the_buttons_text_reads_on_their_fill() {
+        for variant in VARIANTS {
+            let least = if variant.is_high_contrast() { 7.0 } else { 4.5 };
+            let t = theme(variant);
+            let button = contrast(t.text, t.surface);
+            assert!(
+                button >= least,
+                "{variant:?}: a button's text is {button:.2}:1"
+            );
+        }
+    }
 }
