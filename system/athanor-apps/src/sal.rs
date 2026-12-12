@@ -1,6 +1,5 @@
-//! The row drawn with Athanor's own toolkit (doc_bar.md, BR3, BR7), as `row` draws it with
-//! GTK: an icon button per entry, its menu of windows, launch and pin, and what a press or a
-//! menu row does. The surface that shows it (the dock's island, the bar's module) owns the
+//! The row drawn with Athanor's own toolkit (doc_bar.md, BR3, BR7): an icon button per
+//! entry, its menu of windows, launch and pin, and what a press or a menu row does. The surface that shows it (the dock's island, the bar's module) owns the
 //! placement, the menu's popup and its own buttons; this module owns the entries' widgets,
 //! so the bar and the dock show one row (CC1).
 
@@ -18,7 +17,7 @@ use crate::favorites::Store;
 use crate::i18n::{tr, tr_with};
 use crate::model::{self, Open, Primary};
 
-/// The size of an entry's icon in the bar, as the GTK row draws it.
+/// The size of an entry's icon in the bar.
 pub const ENTRY_ICON: u16 = 24;
 /// The size of a menu row's icon.
 pub const SMALL_ICON: u16 = 16;
@@ -42,7 +41,7 @@ impl Icons {
 
     /// Drops the cached images, and tints the next ones with `ink`: a new look tints them
     /// anew, and an application installed or removed can bring the icon an entry fell back
-    /// from, as the GTK row follows the theme.
+    /// from.
     pub fn reset(&mut self, ink: Rgba) {
         self.ink = ink;
         self.images.clear();
@@ -283,7 +282,7 @@ pub fn menu_title(state: &State) -> String {
 }
 
 /// Fills `parent` of `ui` with `state`'s menu: per window, one line of its row, which takes the
-/// width, then minimise and close, as the GTK dock lays them; then a separator, open or a new
+/// width, then minimise and close; then a separator, open or a new
 /// window, and the pin row labelled by `pin_label(pinned)`.
 pub fn menu(
     ui: &mut Ui,

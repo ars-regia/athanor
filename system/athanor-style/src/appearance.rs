@@ -13,8 +13,6 @@
 
 #[cfg(feature = "gsettings")]
 use std::cell::Cell;
-#[cfg(feature = "gtk")]
-use std::cell::RefCell;
 #[cfg(feature = "gsettings")]
 use std::io;
 #[cfg(feature = "gsettings")]
@@ -22,11 +20,7 @@ use std::rc::Rc;
 
 #[cfg(feature = "gsettings")]
 use gio::prelude::*;
-#[cfg(feature = "gtk")]
-use gtk4::gdk;
 
-#[cfg(feature = "gtk")]
-use crate::calmo;
 use crate::variant::Variant;
 
 #[cfg(feature = "gsettings")]
@@ -616,7 +610,8 @@ fn fill_on(accent: Rgb, dark_ink: Rgb) -> Rgb {
     last
 }
 
-fn contrast(a: Rgb, b: Rgb) -> f64 {
+/// WCAG 2.2's contrast ratio of two opaque colours, from their relative luminance.
+pub fn contrast(a: Rgb, b: Rgb) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -633,34 +628,6 @@ fn on_accent_with(accent: Rgb, dark_ink: Rgb) -> Rgb {
         WHITE
     } else {
         dark_ink
-    }
-}
-
-#[cfg(feature = "gtk")]
-thread_local! {
-    static ACCENT_PROVIDER: RefCell<Option<gtk4::CssProvider>> = const { RefCell::new(None) };
-}
-
-/// Installs the Calmo variant of `appearance` and its accent on `display`. Called again
-/// after a change, it replaces what it installed.
-#[cfg(feature = "gtk")]
-pub fn load(display: &gdk::Display, appearance: &Appearance) {
-    calmo::load(display, appearance.variant());
-    let provider = appearance.accent_css().map(|css| {
-        let provider = gtk4::CssProvider::new();
-        provider.load_from_string(&css);
-        provider
-    });
-    let previous = ACCENT_PROVIDER.with(|slot| slot.replace(provider.clone()));
-    if let Some(previous) = previous {
-        gtk4::style_context_remove_provider_for_display(display, &previous);
-    }
-    if let Some(provider) = provider {
-        gtk4::style_context_add_provider_for_display(
-            display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-        );
     }
 }
 

@@ -1,0 +1,139 @@
+[
+ {
+  "depth": 0,
+  "role": "application",
+  "name": "athanor-switcher",
+  "description": "",
+  "states": [],
+  "value": "",
+  "toolkit": "athanor-sal 0.1.0"
+ },
+ {
+  "depth": 1,
+  "role": "frame",
+  "name": "Selettore delle finestre",
+  "description": "",
+  "states": [
+   "active",
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "scroll pane",
+  "name": "",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list box",
+  "name": "Finestre",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "list item",
+  "name": "cc-window-3, org.athanor.CcWindow3",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "cc-window-3",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "list item",
+  "name": "cc-window-2, org.athanor.CcWindow2",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "focused",
+   "selectable",
+   "selected",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "cc-window-2",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "list item",
+  "name": "cc-window-1, org.athanor.CcWindow1",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "cc-window-1",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ }
+]

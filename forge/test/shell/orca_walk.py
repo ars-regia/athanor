@@ -119,7 +119,8 @@ def walk(orca, keys, before=None):
 
 
 def main(argv, before=None):
-    if len(argv) < 2:
+    # A walk whose `before` presses its own keys needs none here.
+    if len(argv) < (1 if before else 2):
         print(__doc__, file=sys.stderr)
         return 2
     transcript, keys = Path(argv[0]), argv[1:]

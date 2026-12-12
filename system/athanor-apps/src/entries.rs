@@ -1,7 +1,7 @@
 //! The row's content and acts without its widgets (doc_bar.md, BR2, BR3, BR7): the
 //! installed applications, the entries with their desktop entries, their labels, and
-//! what a press, a menu row or an opener does. The GTK row and a surface drawn without
-//! GTK both show these, so the launch path behind the security context stays one.
+//! what a press, a menu row or an opener does. Every surface that shows the row shows these,
+//! so the launch path behind the security context stays one.
 
 use std::collections::HashMap;
 

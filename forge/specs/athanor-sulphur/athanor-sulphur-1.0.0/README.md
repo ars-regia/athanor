@@ -642,7 +642,9 @@ reach the client. The calls go to the session bus from one thread, `session-call
 (`src/session_calls.rs`), through a queue of eight: a full queue drops the call with a warning,
 the loop never waits on the bus, and the bus starts either program at its first call. A call
 asked before the session locked is dropped, and a press of Super or Super+C repeated while its
-first call waits is sent once.
+first call waits is sent once. Alt+Tab and Alt+Shift+Tab call the window switcher's
+`os.athanor.Switcher1.Next` and `Previous` (`doc_overview.md` OV21) through the same thread, every
+press, a held Alt's Tabs included, and not while the session is locked.
 
 The mute, microphone-mute and media keys run `wpctl` and `playerctl` as cosmic-comp's session
 does, and Super+Shift+Escape and the power key cosmic-osd's log-out and power dialogs. A key

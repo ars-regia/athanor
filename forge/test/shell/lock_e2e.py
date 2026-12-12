@@ -313,31 +313,37 @@ def events(wire, done, found):
             return
 
 
-def type_keys(text):
-    """Types `text`, then Return (see `strokes`)."""
-    strokes([[CODES[char]] for char in text + "\n"])
+class SwayKeyboard:
+    """A virtual keyboard of sway's, open for a `with` block: sway hands its keys to the nested
+    Sulphur's window, and releases a key still held when the block ends. Raw wire protocol, as
+    the rig has no Wayland binding for Python, and wtype numbers its keys in a keymap of its own,
+    which Sulphur's backend does not read."""
 
+    def __enter__(self):
+        self.wire = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            return self.open()
+        except BaseException:
+            self.wire.close()
+            raise
 
-def strokes(chords):
-    """Presses each chord of evdev codes, in order, and releases it in reverse, on a virtual
-    keyboard of sway's: sway hands the keys to the nested Sulphur's window, which decodes them
-    with its own keymap and modifier state. Raw wire protocol, as the rig has no Wayland binding
-    for Python, and wtype numbers its keys in a keymap of its own, which Sulphur's backend does
-    not read."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wire:
-        wire.connect(
+    def open(self):
+        """Binds the virtual keyboard and hands sway its keymap."""
+        self.wire.connect(
             os.path.join(
                 os.environ["XDG_RUNTIME_DIR"], os.environ["RIG_PARENT_DISPLAY"]
             )
         )
         # get_registry as 2, then sync as 3.
-        wire.sendall(
+        self.wire.sendall(
             message(1, 1, struct.pack("=I", 2)) + message(1, 0, struct.pack("=I", 3))
         )
         found = {}
-        events(wire, 3, found)
-        seat, manager, keyboard = 4, 5, 6
-        wire.sendall(
+        events(self.wire, 3, found)
+        seat, manager, self.keyboard = 4, 5, 6
+        # The next new id, each round trip's callback.
+        self.callback = 7
+        self.wire.sendall(
             message(
                 2,
                 0,
@@ -352,27 +358,51 @@ def strokes(chords):
                 + string(MANAGER)
                 + struct.pack("=II", 1, manager),
             )
-            + message(manager, 0, struct.pack("=II", seat, keyboard))
+            + message(manager, 0, struct.pack("=II", seat, self.keyboard))
         )
         keymap = os.memfd_create("keymap")
         try:
             os.write(keymap, KEYMAP)
-            wire.sendmsg(
-                [message(keyboard, 0, struct.pack("=II", 1, len(KEYMAP)))],
+            self.wire.sendmsg(
+                [message(self.keyboard, 0, struct.pack("=II", 1, len(KEYMAP)))],
                 [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("=i", keymap))],
             )
         finally:
             os.close(keymap)
         time.sleep(0.5)
+        return self
+
+    def send(self, *keys):
+        """Each (evdev code, 1 pressed or 0 released) in order, then a round trip, so that sway
+        has them all when it returns."""
+        for code, state in keys:
+            stamp = time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
+            self.wire.sendall(
+                message(self.keyboard, 1, struct.pack("=III", stamp, code, state))
+            )
+            time.sleep(0.05)
+        self.wire.sendall(message(1, 0, struct.pack("=I", self.callback)))
+        events(self.wire, self.callback, {})
+        self.callback += 1
+
+    def __exit__(self, *_):
+        self.wire.close()
+
+
+def type_keys(text):
+    """Types `text`, then Return, on sway's virtual keyboard."""
+    with SwayKeyboard() as keyboard:
+        keyboard.send(*[(CODES[char], state) for char in text + "\n" for state in (1, 0)])
+
+
+def strokes(chords):
+    """Presses each chord of evdev codes, in order, and releases it in reverse, on sway's
+    virtual keyboard."""
+    with SwayKeyboard() as keyboard:
         for chord in chords:
-            for code, state in [(code, 1) for code in chord] + [
-                (code, 0) for code in reversed(chord)
-            ]:
-                stamp = time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
-                wire.sendall(message(keyboard, 1, struct.pack("=III", stamp, code, state)))
-                time.sleep(0.05)
-        wire.sendall(message(1, 0, struct.pack("=I", 7)))
-        events(wire, 7, {})
+            keyboard.send(
+                *[(code, 1) for code in chord], *[(code, 0) for code in reversed(chord)]
+            )
 
 
 def start_lock(trace):

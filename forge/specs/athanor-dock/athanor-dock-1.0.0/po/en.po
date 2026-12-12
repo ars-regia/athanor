@@ -50,34 +50,25 @@ msgstr "{name} could not start"
 msgid "The reason is in the system journal."
 msgstr "The reason is in the system journal."
 
-#: ../../../../system/athanor-apps/src/row.rs:58
-msgid "Running applications"
-msgstr "Running applications"
-
-#: ../../../../system/athanor-apps/src/row.rs:160
-#: ../../../../system/athanor-apps/src/sal.rs:164
+#: ../../../../system/athanor-apps/src/sal.rs:163
 msgid "Running"
 msgstr "Running"
 
-#: ../../../../system/athanor-apps/src/row.rs:388
-#: ../../../../system/athanor-apps/src/sal.rs:307
+#: ../../../../system/athanor-apps/src/sal.rs:306
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
-#: ../../../../system/athanor-apps/src/row.rs:392
-#: ../../../../system/athanor-apps/src/sal.rs:318
+#: ../../../../system/athanor-apps/src/sal.rs:317
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
 
-#: ../../../../system/athanor-apps/src/row.rs:419
-#: ../../../../system/athanor-apps/src/sal.rs:335
+#: ../../../../system/athanor-apps/src/sal.rs:334
 msgid "Open"
 msgstr "Open"
 
-#: ../../../../system/athanor-apps/src/row.rs:421
-#: ../../../../system/athanor-apps/src/sal.rs:337
+#: ../../../../system/athanor-apps/src/sal.rs:336
 msgid "New Window"
 msgstr "New Window"
 
@@ -92,3 +83,6 @@ msgstr "Unpin from Dock"
 #: src/toolkit/dock.rs:716
 msgid "Pin to Dock"
 msgstr "Pin to Dock"
+
+#~ msgid "Running applications"
+#~ msgstr "Running applications"

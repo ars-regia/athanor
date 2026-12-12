@@ -433,7 +433,7 @@ class AllowList(unittest.TestCase):
                     self.assertTrue(
                         any(p.search(call) for p in patterns if not isinstance(p, tuple)), call
                     )
-        self.assertGreaterEqual(found, 4)
+        self.assertGreaterEqual(found, 3)
 
     def test_the_window_actions_count_only_for_a_target_that_acts(self):
         # The client binds the window actions at the first action of `Client::window_actions`

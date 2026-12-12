@@ -8,14 +8,14 @@ description = "Athanor's own widget toolkit: Wayland driver, widgets, text on Pa
 [dependencies]
 accesskit = "0.25"
 accesskit_unix = "0.24"
-parley = "0.13"
+parley = "0.14"
 # Asks fontconfig for the font GTK draws Latin text with (text/fontconfig.rs). The version fontique
 # already links, so no crate enters the tree.
 yeslogic-fontconfig-sys = "6.0.1"
-vello_cpu = "0.4"
+vello_cpu = "0.5"
 # Rasterises the SVG icons of the icon theme; no text, fonts or embedded raster images.
 resvg = { version = "0.50.0", default-features = false }
-vello_gpu = { version = "0.4", default-features = false, features = ["wgpu", "text"], optional = true }
+vello_gpu = { version = "0.5", default-features = false, features = ["wgpu", "text"], optional = true }
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "gles"], optional = true }
 wayland-backend = { version = "0.3", features = ["client_system", "rwh_06"], optional = true }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
@@ -37,6 +37,8 @@ gpu = ["dep:vello_gpu", "dep:wgpu", "dep:wayland-backend"]
 athanor-i18n = { path = "../athanor-i18n" }
 # The AT-SPI bridge accesskit_unix runs, read in-process: a node's states as Orca gets them.
 accesskit_atspi_common = "0.21"
+# Calmo's palettes and WCAG's contrast ratio, which the switch's contrast test measures with.
+athanor-style = { path = "../athanor-style", default-features = false }
 
 [package.metadata.docs.rs]
 all-features = true

@@ -11478,8 +11478,7 @@ fn the_unbuilt_targets_do_nothing() {
     run.stop();
 }
 
-/// COSMIC's defaults that no approved document names stay unbound (OS13, D15), Alt+Tab among
-/// them (gap 8).
+/// COSMIC's defaults that no approved document names stay unbound (OS13, D15).
 #[test]
 fn the_unnamed_cosmic_keys_reach_the_client() {
     let mut run = Running::start(None);
@@ -11487,11 +11486,37 @@ fn the_unnamed_cosmic_keys_reach_the_client() {
     for (codes, what) in [
         (&[KEY_LEFTMETA, KEY_M][..], "Super+M"),
         (&[KEY_LEFTMETA, KEY_T], "Super+T"),
-        (&[KEY_LEFTALT, KEY_TAB], "Alt+Tab"),
         (&[KEY_SYSRQ], "Print"),
     ] {
         reaches(&mut window, &mut run, codes, what);
     }
+    run.stop();
+}
+
+/// Alt+Tab calls the window switcher's `Next` and Alt+Shift+Tab its `Previous`, at every press,
+/// and the client is sent only Alt and Shift (doc_overview.md OV21, acceptance item 4); while
+/// locked both reach the lock surface and nothing is called.
+#[test]
+fn alt_tab_calls_the_switcher_at_every_press_and_not_while_locked() {
+    use crate::bindings::Action;
+    use crate::session_calls::{SWITCHER_NEXT, SWITCHER_PREVIOUS};
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    let next = [KEY_LEFTALT, KEY_TAB];
+    let previous = [KEY_LEFTALT, KEY_LEFTSHIFT, KEY_TAB];
+    for press in ["first", "second"] {
+        acts(&mut window, &mut run, &next, Some(Action::Call(&SWITCHER_NEXT)), press);
+        acts(
+            &mut window,
+            &mut run,
+            &previous,
+            Some(Action::Call(&SWITCHER_PREVIOUS)),
+            press,
+        );
+    }
+    let (mut locker, _lock) = lock_session(&mut run);
+    reaches(&mut locker, &mut run, &next, "locked Alt+Tab");
+    reaches(&mut locker, &mut run, &previous, "locked Alt+Shift+Tab");
     run.stop();
 }
 

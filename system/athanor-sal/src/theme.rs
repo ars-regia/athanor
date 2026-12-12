@@ -123,6 +123,42 @@ pub enum TitleBarStyle {
     Bare,
 }
 
+/// The colours a switch is drawn in: see [`Theme::switch_colours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwitchColours {
+    /// The fill of the track.
+    pub track: Rgba,
+    /// The line around the track.
+    pub outline: Rgba,
+    /// The knob.
+    pub knob: Rgba,
+}
+
+impl Theme {
+    /// The colours of a switch, on when `active`, under the pointer when `hovered`. The track is
+    /// the accent when on and the surface when off, a little toward the knob under the pointer;
+    /// the knob is the on-accent colour when on and the text colour when off; the outline is the
+    /// text colour in both states. A theme holds its text at 4.5:1 on every ground it draws text
+    /// on, so the outline bounds the track at WCAG's 3:1 for a control (1.4.11) on any ground
+    /// and with any accent, and the off knob reads on the surface (#1890).
+    pub fn switch_colours(&self, active: bool, hovered: bool) -> SwitchColours {
+        let (track, knob) = if active {
+            (self.accent, self.on_accent)
+        } else {
+            (self.surface, self.text)
+        };
+        SwitchColours {
+            track: if hovered {
+                crate::render::mix(track, knob, crate::render::HOVER)
+            } else {
+                track
+            },
+            outline: self.text,
+            knob,
+        }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self {

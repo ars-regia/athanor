@@ -23,8 +23,6 @@ schema = 1
 "/usr/share/athanor/cosmic-variants.json" = "athanor-calmo"
 "/usr/share/athanor/favorites.toml" = "athanor-bar"
 "/usr/share/athanor/layout" = "athanor-bar"
-# Probed if present by athanor-style::appearance_engine; no package ships it.
-"/usr/share/athanor/layouts" = ""
 "/usr/share/athanor/sulphur/privileged-clients" = "athanor-sulphur"
 
 [reads]
