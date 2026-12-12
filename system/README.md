@@ -71,3 +71,52 @@ sudo bootc switch ghcr.io/ars-regia/athanor-system:stable
 Once the image's signature policy is in force, `athanor-update-migrate.service` moves the
 machine to the signed reference, and `athanor-update` handles later updates
 ([doc_update_trust.md](../docs/architecture/doc_update_trust.md)).
+
+### Firmware without the Microsoft UEFI CA 2023
+
+With Secure Boot on, Fedora's `bootloader-update.service` updates shim and GRUB only when the
+firmware's signature database (db) holds the Microsoft UEFI CA 2023. Where db lacks it, bootupd
+refuses, the unit fails at every boot with "Secure Boot is enabled but the Microsoft UEFI CA 2023
+certificate was not found in the firmware's signature database", and the machine keeps the boot
+loader it has (#1912). Nothing masks the unit: no drop-in, no condition on it and never
+`--skip-ms-2023-cert-check`. The firmware's db is updated instead, in this order:
+
+1. **Before starting**, have the LUKS passphrase or the recovery key at hand. PCR 7 measures db
+   and the certificate that verified shim, so a db update and a shim update can each change it.
+   A TPM plus PIN keyslot that `athanor-uki-enroll` added then no longer unlocks, and the boot
+   asks for the passphrase or the recovery key
+   ([doc_platform_experience.md](../docs/architecture/doc_platform_experience.md), section 1).
+2. **Check the firmware.** Each command shows what its comment says:
+
+   ```bash
+   mokutil --sb-state                            # SecureBoot enabled
+   systemctl status bootloader-update.service    # the refusal above
+   mokutil --db | grep 'Microsoft UEFI CA 2023'  # no output
+   fwupdmgr get-updates                          # lists the UEFI db update
+   ```
+
+   If fwupd offers no db update, the procedure stops here: the machine keeps its boot loader,
+   and the firmware's vendor is the way on.
+3. **Apply the db update:**
+
+   ```bash
+   fwupdmgr update
+   ```
+
+   If fwupd also offers the UEFI dbx update, do not apply it here: revocations take their own
+   decision. A refused KEK update is expected on some firmware, changes nothing and is not
+   needed. On the reference laptop on 2026-12-12 the firmware refused the KEK update
+   ("Permission denied" from efivarfs), and the db update alone was enough (#1912).
+4. **Restart.** With a TPM plus PIN keyslot, the boot asks for the passphrase or the recovery
+   key, because db changed. During this boot `bootloader-update.service` updates shim and GRUB;
+   then `systemctl status bootloader-update.service` shows that it succeeded, and
+   `mokutil --db | grep 'Microsoft UEFI CA 2023'` finds the CA.
+5. **Restart once more, onto the new shim, then enrol the TPM PIN again:**
+
+   ```bash
+   sudo athanor-uki-enroll <device>
+   ```
+
+   `<device>` is the LUKS2 volume enrolled before. The new shim can change PCR 7 again, so this
+   boot may also ask for the passphrase; a PIN enrolled before it would bind a value that no
+   longer holds. A volume without a TPM plus PIN keyslot skips this step.
