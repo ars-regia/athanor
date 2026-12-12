@@ -887,9 +887,11 @@ impl Shell {
         let new = layer_change(placed, options, version)?;
         let stretch = stretched(options.anchor);
         let was = (surface.ui.min_width, surface.ui.min_height);
-        // An axis no longer stretched takes its widgets' size again.
+        // An axis still stretched keeps the length configured, whatever widgets are in place; one
+        // no longer stretched takes its widgets' size again.
+        let kept = spanned(was, surface.span);
         let shrink = (surface.stretch.0 && !stretch.0, surface.stretch.1 && !stretch.1);
-        let min = (if shrink.0 { 0.0 } else { was.0 }, if shrink.1 { 0.0 } else { was.1 });
+        let min = (if shrink.0 { 0.0 } else { kept.0 }, if shrink.1 { 0.0 } else { kept.1 });
         layout_at_min(&mut surface.ui, surface.scale, min)?;
         let region = match Self::region(compositor, options.input_region.as_deref()) {
             Ok(region) => region,
@@ -908,6 +910,7 @@ impl Shell {
         layer.set_exclusive_zone(options.exclusive_zone);
         layer.set_keyboard_interactivity(options.keyboard);
         surface.stretch = stretch;
+        surface.span = span_after(surface.span, stretch, (0, 0));
         surface.request_size();
         surface
             .wl_surface()
@@ -1476,6 +1479,7 @@ impl Shell {
             size,
             stretch,
             fill: (0.0, 0.0),
+            span: (0.0, 0.0),
             layer: None,
             output: None,
             configured: false,
@@ -1708,6 +1712,29 @@ fn stretched(anchor: Anchor) -> (bool, bool) {
     )
 }
 
+/// A layer surface's widgets' minimum size `min`, with the length configured along each axis it
+/// stretches, `span` ([`Surface::span`]), in its place: along such an axis the surface takes the
+/// length configured, whatever minimum its widgets have. An axis of `span` at 0, not stretched or
+/// not configured yet, keeps `min`.
+fn spanned(min: (f32, f32), span: (f32, f32)) -> (f32, f32) {
+    let axis = |min: f32, span: f32| if span > 0.0 { span } else { min };
+    (axis(min.0, span.0), axis(min.1, span.1))
+}
+
+/// A layer surface's [`Surface::span`] after a configure of `new_size`, with `stretch` the axes
+/// it stretches: along a stretched axis the length configured, or the one it had for a configure
+/// of 0, which leaves the length to the surface; along any other 0. [`Shell::set_layer`] passes
+/// a size of 0, which keeps the length of an axis still stretched and drops that of one no
+/// longer stretched.
+fn span_after(span: (f32, f32), stretch: (bool, bool), new_size: (u32, u32)) -> (f32, f32) {
+    let axis = |span: f32, stretch: bool, new: u32| match (stretch, new) {
+        (false, _) => 0.0,
+        (true, 0) => span,
+        (true, new) => new as f32,
+    };
+    (axis(span.0, stretch.0, new_size.0), axis(span.1, stretch.1, new_size.1))
+}
+
 /// The size a layer surface asks for: its widgets' `size`, and 0 along a `stretch`ed axis,
 /// which the compositor then sizes.
 fn requested(size: (u32, u32), stretch: (bool, bool)) -> (u32, u32) {
@@ -1920,6 +1947,10 @@ struct Surface {
     /// 0 along an axis it leaves to the window: kept here, so that a [`Ui`] the application
     /// puts in its place fills it too.
     fill: (f32, f32),
+    /// The length the compositor configured a layer surface along each axis it stretches, 0
+    /// along any other and before the first configure: the minimum size its widgets take, kept
+    /// here, so that a [`Ui`] the application puts in its place takes it too ([`spanned`]).
+    span: (f32, f32),
     /// A layer surface's layer and namespace.
     layer: Option<(Layer, String)>,
     /// The output a layer surface was opened on, when one was named: always for the surfaces of
@@ -1983,6 +2014,8 @@ impl Surface {
     fn draw(&mut self, pool: &mut SlotPool, qh: &QueueHandle<App>) -> Result<(), Error> {
         self.dirty = false;
         self.ui.configured = filled(&self.ui, self.fill);
+        let min = (self.ui.min_width, self.ui.min_height);
+        (self.ui.min_width, self.ui.min_height) = spanned(min, self.span);
         if !self.configured {
             return Ok(());
         }
@@ -3480,14 +3513,11 @@ impl LayerShellHandler for App {
             return;
         };
         // Along a stretched axis the surface takes the size configured; along any other it
-        // keeps its widgets' size whatever the compositor suggests.
-        let (width, height) = configure.new_size;
-        if surface.stretch.0 && width > 0 {
-            surface.ui.min_width = width as f32;
-        }
-        if surface.stretch.1 && height > 0 {
-            surface.ui.min_height = height as f32;
-        }
+        // keeps its widgets' size whatever the compositor suggests. The surface keeps the size,
+        // which each draw gives its widgets again: the application may replace them.
+        surface.span = span_after(surface.span, surface.stretch, configure.new_size);
+        let min = (surface.ui.min_width, surface.ui.min_height);
+        (surface.ui.min_width, surface.ui.min_height) = spanned(min, surface.span);
         surface.configured = true;
         let id = surface.id;
         self.changed(id, None);
@@ -4580,6 +4610,60 @@ mod tests {
             assert_eq!(requested(logical_size(&ui), all), (0, 0));
         }
         Ok(())
+    }
+
+    /// athanor-wallpaper's `show` puts new widgets in place of a configured surface's: they take
+    /// the size the surface keeps, not a 1×1 buffer the compositor's clear colour shows around.
+    #[test]
+    fn a_layer_surface_keeps_the_size_configured_for_new_widgets() -> Result<(), Error> {
+        let picture = |min: (f32, f32)| -> Result<Ui, Error> {
+            let theme = Theme {
+                margin: 0.0,
+                ..Theme::default()
+            };
+            let mut ui = Ui::new("Wallpaper", theme, false);
+            ui.picture(Ui::ROOT, crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?, "");
+            (ui.min_width, ui.min_height) = min;
+            Ok(ui)
+        };
+        let mut own = picture((0.0, 0.0))?;
+        layout(&mut own, 1.0)?;
+        let own = logical_size(&own);
+        // On all four edges, then across the output only, as `configure` keeps the span; the
+        // new widgets' own minimum, 1×1 or larger than the output, gives way along a stretched
+        // axis and holds along the other.
+        let cases = [
+            ((1280.0, 800.0), (1.0, 1.0), (1280, 800)),
+            ((1280.0, 800.0), (1920.0, 1080.0), (1280, 800)),
+            ((1280.0, 0.0), (1.0, 1.0), (1280, own.1.max(1))),
+            ((1280.0, 0.0), (1920.0, 300.0), (1280, 300)),
+        ];
+        for (span, min, size) in cases {
+            let mut ui = picture(min)?;
+            (ui.min_width, ui.min_height) = spanned((ui.min_width, ui.min_height), span);
+            layout(&mut ui, 1.5)?;
+            assert_eq!(logical_size(&ui), size, "span {span:?}, minimum {min:?}");
+        }
+        Ok(())
+    }
+
+    /// The span `configure` and `set_layer` keep, along each axis.
+    #[test]
+    fn a_layer_surface_keeps_the_length_configured_along_the_axes_it_stretches() {
+        let (all, across, none) = ((true, true), (true, false), (false, false));
+        // A configure gives a stretched axis its length, and none to an axis not stretched.
+        assert_eq!(span_after((0.0, 0.0), all, (1280, 800)), (1280.0, 800.0));
+        assert_eq!(span_after((0.0, 0.0), across, (1280, 40)), (1280.0, 0.0));
+        // A configure of 0 leaves the length to the surface: the one it had stays.
+        assert_eq!(span_after((1280.0, 800.0), all, (0, 0)), (1280.0, 800.0));
+        assert_eq!(span_after((1280.0, 800.0), all, (1920, 0)), (1920.0, 800.0));
+        // `set_layer` to an anchor that no longer stretches an axis drops its length...
+        assert_eq!(span_after((1280.0, 800.0), across, (0, 0)), (1280.0, 0.0));
+        assert_eq!(span_after((1280.0, 800.0), none, (0, 0)), (0.0, 0.0));
+        // ...and stretching it again takes the length of the next configure, not the old one.
+        let again = span_after((1280.0, 0.0), all, (0, 0));
+        assert_eq!(again, (1280.0, 0.0));
+        assert_eq!(span_after(again, all, (1280, 720)), (1280.0, 720.0));
     }
 
     #[test]
