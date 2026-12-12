@@ -212,12 +212,12 @@ fn main() -> ExitCode {
     let first = match reopen {
         // A page a later build no longer draws opens the landing page, as a Show of it would.
         Some(target) => First::Reopen(window::resolve(&registry, &target.to_string())),
-        None => First::Show(loop {
-            if let Some(target) = window::take_show(&registry, &shows) {
-                break target;
+        None => loop {
+            if let Some((target, token)) = window::take_show(&registry, &shows) {
+                break First::Show(target, token);
             }
             glib::MainContext::default().iteration(true);
-        }),
+        },
     };
 
     let glib = match GlibSource::new() {
