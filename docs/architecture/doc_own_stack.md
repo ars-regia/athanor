@@ -2040,16 +2040,16 @@ compositor and that the own compositor did not yet offer:
     OS13; `doc_settings.md` SE14 to SE16, section 7, SE-Q5 and SE-Q6; `doc_overview.md` OV3;
     proposed on 2026-11-18, approved by the maintainer on 2026-11-21 with the pull request that records it). The compositor
     reads no configuration of the user's but decision 27's `xkb_config` and decision 28's
-    accessibility files (`src/bindings.rs:1-6`, `src/xkb_config.rs:1-6`,
-    `src/screen_filter.rs:1-7`), while the Keyboard, Mouse and Touchpad and Desktop pages of
+    accessibility files (`src/bindings.rs#DEFAULTS`, `src/xkb_config.rs#path`,
+    `src/screen_filter.rs#filter_path`, `#zoom_path`), while the Keyboard, Mouse and Touchpad and Desktop pages of
     Settings write settings that only cosmic-comp read, and cosmic-comp leaves the image in release
     1.0 (ADR-0141 decision 3). Each item below comes with its fixture tests (OS19, item 2):
     - **The user's bindings, from the files `shortcuts` writes** (SE-Q6). The compositor reads
       the user's copies of COSMIC's `custom`, a key combination to an action, and
       `system_actions`, a system action to the command it runs, under
       `$XDG_CONFIG_HOME/cosmic/com.system76.CosmicSettings.Shortcuts/v1/`, the files
-      `athanor_sulphur_client::shortcuts` writes (`system/athanor-sulphur-client/src/shortcuts.rs:1-12`,
-      `:25`, `:89`), at its start and at each change, followed as decision 27 follows
+      `athanor_sulphur_client::shortcuts` writes (`system/athanor-sulphur-client/src/shortcuts.rs#set_system_action`,
+      `system/athanor-sulphur-client/src/shortcuts.rs#COMPONENT`, `#CUSTOM_KEY`), at its start and at each change, followed as decision 27 follows
       `xkb_config`. A user binding is laid over the defaults of OS13 and may take a default's
       key, except the protected keys of decision 30, which no user binding takes; a system action
       runs the user's command in place of the default's. A binding the compositor refuses (a
@@ -2134,8 +2134,8 @@ compositor and that the own compositor did not yet offer:
     one focused widget walked in tree order and by the arrows over laid-out boxes
     (`system/athanor-sal/src/focus.rs#chain`, `system/athanor-sal/src/focus.rs#arrow`), a vertical scroll that measures every child
     (`system/athanor-sal/src/widget.rs#Ui::measure`), a list that chooses one row, a clipboard of
-    UTF-8 text (`system/athanor-sal/src/driver/clipboard.rs:41`), and `wl_data_device` callbacks
-    that do nothing (`system/athanor-sal/src/driver/clipboard.rs:537-555`). Each item is public
+    UTF-8 text (`system/athanor-sal/src/driver/clipboard.rs#MIMES`), and `wl_data_device` callbacks
+    that do nothing (`system/athanor-sal/src/driver/clipboard.rs#enter`, `#leave`, `#motion`, `#drop_performed`). Each item is public
     API with rustdoc, a page of the gallery, unit tests, its goldens drawn with `vello_cpu` and
     its transcript (OS9, OS10), and is met before the step of `doc_files.md` FM21 that uses it:
     SR1 to SR4, SR6 and SR14 before `athanor-files-view` (step 2, the chooser first, decision 3 of
@@ -2225,7 +2225,7 @@ compositor and that the own compositor did not yet offer:
     default of Smithay's handler,
     and decision 37's toplevel drag runs on that same grab.
     *Amended 2026-11-21: the compositor now runs Smithay's drag and drop grab
-    (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/dnd.rs:105-174`); the cancelling default is gone. A drag starts only
+    (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/dnd.rs#impl WaylandDndGrabHandler for State`); the cancelling default is gone. A drag starts only
     while its press is still held, a popup grab's serial included; each drag keeps its own icon
     until that drag ends; the icon is drawn above the windows and the overlay layers, at most 256
     logical pixels, moved by the offsets its client commits, and not drawn when the pointer is

@@ -7315,11 +7315,12 @@ def check_agent_docs():
 
 
 # --------------------------------------------------------------------------- #
-# line-citations: a `path:N` in an architecture document still names what the sentence names
+# symbol-citations: a citation in an architecture document still names what the sentence names
 # --------------------------------------------------------------------------- #
 
 # What a backtick span cites: `path:N`, `path:N-M`, `path:N, M-K`, or `:N` for the path named last.
-LINE_CITATION = re.compile(r"([\w.+-]+(?:/[\w.+-]+)*)?:(\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*)")
+# A number of seven digits or more is no line: a run id (`:37691917204`).
+LINE_CITATION = re.compile(r"([\w.+-]+(?:/[\w.+-]+)*)?:(\d{1,6}(?:-\d{1,6})?(?:,\s*\d{1,6}(?:-\d{1,6})?)*)")
 # A path abbreviation that a document defines, "(`forge/specs/x/x-1.0.0`, below `S`)", after which
 # `S/src/a.rs:12` cites `forge/specs/x/x-1.0.0/src/a.rs:12` (#1428).
 PATH_ABBREVIATION = re.compile(r"\(`([^`\s]+)`, below `([^`\s/]+)`\)")
@@ -7373,14 +7374,18 @@ def section_lines(rows, ident):
             return first, end - 1
     return None
 
-# Findings the heuristic cannot settle, each (document, cited path, cited lines, token, n) with the
-# reason: one entry covers one citation, the n-th (from 1) of the document that has the same path,
-# lines and token. An entry that matches no finding fails, so the list only shrinks.
-LINE_CITATIONS_KEPT = {
-    ("doc_tetragon.md", "system/Containerfile", "244", "tmpfiles.d", 1):
+# Findings the heuristic cannot settle, each (document, cited path, cited lines or `#symbol`, token,
+# n) with the reason: one entry covers one citation, the n-th (from 1) of the document that has the
+# same path, lines and token. An entry that matches no finding fails, so the list only shrinks.
+CITATION_FINDINGS_KEPT = {
+    ("doc_tetragon.md", "system/Containerfile", "248", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
-    ("doc_osd.md", "docs/architecture/doc_lock_and_prompts.md", "123", None, 1):
-        "the clause, \"following LP8\", names only the rule; the cgroup check it follows is in the next sentence",
+    ("doc_languages.md", "system/athanor-sulphur-client/src/connection.rs", "#set_keyboard_group",
+     "zcosmic_keyboard_layout_manager_v1", 1):
+        "the sentence names the protocol, which the file names only in a `use` line; the function switches through it",
+    ("doc_notification_center.md", "system/athanor-sulphur-client/src/windows.rs", "#watch_windows",
+     "zcosmic_toplevel_info_v1", 1):
+        "the sentence names the protocol, which the file names only in a `use` line; the function binds it",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
 # (document, path as written) with the project it belongs to: the path resolves to no file, sets no
@@ -7524,12 +7529,121 @@ SYMBOL_CITATION = re.compile(r"([\w.+-]+(?:/[\w.+-]+)*)?#([A-Za-z_][^`]*)")
 SCHEME = re.compile(r"[A-Za-z][\w+.-]*:")
 COLOUR = re.compile(r"#(?:[0-9A-Fa-f]{3,8}|r+g+b+a*)")
 # The files whose citations stay `path:N`, each with its reason: a file with no symbol to name (a
-# data file, a generated list). An entry that no `path:N` citation names fails, so the list only shrinks.
-CITATION_LINES_KEPT = {}
-# Whether the documents cite by symbol (#1278). Until the migration sets it, `line-citations` checks
-# every `path:N` and symbol-citations only the `path#symbol` form; once set, symbol-citations also
-# checks `path:N`, which only a file of CITATION_LINES_KEPT may take.
-CITATION_LINES_RETIRED = False
+# data file, a generated list), or lines no symbol holds (a module doc, a script's top-level code).
+# An entry that no `path:N` citation names fails, so the list only shrinks.
+CITATION_LINES_KEPT = {
+    ".gitignore":
+        "an ignore list",
+    "flake.nix":
+        "a Nix flake, a kind of file with no symbol",
+    "forge/scripts/build_iso.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+    "forge/scripts/check_idempotency.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+    "forge/specs/athanor-bar/athanor-bar-1.0.0/data/athanor-bar.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-base-config/SOURCES/usr/lib/os-release":
+        "a data file",
+    "forge/specs/athanor-base-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-base.preset":
+        "a preset list",
+    "forge/specs/athanor-desktop-ui/athanor-desktop-ui.spec":
+        "an RPM spec file",
+    "forge/specs/athanor-dock/athanor-dock-1.0.0/data/athanor-dock.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/athanor-launcher.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-nix-support/SOURCES/etc/tmpfiles.d/nix-daemon.conf":
+        "a tmpfiles.d list",
+    "forge/specs/athanor-nix-support/SOURCES/usr/lib/systemd/system-preset/80-athanor-nix.preset":
+        "a preset list",
+    "forge/specs/athanor-nix-support/SOURCES/usr/lib/systemd/system/nix.mount":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-nix-support/SOURCES/usr/lib/tmpfiles.d/10-athanor-nix.conf":
+        "a tmpfiles.d list",
+    "forge/specs/athanor-selinux/SOURCES/athanor_nix_daemon.cil":
+        "an SELinux CIL policy, a kind of file with no symbol",
+    "forge/specs/athanor-shelld/athanor-shelld-1.0.0/data/athanor-shelld.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session":
+        "a script whose cited lines are top-level statements, outside any function",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/globals":
+        "a data file, a list of globals",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients":
+        "a data file, a list of clients",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/keyboard_group.rs":
+        "its module doc (`//!`) says what the sentence cites, and no item spells it",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/lock.rs":
+        "its module doc (`//!`) says what the sentence cites, and no item spells it",
+    "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-desktop":
+        "a script with no function",
+    "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-session":
+        "a script with no function",
+    "forge/specs/athanor-system-config/SOURCES/usr/lib/environment.d/50-athanor-desktop.conf":
+        "an environment.d list",
+    "forge/specs/athanor-system-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset":
+        "a preset list",
+    "forge/specs/athanor-system-config/SOURCES/usr/lib/tmpfiles.d/10-athanor-greetd.conf":
+        "a tmpfiles.d list",
+    "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor-greeter-client":
+        "a script whose cited lines are top-level statements, outside any function",
+    "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor/session-components":
+        "a script whose cited lines are top-level statements, outside any function",
+    "forge/specs/athanor-system-config/athanor-system-config.spec":
+        "an RPM spec file",
+    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-desktop.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-session.target":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-skel-sync.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-osd.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-settings-daemon.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-system-services/athanor-system-services.spec":
+        "an RPM spec file",
+    "forge/specs/athanor-update/SOURCES/usr/lib/systemd/user/athanor-update-notify.service":
+        "a systemd unit, whose settings have no symbol",
+    "forge/specs/athanor-xdg-desktop-portal-athanor/xdg-desktop-portal-athanor-1.0.0/athanor.portal":
+        "a portal description file",
+    "forge/specs/athanor-xdg-desktop-portal-athanor/xdg-desktop-portal-athanor.spec":
+        "an RPM spec file",
+    "forge/specs/azoth/nvidia-publish.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+    "forge/specs/cosmic-comp/cosmic-comp.spec":
+        "an RPM spec file",
+    "forge/test/iso/collaudo.ks":
+        "a kickstart file",
+    "forge/test/shell/Containerfile":
+        "a Containerfile, whose instructions have no symbol",
+    "forge/test/shell/rig.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+    "scripts/devvm/devvm.ks":
+        "a kickstart file",
+    "system/Containerfile":
+        "a Containerfile, whose instructions have no symbol",
+    "system/Justfile":
+        "a Justfile, a kind of file with no symbol",
+    "system/athanor-install.ks":
+        "a kickstart file",
+    "system/athanor-style/calmo/templates/surfaces.css.in":
+        "a CSS template",
+    "system/athanor-sulphur-client/protocols/athanor-keyboard-group-v1.xml":
+        "a protocol description, a kind of file with no symbol",
+    "system/athanor-sulphur-client/src/background.rs":
+        "its module doc (`//!`) says what the sentence cites, and no item spells it",
+    "system/athanor-sulphur-client/src/idle.rs":
+        "its module doc (`//!`) says what the sentence cites, and no item spells it",
+    "system/build-image.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+    "system/kernel-artifacts.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+    "system/scripts/build_bib.sh":
+        "a script whose cited lines are top-level statements, outside any function",
+}
+# Whether the documents cite by symbol (#1278): symbol-citations then checks `path:N` too, which only
+# a file of CITATION_LINES_KEPT may take; unset, it checks only the `path#symbol` form.
+CITATION_LINES_RETIRED = True
 
 RUST_ITEM = re.compile(r"(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|default|extern(?:\s+\"[^\"]*\")?)\s+)*"
                        r"(fn|struct|enum|union|trait|type|const|static|mod|macro_rules!)\s+(?:mut\s+)?(?:r#)?([A-Za-z_]\w*)")
@@ -7756,7 +7870,8 @@ def markdown_slug(heading):
 def markdown_definitions(rows):
     """The sections of a markdown document: a `**SH3.` section, to the next such line or heading of
     level 1 to 3 (as section_lines reads it), spelled by its id; and a heading, to the next heading
-    of its level or above, spelled by its GitHub anchor and by the id it starts with (`CT3.`). Lines
+    of its level or above, spelled by its GitHub anchor and by the id it starts with (`CT3.`). A
+    repeated anchor takes GitHub's suffix, `-1` on its second heading, `-2` on its third. Lines
     in a fenced block are no heading."""
     heads, fenced = [], False
     for n, row in enumerate(rows, 1):
@@ -7764,10 +7879,12 @@ def markdown_definitions(rows):
             fenced = not fenced
         elif not fenced and (m := MARKDOWN_HEADING.fullmatch(row)):
             heads.append((n, len(m.group(1)), m.group(2)))
-    out = []
+    out, slugs = [], collections.Counter()
     for i, (n, level, title) in enumerate(heads):
         end = next((h - 1 for h, lv, _ in heads[i + 1:] if lv <= level), len(rows))
-        names = {markdown_slug(title)}
+        slug = markdown_slug(title)
+        names = {f"{slug}-{slugs[slug]}" if slugs[slug] else slug}
+        slugs[slug] += 1
         if (m := re.match(r"([A-Z]{1,4}\d+[a-z]?)\.", title)):
             names.add(m.group(1))
         out.append((names, n, end))
@@ -7991,8 +8108,9 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     definitions that symbol_definitions reads in the file: none means it was renamed or removed,
     several that it must be qualified (`Lock::new`), and a file of a kind with no symbols cannot be
     cited so. The definition's lines are then read as cited lines, for the token and the sections
-    of the sentence; a symbol does not move, so the hunks are not read for it, and its lines may
-    span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
+    of the sentence; a run of citations by name that `, ` joins (`path#a`, `#b`) is a list, whose
+    definitions hold the token together, as the lines of a list do; a symbol does not move, so the
+    hunks are not read for it, and its lines may span LINE_RANGE_LIMIT or more: a long definition holds more words, and proves less. A `#symbol`
     on a line that names no file before it is a finding; after a name that resolves to no file (code
     outside the repository), it is not checked. A `path#symbol` whose path is the end of several tracked
     files is a finding ("ambiguous"), with `:N` as with `#symbol`. Trade-off: an upstream crate's
@@ -8079,7 +8197,14 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
         last = crate = None
         named_any = False
         line = backtick_plain_paths(line)
-        for span in re.finditer(r"`([^`]+)`", line):
+        ticks = list(re.finditer(r"`([^`]+)`", line))
+        run_of = {}  # each span's run: it and the `#name` spans that follow it after `, ` (#1278)
+        for k, tick in enumerate(ticks):
+            run = run_of[ticks[k - 1].start()] if k and tick.group(1).startswith("#") and \
+                line[ticks[k - 1].end():tick.start()] == ", " else []
+            run.append(tick)
+            run_of[tick.start()] = run
+        for span in ticks:
             cite = expand(span.group(1))
             m = LINE_CITATION.fullmatch(cite)
             if not m:
@@ -8141,7 +8266,11 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 if problem:
                     out.append((number, path, spec, None, f"{doc}:{number}: `{path}{spec}` {problem}"))
                     continue
+                together = [(f, e) for m in run_of[span.start()] if m is not span
+                            and (sib := SYMBOL_CITATION.fullmatch(expand(m.group(1))))
+                            for names, f, e in defs if sib[2].strip() in names]
             else:
+                together = []
                 ranges = []
                 for part in re.split(r",\s*", spec):
                     first, _, end = part.partition("-")
@@ -8256,7 +8385,7 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
                 tokens = run
             else:
                 tokens = tokens[-1:]
-            held = "\n".join("\n".join(rows[f - 1:e]) for f, e in ranges)
+            held = "\n".join("\n".join(rows[f - 1:e]) for f, e in ranges + together)
             # Whether the change placed this `path:N` itself (#1482): its line is not a line of the
             # base, and the block it is in holds more citations of the file with these lines than the
             # base lines that the block replaces.
@@ -8289,66 +8418,6 @@ def citation_findings(doc, text, tracked, read_file, hunks=None, base_text="", l
     return out
 
 
-@check("line-citations", "A path:line citation of an architecture document holds the code its sentence names")
-def check_line_citations():
-    """The findings of citation_findings in the architecture documents (`docs/architecture/doc_*.md`
-    and `shell-features.md`), less LINE_CITATIONS_KEPT. The plans under `docs/superpowers/plans/`
-    are not read: they are working notes with no code owner (ADR-0107), not approved texts."""
-    r = Result()
-    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True)
-    if listed.returncode:
-        r.fail(f"git ls-files failed: {listed.stderr.strip()}")
-        return r
-    tracked = {f for f in listed.stdout.split("\0") if f}
-
-    def read_file(path):
-        try:
-            return read(ROOT / path)
-        except OSError:
-            return ""
-
-    hunks = None
-    if BASE_REF is None:
-        r.note("no base revision (--known-red-base REF): the citations that the change moved, and the "
-               "tokenless citations that it placed, were not checked")
-    else:
-        try:
-            hunks = diff_hunks(ROOT, BASE_REF)
-        except ValueError as e:
-            r.fail(str(e))
-
-    def base_text(doc):
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{doc.relative_to(ROOT).as_posix()}"],
-                               capture_output=True, text=True)
-        return shown.stdout if shown.returncode == 0 else ""  # a document the change adds has no base text
-
-    def base_file(path):
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{path}"], capture_output=True, text=True)
-        return shown.stdout if shown.returncode == 0 else ""  # a file the change adds has no base text
-
-    seen = set()
-    for doc in sorted([*(ROOT / "docs/architecture").glob("doc_*.md"),
-                       ROOT / "docs/architecture/shell-features.md"]):
-        counted = {}
-        for _, path, spec, token, problem in citation_findings(
-                doc.name, read(doc), tracked, read_file, hunks, base_text(doc) if hunks else "",
-                base_file=base_file):
-            if spec.startswith("#"):
-                continue  # a citation by name, which symbol-citations checks
-            if "is ambiguous" in problem:
-                r.fail(problem)
-                continue
-            n = counted[path, spec, token] = counted.get((path, spec, token), 0) + 1
-            seen.add((doc.name, path, spec, token, n))
-            if (doc.name, path, spec, token, n) not in LINE_CITATIONS_KEPT:
-                r.fail(problem)
-    for key in sorted(set(LINE_CITATIONS_KEPT) - seen):
-        r.fail(f"LINE_CITATIONS_KEPT names {key}, which matches no finding: remove the entry")
-    for problem in upstream_citation_problems(ROOT, tracked, LINE_CITATIONS_UPSTREAM):
-        r.fail(problem)
-    return r
-
-
 def upstream_citation_problems(root, tracked, upstream):
     """The entries of `upstream` (LINE_CITATIONS_UPSTREAM) that do not hold: a document that is not
     under docs/architecture, a path that is itself a `tracked` file, which the entry would read
@@ -8370,6 +8439,9 @@ def upstream_citation_problems(root, tracked, upstream):
 
 @check("symbol-citations", "A path#symbol citation of an architecture document names one definition, which holds the code its sentence names")
 def check_symbol_citations():
+    """The findings of citation_findings in the architecture documents (`docs/architecture/doc_*.md`
+    and `shell-features.md`), less CITATION_FINDINGS_KEPT. The plans under `docs/superpowers/plans/`
+    are not read: they are working notes with no code owner (ADR-0107), not approved texts."""
     r = Result()
     listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True)
     if listed.returncode:
@@ -8385,7 +8457,7 @@ def check_symbol_citations():
 
     hunks = None
     if not CITATION_LINES_RETIRED:
-        r.note("the documents still cite lines (CITATION_LINES_RETIRED): line-citations checks `path:N`")
+        r.note("the documents still cite lines (CITATION_LINES_RETIRED): `path:N` is not checked")
     elif BASE_REF is None:
         r.note("no base revision (--known-red-base REF): the citations that the change moved were not checked")
     else:
@@ -8399,16 +8471,30 @@ def check_symbol_citations():
                                capture_output=True, text=True)
         return shown.stdout if shown.returncode == 0 else ""  # a document the change adds has no base text
 
-    cited = set()
+    def base_file(path):
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASE_REF}:{path}"], capture_output=True, text=True)
+        return shown.stdout if shown.returncode == 0 else ""  # a file the change adds has no base text
+
+    cited, seen = set(), set()
     kept = CITATION_LINES_KEPT if CITATION_LINES_RETIRED else None
     for doc in sorted([*(ROOT / "docs/architecture").glob("doc_*.md"),
                        ROOT / "docs/architecture/shell-features.md"]):
-        for _, _, spec, _, problem in citation_findings(
-                doc.name, read(doc), tracked, read_file, hunks, base_text(doc) if hunks else "", kept, cited):
-            if CITATION_LINES_RETIRED or spec.startswith("#"):
+        counted = {}
+        for _, path, spec, token, problem in citation_findings(
+                doc.name, read(doc), tracked, read_file, hunks, base_text(doc) if hunks else "", kept, cited,
+                base_file=base_file):
+            if not (CITATION_LINES_RETIRED or spec.startswith("#")):
+                continue
+            n = counted[path, spec, token] = counted.get((path, spec, token), 0) + 1
+            seen.add((doc.name, path, spec, token, n))
+            if "is ambiguous" in problem or (doc.name, path, spec, token, n) not in CITATION_FINDINGS_KEPT:
                 r.fail(problem)
+    for key in sorted(set(CITATION_FINDINGS_KEPT) - seen):
+        r.fail(f"CITATION_FINDINGS_KEPT names {key}, which matches no finding: remove the entry")
     for path in sorted(set(CITATION_LINES_KEPT) - cited):
         r.fail(f"CITATION_LINES_KEPT names {path}, which no `path:N` citation cites: remove the entry")
+    for problem in upstream_citation_problems(ROOT, tracked, LINE_CITATIONS_UPSTREAM):
+        r.fail(problem)
     return r
 
 
@@ -9107,6 +9193,15 @@ def refused_base_text(root, base, path):
     return shown.stdout
 
 
+def refused_cited(text):
+    """TEXT with each citation span, `path:N` or `path#name`, and each run of them that `, ` joins, as
+    one `@`: a kept entry whose sentence only placed its citations again, by line or by symbol
+    (#1278), is the entry the base lists."""
+    spans = re.sub(r"`([^`]+)`", lambda m: "`@`" if LINE_CITATION.fullmatch(m[1]) or SYMBOL_CITATION.fullmatch(m[1])
+                   else m[0], text)
+    return re.sub(r"`@`(?:, `@`)+", "`@`", spans)
+
+
 def refused_blank(text, tracked, pattern, cited=False):
     """TEXT as refused-names matches a kept entry: a symbol citation of a tracked file
     (`path#name`, as symbol-citations reads it) is read as a line citation of that file, and the
@@ -9133,7 +9228,7 @@ def refused_scan_docs(root, pattern, kept, scope, tracked):
     (document, text) of the KEPT entries that a normative sentence holds, and {(document, name):
     sentences} for the sentences that still name a refused name once the kept text is taken
     out. A kept text matches a sentence with the numbers of the citations of TRACKED files blanked
-    in both, as line-citations reads an edit, and a symbol citation of a tracked file read as a
+    in both, as symbol-citations reads an edit, and a symbol citation of a tracked file read as a
     line citation of it (refused_blank), so a citation placed again with the same words keeps its
     entry (#1548). A kept text is blanked both as a line of
     its own and as the rest of a line that cites a tracked file before it, so a fragment that
@@ -9245,7 +9340,7 @@ def refused_names_report(root=None, base=None, today=None):
         old_kept = refused_base_text(root, base, REFUSED_NAMES_KEPT)
         old_scope = refused_base_text(root, base, REFUSED_NAMES_SCOPE)
         before = None if old_allow is None else {(d, n): (r.split(), c) for d, n, r, c in parse_refused_allow(old_allow)}
-        kept_before = None if old_kept is None else {(d, n, t) for d, n, t, _ in parse_refused_kept(old_kept)}
+        kept_before = None if old_kept is None else {(d, n, refused_cited(t)) for d, n, t, _ in parse_refused_kept(old_kept)}
         scope_before = None if old_scope is None else {(k, v.lower()) for k, v in refused_scope_lines(parse_refused_scope(old_scope))}
     except ValueError as err:
         return problems + [f"{REFUSED_NAMES_ALLOW} or {REFUSED_NAMES_KEPT} at {base}: {err}"], notes
@@ -9265,7 +9360,7 @@ def refused_names_report(root=None, base=None, today=None):
         if count > was_count:
             problems.append(f"{REFUSED_NAMES_ALLOW}: {doc} {name}: count rose from {was_count} to {count}")
     for doc, name, text, _ in kept if kept_before is not None else []:
-        if (doc, name, text) not in kept_before:
+        if (doc, name, refused_cited(text)) not in kept_before:
             problems.append(f"{REFUSED_NAMES_KEPT}: {doc} {name} is not listed at {base}; the list only shrinks: {text}")
     for kind, value in refused_scope_lines(scope) if scope_before is not None else []:
         if (kind, value.lower()) not in scope_before:
