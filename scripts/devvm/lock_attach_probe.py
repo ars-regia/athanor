@@ -6,8 +6,9 @@ athanor-lock in its shipped unit, under the per-user manager (doc_lock_and_promp
 Run as the session's user over SSH, so that this process is a sibling of the lock, never its
 ancestor, as any other process of the user is. Three rows, each a line:
 
-- lock: athanor-lock.service's main process keeps the session's user namespace, its environ is
-  refused (it is not dumpable, D42) and PTRACE_ATTACH answers EPERM; the unit is still active
+- lock: athanor-lock.service runs from its shipped file, with no drop-in but those a package
+  installs under /usr/lib/systemd/user/; its main process keeps the session's user namespace,
+  its environ is refused (it is not dumpable, D42) and PTRACE_ATTACH answers EPERM; the unit is still active
   afterwards with the same main process and restart count, so the answer is not that of a lock
   restarting in its dumpable window.
 - dumpable: a transient unit of the user with no sandbox line runs `sleep`: its environ is read,
@@ -64,6 +65,14 @@ def attach(pid):
     return errno.errorcode.get(ctypes.get_errno(), "error")
 
 
+def package(path):
+    """The package that owns `path`, or None when no package does."""
+    done = subprocess.run(
+        ["rpm", "-qf", "--", path], capture_output=True, text=True, timeout=30
+    )
+    return " ".join(done.stdout.split()) if done.returncode == 0 else None
+
+
 def same_userns(pid):
     # Read as root: the link of a process that is not dumpable is refused to its own uid.
     target = subprocess.run(
@@ -102,12 +111,22 @@ def main():
     if state != "active" or pid == 0:
         print(f"FAIL lock: {LOCK} is {state} with main process {pid}")
         return 1
-    # The shipped unit alone: no other file, and no drop-in that could add a line back.
-    fragment, dropins = show(LOCK, "FragmentPath"), show(LOCK, "DropInPaths")
-    if fragment != f"/usr/lib/systemd/user/{LOCK}" or dropins:
-        print(f"FAIL lock: {LOCK} runs from {fragment!r} with drop-ins {dropins!r}")
+    # The shipped unit, with no local override: no other file, and only drop-ins a package
+    # installs under /usr, never one from /etc, /run or the home that could add a line back.
+    fragment = show(LOCK, "FragmentPath")
+    if fragment != f"/usr/lib/systemd/user/{LOCK}":
+        print(f"FAIL lock: {LOCK} runs from {fragment!r}")
         return 1
-    print(f"unit: {fragment}, no drop-in")
+    accepted = []
+    for path in show(LOCK, "DropInPaths").split():
+        owner = package(path)
+        if not path.startswith("/usr/lib/systemd/user/") or owner is None:
+            print(
+                f"FAIL lock: {LOCK} has the drop-in {path}, owned by {owner or 'no package'}"
+            )
+            return 1
+        accepted.append(f"{os.path.basename(path)} ({owner})")
+    dropins = ", ".join(accepted) or "none"
     restarts = show(LOCK, "NRestarts")
     got = measure(pid)
     after = (
@@ -122,7 +141,8 @@ def main():
             got,
             (True, "refused", "EPERM"),
             steady,
-            f"pid {pid}, NRestarts {restarts} then {after[2]}, {after[0]}",
+            f"pid {pid}, NRestarts {restarts} then {after[2]}, {after[0]}; "
+            f"unit {fragment}, packaged drop-ins: {dropins}",
         )
     )
     units = []

@@ -22,7 +22,11 @@
 #
 # What "locked" means here: the session's LockedHint, which the lock sets when it asks for the
 # lock (D41). It is the lock's intent, not the compositor's state, which no step reads, as in
-# lock-acceptance.sh. The unlock is logind's, `loginctl unlock-session`, so the second half of
+# lock-acceptance.sh. The unit that runs is checked, not assumed: its file must be
+# /usr/lib/systemd/user/athanor-lock.service, and each drop-in must sit under
+# /usr/lib/systemd/user/ and be owned by a package (`rpm -qf` in the guest), such as systemd's
+# own service.d/10-timeout-abort.conf; a drop-in under /etc, /run or the home, or one no package
+# owns, is a FAIL. The unlock is logind's, `loginctl unlock-session`, so the second half of
 # #1573 is not covered: the lock kept up through a wrong password and a password unlock through
 # athanor-unlockd and PAM, under the unit's second SystemCallFilter= line.
 set -euo pipefail
