@@ -16,9 +16,15 @@
 # `loginctl lock-session` until LockedHint is yes; run lock_attach_probe.py over SSH, a sibling
 # of the lock (its three rows: the lock refused, a dumpable control read, a control in a user
 # namespace of its own attached); `loginctl unlock-session` until LockedHint is no. The lock's
-# unit is never changed. On exit the locker's scope is thawed, the lock stopped and greetd's
-# configuration restored. Prints PASS <step> or FAIL <step>: <what was read>; exits non-zero on
-# the first failure.
+# unit is never changed. On exit the session is unlocked if it is still locked, the locker's
+# scope thawed, the lock stopped and greetd's configuration restored. Prints PASS <step> or
+# FAIL <step>: <what was read>; exits non-zero on the first failure.
+#
+# What "locked" means here: the session's LockedHint, which the lock sets when it asks for the
+# lock (D41). It is the lock's intent, not the compositor's state, which no step reads, as in
+# lock-acceptance.sh. The unlock is logind's, `loginctl unlock-session`, so the second half of
+# #1573 is not covered: the lock kept up through a wrong password and a password unlock through
+# athanor-unlockd and PAM, under the unit's second SystemCallFilter= line.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
