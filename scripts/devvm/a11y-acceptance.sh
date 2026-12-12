@@ -29,6 +29,16 @@
 #   is recorded for the pull request, not judged (maintainer decision, 2026-12-10). It fails
 #   only when a score cannot be read.
 # - memory: athanor-a11y.service's MemoryCurrent after 60 s is under 16 MB (open doubt 8).
+# - shortcut: Super+Alt+S in the own compositor's session (AX3, revision 6; #1599, PR 2). It
+#   deploys the rig's athanor-sulphur and athanor-a11y, signs in again with
+#   /usr/bin/athanor-sulphur-session (the other stages' athanor-session is cosmic-comp's, where
+#   the key starts no screen reader) and presses the key through a throwaway uinput keyboard
+#   (keyboard_type.py). The first press: the key reads true and orca.service leaves inactive
+#   within REQUEST ms of the key's write; the second: the key reads false and orca.service is
+#   inactive within 1 s of the press (acceptance 1). The journal of each press's transient unit
+#   holds "the screen reader's key flipped" and its successful end. The time from the press to
+#   the key's write is printed, not bounded. Build both first with forge/test/shell/rig.sh cargo
+#   build --locked --release -p athanor-sulphur -p athanor-a11y.
 # - cleanup: the key back to its value before the run, Orca as the key says, and greetd's
 #   configuration back to the image's own.
 #
@@ -49,11 +59,15 @@ source "$HERE/devvm.env"
 
 # The rig's output, as rig.sh names it.
 BIN=${ATHANOR_RIG_OUT:-$ROOT/.scratch/shell-rig}/target/release/athanor-a11y
+COMPOSITOR_BIN=${ATHANOR_RIG_OUT:-$ROOT/.scratch/shell-rig}/target/release/athanor-sulphur
+OWN_SESSION=/usr/bin/athanor-sulphur-session
+# The transient units of the key's command (session_calls.rs#unit_name), for journalctl.
+KEY_UNITS='app-athanor\x2dcompositor-screen\x2dreader-*'
 DATA=$ROOT/forge/specs/athanor-a11y/athanor-a11y-1.0.0/data
 DROPIN=/usr/lib/systemd/user/orca.service.d/athanor.conf
 SCHEMA=org.gnome.desktop.a11y.applications
 KEY=screen-reader-enabled
-STAGES=(deploy key toggle restart confine score memory cleanup)
+STAGES=(deploy key toggle restart confine score memory shortcut cleanup)
 REQUEST=200
 RESPAWN=1000
 START=5
@@ -265,6 +279,137 @@ stage_memory() {
     if ! [[ $current =~ ^[0-9]+$ ]] || ((current >= 16 * 1024 * 1024)); then
         fail "MemoryCurrent is $current, not under 16 MB"
     fi
+}
+
+# The guest user's seat0 session, signed in again by greetd's initial_session with COMMAND.
+greetd_initial() { # greetd_initial COMMAND
+    GREETD_CHANGED=1
+    {
+        guest_ssh cat "$GREETD_OWN"
+        printf '\n[initial_session]\ncommand = "%s"\nuser = "%s"\n' "$1" "$GUEST_USER"
+    } | guest_ssh "sudo install -m 0644 /dev/stdin /etc/greetd/config.toml" ||
+        fail "greetd's configuration with initial_session could not be written"
+}
+
+seat_session_id() {
+    guest_ssh loginctl list-sessions --no-legend |
+        awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { print $1 }'
+}
+
+own_session() { in_session systemctl --user is-active --quiet athanor-sulphur.service; }
+key_is() { [[ $(key) == "$1" ]]; }
+
+# pressed: presses Super+Alt+S through keyboard_type.py, uploaded beside this helper, and
+# prints the guest's CLOCK_MONOTONIC, in microseconds, at the first key's press.
+pressed() {
+    guest_ssh "sudo python3 -I - @super+alt+s" << 'EOF'
+import sys, time
+sys.path.insert(0, "/var/tmp")
+import keyboard_type as kt
+plain = kt.press
+def press(*args, **kwargs):
+    print(time.monotonic_ns() // 1000, flush=True)
+    plain(*args, **kwargs)
+kt.press = press
+sys.exit(kt.main())
+EOF
+}
+
+# key_journal SINCE: the JSON lines of the key's transient units since SINCE, in seconds.
+key_journal() { in_session "journalctl --user -o json --since @$1 -u '$KEY_UNITS'"; }
+
+# flipped_after PRESSED SINCE: the monotonic time, in microseconds, of the first "key flipped"
+# line a transient unit logged after PRESSED; it follows the write.
+flipped_after() {
+    key_journal "$2" | jq -r --argjson after "$1" 'select((.MESSAGE | type) == "string"
+        and (.MESSAGE | contains("key flipped"))
+        and (.__MONOTONIC_TIMESTAMP | tonumber) > $after) | .__MONOTONIC_TIMESTAMP' | head -n 1 | grep .
+}
+
+# key_units_gone: no transient unit of the key is loaded: each ended and was collected
+# (CollectMode=inactive-or-failed).
+key_units_gone() { [[ -z $(in_session "systemctl --user list-units --all --plain --no-legend '$KEY_UNITS'") ]]; }
+
+# ended_well SINCE: the key's units since SINCE ended, and none failed. The user manager logs a
+# unit's successful end only at debug level, so success is the toggle's own line (logged only
+# when the write succeeded, before it exits 0) with no failure line of the manager.
+ended_well() {
+    wait_until 5 key_units_gone || return 1
+    ! key_journal "$1" | jq -r 'select((.MESSAGE | type) == "string") | .MESSAGE' |
+        grep -qE 'Failed with result|Main process exited'
+}
+
+# orca_journal SINCE: orca.service's last lines since SINCE, in seconds, for a failure message.
+orca_journal() { in_session "journalctl --user -u orca.service --since @$1 -o cat --no-pager" | tail -n 15; }
+
+# orca_stopped_after PRESSED SINCE: the monotonic time, in microseconds, of the user manager's
+# "Stopped orca.service" line after PRESSED. The journal's stamp is read, not the unit's
+# InactiveEnterTimestampMonotonic, which in the dev VM still held an earlier stop's time.
+orca_stopped_after() {
+    in_session "journalctl --user -u orca.service -o json --since @$2" |
+        jq -r --argjson after "$1" 'select((.MESSAGE | type) == "string"
+        and (.MESSAGE | startswith("Stopped orca.service"))
+        and (.__MONOTONIC_TIMESTAMP | tonumber) > $after) | .__MONOTONIC_TIMESTAMP' | head -n 1 | grep .
+}
+
+stage_shortcut() {
+    local id first since press written left requested entered stopped
+    [[ -x $BIN ]] || fail "no $BIN: run forge/test/shell/rig.sh cargo build --locked --release -p athanor-a11y"
+    [[ -x $COMPOSITOR_BIN ]] ||
+        fail "no $COMPOSITOR_BIN: run forge/test/shell/rig.sh cargo build --locked --release -p athanor-sulphur"
+    greetd_initial "$OWN_SESSION"
+    id=$(seat_session_id)
+    if [[ -n $id ]]; then
+        guest_ssh sudo loginctl terminate-session "$id" || fail "the session $id could not be ended"
+        wait_until 30 eval '! seat_session' || fail "the session $id is still on seat0"
+    fi
+    guest_ssh sudo rm -f /run/greetd.run || fail "greetd's runfile could not be removed"
+    "$HERE/deploy.sh" --restart-session \
+        "$COMPOSITOR_BIN:/usr/bin/athanor-sulphur" \
+        "$BIN:/usr/bin/athanor-a11y" > /dev/null
+    wait_until 90 seat_session || fail "greetd's initial_session left no session of $GUEST_USER on seat0"
+    wait_until 90 own_session || fail "athanor-sulphur.service is not active after $OWN_SESSION"
+    in_session systemctl --user daemon-reload
+    in_session systemctl --user restart athanor-a11y.service || fail "athanor-a11y.service does not start"
+    guest_ssh "cat > /var/tmp/keyboard_type.py" < "$HERE/keyboard_type.py" ||
+        fail "keyboard_type.py could not be uploaded to the guest"
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
+
+    since=$(guest_ssh date +%s)
+    first=$since
+    press=$(pressed) || fail "keyboard_type.py could not press Super+Alt+S"
+    wait_until 5 key_is true || fail "the key is $(key) after the first Super+Alt+S"
+    wait_state "$START" active || fail "orca.service is $(orca_state) after the first Super+Alt+S"
+    wait_until 5 flipped_after "$press" "$since" > /dev/null ||
+        fail "no \"key flipped\" in the journal of $KEY_UNITS after the first press"
+    written=$(flipped_after "$press" "$since")
+    left=$(in_session systemctl --user show -P InactiveExitTimestampMonotonic orca.service)
+    # The journal's stamp follows the write, so the request can precede it by a little.
+    requested=$(((left - written) / 1000))
+    echo "Super+Alt+S: the key written $(((written - press) / 1000)) ms after the press; orca.service left inactive $requested ms after the write"
+    ((requested < REQUEST)) ||
+        fail "orca.service left inactive $requested ms after the key's write, not within $REQUEST ms"
+    ended_well "$since" || fail "the first press's unit did not end successfully: $(key_journal "$since" | jq -r .MESSAGE)"
+
+    [[ $(orca_state) == active ]] ||
+        fail "orca.service is $(orca_state) before the second press: $(orca_journal "$first")"
+    since=$(guest_ssh date +%s)
+    press=$(pressed) || fail "keyboard_type.py could not press Super+Alt+S again"
+    wait_until 5 key_is false || fail "the key is $(key) after the second Super+Alt+S"
+    wait_state 2 inactive || fail "orca.service is $(orca_state) after the second Super+Alt+S"
+    wait_until 5 orca_stopped_after "$press" "$since" > /dev/null ||
+        fail "no \"Stopped orca.service\" after the second press: $(orca_journal "$first")"
+    entered=$(orca_stopped_after "$press" "$since")
+    stopped=$(((entered - press) / 1000))
+    wait_until 5 flipped_after "$press" "$since" > /dev/null ||
+        fail "no \"key flipped\" in the journal of $KEY_UNITS after the second press"
+    written=$(flipped_after "$press" "$since")
+    echo "Super+Alt+S again: the key written $(((written - press) / 1000)) ms after the press; orca.service inactive $stopped ms after the press"
+    ((stopped >= 0 && stopped < 1000)) ||
+        fail "orca.service was inactive $stopped ms after the press, not within 1 s: $(orca_journal "$first")"
+    ended_well "$since" || fail "the second press's unit did not end successfully: $(key_journal "$since" | jq -r .MESSAGE)"
+    guest_ssh rm -f /var/tmp/keyboard_type.py || echo "WARN $STAGE: /var/tmp/keyboard_type.py is left in the guest"
 }
 
 # Restores greetd's configuration and the key, and fails, so the run exits non-zero, when

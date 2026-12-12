@@ -150,6 +150,16 @@ pub(crate) const POWER_OFF: Command = Command {
     coalesce: true,
 };
 
+/// Super+Alt+S: `athanor-a11y toggle screen-reader` flips the screen reader's key, which
+/// `athanor-a11y watch` follows (doc_accessibility.md AX3); a toggle, so a press repeated while
+/// its request waits is not replayed. Not while locked (doc_lock_and_prompts.md section 1).
+pub(crate) const SCREEN_READER: Command = Command {
+    name: "screen-reader",
+    argv: &["/usr/bin/athanor-a11y", "toggle", "screen-reader"],
+    while_locked: false,
+    coalesce: true,
+};
+
 /// What a key asks the worker for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Job {
@@ -699,6 +709,22 @@ mod tests {
         assert_ne!(unit_name("mute", 4242, 1), unit_name("mute", 4242, 2));
     }
 
+    /// The argument vector is the one `athanor_a11y::cli::parse` takes: one that drifts from it
+    /// exits 2, which shows only in the transient unit's journal. Not while locked, where the
+    /// lock surface gets the key, and a toggle is not replayed.
+    #[test]
+    fn the_screen_reader_runs_athanor_a11y_toggle() {
+        assert_eq!(
+            SCREEN_READER,
+            Command {
+                name: "screen-reader",
+                argv: &["/usr/bin/athanor-a11y", "toggle", "screen-reader"],
+                while_locked: false,
+                coalesce: true,
+            }
+        );
+    }
+
     #[test]
     fn the_properties_run_the_vector_without_a_shell() {
         for command in [
@@ -709,6 +735,7 @@ mod tests {
             &PREVIOUS,
             &LOG_OUT,
             &POWER_OFF,
+            &SCREEN_READER,
         ] {
             assert!(
                 command

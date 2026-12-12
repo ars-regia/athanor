@@ -13164,12 +13164,12 @@ fn the_volume_and_brightness_keys_call_their_daemon() {
     run.stop();
 }
 
-/// Super+Alt+S toggles the screen reader through cosmic-settings-daemon (D13); not while
+/// Super+Alt+S runs `athanor-a11y toggle screen-reader` (doc_accessibility.md AX3); not while
 /// locked, where it reaches the lock surface.
 #[test]
 fn super_alt_s_toggles_the_screen_reader() {
-    use crate::bindings::cosmic::SCREEN_READER;
     use crate::bindings::Action;
+    use crate::session_calls::SCREEN_READER;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     let keys = [KEY_LEFTMETA, KEY_LEFTALT, KEY_S];
@@ -13177,7 +13177,7 @@ fn super_alt_s_toggles_the_screen_reader() {
         &mut window,
         &mut run,
         &keys,
-        Some(Action::Call(&SCREEN_READER)),
+        Some(Action::Run(&SCREEN_READER)),
         "Super+Alt+S",
     );
     let (mut locker, _lock) = lock_session(&mut run);
