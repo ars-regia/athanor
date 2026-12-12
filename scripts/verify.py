@@ -4519,8 +4519,8 @@ COSMIC_ALLOWED = (
     # sessions share one state, until cosmic-comp's session leaves the greeter
     # (doc_own_stack.md decision 28, doc_accessibility.md AX10).
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/screen_filter.rs",
-    # Its volume, brightness and screen-reader keys call cosmic-settings-daemon until
-    # athanor-osd and athanor-a11y take them (doc_own_stack.md decision 29).
+    # Its volume and brightness keys call cosmic-settings-daemon until athanor-osd
+    # takes them (doc_own_stack.md decision 29).
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/bindings/cosmic.rs",
 )
 BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")

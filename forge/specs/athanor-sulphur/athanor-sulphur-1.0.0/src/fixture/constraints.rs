@@ -405,7 +405,7 @@ fn an_inhibitor_keeps_the_way_out() {
         ),
         (
             &[KEY_LEFTMETA, KEY_LEFTALT, KEY_S],
-            Action::Call(&crate::bindings::cosmic::SCREEN_READER),
+            Action::Run(&crate::session_calls::SCREEN_READER),
             "Super+Alt+S",
         ),
         (&CYCLE, Action::FocusCycle, "Ctrl+Alt+Tab"),

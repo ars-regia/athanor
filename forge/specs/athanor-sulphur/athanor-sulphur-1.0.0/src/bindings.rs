@@ -13,7 +13,7 @@ pub(crate) mod cosmic;
 use crate::session_calls::{
     Call, Command, Job, Request, CONTROL_CENTER, LAUNCHER, LOG_OUT, MIC_MUTE, MUTE, NEXT,
     PLAY_PAUSE,
-    POWER_OFF, PREVIOUS, SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -137,8 +137,8 @@ impl Action {
         match self {
             Self::Lock | Self::Vt(_) | Self::Terminate | Self::Reveal | Self::FocusCycle => true,
             Self::ZoomIn | Self::ZoomOut => true,
-            Self::Call(call) => **call == cosmic::SCREEN_READER,
-            Self::CloseFocused | Self::NextGroup | Self::Run(_) | Self::TouchpadToggle => false,
+            Self::Run(command) => **command == SCREEN_READER,
+            Self::CloseFocused | Self::NextGroup | Self::Call(_) | Self::TouchpadToggle => false,
             Self::Workspace(_) | Self::LastWorkspace | Self::MoveTo(_) | Self::MoveToLast => false,
             Self::Step(_) | Self::Carry(_) => false,
             Self::FocusToward(_) | Self::SwapToward(_) => false,
@@ -190,10 +190,7 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
         on(0, Keysym::XF86_MonBrightnessDown),
         Action::Call(&cosmic::BRIGHTNESS_DOWN),
     ),
-    (
-        on(SUPER | ALT, Keysym::s),
-        Action::Call(&cosmic::SCREEN_READER),
-    ),
+    (on(SUPER | ALT, Keysym::s), Action::Run(&SCREEN_READER)),
     (on(SUPER, Keysym::_1), Action::Workspace(1)),
     (on(SUPER, Keysym::_2), Action::Workspace(2)),
     (on(SUPER, Keysym::_3), Action::Workspace(3)),
@@ -478,7 +475,7 @@ mod tests {
             Action::Run(&LOG_OUT),
             Action::TouchpadToggle,
             Action::Call(&cosmic::VOLUME_UP),
-            Action::Call(&cosmic::SCREEN_READER),
+            Action::Run(&SCREEN_READER),
             Action::ZoomIn,
             Action::ZoomOut,
             Action::FocusToward(Direction::Left),
@@ -522,7 +519,7 @@ mod tests {
             Action::Terminate,
             Action::Reveal,
             Action::FocusCycle,
-            Action::Call(&cosmic::SCREEN_READER),
+            Action::Run(&SCREEN_READER),
             Action::ZoomIn,
             Action::ZoomOut,
         ] {
@@ -533,6 +530,7 @@ mod tests {
         assert!(!Action::NextGroup.never_inhibited());
         assert!(!Action::Call(&CONTROL_CENTER).never_inhibited());
         assert!(!Action::Run(&LOG_OUT).never_inhibited());
+        assert!(!Action::Run(&MUTE).never_inhibited());
         assert!(!Action::TouchpadToggle.never_inhibited());
         for action in [
             Action::FocusToward(Direction::Up),
@@ -544,6 +542,18 @@ mod tests {
         ] {
             assert!(!action.never_inhibited(), "{action:?}: rebindable, not decision 30's");
         }
+    }
+
+    /// Super+Alt+S runs a command and stays protected (decision 30): no inhibitor, Orca grab or
+    /// user binding takes it.
+    #[test]
+    fn super_alt_s_stays_protected() {
+        assert!(protected(SUPER | ALT, &[Keysym::s]));
+        assert_eq!(
+            plain(SUPER | ALT, Keysym::s, false),
+            Some(Action::Run(&SCREEN_READER))
+        );
+        assert_eq!(plain(SUPER | ALT, Keysym::s, true), None, "locked, the lock surface's");
     }
 
     #[test]

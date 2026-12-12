@@ -17,7 +17,7 @@ use crate::bindings::{cosmic, on, protected, Action, Trigger, ALT, CTRL, DEFAULT
 use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
     CONTROL_CENTER, LAUNCHER, LOG_OUT, MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS,
-    SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -81,7 +81,7 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
     ("play_next", Some(Action::Run(&NEXT))),
     ("play_prev", Some(Action::Run(&PREVIOUS))),
     ("power_off", Some(Action::Run(&POWER_OFF))),
-    ("screen_reader", Some(Action::Call(&cosmic::SCREEN_READER))),
+    ("screen_reader", Some(Action::Run(&SCREEN_READER))),
     ("screenshot", None),
     ("suspend", None),
     ("terminal", None),
