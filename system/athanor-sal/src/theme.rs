@@ -161,9 +161,11 @@ impl Theme {
     /// The colours of a check's box, checked when `active`, under the pointer when `hovered`. The
     /// box is filled in the accent when checked and the surface when not, a little toward its ink
     /// under the pointer; the tick is the on-accent colour; the outline is the text colour in both
-    /// states, as a switch's ([`Theme::switch_colours`]): the border colour fell to 1.00:1 on the
-    /// surface in Light, and no accent token bounds the checked box at WCAG's 3:1 for a control
-    /// (1.4.11) on every ground, while the text holds 4.5:1 on each (#1909).
+    /// states, as a switch's ([`Theme::switch_colours`]): the border colour stood at 1.19:1 to
+    /// 1.39:1 on the fills a check is drawn on in Calmo's Light (`chip`, `surf2`, `surf`), 1.16:1
+    /// to 1.53:1 in Dark and 1.48:1 to 1.84:1 on Sal's default theme, and no accent token bounds
+    /// the checked box at WCAG's 3:1 for a control (1.4.11) on every ground, while the text holds
+    /// 4.5:1 on each (#1909).
     pub fn check_colours(&self, active: bool, hovered: bool) -> CheckColours {
         let (fill, ink) = if active {
             (self.accent, self.on_accent)

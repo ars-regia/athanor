@@ -8,7 +8,9 @@ use athanor_sal::{Rgba, Theme};
 use athanor_style::appearance::{contrast, Accent, Appearance, Rgb};
 use athanor_style::sal::{self, Palette};
 
-/// WCAG 2.2's least contrast for a user interface component (1.4.11).
+/// WCAG 2.2's least contrast for a user interface component (1.4.11), in every variant: the
+/// high-contrast ones ask no more of a control (`docs/architecture/doc_accessibility.md`, its
+/// sources: "controls at 3:1"; `docs/architecture/doc_visual_language.md`, High contrast).
 const LEAST: f64 = 3.0;
 
 fn ratio(a: [u8; 4], b: [u8; 4]) -> f64 {
