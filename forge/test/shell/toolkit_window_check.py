@@ -17,7 +17,10 @@ activated only with a token asked with a seat and the serial of an input event, 
 headless sway without input devices never sends; without them it marks the window urgent, which
 shows that it took the request and the token. Last, Settings' own window (`athanor-settings-resident`, the probe of its
 `examples/resident_probe.rs`): sway's `kill` must close it and leave the process running, and a
-`Show` queued on its standard input must map the next window in that same process, twice.
+`Show` queued on its standard input must map the next window in that same process, twice. Then,
+with a window of `athanor-sal-resident` focused over it, a `Show` with a token sway did not grant
+must leave Settings' window as it was, and a `Show` with a token sway granted to that other
+client must make it urgent (SE4, SE-Q9).
 """
 
 import json
@@ -34,6 +37,7 @@ TRACE = Path("/out/toolkit-window.trace")
 STDOUT = Path("/out/toolkit-window.stdout")
 DEFAULT_STDOUT = Path("/out/toolkit-window-default.stdout")
 RAISE_STDOUT = Path("/out/toolkit-window-raise.stdout")
+TOKEN_STDOUT = Path("/out/toolkit-window-token.stdout")
 SETTINGS = "/out/bin/athanor-settings-resident"
 SETTINGS_ID = "os.athanor.Settings"
 SETTINGS_LOG = Path("/out/toolkit-window-settings.log")
@@ -65,12 +69,12 @@ def windows():
     return len(pids(APP_ID))
 
 
-def focus():
-    """The id of each window of the client that sway maps, in the order sway made them, the id
+def focus(app_id=APP_ID):
+    """The id of each window of `app_id` that sway maps, in the order sway made them, the id
     of the one focused, or None, and the ids of those urgent."""
 
     def mapped(node):
-        own = [node] if node.get("app_id") == APP_ID else []
+        own = [node] if node.get("app_id") == app_id else []
         children = node.get("nodes", []) + node.get("floating_nodes", [])
         return own + [window for child in children for window in mapped(child)]
 
@@ -274,9 +278,70 @@ def settings(wayland):
                 lambda: pids(SETTINGS_ID) == [client.pid],
             )
         print("Settings outlived its window twice, and each Show opened the next in it")
+        shown(wayland, client)
     finally:
         if client.poll() is None:
             client.terminate()
+
+
+def shown(wayland, settings):
+    """A `Show` on Settings' open window, under another client's focused window: raised with
+    a token sway granted, as the caller's token in `platform_data`, and left as it was with one
+    sway did not grant."""
+    with open(TOKEN_STDOUT, "w") as stdout:
+        caller = subprocess.Popen(
+            [CLIENT],
+            env=wayland,
+            stdin=subprocess.PIPE,
+            stdout=stdout,
+            stderr=sys.stderr,
+            text=True,
+        )
+
+    def send(client, line):
+        client.stdin.write(line + "\n")
+        client.stdin.flush()
+
+    def tokens():
+        return [
+            line.split(" ", 1)[1]
+            for line in TOKEN_STDOUT.read_text().splitlines()
+            if line.startswith("token ")
+        ]
+
+    try:
+        send(caller, "show")
+        until(
+            "Show: the caller's window was not focused over Settings'",
+            lambda: focus()[1] is not None and focus(SETTINGS_ID)[1] is None,
+        )
+        window = focus(SETTINGS_ID)[0][0]
+        send(settings, "about not-a-token-sway-granted")
+        time.sleep(1)
+        if window in focus(SETTINGS_ID)[2]:
+            raise SystemExit(
+                "toolkit_window_check: a Show with a token sway did not grant raised Settings"
+            )
+        send(caller, "token")
+        until("the caller was given no token", lambda: len(tokens()) == 1)
+        send(settings, f"about {tokens()[0]}")
+        until(
+            "a Show with a token sway granted did not raise Settings' window",
+            lambda: window in focus(SETTINGS_ID)[2],
+        )
+        print(
+            "a Show with a token sway granted raised Settings' open window, "
+            "and one sway did not grant changed nothing"
+        )
+        send(caller, "quit")
+        status = ended(caller, "quit did not end the caller's run")
+        if status != 0:
+            raise SystemExit(
+                f"toolkit_window_check: quit ended the caller's run with status {status}"
+            )
+    finally:
+        if caller.poll() is None:
+            caller.terminate()
 
 
 def main():

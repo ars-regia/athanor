@@ -202,7 +202,7 @@ fn main() -> ExitCode {
         None
     });
 
-    let shows: Rc<RefCell<VecDeque<String>>> = Rc::default();
+    let shows: Rc<RefCell<VecDeque<window::Show>>> = Rc::default();
     // Held for the life of the process: dropping it releases the name.
     let _owner = bus::own(shows.clone(), || {
         if let Err(err) = athanor_unit::notify::notify_ready() {

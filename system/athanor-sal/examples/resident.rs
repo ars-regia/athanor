@@ -6,7 +6,8 @@
 //! that window's Close ends the run. A `raise` line asks the compositor for an xdg-activation
 //! token on the last window opened and raises the first with it, and `raise <token>` raises the
 //! first with `<token>`, as `Show` raises a window already open with the token of its caller
-//! (SL2, SE4); each prints `raised` once it asked.
+//! (SL2, SE4); each prints `raised` once it asked. A `token` line asks for a token on the last
+//! window opened and prints `token <token>`, for another application to be raised with.
 
 use athanor_sal::driver::{self, Application, Role, Shell, SurfaceId};
 use athanor_sal::{Event, Kind, Theme, Ui, WindowButton};
@@ -29,6 +30,8 @@ struct Resident {
     default: bool,
     /// The windows open, the first opened first.
     windows: Vec<SurfaceId>,
+    /// The requests of `token` lines, whose tokens are printed rather than raised with.
+    printed: Vec<u64>,
 }
 
 impl Application for Resident {
@@ -65,6 +68,13 @@ impl Application for Resident {
                         shell.fail("the compositor offers no xdg_activation_v1".into());
                     }
                 }
+                "token" => {
+                    let last = self.windows.last().copied();
+                    match shell.request_activation_token(last, None) {
+                        Some(request) => self.printed.push(request),
+                        None => shell.fail("the compositor offers no xdg_activation_v1".into()),
+                    }
+                }
                 "quit" => shell.quit(),
                 other => match other.strip_prefix("raise ") {
                     Some(token) => self.raise(shell, token),
@@ -86,8 +96,14 @@ impl Application for Resident {
         }
     }
 
-    fn activation_token(&mut self, shell: &mut Shell, _request: u64, token: String) {
-        self.raise(shell, &token);
+    fn activation_token(&mut self, shell: &mut Shell, request: u64, token: String) {
+        match self.printed.iter().position(|&asked| asked == request) {
+            Some(at) => {
+                self.printed.remove(at);
+                println!("token {token}");
+            }
+            None => self.raise(shell, &token),
+        }
     }
 }
 
@@ -120,6 +136,7 @@ fn main() -> ExitCode {
             lines,
             default,
             windows: Vec::new(),
+            printed: Vec::new(),
         };
         driver::run_with(resident, source)
     });
