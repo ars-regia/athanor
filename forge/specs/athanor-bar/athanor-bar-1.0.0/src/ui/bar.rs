@@ -939,10 +939,12 @@ impl Bar {
         let module = match (&popover.open, &event) {
             (Open::Entry(rows), Event::Clicked(widget)) => {
                 if let Some(act) = rows.act(*widget) {
-                    self.close_popover(shell);
+                    // Before the popover closes: a launch's token names the press on it, which
+                    // Shell::last_input forgets once its surface is gone.
                     if let Some(client) = &self.client {
                         row::menu_act(shell, client, &self.favorites, act, APP);
                     }
+                    self.close_popover(shell);
                     self.stale = true;
                 }
                 return;

@@ -759,12 +759,13 @@ impl Dock {
     }
 
     fn menu_act(&mut self, shell: &mut Shell, act: row::MenuAct) {
+        // Before the menu closes: a launch's token names the press on it, which
+        // Shell::last_input forgets once its surface is gone.
+        if let Some(client) = &self.client {
+            row::menu_act(shell, client, &self.favorites, act, APP);
+            self.stale = true;
+        }
         self.close_menu(shell);
-        let Some(client) = &self.client else {
-            return;
-        };
-        row::menu_act(shell, client, &self.favorites, act, APP);
-        self.stale = true;
     }
 
     /// The desktop id of a pinned entry's button.
