@@ -1,9 +1,12 @@
-//! Athanor's style crate, Calmo's identity for the surfaces: `appearance`, `variant`, `dock`
-//! and `sal`. Without the `gsettings` feature `appearance` keeps its types and colour rules but
-//! reads, follows and writes no store, and the crate links no GIO.
+//! Athanor's style crate, Calmo's identity for the surfaces: `appearance`, `variant`,
+//! `variant_keys`, `dock` and `sal`. Without the `gsettings` feature `appearance` keeps its
+//! types and colour rules but reads, follows and writes no store, `variant_keys` is absent, and
+//! the crate links no GIO.
 
 pub mod appearance;
 pub mod variant;
+#[cfg(feature = "gsettings")]
+pub mod variant_keys;
 
 /// The dock's measures in pixels, from `calmo/tokens.toml`.
 pub mod dock {

@@ -20,5 +20,9 @@ tracing = { workspace = true, optional = true }
 name = "apply"
 required-features = ["gsettings"]
 
+[[test]]
+name = "variant_keys"
+required-features = ["gsettings"]
+
 [lints]
 workspace = true
