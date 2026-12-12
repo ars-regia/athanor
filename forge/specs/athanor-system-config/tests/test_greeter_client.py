@@ -22,7 +22,17 @@ SYSTEM_BUS = [
     # or GoBack.
     "--call=os.athanor.Update1=os.athanor.Update1.State@/os/athanor/Update1",
 ]
-SESSION_BUS = ["--own=os.athanor.Greeter", "--talk=org.a11y.Bus"]
+# The greeter owns no name: Sal reaches AT-SPI through org.a11y.Bus alone.
+SESSION_BUS = ["--talk=org.a11y.Bus"]
+
+
+def code():
+    """The wrapper without its comment lines, which name what it no longer binds."""
+    return "\n".join(
+        line
+        for line in SCRIPT.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    )
 
 
 class GreeterClientFilter(unittest.TestCase):
@@ -39,6 +49,19 @@ class GreeterClientFilter(unittest.TestCase):
         # The state is read over State(), whose reply the bus attributes to root; a bound
         # file would show root as the overflow uid, which UT7 forbids trusting.
         self.assertNotIn("/run/athanor-update", SCRIPT.read_text())
+
+    def test_no_gpu_node_sysfs_or_udev_database_is_bound(self):
+        # Sal draws with vello_cpu into wl_shm buffers and opens no GPU (#1591, P4).
+        for path in ("/dev/dri", "/sys", "/run/udev"):
+            with self.subTest(path=path):
+                # A whole path: /run/dbus/system_bus_socket is not /sys.
+                self.assertIsNone(re.search(re.escape(path) + r"\b", code()))
+        # Any part of a name: /dev/nvidiactl, /dev/nvidia0, /sys/module/nvidia.
+        self.assertNotIn("nvidia", code())
+
+    def test_no_account_picture_is_bound(self):
+        # The card draws the account's initial (accounts.rs#initial) and decodes no picture.
+        self.assertNotIn("AccountsService", code())
 
 
 if __name__ == "__main__":

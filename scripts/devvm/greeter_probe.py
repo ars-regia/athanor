@@ -29,7 +29,8 @@ import struct
 import sys
 import time
 
-APP = "os.athanor.Greeter"
+# The name Sal gives the greeter on the accessibility bus: its program name.
+APP = "athanor-greeter-ui"
 OTHER = "Other user"
 FAILED = "Sign-in failed"
 # How long a screen takes to change after a key.
@@ -102,7 +103,7 @@ class Greeter:
         desktop = self.Atspi.get_desktop(0)
         for index in range(desktop.get_child_count()):
             app = desktop.get_child_at_index(index)
-            if app is not None and app.get_name() in (APP, "athanor-greeter-ui"):
+            if app is not None and app.get_name() == APP:
                 return app
         return None
 
