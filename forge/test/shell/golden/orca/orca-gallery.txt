@@ -92,7 +92,7 @@ Menus toggle button not pressed
 tab
 Replace the rows button
 tab
-A list List with 51 items
+A list List with 50 items
 Row 1
 A second line
 tab

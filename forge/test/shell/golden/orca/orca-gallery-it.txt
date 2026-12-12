@@ -92,7 +92,7 @@ Menu pulsante di commutazione non premuto
 tabulazione
 Sostituisci le righe pulsante
 tabulazione
-Un elenco Elenco con 51 voci
+Un elenco Elenco con 50 voci
 Riga 1
 Una seconda riga
 tabulazione
