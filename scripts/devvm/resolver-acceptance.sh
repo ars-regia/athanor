@@ -94,7 +94,8 @@ stage_image() { # criterion 9, the parts the running guest shows
         g test -f "$path" || fail "$path is missing"
     done
     pass "the package and its six paths"
-    [[ $(g stat -c '%F %a %U %G' "$DIR") == "directory 755 root root" ]] || fail "$DIR is $(g stat -c '%F %a %U %G' "$DIR")"
+    # One string: ssh joins separate arguments with spaces, and the format would lose its quotes.
+    [[ $(g "stat -c '%F %a %U %G' $DIR") == "directory 755 root root" ]] || fail "$DIR is $(g "stat -c '%F %a %U %G' $DIR")"
     [[ -z $(g "sudo find /usr /etc -xdev -name 50-athanor-resolver.conf") ]] || fail "the image holds a 50-athanor-resolver.conf"
     pass "$DIR is root's, 0755, and holds no drop-in of the service"
 }
