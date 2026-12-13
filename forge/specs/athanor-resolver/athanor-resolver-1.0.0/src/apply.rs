@@ -20,7 +20,8 @@ const FAILED: &str =
 pub trait System {
     /// `Ok` when polkit authorises the caller; `AccessDenied` otherwise.
     async fn authorize(&self) -> Result<(), Error>;
-    /// Asks systemd to reload systemd-resolved; the error is for the journal.
+    /// Asks systemd to reload systemd-resolved and waits for the job: `Ok` only when it ends
+    /// `done`. The error is for the journal.
     async fn reload(&self) -> Result<(), String>;
 }
 

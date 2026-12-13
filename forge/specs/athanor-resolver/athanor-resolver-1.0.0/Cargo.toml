@@ -12,6 +12,8 @@ athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 # The panic hook and the journal (`athanor_unit::panic`, `athanor_unit::journal`).
 athanor-unit = { path = "../../../../system/athanor-unit" }
 zbus = { workspace = true }
+# StreamExt, to wait for the JobRemoved of the reload job.
+futures-util = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time", "sync"] }
 tracing = { workspace = true }
 
