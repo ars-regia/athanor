@@ -21,7 +21,7 @@ use crate::popup::{
     focused_window, keyboard_after_closed, keyboard_after_leave, Dismiss, GrabSerial, OpenPopup, Tooltip,
     TOOLTIP_PADDING,
 };
-use crate::render::{layout, render, Error};
+use crate::render::{layout, Error};
 use crate::theme::Theme;
 use crate::widget::{Event, Key, Kind, PointerButton, Rect, Ui, WidgetId, WindowButton};
 use dialog::CloseRequest;
@@ -429,7 +429,6 @@ fn new_app(
         gpu,
         qh: qh.clone(),
         shm: SimpleGlobal::from_bound(shm.wl_shm().clone()),
-        frames: Frames::default(),
         compositor: CompositorState::bind(globals, qh)?,
         // Each is required only by the surfaces of its role, and refused when one is opened.
         xdg_shell: XdgShell::bind(globals, qh).ok(),
@@ -690,7 +689,6 @@ pub struct Shell {
     gpu: bool,
     qh: QueueHandle<App>,
     shm: SimpleGlobal<wl_shm::WlShm, 1>,
-    frames: Frames,
     compositor: CompositorState,
     xdg_shell: Option<XdgShell>,
     layer_shell: Option<LayerShell>,
@@ -1538,6 +1536,7 @@ impl Shell {
             drawn: false,
             report: false,
             frame_pending: false,
+            frames: Frames::default(),
             redraw: false,
             dirty: false,
             motion: None,
@@ -1587,7 +1586,7 @@ impl Shell {
         for surface in &mut self.surfaces {
             if surface.dirty {
                 let (first, was_pending) = (!surface.drawn, surface.frame_pending);
-                surface.draw(&self.shm, &mut self.frames, &self.qh)?;
+                surface.draw(&self.shm, &self.qh)?;
                 let after = (surface.drawn, surface.frame_pending);
                 if reported(first, surface.report, was_pending, after) {
                     surface.report = false;
@@ -2016,6 +2015,8 @@ struct Surface {
     /// A frame is committed and its callback has not come: the next one waits for it, so that
     /// drawing never runs ahead of the compositor, which throttles a covered surface.
     frame_pending: bool,
+    /// The wl_shm buffers vello_cpu draws into, which go with the surface; none for vello_gpu.
+    frames: Frames,
     /// The state changed while a frame was pending: the callback draws it.
     redraw: bool,
     /// The widgets changed since the last draw.
@@ -2066,7 +2067,6 @@ impl Surface {
     fn draw(
         &mut self,
         shm: &SimpleGlobal<wl_shm::WlShm, 1>,
-        frames: &mut Frames,
         qh: &QueueHandle<App>,
     ) -> Result<(), Error> {
         self.dirty = false;
@@ -2082,6 +2082,14 @@ impl Surface {
             layout(&mut self.ui, self.scale)?;
             self.publish_tree();
             self.redraw = true;
+            return Ok(());
+        }
+        if !self.frames.ready() {
+            // The compositor holds both buffers: the release of either wakes the loop,
+            // which draws the surface, still dirty, then (LP15: no third buffer).
+            layout(&mut self.ui, self.scale)?;
+            self.publish_tree();
+            self.dirty = true;
             return Ok(());
         }
         self.redraw = false;
@@ -2105,7 +2113,7 @@ impl Surface {
             self.publish_tree();
             return Ok(());
         }
-        let pixmap = render(&mut self.ui, self.scale)?;
+        let size = layout(&mut self.ui, self.scale)?;
         // ext-session-lock-v1 ends the client that commits another size than the configured one.
         if matches!(self.shown, Shown::Lock(_)) && logical_size(&self.ui) != self.size {
             return Err(format!(
@@ -2115,20 +2123,12 @@ impl Surface {
             )
             .into());
         }
-        let (w, h) = (i32::from(pixmap.width()), i32::from(pixmap.height()));
-        let (buffer, canvas) = frames.free(shm, w, h)?;
-        // vello_cpu writes premultiplied RGBA bytes; ARGB8888 is BGRA in memory.
-        for (dst, src) in canvas
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(pixmap.data_as_u8_slice().as_chunks::<4>().0)
-        {
-            *dst = [src[2], src[1], src[0], src[3]];
-        }
-        self.place();
+        let (w, h) = (i32::from(size.0), i32::from(size.1));
+        let (buffer, canvas) = self.frames.free(shm, w, h)?;
+        frames::paint(&mut self.ui, self.scale, size, canvas)?;
         surface.damage_buffer(0, 0, w, h);
         buffer.attach_to(&surface)?;
+        self.place();
         surface.commit();
         self.drawn = true;
         self.publish_tree();

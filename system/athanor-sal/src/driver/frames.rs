@@ -2,42 +2,104 @@
 
 use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
+use vello_cpu::PixmapMut;
 use wayland_client::protocol::wl_shm;
 
-use crate::render::Error;
+use crate::render::{draw_laid_out, Error};
+use crate::Ui;
 
-/// The buffers the driver draws into: a new one at every draw, in one pool that only grows.
+/// The buffers a surface draws into, in a pool of its own that goes with the surface (LP15): two
+/// at most, of the size last drawn, in a pool of exactly two frames that never grows. A buffer
+/// the compositor released is drawn into again; a new size takes a new pool, and the old one goes.
 #[derive(Default)]
 pub(super) struct Frames {
-    pool: Option<SlotPool>,
-    last: Option<Buffer>,
+    /// The pool, the width and height of its frames, and the buffers made in it.
+    held: Option<(SlotPool, (i32, i32), Vec<Buffer>)>,
 }
 
 impl Frames {
-    /// Whether a frame can be drawn now.
+    /// Whether a frame can be drawn now: not while the compositor holds both buffers. The
+    /// `wl_buffer.release` of either wakes the driver's loop, which draws the surface then.
     pub(super) fn ready(&mut self) -> bool {
-        true
+        self.held.as_mut().is_none_or(|(pool, _, buffers)| {
+            buffers.len() < 2 || buffers.iter().any(|buffer| buffer.canvas(pool).is_some())
+        })
     }
 
     /// A buffer of `width` by `height` pixels in ARGB8888 that the compositor does not hold, and
-    /// its bytes.
+    /// its bytes, exactly a frame's. An error while the compositor holds both ([`Frames::ready`]).
     pub(super) fn free(
         &mut self,
         shm: &impl ProvidesBoundGlobal<wl_shm::WlShm, 1>,
         width: i32,
         height: i32,
     ) -> Result<(&Buffer, &mut [u8]), Error> {
-        if self.pool.is_none() {
-            self.pool = Some(SlotPool::new(4096, shm)?);
+        let stride = width.checked_mul(4).ok_or("a frame too wide")?;
+        let frame = usize::try_from(stride)
+            .ok()
+            .zip(usize::try_from(height).ok())
+            .and_then(|(stride, height)| stride.checked_mul(height))
+            .ok_or("a frame of no size")?;
+        if self
+            .held
+            .as_ref()
+            .is_none_or(|(_, size, _)| *size != (width, height))
+        {
+            // The old pool goes first, so that the two never take memory together; a buffer of
+            // it the compositor still holds is destroyed at its release, by sctk.
+            self.held = None;
+            // sctk rounds each buffer's slot up to 64 bytes.
+            let pool = frame
+                .checked_next_multiple_of(64)
+                .and_then(|slot| slot.checked_mul(2))
+                .ok_or("a frame too large")?;
+            let pool = SlotPool::new(pool, shm)?;
+            self.held = Some((pool, (width, height), Vec::new()));
         }
-        let Some(pool) = &mut self.pool else {
-            return Err("no pool".into());
+        let Some((pool, _, buffers)) = &mut self.held else {
+            return Err("no pool for the frame".into());
         };
-        let (buffer, _) = pool.create_buffer(width, height, width * 4, wl_shm::Format::Argb8888)?;
-        let buffer = self.last.insert(buffer);
-        let canvas = buffer.canvas(pool).ok_or("a new buffer is held")?;
-        Ok((buffer, canvas))
+        let free = match buffers
+            .iter()
+            .position(|buffer| buffer.canvas(pool).is_some())
+        {
+            Some(free) => free,
+            None if buffers.len() < 2 => {
+                let (buffer, _) =
+                    pool.create_buffer(width, height, stride, wl_shm::Format::Argb8888)?;
+                buffers.push(buffer);
+                buffers.len().saturating_sub(1)
+            }
+            None => return Err("the compositor holds both buffers".into()),
+        };
+        let buffer = buffers.get(free).ok_or("no free buffer")?;
+        let canvas = buffer
+            .canvas(pool)
+            .ok_or("the compositor holds the buffer")?;
+        Ok((
+            buffer,
+            canvas
+                .get_mut(..frame)
+                .ok_or("a buffer smaller than its frame")?,
+        ))
     }
+}
+
+/// Draws `ui`, laid out at `scale` to `width` by `height` pixels, into `canvas`, a buffer of
+/// exactly that size in ARGB8888, every pixel of which it writes.
+pub(super) fn paint(
+    ui: &mut Ui,
+    scale: f32,
+    (width, height): (u16, u16),
+    canvas: &mut [u8],
+) -> Result<(), Error> {
+    let target = PixmapMut::new(width, height, canvas).ok_or("a buffer of another size")?;
+    draw_laid_out(ui, scale, target)?;
+    // vello_cpu writes premultiplied RGBA bytes; ARGB8888 is BGRA in memory.
+    for pixel in canvas.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -146,6 +208,18 @@ mod tests {
         })
     }
 
+    /// A pool the client made, as the compositor saw it.
+    struct Pool {
+        id: u32,
+        /// Its largest length, in bytes.
+        bytes: u32,
+        /// The width and height of each buffer made in it.
+        buffers: Vec<(i32, i32)>,
+        destroyed: bool,
+        /// Every pool made before it was destroyed when it was made.
+        alone: bool,
+    }
+
     /// Draws a frame of `size` on `surface` as the driver does, unless the frames are not ready:
     /// whether it was committed.
     fn draw(
@@ -221,36 +295,52 @@ mod tests {
             .join()
             .map_err(|_| "the compositor's thread panicked")??;
 
-        // Each pool: its id, its largest size, its buffers' sizes, and whether it was destroyed
-        // before the next pool was made, or before the client went.
-        let mut pools: Vec<(u32, u32, Vec<(i32, i32)>, bool)> = Vec::new();
+        let mut pools: Vec<Pool> = Vec::new();
         for (object, opcode, args) in &requests {
             let arg = |n: usize| word(args, n * 4).unwrap_or(0);
             if *object == shm && *opcode == 0 {
-                pools.push((arg(0), arg(1), Vec::new(), false));
-            } else if let Some(pool) = pools.iter_mut().find(|p| p.0 == *object) {
+                let alone = pools.iter().all(|p| p.destroyed);
+                pools.push(Pool { id: arg(0), bytes: arg(1), buffers: Vec::new(), destroyed: false, alone });
+            } else if let Some(pool) = pools.iter_mut().find(|p| p.id == *object) {
                 match opcode {
-                    0 => pool.2.push((arg(2) as i32, arg(3) as i32)),
-                    1 => pool.3 = true,
-                    2 => pool.1 = pool.1.max(arg(0)),
+                    0 => pool.buffers.push((arg(2) as i32, arg(3) as i32)),
+                    1 => pool.destroyed = true,
+                    2 => pool.bytes = pool.bytes.max(arg(0)),
                     _ => {}
                 }
             }
         }
-        let made: Vec<_> = pools.iter().map(|p| p.2.clone()).collect();
-        assert_eq!(
-            made,
-            [vec![big, big], vec![small, small]],
-            "the buffers made, by pool"
-        );
-        for (_, bytes, buffers, destroyed) in &pools {
-            let frame = buffers.first().copied().map_or(0, slot);
-            assert_eq!(
-                *bytes,
-                2 * frame,
-                "a pool of other than two frames: {buffers:?}"
-            );
-            assert!(destroyed, "a pool outlived its frames: {buffers:?}");
+        let made: Vec<_> = pools.iter().map(|p| p.buffers.clone()).collect();
+        assert_eq!(made, [vec![big, big], vec![small, small]], "the buffers made, by pool");
+        for pool in &pools {
+            let frame = pool.buffers.first().copied().map_or(0, slot);
+            assert_eq!(pool.bytes, 2 * frame, "a pool of other than two frames: {:?}", pool.buffers);
+            assert!(pool.destroyed, "a pool outlived its frames: {:?}", pool.buffers);
+            assert!(pool.alone, "a pool made before the old one went: {:?}", pool.buffers);
+        }
+        Ok(())
+    }
+
+    /// LP15: the driver draws straight into the buffer, which held garbage, the pixels `render`
+    /// draws, R and B swapped, the transparent ones included.
+    #[test]
+    fn a_surface_draws_into_its_buffer_the_pixels_render_draws() -> Result<(), Error> {
+        for scale in [1.0, 2.0] {
+            let theme = crate::Theme {
+                background: crate::Rgba([0, 0, 0, 0]),
+                ..crate::Theme::default()
+            };
+            let mut ui = Ui::new("Buffer", theme, false);
+            ui.field(Ui::ROOT, "Name", "abc");
+            let expected = crate::render::render(&mut ui, scale)?;
+            let alpha = expected.data_as_u8_slice().as_chunks::<4>().0;
+            assert!(alpha.iter().any(|p| p[3] == 0), "no transparent pixel at {scale}");
+            assert!(alpha.iter().any(|p| p[3] == 255), "no opaque pixel at {scale}");
+            let size = crate::render::layout(&mut ui, scale)?;
+            let mut canvas = vec![0xa5; expected.data_as_u8_slice().len()];
+            paint(&mut ui, scale, size, &mut canvas)?;
+            let swapped: Vec<u8> = alpha.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+            assert!(canvas == swapped, "the buffer differs from render's pixmap at {scale}");
         }
         Ok(())
     }
