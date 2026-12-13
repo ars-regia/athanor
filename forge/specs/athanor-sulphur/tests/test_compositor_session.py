@@ -58,6 +58,8 @@ SYSTEMCTL = """
 case "$*" in
     *"stop graphical-session.target athanor-sulphur.service")
         [ ! -e "$W/stop-fails" ] ;;
+    *"stop --no-block graphical-session.target") [ ! -e "$W/noblock-fails" ] ;;
+    *"stop athanor-sulphur.service") [ ! -e "$W/compositor-stop-fails" ] ;;
     *"start --wait athanor-sulphur.service")
         case $START in
             ok) touch "$W/run/athanor-sulphur-session.started" ;;
@@ -367,6 +369,25 @@ class CompositorSession(unittest.TestCase):
             max(i for i, c in enumerate(calls) if "unset-environment" in c),
         )
         self.assertFalse(self.handed_off())
+
+    def test_a_target_stop_that_is_not_queued_is_logged_and_the_end_goes_on(self):
+        self.assert_a_failed_stop_is_logged_and_the_end_goes_on(
+            "noblock-fails", "the stop was not queued"
+        )
+
+    def test_a_stop_of_the_compositor_that_fails_is_logged_and_the_end_goes_on(self):
+        self.assert_a_failed_stop_is_logged_and_the_end_goes_on(
+            "compositor-stop-fails", "the session's units did not stop"
+        )
+
+    def assert_a_failed_stop_is_logged_and_the_end_goes_on(self, marker, message):
+        # SN15 step 3 (c): each failure is logged under err, and the wait and (d) still run.
+        (self.work / marker).write_text("")
+        status, stderr = self.run_session()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(message, self.journal())
+        self.assertFalse(self.handed_off())
+        self.assert_cleaned_up()
 
     def test_a_hangup_while_the_compositor_runs_ends_the_session_without_a_hand_off(
         self,
