@@ -48,6 +48,8 @@ cp -a %{_sourcedir}/etc %{buildroot}/
 
 mkdir -p %{buildroot}/usr/share/athanor-system-config/flatpak-no-triggers
 mv %{buildroot}/etc/usbguard/usbguard-daemon.conf %{buildroot}/usr/share/athanor-system-config/usbguard-daemon.conf
+# The usbguard package owns /etc/usbguard/rules.conf: system/Containerfile installs Athanor's (#1948).
+rm %{buildroot}/etc/usbguard/rules.conf
 mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-system-config/greenboot.conf
 
 %files

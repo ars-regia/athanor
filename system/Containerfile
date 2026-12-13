@@ -294,6 +294,19 @@ RUN install -d -m 0755 /etc/security/pwquality.conf.d && \
     printf '%s\n' '# Athanor (system/Containerfile).' 'minlen = 12' \
         > /etc/security/pwquality.conf.d/50-athanor.conf
 
+# USBGuard runs on Athanor's configuration and policy (doc_disks.md section 1, #1948). The usbguard
+# package ships both files in /etc, which tmpfiles never replaces, so they are installed here,
+# 0600 root root as the daemon requires. /etc is merged on update, so a machine that edited a file
+# keeps its own.
+COPY --chmod=0600 forge/specs/athanor-system-config/SOURCES/etc/usbguard/usbguard-daemon.conf \
+    forge/specs/athanor-system-config/SOURCES/etc/usbguard/rules.conf /etc/usbguard/
+RUN --mount=type=bind,source=forge/specs/athanor-system-config/SOURCES/etc/usbguard,target=/tmp/usbguard-sources \
+    for name in usbguard-daemon.conf rules.conf; do \
+        cmp "/tmp/usbguard-sources/$name" "/etc/usbguard/$name" && \
+        test "$(stat -c '%a %U %G' "/etc/usbguard/$name")" = '600 root root' || \
+        { echo "/etc/usbguard/$name is not Athanor's file, 0600 root root" >&2; exit 1; }; \
+    done
+
 # The computer never announces itself over mDNS (ADR-0089, decision 2): avahi browses, so printers
 # and services are still found, and publishes nothing, not even the host name. /etc/avahi is
 # merged on update, so a machine that edited the file keeps its own.
