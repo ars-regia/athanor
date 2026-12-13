@@ -86,12 +86,11 @@ stage_run() {
     as_user "$name" systemctl --user start $UNIT.service || fail "start did not succeed"
     result=$(as_user "$name" systemctl --user show -p Result --value $UNIT.service)
     [[ $result == success ]] || fail "Result read '$result'"
-    lines=$(guest_ssh "sudo journalctl _UID=\$(id -u $name) --since '$SINCE' --no-pager | \
-        grep -c '$UNIT'") || true
-    [[ ${lines:-0} -gt 0 ]] || fail "the user journal has no line of the unit"
-    # The unit runs under the account's own manager, not as root.
-    as_user "$name" systemctl --user show -p ControlGroup --value $UNIT.service |
-        grep -q "user@" || fail "the unit's cgroup is not under user@UID.service"
+    # A finished oneshot has no cgroup left to read. Its journal records carry the account's uid
+    # and the user unit's name: the run happened as the account, under its own manager.
+    lines=$(guest_ssh "sudo journalctl _UID=\$(id -u $name) _SYSTEMD_USER_UNIT=$UNIT.service \
+        --since '$SINCE' --no-pager -q | grep -c .") || true
+    [[ ${lines:-0} -gt 0 ]] || fail "no journal line of the unit with the account's uid"
     pass_stage
 }
 
