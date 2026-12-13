@@ -260,9 +260,10 @@ impl Ui {
     /// Sets time field `id` to `value`, as an assistive technology's SetValue does; `None`, and
     /// nothing changes, outside its range or for another kind.
     pub(crate) fn set_time_value(&mut self, id: WidgetId, value: f64) -> Option<Event> {
-        let Some(Kind::TimeField(field)) = self.widgets.get(id).map(|w| &w.kind) else {
+        let Some(Kind::TimeField(field)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return None;
         };
+        field.typed = None;
         let (min, max) = (f64::from(field.min), f64::from(field.max));
         if !(min..=max).contains(&value) || value.fract() != 0.0 {
             return None;
@@ -270,6 +271,13 @@ impl Ui {
         // A whole number within min..=max, which fits a u8.
         let value = value as u8;
         self.set_time_field(self.time_of(id)?, id, value)
+    }
+
+    /// Forgets a first digit typed in time field `id`, as the focus leaving it does.
+    pub(super) fn forget_typed_time(&mut self, id: WidgetId) {
+        if let Some(Kind::TimeField(field)) = self.widgets.get_mut(id).map(|w| &mut w.kind) {
+            field.typed = None;
+        }
     }
 
     /// A digit typed in time field `id`: one that can start a two-digit value within the
@@ -362,12 +370,14 @@ impl Ui {
     }
 
     /// The wheel over a time field at the point steps it, up a step for a turn away from the
-    /// person, and focuses it; `None` when no field is there.
+    /// person, and focuses it; `None` when no field is there, or a scroll's viewport hides
+    /// the point of it, as [`Ui::hit`] finds.
     pub(super) fn time_wheel(&mut self, x: f32, y: f32, dy: i32) -> Option<Option<Event>> {
         let id = self.ids().find(|&id| {
             self.widgets
                 .get(id)
                 .is_some_and(|w| matches!(w.kind, Kind::TimeField(_)) && w.rect.contains(x, y))
+                && self.clip(id).is_none_or(|c| c.contains(x, y))
                 && self.is_visible(id)
                 && self.is_sensitive(id)
         })?;
@@ -609,6 +619,39 @@ mod tests {
             }),
             "PM stays"
         );
+    }
+
+    #[test]
+    fn a_first_digit_is_forgotten_when_the_focus_leaves_or_a_value_is_set() {
+        let (mut ui, id) = entry(false, 8, 0);
+        let [h, m, _] = parts(&ui, id);
+        let digit = |d: &str| Key::Text(d.into());
+        // 4 waits for a second digit; Tab away and back, and 2 starts again.
+        key(&mut ui, m, digit("4"));
+        ui.set_focus(Some(h));
+        key(&mut ui, m, digit("2"));
+        assert_eq!(ui.time(id), Some(Time { hour: 8, minute: 2 }));
+        // An assistive technology's SetValue forgets it too.
+        key(&mut ui, m, digit("4"));
+        assert_eq!(ui.set_time_value(m, 30.0), Some(Event::Changed(id)));
+        key(&mut ui, m, digit("7"));
+        assert_eq!(ui.time(id), Some(Time { hour: 8, minute: 7 }));
+    }
+
+    #[test]
+    fn the_wheel_leaves_a_field_scrolled_out_of_view() {
+        let mut ui = Ui::new("Time", Theme::default(), false);
+        let scroll = ui.scroll(Ui::ROOT, 4.0);
+        let id = ui.time_entry(scroll, &text(), false, Time { hour: 8, minute: 0 });
+        ui.add(Ui::ROOT, Kind::Button("After".into()));
+        ui.layout();
+        let [_, m, _] = parts(&ui, id);
+        let (view, r) = (ui.widget(scroll).rect, ui.widget(m).rect);
+        let y = view.bottom() + 1.0;
+        assert!(r.contains(r.x + 2.0, y), "the field runs on under the viewport");
+        ui.pointer_wheel(r.x + 2.0, y, 0, -120);
+        assert_eq!(ui.time(id), Some(Time { hour: 8, minute: 0 }));
+        assert_ne!(ui.focus, Some(m));
     }
 
     #[test]

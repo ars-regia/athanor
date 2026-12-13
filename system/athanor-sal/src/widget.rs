@@ -2548,6 +2548,10 @@ impl Ui {
         self.stop_recording();
         // A trusted field the focus leaves hides its characters again.
         self.hide_peek();
+        // A time field the focus leaves forgets a first digit typed in it.
+        if let Some(from) = self.focus {
+            self.forget_typed_time(from);
+        }
         self.focus = to;
         self.quiet_focus = None;
         self.announce_caps_lock();
