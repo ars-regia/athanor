@@ -62,7 +62,7 @@ case "$*" in
         case $START in
             ok) touch "$W/run/athanor-sulphur-session.started" ;;
             fail) exit 1 ;;
-            hold) n=0; until [ "$(grep -c 'stop graphical-session.target' "$W/calls")" -ge 2 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done ;;
+            hold) n=0; until [ "$(grep -c 'stop .*graphical-session.target' "$W/calls")" -ge 2 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done ;;
         esac ;;
     *"show athanor-sulphur.service"*) echo Result=exit-code; echo ExecMainStatus=1 ;;
     *"is-active --quiet graphical-session.target") [ -e "$W/graphical-stays" ] ;;
@@ -184,15 +184,16 @@ class CompositorSession(unittest.TestCase):
         ):
             self.assertIn(call, calls)
         start = calls.index("systemctl --user start --wait athanor-sulphur.service")
-        stops = [
-            i
-            for i, c in enumerate(calls)
-            if c
-            == "systemctl --user stop graphical-session.target athanor-sulphur.service"
-        ]
-        self.assertEqual(len(stops), 2, "step 1's stop and the end's")
-        self.assertLess(stops[0], start)
-        self.assertGreater(stops[1], start)
+        first = calls.index(
+            "systemctl --user stop graphical-session.target athanor-sulphur.service"
+        )
+        queued = calls.index(
+            "systemctl --user stop --no-block graphical-session.target"
+        )
+        awaited = calls.index("systemctl --user stop athanor-sulphur.service")
+        self.assertLess(first, start, "step 1's stop")
+        self.assertLess(start, queued, "the end queues the session's stop")
+        self.assertLess(queued, awaited, "then awaits the compositor's")
         self.assert_cleaned_up()
 
     def test_the_session_follows_the_import_list(self):
@@ -359,6 +360,12 @@ class CompositorSession(unittest.TestCase):
             "graphical-session.target is still active 10 s after the session's stop",
             self.journal(),
         )
+        calls = self.calls()
+        # The bound passed, and the end went on to remove the session's variables.
+        self.assertLess(
+            calls.index("systemctl --user stop athanor-sulphur.service"),
+            max(i for i, c in enumerate(calls) if "unset-environment" in c),
+        )
         self.assertFalse(self.handed_off())
 
     def test_a_hangup_while_the_compositor_runs_ends_the_session_without_a_hand_off(
@@ -422,9 +429,7 @@ class CompositorSession(unittest.TestCase):
             "systemctl --user is-active --quiet cosmic-greeter-locker.scope",
             calls.index("systemctl --user start --wait athanor-sulphur.service"),
         )
-        unit_stop = (
-            "systemctl --user stop graphical-session.target athanor-sulphur.service"
-        )
+        unit_stop = "systemctl --user stop athanor-sulphur.service"
         self.assertGreater(len(calls) - calls[::-1].index(unit_stop) - 1, scope_check)
         self.assert_cleaned_up()
 

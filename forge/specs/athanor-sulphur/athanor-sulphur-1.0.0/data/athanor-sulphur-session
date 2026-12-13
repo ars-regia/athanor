@@ -128,10 +128,10 @@ end_session() {
     if ! stop_component_scopes; then
         log err "a scope of the locker or the idle daemon did not stop"
     fi
-    # The stop returns once both are inactive, so the greeter never starts on a GPU the
-    # compositor still holds. athanor-session.target and every unit PartOf= the target stop in
-    # it, a portal that needs the target included (#1939); the wait guards the gate's ExecStop=.
-    if ! systemctl --user stop graphical-session.target athanor-sulphur.service; then
+    # Queued, not awaited, so a unit slow to stop holds the greeter back only for the wait below
+    # (#1939); the compositor's stop is awaited, so the greeter never takes a GPU it still holds.
+    systemctl --user stop --no-block graphical-session.target || log err "the stop was not queued"
+    if ! systemctl --user stop athanor-sulphur.service; then
         log err "the session's units did not stop"
     fi
     waited=0
