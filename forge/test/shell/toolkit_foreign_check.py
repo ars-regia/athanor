@@ -48,16 +48,19 @@ class Client:
             stderr=self.err,
             text=True,
         )
+        if self.process.stdin is None or self.process.stdout is None:
+            raise SystemExit(f"FAIL start: {name} has no pipes")
+        self.stdin, self.stdout = self.process.stdin, self.process.stdout
         self.lines = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
-        for line in self.process.stdout:
+        for line in self.stdout:
             self.lines.put(line.strip())
 
     def send(self, line):
-        self.process.stdin.write(line + "\n")
-        self.process.stdin.flush()
+        self.stdin.write(line + "\n")
+        self.stdin.flush()
 
     def expect(self, wanted, case, wait=WAIT, refused=("error",)):
         """The first line that starts with `wanted`, within `wait` seconds, the lines before it
@@ -110,13 +113,13 @@ def main():
     a = b = None
     try:
         end = time.monotonic() + WAIT
-        while not LISTENING.search(log.read_text()):
+        while (listening := LISTENING.search(log.read_text())) is None:
             if time.monotonic() > end or compositor.poll() is not None:
                 raise SystemExit(
                     f"FAIL start: athanor-sulphur never listened; see {log}"
                 )
             time.sleep(0.1)
-        display = LISTENING.search(log.read_text())[1]
+        display = listening[1]
 
         a = Client("a", display)
         a.send("window")
