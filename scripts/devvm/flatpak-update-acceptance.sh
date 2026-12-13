@@ -101,7 +101,7 @@ stage_run() {
     # under the user unit's name carry the run's own output: the script's skip or warning line, or
     # flatpak's. The manager's "Starting ..." line is not output of the run and does not count.
     lines=$(guest_ssh "sudo journalctl _UID=\$(id -u $name) _SYSTEMD_USER_UNIT=$UNIT.service \
-        --since '$SINCE' --no-pager -q -o cat | grep -E 'Looking for updates|Nothing to do|metered|NetworkManager did not answer|Updating|Installing' | wc -l")
+        --since '$SINCE' --no-pager -q -o cat | grep -E 'Looking for updates|Nothing to do|Nothing to update|metered|NetworkManager did not answer|Updating|Installing' | wc -l")
     [[ ${lines:-0} -gt 0 ]] || fail "no output of the run (the script's or flatpak's) in the unit's journal"
     pass_stage
 }
