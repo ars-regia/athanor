@@ -62,9 +62,13 @@ database dconf has just changed; with RIG_LOCK_TIMING_CHANGE=1 it alternates the
 so a build that reads the variant restyles at each lock.
 
 With RIG_LOCK_MEMORY=<n> (`rig.sh lock-memory`, spike L5 of LP15) the headless scene runs n cycles of
-Lock and Unlock in each of the four variants and reads the lock's PSS from /proc/<pid>/smaps_rollup,
-at rest and with every lock surface up, and the memory.peak of its cgroup, which `MemoryMax=` caps;
-they go to /out/<tag>-memory.json, each against LP15's budgets (80 MB at rest, 120 MB locked).
+Lock and Unlock in each of the four variants and reads the memory.current of the lock's cgroup, at
+rest and with every lock surface up, then its memory.peak and memory.stat: what `MemoryMax=` caps.
+Where the rig gives that cgroup no memory controller it reads VmRSS from /proc/<pid>/status. The
+lock is not dumpable (D42), so its /proc/<pid>/smaps_rollup, and with it its PSS, is refused to the
+rig as to any process without CAP_SYS_PTRACE; the cgroup's charge, which also counts the page cache
+it reads, and the RSS both stand above its PSS. They go to /out/<tag>-memory.json, each against LP15's
+budgets (80 MB at rest, 120 MB locked).
 """
 
 import contextlib
@@ -147,11 +151,12 @@ WRAP = 2**32
 TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
 TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
 MEMORY = int(os.environ.get("RIG_LOCK_MEMORY", "0"))
-# LP15's budgets in MB of PSS: resident with no surface, and locked on two outputs.
+# LP15's budgets in MB of PSS, compared here with the cgroup's charge, which is never below it:
+# resident with no surface, and locked on two outputs.
 BUDGET_REST = 80
 BUDGET_LOCKED = 120
 # The lock's cgroup in the rig (in-unit.sh): what the unit's MemoryMax= caps.
-PEAK = Path("/sys/fs/cgroup/athanor-lock.service/memory.peak")
+CGROUP = Path("/sys/fs/cgroup/athanor-lock.service")
 # A key of the session's schemas the lock never reads.
 UNREAD = ("org.gnome.desktop.interface", "cursor-size")
 # The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
@@ -579,17 +584,37 @@ def timing(logind, trace):
     )
 
 
-def pss_mb(pid):
-    """The process's proportional set size in MB, from smaps_rollup's `Pss:` line in kB."""
-    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
-        if line.startswith("Pss:"):
+def charged_mb(name):
+    """A byte count of the lock's cgroup in MiB, memory.current or memory.peak, or None where the
+    rig's cgroup tree gives the lock's cgroup no memory controller."""
+    try:
+        return int((CGROUP / name).read_text()) / 2**20
+    except (OSError, ValueError) as error:
+        note(f"no {name} in the lock's cgroup: {error}")
+        return None
+
+
+def rss_mb(pid):
+    """VmRSS in MiB, from /proc/<pid>/status, which, unlike smaps_rollup, a non-dumpable
+    process does not refuse: a bound above PSS when the cgroup has no memory controller."""
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmRSS:"):
             return int(line.split()[1]) / 1024
-    fail(f"/proc/{pid}/smaps_rollup has no Pss line")
+    fail(f"/proc/{pid}/status has no VmRSS line")
+
+
+def sample(pid):
+    """The lock's memory now, in MiB: its cgroup's charge where the cgroup has one, else its RSS."""
+    current = charged_mb("memory.current")
+    return rss_mb(pid) if current is None else current
 
 
 def memory(logind, trace, lock):
-    """MEMORY cycles of Lock and Unlock in each variant, the lock's PSS read at rest and locked."""
-    rest = [pss_mb(lock.pid)]
+    """MEMORY cycles of Lock and Unlock in each variant, the lock's cgroup charge read at rest
+    and locked."""
+    source = "memory.current" if charged_mb("memory.current") is not None else "VmRSS"
+    note(f"the lock's memory is read from {source}")
+    rest = [sample(lock.pid)]
     locked = {}
     cycle = 0
     for variant in VARIANT_KEYS:
@@ -601,26 +626,29 @@ def memory(logind, trace, lock):
             until(f"cycle {cycle}: not one lock surface on each output", lambda: len(live(trace)) == OUTPUTS)
             # The first frames are drawn and their buffers attached before the read.
             time.sleep(1)
-            locked[variant].append(pss_mb(lock.pid))
+            locked[variant].append(sample(lock.pid))
             logind.unlock()
             until(
                 f"cycle {cycle}: logind's Unlock did not unlock",
                 lambda: unlocks(trace) == cycle + 1 and not live(trace) and not logind.hint,
             )
             time.sleep(0.5)
-            rest.append(pss_mb(lock.pid))
+            rest.append(sample(lock.pid))
             cycle += 1
-    try:
-        peak = int(PEAK.read_text())
-    except (OSError, ValueError) as error:
-        peak = None
-        note(f"memory.peak unavailable: {error}")
-    worst = max(max(values) for values in locked.values())
-    note(f"at rest: PSS {rest[0]:.1f} MB at start, at most {max(rest):.1f} MB after the unlocks")
-    for variant, values in locked.items():
-        note(f"locked, {variant}: PSS at most {max(values):.1f} MB over {len(values)} cycles")
+    peak = charged_mb("memory.peak")
+    stat = None
     if peak is not None:
-        note(f"memory.peak of the lock's cgroup: {peak} bytes ({peak / 2**20:.1f} MiB)")
+        stat = dict(
+            (key, int(value) / 2**20)
+            for key, value in (line.split() for line in (CGROUP / "memory.stat").read_text().splitlines())
+            if key in ("anon", "shmem", "file", "kernel")
+        )
+    worst = max(max(values) for values in locked.values())
+    note(f"at rest: {source} {rest[0]:.1f} MiB at start, at most {max(rest):.1f} MiB after the unlocks")
+    for variant, values in locked.items():
+        note(f"locked, {variant}: {source} at most {max(values):.1f} MiB over {len(values)} cycles")
+    if peak is not None:
+        note(f"memory.peak of the lock's cgroup: {peak:.1f} MiB; memory.stat at the end, MiB: {stat}")
     if max(rest) > BUDGET_REST:
         note(f"over LP15's budget: {max(rest):.1f} MB at rest, budget {BUDGET_REST} MB")
     if worst > BUDGET_LOCKED:
@@ -631,9 +659,11 @@ def memory(logind, trace, lock):
             {
                 "outputs": OUTPUTS,
                 "scale": os.environ.get("RIG_SCALE"),
-                "rest_mb": rest,
-                "locked_mb": locked,
-                "memory_peak_bytes": peak,
+                "source": source,
+                "rest_mib": rest,
+                "locked_mib": locked,
+                "peak_mib": peak,
+                "stat_mib": stat,
             }
         )
         + "\n",
