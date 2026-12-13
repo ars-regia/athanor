@@ -128,8 +128,8 @@
  },
  {
   "depth": 3,
-  "role": "list item",
-  "name": "",
+  "role": "heading",
+  "name": "System",
   "description": "",
   "states": [
    "enabled",

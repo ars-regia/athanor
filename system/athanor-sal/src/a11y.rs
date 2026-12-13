@@ -364,9 +364,13 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             node.add_action(Action::Click);
             node
         }
-        // As GTK's row that is neither selectable nor activatable: an option with no name, no
-        // selected state and no action, its text a label inside it.
-        Kind::ListHeading(_) => Node::new(Role::ListBoxOption),
+        // A heading named by its text, which Orca's heading navigation finds, and no item of
+        // the list (#1879); its text is also a label inside it, as a row's is.
+        Kind::ListHeading(text) => {
+            let mut node = Node::new(Role::Heading);
+            node.set_label(text.as_str());
+            node
+        }
     };
     // The selected row of a list stands for the widget while it has the focus: a field that
     // moves the selection of the list under it, as a combo box's entry.
@@ -2294,6 +2298,44 @@ mod tests {
         let line = find(&root, "A second line").expect("the label reaches AT-SPI");
         assert_eq!(line.supports_text().ok(), Some(true));
         assert_eq!(line.child_count().ok(), Some(0), "its run is not a node of AT-SPI");
+    }
+
+    /// A list's heading reads as a heading named by its text, which Orca's heading navigation
+    /// finds, and not as an unnamed item of the list (#1879).
+    #[test]
+    fn a_list_heading_reads_as_a_named_heading() {
+        use accesskit_atspi_common::{PlatformNode, Role as AtspiRole};
+        fn find(node: &PlatformNode, name: &str) -> Option<PlatformNode> {
+            if node.name().ok()? == name {
+                return Some(node.clone());
+            }
+            (0..node.child_count().ok()?).find_map(|i| {
+                let child = node.relative(node.child_at_index(usize::try_from(i).ok()?).ok()??);
+                find(&child, name)
+            })
+        }
+        let mut ui = Ui::new("Settings", Theme::default(), false);
+        let list = ui.list(Ui::ROOT, "Pages");
+        ui.list_row(list, "Accessibility");
+        ui.list_heading(list, "System");
+        ui.list_row(list, "About");
+        ui.layout();
+        let (adapter, _) = at_spi(&ui);
+        let root = adapter.platform_node(adapter.root_id());
+        let list = find(&root, "Pages").expect("the list reaches AT-SPI");
+        let children: Vec<(AtspiRole, String)> = (0..list.child_count().expect("children"))
+            .filter_map(|i| list.child_at_index(usize::try_from(i).ok()?).ok()?)
+            .map(|child| list.relative(child))
+            .map(|child| (child.role().expect("a role"), child.name().expect("a name")))
+            .collect();
+        assert_eq!(
+            children,
+            [
+                (AtspiRole::ListItem, "Accessibility".into()),
+                (AtspiRole::Heading, "System".into()),
+                (AtspiRole::ListItem, "About".into()),
+            ]
+        );
     }
 
     impl Bridge for accesskit_atspi_common::Adapter {

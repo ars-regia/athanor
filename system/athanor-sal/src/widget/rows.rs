@@ -199,8 +199,10 @@ mod tests {
         );
     }
 
+    /// A heading is a heading named by its text, with no selected state and no action, and its
+    /// text a label inside it as a row's (#1879).
     #[test]
-    fn a_heading_reads_as_gtks_row_that_is_not_selectable() {
+    fn a_heading_reads_as_a_named_heading_not_a_row() {
         let (mut ui, [_, _, _, heading], rows) = results(2, false);
         ui.select_row(rows[0]);
         let update = tree_update(&ui, 1.0);
@@ -216,7 +218,7 @@ mod tests {
         };
         assert_eq!(
             (n.role(), n.label(), n.is_selected()),
-            (Role::ListBoxOption, None, None)
+            (Role::Heading, Some("Applications"), None)
         );
         assert!(!n.supports_action(Action::Click) && !n.supports_action(Action::Focus));
         assert_eq!(n.children(), [row_label_id(heading)]);
