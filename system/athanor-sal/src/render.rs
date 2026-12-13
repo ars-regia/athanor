@@ -702,6 +702,23 @@ pub fn paint<C: Canvas>(
                     ));
                 }
             }
+            Kind::Arrangement(_) => {}
+            // The focused output, which is the selected one, filled in the accent.
+            Kind::Output(_) => {
+                let colours = t.output_colours(focus == Some(id));
+                ctx.set_paint(color(colours.fill));
+                ctx.fill_path(&rounded(r, 0.0, t.radius));
+                ctx.set_paint(color(colours.outline));
+                ctx.set_stroke(Stroke::new(1.0));
+                ctx.stroke_path(&rounded(r, -0.5, t.radius));
+                if let Some(layout) = &widget.text {
+                    let at = (
+                        r.x + (r.w - layout.width()) / 2.0,
+                        r.y + (r.h - layout.height()) / 2.0,
+                    );
+                    draw_text(ctx, resources, layout, at, colours.label)?;
+                }
+            }
             Kind::CalendarCell(cell) => {
                 let mark = cell.day.unwrap_or_default();
                 let ink = if mark.selected {

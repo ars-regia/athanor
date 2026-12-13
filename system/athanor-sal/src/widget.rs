@@ -11,6 +11,7 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 mod alert;
+mod arrangement;
 mod calendar;
 mod exact_value;
 mod grid;
@@ -23,6 +24,7 @@ mod strip;
 pub(crate) mod wheel;
 mod time;
 
+pub use arrangement::{Arrangement, ArrangementText, OutputRect};
 pub use calendar::{Calendar, CalendarText, Cell, Date};
 pub use time::{Time, TimeEntry, TimeField, TimeText};
 
@@ -548,6 +550,15 @@ pub enum Kind {
     /// The hours or the minutes of a [`Kind::TimeEntry`], which makes them: a spin button, a
     /// stop of the focus, whose − and + at its end step it.
     TimeField(TimeField),
+    /// Outputs drawn as rectangles in proportion, each a [`Kind::Output`], moved by the pointer
+    /// and by the arrows (doc_settings.md SL7). A move raises [`Event::Changed`] for the
+    /// arrangement; [`Ui::output_positions`] reads where the outputs lie. In a column it fills
+    /// the line. Add it with [`Ui::output_arrangement`].
+    Arrangement(Box<Arrangement>),
+    /// An output of a [`Kind::Arrangement`], which makes them, showing its label: a stop of the
+    /// focus that reads as a button named by the label and described by where it lies against
+    /// the others. Focusing or activating it raises [`Event::Selected`].
+    Output(String),
 }
 
 /// The state of a [`Kind::Level`]: a name, a maximum above zero, a full mark from above zero to
@@ -792,6 +803,7 @@ impl Widget {
                     | Kind::ListRow(_)
                     | Kind::CalendarCell(Cell { day: Some(_), .. })
                     | Kind::TimeField(_)
+                    | Kind::Output(_)
             )
     }
 }
@@ -802,12 +814,14 @@ impl Widget {
 pub enum Event {
     /// A button was activated by the pointer, the keyboard or an assistive technology.
     Clicked(WidgetId),
-    /// A toggle became the active one of its group.
+    /// A toggle became the active one of its group, or an output of an arrangement was focused
+    /// or activated.
     Selected(WidgetId),
     /// A check button, a switch, a tile or an icon toggle was turned on or off; ask
     /// [`Ui::is_active`] which.
     Toggled(WidgetId),
-    /// A slider's value changed; ask [`Ui::value`] what it is.
+    /// A slider's value changed; ask [`Ui::value`] what it is. Or an output of an arrangement
+    /// moved; ask [`Ui::output_positions`] where the outputs lie.
     Changed(WidgetId),
     /// A field's committed text changed, or [`Ui::set_text`] changed a widget's text.
     Edited(WidgetId),
@@ -2928,6 +2942,13 @@ impl Ui {
                 widget.text = Some(layout);
                 wh
             }
+            // Its column's width, and a height in lines; the place of each output is the
+            // arrangement's to give.
+            Kind::Arrangement(_) => (field_width, arrangement::LINES * size),
+            Kind::Output(label) => {
+                widget.text = Some(self.text.layout(label, size, rtl, &style));
+                (0.0, 0.0)
+            }
             Kind::CalendarCell(cell) => {
                 let layout = self.text.layout(&cell.text, size, rtl, &style);
                 let wh = calendar::measure_cell(layout.width(), layout.height(), pad);
@@ -3081,6 +3102,7 @@ impl Ui {
             // Times are written left to right, in a mirrored layout too.
             Kind::TimeEntry(_) => self.place_inline(id, x, y, [0.0; 2], false),
             Kind::CenterBox => self.place_center(id, x, y),
+            Kind::Arrangement(_) => self.place_arrangement(id),
             // A preference row's second line under the label at the start edge, the two centred
             // together across the row; it fills the room the track and the gap leave, as a
             // wrapping label fills its column, and breaks its lines at that width, never below
@@ -3236,6 +3258,7 @@ impl Ui {
                             | Kind::Group(_)
                             | Kind::Alert(_)
                             | Kind::Calendar(_)
+                            | Kind::Arrangement(_)
                             | Kind::Menu
                             | Kind::Switch { .. }
                             | Kind::Tile(_)
@@ -3377,6 +3400,7 @@ impl Ui {
                 Some(Event::Toggled(id))
             }
             Kind::Toggle { .. } => Some(self.select_toggle(id)),
+            Kind::Output(_) => Some(Event::Selected(id)),
             Kind::MenuEntry {
                 mark: Mark::Check(ref mut active),
                 ..
@@ -3459,6 +3483,9 @@ impl Ui {
         if !self.is_sensitive(id) {
             return None;
         }
+        if let Some(done) = self.drag_output(id, x, y) {
+            return done;
+        }
         if let Kind::Slider(_) = self.widgets[id].kind {
             return self.slide(id, x);
         }
@@ -3482,6 +3509,9 @@ impl Ui {
         self.hover = None;
         self.wheel = None;
         let press = self.press.take()?;
+        if self.cancel_output_drag(press.widget) {
+            return None;
+        }
         press.dragging.then_some(Event::DragEnded {
             from: press.widget,
             to: None,
@@ -3738,6 +3768,9 @@ impl Ui {
             return None;
         }
         let press = self.press.take()?;
+        if let Some(done) = self.drop_output(press.widget, press.dragging) {
+            return done;
+        }
         match &self.widgets[press.widget].kind {
             Kind::Slider(_) => return None,
             // The text a drag selected is the primary selection, unless the field turned
@@ -3810,9 +3843,11 @@ impl Ui {
                 }
             }
         }
+        let before = self.focus;
         let outcome = self.widget_key(key, accelerator.as_ref());
         if outcome.taken {
-            return outcome.event;
+            // Tab onto an output selects it, as a click does (doc_settings.md SL7).
+            return outcome.event.or_else(|| self.output_focused(before));
         }
         accelerator
             .as_ref()
@@ -3839,6 +3874,9 @@ impl Ui {
             }
             if let Some(done) = self.time_key(k) {
                 return done;
+            }
+            if let Some(done) = self.arrangement_key(k) {
+                return KeyOutcome::taken(done);
             }
         }
         // Outside a calendar, Ctrl leaves an arrow what it is.

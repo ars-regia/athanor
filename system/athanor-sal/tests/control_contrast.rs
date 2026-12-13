@@ -1,4 +1,4 @@
-//! A switch and a check box hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
+//! A switch, a check box and an output of an arrangement hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
 //! Calmo's four variants and with every accent preset in the light and dark ones (#1890, #1909,
 //! maintainer decision, 2026-12-11: a switch is a control, not a text). The colours are the ones
 //! Sal draws them in, `Theme::switch_colours` and `Theme::check_colours`, on the themes the
@@ -188,6 +188,57 @@ fn every_state_of_a_check_box_holds_three_to_one_on_every_ground() {
             table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
             if measured < LEAST {
                 wrong.push(format!("{name} {cell}: {measured:.2} under {LEAST}"));
+            }
+        }
+    }
+    eprintln!("{table}");
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}
+
+#[test]
+fn every_output_of_an_arrangement_and_its_ring_hold_three_to_one_on_every_ground() {
+    // As a check box's grounds: the shell's themes on `surf` and `surf2`, under Settings'
+    // window and lists where the Displays page draws the arrangement, with the focus ring in
+    // `acc_fg` as the shell's surfaces set it; and Sal's default theme, which the gallery draws
+    // with, its ring in its own focus colour (doc_settings.md SL7). The label is held at 3:1 as
+    // the shapes are: Calmo's on-accent ink on its accent, which a selected calendar day shares,
+    // stands at 4.36:1 in Dark, under the 4.5:1 of text (1.4.3), a matter of the palette.
+    let mut cases = Vec::new();
+    for (name, appearance) in appearances() {
+        let p = sal::palette(&appearance);
+        let mut themes = themes(&p);
+        for theme in &mut themes {
+            theme.focus = Rgba(p.acc_fg);
+        }
+        cases.push((name, themes, vec![p.surf, p.surf2]));
+    }
+    let t = Theme::default();
+    let defaults = vec![t.background.0, t.island.0, t.view.0];
+    cases.push(("Sal default".to_owned(), vec![t], defaults));
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for (name, themes, grounds) in &cases {
+        let on_ground = |c: Rgba| least(grounds.iter().map(|&g| ratio(c.0, g)));
+        let state = |selected| themes.iter().map(move |t| t.output_colours(selected));
+        let cells = [
+            ("outline on the ground", LEAST, least(state(false).map(|c| on_ground(c.outline)))),
+            (
+                "outline selected on the ground",
+                LEAST,
+                least(state(true).map(|c| on_ground(c.outline))),
+            ),
+            ("label on the fill", LEAST, least(state(false).map(|c| ratio(c.label.0, c.fill.0)))),
+            (
+                "label selected on the fill",
+                LEAST,
+                least(state(true).map(|c| ratio(c.label.0, c.fill.0))),
+            ),
+            ("focus ring on the ground", LEAST, least(themes.iter().map(|t| on_ground(t.focus)))),
+        ];
+        for (cell, floor, measured) in cells {
+            table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
+            if measured < floor {
+                wrong.push(format!("{name} {cell}: {measured:.2} under {floor}"));
             }
         }
     }
