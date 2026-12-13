@@ -21,10 +21,8 @@
 #              active, its interface on the bus, back after a restart of usbguard.service
 #              (recorded)
 #   policy     7, S6 (b): pkaction against upstream's policy at tag usbguard-1.1.4; pkcheck of
-#              applyDevicePolicy for a process of the active session, of the wheel user and
-#              of the same user out of wheel (taken out for that one check, in one root shell
-#              that puts it back on any exit: polkit reads the groups from the user database),
-#              then from an SSH login
+#              applyDevicePolicy for a process of the wheel user's active session, then from an
+#              SSH login
 #   blocked    8: a stick is blocked, has no block device, and listDevices("block") lists it
 #   once       9: applyDevicePolicy(id, 0, false) asks for the password, allows the stick,
 #              writes no rule; a replug blocks it again
@@ -40,6 +38,11 @@
 #              EXPOSURE_CEILING), CapBnd zero and NoNewPrivs 1
 #   health     14: no SELinux denial naming usbguard, no failed unit, no core dump
 #   reboot     10: after a reboot the stick is allowed, and on another port; ends the session
+#   other      7: at the greeter, a non-wheel account (uma, 1007, password uma) is created and
+#              signed in through the greeter's card, as default-session-acceptance.sh signs
+#              its account in; pkcheck of applyDevicePolicy for a process of her active
+#              session; then her session ends and the account is removed. Wants the VM at the
+#              greeter with nobody signed in, as `reboot` leaves it
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -48,13 +51,19 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$HERE/acceptance/lib.sh"
 
 SHOTS=$ROOT/.scratch/usbguard-acceptance
-STAGES=(image s6a policy blocked once always noclass locked ipc hub exposure health reboot health)
+STAGES=(image s6a policy blocked once always noclass locked ipc hub exposure health reboot health other)
 # The target of criterion 13 (doc_disks.md DK20 D (3)), in tenths, as systemd-analyze's
 # --threshold takes it. Lowered to the measured exposure plus 0.3 once S6 (f) has run.
 EXPOSURE_CEILING=20
 STICK=$STATE/usbguard-acceptance-stick.img
 SERIAL=ATH1650
 SERIAL_LOCKED=ATH1650L
+# The non-wheel account of `other`; the probes of greeter-acceptance.sh drive the greeter.
+OTHER=uma
+OTHER_UID=1007
+OTHER_FULL=Uma
+OTHER_CREATED=
+PROBE_DIR=/run/greeter-acceptance
 DEVICES='org.usbguard1 /org/usbguard1/Devices org.usbguard.Devices1'
 # Upstream's org.usbguard1.policy at tag usbguard-1.1.4: the action, then its implicit any,
 # inactive and active.
@@ -271,17 +280,11 @@ stage_policy() {
     action=org.usbguard.Devices1.applyDevicePolicy
     out=$(guest_ssh "sudo pkcheck --action-id $action --process $pid 2>&1; echo rc=\$?")
     [[ $out == *rc=2 ]] || fail "pkcheck for the wheel user's session process: expected rc=2, got $out"
-    out=$(guest_ssh "sudo bash -c 'trap \"gpasswd -a $USER_NAME wheel > /dev/null\" EXIT
-        gpasswd -d $USER_NAME wheel > /dev/null || exit 9
-        if id -nG $USER_NAME | grep -qw wheel; then exit 8; fi
-        pkcheck --action-id $action --process $pid 2>&1; echo rc=\$?'")
-    guest_ssh id -nG "$USER_NAME" | grep -qw wheel || fail "$USER_NAME was not put back in wheel"
-    [[ $out == *rc=2 ]] || fail "pkcheck for the session process out of wheel: expected rc=2, got $out"
     user_stop hold
     # shellcheck disable=SC2016 # expanded by the guest's shell
     out=$(guest_ssh 'pkcheck --action-id '"$action"' --process $$ 2>&1; echo rc=$?')
     [[ $out == *rc=1 ]] || fail "pkcheck for an SSH login: expected rc=1, got $out"
-    pass "policy: active auth_admin in and out of wheel, an SSH login not authorised"
+    pass "policy: active auth_admin for the wheel user, an SSH login not authorised"
 }
 
 stage_blocked() {
@@ -467,6 +470,61 @@ stage_reboot() {
     pass "reboot: allowed after a reboot and on another port, unasked"
 }
 
+greeter_probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+greeter_up() { greeter_probe tree > /dev/null; }
+other_display() { guest_ssh loginctl show-user "$OTHER" -p Display --value; }
+other_signed_in() { [[ -n $(other_display) ]]; }
+other_user_down() { ! guest_ssh systemctl is-active --quiet "user@$OTHER_UID.service"; }
+other_manager() { guest_ssh sudo systemctl --user --machine="$OTHER@.host" "$@"; }
+# Ends every session of the account, then removes it.
+remove_other_account() {
+    if [[ -n $(guest_ssh loginctl list-users --no-legend | awk -v u="$OTHER" '$2 == u') ]]; then
+        guest_ssh sudo loginctl terminate-user "$OTHER" || return 1
+    fi
+    wait_until 60 other_user_down || { echo "FAIL  $OTHER's user manager still runs 60 s after terminate-user" >&2; return 1; }
+    guest_ssh "if getent passwd $OTHER > /dev/null; then sudo userdel -r $OTHER; fi" || return 1
+    OTHER_CREATED=
+}
+
+stage_other() {
+    local display out file pid=''
+    [[ -z $(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) ]] ||
+        fail "$USER_NAME is signed in: this stage wants the greeter with nobody signed in (run it after reboot)"
+    ! guest_ssh getent passwd "$OTHER" > /dev/null || fail "$OTHER exists: remove her (userdel -r $OTHER) first"
+    guest_ssh "sudo install -d -m 0755 $PROBE_DIR"
+    for file in keyboard_type.py greeter_probe.py; do
+        guest_ssh "sudo tee $PROBE_DIR/$file > /dev/null" < "$HERE/$file"
+    done
+    OTHER_CREATED=1
+    guest_ssh "sudo useradd -m -u $OTHER_UID -c $OTHER_FULL -s /bin/bash $OTHER"
+    guest_ssh "echo $OTHER:$OTHER | sudo chpasswd"
+    if guest_ssh id -nG "$OTHER" | grep -qw wheel; then fail "$OTHER is in wheel"; fi
+    guest_ssh sudo systemctl restart greetd
+    wait_until 60 greeter_up || fail "no greeter 60 s after restarting greetd"
+    greeter_probe open-card "$OTHER_FULL" || fail "no card of $OTHER_FULL to open"
+    type_keys "$OTHER" @enter
+    wait_until 60 other_signed_in || fail "no graphical session of $OTHER 60 s after the password"
+    display=$(other_display)
+    [[ $(guest_ssh loginctl show-session "$display" -p Active --value) == yes ]] || fail "the session of $OTHER is not active"
+    # A process of her user manager, which polkit places in her active graphical session,
+    # as it places the wheel user's in `policy`.
+    guest_ssh sudo systemd-run --quiet --user --machine="$OTHER@.host" --collect --unit=usbguard-acc-other sleep 600
+    for _ in $(seq 10); do
+        pid=$(other_manager show -p MainPID --value usbguard-acc-other.service)
+        [[ $pid -gt 0 ]] && break
+        sleep 1
+    done
+    [[ $pid -gt 0 ]] || fail "the holding unit of $OTHER did not start"
+    out=$(guest_ssh "sudo pkcheck --action-id org.usbguard.Devices1.applyDevicePolicy --process $pid 2>&1; echo rc=\$?")
+    [[ $out == *rc=2 ]] || fail "pkcheck for $OTHER's session process: expected rc=2, got $out"
+    evidence "pkcheck of applyDevicePolicy for a process of $OTHER's active session (not in wheel): $out"
+    other_manager stop usbguard-acc-other.service
+    remove_other_account || fail "$OTHER could not be removed"
+    wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER's session ended"
+    guest_ssh sudo rm -f "$PROBE_DIR/greeter_probe.py" "$PROBE_DIR/keyboard_type.py"
+    pass "other: active auth_admin for a non-wheel account's session"
+}
+
 # Every device the run plugged, every unit it started, every rule naming its sticks. Each step
 # runs; a failed one is reported and makes the run fail.
 cleanup() {
@@ -483,6 +541,7 @@ cleanup() {
         rc=1
     fi
     guest_ssh sudo rm -f '/var/tmp/usbguard-acc-*.out' || rc=1
+    if [[ -n $OTHER_CREATED ]]; then remove_other_account || rc=1; fi
     rm -f "$STICK"
     ((rc == 0)) || echo "FAIL  cleanup: the guest may hold a device, unit or rule of this run" >&2
     return $rc
@@ -490,10 +549,12 @@ cleanup() {
 
 guest_ssh true || die "no SSH to the dev VM: start it (start.sh) and log in at the greeter"
 USER_NAME=$(guest_ssh id -un)
-SESSION=$(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) || SESSION=
-[[ -n $SESSION ]] || die "FAIL  no graphical session for $USER_NAME: log in at the greeter first"
-trap cleanup EXIT
 if (($#)); then STAGES=("$@"); fi
+SESSION=$(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) || SESSION=
+if [[ ${STAGES[*]} != other && -z $SESSION ]]; then
+    die "FAIL  no graphical session for $USER_NAME: log in at the greeter first"
+fi
+trap cleanup EXIT
 for STAGE in "${STAGES[@]}"; do
     "stage_$STAGE"
 done
