@@ -13,8 +13,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use zbus::fdo::Error;
 use zbus::message::Header;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
-use zbus::{interface, Connection, MatchRule, MessageStream};
+use zbus::{interface, Connection, MatchRule, MessageStream, ObjectPath, OwnedObjectPath};
 
 const BUS_NAME: &str = "os.athanor.Resolver1";
 const OBJECT_PATH: &str = "/os/athanor/Resolver1";
@@ -72,11 +71,11 @@ async fn reload_resolved(query: &Connection) -> Result<(), String> {
     let rule = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(SYSTEMD)
-        .and_then(|rule| rule.path(SYSTEMD_PATH))
-        .and_then(|rule| rule.interface(MANAGER))
-        .and_then(|rule| rule.member("JobRemoved"))
-        .map_err(error)?
-        .build();
+        .path(SYSTEMD_PATH)
+        .interface(MANAGER)
+        .member("JobRemoved")
+        .build()
+        .map_err(error)?;
     let removed = MessageStream::for_match_rule(rule, query, None)
         .await
         .map_err(error)?;
