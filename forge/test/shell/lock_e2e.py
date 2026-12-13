@@ -60,6 +60,11 @@ wall clock that also stamps the lock's trace; the times and their 95th percentil
 /out/<tag>-timing.txt. Before each Lock it writes a key the lock never reads, so each read finds a
 database dconf has just changed; with RIG_LOCK_TIMING_CHANGE=1 it alternates the variant instead,
 so a build that reads the variant restyles at each lock.
+
+With RIG_LOCK_MEMORY=<n> (`rig.sh lock-memory`, spike L5 of LP15) the headless scene runs n cycles of
+Lock and Unlock in each of the four variants and reads the lock's PSS from /proc/<pid>/smaps_rollup,
+at rest and with every lock surface up, and the memory.peak of its cgroup, which `MemoryMax=` caps;
+they go to /out/<tag>-memory.json, each against LP15's budgets (80 MB at rest, 120 MB locked).
 """
 
 import contextlib
@@ -141,6 +146,12 @@ STAMP = re.compile(r"^\[\s*(\d+)\.(\d{3})\]")
 WRAP = 2**32
 TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
 TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
+MEMORY = int(os.environ.get("RIG_LOCK_MEMORY", "0"))
+# LP15's budgets in MB of PSS: resident with no surface, and locked on two outputs.
+BUDGET_REST = 80
+BUDGET_LOCKED = 120
+# The lock's cgroup in the rig (in-unit.sh): what the unit's MemoryMax= caps.
+PEAK = Path("/sys/fs/cgroup/athanor-lock.service/memory.peak")
 # A key of the session's schemas the lock never reads.
 UNREAD = ("org.gnome.desktop.interface", "cursor-size")
 # The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
@@ -568,6 +579,68 @@ def timing(logind, trace):
     )
 
 
+def pss_mb(pid):
+    """The process's proportional set size in MB, from smaps_rollup's `Pss:` line in kB."""
+    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+        if line.startswith("Pss:"):
+            return int(line.split()[1]) / 1024
+    fail(f"/proc/{pid}/smaps_rollup has no Pss line")
+
+
+def memory(logind, trace, lock):
+    """MEMORY cycles of Lock and Unlock in each variant, the lock's PSS read at rest and locked."""
+    rest = [pss_mb(lock.pid)]
+    locked = {}
+    cycle = 0
+    for variant in VARIANT_KEYS:
+        set_variant(variant)
+        locked[variant] = []
+        for _ in range(MEMORY):
+            logind.lock()
+            until(f"cycle {cycle}: no locked", lambda: locks(trace) == cycle + 1)
+            until(f"cycle {cycle}: not one lock surface on each output", lambda: len(live(trace)) == OUTPUTS)
+            # The first frames are drawn and their buffers attached before the read.
+            time.sleep(1)
+            locked[variant].append(pss_mb(lock.pid))
+            logind.unlock()
+            until(
+                f"cycle {cycle}: logind's Unlock did not unlock",
+                lambda: unlocks(trace) == cycle + 1 and not live(trace) and not logind.hint,
+            )
+            time.sleep(0.5)
+            rest.append(pss_mb(lock.pid))
+            cycle += 1
+    try:
+        peak = int(PEAK.read_text())
+    except (OSError, ValueError) as error:
+        peak = None
+        note(f"memory.peak unavailable: {error}")
+    worst = max(max(values) for values in locked.values())
+    note(f"at rest: PSS {rest[0]:.1f} MB at start, at most {max(rest):.1f} MB after the unlocks")
+    for variant, values in locked.items():
+        note(f"locked, {variant}: PSS at most {max(values):.1f} MB over {len(values)} cycles")
+    if peak is not None:
+        note(f"memory.peak of the lock's cgroup: {peak} bytes ({peak / 2**20:.1f} MiB)")
+    if max(rest) > BUDGET_REST:
+        note(f"over LP15's budget: {max(rest):.1f} MB at rest, budget {BUDGET_REST} MB")
+    if worst > BUDGET_LOCKED:
+        note(f"over LP15's budget: {worst:.1f} MB locked on {OUTPUTS} outputs, budget {BUDGET_LOCKED} MB")
+    tag = os.environ.get("RIG_TAG", "lock-e2e")
+    Path(f"/out/{tag}-memory.json").write_text(
+        json.dumps(
+            {
+                "outputs": OUTPUTS,
+                "scale": os.environ.get("RIG_SCALE"),
+                "rest_mb": rest,
+                "locked_mb": locked,
+                "memory_peak_bytes": peak,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def surfaces_on_every_output(lock, trace, step):
     until(
         f"{step}: not one lock surface on each of {OUTPUTS} outputs",
@@ -937,6 +1010,8 @@ def main():
         note("the lock started: the sleep inhibitor, and no lock")
         if TIMING:
             return timing(logind, first)
+        if MEMORY:
+            return memory(logind, first, lock)
 
         logind.lock()
         until("logind's Lock did not set LockedHint", lambda: logind.hint)
