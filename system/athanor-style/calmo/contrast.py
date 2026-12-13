@@ -95,7 +95,8 @@ def main():
     failures = 0
     accented = 0
     tokens = tk.load()
-    # The GTK shell's palette, then the toolkit's, tinted on its own factory accent (VL10).
+    # The GTK shell's palette, then the toolkit's, whose neutrals are tinted on its factory
+    # accent (VL10); each variant with the accent it ships (`tk.shipped_colours`).
     for theme, palette_tokens in (("", tokens), ("sal ", tk.sal(tokens))):
         for case, fg, bg, kind, ratio, needed in check(palette_tokens):
             ok = ratio >= needed
