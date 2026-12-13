@@ -7,6 +7,7 @@
 
 mod clipboard;
 mod dialog;
+mod foreign;
 mod layout;
 mod modifiers;
 
@@ -379,6 +380,17 @@ pub trait Application {
     /// application was never given.
     fn activation_token(&mut self, _shell: &mut Shell, _request: u64, _token: String) {}
 
+    /// The handle of the window [`Shell::export_window`] exported for the request numbered
+    /// `request`, once the compositor gives it: another client parents its own window to this
+    /// one with it, as a portal's dialog takes `wayland:<handle>` for its parent window. It is
+    /// valid until the window closes.
+    fn exported(&mut self, _shell: &mut Shell, _request: u64, _handle: String) {}
+
+    /// The compositor ended the parent of the dialog `surface` of [`Shell::open_foreign_dialog`]
+    /// (`zxdg_imported_v2.destroyed`): the other client's window closed, or its handle was
+    /// revoked. The dialog stays open, without a parent.
+    fn unparented(&mut self, _shell: &mut Shell, _surface: SurfaceId) {}
+
     /// [`Shell::keyboard_layout`] changed: the compositor switched the layout group, or sent a
     /// keymap that names the active group otherwise.
     fn layout_changed(&mut self, _shell: &mut Shell) {}
@@ -458,6 +470,9 @@ fn new_app(
         session_lock: None,
         lock_asked: Vec::new(),
         dialogs: dialog::Dialogs::bind(globals, qh),
+        foreign: foreign::Foreign::bind(globals, qh),
+        handles: Vec::new(),
+        next_export: 0,
         solids: solid::Solids::bind(globals, qh),
         blocking: Vec::new(),
         // Optional: without it, an application this one starts gets no token.
@@ -578,6 +593,7 @@ fn run_on(
     }
     while !app.shell.exit {
         dispatch(&mut event_loop, &conn, wait(!app.shell.settled.is_empty()), &mut app)?;
+        app.deliver_handles();
         app.application.turn(&mut app.shell);
         // A lock asked for in this turn has its surfaces before anything is drawn.
         app.open_lock_surfaces();
@@ -732,6 +748,12 @@ pub struct Shell {
     lock_asked: Vec<wl_output::WlOutput>,
     /// The modal dialogs open, each on its window.
     dialogs: dialog::Dialogs,
+    /// xdg-foreign's exporter and importer, each when the compositor offers it.
+    foreign: foreign::Foreign,
+    /// The handles [`Application::exported`] is handed at the start of the next turn, each with
+    /// its request's number, and the number of the next request.
+    handles: Vec<(u64, String)>,
+    next_export: u64,
     /// The solid layer surfaces open ([`Shell::open_solid_layer`]).
     solids: solid::Solids,
     /// The windows a dialog opened on since the driver last ended the pointer's press and hover
@@ -1542,6 +1564,8 @@ impl Shell {
             motion: None,
             app_id: String::new(),
             modal: None,
+            export: None,
+            import: None,
         });
         if input_region.is_some() {
             self.set_input_region(id, input_region.as_deref())?;
@@ -2027,6 +2051,11 @@ struct Surface {
     app_id: String,
     /// A dialog's `xdg_dialog_v1`, when the compositor offers the global.
     modal: Option<dialog::XdgDialogV1>,
+    /// A window's export, once [`Shell::export_window`] asked for one.
+    export: Option<foreign::Export>,
+    /// The parent a dialog of [`Shell::open_foreign_dialog`] imported, until the compositor
+    /// ends it.
+    import: Option<foreign::ZxdgImportedV2>,
 }
 
 impl Drop for Surface {
@@ -2037,6 +2066,12 @@ impl Drop for Surface {
         // Before the toplevel, which the fields drop after this.
         if let Some(modal) = self.modal.take() {
             modal.destroy();
+        }
+        if let Some(export) = self.export.take() {
+            export.exported.destroy();
+        }
+        if let Some(import) = self.import.take() {
+            import.destroy();
         }
         // Before the wl_surface, which the fields drop after this.
         if let Some((scale, viewport)) = self.fractional.take() {
@@ -5492,7 +5527,7 @@ mod tests {
     use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 
     /// A request a client sent: its object, its opcode and its arguments, as on the wire.
-    type Request = (u32, u16, Vec<u8>);
+    pub(super) type Request = (u32, u16, Vec<u8>);
 
     /// The word at `at` of a message's arguments.
     pub(super) fn word(args: &[u8], at: usize) -> Option<u32> {
@@ -5530,7 +5565,7 @@ mod tests {
     /// client has asked for it, answers each xdg-activation token request with `token-<n>`,
     /// `n` counting from 0, and returns the requests it read once the client closed the
     /// connection: closing it any earlier would fail a flush the client still makes.
-    fn compositor(
+    pub(super) fn compositor(
         server: UnixStream,
         globals: &'static [(&'static str, u32)],
     ) -> std::thread::JoinHandle<std::io::Result<Vec<Request>>> {
@@ -5550,6 +5585,7 @@ mod tests {
             let mut activation = 0;
             let mut tokens = Vec::new();
             let mut answered = 0;
+            let (mut exporter, mut importer, mut exports) = (0, 0, 0);
             loop {
                 let mut header = [0; 8];
                 match server.read_exact(&mut header) {
@@ -5613,6 +5649,33 @@ mod tests {
                     {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         activation = id.unwrap_or(0);
+                    }
+                    // wl_registry.bind of zxdg_exporter_v2 or zxdg_importer_v2: its id, the last
+                    // word.
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..25) == Some(b"zxdg_exporter_v2\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        exporter = id.unwrap_or(0);
+                    }
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..25) == Some(b"zxdg_importer_v2\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        importer = id.unwrap_or(0);
+                    }
+                    // zxdg_exporter_v2.export_toplevel: zxdg_exported_v2.handle, `handle-<n>`.
+                    (object, 1) if exporter != 0 && object == exporter => {
+                        let handle = string(&format!("handle-{exports}"));
+                        exports += 1;
+                        server.write_all(&message(new_id, 0, &handle))?;
+                    }
+                    // zxdg_importer_v2.import_toplevel: no toplevel has the handle, so the
+                    // import ends at once (zxdg_imported_v2.destroyed).
+                    (object, 1) if importer != 0 && object == importer => {
+                        server.write_all(&message(new_id, 0, &[]))?;
                     }
                     // xdg_activation_v1.get_activation_token: a token request, answered at its
                     // commit.
