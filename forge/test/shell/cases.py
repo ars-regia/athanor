@@ -119,6 +119,10 @@ GALLERY_PAGES = {
     # doc_settings.md SL7: each output of the arrangement is a Tab stop.
     "outputs": 3,
 }
+# The pages whose walk starts on a control of the page, past the page row, so that its Tabs pass
+# no page toggle: the menus page, whose menu takes the walk's Space and gives the focus back to its
+# button.
+GALLERY_WALKS_FROM_A_CONTROL = {"menus"}
 GALLERIES = ("toolkit-gallery", "gtk-gallery")
 # doc_control_center.md, CC13 and CC5: each page Show opens, against system_fixtures.py, with the
 # interactive widgets of its tree (`rig.sh atspi control-center`, the minimum atspi_check.py asks)
@@ -178,10 +182,12 @@ def gallery_cases(surface):
 
 def gallery_walks():
     """Each page with the Tabs of its walk in Orca: one for each page toggle after the page's
-    own and one for each control on it, from the focus on the page's toggle."""
+    own and one for each control on it, from the focus on the page's toggle; from a control of
+    the page, one for each control after it (GALLERY_WALKS_FROM_A_CONTROL)."""
     pages = list(GALLERY_PAGES)
     return [
-        (page, len(pages) - 1 - i + GALLERY_PAGES[page]) for i, page in enumerate(pages)
+        (page, (0 if page in GALLERY_WALKS_FROM_A_CONTROL else len(pages) - 1 - i) + GALLERY_PAGES[page])
+        for i, page in enumerate(pages)
     ]
 
 
