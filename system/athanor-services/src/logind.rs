@@ -1,7 +1,7 @@
 //! logind and the user's systemd as the end-of-session dialogs use them (doc_osd.md OD18, M25):
 //! whether the session is locked, the inhibitors logind lists, whether the firmware takes a
 //! restart into its setup, and the calls that end the session. Log out stops
-//! `athanor-session.target` with mode `replace` on the user's systemd, as the bar does; restart
+//! `graphical-session.target` with mode `replace` on the user's systemd, as the bar does; restart
 //! and shut down are logind's `Reboot(true)` and `PowerOff(true)`. Every call allows interactive
 //! authorisation, so polkit can ask through the session's agent; none adds or changes a polkit
 //! action.
@@ -24,7 +24,9 @@ const SESSION: &str = "org.freedesktop.login1.Session";
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
-const SESSION_TARGET: &str = "athanor-session.target";
+/// Stopped itself rather than left to stop once unneeded: a unit that still needs it, such
+/// as xdg-desktop-portal, would keep the session running (doc_session.md, SN15; #1939).
+const SESSION_TARGET: &str = "graphical-session.target";
 /// The longest wait for an answer; a restart that polkit asks a password for waits longer,
 /// since the dialog that asks is the agent's.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -288,7 +290,7 @@ mod tests {
         assert_eq!(
             *calls.lock().unwrap(),
             [
-                "StopUnit(athanor-session.target, replace)",
+                "StopUnit(graphical-session.target, replace)",
                 "Reboot(true)",
                 "PowerOff(true)",
                 "SetRebootToFirmwareSetup(true)",

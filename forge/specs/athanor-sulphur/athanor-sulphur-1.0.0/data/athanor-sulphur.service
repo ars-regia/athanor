@@ -3,7 +3,7 @@ Description=Athanor compositor
 Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_session.md
 # doc_session.md, SN15: only /usr/bin/athanor-sulphur-session starts this unit, and waits
 # on it; there is no [Install], so nothing else ever does. The logout stops
-# athanor-session.target, graphical-session.target stops once unneeded, and this unit with it.
+# graphical-session.target, and this unit with it (#1939).
 PartOf=graphical-session.target
 
 [Service]

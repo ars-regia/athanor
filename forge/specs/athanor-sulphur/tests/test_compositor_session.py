@@ -56,15 +56,16 @@ UNSET = " ".join(
 # compositor has been stopped after step 1's stop.
 SYSTEMCTL = """
 case "$*" in
-    *"stop athanor-session.target athanor-sulphur.service")
+    *"stop graphical-session.target athanor-sulphur.service")
         [ ! -e "$W/stop-fails" ] ;;
     *"start --wait athanor-sulphur.service")
         case $START in
             ok) touch "$W/run/athanor-sulphur-session.started" ;;
             fail) exit 1 ;;
-            hold) n=0; until [ "$(grep -c 'stop athanor-session.target' "$W/calls")" -ge 2 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done ;;
+            hold) n=0; until [ "$(grep -c 'stop graphical-session.target' "$W/calls")" -ge 2 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done ;;
         esac ;;
     *"show athanor-sulphur.service"*) echo Result=exit-code; echo ExecMainStatus=1 ;;
+    *"is-active --quiet graphical-session.target") [ -e "$W/graphical-stays" ] ;;
     *is-active*) exit 3 ;;
     *import-environment*) env > "$W/imported-env" ;;
 esac
@@ -187,7 +188,7 @@ class CompositorSession(unittest.TestCase):
             i
             for i, c in enumerate(calls)
             if c
-            == "systemctl --user stop athanor-session.target athanor-sulphur.service"
+            == "systemctl --user stop graphical-session.target athanor-sulphur.service"
         ]
         self.assertEqual(len(stops), 2, "step 1's stop and the end's")
         self.assertLess(stops[0], start)
@@ -252,7 +253,7 @@ class CompositorSession(unittest.TestCase):
                 # Step 1's cleanup ran; nothing of this session was set or started.
                 calls = self.calls()
                 self.assertIn(
-                    "systemctl --user stop athanor-session.target"
+                    "systemctl --user stop graphical-session.target"
                     " athanor-sulphur.service",
                     calls,
                 )
@@ -350,6 +351,16 @@ class CompositorSession(unittest.TestCase):
         self.assertFalse(self.handed_off())
         self.assertFalse(any("start --wait" in c for c in self.calls()))
 
+    def test_a_target_still_active_after_the_stop_is_logged_after_10_s(self):
+        (self.work / "graphical-stays").write_text("")
+        status, stderr = self.run_session()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(
+            "graphical-session.target is still active 10 s after the session's stop",
+            self.journal(),
+        )
+        self.assertFalse(self.handed_off())
+
     def test_a_hangup_while_the_compositor_runs_ends_the_session_without_a_hand_off(
         self,
     ):
@@ -412,7 +423,7 @@ class CompositorSession(unittest.TestCase):
             calls.index("systemctl --user start --wait athanor-sulphur.service"),
         )
         unit_stop = (
-            "systemctl --user stop athanor-session.target athanor-sulphur.service"
+            "systemctl --user stop graphical-session.target athanor-sulphur.service"
         )
         self.assertGreater(len(calls) - calls[::-1].index(unit_stop) - 1, scope_check)
         self.assert_cleaned_up()
