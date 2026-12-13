@@ -3,7 +3,7 @@ id: ADR-0151
 title: "The empty own allow-list is the first target of 1.0, and the file manager, the keyring prompter and the work that gates no release move to 1.1"
 date: 2026-11-28
 status: accepted
-issues: [1292, 1355, 1624, 1652]
+issues: [1292, 1355, 1420, 1424, 1624, 1652, 1653, 1654, 1655]
 areas: [process, shell, apps, security, settings, docs]
 ---
 
