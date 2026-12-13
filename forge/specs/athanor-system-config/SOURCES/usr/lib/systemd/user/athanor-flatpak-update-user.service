@@ -1,0 +1,21 @@
+[Unit]
+Description=Update the user's Flatpak applications
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_software.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/athanor-flatpak-update --user
+# A oneshot has no start timeout by default: a pull that stalls would keep the unit active and
+# the timer would skip every later run.
+TimeoutStartSec=4h
+# doc_software.md, SW15: the user installation, as the user. Only keys that need no namespace:
+# under the user manager each namespacing key gives the unit a user namespace of its own (#1558),
+# and Flatpak's bubblewrap (triggers, apply_extra) would then need a nested one.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
