@@ -141,6 +141,14 @@ scripts/devvm/reset.sh             # back to the freshly installed system
   The login creates the tally, so `polkit` fails on images built before #445 merged
   (#144), and `cancel` fails until #447 is fixed. `lock-acceptance.sh polkit` is the polkit
   criterion of #144. Log in at the greeter first.
+- `usbguard-acceptance.sh [stage...]` checks usbguard-dbus (#1650; `doc_disks.md` DK20 D and
+  spike S6) on an image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`:
+  the package, its preset and its hardening drop-in, upstream's polkit defaults, a QEMU
+  `usb-storage` stick attached through `monitor.sock` blocked, allowed once and always after
+  the password, blocked while locked, behind a `usb-hub`, the unit's exposure, and after a
+  reboot. RECORDED lines are results the criteria keep without gating. The last stage
+  reboots, which ends the session; the exit trap unplugs the sticks and removes their rules.
+  Screenshots land in `.scratch/usbguard-acceptance/`. Log in at the greeter first.
 - `session-acceptance.sh [stage...]` checks the other two criteria of #144 and the
   libadwaita criterion of #157 in the real session. `volume`: cosmic-settings-daemon is active with its varlink socket bound, the
   image binds the volume keys to the system action, the session's cosmic-comp keeps its key
