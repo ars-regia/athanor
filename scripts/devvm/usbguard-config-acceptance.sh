@@ -44,7 +44,9 @@ source "$HERE/devvm.env"
 
 SOURCES=$ROOT/forge/specs/athanor-system-config/SOURCES/etc/usbguard
 FILES=(usbguard-daemon.conf rules.conf)
-HUB_RULE='allow with-interface equals { 09:*:* }'
+# rules.conf's first line, `allow with-interface equals { 09:*:* }`, as `usbguard list-rules`
+# prints it: the daemon writes a one-value `equals` set in its short form (dev VM, 2026-12-13).
+HUB_RULE='allow with-interface 09:*:*'
 EDIT_MARK='# edited by usbguard-config-acceptance.sh'
 SHOTS=$ROOT/.scratch/usbguard-config-acceptance
 PROBE_DIR=/run/greeter-acceptance
