@@ -241,7 +241,7 @@
  {
   "depth": 9,
   "role": "toggle button",
-  "name": "Show Text",
+  "name": "Mostra testo",
   "states": [
    "sensitive",
    "showing",
