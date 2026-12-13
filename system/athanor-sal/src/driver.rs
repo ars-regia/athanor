@@ -58,7 +58,7 @@ use smithay_client_toolkit::{
     delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
-    registry::{ProvidesRegistryState, RegistryState},
+    registry::{ProvidesRegistryState, RegistryState, SimpleGlobal},
     registry_handlers,
     session_lock::{
         SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
@@ -83,7 +83,7 @@ use smithay_client_toolkit::{
         },
         WaylandSurface,
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -428,7 +428,8 @@ fn new_app(
         #[cfg(feature = "gpu")]
         gpu,
         qh: qh.clone(),
-        pool: SlotPool::new(4096, &shm)?,
+        shm: SimpleGlobal::from_bound(shm.wl_shm().clone()),
+        frames: Frames::default(),
         compositor: CompositorState::bind(globals, qh)?,
         // Each is required only by the surfaces of its role, and refused when one is opened.
         xdg_shell: XdgShell::bind(globals, qh).ok(),
@@ -688,7 +689,8 @@ pub struct Shell {
     #[cfg(feature = "gpu")]
     gpu: bool,
     qh: QueueHandle<App>,
-    pool: SlotPool,
+    shm: SimpleGlobal<wl_shm::WlShm, 1>,
+    frames: Frames,
     compositor: CompositorState,
     xdg_shell: Option<XdgShell>,
     layer_shell: Option<LayerShell>,
@@ -1585,7 +1587,7 @@ impl Shell {
         for surface in &mut self.surfaces {
             if surface.dirty {
                 let (first, was_pending) = (!surface.drawn, surface.frame_pending);
-                surface.draw(&mut self.pool, &self.qh)?;
+                surface.draw(&self.shm, &mut self.frames, &self.qh)?;
                 let after = (surface.drawn, surface.frame_pending);
                 if reported(first, surface.report, was_pending, after) {
                     surface.report = false;
@@ -2061,7 +2063,12 @@ impl Surface {
         leave(&mut a11y, &initial, &mut self.ui, scale, self.window_focused);
     }
 
-    fn draw(&mut self, pool: &mut SlotPool, qh: &QueueHandle<App>) -> Result<(), Error> {
+    fn draw(
+        &mut self,
+        shm: &SimpleGlobal<wl_shm::WlShm, 1>,
+        frames: &mut Frames,
+        qh: &QueueHandle<App>,
+    ) -> Result<(), Error> {
         self.dirty = false;
         self.ui.configured = filled(&self.ui, self.fill);
         let min = (self.ui.min_width, self.ui.min_height);
@@ -2109,7 +2116,7 @@ impl Surface {
             .into());
         }
         let (w, h) = (i32::from(pixmap.width()), i32::from(pixmap.height()));
-        let (buffer, canvas) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
+        let (buffer, canvas) = frames.free(shm, w, h)?;
         // vello_cpu writes premultiplied RGBA bytes; ARGB8888 is BGRA in memory.
         for (dst, src) in canvas
             .as_chunks_mut::<4>()
@@ -4164,8 +4171,11 @@ fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
     }
 }
 
+mod frames;
 mod globals;
 mod solid;
+
+use frames::Frames;
 
 #[cfg(test)]
 mod tests {
@@ -5487,13 +5497,13 @@ mod tests {
     type Request = (u32, u16, Vec<u8>);
 
     /// The word at `at` of a message's arguments.
-    fn word(args: &[u8], at: usize) -> Option<u32> {
+    pub(super) fn word(args: &[u8], at: usize) -> Option<u32> {
         let bytes = args.get(at..at.checked_add(4)?)?;
         Some(u32::from_ne_bytes(bytes.try_into().ok()?))
     }
 
     /// `text` as a Wayland string argument: its length with the NUL, then its bytes, padded.
-    fn string(text: &str) -> Vec<u8> {
+    pub(super) fn string(text: &str) -> Vec<u8> {
         let mut out = (text.len() as u32 + 1).to_ne_bytes().to_vec();
         out.extend_from_slice(text.as_bytes());
         out.resize((out.len() + 1).next_multiple_of(4), 0);
@@ -5501,7 +5511,7 @@ mod tests {
     }
 
     /// A message to `object`, as the compositor sends one.
-    fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
+    pub(super) fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
         let mut out = object.to_ne_bytes().to_vec();
         let size = 8 + args.len() as u32;
         out.extend_from_slice(&((size << 16) | u32::from(opcode)).to_ne_bytes());
