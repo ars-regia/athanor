@@ -274,3 +274,4 @@ confirmed by the status of ADR-Y.
 | ADR-0153 | 0153 | [fedora:45 enters the builds at the digest of Fedora's release container, verified through its GPG-signed checksum](0153-fedora-base-image-release-checksum.md) | accepted | security, pipeline |
 | ADR-0154 | 0154 | [A Sal surface that replaces a COSMIC component in 1.0 is enabled once it has every register entry COSMIC offers](0154-cosmic-replacements-enabled-at-cosmic-parity.md) | accepted | shell, process, docs |
 | ADR-0155 | 0155 | [Release 1.0 ships from this repository; the fresh repository waits until after 1.0](0155-ship-1-0-from-this-repository.md) | accepted | process, security, build, signing |
+| ADR-0156 | 0156 | [Row 5 of the 1.0 plan accepts the documented workstation recovery while the github-release job is refused with HTTP 403](0156-release-row-5-accepts-the-workstation-recovery.md) | accepted | release, process, build |
