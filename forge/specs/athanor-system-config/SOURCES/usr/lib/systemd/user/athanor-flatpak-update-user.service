@@ -14,7 +14,10 @@ TimeoutStartSec=4h
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
+# @mount: Flatpak's bubblewrap mounts inside the user namespace it creates for the triggers and
+# apply_extra, and gets EPERM without it (dev VM, #1646). Outside a namespace it owns, the unit's
+# process has no right to mount anything.
+SystemCallFilter=@system-service @mount
 SystemCallErrorNumber=EPERM
 LockPersonality=yes
 RestrictRealtime=yes

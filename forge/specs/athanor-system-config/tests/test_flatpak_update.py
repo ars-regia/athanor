@@ -143,7 +143,15 @@ class Units(unittest.TestCase):
         )
         match = re.search(r"Overall exposure level for [^:]*: ([0-9.]+)", done.stdout)
         self.assertIsNotNone(match, done.stdout + done.stderr)
-        self.assertLessEqual(float(match.group(1)), 7.1)
+        version = subprocess.run(
+            ["systemd-analyze", "--version"], capture_output=True, text=True, check=True,
+        ).stdout
+        major = re.match(r"systemd (\d+)", version)
+        self.assertIsNotNone(major, version)
+        # The image's systemd (262 and later) holds the VM stage's 7.1. An older analyzer, as on
+        # the CI runner, scores the same unit 0.4 higher (maintainer decision, 2026-12-13).
+        ceiling = 7.1 if int(major.group(1)) >= 262 else 7.3
+        self.assertLessEqual(float(match.group(1)), ceiling)
 
 
 if __name__ == "__main__":
