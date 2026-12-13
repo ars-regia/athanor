@@ -272,3 +272,4 @@ confirmed by the status of ADR-Y.
 | ADR-0151 | 0151 | [The empty own allow-list is the first target of 1.0, and the file manager, the keyring prompter and the work that gates no release move to 1.1](0151-own-allow-first-scope-of-1-0.md) | accepted | process, shell, apps, security, settings, docs |
 | ADR-0152 | 0152 | [The bump bot verifies the signature of an upstream base image before it pins the image's digest](0152-upstream-base-image-signatures.md) | amended by ADR-0153 | security, pipeline |
 | ADR-0153 | 0153 | [fedora:45 enters the builds at the digest of Fedora's release container, verified through its GPG-signed checksum](0153-fedora-base-image-release-checksum.md) | accepted | security, pipeline |
+| ADR-0154 | 0154 | [A Sal surface that replaces a COSMIC component in 1.0 is enabled once it has every register entry COSMIC offers](0154-cosmic-replacements-enabled-at-cosmic-parity.md) | accepted | shell, process, docs |
