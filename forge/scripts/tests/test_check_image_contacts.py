@@ -157,7 +157,7 @@ class FlathubRemote(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_a_timer_that_is_not_enabled_fails(self):
-        self.assertEqual(len(self.problems(enabled=())), 1)
+        self.assertEqual(len(self.problems(enabled=("athanor-flatpak-update-user.timer",))), 1)
 
     def test_a_missing_remote_fails(self):
         (self.root / REMOTE).unlink()
