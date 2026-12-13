@@ -18,8 +18,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Align, Application, Error, Event, FieldAidNames, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions,
-    Priority, Rgba, Shell, Side, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId, Wrap,
+    Align, Application, Error, Event, FieldAidNames, IconTheme, Image, Key, KeyModifiers, Kind,
+    LayerOptions, Priority, Rgba, Shell, Side, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId,
+    Wrap,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
