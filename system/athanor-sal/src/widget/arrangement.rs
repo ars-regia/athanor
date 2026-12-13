@@ -1023,6 +1023,41 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_output_snaps_to_the_centre_and_the_end_alignments() {
+        let two = [out("1", 0, 0, 2560, 1440), out("2", 2560, 0, 1920, 1080)];
+        let (mut ui, id, outs) = arranged(&two, false);
+        let s = scale_of(ui.widget(outs[0]).rect, 2560.0);
+        // A quarter of the snap distance: in this small arrangement the three alignments lie
+        // within it of one another, and the nearest one is taken.
+        let near = Ui::DRAG_THRESHOLD / s / 4.0;
+        // Below 1, just right of the centres' alignment at 320: it takes the alignment.
+        let event = drag_by(&mut ui, outs[1], 320.0 + near - 2560.0, 1440.0, s);
+        assert_eq!(event, Some(Event::Changed(id)));
+        assert_eq!(ui.output_positions(id), [(0, 0), (320, 1440)]);
+        assert_eq!(
+            description(&ui, outs[1]).as_deref(),
+            Some("Below 1, centred")
+        );
+        // Just left of the right edges' alignment at 640.
+        ui.layout();
+        let s = scale_of(ui.widget(outs[0]).rect, 2560.0);
+        let near = Ui::DRAG_THRESHOLD / s / 4.0;
+        // A move shorter than the drag threshold: the pointer goes past it first, then back.
+        let (x, y) = centre(ui.widget(outs[1]).rect);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!(ui.pointer_motion(x, y + 4.0 * Ui::DRAG_THRESHOLD), None);
+        let tx = x + (640.0 - near - 320.0) * s;
+        assert_eq!(ui.pointer_motion(tx, y), None);
+        let event = ui.pointer_release(tx, y, PointerButton::Primary);
+        assert_eq!(event, Some(Event::Changed(id)));
+        assert_eq!(ui.output_positions(id), [(0, 0), (640, 1440)]);
+        assert_eq!(
+            description(&ui, outs[1]).as_deref(),
+            Some("Below 1, right edges aligned")
+        );
+    }
+
+    #[test]
     fn an_overlapping_drop_goes_to_the_nearest_allowed_place_or_back() {
         let two = [out("1", 0, 0, 1920, 1080), out("2", 1920, 0, 1920, 1080)];
         let (mut ui, id, outs) = arranged(&two, false);
