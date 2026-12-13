@@ -92,9 +92,7 @@ On 2026-10-08 the maintainer decided items 1 to 5, and on 2026-10-09 item 6:
    - **Branching.** BRN1 to BRN6 are adopted. Section 3 keeps `iso-v0` (option A): tag
      `archive/main-2026-08-31` at `4578bb3f` and delete `main`. The name `main` returns with the
      fresh repository at the 1.0 tag, decided by the maintainer on 2026-10-08. Option B (rename
-     `iso-v0` to `main`) is the rejected alternative. *Amended on 2026-12-13 (maintainer decision;
-     [ADR-0155](0155-ship-1-0-from-this-repository.md)):* the fresh repository waits until after 1.0,
-     1.0 ships from this repository, and `iso-v0` stays the product branch.
+     `iso-v0` to `main`) is the rejected alternative.
    - **Repository layout.** The target layout (`system/` split into `image/` and the crates) is
      adopted. It is executed in a quiet window after the ADR-0096 implementation, with no open pull
      request on the moved paths, as one squash, and the system image check green before the

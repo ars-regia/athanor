@@ -31,8 +31,6 @@ The maintainer decided on 2026-10-19:
    the 1.0 tag the project already starts a fresh repository and keeps the old one as a read-only
    archive ([ADR-0098](0098-update-delivery-ci-operations-batch-4.md), Branching): a toolkit that
    meets rule 7 by then starts in its own repository and is not carried into the fresh one.
-   *Amended on 2026-12-13 (maintainer decision; [ADR-0155](0155-ship-1-0-from-this-repository.md)):*
-   the fresh repository waits until after 1.0, so the 1.0 tag is no longer its date.
 2. **Boundary.** The `[dependencies]` and `[build-dependencies]` of the toolkit, target-specific
    ones included, name no `athanor-*` crate and no dependency by `path`, whether written in its
    manifest or inherited from `[workspace.dependencies]`. A dev-dependency may: it is not resolved
