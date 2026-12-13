@@ -3,6 +3,8 @@
 
 import configparser
 import os
+import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -127,6 +129,21 @@ class Units(unittest.TestCase):
         ):
             with self.subTest(path):
                 self.assertIn(path, spec)
+
+    def test_the_exposure_ceiling_is_7_1(self):
+        script = SPEC.parents[3] / "scripts/devvm/flatpak-update-acceptance.sh"
+        self.assertIn("\nCEILING=7.1 ", script.read_text("utf-8"))
+
+    @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze is absent")
+    def test_the_offline_exposure_is_under_the_ceiling(self):
+        done = subprocess.run(
+            ["systemd-analyze", "--user", "security", "--offline=true", "--no-pager",
+             str(USER_DIR / "athanor-flatpak-update-user.service")],
+            capture_output=True, text=True, check=False,
+        )
+        match = re.search(r"Overall exposure level for [^:]*: ([0-9.]+)", done.stdout)
+        self.assertIsNotNone(match, done.stdout + done.stderr)
+        self.assertLessEqual(float(match.group(1)), 7.1)
 
 
 if __name__ == "__main__":
