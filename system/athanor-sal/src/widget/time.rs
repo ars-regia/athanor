@@ -125,7 +125,7 @@ impl Ui {
         self.add(id, Kind::Label(":".into()));
         let minutes = self.add(id, Kind::TimeField(TimeField::new(&text.minutes)));
         let meridiem = self.add(id, Kind::Button(String::new()));
-        if let Kind::TimeEntry(entry) = &mut self.widgets[id].kind {
+        if let Some(Kind::TimeEntry(entry)) = self.widgets.get_mut(id).map(|w| &mut w.kind) {
             (entry.hours, entry.minutes, entry.meridiem) = (hours, minutes, meridiem);
         }
         self.refresh_time(id);
@@ -133,10 +133,6 @@ impl Ui {
     }
 
     /// The time of entry `id`, or `None` if it is not one.
-    ///
-    /// # Panics
-    ///
-    /// When `id` names no widget of this `Ui`.
     pub fn time(&self, id: WidgetId) -> Option<Time> {
         self.time_state(id).map(|entry| entry.time)
     }
@@ -144,12 +140,8 @@ impl Ui {
     /// Sets entry `id` to `time`, an hour above 23 or a minute above 59 brought within the day,
     /// and raises no event, as a time set by the application is not the person's; `false`, and
     /// nothing changes, for another kind. Call [`Ui::layout`] afterwards.
-    ///
-    /// # Panics
-    ///
-    /// When `id` names no widget of this `Ui`.
     pub fn set_time(&mut self, id: WidgetId, time: Time) -> bool {
-        let Kind::TimeEntry(entry) = &mut self.widgets[id].kind else {
+        let Some(Kind::TimeEntry(entry)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return false;
         };
         entry.time = time.valid();
@@ -160,12 +152,8 @@ impl Ui {
     /// Shows entry `id` on a 12-hour clock with AM and PM when `twelve_hour`, else on 24 hours,
     /// as the user's clock format changes; its time stays, and no event is raised. `false`, and
     /// nothing changes, for another kind. Call [`Ui::layout`] afterwards.
-    ///
-    /// # Panics
-    ///
-    /// When `id` names no widget of this `Ui`.
     pub fn set_twelve_hour(&mut self, id: WidgetId, twelve_hour: bool) -> bool {
-        let Kind::TimeEntry(entry) = &mut self.widgets[id].kind else {
+        let Some(Kind::TimeEntry(entry)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return false;
         };
         entry.twelve = twelve_hour;
@@ -174,15 +162,15 @@ impl Ui {
     }
 
     fn time_state(&self, id: WidgetId) -> Option<&TimeEntry> {
-        match &self.widgets[id].kind {
-            Kind::TimeEntry(entry) => Some(entry),
+        match self.widgets.get(id).map(|w| &w.kind) {
+            Some(Kind::TimeEntry(entry)) => Some(entry),
             _ => None,
         }
     }
 
     /// The time entry `id` is a part of, a field or the AM/PM button.
     pub(crate) fn time_of(&self, id: WidgetId) -> Option<WidgetId> {
-        let parent = self.widgets[id].parent?;
+        let parent = self.widgets.get(id)?.parent?;
         let entry = self.time_state(parent)?;
         [entry.hours, entry.minutes, entry.meridiem]
             .contains(&id)
@@ -213,7 +201,7 @@ impl Ui {
             (hours, shown, low, high, !twelve),
             (minutes, time.minute, 0, 59, true),
         ] {
-            if let Kind::TimeField(f) = &mut self.widgets[field].kind {
+            if let Some(Kind::TimeField(f)) = self.widgets.get_mut(field).map(|w| &mut w.kind) {
                 (f.value, f.min, f.max) = (value, low, high);
                 f.text = if pad {
                     format!("{value:02}")
@@ -229,7 +217,7 @@ impl Ui {
     /// Sets field `field` of entry `id` to `value`, already within its range, and the entry's
     /// time from it: [`Event::Changed`] for the entry when the time changed.
     fn set_time_field(&mut self, id: WidgetId, field: WidgetId, value: u8) -> Option<Event> {
-        let Kind::TimeEntry(entry) = &mut self.widgets[id].kind else {
+        let Some(Kind::TimeEntry(entry)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return None;
         };
         let before = entry.time;
@@ -250,7 +238,7 @@ impl Ui {
 
     /// Switches entry `id` between AM and PM: [`Event::Changed`].
     fn switch_meridiem(&mut self, id: WidgetId) -> Option<Event> {
-        let Kind::TimeEntry(entry) = &mut self.widgets[id].kind else {
+        let Some(Kind::TimeEntry(entry)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return None;
         };
         entry.time.hour = entry.time.hour.saturating_add(12).rem_euclid(24);
@@ -261,7 +249,7 @@ impl Ui {
     /// Moves time field `id` by `by`, wrapping round its range, as a key, a step or an
     /// assistive technology's increment does; `None` for another kind.
     pub(crate) fn step_time(&mut self, id: WidgetId, by: i32) -> Option<Event> {
-        let Kind::TimeField(field) = &mut self.widgets[id].kind else {
+        let Some(Kind::TimeField(field)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return None;
         };
         field.typed = None;
@@ -272,7 +260,7 @@ impl Ui {
     /// Sets time field `id` to `value`, as an assistive technology's SetValue does; `None`, and
     /// nothing changes, outside its range or for another kind.
     pub(crate) fn set_time_value(&mut self, id: WidgetId, value: f64) -> Option<Event> {
-        let Kind::TimeField(field) = &self.widgets[id].kind else {
+        let Some(Kind::TimeField(field)) = self.widgets.get(id).map(|w| &w.kind) else {
             return None;
         };
         let (min, max) = (f64::from(field.min), f64::from(field.max));
@@ -289,7 +277,7 @@ impl Ui {
     /// value out of the range is refused, and the field keeps its own.
     fn type_time(&mut self, id: WidgetId, digit: u8) -> Option<Event> {
         let entry = self.time_of(id)?;
-        let Kind::TimeField(field) = &mut self.widgets[id].kind else {
+        let Some(Kind::TimeField(field)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return None;
         };
         let (value, first) = match field.typed.take() {
@@ -314,7 +302,7 @@ impl Ui {
             return matches!(key, Key::Up | Key::Down)
                 .then(|| KeyOutcome::taken(self.switch_meridiem(entry)));
         }
-        let Kind::TimeField(field) = &mut self.widgets[focused].kind else {
+        let Some(Kind::TimeField(field)) = self.widgets.get_mut(focused).map(|w| &mut w.kind) else {
             return None;
         };
         let (min, max) = (field.min, field.max);
@@ -357,8 +345,8 @@ impl Ui {
     /// A press at `x` on time field `id`: on its − or its + it steps the field; `None` for
     /// another widget or elsewhere on the field. A press forgets a digit typed before it.
     pub(super) fn time_press(&mut self, id: WidgetId, x: f32) -> Option<Option<Event>> {
-        let r = self.widgets[id].rect;
-        let Kind::TimeField(field) = &mut self.widgets[id].kind else {
+        let r = self.widgets.get(id)?.rect;
+        let Some(Kind::TimeField(field)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
             return None;
         };
         field.typed = None;
@@ -377,8 +365,9 @@ impl Ui {
     /// person, and focuses it; `None` when no field is there.
     pub(super) fn time_wheel(&mut self, x: f32, y: f32, dy: i32) -> Option<Option<Event>> {
         let id = self.ids().find(|&id| {
-            matches!(self.widgets[id].kind, Kind::TimeField(_))
-                && self.widgets[id].rect.contains(x, y)
+            self.widgets
+                .get(id)
+                .is_some_and(|w| matches!(w.kind, Kind::TimeField(_)) && w.rect.contains(x, y))
                 && self.is_visible(id)
                 && self.is_sensitive(id)
         })?;
