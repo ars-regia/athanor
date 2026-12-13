@@ -665,7 +665,11 @@ mod tests {
                 .iter()
                 .map(|(_, t)| *t)
                 .collect::<Vec<_>>(),
-            vec![Target::Page("accessibility"), Target::Page("about")]
+            vec![
+                Target::Page("mouse"),
+                Target::Page("accessibility"),
+                Target::Page("about")
+            ]
         );
         let mut ui = settings.ui.take().expect("not started");
         settings.fill_nav(&mut ui, "network");
@@ -677,8 +681,13 @@ mod tests {
             settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
             vec![Target::Page("accessibility")]
         );
+        settings.fill_nav(&mut ui, "touchpad");
+        assert_eq!(
+            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            vec![Target::Page("mouse")]
+        );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 2);
+        assert_eq!(settings.nav_rows.len(), 3);
     }
 
     #[test]
