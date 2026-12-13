@@ -137,8 +137,8 @@ stage_authorisation() { # criterion 11
     pid=$(g 'uid=$(id -u); for p in $(cat /sys/fs/cgroup/user.slice/user-$uid.slice/session-'"$session"'.scope/cgroup.procs); do [ "$(stat -c %u /proc/$p)" = "$uid" ] && { echo "$p"; exit 0; }; done; exit 1') ||
         fail "no process of $GUEST_USER in session $session"
     local rc=0
-    g "timeout 30 pkcheck --action-id os.athanor.resolver.set --process $pid" > /dev/null 2>&1 || rc=$?
-    [[ $rc -eq 2 ]] || fail "pkcheck for the session process $pid exited $rc, expected 2 (authentication required)"
+    out=$(g "timeout 30 pkcheck --action-id os.athanor.resolver.set --process $pid" 2>&1) || rc=$?
+    [[ $rc -eq 2 ]] || fail "pkcheck for the session process $pid exited $rc, expected 2 (authentication required): $out"
     pass "the active session's user must authenticate"
     g "getent passwd $PROBE_USER > /dev/null" && fail "a user $PROBE_USER already exists in the guest"
     g sudo useradd -M -s /usr/sbin/nologin "$PROBE_USER" || fail "useradd $PROBE_USER"
