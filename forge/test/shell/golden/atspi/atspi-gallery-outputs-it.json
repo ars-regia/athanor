@@ -355,7 +355,6 @@
   "name": "Disposizione",
   "description": "",
   "states": [
-   "horizontal",
    "sensitive",
    "showing",
    "visible"
@@ -364,18 +363,6 @@
  },
  {
   "depth": 5,
-  "role": "panel",
-  "name": "",
-  "description": "",
-  "states": [
-   "sensitive",
-   "showing",
-   "visible"
-  ],
-  "value": ""
- },
- {
-  "depth": 6,
   "role": "button",
   "name": "1",
   "description": "A sinistra di 2, centrati; Sopra 3, allineati a sinistra",
@@ -388,7 +375,7 @@
   "value": ""
  },
  {
-  "depth": 7,
+  "depth": 6,
   "role": "label",
   "name": "1",
   "description": "",
@@ -400,7 +387,7 @@
   "value": ""
  },
  {
-  "depth": 6,
+  "depth": 5,
   "role": "button",
   "name": "2",
   "description": "A destra di 1, centrati",
@@ -413,7 +400,7 @@
   "value": ""
  },
  {
-  "depth": 7,
+  "depth": 6,
   "role": "label",
   "name": "2",
   "description": "",
@@ -425,7 +412,7 @@
   "value": ""
  },
  {
-  "depth": 6,
+  "depth": 5,
   "role": "button",
   "name": "3",
   "description": "Sotto 1, allineati a sinistra",
@@ -438,7 +425,7 @@
   "value": ""
  },
  {
-  "depth": 7,
+  "depth": 6,
   "role": "label",
   "name": "3",
   "description": "",
