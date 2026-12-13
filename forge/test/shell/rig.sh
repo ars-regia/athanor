@@ -2027,7 +2027,8 @@ orca)
     gallery)
         # One walk per page, started on that page (--page), whose toggle holds the focus in both
         # galleries: Space selects the page, then one Tab for each page toggle after it and for
-        # each control of the page (cases.py gallery-pages). The walks follow one another in
+        # each control of the page (cases.py gallery-pages; from the menus page's button, past
+        # the page row, no toggle: GALLERY_WALKS_FROM_A_CONTROL). The walks follow one another in
         # the transcript, in the order of the pages. ATHANOR_GALLERY_BIN runs the GTK twin.
         # The toolkit's walks make one Tab more, which leaves the page for its title bar's
         # Minimize, where every walk must end (orca_compare.py --walks): a control added to a
