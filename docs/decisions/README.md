@@ -216,7 +216,7 @@ confirmed by the status of ADR-Y.
 | ADR-0095 | 0095 | [Specifications, review batches 2 and 3, approved](0095-specs-review-batches-2-3.md) | amended by ADR-0103 | kernel, session, security, storage, desktop |
 | ADR-0096 | 0096 | [Kernel artefacts are signed with the project key, not the workflow's OIDC identity](0096-kernel-artefacts-project-key.md) | amended by ADR-0098 | security, pipeline |
 | ADR-0097 | 0097 | [Component owners, 1.0 execution control, the Firefox switch and one process per surface](0097-owners-execution-firefox-processes.md) | amended by ADR-0148 | security, kernel, shell, apps, governance |
-| ADR-0098 | 0098 | [Update delivery, CI and operations decisions (batch 4)](0098-update-delivery-ci-operations-batch-4.md) | amended by ADR-0103, ADR-0104, ADR-0107, ADR-0114, ADR-0125 | update, build, signing, process |
+| ADR-0098 | 0098 | [Update delivery, CI and operations decisions (batch 4)](0098-update-delivery-ci-operations-batch-4.md) | amended by ADR-0103, ADR-0104, ADR-0107, ADR-0114, ADR-0125, ADR-0155 | update, build, signing, process |
 | ADR-0099 | 0099 | [Desktop specs review (batch 4): accessibility, overview, visual language](0099-desktop-specs-batch-4.md) | amended by ADR-0124 | shell, session, security, desktop |
 | ADR-0100 | 0100 | [Notification center revision 2: battery notices in the session daemon](0100-notification-center-rev2.md) | accepted | shell, session, desktop |
 | ADR-0101 | 0101 | [One backup mechanism: athanor-backup, without athanor-timewarp](0101-backup-one-mechanism.md) | amended by ADR-0103 | software, backup |
@@ -244,7 +244,7 @@ confirmed by the status of ADR-Y.
 | ADR-0123 | 0123 | [Name the Fedora rebase release 0.10 and place rows 7 and 25 in it](0123-rebase-release-0-10-rows-7-and-25.md) | amended by ADR-0128, ADR-0132, ADR-0135 | process, docs, platform, security, update, shell |
 | ADR-0124 | 0124 | [Visual language revision 3: materials in tiers, the accent's measure, springs and the toolkit's surfaces](0124-visual-language-revision-3.md) | accepted | shell, accessibility |
 | ADR-0125 | 0125 | [A change of the Fedora base lands through a protected rebase integration branch](0125-rebase-integration-branches.md) | accepted | process, build, security |
-| ADR-0126 | 0126 | [The toolkit stays in this repository and is kept ready to leave it](0126-toolkit-ready-to-leave-the-repository.md) | amended by ADR-0134 | shell, process, security |
+| ADR-0126 | 0126 | [The toolkit stays in this repository and is kept ready to leave it](0126-toolkit-ready-to-leave-the-repository.md) | amended by ADR-0134, ADR-0155 | shell, process, security |
 | ADR-0127 | 0127 | [Settle the release attestation and the open details of security-class updates](0127-release-attestation-and-ut13-details.md) | accepted | update, security, build, release |
 | ADR-0128 | 0128 | [Move row 7 and image key 2 to 1.0, with a transitional release 0.11](0128-row-7-and-key-2-in-1-0.md) | accepted | process, docs, security, update, build |
 | ADR-0129 | 0129 | [Release 0.9 ships without screenshot and screen share](0129-capture-leaves-0-9.md) | accepted | process, docs, shell |
@@ -273,3 +273,4 @@ confirmed by the status of ADR-Y.
 | ADR-0152 | 0152 | [The bump bot verifies the signature of an upstream base image before it pins the image's digest](0152-upstream-base-image-signatures.md) | amended by ADR-0153 | security, pipeline |
 | ADR-0153 | 0153 | [fedora:45 enters the builds at the digest of Fedora's release container, verified through its GPG-signed checksum](0153-fedora-base-image-release-checksum.md) | accepted | security, pipeline |
 | ADR-0154 | 0154 | [A Sal surface that replaces a COSMIC component in 1.0 is enabled once it has every register entry COSMIC offers](0154-cosmic-replacements-enabled-at-cosmic-parity.md) | accepted | shell, process, docs |
+| ADR-0155 | 0155 | [Release 1.0 ships from this repository; the fresh repository waits until after 1.0](0155-ship-1-0-from-this-repository.md) | accepted | process, security, build, signing |
