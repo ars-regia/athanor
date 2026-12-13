@@ -2,7 +2,7 @@
 (python3 -B -m unittest discover -s forge/specs/athanor-system-config/tests -v).
 
 The drop-in's directives are DROP_IN, verbatim: the candidate list of the #1650 criteria (D-2)
-until spike S6 (f) runs it on the dev VM (scripts/devvm/usbguard-acceptance.sh); an option S6
+until spike S6 (f) runs it in the dev VM stage of #1650; an option S6
 drops leaves both lists together. The polkit rule of DK21 is not shipped yet: it waits for #1596.
 """
 
