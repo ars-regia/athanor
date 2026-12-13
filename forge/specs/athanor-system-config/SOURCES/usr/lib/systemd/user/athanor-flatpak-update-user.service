@@ -19,3 +19,7 @@ SystemCallErrorNumber=EPERM
 LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
+# The user's own installation only: nothing it writes needs to be readable by anyone else, and
+# the unit has no use for the keyring of its manager.
+UMask=0077
+KeyringMode=private
