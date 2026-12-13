@@ -52,6 +52,7 @@ zones = { public = ["dhcpv6-client"], home = ["dhcpv6-client", "mdns", "samba-cl
 "athanor-nix-gc.service" = 6.0
 "athanor-nix-relabel.service" = 7.2
 "athanor-recovery-notice.service" = 1.9
+"athanor-resolver.service" = 1.0
 "athanor-update.service" = 5.5
 "athanor-update-check.service" = 6.0
 "athanor-update-migrate.service" = 6.0

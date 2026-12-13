@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Athanor</vendor>
+  <vendor_url>https://github.com/ars-regia/athanor</vendor_url>
+
+  <!-- The administrator, kept for the active session as for the other system network settings
+       (doc_settings.md SE7, SE9); asked every time away from the active seat (#1622, D-6). -->
+  <action id="os.athanor.resolver.set">
+    <description>Change the computer's DNS resolver</description>
+    <description xml:lang="it">Cambia il resolver DNS del computer</description>
+    <message>Authentication is required to change the computer's DNS resolver</message>
+    <message xml:lang="it">È richiesta l'autenticazione per cambiare il resolver DNS del computer</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

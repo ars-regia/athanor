@@ -197,6 +197,13 @@ scripts/devvm/reset.sh             # back to the freshly installed system
   back every change a stage made, and names any it could not. Item 17's case of the greeter's
   magnifier is not run while the greeter sends no `ATHANOR_A11Y`. `cleanup` removes the
   account and is not part of a run.
+- `resolver-acceptance.sh [stage...]` checks athanor-resolver.service and its polkit action
+  `os.athanor.resolver.set` (`doc_settings.md` SE9, decision 9; #1622, criteria 9 to 16) on
+  an image built with `local-image.sh --push-to-vm forge/specs/athanor-resolver`: the
+  package, activation with no capability, the polkit defaults and refusals, each choice
+  reloaded into systemd-resolved without a restart, refused inputs, a reboot and the probes.
+  It may log the guest user in through greetd's `initial_session`; the trap puts greetd
+  back, removes its second user and resets the guest to Quad9.
 - Settings are in `devvm.env` and are overridden from the environment: `CPUS=4`,
   `MEMORY=8G`, `DISK_GIB=40`, `GPU_OUTPUTS=2` (the second head starts disconnected, so
   every other stage sees one output; `bar-acceptance.sh hotplug` is the one that needs

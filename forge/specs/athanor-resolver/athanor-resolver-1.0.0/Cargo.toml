@@ -1,0 +1,23 @@
+[package]
+name = "athanor-resolver"
+version = "1.0.0"
+edition = "2021"
+authors = ["Athanor Forge <forge@athanor.os>"]
+description = "Applies the computer's resolver choice as a systemd-resolved drop-in, under polkit (os.athanor.Resolver1)"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+# The polkit client: the caller's bus name as a system-bus-name subject.
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
+# The panic hook and the journal (`athanor_unit::panic`, `athanor_unit::journal`).
+athanor-unit = { path = "../../../../system/athanor-unit" }
+zbus = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "sync"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# umask(2), to show the drop-in's mode does not depend on it.
+nix = { workspace = true, features = ["fs"] }
+
+[lints]
+workspace = true
