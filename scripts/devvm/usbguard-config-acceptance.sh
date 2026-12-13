@@ -297,10 +297,17 @@ cleanup() {
     ((rc == 0)) || echo "FAIL  cleanup: the guest may hold a device or account of this run" >&2
     return $rc
 }
+# The trap's own status is ignored by bash: exit with the run's, or with 1 when only the
+# cleanup failed.
+on_exit() {
+    local status=$?
+    if ! cleanup && ((status == 0)); then status=1; fi
+    exit "$status"
+}
 
 guest_ssh true || die "no SSH to the dev VM: start it (start.sh)"
 if (($#)); then STAGES=("$@"); fi
-trap cleanup EXIT
+trap on_exit EXIT
 for STAGE in "${STAGES[@]}"; do
     "stage_$STAGE"
 done
