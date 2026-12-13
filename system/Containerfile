@@ -300,12 +300,12 @@ RUN install -d -m 0755 /etc/security/pwquality.conf.d && \
 # keeps its own.
 COPY --chmod=0600 forge/specs/athanor-system-config/SOURCES/etc/usbguard/usbguard-daemon.conf \
     forge/specs/athanor-system-config/SOURCES/etc/usbguard/rules.conf /etc/usbguard/
-RUN --mount=type=bind,source=forge/specs/athanor-system-config/SOURCES/etc/usbguard,target=/tmp/usbguard-sources \
-    for name in usbguard-daemon.conf rules.conf; do \
+COPY forge/specs/athanor-system-config/SOURCES/etc/usbguard/usbguard-daemon.conf forge/specs/athanor-system-config/SOURCES/etc/usbguard/rules.conf /tmp/usbguard-sources/
+RUN for name in usbguard-daemon.conf rules.conf; do \
         cmp "/tmp/usbguard-sources/$name" "/etc/usbguard/$name" && \
         test "$(stat -c '%a %U %G' "/etc/usbguard/$name")" = '600 root root' || \
         { echo "/etc/usbguard/$name is not Athanor's file, 0600 root root" >&2; exit 1; }; \
-    done
+    done && rm -r /tmp/usbguard-sources
 
 # The computer never announces itself over mDNS (ADR-0089, decision 2): avahi browses, so printers
 # and services are still found, and publishes nothing, not even the host name. /etc/avahi is
