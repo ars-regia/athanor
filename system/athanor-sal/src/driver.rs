@@ -2084,10 +2084,10 @@ impl Surface {
             self.redraw = true;
             return Ok(());
         }
-        if !self.frames.ready() {
-            // The compositor holds both buffers: the release of either wakes the loop,
-            // which draws the surface, still dirty, then (LP15: no third buffer).
-            layout(&mut self.ui, self.scale)?;
+        let size = layout(&mut self.ui, self.scale)?;
+        if !self.frames.ready(size) {
+            // The compositor holds both buffers of this size: the release of either wakes
+            // the loop, which draws the surface, still dirty, then (LP15: no third buffer).
             self.publish_tree();
             self.dirty = true;
             return Ok(());
@@ -2099,7 +2099,6 @@ impl Surface {
         surface.frame(qh, FrameCallbackData(surface.clone()));
         #[cfg(feature = "gpu")]
         if self.gpu.is_some() {
-            layout(&mut self.ui, self.scale)?;
             self.place();
             // Presenting commits the surface, with the state placed here.
             if let Some(gpu) = &mut self.gpu {
@@ -2113,7 +2112,6 @@ impl Surface {
             self.publish_tree();
             return Ok(());
         }
-        let size = layout(&mut self.ui, self.scale)?;
         // ext-session-lock-v1 ends the client that commits another size than the configured one.
         if matches!(self.shown, Shown::Lock(_)) && logical_size(&self.ui) != self.size {
             return Err(format!(

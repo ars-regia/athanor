@@ -18,11 +18,15 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// Whether a frame can be drawn now: not while the compositor holds both buffers. The
-    /// `wl_buffer.release` of either wakes the driver's loop, which draws the surface then.
-    pub(super) fn ready(&mut self) -> bool {
-        self.held.as_mut().is_none_or(|(pool, _, buffers)| {
-            buffers.len() < 2 || buffers.iter().any(|buffer| buffer.canvas(pool).is_some())
+    /// Whether a frame of `width` by `height` pixels can be drawn now: not while the
+    /// compositor holds both buffers of that size. The `wl_buffer.release` of either wakes the
+    /// driver's loop, which draws the surface then. A new size takes a new pool, and never waits.
+    pub(super) fn ready(&mut self, (width, height): (u16, u16)) -> bool {
+        let size = (i32::from(width), i32::from(height));
+        self.held.as_mut().is_none_or(|(pool, held, buffers)| {
+            *held != size
+                || buffers.len() < 2
+                || buffers.iter().any(|buffer| buffer.canvas(pool).is_some())
         })
     }
 
@@ -260,7 +264,7 @@ mod tests {
         surface: &WlSurface,
         (width, height): (i32, i32),
     ) -> Result<bool, Error> {
-        if !frames.ready() {
+        if !frames.ready((u16::try_from(width)?, u16::try_from(height)?)) {
             return Ok(false);
         }
         let (buffer, canvas) = frames.free(shm, width, height)?;
