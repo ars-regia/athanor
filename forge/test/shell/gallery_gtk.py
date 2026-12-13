@@ -186,16 +186,15 @@ def arrangement(text):
         "2": relation("right", "1", "centred"),
         "3": relation("below", "1", "lefts"),
     }
-    box = Gtk.Box(accessible_role=Gtk.AccessibleRole.GROUP)
-    box.update_property([Gtk.AccessibleProperty.LABEL], [text["arrangement"]])
-    fixed = Gtk.Fixed()
+    # A fixed, not a box: the arrangement has no orientation, and a box reports one.
+    fixed = Gtk.Fixed(accessible_role=Gtk.AccessibleRole.GROUP)
+    fixed.update_property([Gtk.AccessibleProperty.LABEL], [text["arrangement"]])
     for label, x, y, width, height in OUTPUTS:
         button = Gtk.Button(label=label)
         button.set_size_request(width // OUTPUT_SCALE, height // OUTPUT_SCALE)
         button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [described[label]])
         fixed.put(button, x / OUTPUT_SCALE, y / OUTPUT_SCALE)
-    box.append(fixed)
-    return box
+    return fixed
 
 
 def fill_page(page, container, text):
