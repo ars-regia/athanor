@@ -73,7 +73,7 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/lib/systemd/system/athanor-flatpak-update.timer
 /usr/lib/systemd/user/athanor-flatpak-update-user.service
 /usr/lib/systemd/user/athanor-flatpak-update-user.timer
-/usr/lib/systemd/user-preset/80-athanor-system.preset
+/usr/lib/systemd/user-preset/80-athanor-system-config.preset
 /usr/share/flatpak/remotes.d/flathub.flatpakrepo
 %dir /usr/lib/systemd/system/greetd.service.d
 /usr/lib/systemd/system/greetd.service.d/10-athanor-wantedby.conf

@@ -115,7 +115,7 @@ class Units(unittest.TestCase):
         self.assertEqual(set(parsed["Service"]) - allowed, set())
 
     def test_the_preset_enables_the_timer_and_the_spec_ships_the_files(self):
-        preset = USER_DIR.parent / "user-preset/80-athanor-system.preset"
+        preset = USER_DIR.parent / "user-preset/80-athanor-system-config.preset"
         lines = [
             line for line in preset.read_text("utf-8").splitlines()
             if line and not line.startswith("#")
@@ -125,7 +125,7 @@ class Units(unittest.TestCase):
         for path in (
             "/usr/lib/systemd/user/athanor-flatpak-update-user.service",
             "/usr/lib/systemd/user/athanor-flatpak-update-user.timer",
-            "/usr/lib/systemd/user-preset/80-athanor-system.preset",
+            "/usr/lib/systemd/user-preset/80-athanor-system-config.preset",
         ):
             with self.subTest(path):
                 self.assertIn(path, spec)
