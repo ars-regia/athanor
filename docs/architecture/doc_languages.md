@@ -271,7 +271,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - **No input method in the greeter.** Passwords are typed with XKB layouts only. The greeter's compositor runs no input-method client, so cosmic-comp#2702 cannot occur there.
   - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1).
 
-**LN11. Input methods: framework and enablement.**
+**LN11. Input methods: framework and enablement.** *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* Input methods are 1.1, here and in LN12. In 1.0, Chinese, Japanese, Korean and Indic users cannot type their script; Sulphur's `zwp_text_input_v3` and `zwp_input_method_v2` stay ready.
 
 - **The framework is IBus.** It is already in the base image with six engines, it is what GNOME applications and Fedora expect, and `ibus-portal` serves Flatpak applications that use IBus's own module. Spike S1 confirms the choice. If IBus fails S1 on a criterion that fcitx5 5.1.21 meets, the choice is reversed and this rule and LN12 are rewritten for fcitx5.
 - **Off by default.**
@@ -291,7 +291,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - Electron applications that support only text-input-v1 get no input method on cosmic-comp, and are listed as a known limit.
 - **The bar.** With the input method active, the bar's input-source module shows the active engine's short label, and its popover lists the engines next to the layouts. Super+Space (LN9) cycles through the layouts, then the engines, in one list that `athanor-shelld` composes from the two stores. IBus's own trigger key is set to empty, so that the key is not bound twice (spike S6).
   - The bar and `athanor-shelld` talk to IBus over its D-Bus address through a new crate, `athanor-ibus`, with no GTK type. `athanor-sulphur-client` stays the only crate that knows COSMIC.
-- **The emoji picker** (F-launcher-15) is not IBus's `ibus-ui-emojier`. `doc_launcher.md` owns it.
+- **The emoji picker** (F-launcher-15) is not IBus's `ibus-ui-emojier`. `doc_launcher.md` owns it. *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1420):* 1.1, owner `doc_launcher.md`.
 
 **LN12. Input methods: confinement and the lock screen.**
 

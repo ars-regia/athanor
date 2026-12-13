@@ -92,7 +92,7 @@ The GTK shell stays until 1.0 and gets nothing new (decision of 2026-10-18), so 
 
   **How the switch is stored** (proposed, revision 3): as `reduce-transparency` in `org.athanor.desktop.appearance` (the row above), a setting of its own, because GNOME has no key for it and macOS keeps it apart from contrast and motion.
 
-  GSettings notifies every change, and GTK already reads it. The factory `accent-color` is a vendor default shipped by `athanor-system-config`, as `icon-theme` is below.
+  GSettings notifies every change, and GTK already reads it. *Amended 2026-12-13 (#700):* The greeter is Sal, and #1586 removed the GTK features of the shell's crates: no Athanor crate depends on `gtk4` any more. The GTK 4 programs that remain in 1.0, Nautilus and the dialogs of `xdg-desktop-portal-gtk` (ADR-0151 decision 3), are the readers GTK still serves; gcr3's `gcr-prompter`, also kept in 1.0 (ADR-0151), is GTK 3, which has no accent colour. The factory `accent-color` is a vendor default shipped by `athanor-system-config`, as `icon-theme` is below.
 
 - **One function applies them,** in `athanor-style`, called by every writer: Settings, the control center's quick toggles and first run's `apply-handoff` (`doc_first_run.md`). It writes, in this order:
   1. the GNOME keys of the table: `color-scheme` (`default` for light, `prefer-dark` for dark) and `accent-color` (the fixed accent, or the preset nearest the computed one) in `org.gnome.desktop.interface`, and `high-contrast` in `org.gnome.desktop.a11y.interface`, so that an application without the portal, and xdg-desktop-portal-gtk until our backend exists, see the same state;
