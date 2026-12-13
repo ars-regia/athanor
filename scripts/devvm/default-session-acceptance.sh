@@ -508,7 +508,7 @@ stage_default() {
     sleep 1
     tree=$(probe tree)
     jq -e --arg d "$DEFAULT_TITLE" --arg c "$COSMIC_TITLE" --arg l "$COSMIC_LINE" '
-        def entries($t): [.[] | select(.name == $t and .showing and (.role == "radio button" or .role == "check box"))];
+        def entries($t): [.[] | select(.name == $t and .showing and .role == "radio menu item")];
         (entries($d) | length > 0 and all(.checked))
         and (entries($c) | length > 0 and all((.checked | not) and .description == $l))' \
         <<< "$tree" > /dev/null || fail "the menu does not show both entries with the default checked: $tree"

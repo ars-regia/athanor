@@ -1,5 +1,5 @@
 """greeter_probe.py: run as root in the guest by greeter-acceptance.sh, beside keyboard_type.py
-(`sudo python3 greeter_probe.py COMMAND [ARG...]`), to drive and read athanor-greeter-ui.
+(`sudo python3 greeter_probe.py COMMAND [ARG...]`), to drive and read the Sal greeter.
 
 Keys go through a throwaway uinput keyboard (keyboard_type.py's key tables), opened as root
 before the probe drops to the greetd user; the greeter is read over AT-SPI on greetd's session
@@ -26,6 +26,7 @@ import os
 import pwd
 import statistics
 import struct
+import subprocess
 import sys
 import time
 
@@ -89,6 +90,17 @@ def drop_to_greetd():
     os.setuid(entry.pw_uid)
 
 
+def enable_accessibility():
+    """Sal joins greetd's accessibility bus when org.a11y.Status IsEnabled is true, at its start
+    or when the property changes later (accesskit_unix's run_event_loop), as a screen reader
+    sets it; the rig sets it before every Sal AT-SPI run. Runs as greetd's user."""
+    subprocess.run(
+        ["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus",
+         "org.a11y.Status", "IsEnabled", "b", "true"],
+        check=True,
+    )  # fmt: skip
+
+
 class Greeter:
     def __init__(self):
         import gi
@@ -102,7 +114,7 @@ class Greeter:
         desktop = self.Atspi.get_desktop(0)
         for index in range(desktop.get_child_count()):
             app = desktop.get_child_at_index(index)
-            if app is not None and app.get_name() in (APP, "athanor-greeter-ui"):
+            if app is not None and app.get_name() == APP:
                 return app
         return None
 
@@ -308,6 +320,7 @@ def main(argv):
     keys = Keyboard()
     try:
         drop_to_greetd()
+        enable_accessibility()
         greeter = Greeter()
         match argv[0]:
             case "tree":
