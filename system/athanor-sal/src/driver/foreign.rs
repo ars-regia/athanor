@@ -316,14 +316,17 @@ mod tests {
         ("zxdg_importer_v2", 1),
     ];
 
+    /// What [`parented_on`] reads: what the application was handed, the requests, and the
+    /// surfaces still open.
+    type Outcome = (Vec<String>, Vec<Request>, Vec<SurfaceId>);
+
     /// Runs `act` on the driver's state and its queue, on a [`compositor`] that offers `offered`,
     /// with a [`Parented`] application; then reads what the compositor sent, and hands the
-    /// handles over as a turn does: what the application was handed, the requests, and the
-    /// surfaces still open.
+    /// handles over as a turn does: an [`Outcome`].
     fn parented_on(
         offered: &'static [(&'static str, u32)],
         act: impl FnOnce(&mut App) -> Result<(), Error>,
-    ) -> Result<(Vec<String>, Vec<Request>, Vec<SurfaceId>), Error> {
+    ) -> Result<Outcome, Error> {
         let (client, server) = UnixStream::pair()?;
         let thread = compositor(server, offered);
         let conn = Connection::from_socket(client)?;
