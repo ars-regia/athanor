@@ -51,7 +51,11 @@ set_root() { g "sudo timeout 60 dbus-send --system --print-reply --dest=${DEST[0
 global_dns() { g "resolvectl dns --no-pager" | awk '/^[^ ]/ { if (l) print l; l = $0; next } { sub(/^ +/, " "); l = l $0 } END { print l }' | sed -n 's/^Global: *//p'; }
 resolved_pid() { g systemctl show -p ExecMainPID --value systemd-resolved.service; }
 global_is() { [[ $(global_dns) == "$1" ]]; }
-seat_session() { g loginctl list-sessions --no-legend | awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { print $1; exit }'; }
+seat_session() {
+    local sessions
+    sessions=$(g loginctl list-sessions --no-legend) || return 1
+    awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { print $1; exit }' <<< "$sessions"
+}
 has_seat_session() { [[ -n $(seat_session) ]]; }
 wait_until() { # wait_until SECONDS COMMAND...
     local deadline=$((SECONDS + $1))
@@ -94,7 +98,9 @@ stage_image() { # criterion 9, the parts the running guest shows
 }
 
 stage_activation() { # criterion 10
-    g "timeout 30 busctl introspect ${DEST[0]} ${DEST[1]}" | grep -q '\.Set ' || fail "introspection shows no Set"
+    local introspection
+    introspection=$(g "timeout 30 busctl introspect ${DEST[0]} ${DEST[1]}") || fail "introspection failed: $introspection"
+    grep -q '\.Set ' <<< "$introspection" || fail "introspection shows no Set"
     [[ $(g systemctl is-active athanor-resolver.service) == active ]] || fail "athanor-resolver.service is not active: $(g systemctl status --no-pager athanor-resolver.service)"
     local verify pid status
     verify=$(g "systemd-analyze verify athanor-resolver.service 2>&1")
@@ -137,7 +143,8 @@ stage_authorisation() { # criterion 11
     g "getent passwd $PROBE_USER > /dev/null" && fail "a user $PROBE_USER already exists in the guest"
     g sudo useradd -M -s /usr/sbin/nologin "$PROBE_USER" || fail "useradd $PROBE_USER"
     USER_ADDED=1
-    g "id -nG $PROBE_USER" | grep -qw wheel && fail "$PROBE_USER is in wheel"
+    out=$(g "id -nG $PROBE_USER") || fail "id -nG $PROBE_USER: $out"
+    grep -qw wheel <<< "$out" && fail "$PROBE_USER is in wheel"
     out=$(g "sudo -u $PROBE_USER timeout 60 busctl call ${DEST[0]} ${DEST[1]} ${DEST[2]} Set sss cloudflare '' '' 2>&1") &&
         fail "the call of $PROBE_USER succeeded: $out"
     grep -qi 'not authorized' <<< "$out" || fail "the call of $PROBE_USER failed otherwise: $out"
@@ -161,12 +168,13 @@ check_choice() {
         g "sudo test ! -e $FILE" || fail "$FILE is still there after $1"
     fi
     wait_until 30 global_is "$4" || fail "the global servers after $1 are '$(global_dns)', expected '$4'"
-    g "sudo journalctl -u systemd-resolved.service --since @$since --no-pager" | grep -Eq 'Reload(ing|ed)' ||
-        fail "the journal of systemd-resolved shows no reload after $1"
+    out=$(g "sudo journalctl -u systemd-resolved.service --since @$since --no-pager") || fail "journalctl: $out"
+    grep -Eq 'Reload(ing|ed)' <<< "$out" || fail "the journal of systemd-resolved shows no reload after $1"
     after=$(resolved_pid)
     [[ $after == "$before" ]] || fail "systemd-resolved was restarted by $1 ($before, then $after)"
     g "timeout 30 resolvectl query example.org" > /dev/null || fail "example.org does not resolve under $1"
-    g "resolvectl status --no-pager" | awk '/Protocols:/ { print; exit }' | grep -q 'DNSOverTLS=opportunistic' ||
+    out=$(g "resolvectl status --no-pager") || fail "resolvectl status: $out"
+    [[ $(awk '/Protocols:/ { print; exit }' <<< "$out") == *DNSOverTLS=opportunistic* ]] ||
         fail "DNS over TLS is not opportunistic under $1"
     pass "$1: the file, the global servers, a reload in place, resolution, DNS over TLS opportunistic"
 }
@@ -175,7 +183,9 @@ stage_choices() { # criteria 12 and 13
     check_choice custom 9.9.9.11 dns11.quad9.net "9.9.9.11#dns11.quad9.net" $'[Resolve]\nDNS=\nDNS=9.9.9.11#dns11.quad9.net'
     check_choice cloudflare "" "" "$CLOUDFLARE" $'[Resolve]\nDNS=\nDNS='"$CLOUDFLARE"
     check_choice network "" "" "" $'[Resolve]\nDNS=\nDomains='
-    g "resolvectl dns --no-pager" | grep -Eq '^Link [0-9]+ \([^)]*\): [0-9a-f]' || fail "no link has a DNS server under network"
+    local links
+    links=$(g "resolvectl dns --no-pager") || fail "resolvectl dns: $links"
+    grep -Eq '^Link [0-9]+ \([^)]*\): [0-9a-f]' <<< "$links" || fail "no link has a DNS server under network"
     check_choice quad9 "" "" "$QUAD9" ""
 }
 
