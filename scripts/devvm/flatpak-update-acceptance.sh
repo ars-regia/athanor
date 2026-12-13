@@ -73,9 +73,9 @@ setup() {
     done
 }
 
-unit_journal() { # the last run's output, for a failure message
+unit_journal() { # the whole output of the runs since setup
     guest_ssh "sudo journalctl _UID=\$(id -u ${USERS[0]}) _SYSTEMD_USER_UNIT=$UNIT.service \
-        --since '$SINCE' --no-pager -q -o cat | tail -n 20"
+        --since '$SINCE' --no-pager -q -o cat"
 }
 
 pass_stage() { echo "PASS $STAGE"; }
@@ -121,7 +121,7 @@ stage_update() {
     pending=$(as_user "$name" flatpak remote-ls --user --updates --columns=application)
     grep -qx $APP <<< "$pending" || fail "$APP at $old is not listed as pending"
     as_user "$name" systemctl --user start $UNIT.service ||
-        fail "the update run failed: $(unit_journal)"
+        fail "the update run failed: $(unit_journal | tail -n 20)"
     problems=$(unit_journal | { grep -iE 'fail|error|denied|not permitted|trigger' || [[ $? -eq 1 ]]; })
     [[ -z $problems ]] || fail "the run printed: $problems"
     pending=$(as_user "$name" flatpak remote-ls --user --updates --columns=application)
