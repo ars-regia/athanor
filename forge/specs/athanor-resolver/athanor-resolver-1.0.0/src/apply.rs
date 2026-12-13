@@ -85,7 +85,13 @@ fn write(dir: &Path, contents: Option<&[u8]>) -> io::Result<()> {
         }
         None => remove(&dir.join(FILE))?,
     }
-    File::open(dir)?.sync_all()
+    // The rename or the removal has taken effect, and the reload or the restore that follows
+    // decides the outcome: a directory that cannot be synced only risks the change across a
+    // crash, so it is logged and not reported as a failure with the new file in place.
+    if let Err(err) = File::open(dir).and_then(|dir| dir.sync_all()) {
+        tracing::warn!(%err, "the drop-in directory could not be synced");
+    }
+    Ok(())
 }
 
 fn remove(path: &Path) -> io::Result<()> {
