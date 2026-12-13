@@ -149,7 +149,8 @@ scripts/devvm/reset.sh             # back to the freshly installed system
   reboot, which ends the session; then, at the greeter, a non-wheel account (`uma`, 1007) is
   signed in and removed again. RECORDED lines are results the criteria keep without gating;
   the exit trap unplugs the sticks and removes their rules and the account.
-  Screenshots land in `.scratch/usbguard-acceptance/`. Log in at the greeter first.
+  Screenshots land in `.scratch/usbguard-acceptance/`. With nobody signed in, it signs the VM's
+  user in at the greeter itself.
 - `session-acceptance.sh [stage...]` checks the other two criteria of #144 and the
   libadwaita criterion of #157 in the real session. `volume`: cosmic-settings-daemon is active with its varlink socket bound, the
   image binds the volume keys to the system action, the session's cosmic-comp keeps its key

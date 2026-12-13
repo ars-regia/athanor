@@ -11,7 +11,9 @@
 # With no argument it runs every stage in order; with arguments, only those, in the order
 # given. Prints PASS, EVIDENCE and RECORDED lines, and exits non-zero on the first FAIL;
 # RECORDED lines are results the criteria record without gating. Screenshots go to
-# .scratch/usbguard-acceptance/; look at them. Log in at the greeter first. The exit trap
+# .scratch/usbguard-acceptance/; look at them. With nobody signed in, the run first signs the
+# VM's user in at the greeter, as `other` signs its account in, and fails if no session
+# appears. The exit trap
 # unplugs every device the run added and removes every rule naming its sticks.
 #
 #   image      5: usbguard and usbguard-dbus of one version-release; the preset's wants link
@@ -70,6 +72,7 @@ OTHER=uma
 OTHER_UID=1007
 OTHER_FULL=Uma
 OTHER_CREATED=
+PROBES_PUSHED=
 PROBE_DIR=/run/greeter-acceptance
 DEVICES='org.usbguard1 /org/usbguard1/Devices org.usbguard.Devices1'
 # Upstream's org.usbguard1.policy at tag usbguard-1.1.4: the action, then its implicit any,
@@ -480,6 +483,28 @@ stage_reboot() {
     pass "reboot: allowed after a reboot and on another port, unasked"
 }
 
+# The greeter's probes, as default-session-acceptance.sh puts them in the guest.
+push_probes() {
+    local file
+    PROBES_PUSHED=1
+    guest_ssh "sudo install -d -m 0755 $PROBE_DIR"
+    for file in keyboard_type.py greeter_probe.py; do
+        guest_ssh "sudo tee $PROBE_DIR/$file > /dev/null" < "$HERE/$file"
+    done
+}
+user_session() { guest_ssh loginctl show-user "$USER_NAME" -p Display --value; }
+user_signed_in() { [[ -n $(user_session) ]]; }
+# Signs the VM's user in through the greeter's card, with the dev VM's password, the user's name.
+sign_in_user() {
+    local card
+    push_probes
+    wait_until 60 greeter_up || die "FAIL  no greeter to sign $USER_NAME in at within 60 s"
+    card=$(guest_ssh getent passwd "$USER_NAME" | cut -d: -f5 | cut -d, -f1)
+    greeter_probe open-card "${card:-$USER_NAME}" || die "FAIL  no card of ${card:-$USER_NAME} at the greeter"
+    type_keys "$USER_NAME" @enter
+    wait_until 60 user_signed_in || die "FAIL  no graphical session of $USER_NAME 60 s after the password at the greeter"
+    sleep 15 # the session's polkit agent registers after the compositor starts
+}
 greeter_probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 greeter_up() { greeter_probe tree > /dev/null; }
 other_display() { guest_ssh loginctl show-user "$OTHER" -p Display --value; }
@@ -511,10 +536,7 @@ stage_other() {
     [[ -z $(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) ]] ||
         fail "$USER_NAME is signed in: this stage wants the greeter with nobody signed in (run it after reboot)"
     ! guest_ssh getent passwd "$OTHER" > /dev/null || fail "$OTHER exists: remove her (userdel -r $OTHER) first"
-    guest_ssh "sudo install -d -m 0755 $PROBE_DIR"
-    for file in keyboard_type.py greeter_probe.py; do
-        guest_ssh "sudo tee $PROBE_DIR/$file > /dev/null" < "$HERE/$file"
-    done
+    push_probes
     OTHER_CREATED=1
     guest_ssh "sudo useradd -m -u $OTHER_UID -c $OTHER_FULL -s /bin/bash $OTHER"
     guest_ssh "echo $OTHER:$OTHER | sudo chpasswd"
@@ -553,7 +575,6 @@ stage_other() {
     evidence "appendRule as $OTHER is refused without an administrator: $(tr '\n' ' ' <<< "$out")"
     remove_other_account || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER's session ended"
-    guest_ssh sudo rm -f "$PROBE_DIR/greeter_probe.py" "$PROBE_DIR/keyboard_type.py"
     pass "other: a non-wheel account's session lists devices and needs an administrator to change the policy"
 }
 
@@ -574,19 +595,23 @@ cleanup() {
     fi
     guest_ssh sudo rm -f '/var/tmp/usbguard-acc-*.out' || rc=1
     if [[ -n $OTHER_CREATED ]]; then remove_other_account || rc=1; fi
+    if [[ -n $PROBES_PUSHED ]]; then
+        guest_ssh sudo rm -f "$PROBE_DIR/greeter_probe.py" "$PROBE_DIR/keyboard_type.py" || rc=1
+    fi
     rm -f "$STICK"
     ((rc == 0)) || echo "FAIL  cleanup: the guest may hold a device, unit or rule of this run" >&2
     return $rc
 }
 
-guest_ssh true || die "no SSH to the dev VM: start it (start.sh) and log in at the greeter"
+guest_ssh true || die "no SSH to the dev VM: start it (start.sh)"
 USER_NAME=$(guest_ssh id -un)
 if (($#)); then STAGES=("$@"); fi
-SESSION=$(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) || SESSION=
-if [[ ${STAGES[*]} != other && -z $SESSION ]]; then
-    die "FAIL  no graphical session for $USER_NAME: log in at the greeter first"
-fi
 trap cleanup EXIT
+SESSION=$(user_session)
+if [[ ${STAGES[*]} != other && -z $SESSION ]]; then
+    sign_in_user
+    SESSION=$(user_session)
+fi
 for STAGE in "${STAGES[@]}"; do
     "stage_$STAGE"
 done
