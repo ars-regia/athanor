@@ -159,6 +159,45 @@ def name_items(widget):
         child = child.get_next_sibling()
 
 
+# The outputs of the arrangement, as the toolkit's gallery gives them: each label and its place in
+# the compositor's logical pixels.
+OUTPUTS = (
+    ("1", 0, 0, 2560, 1440),
+    ("2", 2560, 180, 1920, 1080),
+    ("3", 0, 1440, 1920, 1080),
+)
+# The compositor's logical pixels for one of the twin's.
+OUTPUT_SCALE = 32
+
+
+def arrangement(text):
+    """doc_settings.md SL7: GTK has no arrangement of outputs. The twin draws one as athanor-sal
+    reads it: a group named for assistive technologies, of buttons placed in proportion, each
+    named by its output's number and described by where it lies against the outputs it touches,
+    in the words of strings.tsv."""
+
+    def relation(side, label, aligned):
+        return text[f"arrangement.{side}"].replace("{}", label, 1) + text[f"arrangement.{aligned}"]
+
+    described = {
+        "1": text["arrangement.join"].join(
+            [relation("left", "2", "centred"), relation("above", "3", "lefts")]
+        ),
+        "2": relation("right", "1", "centred"),
+        "3": relation("below", "1", "lefts"),
+    }
+    box = Gtk.Box(accessible_role=Gtk.AccessibleRole.GROUP)
+    box.update_property([Gtk.AccessibleProperty.LABEL], [text["arrangement"]])
+    fixed = Gtk.Fixed()
+    for label, x, y, width, height in OUTPUTS:
+        button = Gtk.Button(label=label)
+        button.set_size_request(width // OUTPUT_SCALE, height // OUTPUT_SCALE)
+        button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [described[label]])
+        fixed.put(button, x / OUTPUT_SCALE, y / OUTPUT_SCALE)
+    box.append(fixed)
+    return box
+
+
 def fill_page(page, container, text):
     """The widgets of `page`, as system/athanor-sal/gallery/src/main.rs adds them."""
     if page == "buttons":
@@ -294,6 +333,8 @@ def fill_page(page, container, text):
         button = Gtk.Button(label=text["dialog.open"])
         button.connect("clicked", lambda b: open_dialog(b.get_root(), text))
         container.append(button)
+    elif page == "outputs":
+        container.append(arrangement(text))
     elif page == "menus":
         button = Gtk.Button(label=text["menu.open"])
         button.insert_action_group("menu", menu_actions())

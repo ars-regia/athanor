@@ -9,8 +9,8 @@
 
 use athanor_sal::driver::Role;
 use athanor_sal::{
-    driver, Application, CalendarText, Date, Event, IconTheme, Kind, Rgba, Shell, Side, SurfaceId,
-    Theme, Time, TimeText, Ui, WidgetId, WindowButton, Wrap,
+    driver, Application, ArrangementText, CalendarText, Date, Event, IconTheme, Kind, OutputRect,
+    Rgba, Shell, Side, SurfaceId, Theme, Time, TimeText, Ui, WidgetId, WindowButton, Wrap,
 };
 use std::num::NonZeroU32;
 use std::process::ExitCode;
@@ -21,8 +21,9 @@ const STRINGS: &str = include_str!("../strings.tsv");
 /// The languages of `strings.tsv`, in the order of its columns.
 const LANGUAGES: [&str; 2] = ["en", "it"];
 /// The pages, in the order of the page toggles; the first is shown unless `--page` names another.
-const PAGES: [&str; 9] = [
+const PAGES: [&str; 10] = [
     "buttons", "choices", "values", "lists", "text", "states", "calendar", "dialogs", "menus",
+    "outputs",
 ];
 /// The page that opens a dialog, with its dialog open at the start.
 const DIALOGS: usize = 7;
@@ -224,6 +225,43 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             let button = ui.add(group, Kind::Button(t("menu.open")?.into()));
             ui.set_has_popup(button, true);
             return Ok(vec![button]);
+        }
+        "outputs" => {
+            let text = ArrangementText {
+                sides: [
+                    t("arrangement.left")?.into(),
+                    t("arrangement.right")?.into(),
+                    t("arrangement.above")?.into(),
+                    t("arrangement.below")?.into(),
+                ],
+                beside: [
+                    t("arrangement.tops")?.into(),
+                    t("arrangement.centred")?.into(),
+                    t("arrangement.bottoms")?.into(),
+                ],
+                stacked: [
+                    t("arrangement.lefts")?.into(),
+                    t("arrangement.centred")?.into(),
+                    t("arrangement.rights")?.into(),
+                ],
+                join: t("arrangement.join")?.into(),
+            };
+            // A 1440p output, a 1080p one centred on its right and another below it, at their
+            // left edges, as the GTK twin places its buttons.
+            let output = |label: &str, x, y, width, height| OutputRect {
+                label: label.into(),
+                x,
+                y,
+                width,
+                height,
+            };
+            let outputs = [
+                output("1", 0, 0, 2560, 1440),
+                output("2", 2560, 180, 1920, 1080),
+                output("3", 0, 1440, 1920, 1080),
+            ];
+            ui.output_arrangement(group, t("arrangement")?, &outputs, &text)
+                .ok_or("the arrangement was refused")?;
         }
         _ => return Err(format!("no page {name:?}")),
     }
@@ -538,6 +576,32 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn the_outputs_page_describes_each_output_and_selecting_one_keeps_the_page(
+    ) -> Result<(), String> {
+        let options = Options::parse(["--page", "outputs"].map(String::from).into_iter())?;
+        let (mut ui, mut gallery) = build(&options)?;
+        let group = gallery.pages[options.page].1;
+        let arrangement = ui.widget(group).children[1];
+        let outputs = ui.widget(arrangement).children.clone();
+        let described: Vec<Option<&str>> = outputs.iter().map(|&o| ui.description(o)).collect();
+        assert_eq!(
+            described,
+            [
+                Some("Left of 2, centred; Above 3, left edges aligned"),
+                Some("Right of 1, centred"),
+                Some("Below 1, left edges aligned"),
+            ]
+        );
+        let event = ui
+            .activate(outputs[1])
+            .ok_or("the output does not select")?;
+        assert_eq!(event, Event::Selected(outputs[1]));
+        on_event(&mut ui, &mut gallery, event);
+        assert!(ui.is_visible(group));
+        Ok(())
+    }
 
     #[test]
     fn a_selection_inside_a_page_keeps_the_page() -> Result<(), String> {

@@ -116,6 +116,8 @@ GALLERY_PAGES = {
     # Its menu, open at the start, takes the walk's Space and gives the focus back to its button,
     # one control past the page's toggle: the walk counts no control after it.
     "menus": 0,
+    # doc_settings.md SL7: each output of the arrangement is a Tab stop.
+    "outputs": 3,
 }
 GALLERIES = ("toolkit-gallery", "gtk-gallery")
 # doc_control_center.md, CC13 and CC5: each page Show opens, against system_fixtures.py, with the
