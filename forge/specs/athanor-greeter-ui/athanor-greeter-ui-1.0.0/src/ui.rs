@@ -70,7 +70,7 @@ fn initial_variant() -> Variant {
         .unwrap_or(Variant::Light)
 }
 
-/// Calmo's colours for `variant`, with the factory accent: the greeter reads no user setting.
+/// Calmo's colours for `variant`, the factory accent or high contrast's own: no user setting.
 fn palette(variant: Variant) -> sal::Palette {
     sal::palette(&Appearance {
         dark: variant.is_dark(),

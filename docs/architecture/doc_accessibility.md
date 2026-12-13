@@ -143,7 +143,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 - Its colour is the accent corrected to 3:1 against the surface (`doc_visual_language.md`), so its contrast is checked by the same CI check as the controls.
 - The launcher's field and the greeter's fields hold the focus on the text inside them, so their ring goes round the field, by `entry.launcher-query:focus-within` and `.greeter-field:focus-within`, and not round the text, however the field took the focus (amended on 2026-11-01, #803, #751).
 - In both high-contrast variants the ring is 3 px wide.
-- The lock screen and the polkit agent's dialog are trusted surfaces and never take the user's accent (`doc_lock_and_prompts.md` LP14): their ring is drawn in the factory accent, as VL4 does for the greeter (`doc_visual_language.md` VL4), corrected to the same 3:1.
+- The lock screen and the polkit agent's dialog are trusted surfaces and never take the user's accent (`doc_lock_and_prompts.md` LP14): their ring is drawn in the factory accent, as VL4 does for the greeter (`doc_visual_language.md` VL4), corrected to the same 3:1. *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; #1911):* in the high-contrast variants the ring takes the variant's own accent, which draws no preset (`doc_visual_language.md` VL11).
 - No surface removes the ring. The greeter's and the lock screen's password fields show focus by the ring, as every other control; `.greeter-field` drops `outline: none`.
 
 **AX9. High contrast, large text, cursor size, reduced motion.**
