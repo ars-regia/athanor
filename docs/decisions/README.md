@@ -226,7 +226,7 @@ confirmed by the status of ADR-Y.
 | ADR-0105 | 0105 | [Four releases before 1.0: chain, base, defences, surface](0105-releases-before-1-0.md) | amended by ADR-0112, ADR-0115, ADR-0121, ADR-0123, ADR-0128 | platform, build, signing, security, shell, docs, process |
 | ADR-0106 | 0106 | [Update chain decisions for release 0.3](0106-update-chain-decisions-2026-10-09.md) | amended by ADR-0115 | update, build, signing, security, kernel |
 | ADR-0107 | 0107 | [Code-owner review with unowned low-risk paths](0107-code-owner-review-with-unowned-paths.md) | accepted | process, security |
-| ADR-0108 | 0108 | [A GitHub App for the bump and merge bots, with a review-only bypass](0108-bots-github-app.md) | accepted | process, security, build |
+| ADR-0108 | 0108 | [A GitHub App for the bump and merge bots, with a review-only bypass](0108-bots-github-app.md) | amended by ADR-0157 | process, security, build |
 | ADR-0109 | 0109 | [Weekly kernel bumps](0109-weekly-kernel-bumps.md) | accepted | kernel, build, process |
 | ADR-0110 | 0110 | [Promote the pull request's kernel build to the release](0110-kernel-artifact-promotion.md) | amended by ADR-0143 | kernel, build, signing, process |
 | ADR-0111 | 0111 | [Approve pipeline revision 3 with its review fixes and four accepted risks](0111-pipeline-revision-3-approval.md) | accepted | build, signing, release, process |
@@ -275,3 +275,4 @@ confirmed by the status of ADR-Y.
 | ADR-0154 | 0154 | [A Sal surface that replaces a COSMIC component in 1.0 is enabled once it has every register entry COSMIC offers](0154-cosmic-replacements-enabled-at-cosmic-parity.md) | accepted | shell, process, docs |
 | ADR-0155 | 0155 | [Release 1.0 ships from this repository; the fresh repository waits until after 1.0](0155-ship-1-0-from-this-repository.md) | accepted | process, security, build, signing |
 | ADR-0156 | 0156 | [Row 5 of the 1.0 plan accepts the documented workstation recovery while the github-release job is refused with HTTP 403](0156-release-row-5-accepts-the-workstation-recovery.md) | accepted | release, process, build |
+| ADR-0157 | 0157 | [athanor-bots is no longer a bypass actor of product-review: every bot merge waits for the maintainer's review](0157-bots-lose-the-review-bypass.md) | accepted | process, security, build |
