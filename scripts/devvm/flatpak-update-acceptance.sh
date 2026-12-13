@@ -45,6 +45,7 @@ wait_manager() { # wait_manager NAME
 
 cleanup() {
     local name
+    guest_ssh "sudo systemctl --global disable $UNIT.timer" > /dev/null 2>&1 || true
     for name in "${USERS[@]}"; do
         guest_ssh "sudo loginctl disable-linger $name; sudo loginctl terminate-user $name; \
             sudo userdel -r $name" > /dev/null 2>&1 || true
@@ -56,6 +57,10 @@ setup() {
     local name
     STAGE=setup
     SINCE=$(guest_ssh "date '+%Y-%m-%d %H:%M:%S'")
+    # No manager applies presets by itself: the image applies them at build time with
+    # `systemctl --global preset-all` (system/Containerfile). A preset deployed into the guest's
+    # /usr overlay needs the same step, which makes the link under /etc/systemd/user.
+    guest_ssh "sudo systemctl --global preset $UNIT.timer" || fail "systemctl --global preset"
     for name in "${USERS[@]}"; do
         guest_ssh "sudo useradd -m $name && sudo loginctl enable-linger $name" ||
             fail "account $name"
