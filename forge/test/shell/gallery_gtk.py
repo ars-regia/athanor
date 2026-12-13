@@ -186,8 +186,9 @@ def arrangement(text):
         "2": relation("right", "1", "centred"),
         "3": relation("below", "1", "lefts"),
     }
-    # A fixed, not a box: the arrangement has no orientation, and a box reports one.
-    fixed = Gtk.Fixed(accessible_role=Gtk.AccessibleRole.GROUP)
+    # A fixed, not a box: the arrangement has no orientation, and a box reports one. At the
+    # start edge, as the box held it; its outputs are never mirrored.
+    fixed = Gtk.Fixed(accessible_role=Gtk.AccessibleRole.GROUP, halign=Gtk.Align.START)
     fixed.update_property([Gtk.AccessibleProperty.LABEL], [text["arrangement"]])
     for label, x, y, width, height in OUTPUTS:
         button = Gtk.Button(label=label)
