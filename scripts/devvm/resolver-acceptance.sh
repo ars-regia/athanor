@@ -117,10 +117,13 @@ stage_activation() { # criterion 10
 }
 
 stage_authorisation() { # criterion 11
-    local defaults session pid out
+    local defaults lines session pid out
     defaults=$(g pkaction --verbose --action-id os.athanor.resolver.set)
+    # pkaction pads its values with spaces: compare whole lines with the spacing collapsed, so
+    # that auth_admin cannot match auth_admin_keep.
+    lines=$(sed 's/^ *//; s/  */ /g' <<< "$defaults")
     for line in "implicit any: auth_admin" "implicit inactive: auth_admin" "implicit active: auth_admin_keep"; do
-        grep -qF "$line" <<< "$defaults" || fail "pkaction lacks '$line': $defaults"
+        grep -qxF "$line" <<< "$lines" || fail "pkaction lacks '$line': $defaults"
     done
     pass "the implicit defaults"
     session=$(seat_session)
