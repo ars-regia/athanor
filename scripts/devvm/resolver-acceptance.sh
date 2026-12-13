@@ -44,7 +44,9 @@ for stage in "${stages[@]}"; do
 done
 
 fail() { die "FAIL  $*"; }
-g() { timeout 120 guest_ssh "$@"; }
+# guest_ssh is a shell function, which timeout(1) cannot run: the 120 s bound runs in the guest,
+# as run.sh's skopeo call does, and ssh's ConnectTimeout bounds the connection.
+g() { guest_ssh "timeout 120 bash -c $(printf '%q' "$*")"; }
 # Set CHOICE ADDRESS TLS_NAME as root, the reply or the error on stdout.
 set_root() { g "sudo timeout 60 dbus-send --system --print-reply --dest=${DEST[0]} ${DEST[1]} ${DEST[2]}.Set string:'$1' string:'$2' string:'$3'" 2>&1; }
 # The global servers of resolvectl dns, its continuation lines joined.
