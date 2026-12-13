@@ -5995,6 +5995,146 @@ mod tests {
         Ok(())
     }
 
+    /// What the token of a [`Shell::with_activation_token`] asked: the requests sent on its
+    /// xdg_activation_token_v1, each an opcode and its arguments, with the ids of the seat and
+    /// of the window's wl_surface.
+    struct Asked {
+        token: Vec<(u16, Vec<u8>)>,
+        seat: u32,
+        surface: u32,
+    }
+
+    /// Opens a window on a [`compositor`] with a seat and xdg_activation_v1, has the driver
+    /// handle a click at `SERIAL` on it when `press` says so, closes the window first when
+    /// `close` says so, then asks [`Shell::with_activation_token`] for a token.
+    fn asked_after(press: bool, close: bool) -> Result<Asked, Error> {
+        const SERIAL: u32 = 42;
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("xdg_wm_base", 1),
+            ("wl_seat", 7),
+            ("xdg_activation_v1", 1),
+        ];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        // The seat, then its keyboard's key and its loss: input before the window's click.
+        queue.roundtrip(&mut app)?;
+        queue.roundtrip(&mut app)?;
+        let mut ui = Ui::new("Tokens", Theme::default(), false);
+        ui.add(Ui::ROOT, Kind::Button("Start".into()));
+        let id = app.shell.open_window(ui, "tokens")?;
+        let surface = app
+            .shell
+            .surfaces
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.wl_surface().id().protocol_id())
+            .ok_or("the window is open")?;
+        let seat = app
+            .shell
+            .seat
+            .as_ref()
+            .map(|seat| seat.id().protocol_id())
+            .ok_or("the seat is bound")?;
+        if press {
+            app.pointer_pressed(id, (1.0, 1.0), BTN_LEFT, SERIAL);
+            app.shell.grab.released();
+            assert_eq!(app.shell.last_input(), Some((id, SERIAL)), "the click");
+        }
+        if close {
+            app.shell.close(id);
+            assert_eq!(
+                app.shell.last_input(),
+                None,
+                "nothing once its surface closed"
+            );
+        }
+        app.shell.with_activation_token(|_| {});
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        let requests = thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
+        // wl_registry.bind of xdg_activation_v1, its id the last word, then its
+        // get_activation_token, the token's id the first.
+        let activation = requests
+            .iter()
+            .find(|(_, opcode, args)| {
+                *opcode == 0 && args.get(8..26) == Some(b"xdg_activation_v1\0")
+            })
+            .and_then(|(_, _, args)| word(args, args.len().checked_sub(4)?))
+            .ok_or("xdg_activation_v1 not bound")?;
+        let token = requests
+            .iter()
+            .find(|(object, opcode, _)| *object == activation && *opcode == 1)
+            .and_then(|(_, _, args)| word(args, 0))
+            .ok_or("no token asked for")?;
+        let token = requests
+            .into_iter()
+            .filter(|(object, _, _)| *object == token)
+            .map(|(_, opcode, args)| (opcode, args))
+            .collect();
+        Ok(Asked {
+            token,
+            seat,
+            surface,
+        })
+    }
+
+    /// #1878: the token a launch asks for after a click names the click's serial with the seat,
+    /// and the surface clicked, before its commit: what the compositor grants a token on.
+    #[test]
+    fn a_token_asked_after_a_click_names_its_serial_seat_and_surface() -> Result<(), Error> {
+        let asked = asked_after(true, false)?;
+        let serial: Vec<u8> = [42, asked.seat]
+            .iter()
+            .flat_map(|w| w.to_ne_bytes())
+            .collect();
+        assert_eq!(
+            asked.token,
+            [
+                (0, serial),
+                (2, asked.surface.to_ne_bytes().to_vec()),
+                (3, Vec::new())
+            ],
+            "set_serial, set_surface, then commit"
+        );
+        Ok(())
+    }
+
+    /// #1878: before any click the token names no serial and no surface, and is still asked
+    /// for: the compositor then grants nothing, and the launch goes on.
+    #[test]
+    fn a_token_asked_before_any_click_names_neither_serial_nor_surface() -> Result<(), Error> {
+        assert_eq!(asked_after(false, false)?.token, [(3, Vec::new())]);
+        Ok(())
+    }
+
+    /// #1878: once the clicked surface has closed, the token names neither the click nor the
+    /// surface, so a menu's row asks for its token before the menu closes.
+    #[test]
+    fn a_token_asked_after_the_clicked_surface_closed_names_neither() -> Result<(), Error> {
+        assert_eq!(asked_after(true, true)?.token, [(3, Vec::new())]);
+        Ok(())
+    }
+
     /// An application that records the shortcuts and the keys it is handed, takes every key,
     /// and takes a shortcut when `take` says so.
     struct Shortcuts {
