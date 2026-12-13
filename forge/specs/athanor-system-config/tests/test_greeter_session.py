@@ -78,6 +78,14 @@ class GreeterSession(unittest.TestCase):
         self.assertNotIn("LD_PRELOAD", env)
         self.assertNotEqual(env["PATH"], "/tmp")
 
+    def test_the_catalog_override_never_reaches_the_greeter(self):
+        # The greeter's texts come from its catalog under /usr/share/locale alone (#1845):
+        # athanor-i18n's override is not one of the variables the script takes.
+        env = self.session_environment(
+            "LANG=en_US.UTF-8\nATHANOR_I18N_CATALOG=/tmp/x.mo\n"
+        )
+        self.assertNotIn("ATHANOR_I18N_CATALOG", env)
+
     def test_the_system_layout_reaches_libxkbcommon(self):
         env = self.session_environment(
             "LANG=it_IT.UTF-8",
