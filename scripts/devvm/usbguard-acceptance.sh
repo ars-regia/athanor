@@ -34,14 +34,20 @@
 #              listDevices("block") lists it after the unlock
 #   ipc        15: as the wheel user over SSH, `usbguard allow-device` (recorded, D-3)
 #   hub        10: the permanent rule behind a QEMU usb-hub (recorded)
-#   exposure   13, S6 (f): the exposure of usbguard-dbus.service (printed; at most
-#              EXPOSURE_CEILING), CapBnd zero and NoNewPrivs 1
+#   exposure   13, S6 (f): the measured exposure of usbguard-dbus.service, printed as MEASURED
+#              and failed above the 2.0 target; CapBnd zero and NoNewPrivs 1. The drop-in holds
+#              S6 (f)'s candidate list until this stage has run: after the VM run, an option that
+#              breaks a stage is pruned from the drop-in and from test_usbguard_dbus.py, and the
+#              measured value plus 0.3 becomes the recorded ceiling (#1650 criterion 13)
 #   health     14: no SELinux denial naming usbguard, no failed unit, no core dump
 #   reboot     10: after a reboot the stick is allowed, and on another port; ends the session
 #   other      7: at the greeter, a non-wheel account (uma, 1007, password uma) is created and
 #              signed in through the greeter's card, as default-session-acceptance.sh signs
 #              its account in; pkcheck of applyDevicePolicy for a process of her active
-#              session; then her session ends and the account is removed. Wants the VM at the
+#              session; as her, listDevices("match") on the bus is answered (implicit active
+#              yes) and appendRule is refused without an administrator, with no rule added; the
+#              bus policy file of usbguard-dbus is printed as RECORDED lines; then her session
+#              ends and the account is removed. Wants the VM at the
 #              greeter with nobody signed in, as `reboot` leaves it
 set -euo pipefail
 
@@ -53,8 +59,9 @@ source "$HERE/acceptance/lib.sh"
 SHOTS=$ROOT/.scratch/usbguard-acceptance
 STAGES=(image s6a policy blocked once always noclass locked ipc hub exposure health reboot health other)
 # The target of criterion 13 (doc_disks.md DK20 D (3)), in tenths, as systemd-analyze's
-# --threshold takes it. Lowered to the measured exposure plus 0.3 once S6 (f) has run.
-EXPOSURE_CEILING=20
+# --threshold takes it. Not yet the ceiling: that is the exposure S6 (f) measures plus 0.3,
+# recorded after the VM run, when the drop-in is pruned.
+EXPOSURE_TARGET=20
 STICK=$STATE/usbguard-acceptance-stick.img
 SERIAL=ATH1650
 SERIAL_LOCKED=ATH1650L
@@ -423,10 +430,13 @@ stage_hub() {
 
 stage_exposure() {
     local out pid status
+    local measured
     out=$(guest_ssh systemd-analyze security --no-pager usbguard-dbus.service) || fail "systemd-analyze security: $out"
-    evidence "$(tail -1 <<< "$out")"
-    guest_ssh systemd-analyze security --no-pager --threshold="$EXPOSURE_CEILING" usbguard-dbus.service > /dev/null ||
-        fail "the exposure is above $((EXPOSURE_CEILING / 10)).$((EXPOSURE_CEILING % 10)): $(tail -1 <<< "$out")"
+    measured=$(tail -1 <<< "$out" | sed -n 's/.*: \([0-9][0-9.]*\) .*/\1/p')
+    [[ -n $measured ]] || fail "no exposure in systemd-analyze's last line: $(tail -1 <<< "$out")"
+    echo "MEASURED  exposure of usbguard-dbus.service with the drop-in: $measured (the ceiling to record is $measured + 0.3)"
+    guest_ssh systemd-analyze security --no-pager --threshold="$EXPOSURE_TARGET" usbguard-dbus.service > /dev/null ||
+        fail "the exposure $measured is above the 2.0 target: report it before the pull request merges"
     pid=$(guest_ssh systemctl show -p MainPID --value usbguard-dbus.service)
     [[ $pid -gt 0 ]] || fail "usbguard-dbus.service has no main process"
     status=$(guest_ssh sudo cat "/proc/$pid/status")
@@ -476,6 +486,16 @@ other_display() { guest_ssh loginctl show-user "$OTHER" -p Display --value; }
 other_signed_in() { [[ -n $(other_display) ]]; }
 other_user_down() { ! guest_ssh systemctl is-active --quiet "user@$OTHER_UID.service"; }
 other_manager() { guest_ssh sudo systemctl --user --machine="$OTHER@.host" "$@"; }
+# other_call NAME COMMAND: runs COMMAND to its end in her user manager, so in her active session
+# for polkit, and prints its output, then exit=N.
+other_call() {
+    local out=/var/tmp/usbguard-acc-other-$1.out cmd
+    cmd=$(printf '%q' "$2 2>&1; echo exit=\$?")
+    guest_ssh "sudo rm -f $out && sudo systemd-run --quiet --user --machine=$OTHER@.host --collect" \
+        "--unit=usbguard-acc-other-$1 -p StandardOutput=file:$out bash -c $cmd"
+    wait_until 40 guest_ssh grep -q '^exit=' "$out" || fail "$OTHER's $1 call did not end in 40 s"
+    guest_ssh cat "$out"
+}
 # Ends every session of the account, then removes it.
 remove_other_account() {
     if [[ -n $(guest_ssh loginctl list-users --no-legend | awk -v u="$OTHER" '$2 == u') ]]; then
@@ -487,7 +507,7 @@ remove_other_account() {
 }
 
 stage_other() {
-    local display out file pid=''
+    local display out file before pid=''
     [[ -z $(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) ]] ||
         fail "$USER_NAME is signed in: this stage wants the greeter with nobody signed in (run it after reboot)"
     ! guest_ssh getent passwd "$OTHER" > /dev/null || fail "$OTHER exists: remove her (userdel -r $OTHER) first"
@@ -519,10 +539,22 @@ stage_other() {
     [[ $out == *rc=2 ]] || fail "pkcheck for $OTHER's session process: expected rc=2, got $out"
     evidence "pkcheck of applyDevicePolicy for a process of $OTHER's active session (not in wheel): $out"
     other_manager stop usbguard-acc-other.service
+    # The bus policy file usbguard-dbus installs, which lets her reach the service at all.
+    file=$(guest_ssh rpm -ql usbguard-dbus | grep '/dbus-1/system\.d/.*\.conf$') || fail "usbguard-dbus installs no bus policy file"
+    recorded "$file:"
+    guest_ssh cat "$file" | sed "s/^/RECORDED  $STAGE:   /"
+    out=$(other_call list "busctl --json=short call $DEVICES listDevices s match")
+    [[ $out == *$'\n'exit=0 ]] || fail "listDevices(\"match\") as $OTHER was refused: $out"
+    evidence "listDevices(\"match\") as $OTHER answers: ${out%%$'\n'*}"
+    before=$(rules)
+    out=$(other_call append "busctl --allow-interactive-authorization=no call org.usbguard1 /org/usbguard1/Policy org.usbguard.Policy1 appendRule sub 'block serial \"${SERIAL}-other\"' 0 false")
+    [[ $out != *$'\n'exit=0 ]] || fail "appendRule as $OTHER succeeded without an administrator: $out"
+    [[ $(rules) == "$before" ]] || fail "appendRule as $OTHER added a rule: $(rules)"
+    evidence "appendRule as $OTHER is refused without an administrator: $(tr '\n' ' ' <<< "$out")"
     remove_other_account || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER's session ended"
     guest_ssh sudo rm -f "$PROBE_DIR/greeter_probe.py" "$PROBE_DIR/keyboard_type.py"
-    pass "other: active auth_admin for a non-wheel account's session"
+    pass "other: a non-wheel account's session lists devices and needs an administrator to change the policy"
 }
 
 # Every device the run plugged, every unit it started, every rule naming its sticks. Each step
