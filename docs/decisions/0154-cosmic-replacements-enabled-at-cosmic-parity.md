@@ -44,7 +44,7 @@ a line of `own-allow.txt`:
 
 The other 102 `missing` entries are on the bar (22), the dock (25), the control center (36),
 notifications and the calendar (15) and window management (4); no `own-allow.txt` line waits on
-them. A further 26 `excluded (proposed)` rows sit on the six surfaces above and count as missing
+them. A further 31 `excluded (proposed)` rows sit on the six surfaces above and count as missing
 until decided (ST3). One of them, F-osd-07 (the display-mode switching indicator, offered by
 cosmic-osd), names COSMIC as a source; the maintainer decided on 2026-12-13 that it is built for the
 OSD switch (#1596), and the register change is recorded with the other exclusions (#1425). The
@@ -90,5 +90,5 @@ Decided by the maintainer on 2026-12-13, as recommended.
   acceptance 16 and `doc_overview.md` step 5 name the ST2 gate and are read with it; their text is
   not changed here.
 - The 1.1 issues of decision 2 follow this record; it does not open them.
-- ST3's counting of `excluded (proposed)` rows is unchanged: the 26 proposals on the six surfaces
+- ST3's counting of `excluded (proposed)` rows is unchanged: the 31 proposals on the six surfaces
   stay open until #1425 and the pass that follows it.
