@@ -8,6 +8,7 @@
 use super::{App, Error, Shell, Shown, SurfaceId};
 use crate::widget::Ui;
 use smithay_client_toolkit::dispatch2::Dispatch2;
+use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::reexports::protocols::xdg::foreign::zv2::client::{
     zxdg_exported_v2::{self, ZxdgExportedV2},
     zxdg_exporter_v2::{self, ZxdgExporterV2},
