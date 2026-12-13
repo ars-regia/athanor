@@ -49,6 +49,12 @@ from golden_report import exemptions
 # Core-AAM role). So a field's line followed by that query, and only by it, may be heard as one
 # entry utterance that ends in it.
 #
+# A spin button too (maintainer decision, 2026-12-13, #1626): Orca says a GTK SpinButton's
+# value after its line, and a spin button of athanor-sal's, AccessKit's Role::SpinButton, in
+# the same utterance. So a line that ends in the spin button's role and the utterance that
+# follows it in the reference may be heard together, the same words in the same order; a
+# line of any other role, another value or another order is not.
+#
 # And a switch: GTK 4.24's GtkSwitch reaches AT-SPI as a switch, AccessKit's Role::Switch as a
 # toggle button (maintainer, 2026-10-21), the role W3C Core-AAM 1.2 maps ARIA's switch to. Only a
 # line that names a switch of the gallery (the `switch` and `enable` keys of its strings.tsv) or of
@@ -138,6 +144,7 @@ SWITCH_SPEECH = {
 }
 SAME_ROLE = {"grouping": "panel", "raggruppamento": "pannello"}
 SAME_FIELD_ROLE = {"text": "entry", "testo": "campo inserimento"}
+SPIN_BUTTON_ROLE = ("spin button", "controllo di selezione")
 TYPED = "cc window"
 
 # Focus that returns from a dialog. When a dialog closes, GTK moves the focus to the window's
@@ -260,6 +267,10 @@ def compare(reference, transcript, exempt=None, lang="en", arrows=False):
             if joined in spoken:
                 together.setdefault(field, joined)
                 together.setdefault(after, joined)
+        joined = f"{field} {after}"
+        if field.endswith(tuple(f" {role}" for role in SPIN_BUTTON_ROLE)) and joined in spoken:
+            together.setdefault(field, joined)
+            together.setdefault(after, joined)
     returns = dialog_returns(reference)
     # Each line the transcript says with the line before it, past the key echoes.
     follows = set(pairwise(line for line in transcript if line not in KEY_ECHOES))
