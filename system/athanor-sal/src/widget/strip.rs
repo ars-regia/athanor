@@ -47,7 +47,7 @@ fn centre_x(width: f32, start: f32, w: f32, end: f32) -> f32 {
 impl Ui {
     /// Places the children of the inline `id` at `x`, `y` in reading order, each at its own
     /// width and the inline's height inside its padding.
-    pub(super) fn place_inline(&mut self, id: WidgetId, x: f32, y: f32, pad: [f32; 2]) {
+    pub(super) fn place_inline(&mut self, id: WidgetId, x: f32, y: f32, pad: [f32; 2], rtl: bool) {
         let gap = self.widgets[id].spacing.unwrap_or(self.theme.gap);
         let outer = self.widgets[id].rect;
         let h = (outer.h - 2.0 * pad[1]).max(0.0);
@@ -76,7 +76,7 @@ impl Ui {
             } else {
                 start + w
             };
-            let (cx, cw) = mirrored(x + pad[0], inner, start, end, self.rtl);
+            let (cx, cw) = mirrored(x + pad[0], inner, start, end, rtl);
             self.widgets[c].rect.w = cw;
             self.widgets[c].rect.h = h;
             self.place(c, cx, y + pad[1]);
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(ui.widget(inline).rect.w, ui.widget(c[0]).rect.w + natural + 2.0 + 8.0, "no spare");
         // Narrower than its children: they keep their widths and overflow, never shrink.
         ui.widgets[inline].rect.w = 10.0;
-        ui.place_inline(inline, 0.0, 0.0, [4.0, 0.0]);
+        ui.place_inline(inline, 0.0, 0.0, [4.0, 0.0], false);
         assert_eq!(ui.widget(c[1]).rect.w, natural);
         assert!(ui.widget(c[0]).rect.w > 0.0);
     }

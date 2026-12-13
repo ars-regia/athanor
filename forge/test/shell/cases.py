@@ -110,7 +110,8 @@ GALLERY_PAGES = {
     "lists": 3,
     "text": 1,
     "states": 1,
-    "calendar": 5,
+    # The calendar's five, then the time entries' hours and minutes, and the 12-hour one's AM/PM.
+    "calendar": 10,
     "dialogs": 1,
     # Its menu, open at the start, takes the walk's Space and gives the focus back to its button,
     # one control past the page's toggle: the walk counts no control after it.

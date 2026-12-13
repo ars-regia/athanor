@@ -10,7 +10,7 @@
 use athanor_sal::driver::Role;
 use athanor_sal::{
     driver, Application, CalendarText, Date, Event, IconTheme, Kind, Rgba, Shell, Side, SurfaceId,
-    Theme, Ui, WidgetId, WindowButton, Wrap,
+    Theme, Time, TimeText, Ui, WidgetId, WindowButton, Wrap,
 };
 use std::num::NonZeroU32;
 use std::process::ExitCode;
@@ -207,6 +207,17 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             let arrow = |name| icons.image(name, 16, 2).map_err(|error| format!("{name}: {error}"));
             let arrows = [arrow("pan-start-symbolic")?, arrow("pan-end-symbolic")?];
             ui.calendar(group, &text, &arrows, first, today());
+            // Two time entries (doc_settings.md SL6), on 24 hours and on 12.
+            for (key, twelve, hour, minute) in [("time.24", false, 7, 30), ("time.12", true, 19, 45)] {
+                let text = TimeText {
+                    label: t(key)?.into(),
+                    hours: t("time.hours")?.into(),
+                    minutes: t("time.minutes")?.into(),
+                    am: t("time.am")?.into(),
+                    pm: t("time.pm")?.into(),
+                };
+                ui.time_entry(group, &text, twelve, Time { hour, minute });
+            }
         }
         "dialogs" => return Ok(vec![ui.add(group, Kind::Button(t("dialog.open")?.into()))]),
         "menus" => {

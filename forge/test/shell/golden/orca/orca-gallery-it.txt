@@ -143,6 +143,22 @@ Previous Year pulsante
 tabulazione
 Next Year pulsante
 tabulazione
+Sveglia raggruppamento
+Ore controllo di selezione
+07
+tabulazione
+Minuti controllo di selezione
+30
+tabulazione
+Promemoria raggruppamento
+Ore controllo di selezione
+7
+tabulazione
+Minuti controllo di selezione
+45
+tabulazione
+PM pulsante
+tabulazione
 Lettore schermo disattivato.
 Lettore schermo attivo.
 Una finestra di dialogo Una finestra di dialogo trattiene la sua finestra finché non viene chiusa.
