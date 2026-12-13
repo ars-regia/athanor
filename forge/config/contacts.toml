@@ -59,7 +59,7 @@ purpose = "Update the applications a person installed for themselves (Flatpak), 
 destination = "dl.flathub.org, the Flathub repository, checked against Flathub's signing key"
 where_off = "no switch in Settings yet; a person can turn it off with systemctl --user disable --now athanor-flatpak-update-user.timer"
 unit = "athanor-flatpak-update-user.timer"
-must_enable = true
+# must_enable = true follows once the published athanor-system-config ships the user preset (#1646).
 
 # Timers the image enables that never leave the computer.
 

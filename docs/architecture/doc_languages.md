@@ -1,6 +1,6 @@
 # Athanor languages and input
 
-Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommendations of review batch 2 (ADR-0095). Revision 1 (draft, 2026-10-05) applied the maintainer's decisions of that day.** It specifies how the Athanor session handles languages, regions, keyboard layouts and input methods: how our crates and applications are translated, which languages and locale data the image ships, where the system and user settings are stored, how the shell's clock and calendar follow the region, how keyboard layouts are configured and switched on cosmic-comp, which input method framework the session runs and how it is confined, what the greeter shows before login, and which fonts cover non-Latin scripts. The Settings application's pages and the first-run screens are not designed here. This document defines the preferences, where they are stored, and the interface those two programs call. LN6 and LN7 were qualified on 2026-11-01 for #825: a user manager that outlives the session can hold an older value back (`doc_session.md` SN2). Revision 2 was amended on 2026-11-04 by a name-only revision under ADR-0134, approved by the maintainer with #970, which renames the compositor's client crate to `athanor-sulphur-client` (`athanor_sulphur_client` in Rust paths). Only identifiers are renamed; the specified behaviour does not change. An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in LN9: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them.
+Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommendations of review batch 2 (ADR-0095). Revision 1 (draft, 2026-10-05) applied the maintainer's decisions of that day.** It specifies how the Athanor session handles languages, regions, keyboard layouts and input methods: how our crates and applications are translated, which languages and locale data the image ships, where the system and user settings are stored, how the shell's clock and calendar follow the region, how keyboard layouts are configured and switched on cosmic-comp, which input method framework the session runs and how it is confined, what the greeter shows before login, and which fonts cover non-Latin scripts. The Settings application's pages and the first-run screens are not designed here. This document defines the preferences, where they are stored, and the interface those two programs call. LN6 and LN7 were qualified on 2026-11-01 for #825: a user manager that outlives the session can hold an older value back (`doc_session.md` SN2). Revision 2 was amended on 2026-11-04 by a name-only revision under ADR-0134, approved by the maintainer with #970, which renames the compositor's client crate to `athanor-sulphur-client` (`athanor_sulphur_client` in Rust paths). Only identifiers are renamed; the specified behaviour does not change. An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in LN9: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them. An amendment of 2026-12-13, by the maintainer's decision ([ADR-0151](../decisions/0151-own-allow-first-scope-of-1-0.md) decision 3, amended on that date, #1654, #1420), moves input methods (LN11 and LN12, and the cross-document changes and implementation step that depend on them) and the emoji picker to release 1.1.
 
 ## 1. Context
 
@@ -86,7 +86,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
     - #2778 and #1968 were found by search on 2026-10-05; their pages were not read.
 - **Locale data on the image** (checked on 2026-10-05, glibc 2.42-16.fc43).
   - `glibc-all-langpacks` is installed with an installed size of 237,950,035 bytes. `localedef --list-archive` lists 887 locales.
-  - The image keeps `glibc-all-langpacks` deliberately (`system/Containerfile:432`).
+  - The image keeps `glibc-all-langpacks` deliberately (`system/Containerfile:430`).
   - `forge/config/packages.json` previously also installed `glibc-langpack-en` (5,992,542 bytes) and `glibc-langpack-it` (3,720,981 bytes). These duplicate data that all-langpacks already ships (removed in LN19 step 1).
   - `/usr/share/locale` holds 699 language directories (335 MB), because Fedora keeps translations inside the main packages (`%_install_langs` is `all`).
   - composefs is enabled (`/usr/lib/ostree/prepare-root.conf`), so the two identical locale archives (`locale-archive` and `locale-archive.real`, 233,242,544 bytes each, same sha256) are stored once.
@@ -163,7 +163,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 **LN4. Languages and locale data in the image.**
 
 - **Our catalogs** ship for Italian and English (SH13, SW14). The test rig adds German and the right-to-left pseudo-locale, which never ship.
-- **glibc locales.** All of them stay through `glibc-all-langpacks`, which the base image already ships (`system/Containerfile:432`). `glibc-langpack-en` and `glibc-langpack-it` leave `forge/config/packages.json`: together they hold 9.7 MB of locale data that all-langpacks already provides.
+- **glibc locales.** All of them stay through `glibc-all-langpacks`, which the base image already ships (`system/Containerfile:430`). `glibc-langpack-en` and `glibc-langpack-it` leave `forge/config/packages.json`: together they hold 9.7 MB of locale data that all-langpacks already provides.
   - No locale is generated at first boot, and `/etc` holds no locale archive, so every locale a user picks works on the immutable image without a rebuild.
 - **Translations of third-party packages** stay as Fedora ships them: all languages, inside each package.
 - **Spell-checking dictionaries** ship for each shipped language: `hunspell-en` is already installed, and `hunspell-it` (1,441,631 bytes) is added. Other dictionaries come from Software as described in LN15.
@@ -271,7 +271,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 - **No input method in the greeter.** Passwords are typed with XKB layouts only. The greeter's compositor runs no input-method client, so cosmic-comp#2702 cannot occur there.
   - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1).
 
-**LN11. Input methods: framework and enablement.**
+**LN11. Input methods: framework and enablement.** *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* Input methods are 1.1, here and in LN12. In 1.0, Chinese, Japanese, Korean and Indic users cannot type their script; Sulphur's `zwp_text_input_v3` and `zwp_input_method_v2` stay ready.
 
 - **The framework is IBus.** It is already in the base image with six engines, it is what GNOME applications and Fedora expect, and `ibus-portal` serves Flatpak applications that use IBus's own module. Spike S1 confirms the choice. If IBus fails S1 on a criterion that fcitx5 5.1.21 meets, the choice is reversed and this rule and LN12 are rewritten for fcitx5.
 - **Off by default.**
@@ -291,9 +291,9 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - Electron applications that support only text-input-v1 get no input method on cosmic-comp, and are listed as a known limit.
 - **The bar.** With the input method active, the bar's input-source module shows the active engine's short label, and its popover lists the engines next to the layouts. Super+Space (LN9) cycles through the layouts, then the engines, in one list that `athanor-shelld` composes from the two stores. IBus's own trigger key is set to empty, so that the key is not bound twice (spike S6).
   - The bar and `athanor-shelld` talk to IBus over its D-Bus address through a new crate, `athanor-ibus`, with no GTK type. `athanor-sulphur-client` stays the only crate that knows COSMIC.
-- **The emoji picker** (F-launcher-15) is not IBus's `ibus-ui-emojier`. `doc_launcher.md` owns it.
+- **The emoji picker** (F-launcher-15) is not IBus's `ibus-ui-emojier`. `doc_launcher.md` owns it. *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1420):* 1.1, owner `doc_launcher.md`.
 
-**LN12. Input methods: confinement and the lock screen.**
+**LN12. Input methods: confinement and the lock screen.** *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* 1.1.
 
 - **Why the daemon cannot be confined like an application.** An input-method client must bind `zwp_input_method_manager_v2`, which cosmic-comp withholds from clients behind a security context. So the daemon connects to the main socket, like the greeter client and `athanor-shelld`. This is a named exception to the confinement of shell surfaces, and it is confined by systemd instead:
   - **filesystem:** `ProtectSystem=strict`, with write access only to IBus's own cache and configuration directories under the user's home (`ReadWritePaths=`);
@@ -405,7 +405,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
    - The `KeyboardLayout` event for the OSD.
    - The greeter's XKB variables and its switcher.
    - After this step cosmic-settings-daemon no longer switches layouts. Its push to localed already fails since step 3.
-5. **Input methods, behind spikes S1, S2, S6, S7 and S9.**
+5. **Input methods, behind spikes S1, S2, S6, S7 and S9.** *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* 1.1.
    - The cosmic-comp patch for the lock screen if S2 needs it.
    - `ibus-wayland` and `ibus-panel` in the image.
    - `athanor-ime.service` and its sandbox.
@@ -424,11 +424,11 @@ Applied with the approval of this document. Line numbers into code are those of 
   - The change of the interface family at `doc_shell.md#SH5` is `doc_visual_language.md`'s, not repeated here.
 - **`doc_bar.md`.**
   - The clock row (`doc_bar.md#BR3`): "the system clock, formatted for the locale, in 12 or 24 hours as COSMIC's clock setting says (`military_time`), else as the locale's time format" becomes "the system clock, in 12 or 24 hours as `org.gnome.desktop.interface clock-format` says, else as the region's time format; date and time patterns from the catalog of the `LC_TIME` locale (`doc_languages.md`, LN8)".
-  - The input-source row (`doc_bar.md#BR3`) adds: "with an IBus engine enabled, the active engine's short label instead of the layout's, and the engines listed next to the layouts in the popover (LN11)".
+  - The input-source row (`doc_bar.md#BR3`) adds: "with an IBus engine enabled, the active engine's short label instead of the layout's, and the engines listed next to the layouts in the popover (LN11)". *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* 1.1.
 - **`shell-features.md`.**
   - F-bar-02 (`shell-features.md#bar`): the 12- or 24-hour setting is `org.gnome.desktop.interface clock-format` (LN8); the evidence moves to the bar's new clock code at LN19 step 2.
   - F-bar-03 (`shell-features.md#bar`): the clock options are `clock-format` and `show-weekdate` (LN8).
-  - F-bar-13 (`shell-features.md#bar`): the indicator also shows and switches IBus engines (LN11).
+  - F-bar-13 (`shell-features.md#bar`): the indicator also shows and switches IBus engines (LN11). *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* 1.1.
   - F-osd-11 (`shell-features.md#on-screen-display`): the interface is the compositor client's `KeyboardLayout` event (LN9).
   - F-lock-05 (`shell-features.md#session-lock-and-authentication-dialogs`) and F-settings-15 (`shell-features.md#settings`): from `have` via cosmic-greeter and cosmic-settings to `missing` in the end state, owned by `doc_lock_and_prompts.md` and `doc_settings.md`.
   - F-greeter-09 (`docs/architecture/shell-features.md#greeter`): `partial` until LN19 step 4, then `have`.
