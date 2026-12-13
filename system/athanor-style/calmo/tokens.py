@@ -70,11 +70,15 @@ def shipped_colours(tokens, variant):
     (appearance.rs `accent_css`). The contrast check, the stylesheets and the toolkit's theme
     all take their palettes from here. The factory accent is purple unless `[sal.accent]` names
     another; tokens without presets ship their own."""
-    named = presets(tokens)
-    if not named or variant.endswith("-hc"):
-        return colors(tokens, variant)
-    factory = tokens.get("sal", {}).get("accent", {}).get("factory", "purple")
-    return colors(tokens, variant, named[factory])
+    name = shipped_accent(tokens, variant)
+    return colors(tokens, variant, None if name is None else presets(tokens)[name])
+
+
+def shipped_accent(tokens, variant):
+    """The name of the preset `shipped_colours` tints `variant` on, or None for its own `acc`."""
+    if not presets(tokens) or variant.endswith("-hc"):
+        return None
+    return tokens.get("sal", {}).get("accent", {}).get("factory", "purple")
 
 
 def presets(tokens):

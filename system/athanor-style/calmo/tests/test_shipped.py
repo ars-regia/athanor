@@ -41,6 +41,8 @@ def disagreements(text, tokens):
 
 
 class ShippedTest(unittest.TestCase):
+    maxDiff = None
+
     def setUp(self):
         self.tokens = tk.load()
         self.text = SAL_RS.read_text(encoding="utf-8")

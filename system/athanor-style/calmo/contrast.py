@@ -102,8 +102,11 @@ def main():
             failures += not ok
             # The accent cases print only what fails: they are some five thousand rows.
             if case in tk.VARIANTS or not ok:
+                # A named row says which accent it measured: the factory preset or its own acc.
+                factory = case in tk.VARIANTS and tk.shipped_accent(palette_tokens, case)
+                note = f" [factory {factory}]" if factory else " [own acc]" if case in tk.VARIANTS else ""
                 print(
-                    f"{'ok  ' if ok else 'FAIL'} {theme + case:22s} {fg:13s} on {str(bg):34s} {kind:5s} {ratio:5.2f} (needs {needed})"
+                    f"{'ok  ' if ok else 'FAIL'} {theme + case:22s} {fg:13s} on {str(bg):34s} {kind:5s} {ratio:5.2f} (needs {needed}){note}"
                 )
             accented += case not in tk.VARIANTS
     print(f"{accented} pair(s) checked with the presets and the hue sweep")

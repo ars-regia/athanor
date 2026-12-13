@@ -115,10 +115,8 @@ COSMIC_INPUTS = {
 
 def cosmic_inputs(tokens):
     modes = {}
-    factory = tk.presets(tokens)[tokens["sal"]["accent"]["factory"]]
     for mode in ("light", "dark"):
-        palette = tk.colors(tokens, mode)
-        palette["acc"] = tk.colors(tokens, mode, factory)["acc"]
+        palette = tk.shipped_colours(tokens, mode)
         modes[mode] = {
             # The accent keeps full precision: the tool builds `variants.json` from the preset's
             # u8/255, and a 6-digit rounding moved `on_disabled` by one step in two files.

@@ -325,7 +325,7 @@ Revision 3 adds three steps for the toolkit (proposed, revision 3). For the GTK 
 ## 5. Acceptance criteria
 
 - **In CI:**
-  - The contrast check passes for the four variants as they ship (VL11, amended 2026-12-13), the nine presets and the hue sweep of VL11.
+  - The contrast check passes for the four variants as they ship (VL11, amended 2026-12-13), the nine presets and the hue sweep of VL11. *(proposed, to be approved by the maintainer with the pull request that records it; #1911)*
   - The CSS lint and the motion test pass.
   - The generated CSS parses without warnings under GTK.
   - `org.athanor.desktop.appearance` compiles and installs in the image, with `reduce-transparency` (proposed, revision 3).
