@@ -53,10 +53,10 @@ def flatten(names, palette):
 
 
 def palettes(tokens):
-    """[(label, variant, palette)]: each variant with its own accent, then the light and the
-    dark variant with each accent of `accents`. Every colour is rounded to 8 bits, as the
+    """[(label, variant, palette)]: each variant as it ships (`tk.shipped_colours`), then the
+    light and the dark variant with each accent of `accents`. Every colour is rounded to 8 bits, as the
     sheets carry it."""
-    cases = [(variant, variant, tk.colors(tokens, variant)) for variant in tk.VARIANTS]
+    cases = [(variant, variant, tk.shipped_colours(tokens, variant)) for variant in tk.VARIANTS]
     for variant in ("light", "dark"):
         if "acc" not in cases[tk.VARIANTS.index(variant)][2]:
             continue

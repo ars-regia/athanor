@@ -84,13 +84,7 @@ def dock_tokens(tokens):
 
 
 def css(tokens, variant):
-    factory_name = tokens.get("sal", {}).get("accent", {}).get("factory", "purple")
-    factory = tk.presets(tokens)[factory_name]
-    palette = (
-        tk.colors(tokens, variant)
-        if variant.endswith("-hc")
-        else tk.colors(tokens, variant, factory)
-    )
+    palette = tk.shipped_colours(tokens, variant)
     lines = [HEADER, f"/* Variant: {variant} */\n"]
     lines += [
         f"@define-color ath_{name} {_css_color(palette[name])};\n"
@@ -468,11 +462,12 @@ def _hearth_rs(hearth):
 
 def sal_rs(tokens):
     """The toolkit's theme as Rust that athanor-style includes as `sal`: the `[sal.*]` tables,
-    and the colours of the four variants tinted on the factory accent, which is their `acc`."""
+    and the colours of the four variants tinted on the factory accent, which is the `acc` of
+    the light and the dark one (`tk.shipped_colours`)."""
     sal = tokens["sal"]
     themed = tk.sal(tokens)
     factory = tk.presets(tokens)[sal["accent"]["factory"]]
-    palettes = {v: tk.colors(themed, v, factory) for v in tk.VARIANTS}
+    palettes = {v: tk.shipped_colours(themed, v) for v in tk.VARIANTS}
     names = sorted(palettes["light"])
     for variant, palette in palettes.items():
         if sorted(palette) != names:
@@ -511,7 +506,7 @@ def sal_rs(tokens):
     for name in ("font", "radius", "size", "space", "motion", "material"):
         _sal_table(name, sal[name], lines)
     for variant, palette in palettes.items():
-        lines += ["", f"/// The {variant} variant, with the factory accent.",
+        lines += ["", f"/// The {variant} variant, with {'its own accent' if variant.endswith('-hc') else 'the factory accent'}.",
                   f"pub const {variant.upper().replace('-', '_')}: Palette = Palette {{"]
         lines += [f"    {name}: {_rgba8(quantize(palette[name]))}," for name in names]
         lines.append("};")

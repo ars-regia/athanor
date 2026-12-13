@@ -209,7 +209,7 @@ The GTK shell stays until 1.0 and gets nothing new (decision of 2026-10-18), so 
 **VL11. Verification.**
 
 - **In CI, on every change of `system/athanor-style`:**
-  - The contrast check (`contrast.py`) runs every declared pair in the four variants, and in the light and dark variants with each of the nine presets and with a sweep of the hue circle in 15° steps at the lowest chroma and the two lightness limits that VL3 allows. Text needs 4.5:1, large text and controls 3:1.
+  - The contrast check (`contrast.py`) runs every declared pair in the four variants, and in the light and dark variants with each of the nine presets and with a sweep of the hue circle in 15° steps at the lowest chroma and the two lightness limits that VL3 allows. Text needs 4.5:1, large text and controls 3:1. *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; #1911):* the four variants are measured as they ship (`calmo/tokens.py#shipped_colours`): with the factory accent in the light and dark variants, and with their own `acc` in the high-contrast ones, which draw no preset; the stylesheets and the toolkit's generated theme take their palettes from the same function, and a test compares the measured rows with `generated/sal.rs`.
   - A lint of the shell's CSS templates and hand-written CSS fails on any length in `px` that does not come from a token, and on any font size in `px`.
   - A test compares every `transition` and animation duration in the shell's CSS with the `[motion]` tokens.
   - GTK's own parser reads the generated CSS; a warning fails the build, as SH5 already requires.
@@ -325,7 +325,7 @@ Revision 3 adds three steps for the toolkit (proposed, revision 3). For the GTK 
 ## 5. Acceptance criteria
 
 - **In CI:**
-  - The contrast check passes for the four variants, the nine presets and the hue sweep of VL11.
+  - The contrast check passes for the four variants as they ship (VL11, amended 2026-12-13), the nine presets and the hue sweep of VL11.
   - The CSS lint and the motion test pass.
   - The generated CSS parses without warnings under GTK.
   - `org.athanor.desktop.appearance` compiles and installs in the image, with `reduce-transparency` (proposed, revision 3).

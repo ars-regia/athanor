@@ -286,10 +286,10 @@ pub const DARK: Palette = Palette {
     warn_bg: [74, 56, 18, 255],
 };
 
-/// The light-hc variant, with the factory accent.
+/// The light-hc variant, with its own accent.
 pub const LIGHT_HC: Palette = Palette {
-    acc: [145, 65, 172, 255],
-    acc_fg: [145, 65, 172, 255],
+    acc: [119, 53, 141, 255],
+    acc_fg: [119, 53, 141, 255],
     acc_ink: [255, 255, 255, 255],
     acc_soft: [241, 229, 245, 255],
     acc_soft_ink: [100, 45, 118, 255],
@@ -320,11 +320,11 @@ pub const LIGHT_HC: Palette = Palette {
     warn_bg: [253, 240, 210, 255],
 };
 
-/// The dark-hc variant, with the factory accent.
+/// The dark-hc variant, with its own accent.
 pub const DARK_HC: Palette = Palette {
-    acc: [145, 65, 172, 255],
-    acc_fg: [167, 87, 195, 255],
-    acc_ink: [255, 255, 255, 255],
+    acc: [225, 177, 241, 255],
+    acc_fg: [225, 177, 241, 255],
+    acc_ink: [32, 13, 38, 255],
     acc_soft: [80, 38, 94, 255],
     acc_soft_ink: [242, 205, 254, 255],
     bad: [255, 167, 157, 255],
