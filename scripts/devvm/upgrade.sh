@@ -45,10 +45,12 @@ else
   guest_ssh sudo systemd-run --quiet --on-active=2 systemctl reboot
   echo "rebooting; waiting for the new boot"
   # A new boot_id, not any answer: the old boot keeps answering while ostree finalizes the
-  # deployment on the way down. Until the guest is back, every attempt fails by design.
+  # deployment on the way down. Until the guest is back every attempt fails by design: their
+  # errors go to STATE/upgrade-wait.log, read it when the wait times out.
+  : > "$STATE/upgrade-wait.log"
   deadline=$((SECONDS + 600))
-  until now=$(guest_ssh -q cat /proc/sys/kernel/random/boot_id 2> /dev/null) && [[ $now != "$boot" ]]; do
-    ((SECONDS < deadline)) || die "the guest did not come back on a new boot within 10 minutes"
+  until now=$(guest_ssh -q cat /proc/sys/kernel/random/boot_id 2>> "$STATE/upgrade-wait.log") && [[ $now != "$boot" ]]; do
+    ((SECONDS < deadline)) || die "the guest did not come back on a new boot within 10 minutes (ssh errors in $STATE/upgrade-wait.log)"
     sleep 2
   done
   # :latest may have moved during the pull: the guest then booted the newer digest.
