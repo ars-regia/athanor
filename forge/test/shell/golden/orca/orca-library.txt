@@ -3,10 +3,12 @@ Search applications entry
 opens popup
 Applications List with 2 items
 CC Window
+Installed by you
 tab
 Views List with 3 items
 All
 tab
 Applications List with 2 items
 CC Window
+Installed by you
 Screen reader off.
