@@ -617,10 +617,14 @@ def sample(pid):
 def memory_max():
     """The MemoryMax= of the lock's unit in the tree, in bytes (systemd's K, M and G are powers
     of 1024)."""
-    found = re.findall(r"^MemoryMax=(\d+)([KMG]?)$", UNIT.read_text(), re.MULTILINE)
-    if len(found) != 1:
-        fail(f"{UNIT} has {len(found)} MemoryMax= lines of the form <n>[K|M|G], not one")
-    number, suffix = found[0]
+    # Every MemoryMax= line counts: systemd applies the last, whatever its form.
+    lines = re.findall(r"^MemoryMax=.*$", UNIT.read_text(), re.MULTILINE)
+    if len(lines) != 1:
+        fail(f"{UNIT} has {len(lines)} MemoryMax= lines, not one")
+    found = re.fullmatch(r"MemoryMax=(\d+)([KMG]?)", lines[0])
+    if found is None:
+        fail(f"{UNIT}: {lines[0]!r} is not MemoryMax=<n>[K|M|G]")
+    number, suffix = found.groups()
     return int(number) * 1024 ** " KMG".index(suffix or " ")
 
 
