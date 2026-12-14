@@ -863,6 +863,7 @@ name = "athanor-settings-core"
 version = "1.0.0"
 dependencies = [
  "athanor-i18n",
+ "athanor-sulphur-client",
 ]
 
 [[package]]
