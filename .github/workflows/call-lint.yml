@@ -79,7 +79,7 @@ jobs:
           python3 -B forge/test/iso/test_report.py
 
       # scripts/tests and the forge suites ran one class after another and took 5 to 7 of the
-      # job's 10 minutes (#1584); their classes run in parallel, as system/tests' do (#790).
+      # job's budget, then 10 minutes (#1584); their classes run in parallel, as system/tests' do (#790).
       - name: Repository scripts (unit tests)
         run: python3 -B scripts/ci/unittest_parallel.py scripts/tests 4
 
