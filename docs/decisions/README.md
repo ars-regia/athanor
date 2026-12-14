@@ -216,7 +216,7 @@ confirmed by the status of ADR-Y.
 | ADR-0095 | 0095 | [Specifications, review batches 2 and 3, approved](0095-specs-review-batches-2-3.md) | amended by ADR-0103 | kernel, session, security, storage, desktop |
 | ADR-0096 | 0096 | [Kernel artefacts are signed with the project key, not the workflow's OIDC identity](0096-kernel-artefacts-project-key.md) | amended by ADR-0098 | security, pipeline |
 | ADR-0097 | 0097 | [Component owners, 1.0 execution control, the Firefox switch and one process per surface](0097-owners-execution-firefox-processes.md) | amended by ADR-0148 | security, kernel, shell, apps, governance |
-| ADR-0098 | 0098 | [Update delivery, CI and operations decisions (batch 4)](0098-update-delivery-ci-operations-batch-4.md) | amended by ADR-0103, ADR-0104, ADR-0107, ADR-0114, ADR-0125 | update, build, signing, process |
+| ADR-0098 | 0098 | [Update delivery, CI and operations decisions (batch 4)](0098-update-delivery-ci-operations-batch-4.md) | amended by ADR-0103, ADR-0104, ADR-0107, ADR-0114, ADR-0125, ADR-0155 | update, build, signing, process |
 | ADR-0099 | 0099 | [Desktop specs review (batch 4): accessibility, overview, visual language](0099-desktop-specs-batch-4.md) | amended by ADR-0124 | shell, session, security, desktop |
 | ADR-0100 | 0100 | [Notification center revision 2: battery notices in the session daemon](0100-notification-center-rev2.md) | accepted | shell, session, desktop |
 | ADR-0101 | 0101 | [One backup mechanism: athanor-backup, without athanor-timewarp](0101-backup-one-mechanism.md) | amended by ADR-0103 | software, backup |
@@ -226,7 +226,7 @@ confirmed by the status of ADR-Y.
 | ADR-0105 | 0105 | [Four releases before 1.0: chain, base, defences, surface](0105-releases-before-1-0.md) | amended by ADR-0112, ADR-0115, ADR-0121, ADR-0123, ADR-0128 | platform, build, signing, security, shell, docs, process |
 | ADR-0106 | 0106 | [Update chain decisions for release 0.3](0106-update-chain-decisions-2026-10-09.md) | amended by ADR-0115 | update, build, signing, security, kernel |
 | ADR-0107 | 0107 | [Code-owner review with unowned low-risk paths](0107-code-owner-review-with-unowned-paths.md) | accepted | process, security |
-| ADR-0108 | 0108 | [A GitHub App for the bump and merge bots, with a review-only bypass](0108-bots-github-app.md) | accepted | process, security, build |
+| ADR-0108 | 0108 | [A GitHub App for the bump and merge bots, with a review-only bypass](0108-bots-github-app.md) | amended by ADR-0157 | process, security, build |
 | ADR-0109 | 0109 | [Weekly kernel bumps](0109-weekly-kernel-bumps.md) | accepted | kernel, build, process |
 | ADR-0110 | 0110 | [Promote the pull request's kernel build to the release](0110-kernel-artifact-promotion.md) | amended by ADR-0143 | kernel, build, signing, process |
 | ADR-0111 | 0111 | [Approve pipeline revision 3 with its review fixes and four accepted risks](0111-pipeline-revision-3-approval.md) | accepted | build, signing, release, process |
@@ -244,7 +244,7 @@ confirmed by the status of ADR-Y.
 | ADR-0123 | 0123 | [Name the Fedora rebase release 0.10 and place rows 7 and 25 in it](0123-rebase-release-0-10-rows-7-and-25.md) | amended by ADR-0128, ADR-0132, ADR-0135 | process, docs, platform, security, update, shell |
 | ADR-0124 | 0124 | [Visual language revision 3: materials in tiers, the accent's measure, springs and the toolkit's surfaces](0124-visual-language-revision-3.md) | accepted | shell, accessibility |
 | ADR-0125 | 0125 | [A change of the Fedora base lands through a protected rebase integration branch](0125-rebase-integration-branches.md) | accepted | process, build, security |
-| ADR-0126 | 0126 | [The toolkit stays in this repository and is kept ready to leave it](0126-toolkit-ready-to-leave-the-repository.md) | amended by ADR-0134 | shell, process, security |
+| ADR-0126 | 0126 | [The toolkit stays in this repository and is kept ready to leave it](0126-toolkit-ready-to-leave-the-repository.md) | amended by ADR-0134, ADR-0155 | shell, process, security |
 | ADR-0127 | 0127 | [Settle the release attestation and the open details of security-class updates](0127-release-attestation-and-ut13-details.md) | accepted | update, security, build, release |
 | ADR-0128 | 0128 | [Move row 7 and image key 2 to 1.0, with a transitional release 0.11](0128-row-7-and-key-2-in-1-0.md) | accepted | process, docs, security, update, build |
 | ADR-0129 | 0129 | [Release 0.9 ships without screenshot and screen share](0129-capture-leaves-0-9.md) | accepted | process, docs, shell |
@@ -272,3 +272,7 @@ confirmed by the status of ADR-Y.
 | ADR-0151 | 0151 | [The empty own allow-list is the first target of 1.0, and the file manager, the keyring prompter and the work that gates no release move to 1.1](0151-own-allow-first-scope-of-1-0.md) | accepted | process, shell, apps, security, settings, docs |
 | ADR-0152 | 0152 | [The bump bot verifies the signature of an upstream base image before it pins the image's digest](0152-upstream-base-image-signatures.md) | amended by ADR-0153 | security, pipeline |
 | ADR-0153 | 0153 | [fedora:45 enters the builds at the digest of Fedora's release container, verified through its GPG-signed checksum](0153-fedora-base-image-release-checksum.md) | accepted | security, pipeline |
+| ADR-0154 | 0154 | [A Sal surface that replaces a COSMIC component in 1.0 is enabled once it has every register entry COSMIC offers](0154-cosmic-replacements-enabled-at-cosmic-parity.md) | accepted | shell, process, docs |
+| ADR-0155 | 0155 | [Release 1.0 ships from this repository; the fresh repository waits until after 1.0](0155-ship-1-0-from-this-repository.md) | accepted | process, security, build, signing |
+| ADR-0156 | 0156 | [Row 5 of the 1.0 plan accepts the documented workstation recovery while the github-release job is refused with HTTP 403](0156-release-row-5-accepts-the-workstation-recovery.md) | accepted | release, process, build |
+| ADR-0157 | 0157 | [athanor-bots is no longer a bypass actor of product-review: every bot merge waits for the maintainer's review](0157-bots-lose-the-review-bypass.md) | accepted | process, security, build |

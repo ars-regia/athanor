@@ -73,6 +73,9 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/lib/tmpfiles.d/athanor-flatpak.conf
 /usr/lib/systemd/system/athanor-flatpak-update.service
 /usr/lib/systemd/system/athanor-flatpak-update.timer
+/usr/lib/systemd/user/athanor-flatpak-update-user.service
+/usr/lib/systemd/user/athanor-flatpak-update-user.timer
+/usr/lib/systemd/user-preset/80-athanor-system-config.preset
 /usr/share/flatpak/remotes.d/flathub.flatpakrepo
 %dir /usr/lib/systemd/system/greetd.service.d
 /usr/lib/systemd/system/greetd.service.d/10-athanor-wantedby.conf
@@ -94,6 +97,11 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %config(noreplace) %attr(0600,root,root) /etc/usbguard/rules.d/10-athanor-baseline.conf
 
 %changelog
+* Sun Dec 13 2026 Athanor Forge <forge@athanor.os> - 1.0.0-77
+- Ships athanor-flatpak-update-user.timer and its service, enabled for every user by a user
+  preset (doc_software.md, SW15, #1646). The service runs athanor-flatpak-update --user, which
+  skips a metered connection as the system run does; the script defaults to --system.
+
 * Wed Nov 04 2026 Athanor Forge <forge@athanor.os> - 1.0.0-76
 - Fedora 45 base: the release takes the fc45 dist tag, and the cosmic-comp requirement names
   Athanor's fc45 build, which Fedora's own 1.11.0-2.fc45 does not satisfy.

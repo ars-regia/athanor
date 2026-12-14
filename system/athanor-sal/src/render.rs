@@ -12,7 +12,7 @@ use parley::{Layout, PositionedLayoutItem};
 use vello_cpu::kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Shape, Stroke};
 use vello_cpu::peniko::{Color, FontData, Gradient, ImageSampler};
 use std::sync::Arc;
-use vello_cpu::{Glyph, Image, ImageSource, Pixmap, RenderContext};
+use vello_cpu::{Glyph, Image, ImageSource, Pixmap, PixmapMut, RenderContext};
 
 /// The error of drawing and of the GPU renderer: any error that can cross threads.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -524,13 +524,26 @@ fn zoom(image: (u32, u32), buffer: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
 /// Lays the window out and draws it with vello_cpu at `scale` physical pixels per logical pixel.
 pub fn render(ui: &mut Ui, scale: f32) -> Result<Pixmap, Error> {
     let (width, height) = layout(ui, scale)?;
-    let mut ctx = RenderContext::new(width, height);
+    let mut pixmap = Pixmap::new(width, height);
+    draw_laid_out(ui, scale, &mut pixmap)?;
+    Ok(pixmap)
+}
+
+/// Draws the window, laid out at `scale` by [`layout`], into `target` of the size [`layout`]
+/// returned, in premultiplied RGBA: every pixel is written, so what `target` held before never
+/// shows through. The driver draws so into a reused `wl_shm` buffer, [`render`] into a new pixmap.
+pub(crate) fn draw_laid_out<'a>(
+    ui: &mut Ui,
+    scale: f32,
+    target: impl Into<PixmapMut<'a>>,
+) -> Result<(), Error> {
+    let target = target.into();
+    let mut ctx = RenderContext::new(target.width(), target.height());
     let mut resources = vello_cpu::Resources::new();
     paint(ui, scale, &mut ctx, &mut resources)?;
     ctx.flush();
-    let mut pixmap = Pixmap::new(width, height);
-    ctx.render(&mut pixmap, &mut resources);
-    Ok(pixmap)
+    ctx.render(target, &mut resources);
+    Ok(())
 }
 
 /// [`render`] for a window laid out at `size` logical pixels, as the driver lays out one that
@@ -642,7 +655,40 @@ pub fn paint<C: Canvas>(
             | Kind::Group(_)
             | Kind::Alert(_)
             | Kind::Menu
+            | Kind::TimeEntry(_)
             | Kind::Scroll { .. } => {}
+            // A spin button as GTK4 draws one: the field's view with its border, the value at
+            // its start, and the − and + in squares at its end, each behind a line.
+            Kind::TimeField(_) => {
+                ctx.set_paint(color(t.view));
+                ctx.fill_path(&rounded(r, 0.0, t.radius));
+                ctx.set_paint(color(t.border));
+                ctx.set_stroke(Stroke::new(1.0));
+                ctx.stroke_path(&rounded(r, -0.5, t.radius));
+                if let Some(layout) = &widget.text {
+                    let at = (r.x + t.padding, r.y + (r.h - layout.height()) / 2.0);
+                    draw_text(ctx, resources, layout, at, t.text)?;
+                }
+                let side = f64::from(r.h);
+                let (top, bottom) = (f64::from(r.y), f64::from(r.bottom()));
+                let arm = f64::from(t.font_size) * 0.35;
+                let cy = f64::from(r.y + r.h / 2.0);
+                for n in [2.0, 1.0] {
+                    let left = f64::from(r.x + r.w) - n * side;
+                    ctx.set_paint(color(t.border));
+                    ctx.fill_rect(&Rect::new(left, top + 1.0, left + 1.0, bottom - 1.0));
+                    let cx = left + side / 2.0;
+                    let mut lines = vec![Line::new((cx - arm, cy), (cx + arm, cy))];
+                    if n == 1.0 {
+                        lines.push(Line::new((cx, cy - arm), (cx, cy + arm)));
+                    }
+                    ctx.set_paint(color(t.text));
+                    ctx.set_stroke(Stroke::new(1.5));
+                    for line in lines {
+                        ctx.stroke_path(&line.to_path(0.1));
+                    }
+                }
+            }
             // A line under its heading, as GTK's header border.
             Kind::Calendar(_) => {
                 if let Some(h) = heading {

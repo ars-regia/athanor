@@ -1,8 +1,17 @@
 #!/usr/bin/bash
-# Update the system Flatpak applications (doc_software.md, decision 6 (i), SW15).
+# Update the system or the user's Flatpak applications (doc_software.md, decision 6 (i), SW15).
+# Usage: athanor-flatpak-update [--system|--user]; the default is the system installation.
 # Skips the run when NetworkManager reports a metered connection (doc_update_trust.md, UT12).
 # NetworkManager not answering is not a reason to skip: the run goes on, and says so.
 set -euo pipefail
+
+case "${1---system}" in
+--system | --user) scope=${1---system} ;;
+*)
+    echo "usage: athanor-flatpak-update [--system|--user]" >&2
+    exit 2
+    ;;
+esac
 
 if reply=$(busctl --system get-property org.freedesktop.NetworkManager \
     /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Metered); then
@@ -16,4 +25,4 @@ else
     echo "<4>NetworkManager did not answer the Metered query: updating anyway."
 fi
 
-exec flatpak update --system --noninteractive --assumeyes
+exec flatpak update "$scope" --noninteractive --assumeyes

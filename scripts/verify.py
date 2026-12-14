@@ -5779,6 +5779,8 @@ SESSION_TARGET = "athanor-session.target"
 NOT_SESSION_UNITS = {
     "athanor-launcher-rates.service": "the launcher's exchange-rate job, started by its timer",
     "athanor-state-migrate.service": "the move of a linked state directory out of the configuration directory, under basic.target of the user manager and before every unit of a session (doc_session.md, SN3, #1380)",
+    "athanor-flatpak-update-user.service": "the daily update of the user's Flatpak installation, started by its timer (doc_software.md, SW15, #1646)",
+    "athanor-flatpak-update-user.timer": "the timer of that update, under timers.target, enabled by a user preset",
     "athanor-launcher-rates.timer": "the launcher's exchange-rate timer, under timers.target",
     "athanor-wallpaper-decode.socket": "the wallpaper decoder's static socket, wanted by athanor-wallpaper.service (doc_session_daemons.md, SD17)",
     "athanor-wallpaper-decode@.service": "the wallpaper decoder, one instance per connection to its socket",

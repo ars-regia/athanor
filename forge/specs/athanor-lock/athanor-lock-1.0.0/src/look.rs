@@ -1,16 +1,16 @@
 //! How the lock looks (doc_lock_and_prompts.md, LP6, LP14): one of Calmo's four variants, read
 //! from the user's `color-scheme` and `high-contrast` at start and again at each lock (LP14,
-//! amended 2026-12-12), always with the factory accent, so a trusted surface never changes with
-//! a preference an application can read; and the hearth under it, drawn by Sal from Calmo's
-//! numbers (`generate.py`'s `hearth_rows`), or the variant's flat background in high contrast,
-//! where nothing decorative stands behind the text.
+//! amended 2026-12-12), always with the factory accent, or the variant's own in high contrast
+//! (#1911), so a trusted surface never changes with a preference an application can read; and
+//! the hearth under it, drawn by Sal from Calmo's numbers (`generate.py`'s `hearth_rows`), or the
+//! variant's flat background in high contrast, where nothing decorative stands behind the text.
 
 use athanor_sal::{Backdrop, Rgba, Symbolic, Theme};
 use athanor_style::appearance::Appearance;
 use athanor_style::sal::{self, hearth, Palette};
 use athanor_style::variant::Variant;
 
-/// Calmo's colours for `variant`, with the factory accent.
+/// Calmo's colours for `variant`: the factory accent, or high contrast's own.
 pub fn palette(variant: Variant) -> Palette {
     sal::palette(&Appearance {
         dark: variant.is_dark(),
@@ -140,8 +140,8 @@ mod tests {
                 accent: Accent::Green,
                 ..Appearance::default()
             };
-            // High contrast has one accent, whatever the user chose: there the test shows only
-            // that the lock's is the factory's.
+            // High contrast has one accent, the variant's own, whatever the user chose: there
+            // the test shows only that the lock draws it.
             if !variant.is_high_contrast() {
                 assert_ne!(
                     sal::palette(&chosen).acc,
