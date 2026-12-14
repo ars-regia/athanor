@@ -90,6 +90,10 @@ pub trait Compositor {
     /// Asks the compositor for layout group `group`. It never fails: without the manager or a
     /// keyboard nothing is sent, and the compositor ignores a group it cannot set (LP14).
     fn set_group(&mut self, group: u32);
+    /// Whether the compositor announced `ext_session_lock_manager_v1` to the lock
+    /// (`Shell::offers`): athanor-sulphur announces it only to the client its allow-list grants
+    /// it (LP3).
+    fn offers_session_lock(&self) -> bool;
 }
 
 /// The widgets of one lock surface.
@@ -265,6 +269,9 @@ pub struct Screen<S> {
     notice: String,
     /// A refused lock was logged since the last lock that held.
     refused_logged: bool,
+    /// Whether readiness was decided, at the first inhibitor logind gave: `READY=1` sent, or
+    /// withheld for a compositor that offers no session lock (doc_session.md, SN4).
+    readiness: Option<bool>,
 }
 
 impl<S: Copy + Eq> Screen<S> {
@@ -310,6 +317,7 @@ impl<S: Copy + Eq> Screen<S> {
             deadline: None,
             notice: String::new(),
             refused_logged: false,
+            readiness: None,
         }
     }
 
@@ -330,6 +338,7 @@ impl<S: Copy + Eq> Screen<S> {
                 }
             }
             Report::Ready { .. } => shell.fail("logind: a second Ready".into()),
+            Report::Inhibiting => self.inhibiting(shell),
             Report::Event(event) => self.handle(shell, event),
             Report::PowerRefused(power) => self.show_notice(shell, &card::refused(power)),
             Report::Seal(badge) => {
@@ -350,6 +359,33 @@ impl<S: Copy + Eq> Screen<S> {
                     }
                 }
             }
+        }
+    }
+
+    /// Whether readiness was decided, and how: `Some(true)` once `READY=1` was sent.
+    pub fn readiness(&self) -> Option<bool> {
+        self.readiness
+    }
+
+    /// logind gave the sleep inhibitor. At the first, the lock can lock: logind found its
+    /// session (`Report::Ready` came first), it holds the inhibitor, and the compositor offers
+    /// it the session lock, read once, since the compositor announces its globals to a client
+    /// once it admits it. It then tells systemd it is ready, once (doc_session.md, SN4); the
+    /// inhibitor taken again after each sleep sends nothing more. Without the global it never
+    /// gets ready, logs why at err, and runs on: systemd's start timeout ends this start and the
+    /// unit's restart tries again.
+    fn inhibiting<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        if self.readiness.is_some() {
+            return;
+        }
+        let offered = shell.offers_session_lock();
+        self.readiness = Some(offered);
+        if !offered {
+            eprintln!(
+                "<3>athanor-lock: the compositor offers no ext_session_lock_manager_v1 to this process: not ready, nothing can be locked (LP3)"
+            );
+        } else if let Err(error) = athanor_unit::notify::notify_ready() {
+            eprintln!("<3>athanor-lock: cannot send READY=1: {error}");
         }
     }
 
@@ -557,6 +593,9 @@ impl<S: Copy + Eq> Screen<S> {
 
     /// `Application::locked`.
     pub fn locked<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
+        // The compositor's confirmation, which the hint alone does not prove (LP3): the line the
+        // acceptance and the timing of LP15 read in the journal.
+        eprintln!("<5>athanor-lock: locked, the compositor shows the lock surfaces alone");
         self.refused_logged = false;
         self.handle(shell, Event::Locked);
         // For a screen reader, once the lock holds (LP6).
@@ -1085,6 +1124,10 @@ mod tests {
 
         fn set_group(&mut self, group: u32) {
             self.groups.push(group);
+        }
+
+        fn offers_session_lock(&self) -> bool {
+            !self.refuse_lock
         }
     }
 

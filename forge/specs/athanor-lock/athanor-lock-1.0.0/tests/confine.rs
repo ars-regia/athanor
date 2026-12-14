@@ -2,15 +2,15 @@
 //! without libtest's harness, whose `main` is the process's only thread: with a second thread
 //! alive the confinement is refused and nothing is applied; once that thread has gone it is
 //! applied, writes leave only the runtime directory, TCP and the abstract Unix sockets of the
-//! session are refused, path sockets stay open, and no core file can be written (D43). The
-//! process stays dumpable, for Sulphur to identify it at connect; `main.rs` tests the change
-//! after.
+//! session are refused, path sockets, the manager's notification socket among them, stay open,
+//! and no core file can be written (D43). The process stays dumpable, for Sulphur to identify it
+//! at connect; `main.rs` tests the change after.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,9 @@ fn main() {
             .expect("abstract name");
     let abstract_socket = UnixListener::bind_addr(&abstract_address).expect("abstract bind");
     let path_socket = UnixListener::bind(&socket).expect("path bind");
+    // The manager's notification socket, a path datagram socket, as the user manager's is.
+    let notify_path = base.join("notify.sock");
+    let notify = UnixDatagram::bind(&notify_path).expect("notify bind");
 
     // A second thread, as the logind thread started before the confinement would be.
     let (release, wait) = channel::<()>();
@@ -148,7 +151,15 @@ fn main() {
         UnixStream::connect(&socket).is_ok(),
         "path sockets, the buses' and Wayland's, stay open"
     );
-    drop((tcp, abstract_socket, path_socket));
+    // READY=1 and RESTART_RESET=1 still reach the manager (doc_session.md, SN4 and SN6).
+    UnixDatagram::unbound()
+        .expect("datagram")
+        .send_to(b"READY=1", &notify_path)
+        .expect("a datagram to a path socket stays open");
+    let mut buffer = [0u8; 16];
+    let read = notify.recv(&mut buffer).expect("recv");
+    assert_eq!(&buffer[..read], b"READY=1");
+    drop((tcp, abstract_socket, path_socket, notify));
     assert_eq!(
         getrlimit(Resource::RLIMIT_CORE).expect("getrlimit"),
         (0, 0),
