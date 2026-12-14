@@ -502,7 +502,16 @@ push_probes() {
 # seat_session USER: the user's session on seat0, the greeter's; empty with none. Not loginctl's
 # Display: with no graphical session logind elects an SSH login of the user as Display
 # (logind-user.c, elect_display_filter), and every guest_ssh is one.
-seat_session() { guest_ssh loginctl list-sessions --no-legend | awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }'; }
+# Only the active one: during a logout and a new sign-in the closing session is listed too.
+seat_session() {
+    local s
+    for s in $(guest_ssh loginctl list-sessions --no-legend | awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }'); do
+        if [[ $(guest_ssh loginctl show-session "$s" -p State --value) == active ]]; then
+            echo "$s"
+            return
+        fi
+    done
+}
 user_session() { seat_session "$USER_NAME"; }
 user_signed_in() { [[ -n $(user_session) ]]; }
 # scope_pid USER SESSION: a process of USER in the scope of SESSION.
