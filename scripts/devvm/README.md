@@ -99,7 +99,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   accessibility bus only while `org.a11y.Status IsEnabled` is true: `a11y_on [USER]` saves the
   bus's value once and sets it true, `a11y_restore [USER]` puts it back (nothing saved or the bus
   gone: nothing to do), and each script calls the second from its exit path. `USER` is the
-  account of the bus (`greetd` for the greeter's); empty is the SSH user. No script sets the
+  account of the bus (`greetd` for the greeter's); empty is the SSH user. No script of `scripts/devvm` sets the
   property any other way. A run killed with SIGKILL leaves it true until the guest reboots.
 - `layout-acceptance.sh [stage...]` deploys the stage 1c layout crates from
   `.scratch/shell-rig/bin` (build them with `forge/test/shell/rig.sh build-layout`) and runs

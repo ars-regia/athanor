@@ -185,8 +185,8 @@ guest_put() { # guest_put PATH
 mark() { guest_ssh "mkdir -p $STATE_DIR && touch $STATE_DIR/$1"; }
 # The toolkit's accessibility tree (AccessKit) is built only while the accessibility bus says
 # it is enabled, as when a screen reader runs; GTK's was always there. The stages read the
-# tree, so every run but a lone cleanup turns it on (a11y-bus.sh), and cleanup puts it back
-# whatever ends the run.
+# tree, so every run but a lone cleanup turns it on (a11y-bus.sh), and cleanup puts it back to
+# what the run found. A run killed before its cleanup leaves it on: the saved value dies with it.
 require_a11y() { a11y_on || fail "the accessibility bus cannot be enabled"; }
 marked() { guest_ssh "test -e $STATE_DIR/$1"; }
 
