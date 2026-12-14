@@ -5888,6 +5888,8 @@ mod tests {
         let (event_loop, conn, registry, thread) = driver_on(&[("wl_shm", 1)])?;
         let queue = conn.new_event_queue::<Formats>();
         let qh = queue.handle();
+        assert!(globals::offers(&registry, "wl_shm"));
+        assert!(!globals::offers(&registry, "wl_seat"));
         let seat = globals::bind::<wl_seat::WlSeat, _, _>(&registry, &qh, 1..=1, ());
         assert!(matches!(seat, Err(BindError::NotPresent)), "{seat:?}");
         let above = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 2..=2, ());
