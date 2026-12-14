@@ -8,7 +8,8 @@
 # left as it is.
 #
 # --save keeps the upgraded disk as STATE/upgraded.qcow2, for `reset.sh --upgraded`: the guest
-# is powered off, the disk saved and the VM started again on a fresh overlay of it.
+# is powered off, the disk saved and the VM started again on a fresh overlay of it. Everything
+# on the disk is saved, a deploy.sh change included: run it on a guest just reset.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -23,9 +24,13 @@ case ${1:-} in
 esac
 
 booted() { guest_ssh sudo bootc status --format json | jq -r .status.booted.image.imageDigest; }
+# A fresh install boots the same digest from the run-id tag create.sh pinned: it must follow
+# :latest too, or the signed origin of the channel is never recorded.
+follows() { guest_ssh sudo bootc status --format json | jq -r .spec.image.image; }
+latest() { skopeo inspect --format '{{.Digest}}' "docker://$SYSTEM_IMAGE:latest"; }
 
-want=$(skopeo inspect --format '{{.Digest}}' "docker://$SYSTEM_IMAGE:latest")
-if [[ $(booted) == "$want" ]]; then
+want=$(latest)
+if [[ $(booted) == "$want" && $(follows) == "$SYSTEM_IMAGE:latest" ]]; then
   echo "already on $SYSTEM_IMAGE:latest ($want)"
 else
   # Verified against the project key, with the signed origin recorded, as a shipped install
@@ -46,8 +51,10 @@ else
     ((SECONDS < deadline)) || die "the guest did not come back on a new boot within 10 minutes"
     sleep 2
   done
+  # :latest may have moved during the pull: the guest then booted the newer digest.
   got=$(booted)
-  [[ $got == "$want" ]] || die "the guest booted $got, not $want"
+  [[ $got == "$want" || $got == "$(latest)" ]] || die "the guest booted $got, neither $want nor :latest"
+  want=$got
   echo "up on $SYSTEM_IMAGE:latest ($want)"
 fi
 
@@ -62,8 +69,13 @@ for _ in $(seq 60); do
   sleep 2
 done
 ! systemctl --user -q is-active "$UNIT" || die "the guest did not power off within 2 minutes"
-# Only the changes over base.qcow2, whether dev.qcow2 sits on base.qcow2 or on an older
-# upgraded.qcow2. Each file is written beside its name and renamed, the digest last.
+[[ -f $STATE/known_hosts ]] || die "$STATE/known_hosts missing: the saved disk would have no host key to trust"
+# convert -B copies only the top layer: a dev.qcow2 on an older upgraded.qcow2 is first rebased
+# onto base.qcow2 (a safe rebase, which copies that layer's clusters into dev.qcow2).
+if [[ $(qemu-img info --output=json "$STATE/dev.qcow2" | jq -r '."backing-filename"') != "$STATE/base.qcow2" ]]; then
+  qemu-img rebase -f qcow2 -b "$STATE/base.qcow2" -F qcow2 "$STATE/dev.qcow2"
+fi
+# The changes over base.qcow2. Each file is written beside its name and renamed, the digest last.
 qemu-img convert -O qcow2 -B "$STATE/base.qcow2" -F qcow2 "$STATE/dev.qcow2" "$STATE/upgraded.qcow2.new"
 install -m 0644 "$STATE/dev-vars.fd" "$STATE/upgraded-vars.fd.new"
 install -m 0600 "$STATE/known_hosts" "$STATE/upgraded-known_hosts.new"
@@ -73,5 +85,5 @@ mv "$STATE/upgraded-known_hosts.new" "$STATE/upgraded-known_hosts"
 echo "$want" > "$STATE/upgraded.digest.new"
 mv "$STATE/upgraded.digest.new" "$STATE/upgraded.digest"
 echo "saved upgraded.qcow2 for $want"
-"$HERE/reset.sh" --upgraded
+"$HERE/reset.sh" --saved
 "$HERE/start.sh"
