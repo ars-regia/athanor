@@ -4,7 +4,7 @@ Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture
 # D-Bus-activated through os.athanor.Overview1 (doc_overview.md OV2), so the program never runs
 # outside its unit. Nothing calls it and no preset enables it until the indicator and the hot
 # corner come (#1587); until then it is reached by hand with gdbus.
-After=graphical-session.target athanor-desktop.service
+After=graphical-session.target athanor-desktop.service athanor-lock.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
 # The overview counts its own failures and stays off after five in ten minutes (doc_shell.md,

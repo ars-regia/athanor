@@ -1,7 +1,7 @@
 [Unit]
 Description=Athanor dock
 # Enabled for every user by /usr/lib/systemd/user-preset/80-athanor-dock.preset.
-After=graphical-session.target athanor-desktop.service
+After=graphical-session.target athanor-desktop.service athanor-lock.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
 # The dock counts its own failures and falls back to the vendor layout after five in ten
