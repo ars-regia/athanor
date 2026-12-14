@@ -137,17 +137,21 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   restricted socket in a transient unit, a `Terminal=true` entry through `xdg-terminal-exec`,
   and the three COSMIC openers, cold and warm. Screenshots land in
   `.scratch/compositor-acceptance/`; look at the openers' ones.
-- `lock-acceptance.sh [stage...]` checks the session lock and the polkit agent of release 0.9
-  on the image as installed (ADR-0115, `docs/spikes/lock-and-polkit-agent-0-9.md`): the sleep
-  inhibitor, `loginctl lock-session`, a wrong password (seen in PAM's journal line) and a
-  right one, a locker killed while locked that leaves the session locked and comes back, the
-  idle lock, `pkexec true` answered in cosmic-osd's dialog with the user's pam_faillock tally
+- `lock-acceptance.sh [stage...]` checks the session lock of LP18 step 3,
+  `athanor-lock.service`, and the polkit agent of release 0.9 on the image as installed
+  (`doc_lock_and_prompts.md`, ADR-0115): the unit and its presets, the sleep inhibitor,
+  `loginctl lock-session` and Super+Escape, a wrong password (seen in PAM's journal line) and a
+  right one over athanor-unlockd's socket, the four style variants, logind's Unlock, ten
+  crashes while locked, a stop and a start, refused peers of the helper, the idle lock, no
+  typed password in the journals and no core dump, the compositor's grants (after
+  `debug-on` and a new sign-in), `pkexec true` answered in cosmic-osd's dialog with the user's pam_faillock tally
   present, and six cancelled prompts that must record no failure (the stage refuses to start
   within two failures of `deny=`, so it never locks the account). Before each cancel it
   checks only that a helper is alive, 2 s after the prompt opened: no state or log line shows
-  that the helper is asking for the password. "Locked" is cosmic-greeter's
-  marker file, the locker's intent: cosmic-comp exposes no lock state, so the screenshots in
-  `.scratch/lock-acceptance/` are the only check of what the compositor draws; look at them.
+  that the helper is asking for the password. "Locked" is logind's LockedHint, which the lock
+  sets at the request, and the lock's `locked` journal line, which it logs when the compositor
+  confirms the lock; the screenshots in `.scratch/lock-acceptance/` are the only check of what
+  the compositor draws; look at them. `lockout` (about 12 min) runs only when named.
   The login creates the tally, so `polkit` fails on images built before #445 merged
   (#144), and `cancel` fails until #447 is fixed. `lock-acceptance.sh polkit` is the polkit
   criterion of #144. Log in at the greeter first.
