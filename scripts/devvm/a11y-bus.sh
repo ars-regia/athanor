@@ -14,7 +14,8 @@
 # user, the session user of the dock and launcher scripts. Each USER keeps its own saved value, in a file of a per-run
 # directory, so a probe run in a subshell (`x=$(probe tree)`, `probe tree | jq`) saves and restores
 # the same value as the script.
-A11Y_DIR=$(mktemp -u -d "${TMPDIR:-/tmp}/a11y-bus.XXXXXX")
+# Made here, not at the first a11y_on: a probe in a subshell must find the same directory.
+A11Y_DIR=$(mktemp -d "${TMPDIR:-/tmp}/a11y-bus.XXXXXX")
 
 # a11y_ctl USER get | a11y_ctl USER set true|false
 a11y_ctl() {
@@ -23,17 +24,23 @@ a11y_ctl() {
     guest_ssh "${as}env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u $who)/bus busctl --user $2-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled${3:+ b $3}"
 }
 
-# Whether USER has no bus socket in the guest: its session is over.
-a11y_gone() { guest_ssh "test ! -S /run/user/\$(id -u ${1:-})/bus"; }
+# Whether USER has no bus socket in the guest: its session is over. /run/user/UID is 0700, so
+# the test runs as the bus's owner, as a11y_ctl does.
+a11y_gone() {
+    local who=${1:-} as=''
+    [[ -z $who ]] || as="sudo -u $who "
+    guest_ssh "${as}test ! -S /run/user/\$(id -u $who)/bus"
+}
 
 a11y_on() {
     local file="$A11Y_DIR/${1:-session}" was
     if [[ ! -d $A11Y_DIR ]]; then
-        mkdir -m 700 "$A11Y_DIR"
+        mkdir -m 700 "$A11Y_DIR" || return 1
     fi
     if [[ ! -e $file ]]; then
         was=$(a11y_ctl "${1:-}" get) || return 1
-        echo "$was" > "$file"
+        [[ $was == "b true" || $was == "b false" ]] || return 1
+        echo "$was" > "$file" || return 1
     fi
     a11y_ctl "${1:-}" set true
 }
@@ -45,6 +52,7 @@ a11y_restore() {
     fi
     if ! a11y_gone "${1:-}"; then
         was=$(< "$file")
+        [[ $was == "b true" || $was == "b false" ]] || return 1
         a11y_ctl "${1:-}" set "${was#b }" || return 1
     fi
     rm -f "$file"
