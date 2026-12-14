@@ -13,6 +13,7 @@ const SYSTEM_FLATPAK_APPLICATIONS: &str = "/var/lib/flatpak/exports/share/applic
 /// Below the user's data directory: where the user installation exports them.
 const USER_FLATPAK_APPLICATIONS: &str = "flatpak/exports/share/applications";
 
+/// Where a desktop entry lives, which decides where its application comes from.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Provenance {
     /// The entry is under the image's data directory.
@@ -46,12 +47,17 @@ pub fn provenance(path: &Path, x_flatpak: Option<&str>, data_home: &Path) -> Pro
     }
 }
 
+/// A Flatpak application's remote and version, as `flatpak list` gives them.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Origin {
+    /// The remote it was installed from, such as `flathub`.
     pub remote: String,
+    /// Its version, when the application declares one.
     pub version: Option<String>,
 }
 
+/// The origin of `app_id` in `listing`, the output of
+/// `flatpak list --app --columns=application,origin,version`; `None` when it is not listed.
 pub fn flatpak_origin(listing: &str, app_id: &str) -> Option<Origin> {
     listing.lines().find_map(|line| {
         let mut fields = line.split('\t');

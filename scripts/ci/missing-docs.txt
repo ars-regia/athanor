@@ -22,7 +22,7 @@ athanor-osd 61
 athanor-overview 0
 athanor-polkit-agent 17
 athanor-portal 33
-athanor-preview 43
+athanor-preview 38
 athanor-sal 0
 athanor-search 103
 athanor-services 206

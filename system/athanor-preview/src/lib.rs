@@ -3,7 +3,6 @@
 //! Every string from outside is cut through athanor-unit::text and is plain text, never markup;
 //! no untrusted file is decoded in this process.
 
-pub mod origin;
 pub mod render;
 pub mod text;
 
@@ -13,6 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use athanor_search::calc::Calc;
+use athanor_search::origin;
 use athanor_unit::text::{line, lines, BODY_CHARS, NAME_CHARS, SUMMARY_CHARS};
 use gio::prelude::*;
 

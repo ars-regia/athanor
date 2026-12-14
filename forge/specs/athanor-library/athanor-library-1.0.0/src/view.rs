@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use athanor_preview::origin::{self as provenance, Provenance};
 use athanor_search::apps::{self, Entry};
 use athanor_search::item::Group as Section;
+use athanor_search::origin::{self as provenance, Provenance};
 use athanor_search::rank::Ranker;
 use athanor_search::usage::Usage;
 
@@ -35,6 +35,7 @@ pub const CATEGORIES: [&str; 11] = [
 pub struct App {
     pub entry: Entry,
     pub categories: Vec<String>,
+    /// Where its desktop entry comes from, which its tile names (F-launcher-33).
     pub origin: Origin,
 }
 
