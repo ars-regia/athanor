@@ -43,7 +43,8 @@
 #              locks; the password unlocks each time
 #   dock       item 10 and question 11: a press on the dock's pinned, running entry, and
 #              Ctrl+Alt+Tab to the dock then Enter on it, each activate its window from under
-#              another, the dock's journal under WAYLAND_DEBUG=1 holding an `activate` of
+#              another, the dock's journal under WAYLAND_DEBUG=1 (set in the manager's
+#              environment: a drop-in would void the dock's grants) holding an `activate` of
 #              athanor_toplevel_actions_v1 for each
 #   activation doc_bar.md BR2.4 (#1878): with lingering and another window active, the dock's
 #              entry of a pinned application that is not running, reached by Ctrl+Alt+Tab and
@@ -140,7 +141,7 @@ STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
 DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' USR_STRIPPED='' IDLE_SET=''
-FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET=''
+FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET=''
 # The unit launch_c started last.
 LAUNCHED=''
 # Set by sign_in: the guest's second, and this host's $SECONDS, at the password's Enter.
@@ -182,6 +183,10 @@ finish() {
                 fi
             done
         fi
+    fi
+    if [[ -n $DEBUG_ENV_SET ]] && user_up; then
+        in_session systemctl --user unset-environment WAYLAND_DEBUG ||
+            echo "NOT RESTORED: WAYLAND_DEBUG is still set in $USER_NAME's user manager"
     fi
     if [[ -n $FAVORITES_SAVED ]]; then
         favorites_restored || echo "NOT RESTORED: $FAVORITES ($FAVORITES_SAVED by the dock stage)"
@@ -639,10 +644,19 @@ stage_lock() {
     ended 60 "$SECONDS"
 }
 
-# Brings the window of APP_B on top of APP_A's, which is then not active.
-b_on_top() {
-    in_session systemctl --user stop "$WINDOW_UNIT-b"
+# Leaves APP_B's window active and APP_A's under it. A window opened without an activation
+# token does not take the focus from another (handlers::place), so no window may hold it
+# when APP_B opens, and APP_A opens after it: the order a user cannot tell from the other.
+a_under_b() {
+    local unit
+    for unit in "$WINDOW_UNIT-a" "$WINDOW_UNIT-b"; do
+        if is_active "$unit"; then
+            in_session systemctl --user stop "$unit"
+        fi
+    done
     window_up "$APP_B" "$WINDOW_UNIT-b"
+    app_active "$APP_B" || fail "$APP_B is not active"
+    window_up "$APP_A" "$WINDOW_UNIT-a"
     ! app_active "$APP_A" || fail "$APP_A is active under $APP_B"
 }
 
@@ -678,8 +692,10 @@ dock_focus() { # dock_focus NAME
 
 stage_dock() {
     local entries=$HOME_DIR/.local/share/applications since pressed
-    drop_in athanor-dock.service $'[Service]\nEnvironment=WAYLAND_DEBUG=1'
     own_up
+    # The manager's environment, not a drop-in: Sulphur refuses a client whose unit has one.
+    in_session systemctl --user set-environment WAYLAND_DEBUG=1
+    DEBUG_ENV_SET=1
     if guest_ssh "sudo test -e $FAVORITES"; then
         in_session cp -p "$FAVORITES" "$FAVORITES.acceptance"
         FAVORITES_SAVED=moved
@@ -692,15 +708,13 @@ stage_dock() {
         "$APP_A" "$PROBE_DIR" "$APP_A" | in_session tee "$entries/$APP_A.desktop" > /dev/null
     printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_A" | in_session tee "$FAVORITES" > /dev/null
     in_session systemctl --user restart athanor-dock.service
-    window_up "$APP_A" "$WINDOW_UNIT-a"
-    window_up "$APP_B" "$WINDOW_UNIT-b"
-    ! app_active "$APP_A" || fail "$APP_A is active under $APP_B"
+    a_under_b
     since=$(now)
     in_session python3 - athanor-dock "$APP_A" < "$HERE/dock_press.py" || fail "no $APP_A button on the dock"
     wait_until 5 app_active "$APP_A" || fail "a press on the dock's running entry did not activate $APP_A"
     pressed=$(activations "$since")
     ((pressed >= 1)) || fail "the dock's log holds no activate on athanor_toplevel_actions_v1 for the press"
-    b_on_top
+    a_under_b
     dock_focus "$APP_A"
     type_keys @enter
     wait_until 5 app_active "$APP_A" || fail "Enter on the dock's running entry did not activate $APP_A"
@@ -709,9 +723,10 @@ stage_dock() {
     in_session rm -f "$entries/$APP_A.desktop"
     favorites_restored
     FAVORITES_SAVED=''
+    in_session systemctl --user unset-environment WAYLAND_DEBUG
+    DEBUG_ENV_SET=''
     log_out
     ended 60 "$SECONDS"
-    drop_in_removed athanor-dock.service
 }
 
 # The units the launch path started for APP_C, one per line (doc_bar.md BR2.3).
