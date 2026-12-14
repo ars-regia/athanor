@@ -517,7 +517,8 @@ app_active() { in_session python3 - active "$1" < "$HERE/session_window.py"; }
 # What `activate` requests the dock sent on athanor_toplevel_actions_v1 since SINCE.
 activations() { # activations SINCE
     unit_journal "$1" athanor-dock.service -o cat |
-        grep -cE -- '-> athanor_toplevel_actions_v1#[0-9]+\.activate\(' || [[ $? == 1 ]]
+        # libwayland logs interface#id, wayland-rs (the Sal dock) interface@id.
+        grep -cE -- '-> athanor_toplevel_actions_v1[@#][0-9]+\.activate\(' || [[ $? == 1 ]]
 }
 
 stage_account() {
