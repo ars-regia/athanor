@@ -408,9 +408,9 @@ departure from it is an entry in the register. Any other model enters through th
 **OS13. Key bindings.** The compositor binds by default the keys the approved documents name: Super
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and
 Super then A stays reachable (`doc_accessibility.md` AX11, maintainer decision, 2026-10-30), and
-Super+A, which opens the launcher until `athanor-library` exists, for the application library
-(`doc_launcher.md` LA8); when `athanor-library` arrives Super+A returns to it, and the path for
-sticky keys must be chosen again (amended on 2026-10-30, #865); Super+C and
+Super+A for the application library, `athanor-library` (`doc_launcher.md` LA8, LA12 stage 1),
+and Super then A for it while sticky keys are on, the launcher being reached then through the
+bar's launcher module and Ctrl+Alt+Tab alone (amended on 2026-10-30, #865; *amended 2026-12-14 (#1590)*); Super+C and
 Super+N (`doc_control_center.md` CC9) and Super+V (CC10); Super+W and Super+1 to Super+0
 (`doc_overview.md` OV1, OV13), with OV13's Super+Shift and the same keys to move the window,
 Super+Ctrl with the arrows or h, j, k, l to step, Super+Shift+Ctrl to carry the window, and its
@@ -517,9 +517,9 @@ cosmic-comp session:
    cases there (C1 results, section 3).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
-   interactive widgets (6 under decision 28, the workspaces module hidden until the overview
-   comes and the applications module until the application library ships), and the dock its
-   4 (2 under decision 28, the workspaces and applications buttons hidden).
+   interactive widgets (7 under decision 28, the workspaces module hidden until the overview
+   comes; the applications module shows since the application library, *amended 2026-12-14 (#1590)*), and the dock its
+   4 (3 under decision 28, the workspaces button hidden).
 3. **AX17's scenarios pass, and Orca's transcripts are no poorer than on cosmic-comp,** in the rig
    and in the development VM, whose part needs `athanor-a11y`, the AX5 gate and the AX4 monitor (OS9
    plan, question 9). The keyboard aids, the magnifier and the colour filters are in
@@ -1020,7 +1020,7 @@ amendment's audit:
       runs with (`doc_bar.md` BR7, the presets' table and the dock, `doc_shell.md` SH7, and
       the surfaces `rig.sh` draws: the bar's workspaces module in the bar's surfaces and
       layout cases under the `float` and `minimal` presets; its application library button
-      there and under the `bar` preset; the dock's buttons in `dock` and in the layout cases whose
+      there and under the `bar` preset, until it shows again (*amended 2026-12-14 (#1590)*); the dock's buttons in `dock` and in the layout cases whose
       dock is visible, not auto-hidden or none), one entry per case and hidden control, covering its absence and the move it
       causes, is recorded in `athanor-differences.toml` with a cause that names this decision
       and the control, such as "decision 28 hides the workspaces module", and the issue that
@@ -1118,11 +1118,11 @@ amendment's audit:
       compositor it is connected to: `athanor_toplevel_manager_v1`, which only the own
       compositor offers, selects `athanor-launcher`, and its absence cosmic-launcher.
       The Application library buttons of the bar and of the dock, which open
-      cosmic-app-library, are hidden under the own compositor, and Super+A opens the launcher (OS13,
-      amended on 2026-10-30, #865), since the application library is a program of its
-      own, `athanor-library` (`doc_launcher.md`), not built yet; the buttons and Super+A come with
-      it and its line in the allow-list, after the switch, when the path for sticky keys must be
-      chosen again, and the switch's pull request names the loss.
+      cosmic-app-library, were hidden under the own compositor, and Super+A opened the launcher (OS13,
+      amended on 2026-10-30, #865), until the application library, a program of its
+      own, `athanor-library` (`doc_launcher.md`), was built with its line in the allow-list. *Amended 2026-12-14 (#1590):*
+      under the own compositor the buttons open `athanor-library` through its D-Bus activation and Super+A shows it (`doc_launcher.md` LA12, stage 1); with sticky keys on, Super then A opens it too, and the launcher is reached
+      through the bar's launcher module and Ctrl+Alt+Tab alone, a loss the pull request of stage 1 names.
 
     The overview, `athanor-overview`, which replaces cosmic-workspaces (`doc_overview.md`), is not
     an item of OS19: it follows the switch, and cosmic-workspaces' retirement goes with it, in 1.1
