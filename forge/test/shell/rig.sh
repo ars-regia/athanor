@@ -1835,11 +1835,11 @@ atspi)
         fi
         seed_bar "$out/seed-atspi-library" float top visible light
         atspi_variant "$out/seed-atspi-library" ring
-        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library \
+        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library RIG_DATA_OVERLAY=/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/atspi-library${3:+-$3}.json" \
             RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-library 1" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-library -- \
-            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library ${session_unit[*]}"
         surface_not_closed atspi library atspi-library
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
@@ -2205,11 +2205,11 @@ orca)
         fi
         require athanor-library build-library
         seed_bar "$out/seed-orca-library" float top visible light
-        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library \
+        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library RIG_DATA_OVERLAY=/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Down Tab*2" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-library -- \
-            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
         surface_not_closed orca library orca-library
         ;;
