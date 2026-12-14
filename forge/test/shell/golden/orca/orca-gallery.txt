@@ -143,6 +143,22 @@ Previous Year button
 tab
 Next Year button
 tab
+Alarm grouping
+Hours spin button
+07
+tab
+Minutes spin button
+30
+tab
+Reminder grouping
+Hours spin button
+7
+tab
+Minutes spin button
+45
+tab
+PM button
+tab
 Screen reader off.
 Screen reader on.
 A dialog A dialog holds its window until it is closed.

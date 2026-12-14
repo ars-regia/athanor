@@ -655,7 +655,40 @@ pub fn paint<C: Canvas>(
             | Kind::Group(_)
             | Kind::Alert(_)
             | Kind::Menu
+            | Kind::TimeEntry(_)
             | Kind::Scroll { .. } => {}
+            // A spin button as GTK4 draws one: the field's view with its border, the value at
+            // its start, and the − and + in squares at its end, each behind a line.
+            Kind::TimeField(_) => {
+                ctx.set_paint(color(t.view));
+                ctx.fill_path(&rounded(r, 0.0, t.radius));
+                ctx.set_paint(color(t.border));
+                ctx.set_stroke(Stroke::new(1.0));
+                ctx.stroke_path(&rounded(r, -0.5, t.radius));
+                if let Some(layout) = &widget.text {
+                    let at = (r.x + t.padding, r.y + (r.h - layout.height()) / 2.0);
+                    draw_text(ctx, resources, layout, at, t.text)?;
+                }
+                let side = f64::from(r.h);
+                let (top, bottom) = (f64::from(r.y), f64::from(r.bottom()));
+                let arm = f64::from(t.font_size) * 0.35;
+                let cy = f64::from(r.y + r.h / 2.0);
+                for n in [2.0, 1.0] {
+                    let left = f64::from(r.x + r.w) - n * side;
+                    ctx.set_paint(color(t.border));
+                    ctx.fill_rect(&Rect::new(left, top + 1.0, left + 1.0, bottom - 1.0));
+                    let cx = left + side / 2.0;
+                    let mut lines = vec![Line::new((cx - arm, cy), (cx + arm, cy))];
+                    if n == 1.0 {
+                        lines.push(Line::new((cx, cy - arm), (cx, cy + arm)));
+                    }
+                    ctx.set_paint(color(t.text));
+                    ctx.set_stroke(Stroke::new(1.5));
+                    for line in lines {
+                        ctx.stroke_path(&line.to_path(0.1));
+                    }
+                }
+            }
             // A line under its heading, as GTK's header border.
             Kind::Calendar(_) => {
                 if let Some(h) = heading {

@@ -127,6 +127,27 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertIn("as 'Search entry cc window'", lines[0])
 
+    def test_a_spin_button_and_its_value_may_be_heard_as_one_utterance(self):
+        # Orca says a GTK spin button's value after its line; Sal's in the same utterance.
+        reference = ["Hours spin button", "07", "Ore controllo di selezione", "7"]
+        transcript = ["Hours spin button 07", "Ore controllo di selezione 7"]
+        lines, failures = compare.compare(reference, transcript)
+        self.assertEqual(failures, [])
+        self.assertIn("as 'Hours spin button 07'", lines[0])
+        self.assertIn("as 'Hours spin button 07'", lines[1])
+
+    def test_a_spin_button_joined_to_a_wrong_value_or_in_the_wrong_order_fails(self):
+        missing = ["'Hours spin button': missing", "'07': missing"]
+        reference = ["Hours spin button", "07"]
+        self.assertEqual(compare.compare(reference, ["Hours spin button 08"])[1], missing)
+        self.assertEqual(compare.compare(reference, ["07 Hours spin button"])[1], missing)
+
+    def test_only_a_spin_button_joins_its_value(self):
+        self.assertEqual(
+            compare.compare(["Hours button", "07"], ["Hours button 07"])[1],
+            ["'Hours button': missing", "'07': missing"],
+        )
+
     def test_a_field_is_not_joined_to_a_query_the_recipe_does_not_type(self):
         self.assertEqual(
             compare.compare(["Search text", "cc terminal"], ["Search entry cc terminal"])[1],
