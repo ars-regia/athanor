@@ -151,11 +151,14 @@ WRAP = 2**32
 TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
 TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
 MEMORY = int(os.environ.get("RIG_LOCK_MEMORY", "0"))
-# LP15's budgets in MB of PSS: resident with no surface, and locked on two outputs.
-BUDGET_REST = 80
-BUDGET_LOCKED = 120
+# LP15's budgets of PSS in bytes, its MB being 10^6 bytes: resident with no surface, and locked
+# on two outputs.
+BUDGET_REST = 80 * 10**6
+BUDGET_LOCKED = 120 * 10**6
 # The lock's cgroup in the rig (in-unit.sh): what the unit's MemoryMax= caps.
 CGROUP = Path("/sys/fs/cgroup/athanor-lock.service")
+# The lock's unit in the tree, whose MemoryMax= the measured memory.peak must stay under.
+UNIT = Path("/repo/forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service")
 # A key of the session's schemas the lock never reads.
 UNREAD = ("org.gnome.desktop.interface", "cursor-size")
 # The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
@@ -596,7 +599,11 @@ def charged_mb(name):
 def pss_mb(pid):
     """The lock's PSS in MiB, from /proc/<pid>/smaps_rollup (readable only with CAP_SYS_PTRACE,
     as the lock is not dumpable: D42)."""
-    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+    try:
+        rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
+    except OSError as error:
+        fail(f"no PSS for the lock: {error}")
+    for line in rollup.splitlines():
         if line.startswith("Pss:"):
             return int(line.split()[1]) / 1024
     fail(f"/proc/{pid}/smaps_rollup has no Pss line")
@@ -607,6 +614,16 @@ def sample(pid):
     return {"pss": pss_mb(pid), "charge": charged_mb("memory.current")}
 
 
+def memory_max():
+    """The MemoryMax= of the lock's unit in the tree, in bytes (systemd's K, M and G are powers
+    of 1024)."""
+    found = re.findall(r"^MemoryMax=(\d+)([KMG]?)$", UNIT.read_text(), re.MULTILINE)
+    if len(found) != 1:
+        fail(f"{UNIT} has {len(found)} MemoryMax= lines of the form <n>[K|M|G], not one")
+    number, suffix = found[0]
+    return int(number) * 1024 ** " KMG".index(suffix or " ")
+
+
 def most(samples, key):
     values = [entry[key] for entry in samples if entry[key] is not None]
     return f"{max(values):.1f} MiB" if values else "none"
@@ -614,7 +631,9 @@ def most(samples, key):
 
 def memory(logind, trace, lock):
     """MEMORY cycles of Lock and Unlock in each variant, the lock's PSS and cgroup charge read at
-    rest and locked."""
+    rest and locked. It fails when PSS or memory.peak is missing, when PSS is over one of LP15's
+    budgets, or when memory.peak is over the unit's MemoryMax=."""
+    limit = memory_max()
     rest = [sample(lock.pid)]
     locked = {}
     cycle = 0
@@ -655,12 +674,24 @@ def memory(logind, trace, lock):
             f"locked, {variant}: PSS at most {most(values, 'pss')}, memory.current at most"
             f" {most(values, 'charge')} over {len(values)} cycles"
         )
-    if peak is not None:
+    note(
+        f"PSS against LP15's budgets: {rest_pss * 2**20 / 10**6:.1f} MB at rest of {BUDGET_REST // 10**6} MB,"
+        f" {locked_pss * 2**20 / 10**6:.1f} MB locked of {BUDGET_LOCKED // 10**6} MB"
+    )
+    problems = []
+    if peak is None:
+        problems.append("the lock's cgroup has no memory.peak")
+    else:
         note(f"memory.peak of the lock's cgroup: {peak:.1f} MiB; memory.stat at the end, MiB: {stat}")
-    if rest_pss > BUDGET_REST:
-        note(f"over LP15's budget: PSS {rest_pss:.1f} MiB at rest, budget {BUDGET_REST} MB")
-    if locked_pss > BUDGET_LOCKED:
-        note(f"over LP15's budget: PSS {locked_pss:.1f} MiB locked on {OUTPUTS} outputs, budget {BUDGET_LOCKED} MB")
+        note(f"the unit's MemoryMax=: {limit / 2**20:.1f} MiB")
+        if peak * 2**20 > limit:
+            problems.append(f"memory.peak {peak:.1f} MiB is over the unit's MemoryMax= of {limit / 2**20:.1f} MiB")
+    for what, value, budget in (
+        ("at rest", rest_pss, BUDGET_REST),
+        (f"locked on {OUTPUTS} outputs", locked_pss, BUDGET_LOCKED),
+    ):
+        if value * 2**20 > budget:
+            problems.append(f"over LP15's budget: PSS {value * 2**20 / 10**6:.1f} MB {what}, budget {budget // 10**6} MB")
     tag = os.environ.get("RIG_TAG", "lock-e2e")
     Path(f"/out/{tag}-memory.json").write_text(
         json.dumps(
@@ -671,11 +702,16 @@ def memory(logind, trace, lock):
                 "locked_mib": locked,
                 "peak_mib": peak,
                 "stat_mib": stat,
+                "memory_max_mib": limit / 2**20,
             }
         )
         + "\n",
         encoding="utf-8",
     )
+    for problem in problems:
+        note(problem)
+    if problems:
+        fail("; ".join(problems))
 
 
 def surfaces_on_every_output(lock, trace, step):
