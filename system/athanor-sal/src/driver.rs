@@ -1598,10 +1598,6 @@ impl Shell {
     }
 }
 
-/// The height a drop-down's menu may take, in logical pixels: that of `output`, the output of
-/// the drop-down's surface; when it is not known, as for a window or a layer surface the
-/// compositor placed, that of the shortest of `outputs`, which the menu fits on whichever it
-/// opens on; and without any, the surface's own height `own`. Heights of 0 are not known ones.
 /// The pointer moved to (`x`, `y`) on `ui`: the event it raises, and whether the surface must
 /// be drawn again, for an event, the hovered widget changing, a field's selection or a dragged
 /// output following the pointer.
@@ -1612,6 +1608,10 @@ fn moved(ui: &mut Ui, x: f32, y: f32) -> (Option<Event>, bool) {
     (event, redraw)
 }
 
+/// The height a drop-down's menu may take, in logical pixels: that of `output`, the output of
+/// the drop-down's surface; when it is not known, as for a window or a layer surface the
+/// compositor placed, that of the shortest of `outputs`, which the menu fits on whichever it
+/// opens on; and without any, the surface's own height `own`. Heights of 0 are not known ones.
 fn menu_max_height(output: Option<f32>, outputs: &[f32], own: u32) -> Option<f32> {
     let known = |h: &f32| *h > 0.0;
     output
