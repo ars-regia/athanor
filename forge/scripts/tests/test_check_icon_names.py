@@ -12,6 +12,9 @@ icons = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(icons)
 
 
+INDEX = "[Icon Theme]\nInherits=%s\nDirectories=%s\n"
+
+
 def tree(base, files):
     for name, text in files.items():
         path = pathlib.Path(base) / name
@@ -28,19 +31,25 @@ class Problems(unittest.TestCase):
         tree(
             self.icons,
             {
-                "Adwaita/index.theme": "[Icon Theme]\nInherits=AdwaitaLegacy,hicolor\n",
-                "Adwaita/symbolic/a-symbolic.svg": "",
-                "AdwaitaLegacy/index.theme": "[Icon Theme]\nInherits=hicolor\n",
-                "AdwaitaLegacy/legacy/b-symbolic.symbolic.png": "",
-                "hicolor/index.theme": "[Icon Theme]\n",
-                "hicolor/scalable/c-symbolic.svg": "",
-                "Cosmic/index.theme": "[Icon Theme]\n",
-                "Cosmic/scalable/d-symbolic.svg": "",
+                "Adwaita/index.theme": INDEX % ("AdwaitaLegacy,hicolor", "symbolic")
+                + "[symbolic]\n",
+                "Adwaita/symbolic/a-symbolic.svg": "x",
+                "Adwaita/unlisted/u-symbolic.svg": "x",
+                "AdwaitaLegacy/index.theme": INDEX % ("hicolor", "legacy")
+                + "[legacy]\n",
+                "AdwaitaLegacy/legacy/b-symbolic.png": "x",
+                "hicolor/index.theme": INDEX % ("", "scalable") + "[scalable]\n",
+                "hicolor/scalable/c-symbolic.svg": "x",
+                "Cosmic/index.theme": INDEX % ("", "scalable") + "[scalable]\n",
+                "Cosmic/scalable/d-symbolic.svg": "x",
             },
         )
 
     def run_check(self, source):
-        tree(self.src, {"system/x/main.rs": source})
+        tree(
+            self.src,
+            {"system/x/main.rs": source, "forge/specs/y/lib.rs": 'f("a-symbolic");'},
+        )
         return icons.problems(self.src, [self.icons])
 
     def test_names_resolve_in_adwaita_legacy_and_hicolor(self):
@@ -53,8 +62,28 @@ class Problems(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("d-symbolic", found[0])
 
-    def test_no_names_fails(self):
-        self.assertIn("no -symbolic name", self.run_check("fn main() {}")[0])
+    def test_a_name_in_an_unlisted_directory_fails(self):
+        found = self.run_check('f("u-symbolic");')
+        self.assertIn("u-symbolic", found[0])
+
+    def test_an_empty_file_fails(self):
+        (self.icons / "Adwaita/symbolic/a-symbolic.svg").write_text("")
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_a_broken_symlink_fails(self):
+        link = self.icons / "Adwaita/symbolic/a-symbolic.svg"
+        link.unlink()
+        link.symlink_to(self.icons / "nowhere.svg")
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_a_source_dir_without_names_fails(self):
+        self.run_check('f("a-symbolic");')
+        (self.src / "forge/specs/y/lib.rs").write_text("fn main() {}")
+        self.assertIn("forge/specs", icons.problems(self.src, [self.icons])[0])
+
+    def test_a_missing_source_dir_fails(self):
+        tree(self.src, {"system/x/main.rs": 'f("a-symbolic");'})
+        self.assertIn("forge/specs", icons.problems(self.src, [self.icons])[0])
 
     def test_missing_adwaita_fails(self):
         (self.icons / "Adwaita" / "index.theme").unlink()

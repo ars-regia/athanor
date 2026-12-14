@@ -11,5 +11,5 @@ set -euo pipefail
 }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-podman run --rm --network=none --volume "$ROOT:/src:ro,z" --entrypoint /usr/bin/python3 "$1" \
+podman run --rm --network=none --volume "$ROOT/forge:/src/forge:ro,z" --volume "$ROOT/system:/src/system:ro,z" --entrypoint /usr/bin/python3 "$1" \
     -B /src/forge/scripts/check_icon_names.py /src
