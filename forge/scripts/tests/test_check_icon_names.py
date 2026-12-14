@@ -32,15 +32,17 @@ class Problems(unittest.TestCase):
             self.icons,
             {
                 "Adwaita/index.theme": INDEX % ("AdwaitaLegacy,hicolor", "symbolic")
-                + "[symbolic]\n",
+                + "[symbolic]\nSize=16\nType=Scalable\n",
                 "Adwaita/symbolic/a-symbolic.svg": "x",
                 "Adwaita/unlisted/u-symbolic.svg": "x",
                 "AdwaitaLegacy/index.theme": INDEX % ("hicolor", "legacy")
-                + "[legacy]\n",
+                + "[legacy]\nSize=16\nType=Scalable\n",
                 "AdwaitaLegacy/legacy/b-symbolic.png": "x",
-                "hicolor/index.theme": INDEX % ("", "scalable") + "[scalable]\n",
+                "hicolor/index.theme": INDEX % ("", "scalable")
+                + "[scalable]\nSize=16\nType=Scalable\n",
                 "hicolor/scalable/c-symbolic.svg": "x",
-                "Cosmic/index.theme": INDEX % ("", "scalable") + "[scalable]\n",
+                "Cosmic/index.theme": INDEX % ("", "scalable")
+                + "[scalable]\nSize=16\nType=Scalable\n",
                 "Cosmic/scalable/d-symbolic.svg": "x",
             },
         )
@@ -74,6 +76,50 @@ class Problems(unittest.TestCase):
         link = self.icons / "Adwaita/symbolic/a-symbolic.svg"
         link.unlink()
         link.symlink_to(self.icons / "nowhere.svg")
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def set_index(self, theme, body):
+        (self.icons / theme / "index.theme").write_text(body)
+
+    def test_a_directory_without_size_fails(self):
+        self.set_index("Adwaita", INDEX % ("hicolor", "symbolic") + "[symbolic]\n")
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_a_scale_out_of_range_fails(self):
+        self.set_index(
+            "Adwaita",
+            INDEX % ("hicolor", "symbolic") + "[symbolic]\nSize=16\nScale=17\n",
+        )
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_a_threshold_that_is_not_a_number_fails(self):
+        self.set_index(
+            "Adwaita",
+            INDEX % ("hicolor", "symbolic") + "[symbolic]\nSize=16\nThreshold=x\n",
+        )
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_the_first_group_of_a_name_wins(self):
+        self.set_index(
+            "Adwaita",
+            INDEX % ("hicolor", "symbolic")
+            + "[symbolic]\nSize=16\n[symbolic]\nSize=16\nScale=1\n[Icon Theme]\nDirectories=u\n",
+        )
+        self.assertEqual(self.run_check('f("a-symbolic");'), [])
+        self.set_index(
+            "Adwaita",
+            INDEX % ("hicolor", "symbolic")
+            + "[symbolic]\nScale=1\n[symbolic]\nSize=16\n",
+        )
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_an_empty_png_hides_a_valid_svg(self):
+        (self.icons / "Adwaita/symbolic/a-symbolic.png").write_text("")
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_directories_past_the_cap_are_ignored(self):
+        many = ",".join(f"d{n}" for n in range(icons.MAX_DIRECTORIES)) + ",symbolic"
+        self.set_index("Adwaita", INDEX % ("hicolor", many) + "[symbolic]\nSize=16\n")
         self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
 
     def test_a_source_dir_without_names_fails(self):

@@ -50,13 +50,25 @@ def index_text(icon_roots, theme):
     return None
 
 
+# The bounds and the cap of athanor-sal's icon.rs (SIZES, SCALES, THRESHOLDS, MAX_DIRECTORIES).
+SIZES, SCALES, THRESHOLDS = range(1, 4097), range(1, 17), range(0, 4097)
+MAX_DIRECTORIES = 1024
+INTEGER = re.compile(r"[+-]?[0-9]+")
+
+
 def icon_theme_keys(text):
-    """(Inherits, directories): the Icon Theme keys, and the Directories and ScaledDirectories
-    that have a group of their own and stay inside the theme."""
+    """(Inherits, directories) as Sal's Index::parse reads them: the first group of each name,
+    the first key of each name, the first MAX_DIRECTORIES subdirectories of Directories and
+    ScaledDirectories, kept when their group has a Size in SIZES and a Scale, MinSize, MaxSize and
+    Threshold that are absent or numbers within their bounds."""
     groups, current = {}, None
     for line in (line.strip() for line in text.splitlines()):
         if line.startswith("[") and line.endswith("]"):
-            current = groups.setdefault(line[1:-1], {})
+            current = groups.get(line[1:-1])
+            if current is None:
+                current = groups[line[1:-1]] = {}
+            else:
+                current = {}  # a repeated group is ignored
         elif current is not None and "=" in line:
             key, value = line.split("=", 1)
             current.setdefault(key.strip(), value.strip())
@@ -65,14 +77,29 @@ def icon_theme_keys(text):
         values = groups.get("Icon Theme", {}).get(key, "")
         return [v.strip() for v in values.split(",") if v.strip()]
 
-    directories = [
+    def number(keys, name, default, bounds):
+        if name not in keys:
+            return default
+        value = keys[name]
+        return int(value) if INTEGER.fullmatch(value) and int(value) in bounds else None
+
+    def valid(keys):
+        size = number(keys, "Size", None, SIZES)
+        return size is not None and None not in (
+            number(keys, "Scale", 1, SCALES),
+            number(keys, "MinSize", size, SIZES),
+            number(keys, "MaxSize", size, SIZES),
+            number(keys, "Threshold", 2, THRESHOLDS),
+        )
+
+    subdirectories = [
         d
         for d in listed("Directories") + listed("ScaledDirectories")
-        if d in groups
-        and ".." not in pathlib.PurePath(d).parts
-        and not d.startswith("/")
-    ]
-    return listed("Inherits"), directories
+        if ".." not in pathlib.PurePath(d).parts and not d.startswith("/")
+    ][:MAX_DIRECTORIES]
+    directories = [d for d in subdirectories if d in groups and valid(groups[d])]
+    inherits = [name for name in listed("Inherits") if is_name(name)]
+    return inherits, directories
 
 
 def chain(icon_roots):
@@ -104,18 +131,27 @@ def chain(icon_roots):
 
 
 def usable(path):
-    """A non-empty regular file, after following a symlink; a broken link or empty file is not."""
-    return path.is_file() and path.stat().st_size > 0
+    """Whether the file Sal would pick can be drawn: non-empty, after following a symlink."""
+    return path.stat().st_size > 0
+
+
+def candidate(icon_roots, theme, directory, name):
+    """The file of Sal's file_in: the first root, then png before svg, whose path is a file."""
+    for root in icon_roots:
+        for extension in EXTENSIONS:
+            path = pathlib.Path(root) / theme / directory / f"{name}.{extension}"
+            if path.is_file():
+                return path
+    return None
 
 
 def resolves(icon_roots, order, name):
-    return any(
-        usable(pathlib.Path(root) / theme / directory / f"{name}.{extension}")
-        for theme, directories in order
-        for directory in directories
-        for root in icon_roots
-        for extension in EXTENSIONS
-    )
+    for theme, directories in order:
+        for directory in directories:
+            path = candidate(icon_roots, theme, directory, name)
+            if path is not None and usable(path):
+                return True
+    return False
 
 
 def problems(root, icon_roots):
