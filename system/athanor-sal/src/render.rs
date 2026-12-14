@@ -703,7 +703,7 @@ pub fn paint<C: Canvas>(
                 }
             }
             Kind::Arrangement(_) => {}
-            // The focused output, which is the selected one, filled in the accent.
+            // The focused output, which is the selected one, in the text colour.
             Kind::Output(_) => {
                 let colours = t.output_colours(focus == Some(id));
                 ctx.set_paint(color(colours.fill));

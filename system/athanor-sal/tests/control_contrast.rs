@@ -13,6 +13,8 @@ use athanor_style::sal::{self, Palette};
 /// text (`docs/architecture/doc_visual_language.md#vl11`,
 /// `system/athanor-style/calmo/contrast.py#THRESHOLD`).
 const LEAST: f64 = 3.0;
+/// WCAG 2.2's least contrast for text (1.4.3), which a label is.
+const TEXT: f64 = 4.5;
 
 fn ratio(a: [u8; 4], b: [u8; 4]) -> f64 {
     let rgb = |[red, green, blue, _]: [u8; 4]| Rgb { red, green, blue };
@@ -200,9 +202,9 @@ fn every_output_of_an_arrangement_and_its_ring_hold_three_to_one_on_every_ground
     // As a check box's grounds: the shell's themes on `surf` and `surf2`, under Settings'
     // window and lists where the Displays page draws the arrangement, with the focus ring in
     // `acc_fg` as the shell's surfaces set it; and Sal's default theme, which the gallery draws
-    // with, its ring in its own focus colour (doc_settings.md SL7). The label is held at 3:1 as
-    // the shapes are: Calmo's on-accent ink on its accent, which a selected calendar day shares,
-    // stands at 4.36:1 in Dark, under the 4.5:1 of text (1.4.3), a matter of the palette.
+    // with, its ring in its own focus colour (doc_settings.md SL7). The label is text, held at
+    // 4.5:1 (1.4.3) selected or not: Calmo's on-accent ink on its accent stands at 4.36:1 in
+    // Dark, so the selected output is not filled in the accent.
     let mut cases = Vec::new();
     for (name, appearance) in appearances() {
         let p = sal::palette(&appearance);
@@ -227,10 +229,10 @@ fn every_output_of_an_arrangement_and_its_ring_hold_three_to_one_on_every_ground
                 LEAST,
                 least(state(true).map(|c| on_ground(c.outline))),
             ),
-            ("label on the fill", LEAST, least(state(false).map(|c| ratio(c.label.0, c.fill.0)))),
+            ("label on the fill", TEXT, least(state(false).map(|c| ratio(c.label.0, c.fill.0)))),
             (
                 "label selected on the fill",
-                LEAST,
+                TEXT,
                 least(state(true).map(|c| ratio(c.label.0, c.fill.0))),
             ),
             ("focus ring on the ground", LEAST, least(themes.iter().map(|t| on_ground(t.focus)))),
