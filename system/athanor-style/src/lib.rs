@@ -59,13 +59,15 @@ pub mod sal {
         }
 
         #[test]
-        fn high_contrast_keeps_the_checked_accent() {
+        fn high_contrast_keeps_its_own_checked_accent() {
+            // The palette's `acc` is the high-contrast variant's own, not a preset (#1911).
             let appearance = Appearance {
                 high_contrast: true,
                 accent: Accent::Yellow,
                 ..Appearance::default()
             };
             assert_eq!(palette(&appearance), LIGHT_HC);
+            assert_ne!(LIGHT_HC.acc, LIGHT.acc);
         }
 
         #[test]

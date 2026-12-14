@@ -121,93 +121,105 @@ msgstr "Nessun controllo degli aggiornamenti è riuscito negli ultimi 14 giorni"
 msgid "Signed with a key of the policy in force"
 msgstr "Firmata con una chiave della policy in vigore"
 
-#: src/ui.rs:331 src/ui.rs:487 src/ui.rs:688
+#: src/ui.rs:425 src/ui.rs:590 src/ui.rs:791
 msgid "Other user"
 msgstr "Altro utente"
 
-#: src/ui.rs:474
+#: src/ui.rs:532 src/ui.rs:535
+msgid "Show Text"
+msgstr "Mostra testo"
+
+#: src/ui.rs:533
+msgid "Hide Text"
+msgstr "Nascondi testo"
+
+#: src/ui.rs:534
+msgid "Caps Lock is on"
+msgstr "Bloc Maiusc attivato"
+
+#: src/ui.rs:573
 msgid "Accounts"
 msgstr "Account"
 
-#: src/ui.rs:528
+#: src/ui.rs:631
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
-#: src/ui.rs:545
+#: src/ui.rs:648
 msgid "Suspend"
 msgstr "Sospendi"
 
-#: src/ui.rs:546
+#: src/ui.rs:649
 msgid "Restart"
 msgstr "Riavvia"
 
-#: src/ui.rs:547
+#: src/ui.rs:650
 msgid "Shut down"
 msgstr "Spegni"
 
-#: src/ui.rs:594
+#: src/ui.rs:697
 msgid "Back to the list"
 msgstr "Torna all'elenco"
 
-#: src/ui.rs:602 src/ui.rs:609
+#: src/ui.rs:705 src/ui.rs:712
 msgid "User name"
 msgstr "Nome utente"
 
-#: src/ui.rs:608
+#: src/ui.rs:711
 msgid "Password"
 msgstr "Password"
 
-#: src/ui.rs:615
+#: src/ui.rs:718
 msgid "Session"
 msgstr "Sessione"
 
-#: src/ui.rs:625
+#: src/ui.rs:728
 msgid "Sign in"
 msgstr "Accedi"
 
-#: src/ui.rs:627
+#: src/ui.rs:730
 msgid "Cancel"
 msgstr "Annulla"
 
-#: src/ui.rs:654
+#: src/ui.rs:757
 msgid "%A %-d %B"
 msgstr "%A %-d %B"
 
-#: src/ui.rs:753
+#: src/ui.rs:856
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr "Disposizione della tastiera: {layout}"
 
-#: src/ui.rs:863
+#: src/ui.rs:966
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Inserisci un nome utente di al massimo 256 byte, senza caratteri di controllo."
 
-#: src/ui.rs:880
+#: src/ui.rs:983
 msgid "Signing in…"
 msgstr "Accesso in corso…"
 
-#: src/ui.rs:970
+#: src/ui.rs:1073
 msgid "Sign-in was cancelled."
 msgstr "Accesso annullato."
 
-#: src/ui.rs:979
+#: src/ui.rs:1082
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Accesso non riuscito: {reason}"
 
-#: src/ui.rs:1361
+#: src/ui.rs:1509
 #, rust-format
 msgid "Password for {name}"
 msgstr "Password di {name}"
 
-#: src/ui.rs:1367
+#: src/ui.rs:1515
 msgid "Athanor"
 msgstr "Athanor"
 
-#: src/ui.rs:1368
+#: src/ui.rs:1516
 msgid "Athanor on cosmic-comp"
 msgstr "Athanor su cosmic-comp"
 
-#: src/ui.rs:1376
+#: src/ui.rs:1524
 msgid "Workspace overview and Alt+Tab"
 msgstr "Panoramica degli spazi di lavoro e Alt+Tab"

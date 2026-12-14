@@ -344,7 +344,7 @@ verifies for that tag and commit, and refuses any other, naming the recovery.
 **Recovery from a `github-release` job refused with HTTP 403.** The job's `gh release create`
 can answer 403 "Resource not accessible by integration" although the job token shows
 `Contents: write` (run 44944210948, build run 44614591709); the cause is not known and
-[#1442](https://github.com/ars-regia/athanor/issues/1442) tracks it. The promotion itself is
+[#1442](https://github.com/ars-regia/athanor/issues/1442) tracks it. *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; [ADR-0156](../decisions/0156-release-row-5-accepts-the-workstation-recovery.md)):* for 0.11 and 1.0, row 5 of `release-1.0.md` accepts this recovery. The promotion itself is
 done: `:stable` has moved and the approved bundle is on the run. The maintainer publishes the
 Release from their own machine, in a checkout at the commit of the promotion run
 (`gh run view <promotion run> -R ars-regia/athanor --json headSha`), because `publish` hashes
