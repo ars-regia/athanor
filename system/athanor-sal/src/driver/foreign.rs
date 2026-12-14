@@ -460,6 +460,97 @@ mod tests {
         Ok(())
     }
 
+    /// An application that exports its window, and, once the handle came, exports it again
+    /// from a turn: the second answer, cached, comes without another event.
+    struct Twice {
+        seen: Seen,
+        window: Option<SurfaceId>,
+    }
+
+    impl Application for Twice {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+
+        fn turn(&mut self, shell: &mut Shell) {
+            let Some(window) = self.window else {
+                match shell.open_window(dialog(), "parent") {
+                    Ok(id) => {
+                        self.window = Some(id);
+                        shell.export_window(id);
+                    }
+                    Err(error) => shell.fail(error),
+                }
+                return;
+            };
+            if self.seen.borrow().len() == 1 {
+                self.seen.borrow_mut().push("asked again".into());
+                shell.export_window(window);
+            }
+        }
+
+        fn exported(&mut self, shell: &mut Shell, request: u64, handle: String) {
+            self.seen
+                .borrow_mut()
+                .push(format!("exported {request} {handle}"));
+            if request == 1 {
+                shell.quit();
+            }
+        }
+    }
+
+    /// SL9, D-2: a second export of a window, asked for from a turn, is answered at the next
+    /// turn of the run's loop, which does not wait for an event first; a timer five seconds
+    /// away is the only other event, and it must not be what ends the run.
+    #[test]
+    fn a_second_export_from_a_turn_is_answered_without_waiting_for_an_event() -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor(server, FOREIGN);
+        let conn = Connection::from_socket(client)?;
+        let (globals, queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        WaylandSource::new(conn.clone(), queue)
+            .insert(event_loop.handle())
+            .map_err(|e| e.error.to_string())?;
+        let seen = Seen::default();
+        let timed_out = std::rc::Rc::clone(&seen);
+        event_loop
+            .handle()
+            .insert_source(
+                Timer::from_duration(Duration::from_secs(5)),
+                move |_, _, app: &mut App| {
+                    timed_out.borrow_mut().push("timed out".into());
+                    app.shell.quit();
+                    TimeoutAction::Drop
+                },
+            )
+            .map_err(|e| e.error.to_string())?;
+        let (actions, receiver) = channel::channel();
+        let app = new_app(
+            Box::new(Twice {
+                seen: std::rc::Rc::clone(&seen),
+                window: None,
+            }),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        run_turns(app, event_loop, &conn)?;
+        drop((receiver, qh, globals));
+        conn.flush()?;
+        drop(conn);
+        thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
+        assert_eq!(
+            seen.take(),
+            ["exported 0 handle-0", "asked again", "exported 1 handle-0"]
+        );
+        Ok(())
+    }
+
     /// SL9: a handle that is empty, too long or not printable ASCII opens nothing.
     #[test]
     fn a_refused_handle_opens_nothing() -> Result<(), Error> {

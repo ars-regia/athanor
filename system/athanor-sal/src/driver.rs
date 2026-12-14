@@ -546,7 +546,7 @@ fn run_on(
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
-    let mut event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+    let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
     WaylandSource::new(conn.clone(), queue)
         .insert(event_loop.handle())
         .map_err(|e| e.error.to_string())?;
@@ -591,8 +591,19 @@ fn run_on(
     for (ui, role) in app.application.start() {
         app.shell.open(ui, role, None)?;
     }
+    run_turns(app, event_loop, &conn)
+}
+
+/// The run's turns on `event_loop`, until the application or an error ends it.
+fn run_turns(
+    mut app: App,
+    mut event_loop: EventLoop<'static, App>,
+    conn: &Connection,
+) -> Result<(), Error> {
     while !app.shell.exit {
-        dispatch(&mut event_loop, &conn, wait(!app.shell.settled.is_empty()), &mut app)?;
+        // A handle a turn asked for again is answered at once, not after the next event.
+        let pending = !app.shell.settled.is_empty() || !app.shell.handles.is_empty();
+        dispatch(&mut event_loop, conn, wait(pending), &mut app)?;
         app.deliver_handles();
         app.application.turn(&mut app.shell);
         // A lock asked for in this turn has its surfaces before anything is drawn.
