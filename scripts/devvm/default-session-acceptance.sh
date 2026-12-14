@@ -25,8 +25,8 @@
 #              with its line; a sign-in that leaves it alone starts the own compositor's
 #              session: the compositor, the gate, shelld, the bar, the dock, cosmic-osd,
 #              cosmic-settings-daemon, the locker's scope and athanor-idle.service active,
-#              athanor-control-center-shortcut inactive with its condition unmet; xdpyinfo
-#              reaches the X server of DISPLAY; with lingering, the bar's logout brings the
+#              athanor-control-center-shortcut inactive with its condition unmet; an X11 client
+#              (x11_handshake.py) completes the connection setup through DISPLAY; with lingering, the bar's logout brings the
 #              greeter back with the default checked and the end state of item 10 (the
 #              session's units inactive, its variables gone, ATHANOR_OWN_COMPOSITOR and
 #              XKB_DEFAULT_* included), no unit failed and no core dump since the sign-in
@@ -104,7 +104,7 @@ FILTER=$HOME_DIR/.local/state/cosmic-comp/a11y_screen_filter.ron
 PROBE_DIR=/run/greeter-acceptance
 DEFAULT_TITLE=Athanor
 COSMIC_TITLE="Athanor on cosmic-comp"
-COSMIC_LINE="Magnifier, colour filters, workspace overview and Alt+Tab"
+COSMIC_LINE="Workspace overview and Alt+Tab"
 SCRIPT=/usr/bin/athanor-sulphur-session
 READER=/usr/bin/athanor-sulphur
 COMPOSITOR=athanor-sulphur.service
@@ -198,12 +198,12 @@ DBUS_SESSION_BUS_ADDRESS=unix:path=$RUNTIME/bus $*"
 push_probe() {
     guest_ssh "sudo install -d -m 0755 $PROBE_DIR"
     local file
-    for file in keyboard_type.py greeter_probe.py session_window.py dock_press.py; do
+    for file in keyboard_type.py greeter_probe.py session_window.py dock_press.py x11_handshake.py; do
         guest_ssh "sudo tee $PROBE_DIR/$file > /dev/null" < "$HERE/$file"
     done
 }
 
-probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+probe() { guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 
 type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
 
@@ -501,14 +501,14 @@ stage_account() {
 }
 
 stage_default() {
-    local tree unit result display started
+    local tree unit result display xauthority started
     linger_on
     expect_default_checked
     type_keys @tab @enter
     sleep 1
     tree=$(probe tree)
     jq -e --arg d "$DEFAULT_TITLE" --arg c "$COSMIC_TITLE" --arg l "$COSMIC_LINE" '
-        def entries($t): [.[] | select(.name == $t and .showing and (.role == "radio button" or .role == "check box"))];
+        def entries($t): [.[] | select(.name == $t and .showing and .role == "radio menu item")];
         (entries($d) | length > 0 and all(.checked))
         and (entries($c) | length > 0 and all((.checked | not) and .description == $l))' \
         <<< "$tree" > /dev/null || fail "the menu does not show both entries with the default checked: $tree"
@@ -525,7 +525,9 @@ stage_default() {
     read_environment
     display=$(sed -n 's/^DISPLAY=//p' <<< "$ENVIRONMENT")
     [[ -n $display ]] || fail "no DISPLAY in the user manager"
-    in_session env DISPLAY="$display" xdpyinfo > /dev/null || fail "xdpyinfo reaches no X server on $display"
+    xauthority=$(sed -n 's/^XAUTHORITY=//p' <<< "$ENVIRONMENT")
+    in_session env DISPLAY="$display" ${xauthority:+XAUTHORITY="$xauthority"} python3 -B "$PROBE_DIR/x11_handshake.py" ||
+        fail "no X11 connection setup through DISPLAY=$display"
     started=$SECONDS
     log_out
     ended 60 "$started"
@@ -947,7 +949,7 @@ stage_cleanup() {
     fi
     wait_until 60 user_down || fail "$USER_NAME's user manager still runs 60 s after her sessions ended"
     guest_ssh "if getent passwd $USER_NAME > /dev/null; then sudo userdel -r $USER_NAME; fi"
-    guest_ssh "sudo rm -f $PROBE_DIR/session_window.py $PROBE_DIR/dock_press.py"
+    guest_ssh "sudo rm -f $PROBE_DIR/session_window.py $PROBE_DIR/dock_press.py $PROBE_DIR/x11_handshake.py"
 }
 
 run=("$@")

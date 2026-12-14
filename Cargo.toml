@@ -15,6 +15,7 @@ members = [
   "forge/specs/athanor-control-center/athanor-control-center-1.0.0",
   "forge/specs/athanor-update/athanor-update-1.0.0",
   "forge/specs/athanor-update/athanor-update-notify-1.0.0",
+  "forge/specs/athanor-resolver/athanor-resolver-1.0.0",
   "forge/specs/athanor-xdg-desktop-portal-athanor/xdg-desktop-portal-athanor-1.0.0",
   "system/athanor-bus-api",
   "system/athanor-fuzz-entries",

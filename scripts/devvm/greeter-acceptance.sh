@@ -105,11 +105,8 @@ push_probe() {
     done
 }
 
-# Sal joins greetd's accessibility bus only once org.a11y.Status IsEnabled is true there, which a
-# screen reader sets and the rig sets for its scenes: each probe sets it first, as greetd's user.
-# shellcheck disable=SC2016 # expanded by the guest's shell
-A11Y_ON='sudo -u greetd env XDG_RUNTIME_DIR=/run/user/$(id -u greetd) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u greetd)/bus busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true'
-probe() { guest_ssh "$A11Y_ON && sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+# greeter_probe.py sets org.a11y.Status IsEnabled on greetd's bus first, which Sal needs to join it.
+probe() { guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 
 type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
 

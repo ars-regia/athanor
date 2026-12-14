@@ -1,0 +1,43 @@
+[Unit]
+Description=Athanor resolver choice (os.athanor.Resolver1)
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_settings.md
+
+# D-Bus activation only: no [Install], no preset. Root with no capability: ReloadUnit from
+# another uid would need polkit's manage-units, and doc_settings.md SE7 writes no polkit rule.
+[Service]
+Type=dbus
+BusName=os.athanor.Resolver1
+ExecStart=/usr/libexec/athanor-resolver
+# SE9: the drop-in directory and nothing else, no network address family, no capability.
+ProtectSystem=strict
+ReadWritePaths=/etc/systemd/resolved.conf.d
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+# Decision D-8 of #1622, measured offline with systemd 262.
+NoNewPrivileges=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+DevicePolicy=closed
+UMask=0022

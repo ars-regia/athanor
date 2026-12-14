@@ -151,6 +151,16 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   The login creates the tally, so `polkit` fails on images built before #445 merged
   (#144), and `cancel` fails until #447 is fixed. `lock-acceptance.sh polkit` is the polkit
   criterion of #144. Log in at the greeter first.
+- `usbguard-acceptance.sh [stage...]` checks usbguard-dbus (#1650; `doc_disks.md` DK20 D and
+  spike S6) on an image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`:
+  the package, its preset and its hardening drop-in, upstream's polkit defaults, a QEMU
+  `usb-storage` stick attached through `monitor.sock` blocked, allowed once and always after
+  the password, blocked while locked, behind a `usb-hub`, the unit's exposure, and after a
+  reboot, which ends the session; then, at the greeter, a non-wheel account (`uma`, 1007) is
+  signed in and removed again. RECORDED lines are results the criteria keep without gating;
+  the exit trap unplugs the sticks and removes their rules and the account.
+  Screenshots land in `.scratch/usbguard-acceptance/`. With nobody signed in, it signs the VM's
+  user in at the greeter itself.
 - `usbguard-config-acceptance.sh [stage...]` checks that Athanor's `usbguard-daemon.conf` and
   `rules.conf` are in force (#1948): `before` records, on the published image, what the daemon
   runs on and whether `athanor-usbguard-hook` works for a wheel and a non-wheel account; on an
@@ -215,6 +225,13 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   back every change a stage made, and names any it could not. Item 17's case of the greeter's
   magnifier is not run while the greeter sends no `ATHANOR_A11Y`. `cleanup` removes the
   account and is not part of a run.
+- `resolver-acceptance.sh [stage...]` checks athanor-resolver.service and its polkit action
+  `os.athanor.resolver.set` (`doc_settings.md` SE9, decision 9; #1622, criteria 9 to 16) on
+  an image built with `local-image.sh --push-to-vm forge/specs/athanor-resolver`: the
+  package, activation with no capability, the polkit defaults and refusals, each choice
+  reloaded into systemd-resolved without a restart, refused inputs, a reboot and the probes.
+  It may log the guest user in through greetd's `initial_session`; the trap puts greetd
+  back, removes its second user and resets the guest to Quad9.
 - Settings are in `devvm.env` and are overridden from the environment: `CPUS=4`,
   `MEMORY=8G`, `DISK_GIB=40`, `GPU_OUTPUTS=2` (the second head starts disconnected, so
   every other stage sees one output; `bar-acceptance.sh hotplug` is the one that needs
