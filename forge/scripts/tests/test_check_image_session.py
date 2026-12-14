@@ -1221,6 +1221,7 @@ class SchemaMainTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_problems", return_value=[]),
             mock.patch.object(mod, "schema_problems", return_value=[]) as schemas,
             mock.patch.object(mod, "font_cache_problems", return_value=[]) as fonts,
         ):
@@ -1234,6 +1235,85 @@ class SchemaMainTest(unittest.TestCase):
             schemas.return_value = []
             fonts.return_value = ["no cache"]
             self.assertEqual(mod.main(["x"]), 1)
+
+    def test_the_usbguard_files_are_checked_for_every_root(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(mod, "problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_problems", return_value=["differs"]) as usbguard,
+        ):
+            self.assertEqual(mod.main(["x", tmp]), 1)
+            usbguard.assert_called_once_with(pathlib.Path(tmp))
+
+
+class UsbguardConfigTest(unittest.TestCase):
+    """The image's /etc/usbguard/usbguard-daemon.conf and rules.conf are Athanor's (#1948): the
+    usbguard RPM ships both in /etc, and nothing at boot replaces a file that exists."""
+
+    FILES = ("usbguard-daemon.conf", "rules.conf")
+    TEXTS = ("ImplicitPolicyTarget=block\n", "allow with-interface equals { 09:*:* }\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sources = pathlib.Path(tmp.name, "sources")
+        self.root = pathlib.Path(tmp.name, "root")
+        self.etc = self.root / "etc/usbguard"
+        self.sources.mkdir()
+        self.etc.mkdir(parents=True)
+        for name, text in zip(self.FILES, self.TEXTS):
+            (self.sources / name).write_text(text)
+            self.install(name)
+        self.owner = (os.getuid(), os.getgid())
+
+    def install(self, name):
+        (self.etc / name).write_text((self.sources / name).read_text())
+        (self.etc / name).chmod(0o600)
+
+    def found(self, owner=None):
+        return mod.usbguard_problems(self.root, self.sources, owner or self.owner)
+
+    def assertNamed(self, found, name, text):
+        self.assertTrue(any(f"/etc/usbguard/{name}" in p and text in p for p in found), found)
+
+    def test_the_sources_are_athanor_system_config(self):
+        self.assertEqual(
+            mod.USBGUARD_SOURCES,
+            ROOT / "forge/specs/athanor-system-config/SOURCES/etc/usbguard",
+        )
+        for name in self.FILES:
+            self.assertTrue((mod.USBGUARD_SOURCES / name).is_file(), name)
+
+    def test_athanor_files_pass(self):
+        self.assertEqual(self.found(), [])
+
+    def test_a_daemon_configuration_that_differs(self):
+        (self.etc / "usbguard-daemon.conf").write_text("ImplicitPolicyTarget=allow\n")
+        self.assertNamed(self.found(), "usbguard-daemon.conf", "differs")
+
+    def test_a_rules_conf_that_differs(self):
+        (self.etc / "rules.conf").write_text("")
+        self.assertNamed(self.found(), "rules.conf", "differs")
+
+    def test_a_missing_file(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                (self.etc / name).unlink()
+                self.assertNamed(self.found(), name, "missing")
+                self.install(name)
+
+    def test_a_mode_other_than_0600(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                (self.etc / name).chmod(0o644)
+                self.assertNamed(self.found(), name, "0644")
+                self.install(name)
+
+    def test_an_owner_other_than_root(self):
+        for owner in ((self.owner[0] + 1, self.owner[1]), (self.owner[0], self.owner[1] + 1)):
+            found = self.found(owner)
+            for name in self.FILES:
+                self.assertNamed(found, name, "owned by")
 
 
 class FontCacheTest(unittest.TestCase):

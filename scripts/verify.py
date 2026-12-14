@@ -7584,8 +7584,6 @@ CITATION_LINES_KEPT = {
         "an environment.d list",
     "forge/specs/athanor-system-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset":
         "a preset list",
-    "forge/specs/athanor-system-config/SOURCES/usr/lib/tmpfiles.d/10-athanor-greetd.conf":
-        "a tmpfiles.d list",
     "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor-greeter-client":
         "a script whose cited lines are top-level statements, outside any function",
     "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor/session-components":

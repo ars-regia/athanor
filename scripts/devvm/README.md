@@ -161,6 +161,14 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   the exit trap unplugs the sticks and removes their rules and the account.
   Screenshots land in `.scratch/usbguard-acceptance/`. With nobody signed in, it signs the VM's
   user in at the greeter itself.
+- `usbguard-config-acceptance.sh [stage...]` checks that Athanor's `usbguard-daemon.conf` and
+  `rules.conf` are in force (#1948): `before` records, on the published image, what the daemon
+  runs on and whether `athanor-usbguard-hook` works for a wheel and a non-wheel account; on an
+  image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`, the files
+  equal Athanor's, the daemon blocks a `usb-kbd` and a `usb-hub` added at the greeter and allows
+  them after the wheel user signs in, and `upgrade` records which files an update replaced
+  (run twice, the second time after `edit`). The script's header gives both runs. It signs
+  accounts in at the greeter itself; the exit trap removes the devices and the account it added.
 - `session-acceptance.sh [stage...]` checks the other two criteria of #144 and the
   libadwaita criterion of #157 in the real session. `volume`: cosmic-settings-daemon is active with its varlink socket bound, the
   image binds the volume keys to the system action, the session's cosmic-comp keeps its key
