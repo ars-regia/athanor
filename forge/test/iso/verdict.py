@@ -25,6 +25,15 @@ says which part broke:
   settings         the settings application, started inside that session, is still
                    running twenty seconds later
 
+On an image that enables athanor-lock.service (LP18 step 3), four more, which an image that
+does not, built before the switch, answers lock-absent to, and which then do not apply:
+
+  lock-locked      `loginctl lock-session` sets LockedHint and the lock logs its locked line
+  lock-wrong-pam   a wrong password typed on the keyboard fails in PAM, the session kept locked
+  lock-unlocked    the account's password unlocks it after the 2 s hold
+  lock-sentinel    a full-screen window of a sentinel colour covers the screen before the
+                   lock, and the screendump taken while locked holds no pixel of it
+
 The Secure Boot enrolment the installer requests (doc_kernel_profile.md section 4) is one
 more, checked the same way:
 
@@ -47,7 +56,9 @@ the two boots they lead to, judged from upgrade-status, upgrade.log and upgrade-
 
   upgrade-stages   every stage passed: seed, upgrade, check, goback, check-back
   upgraded-*       on the candidate: greeter, session, settings, mok and secure-boot, as
-                   above, from the same probes run over SSH
+                   above, from the same probes run over SSH, and lock, lock-wrong and
+                   lock-unlock unless it answers lock-absent; no screendump is taken over
+                   SSH, so the sentinel is judged in the install cases alone
   rolled-back-*    the same five after GoBack(), on the deployment the machine came from
 
 The greeter is recognised from the console rather than from a screenshot, because a
@@ -63,6 +74,9 @@ import os
 import pathlib
 import re
 import sys
+
+from screenshots import read_ppm
+from sentinel_window import SENTINEL as SENTINEL_RGB
 
 # A serial getty is not a greeter, and neither is greetd starting. The getty comes up on
 # the way to graphical.target and says nothing about the session (run 34259567237), and
@@ -84,6 +98,14 @@ SETTINGS_SIGNALS = ("settings-alive",)
 LOCK_LOCKED_SIGNALS = ("lock-locked",)
 LOCK_WRONG_SIGNALS = ("lock-wrong-ok",)
 LOCK_UNLOCKED_SIGNALS = ("lock-unlocked",)
+# An image that does not enable athanor-lock.service, built before LP18 step 3, answers
+# lock-absent and the stage does not apply to it; check_image_session.py is what requires the
+# image of a tree with the switch to enable it. On one that does, the sentinel window
+# (sentinel_window.py) must cover at least SENTINEL_SHARE of the screendump taken before the
+# lock, so that the one taken while locked, which must hold none of its colour, means something.
+LOCK_ABSENT = "lock-absent"
+SENTINEL = bytes(SENTINEL_RGB)
+SENTINEL_SHARE = 0.10
 # And GRANTS_KEPT, the guest's report that the session's user journal holds no line of a
 # service that lost a Landlock grant or could not confine itself. GRANTS_LOST fails the run
 # by leaving this unset, and the report names it. Not asked in the upgrade case, whose first
@@ -128,6 +150,14 @@ BOOT_CHECKS = (
     ("mok", "mok-enrolled"),
     ("secure-boot", "secureboot-enabled"),
 )
+# And on the candidate alone, the lock stage over SSH (scripts/devvm/acceptance/run.sh), unless
+# the candidate answers lock-absent; GoBack() boots the published :stable, which may predate it.
+# No screendump is taken there, so the sentinel is judged in the install cases alone.
+LOCK_BOOT_CHECKS = (
+    ("lock", "lock-locked"),
+    ("lock-wrong", "lock-wrong-ok"),
+    ("lock-unlock", "lock-unlocked"),
+)
 BOOTS = (("upgraded-", "on the candidate"), ("rolled-back-", "after GoBack()"))
 
 
@@ -156,6 +186,29 @@ def check_booted_layers(serial: bytes, expected: str) -> tuple[bool, str, str | 
     if booted != expected:
         return False, f"MISMATCH, booted layers {booted}, expected {expected}", booted
     return True, f"layers {booted}", booted
+
+
+def sentinel_pixels(pixels: bytes) -> int:
+    """How many pixels of a binary PPM's RGB data are exactly the sentinel."""
+    return sum(1 for i in range(0, len(pixels) - 2, 3) if pixels[i : i + 3] == SENTINEL)
+
+
+def sentinel_check(out: pathlib.Path) -> tuple[bool, str]:
+    """Whether the sentinel window covered at least SENTINEL_SHARE of the screen before the
+    lock (screen-sentinel.ppm) and no pixel of it showed while locked (screen-lock-wrong.ppm),
+    and the report text."""
+    try:
+        width, height, before = read_ppm(out / "screen-sentinel.ppm")
+        _, _, locked = read_ppm(out / "screen-lock-wrong.ppm")
+    except (OSError, ValueError) as error:
+        return False, f"NO, a screendump is missing or unreadable: {error}"
+    shown = sentinel_pixels(before)
+    if shown < SENTINEL_SHARE * width * height:
+        return False, f"NO, the window covered {shown} of {width * height} pixels before the lock"
+    leaked = sentinel_pixels(locked)
+    if leaked:
+        return False, f"NO, {leaked} pixels of the sentinel while locked"
+    return True, f"none while locked, {shown} of {width * height} pixels before the lock"
 
 
 def read_phases(path: pathlib.Path) -> dict[str, int]:
@@ -251,7 +304,16 @@ def main() -> int:
     lines.append(f"- greeter reached: {greeter if greeter else 'NO'}")
     lines.append(f"- session started: {session if session else 'NO'}")
     lines.append(f"- settings opened: {settings if settings else 'NO'}")
-    if not upgrade:
+    lock_absent = LOCK_ABSENT in phases
+    sentinel_ok = False
+    if not upgrade and lock_absent:
+        lines.append(f"- session lock stage: not applicable, the image does not enable athanor-lock.service ({LOCK_ABSENT})")
+    elif not upgrade:
+        if "sentinel-up" in phases:
+            sentinel_ok, sentinel = sentinel_check(out)
+        else:
+            sentinel = "NO (sentinel-failed)" if "sentinel-failed" in phases else "NO, the window was not opened"
+        lines.append(f"- no pixel of the sentinel window on the locked screen: {sentinel}")
         lines.append(
             "- session lock (loginctl lock-session): "
             f"{lock_locked or ('NO (lock-failed)' if 'lock-failed' in phases else 'NO')}"
@@ -324,9 +386,11 @@ def main() -> int:
     }
     if not upgrade:
         checks["session-grants"] = grants is not None
-        checks["lock-locked"] = lock_locked is not None
-        checks["lock-wrong-pam"] = lock_wrong is not None
-        checks["lock-unlocked"] = lock_unlocked is not None
+        if not lock_absent:
+            checks["lock-locked"] = lock_locked is not None
+            checks["lock-wrong-pam"] = lock_wrong is not None
+            checks["lock-unlocked"] = lock_unlocked is not None
+            checks["lock-sentinel"] = sentinel_ok
     if booted_ok is not None:
         checks["booted-layers"] = booted_ok
     if secure_boot_required:
@@ -337,10 +401,15 @@ def main() -> int:
         lines.append(f"- upgrade stages: {stages}")
         boots = read_phases(out / "upgrade-phases.txt")
         for prefix, label in BOOTS:
-            for name, signal in BOOT_CHECKS:
+            judged = BOOT_CHECKS
+            if prefix == "upgraded-" and prefix + LOCK_ABSENT not in boots:
+                judged += LOCK_BOOT_CHECKS
+            for name, signal in judged:
                 checks[prefix + name] = prefix + signal in boots
-            missing = [name for name, _ in BOOT_CHECKS if not checks[prefix + name]]
-            lines.append(f"- {label}: {'all five hold' if not missing else 'NO ' + ', '.join(missing)}")
+            missing = [name for name, _ in judged if not checks[prefix + name]]
+            lines.append(f"- {label}: {f'all {len(judged)} hold' if not missing else 'NO ' + ', '.join(missing)}")
+            if prefix == "upgraded-" and prefix + LOCK_ABSENT in boots:
+                lines.append(f"- {label}: the lock stage does not apply, the candidate does not enable athanor-lock.service")
     ok = all(checks.values())
     lines.insert(1, f"**{'PASS' if ok else 'FAIL'}**")
     report = "\n".join(lines) + "\n"

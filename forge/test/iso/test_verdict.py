@@ -35,13 +35,32 @@ HERE = pathlib.Path(__file__).resolve().parent
 ISO_REPOSITORY = "ghcr.io/acme/athanor-system"
 
 
+SENTINEL_PIXEL = bytes((0x12, 0xEB, 0x5A))
+
+
+def ppm(pixels: list[bytes], width: int = 4) -> bytes:
+    """A binary PPM of `pixels`, RGB triples, `width` to a row, as QEMU's screendump writes it."""
+    return f"P6\n{width} {len(pixels) // width}\n255\n".encode() + b"".join(pixels)
+
+
+# The two screendumps of a lock stage that passes: the sentinel over the whole screen before the
+# lock, and none of it while locked.
+GOOD_SHOTS = {
+    "screen-sentinel.ppm": ppm([SENTINEL_PIXEL] * 16),
+    "screen-lock-wrong.ppm": ppm([bytes(3)] * 16),
+}
+
+
 def verdict(
     tmp: pathlib.Path, phases, qemu_status=0, *extra: str, files: dict[str, str] | None = None,
     serial: bytes = b"console output\n", digest: str = "", layers: str = "",
+    shots: dict[str, bytes] | None = None,
 ):
     out = tmp / "run"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
+    for name, data in (GOOD_SHOTS if shots is None else shots).items():
+        (out / name).write_bytes(data)
     (out / "phases.txt").write_text("".join(f"{n} {t}\n" for n, t in phases))
     (out / "serial.log").write_bytes(serial)
     for name, text in (files or {}).items():
@@ -68,6 +87,7 @@ def test_pass(tmp: pathlib.Path) -> None:
             ("session-alive", 460),
             ("grants-kept", 461),
             ("settings-alive", 500),
+            ("sentinel-up", 505),
             ("lock-locked", 510),
             ("lock-wrong-ok", 520),
             ("lock-unlocked", 530),
@@ -83,6 +103,7 @@ def test_pass(tmp: pathlib.Path) -> None:
     assert "greeter to session: 60s" in report, report
     assert "session to settings: 40s" in report, report
     assert "Secure Boot certificate enrolled: mok-enrolled" in report, report
+    assert "no pixel of the sentinel window on the locked screen: none while locked" in report, report
 
 
 COMPLETE = [
@@ -95,6 +116,7 @@ COMPLETE = [
     ("session-alive", 460),
     ("grants-kept", 461),
     ("settings-alive", 500),
+    ("sentinel-up", 505),
     ("lock-locked", 510),
     ("lock-wrong-ok", 520),
     ("lock-unlocked", 530),
@@ -112,6 +134,7 @@ def test_verdict_json_on_pass(tmp: pathlib.Path) -> None:
         "installed": True, "kickstart-done": True, "profile": True, "karg": True,
         "origin": True, "greeter": True, "session": True, "settings": True, "no-guest-failure": True,
         "session-grants": True, "lock-locked": True, "lock-wrong-pam": True, "lock-unlocked": True,
+        "lock-sentinel": True,
     }, data
 
 
@@ -250,6 +273,7 @@ def test_karg_not_applicable_passes(tmp: pathlib.Path) -> None:
             ("session-alive", 460),
             ("grants-kept", 461),
             ("settings-alive", 500),
+            ("sentinel-up", 505),
             ("lock-locked", 510),
             ("lock-wrong-ok", 520),
             ("lock-unlocked", 530),
@@ -661,6 +685,8 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
         # session of a dozen processes or more.
         memory = b"".join(b"MEMORY_ROW %d athanor-bar 41234 kB\r\n" % n for n in range(400))
         conn.sendall(b"GRANTS_KEPT\r\n" + memory + b"SETTINGS_ALIVE name-after:3s\r\n")
+        typed_until(conn, b"--unit=athanor-iso-sentinel", 20)
+        conn.sendall(b"SENTINEL_UP\r\n")
         typed_until(conn, b"loginctl lock-session", 20)
         conn.sendall(b"LOCK_LOCKED session:2 hint:yes\r\n")
         typed_until(conn, b"pam_unix(athanor-lock:auth)", 20)
@@ -683,7 +709,7 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
     unlock_seq = [w for key in list("collaudo") + ["ret"] for w in ("sendkey", key)]
     assert "".join(keys).find("".join(wrong_seq)) != -1, keys
     assert "".join(keys[2 * 9 :]).find("".join(unlock_seq)) != -1, keys
-    assert keys.count("screendump") == 3, keys
+    assert keys.count("screendump") == 4, keys
     # The script shuts the machine down when this process returns, so a console that
     # lingers here is a run that lingers: exactly the eighty idle minutes this replaced.
     assert waited < 10, f"the console waited {waited:.1f}s after the answer was in"
@@ -702,6 +728,9 @@ def test_console_logs_in_opens_settings_and_stops(tmp: pathlib.Path) -> None:
         "settings-asked",
         "settings-alive",
         "settings-shot",
+        "sentinel-asked",
+        "sentinel-up",
+        "sentinel-shot",
         "lock-asked",
         "lock-locked",
         "lock-wrong-sent",
@@ -817,6 +846,11 @@ def test_print_probe_is_the_typed_probe(tmp: pathlib.Path) -> None:
         [sys.executable, str(HERE / "console.py"), "--print-probe", "SESSION_HELD"], capture_output=True
     )
     assert proc.returncode == 0 and proc.stdout == console.SESSION_PROBE_HELD, proc
+    for name in ("LOCK", "LOCK_WRONG", "LOCK_UNLOCK"):
+        proc = subprocess.run(
+            [sys.executable, str(HERE / "console.py"), "--print-probe", name], capture_output=True
+        )
+        assert proc.returncode == 0 and proc.stdout == getattr(console, f"{name}_PROBE"), (name, proc)
     proc = subprocess.run(
         [sys.executable, str(HERE / "console.py"), "--print-probe", "ORIGIN"], capture_output=True
     )
@@ -1316,6 +1350,7 @@ def test_secure_boot_case_requires_enforcement(tmp: pathlib.Path) -> None:
 # and the stages of run.sh --ci recorded the probes of both later boots.
 FIRST_BOOT = COMPLETE + [("secureboot-enabled", 381), ("ready", 510)]
 BOOT_PROBES = ("mok-enrolled", "secureboot-enabled", "greeter-alive", "session-alive", "settings-alive")
+LOCK_BOOT_PROBES = ("lock-locked", "lock-wrong-ok", "lock-unlocked")
 
 
 def upgrade_files(status="0", log="PASS  UD18 4: Apply() from the active session boots the candidate\n",
@@ -1325,6 +1360,9 @@ def upgrade_files(status="0", log="PASS  UD18 4: Apply() from the active session
         for name in BOOT_PROBES:
             name = (replace or {}).get(prefix + name, prefix + name)
             lines.append(f"{name} 2000\n")
+    for name in LOCK_BOOT_PROBES:
+        name = (replace or {}).get("upgraded-" + name, "upgraded-" + name)
+        lines.append(f"{name} 2000\n")
     files = {"upgrade-phases.txt": "".join(lines), "upgrade.log": log}
     if status is not None:
         files["upgrade-status"] = f"{status}\n"
@@ -1665,8 +1703,211 @@ def test_lock_probes_do_not_self_match(_tmp: pathlib.Path) -> None:
     """The serial echo of the lock probes must not match console.py's MARKERS."""
     import console
 
-    for probe in (console.LOCK_PROBE, console.LOCK_WRONG_PROBE, console.LOCK_UNLOCK_PROBE):
+    for probe in (
+        console.SENTINEL_PROBE,
+        console.LOCK_PROBE,
+        console.LOCK_WRONG_PROBE,
+        console.LOCK_UNLOCK_PROBE,
+        *console.LOCK_DIAGNOSTICS,
+    ):
         assert console.phases_in(probe) == [], (probe, console.phases_in(probe))
+    # The sentinel probe carries the client whole: it must fit a tty line (memory_case.MAX_COMMAND).
+    assert len(b"   " + console.SENTINEL_PROBE) < 4095, len(console.SENTINEL_PROBE)
+
+
+def test_lock_probes_answer_from_the_guest(tmp: pathlib.Path) -> None:
+    """The gate, the lock and the unlock probes run in a shell against fake systemctl,
+    loginctl and journalctl: an image without the enabled lock answers LOCK_ABSENT; one with
+    it locks, keeps the time for the wrong-password probe in the runtime directory, and unlocks."""
+    import console
+
+    work = tmp / "lockprobe"
+    shutil.rmtree(work, ignore_errors=True)
+    (work / "bin").mkdir(parents=True)
+    (work / "run").mkdir()
+    fakes = {
+        "systemctl": 'case "$*" in *is-enabled*) echo "$FAKE_ENABLED";; *is-active*) echo active;; esac',
+        "loginctl": 'case "$1" in list-sessions) echo "c2 1000 collaudo seat0 tty2";;'
+                    ' show-session) cat "$FAKE_HINT";; lock-session) echo yes > "$FAKE_HINT";; esac',
+        "journalctl": "echo 'athanor-lock: locked, the compositor shows the lock surfaces alone'",
+        "date": "echo 1700000000",
+    }
+    for name, body in fakes.items():
+        path = work / "bin" / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def run(probe: bytes, enabled: str) -> str:
+        proc = subprocess.run(
+            ["sh", "-c", probe.decode()], capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PATH": f"{work}/bin:{os.environ['PATH']}", "FAKE_ENABLED": enabled,
+                 "FAKE_HINT": str(work / "hint"), "XDG_RUNTIME_DIR": str(work / "run")},
+        )
+        return proc.stdout + proc.stderr
+
+    (work / "hint").write_text("no\n")
+    for probe in (console.SENTINEL_PROBE, console.LOCK_PROBE):
+        out = run(probe, "disabled")
+        assert console.phases_in(out.encode()) == ["lock-absent"], out
+        assert (work / "hint").read_text() == "no\n", "an image without the lock must not be locked"
+    out = run(console.LOCK_PROBE, "enabled")
+    assert console.phases_in(out.encode()) == ["lock-locked"], out
+    assert (work / "run" / "athanor-iso-lock-since").read_text() == "1700000000\n"
+    (work / "hint").write_text("no\n")
+    out = run(console.LOCK_UNLOCK_PROBE, "enabled")
+    assert console.phases_in(out.encode()) == ["lock-unlocked"], out
+
+
+def test_lock_absent_is_not_applicable(tmp: pathlib.Path) -> None:
+    """An image built before the switch answers lock-absent: the run ends there and passes
+    without the lock checks, which the report says do not apply."""
+    import console
+
+    assert "lock-absent" in console.DECIDED
+    lock_phases = {"sentinel-up", "lock-locked", "lock-wrong-ok", "lock-unlocked"}
+    phases = [p for p in COMPLETE if p[0] not in lock_phases] + [("lock-absent", 505)]
+    code, report = verdict(tmp, phases, shots={})
+    data = json.loads((tmp / "run" / "verdict.json").read_text())
+    assert code == 0 and data["pass"] is True, report
+    assert "session lock stage: not applicable" in report, report
+    assert not {"lock-locked", "lock-wrong-pam", "lock-unlocked", "lock-sentinel"} & set(data["checks"]), data
+
+
+def test_sentinel_is_judged_on_the_screendumps(tmp: pathlib.Path) -> None:
+    """The sentinel must cover a tenth of the screen before the lock, and no pixel of it may
+    show while locked; a missing screendump or no window fails the run."""
+    black = bytes(3)
+    for shots, phases, needle in (
+        ({**GOOD_SHOTS, "screen-lock-wrong.ppm": ppm([black] * 15 + [SENTINEL_PIXEL])}, COMPLETE,
+         "NO, 1 pixels of the sentinel while locked"),
+        ({**GOOD_SHOTS, "screen-sentinel.ppm": ppm([black] * 15 + [SENTINEL_PIXEL])}, COMPLETE,
+         "NO, the window covered 1 of 16 pixels before the lock"),
+        ({"screen-sentinel.ppm": GOOD_SHOTS["screen-sentinel.ppm"]}, COMPLETE, "NO, a screendump is missing"),
+        (GOOD_SHOTS, [p for p in COMPLETE if p[0] != "sentinel-up"] + [("sentinel-failed", 505)],
+         "NO (sentinel-failed)"),
+    ):
+        code, report = verdict(tmp, phases, shots=shots)
+        data = json.loads((tmp / "run" / "verdict.json").read_text())
+        assert code != 0 and data["checks"]["lock-sentinel"] is False, report
+        assert needle in report, report
+
+
+def test_upgrade_candidate_lock_stage(tmp: pathlib.Path) -> None:
+    """The candidate must pass the lock stage over SSH, unless it answers lock-absent; the
+    boot after GoBack() is not asked."""
+    files = upgrade_files(replace={"upgraded-lock-unlocked": "upgraded-lock-unlock-failed"})
+    code, report = verdict(tmp, FIRST_BOOT, 143, "secure-boot", "upgrade", files=files)
+    data = json.loads((tmp / "run" / "verdict.json").read_text())
+    assert code != 0 and data["checks"]["upgraded-lock-unlock"] is False, report
+    assert "rolled-back-lock" not in data["checks"], data
+    files = upgrade_files()
+    files["upgrade-phases.txt"] = "".join(
+        line for line in files["upgrade-phases.txt"].splitlines(keepends=True) if "-lock-" not in line
+    ) + "upgraded-lock-absent 2000\n"
+    code, report = verdict(tmp, FIRST_BOOT, 143, "secure-boot", "upgrade", files=files)
+    data = json.loads((tmp / "run" / "verdict.json").read_text())
+    assert code == 0 and "upgraded-lock" not in data["checks"], report
+    assert "the lock stage does not apply" in report, report
+
+
+def test_sentinel_window_draws_the_sentinel(tmp: pathlib.Path) -> None:
+    """sentinel_window.py against a fake compositor: it binds the three globals, asks for a
+    full-screen toplevel, acks the configure, and attaches a buffer of the configured size whose
+    every pixel is the sentinel, XRGB8888 in memory; it ends when the connection closes."""
+    if not hasattr(socket, "AF_UNIX") or not hasattr(os, "memfd_create"):
+        print("  skip test_sentinel_window_draws_the_sentinel: no unix sockets or memfd")
+        return
+    run = tmp / "wayland"
+    shutil.rmtree(run, ignore_errors=True)
+    run.mkdir(parents=True)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(run / "wayland-9"))
+    server.listen(1)
+    proc = subprocess.Popen(
+        [sys.executable, "-I", str(HERE / "sentinel_window.py")],
+        env={**os.environ, "XDG_RUNTIME_DIR": str(run), "WAYLAND_DISPLAY": "wayland-9"},
+        stderr=subprocess.PIPE,
+    )
+    conn, _ = server.accept()
+    conn.settimeout(10)
+    pending, fds, requests = b"", [], []
+
+    def u32(*values: int) -> bytes:
+        return struct.pack(f"<{len(values)}I", *values)
+
+    def event(obj: int, opcode: int, payload: bytes = b"") -> None:
+        conn.sendall(u32(obj, ((8 + len(payload)) << 16) | opcode) + payload)
+
+    def text(value: str) -> bytes:
+        data = value.encode() + b"\0"
+        return u32(len(data)) + data + b"\0" * (-len(data) % 4)
+
+    def request(obj_op: tuple[int, int] | None = None, ids: dict | None = None) -> tuple[int, int, bytes]:
+        nonlocal pending
+        while True:
+            if len(pending) >= 8:
+                obj, word = struct.unpack_from("<II", pending)
+                if len(pending) >= word >> 16:
+                    payload = pending[8 : word >> 16]
+                    pending = pending[word >> 16 :]
+                    requests.append((obj, word & 0xFFFF, payload))
+                    return obj, word & 0xFFFF, payload
+            data, got, _, _ = socket.recv_fds(conn, 65536, 4)
+            assert data, f"the client closed the connection: {requests}"
+            pending += data
+            fds.extend(got)
+
+    try:
+        assert request()[:2] == (1, 1)  # get_registry
+        registry = struct.unpack("<I", requests[-1][2])[0]
+        assert request()[:2] == (1, 0)  # sync
+        done = struct.unpack("<I", requests[-1][2])[0]
+        for name, interface, version in ((1, "wl_compositor", 6), (2, "wl_shm", 1), (3, "xdg_wm_base", 5)):
+            event(registry, 0, u32(name) + text(interface) + u32(version))
+        event(done, 0, u32(0))
+        bound = {}
+        while len(bound) < 3:
+            obj, opcode, payload = request()
+            assert (obj, opcode) == (registry, 0), requests
+            name = struct.unpack_from("<I", payload)[0]
+            bound[name] = struct.unpack_from("<I", payload, len(payload) - 4)[0]
+            version = struct.unpack_from("<I", payload, len(payload) - 8)[0]
+            assert version == {1: 4, 2: 1, 3: 1}[name], (name, version)
+        obj, opcode, payload = request()
+        assert (obj, opcode) == (bound[1], 0), requests  # create_surface
+        surface = struct.unpack("<I", payload)[0]
+        obj, opcode, payload = request()
+        assert (obj, opcode) == (bound[3], 2), requests  # get_xdg_surface
+        xdg_surface = struct.unpack_from("<I", payload)[0]
+        obj, opcode, payload = request()
+        assert (obj, opcode) == (xdg_surface, 1), requests  # get_toplevel
+        toplevel = struct.unpack("<I", payload)[0]
+        seen = set()
+        while (surface, 6) not in seen:
+            obj, opcode, _ = request()
+            seen.add((obj, opcode))
+        assert (toplevel, 11) in seen, requests  # set_fullscreen
+        event(toplevel, 0, u32(6, 4) + u32(0))  # configure 6 by 4, no states
+        event(xdg_surface, 0, u32(77))
+        assert request() == (xdg_surface, 4, u32(77)), requests  # ack_configure
+        obj, opcode, payload = request()
+        assert (obj, opcode) == (bound[2], 0) and fds, requests  # create_pool, with its fd
+        pool, size = struct.unpack("<II", payload)
+        assert size == 6 * 4 * 4, size
+        with os.fdopen(fds[0], "rb") as memory:
+            assert memory.read() == bytes((0x5A, 0xEB, 0x12, 0xFF)) * 24
+        obj, opcode, payload = request()
+        assert (obj, opcode) == (pool, 0), requests  # create_buffer
+        buffer, offset, width, height, stride, fmt = struct.unpack("<IiiiiI", payload)
+        assert (offset, width, height, stride, fmt) == (0, 6, 4, 24, 1), payload
+        later = [request()[:2] for _ in range(4)]
+        assert later == [(pool, 1), (surface, 1), (surface, 9), (surface, 6)], later
+        event(bound[3], 0, u32(5))  # ping
+        assert request() == (bound[3], 3, u32(5)), requests  # pong
+    finally:
+        conn.close()
+        server.close()
+    assert proc.wait(timeout=10) == 0, proc.stderr.read()
 
 
 def main() -> int:
@@ -1726,6 +1967,11 @@ def main() -> int:
             test_pace_accepts_only_a_finite_number_above_zero,
             test_lock_failures_fail_verdict,
             test_lock_probes_do_not_self_match,
+            test_lock_probes_answer_from_the_guest,
+            test_lock_absent_is_not_applicable,
+            test_sentinel_is_judged_on_the_screendumps,
+            test_upgrade_candidate_lock_stage,
+            test_sentinel_window_draws_the_sentinel,
         ):
             test(tmp)
             print(f"  ok  {test.__name__}")
