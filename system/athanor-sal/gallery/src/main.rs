@@ -9,7 +9,7 @@
 
 use athanor_sal::driver::Role;
 use athanor_sal::{
-    driver, Application, ArrangementText, CalendarText, Date, Event, IconTheme, Kind, OutputRect,
+    driver, Application, ArrangementText, CalendarText, Date, Event, IconTheme, Image, Kind, OutputRect,
     Rgba, Shell, Side, SurfaceId, Theme, Time, TimeText, Ui, WidgetId, WindowButton, Wrap,
 };
 use std::num::NonZeroU32;
@@ -118,6 +118,16 @@ fn tr(lang: usize, key: &str) -> Result<&'static str, String> {
 /// The tiles of the lists page's grid.
 const TILES: u32 = 6;
 
+/// The side of a swatch and of a thumbnail's square, in logical pixels.
+const SWATCH: f32 = 32.0;
+
+/// A 16 by 9 thumbnail: a sky over a field, as the GTK twin draws.
+fn thumbnail() -> Vec<u8> {
+    (0..16 * 9)
+        .flat_map(|n| if n / 16 < 5 { [0x62, 0xa0, 0xea, 255] } else { [0x26, 0xa2, 0x69, 255] })
+        .collect()
+}
+
 fn fill_rows(ui: &mut Ui, list: WidgetId, lang: usize, first: u32) -> Result<(), String> {
     let (row, rows, detail) = (tr(lang, "row")?, tr(lang, "rows")?, tr(lang, "row.detail")?);
     for n in first + 1..=first + ROWS {
@@ -170,6 +180,13 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             for n in 1..=TILES {
                 ui.grid_tile(grid, &format!("{tile} {n}"), None, 0.0);
             }
+            // A swatch and a thumbnail among them (doc_settings.md SL8), the second selected, as GTK fills the selected tile in the accent.
+            ui.grid_swatch(grid, t("swatch")?, Rgba::rgb(0x35, 0x84, 0xe4), SWATCH);
+            let red = ui.grid_swatch(grid, t("swatch.other")?, Rgba::rgb(0xe0, 0x1b, 0x24), SWATCH);
+            let picture = Image::from_rgba8(16, 9, thumbnail()).map_err(|e| e.to_string())?;
+            ui.grid_picture(grid, t("picture")?, picture, SWATCH);
+            ui.grid_mark(grid);
+            ui.select_row(red);
             let scroll = ui.scroll(group, 200.0);
             let list = ui.list(scroll, t("list")?);
             fill_rows(ui, list, lang, 0)?;
