@@ -114,6 +114,8 @@
 # of trusted ones. Concurrent runs on one directory each start their own sccache server, which
 # counts and evicts on its own, so together they can exceed the bound while they run.
 set -euo pipefail
+# in_rig's RIG_PTRACE comes from a recipe's own prefix alone, never from the caller's environment.
+unset RIG_PTRACE
 
 root=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 rig=$root/forge/test/shell
@@ -326,7 +328,8 @@ fi
 # ATHANOR_SAL_RENDERER reaches athanor-sal's clients: cpu (the default) or gpu, which
 # draws through wgpu on the rig's llvmpipe, as the rig has no render node.
 # RIG_PTRACE=1 gives the container CAP_SYS_PTRACE, so the rig reads the smaps_rollup of a
-# non-dumpable client (D42); only lock-memory sets it, and no scene that checks a refused attach.
+# non-dumpable client (D42); only lock-memory's prefix sets it (rig.sh unsets it at its start),
+# and no scene that checks a refused attach.
 in_rig() { # in_rig <image> <command...>
     local image=$1 opts=()
     shift
