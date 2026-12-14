@@ -4,7 +4,7 @@ msgstr ""
 "Report-Msgid-Bugs-To: forge@athanor.os\n"
 "Language: en\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=ASCII\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
 #: ../../../../system/athanor-controls/src/labels.rs:11
@@ -259,6 +259,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr "power;battery;charge;energy;profile;suspend;sleep;blank;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
+#: src/pages/keyboard.rs:586
 msgid "Keyboard"
 msgstr "Keyboard"
 
@@ -307,7 +308,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr "notifications;alerts;do not disturb;popups;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
-#: src/pages/accessibility.rs:228
+#: src/pages/accessibility.rs:230
 msgid "Accessibility"
 msgstr "Accessibility"
 
@@ -427,6 +428,46 @@ msgstr "Blank and suspend"
 #: ../../../../system/athanor-settings-core/src/registry.rs:189
 msgid "blank screen;screen off;suspend;sleep;idle;"
 msgstr "blank screen;screen off;suspend;sleep;idle;"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:75
+msgid "Switch input source"
+msgstr "Switch input source"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:76
+msgid "Control center"
+msgstr "Control center"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:77
+msgid "Volume down"
+msgstr "Volume down"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:78
+msgid "Volume up"
+msgstr "Volume up"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:79
+msgid "Mute"
+msgstr "Mute"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:80
+msgid "Mute the microphone"
+msgstr "Mute the microphone"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:81
+msgid "Brightness down"
+msgstr "Brightness down"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:82
+msgid "Brightness up"
+msgstr "Brightness up"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:83
+msgid "Keyboard brightness down"
+msgstr "Keyboard brightness down"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:84
+msgid "Keyboard brightness up"
+msgstr "Keyboard brightness up"
 
 #: src/pages/about.rs:37
 msgid "Device name"
@@ -589,101 +630,233 @@ msgstr "Bounce keys"
 msgid "Ignore a key pressed again at once"
 msgstr "Ignore a key pressed again at once"
 
-#: src/pages/accessibility.rs:191
+#: src/pages/accessibility.rs:193 src/pages/keyboard.rs:300
 msgid "In milliseconds"
 msgstr "In milliseconds"
 
-#: src/pages/accessibility.rs:236
+#: src/pages/accessibility.rs:238
 msgid "Seeing"
 msgstr "Seeing"
 
-#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:256
+#: src/pages/accessibility.rs:243 src/pages/accessibility.rs:258
 msgid "Default"
 msgstr "Default"
 
-#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:258
+#: src/pages/accessibility.rs:243 src/pages/accessibility.rs:260
 msgid "Large"
 msgstr "Large"
 
-#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:259
+#: src/pages/accessibility.rs:243 src/pages/accessibility.rs:261
 msgid "Larger"
 msgstr "Larger"
 
-#: src/pages/accessibility.rs:247
+#: src/pages/accessibility.rs:249
 msgid "Text size"
 msgstr "Text size"
 
-#: src/pages/accessibility.rs:257
+#: src/pages/accessibility.rs:259
 msgid "Medium"
 msgstr "Medium"
 
-#: src/pages/accessibility.rs:260
+#: src/pages/accessibility.rs:262
 msgid "Largest"
 msgstr "Largest"
 
-#: src/pages/accessibility.rs:265
+#: src/pages/accessibility.rs:267
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr "Applications follow at once; the pointer the desktop draws changes at the next login"
 
-#: src/pages/accessibility.rs:270
+#: src/pages/accessibility.rs:272
 msgid "Cursor size"
 msgstr "Cursor size"
 
-#: src/pages/accessibility.rs:280
+#: src/pages/accessibility.rs:282 src/pages/keyboard.rs:248
 msgid "Typing"
 msgstr "Typing"
 
-#: src/pages/accessibility.rs:284
+#: src/pages/accessibility.rs:286
 msgid "Slow keys delay"
 msgstr "Slow keys delay"
 
-#: src/pages/accessibility.rs:291
+#: src/pages/accessibility.rs:293
 msgid "Bounce keys delay"
 msgstr "Bounce keys delay"
 
-#: src/pages/accessibility.rs:296
+#: src/pages/accessibility.rs:298
 msgid "Set on the Keyboard page"
 msgstr "Set on the Keyboard page"
 
-#: src/pages/accessibility.rs:297
+#: src/pages/accessibility.rs:299
 #, rust-format
 msgid "{} ms"
 msgstr "{} ms"
 
-#: src/pages/accessibility.rs:298
+#: src/pages/accessibility.rs:300 src/pages/keyboard.rs:306
 msgid "Repeat delay"
 msgstr "Repeat delay"
 
-#: src/pages/accessibility.rs:299
+#: src/pages/accessibility.rs:301
 #, rust-format
 msgid "{} per second"
 msgstr "{} per second"
 
-#: src/pages/accessibility.rs:300
+#: src/pages/accessibility.rs:302 src/pages/keyboard.rs:326
 msgid "Repeat rate"
 msgstr "Repeat rate"
 
-#: src/window.rs:62 src/window.rs:300
+#: src/pages/keyboard.rs:142 src/pages/keyboard.rs:345
+#, rust-format
+msgid "Not saved: {}"
+msgstr "Not saved: {}"
+
+#: src/pages/keyboard.rs:195
+msgid "Layouts"
+msgstr "Layouts"
+
+#: src/pages/keyboard.rs:201
+#, rust-format
+msgid "The layouts cannot be listed: {}"
+msgstr "The layouts cannot be listed: {}"
+
+#: src/pages/keyboard.rs:218
+#, rust-format
+msgid "Layout {}"
+msgstr "Layout {}"
+
+#: src/pages/keyboard.rs:224 src/pages/keyboard.rs:396
+msgid "Remove"
+msgstr "Remove"
+
+#: src/pages/keyboard.rs:230
+msgid "Choose a layout"
+msgstr "Choose a layout"
+
+#: src/pages/keyboard.rs:238
+msgid "Add a layout"
+msgstr "Add a layout"
+
+#: src/pages/keyboard.rs:257
+msgid "None"
+msgstr "None"
+
+#: src/pages/keyboard.rs:258
+msgid "Right Alt"
+msgstr "Right Alt"
+
+#: src/pages/keyboard.rs:259
+msgid "Menu"
+msgstr "Menu"
+
+#: src/pages/keyboard.rs:260
+msgid "Right Ctrl"
+msgstr "Right Ctrl"
+
+#: src/pages/keyboard.rs:261
+msgid "Right Super"
+msgstr "Right Super"
+
+#: src/pages/keyboard.rs:262
+msgid "Caps Lock"
+msgstr "Caps Lock"
+
+#: src/pages/keyboard.rs:263
+msgid "Print Screen"
+msgstr "Print Screen"
+
+#: src/pages/keyboard.rs:283
+msgid "Press it, then two keys, for a character such as é"
+msgstr "Press it, then two keys, for a character such as é"
+
+#: src/pages/keyboard.rs:289
+msgid "Compose key"
+msgstr "Compose key"
+
+#: src/pages/keyboard.rs:320
+msgid "Repeats per second"
+msgstr "Repeats per second"
+
+#: src/pages/keyboard.rs:340
+msgid "Login screen"
+msgstr "Login screen"
+
+#: src/pages/keyboard.rs:342
+msgid "Use these layouts and options when you sign in"
+msgstr "Use these layouts and options when you sign in"
+
+#: src/pages/keyboard.rs:343
+msgid "Waiting for the system"
+msgstr "Waiting for the system"
+
+#: src/pages/keyboard.rs:344
+msgid "Sent to the system"
+msgstr "Sent to the system"
+
+#: src/pages/keyboard.rs:351
+msgid "System keyboard"
+msgstr "System keyboard"
+
+#: src/pages/keyboard.rs:353
+msgid "Apply"
+msgstr "Apply"
+
+#: src/pages/keyboard.rs:359
+msgid "Shortcuts"
+msgstr "Shortcuts"
+
+#: src/pages/keyboard.rs:368
+#, rust-format
+msgid "The shortcuts cannot be read: {}"
+msgstr "The shortcuts cannot be read: {}"
+
+#: src/pages/keyboard.rs:390
+msgid "Press the new shortcut"
+msgstr "Press the new shortcut"
+
+#: src/pages/keyboard.rs:510
+msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
+msgstr "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
+
+#: src/pages/keyboard.rs:512
+#, rust-format
+msgid "{} is not a shortcut"
+msgstr "{} is not a shortcut"
+
+#: src/pages/keyboard.rs:514
+#, rust-format
+msgid "{} is used by {}"
+msgstr "{} is used by {}"
+
+#: src/pages/keyboard.rs:550
+#, rust-format
+msgid "{} can be reassigned, not removed"
+msgstr "{} can be reassigned, not removed"
+
+#: src/pages/keyboard.rs:601
+#, rust-format
+msgid "The keyboard settings cannot be read: {}"
+msgstr "The keyboard settings cannot be read: {}"
+
+#: src/window.rs:87 src/window.rs:331
 msgid "Settings"
 msgstr "Settings"
 
-#: src/window.rs:69
+#: src/window.rs:94
 msgid "Search settings"
 msgstr "Search settings"
 
-#: src/window.rs:70
+#: src/window.rs:95
 msgid "Pages"
 msgstr "Pages"
 
-#: src/window.rs:303 src/window.rs:304
+#: src/window.rs:334 src/window.rs:335
 msgid "Your account"
 msgstr "Your account"
 
-#: src/window.rs:310 src/window.rs:311 src/window.rs:315
+#: src/window.rs:341 src/window.rs:342 src/window.rs:346
 msgid "This device"
 msgstr "This device"
 
-#: src/window.rs:328
+#: src/window.rs:359
 msgid "Groups"
 msgstr "Groups"
 

@@ -260,6 +260,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr "energia;batteria;carica;alimentazione;profilo;sospensione;riposo;spegnimento schermo;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
+#: src/pages/keyboard.rs:586
 msgid "Keyboard"
 msgstr "Tastiera"
 
@@ -308,7 +309,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr "notifiche;avvisi;non disturbare;popup;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
-#: src/pages/accessibility.rs:228
+#: src/pages/accessibility.rs:230
 msgid "Accessibility"
 msgstr "Accessibilità"
 
@@ -428,6 +429,46 @@ msgstr "Spegnimento e sospensione"
 #: ../../../../system/athanor-settings-core/src/registry.rs:189
 msgid "blank screen;screen off;suspend;sleep;idle;"
 msgstr "spegnimento schermo;schermo spento;sospensione;riposo;inattività;"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:75
+msgid "Switch input source"
+msgstr "Cambia sorgente di input"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:76
+msgid "Control center"
+msgstr "Centro di controllo"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:77
+msgid "Volume down"
+msgstr "Abbassa il volume"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:78
+msgid "Volume up"
+msgstr "Alza il volume"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:79
+msgid "Mute"
+msgstr "Muto"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:80
+msgid "Mute the microphone"
+msgstr "Silenzia il microfono"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:81
+msgid "Brightness down"
+msgstr "Riduci la luminosità"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:82
+msgid "Brightness up"
+msgstr "Aumenta la luminosità"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:83
+msgid "Keyboard brightness down"
+msgstr "Riduci la luminosità della tastiera"
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:84
+msgid "Keyboard brightness up"
+msgstr "Aumenta la luminosità della tastiera"
 
 #: src/pages/about.rs:37
 msgid "Device name"
@@ -590,101 +631,233 @@ msgstr "Tasti non ripetuti"
 msgid "Ignore a key pressed again at once"
 msgstr "Ignora un tasto premuto di nuovo subito dopo"
 
-#: src/pages/accessibility.rs:191
+#: src/pages/accessibility.rs:193 src/pages/keyboard.rs:300
 msgid "In milliseconds"
 msgstr "In millisecondi"
 
-#: src/pages/accessibility.rs:236
+#: src/pages/accessibility.rs:238
 msgid "Seeing"
 msgstr "Vista"
 
-#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:256
+#: src/pages/accessibility.rs:243 src/pages/accessibility.rs:258
 msgid "Default"
 msgstr "Predefinita"
 
-#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:258
+#: src/pages/accessibility.rs:243 src/pages/accessibility.rs:260
 msgid "Large"
 msgstr "Grande"
 
-#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:259
+#: src/pages/accessibility.rs:243 src/pages/accessibility.rs:261
 msgid "Larger"
 msgstr "Più grande"
 
-#: src/pages/accessibility.rs:247
+#: src/pages/accessibility.rs:249
 msgid "Text size"
 msgstr "Dimensione del testo"
 
-#: src/pages/accessibility.rs:257
+#: src/pages/accessibility.rs:259
 msgid "Medium"
 msgstr "Media"
 
-#: src/pages/accessibility.rs:260
+#: src/pages/accessibility.rs:262
 msgid "Largest"
 msgstr "Massima"
 
-#: src/pages/accessibility.rs:265
+#: src/pages/accessibility.rs:267
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr "Le applicazioni si adeguano subito; il puntatore disegnato dal desktop cambia al prossimo accesso"
 
-#: src/pages/accessibility.rs:270
+#: src/pages/accessibility.rs:272
 msgid "Cursor size"
 msgstr "Dimensione del puntatore"
 
-#: src/pages/accessibility.rs:280
+#: src/pages/accessibility.rs:282 src/pages/keyboard.rs:248
 msgid "Typing"
 msgstr "Digitazione"
 
-#: src/pages/accessibility.rs:284
+#: src/pages/accessibility.rs:286
 msgid "Slow keys delay"
 msgstr "Ritardo dei tasti lenti"
 
-#: src/pages/accessibility.rs:291
+#: src/pages/accessibility.rs:293
 msgid "Bounce keys delay"
 msgstr "Ritardo dei tasti non ripetuti"
 
-#: src/pages/accessibility.rs:296
+#: src/pages/accessibility.rs:298
 msgid "Set on the Keyboard page"
 msgstr "Si imposta nella pagina Tastiera"
 
-#: src/pages/accessibility.rs:297
+#: src/pages/accessibility.rs:299
 #, rust-format
 msgid "{} ms"
 msgstr "{} ms"
 
-#: src/pages/accessibility.rs:298
+#: src/pages/accessibility.rs:300 src/pages/keyboard.rs:306
 msgid "Repeat delay"
 msgstr "Ritardo di ripetizione"
 
-#: src/pages/accessibility.rs:299
+#: src/pages/accessibility.rs:301
 #, rust-format
 msgid "{} per second"
 msgstr "{} al secondo"
 
-#: src/pages/accessibility.rs:300
+#: src/pages/accessibility.rs:302 src/pages/keyboard.rs:326
 msgid "Repeat rate"
 msgstr "Velocità di ripetizione"
 
-#: src/window.rs:62 src/window.rs:300
+#: src/pages/keyboard.rs:142 src/pages/keyboard.rs:345
+#, rust-format
+msgid "Not saved: {}"
+msgstr "Non salvato: {}"
+
+#: src/pages/keyboard.rs:195
+msgid "Layouts"
+msgstr "Layout"
+
+#: src/pages/keyboard.rs:201
+#, rust-format
+msgid "The layouts cannot be listed: {}"
+msgstr "Non è possibile elencare i layout: {}"
+
+#: src/pages/keyboard.rs:218
+#, rust-format
+msgid "Layout {}"
+msgstr "Layout {}"
+
+#: src/pages/keyboard.rs:224 src/pages/keyboard.rs:396
+msgid "Remove"
+msgstr "Rimuovi"
+
+#: src/pages/keyboard.rs:230
+msgid "Choose a layout"
+msgstr "Scegli un layout"
+
+#: src/pages/keyboard.rs:238
+msgid "Add a layout"
+msgstr "Aggiungi un layout"
+
+#: src/pages/keyboard.rs:257
+msgid "None"
+msgstr "Nessuno"
+
+#: src/pages/keyboard.rs:258
+msgid "Right Alt"
+msgstr "Alt destro"
+
+#: src/pages/keyboard.rs:259
+msgid "Menu"
+msgstr "Menu"
+
+#: src/pages/keyboard.rs:260
+msgid "Right Ctrl"
+msgstr "Ctrl destro"
+
+#: src/pages/keyboard.rs:261
+msgid "Right Super"
+msgstr "Super destro"
+
+#: src/pages/keyboard.rs:262
+msgid "Caps Lock"
+msgstr "Blocco maiuscole"
+
+#: src/pages/keyboard.rs:263
+msgid "Print Screen"
+msgstr "Stamp"
+
+#: src/pages/keyboard.rs:283
+msgid "Press it, then two keys, for a character such as é"
+msgstr "Premilo, poi due tasti, per un carattere come é"
+
+#: src/pages/keyboard.rs:289
+msgid "Compose key"
+msgstr "Tasto Compose"
+
+#: src/pages/keyboard.rs:320
+msgid "Repeats per second"
+msgstr "Ripetizioni al secondo"
+
+#: src/pages/keyboard.rs:340
+msgid "Login screen"
+msgstr "Schermata di accesso"
+
+#: src/pages/keyboard.rs:342
+msgid "Use these layouts and options when you sign in"
+msgstr "Usa questi layout e queste opzioni quando accedi"
+
+#: src/pages/keyboard.rs:343
+msgid "Waiting for the system"
+msgstr "In attesa del sistema"
+
+#: src/pages/keyboard.rs:344
+msgid "Sent to the system"
+msgstr "Inviato al sistema"
+
+#: src/pages/keyboard.rs:351
+msgid "System keyboard"
+msgstr "Tastiera di sistema"
+
+#: src/pages/keyboard.rs:353
+msgid "Apply"
+msgstr "Applica"
+
+#: src/pages/keyboard.rs:359
+msgid "Shortcuts"
+msgstr "Scorciatoie"
+
+#: src/pages/keyboard.rs:368
+#, rust-format
+msgid "The shortcuts cannot be read: {}"
+msgstr "Non è possibile leggere le scorciatoie: {}"
+
+#: src/pages/keyboard.rs:390
+msgid "Press the new shortcut"
+msgstr "Premi la nuova scorciatoia"
+
+#: src/pages/keyboard.rs:510
+msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
+msgstr "Una scorciatoia richiede un tasto oltre a Super, Ctrl, Alt o Maiusc"
+
+#: src/pages/keyboard.rs:512
+#, rust-format
+msgid "{} is not a shortcut"
+msgstr "{} non è una scorciatoia"
+
+#: src/pages/keyboard.rs:514
+#, rust-format
+msgid "{} is used by {}"
+msgstr "{} è usata da {}"
+
+#: src/pages/keyboard.rs:550
+#, rust-format
+msgid "{} can be reassigned, not removed"
+msgstr "{} può essere riassegnata, non rimossa"
+
+#: src/pages/keyboard.rs:601
+#, rust-format
+msgid "The keyboard settings cannot be read: {}"
+msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
+
+#: src/window.rs:87 src/window.rs:331
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/window.rs:69
+#: src/window.rs:94
 msgid "Search settings"
 msgstr "Cerca nelle impostazioni"
 
-#: src/window.rs:70
+#: src/window.rs:95
 msgid "Pages"
 msgstr "Pagine"
 
-#: src/window.rs:303 src/window.rs:304
+#: src/window.rs:334 src/window.rs:335
 msgid "Your account"
 msgstr "Il tuo account"
 
-#: src/window.rs:310 src/window.rs:311 src/window.rs:315
+#: src/window.rs:341 src/window.rs:342 src/window.rs:346
 msgid "This device"
 msgstr "Questo dispositivo"
 
-#: src/window.rs:328
+#: src/window.rs:359
 msgid "Groups"
 msgstr "Gruppi"
 

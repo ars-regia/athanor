@@ -16,6 +16,7 @@ use crate::look::Look;
 
 pub(crate) mod about;
 pub mod accessibility;
+pub mod keyboard;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
 /// the window redraws or refreshes the active page on the next turn.
@@ -96,6 +97,10 @@ pub const PAGES: &[PageDef] = &[
     PageDef {
         id: "accessibility",
         new: accessibility::new,
+    },
+    PageDef {
+        id: "keyboard",
+        new: keyboard::new,
     },
     PageDef {
         id: "about",

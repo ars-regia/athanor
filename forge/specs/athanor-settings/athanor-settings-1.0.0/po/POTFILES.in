@@ -1,7 +1,9 @@
 src/pages/about.rs
 src/pages/accessibility.rs
+src/pages/keyboard.rs
 src/window.rs
 ../../../../system/athanor-settings-core/src/registry.rs
+../../../../system/athanor-settings-core/src/shortcuts.rs
 ../../../../system/athanor-controls/src/labels.rs
 ../../../../system/athanor-controls/src/sal/audio.rs
 ../../../../system/athanor-controls/src/sal/battery.rs

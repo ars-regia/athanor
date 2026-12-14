@@ -22,6 +22,7 @@ athanor-unit = { path = "../../../../system/athanor-unit" }
 gio = { workspace = true }
 glib = { workspace = true }
 nix = { workspace = true, features = ["fs"] }
+toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
