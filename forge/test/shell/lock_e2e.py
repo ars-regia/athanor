@@ -62,13 +62,13 @@ database dconf has just changed; with RIG_LOCK_TIMING_CHANGE=1 it alternates the
 so a build that reads the variant restyles at each lock.
 
 With RIG_LOCK_MEMORY=<n> (`rig.sh lock-memory`, spike L5 of LP15) the headless scene runs n cycles of
-Lock and Unlock in each of the four variants and reads the memory.current of the lock's cgroup, at
-rest and with every lock surface up, then its memory.peak and memory.stat: what `MemoryMax=` caps.
-Where the rig gives that cgroup no memory controller it reads VmRSS from /proc/<pid>/status. The
-lock is not dumpable (D42), so its /proc/<pid>/smaps_rollup, and with it its PSS, is refused to the
-rig as to any process without CAP_SYS_PTRACE; the cgroup's charge, which also counts the page cache
-it reads, and the RSS both stand above its PSS. They go to /out/<tag>-memory.json, each against LP15's
-budgets (80 MB at rest, 120 MB locked).
+Lock and Unlock in each of the four variants and reads, at rest and with every lock surface up, the
+lock's PSS from /proc/<pid>/smaps_rollup and the memory.current of its cgroup, then the cgroup's
+memory.peak and memory.stat: what `MemoryMax=` caps. The lock is not dumpable (D42), so its
+smaps_rollup is refused to a reader without CAP_SYS_PTRACE; `rig.sh lock-memory` grants that
+capability to its container alone, and enables the memory controller for the lock's cgroup. PSS is
+compared with LP15's budgets (80 MB at rest, 120 MB locked); everything goes to
+/out/<tag>-memory.json.
 """
 
 import contextlib
@@ -151,8 +151,7 @@ WRAP = 2**32
 TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
 TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
 MEMORY = int(os.environ.get("RIG_LOCK_MEMORY", "0"))
-# LP15's budgets in MB of PSS, compared here with the cgroup's charge, which is never below it:
-# resident with no surface, and locked on two outputs.
+# LP15's budgets in MB of PSS: resident with no surface, and locked on two outputs.
 BUDGET_REST = 80
 BUDGET_LOCKED = 120
 # The lock's cgroup in the rig (in-unit.sh): what the unit's MemoryMax= caps.
@@ -585,8 +584,8 @@ def timing(logind, trace):
 
 
 def charged_mb(name):
-    """A byte count of the lock's cgroup in MiB, memory.current or memory.peak, or None where the
-    rig's cgroup tree gives the lock's cgroup no memory controller."""
+    """A byte count of the lock's cgroup in MiB, memory.current or memory.peak, or None, with the
+    reason noted, where the rig's cgroup tree gives the lock's cgroup no memory controller."""
     try:
         return int((CGROUP / name).read_text()) / 2**20
     except (OSError, ValueError) as error:
@@ -594,26 +593,28 @@ def charged_mb(name):
         return None
 
 
-def rss_mb(pid):
-    """VmRSS in MiB, from /proc/<pid>/status, which, unlike smaps_rollup, a non-dumpable
-    process does not refuse: a bound above PSS when the cgroup has no memory controller."""
-    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-        if line.startswith("VmRSS:"):
+def pss_mb(pid):
+    """The lock's PSS in MiB, from /proc/<pid>/smaps_rollup (readable only with CAP_SYS_PTRACE,
+    as the lock is not dumpable: D42)."""
+    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+        if line.startswith("Pss:"):
             return int(line.split()[1]) / 1024
-    fail(f"/proc/{pid}/status has no VmRSS line")
+    fail(f"/proc/{pid}/smaps_rollup has no Pss line")
 
 
 def sample(pid):
-    """The lock's memory now, in MiB: its cgroup's charge where the cgroup has one, else its RSS."""
-    current = charged_mb("memory.current")
-    return rss_mb(pid) if current is None else current
+    """The lock's memory now, in MiB: its PSS and its cgroup's charge."""
+    return {"pss": pss_mb(pid), "charge": charged_mb("memory.current")}
+
+
+def most(samples, key):
+    values = [entry[key] for entry in samples if entry[key] is not None]
+    return f"{max(values):.1f} MiB" if values else "none"
 
 
 def memory(logind, trace, lock):
-    """MEMORY cycles of Lock and Unlock in each variant, the lock's cgroup charge read at rest
-    and locked."""
-    source = "memory.current" if charged_mb("memory.current") is not None else "VmRSS"
-    note(f"the lock's memory is read from {source}")
+    """MEMORY cycles of Lock and Unlock in each variant, the lock's PSS and cgroup charge read at
+    rest and locked."""
     rest = [sample(lock.pid)]
     locked = {}
     cycle = 0
@@ -643,23 +644,29 @@ def memory(logind, trace, lock):
             for key, value in (line.split() for line in (CGROUP / "memory.stat").read_text().splitlines())
             if key in ("anon", "shmem", "file", "kernel")
         )
-    worst = max(max(values) for values in locked.values())
-    note(f"at rest: {source} {rest[0]:.1f} MiB at start, at most {max(rest):.1f} MiB after the unlocks")
+    rest_pss = max(entry["pss"] for entry in rest)
+    locked_pss = max(entry["pss"] for values in locked.values() for entry in values)
+    note(
+        f"at rest: PSS {rest[0]['pss']:.1f} MiB at start, at most {rest_pss:.1f} MiB after the unlocks;"
+        f" memory.current at most {most(rest, 'charge')}"
+    )
     for variant, values in locked.items():
-        note(f"locked, {variant}: {source} at most {max(values):.1f} MiB over {len(values)} cycles")
+        note(
+            f"locked, {variant}: PSS at most {most(values, 'pss')}, memory.current at most"
+            f" {most(values, 'charge')} over {len(values)} cycles"
+        )
     if peak is not None:
         note(f"memory.peak of the lock's cgroup: {peak:.1f} MiB; memory.stat at the end, MiB: {stat}")
-    if max(rest) > BUDGET_REST:
-        note(f"over LP15's budget: {max(rest):.1f} MB at rest, budget {BUDGET_REST} MB")
-    if worst > BUDGET_LOCKED:
-        note(f"over LP15's budget: {worst:.1f} MB locked on {OUTPUTS} outputs, budget {BUDGET_LOCKED} MB")
+    if rest_pss > BUDGET_REST:
+        note(f"over LP15's budget: PSS {rest_pss:.1f} MiB at rest, budget {BUDGET_REST} MB")
+    if locked_pss > BUDGET_LOCKED:
+        note(f"over LP15's budget: PSS {locked_pss:.1f} MiB locked on {OUTPUTS} outputs, budget {BUDGET_LOCKED} MB")
     tag = os.environ.get("RIG_TAG", "lock-e2e")
     Path(f"/out/{tag}-memory.json").write_text(
         json.dumps(
             {
                 "outputs": OUTPUTS,
                 "scale": os.environ.get("RIG_SCALE"),
-                "source": source,
                 "rest_mib": rest,
                 "locked_mib": locked,
                 "peak_mib": peak,
