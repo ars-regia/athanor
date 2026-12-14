@@ -726,7 +726,8 @@ stage_grants() {
     wait_until 20 all_connected || fail "a client did not connect within 20 s"
     for name in "${GRANTED[@]}"; do
         line=$(grep -F "executable: \"/usr/bin/$name\"" <<< "$GRANTS_LOG" | grep 'a client connected')
-        ! grep -qF 'grants=[]' <<< "$line" || fail "/usr/bin/$name was granted nothing: $line"
+        # tracing prints the compositor's Grants with Debug: both parts empty is a grant of nothing.
+        ! grep -qF 'grants=Grants { exempt: [], by_origin: [] }' <<< "$line" || fail "/usr/bin/$name was granted nothing: $line"
     done
     closed=$(grep -c 'not granted them was closed' <<< "$GRANTS_LOG" || [[ $? == 1 ]])
     ((closed == 0)) || fail "the compositor closed $closed top or overlay surfaces"

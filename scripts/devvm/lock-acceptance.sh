@@ -534,27 +534,51 @@ stage_cancel() {
 }
 
 # The guest's half of `lockout`, in one SSH login: its arguments are the session, deny=,
-# unlock_time=, the wrong and the right password and the keyboard tool's path. One sudo types
-# every key, spaced by taps of Shift, which types nothing: the wrong passwords, the right one
-# inside the lockout, and the right one once unlock_time is over. It prints what it found and
-# exits 1 on the first failure.
+# unlock_time=, the wrong and the right password and the keyboard tool's path. Sudo types the
+# wrong passwords and the right one inside the lockout, spaced by taps of Shift, which types
+# nothing; the helper's verdict on that right password, its deny+1-th since the stage began,
+# is waited for, with a deadline, and must be a failure with the session still locked. The
+# right password is typed again once unlock_time is over, and its verdict and the unlock are
+# waited for the same way. It prints what it found and exits 1 on the first failure.
 # shellcheck disable=SC2016 # expanded by the guest's shell
 LOCKOUT_GUEST='set -euo pipefail
 session=$1 deny=$2 unlock=$3 wrong=$4 right=$5 tool=$6
+since=$(date +%s)
 hint() { loginctl show-session "$session" -p LockedHint --value; }
+# The helper'\''s verdict lines since the stage began, colours stripped; status 2 when the
+# journal cannot be read.
+verdicts() {
+    local log
+    log=$(sudo journalctl -q -b --since "@$since" -o cat -t athanor-unlockd) || return 2
+    echo "$log" | sed "s/\x1b\[[0-9;]*m//g" | grep "verdict=" || [[ $? == 1 ]]
+}
+# Prints the COUNT-th verdict once the helper has given that many, within SECONDS.
+verdict_n() { # verdict_n COUNT SECONDS
+    local deadline=$((SECONDS + $2)) lines
+    while :; do
+        lines=$(verdicts) || return 2
+        if (($(grep -c . <<< "$lines" || [[ $? == 1 ]]) >= $1)); then
+            sed -n "$1p" <<< "$lines"
+            return 0
+        fi
+        ((SECONDS < deadline)) || return 1
+        sleep 1
+    done
+}
 tokens=()
 for _ in $(seq "$deny"); do tokens+=("$wrong" @enter "@shift*2:3"); done
-tokens+=("@shift*2:10" "$right" @enter "@shift*$(((unlock + 60) / 60 + 1)):60" "@shift*2:2" "$right" @enter)
-sudo python3 "$tool" "${tokens[@]}" &
-typist=$!
-sleep $((deny * 4 + 20))
+sudo python3 "$tool" "${tokens[@]}" "@shift*2:10" "$right" @enter
+inside=$(verdict_n $((deny + 1)) 60) || { echo "no verdict on the right password inside the lockout 60 s after it: $(verdicts)"; exit 1; }
+grep -q "verdict=Failure" <<< "$inside" || { echo "the right password inside the lockout was not refused: $inside"; exit 1; }
 [[ $(hint) == yes ]] || { echo "the right password unlocked inside the lockout"; exit 1; }
 failures=$(faillock --user "$USER" | awk '\''$NF == "V" { n++ } END { print n + 0 }'\'')
 ((failures >= deny)) || { echo "the tally holds $failures valid failures, not $deny"; exit 1; }
-timeout $((unlock + 300)) tail --pid="$typist" -f /dev/null
-wait "$typist"
-sleep 5
-[[ $(hint) == no ]] || { echo "the right password did not unlock after unlock_time"; exit 1; }
+# unlock_time is the lockout itself: Shift is tapped once a minute through it and a minute past.
+sudo timeout $((unlock + 300)) python3 "$tool" "@shift*$(((unlock + 60) / 60 + 1)):60" "@shift*2:2" "$right" @enter
+after=$(verdict_n $((deny + 2)) 60) || { echo "no verdict on the right password after unlock_time 60 s after it: $(verdicts)"; exit 1; }
+grep -q "verdict=Success" <<< "$after" || { echo "the right password was refused after unlock_time: $after"; exit 1; }
+for _ in $(seq 30); do [[ $(hint) == no ]] && break; sleep 1; done
+[[ $(hint) == no ]] || { echo "the session stayed locked 30 s after the helper accepted the password"; exit 1; }
 faillock --user "$USER" --reset'
 
 stage_lockout() {
