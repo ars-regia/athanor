@@ -1633,6 +1633,16 @@ impl Shell {
     }
 }
 
+/// The pointer moved to (`x`, `y`) on `ui`: the event it raises, and whether the surface must
+/// be drawn again, for an event, the hovered widget changing, a field's selection or a dragged
+/// output following the pointer.
+fn moved(ui: &mut Ui, x: f32, y: f32) -> (Option<Event>, bool) {
+    let (before, selecting) = (ui.hovered(), ui.selecting());
+    let event = ui.pointer_motion(x, y);
+    let redraw = event.is_some() || ui.hovered() != before || selecting || ui.dragging_output();
+    (event, redraw)
+}
+
 /// The height a drop-down's menu may take, in logical pixels: that of `output`, the output of
 /// the drop-down's surface; when it is not known, as for a window or a layer surface the
 /// compositor placed, that of the shortest of `outputs`, which the menu fits on whichever it
@@ -3156,11 +3166,9 @@ impl App {
         let Some(surface) = self.shell.get_mut(id) else {
             return;
         };
-        let (before, selecting) = (surface.ui.hovered(), surface.ui.selecting());
-        let event = surface.ui.pointer_motion(x, y);
-        let hovered = surface.ui.hovered();
-        let target = hovered.filter(|&w| surface.ui.tooltip(w).is_some());
-        if event.is_some() || hovered != before || selecting {
+        let (event, redraw) = moved(&mut surface.ui, x, y);
+        let target = surface.ui.hovered().filter(|&w| surface.ui.tooltip(w).is_some());
+        if redraw {
             self.changed(id, event);
         }
         self.point_tooltip(target.map(|w| (id, w)));
@@ -4225,6 +4233,35 @@ use frames::Frames;
 mod tests {
     use super::*;
     use crate::widget::Priority;
+
+    /// A motion during a drag of an output draws the surface again, so that the output follows
+    /// the pointer on screen; the drag raises no event until the release (doc_settings.md SL7).
+    #[test]
+    fn a_motion_during_an_output_drag_redraws() {
+        use crate::{ArrangementText, OutputRect, PointerButton};
+        let mut ui = Ui::new("Displays", Theme::default(), false);
+        let outputs = [("1", 0), ("2", 1920)].map(|(label, x)| OutputRect {
+            label: label.to_owned(),
+            x,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        });
+        let Some(id) =
+            ui.output_arrangement(Ui::ROOT, "Arrangement", &outputs, &ArrangementText::default())
+        else {
+            panic!("the arrangement was refused");
+        };
+        ui.layout();
+        let Some(&output) = ui.widget(id).children.get(1) else {
+            panic!("no second output");
+        };
+        let r = ui.widget(output).rect;
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        assert_eq!(ui.pointer_press(x, y, PointerButton::Primary), None);
+        assert_eq!(moved(&mut ui, x - 30.0, y + 10.0), (None, true), "past the threshold");
+        assert_eq!(moved(&mut ui, x - 40.0, y + 10.0), (None, true), "and on");
+    }
 
     /// An output withdrawn gives its info once, for one `output_left`, and the others stay.
     #[test]

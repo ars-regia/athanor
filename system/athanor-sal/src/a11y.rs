@@ -125,6 +125,20 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             node.set_value(text.as_str());
             node
         }
+        // A panel named for assistive technologies, of buttons that the arrows move: a list
+        // box's or a radio group's arrows would change the selection (doc_settings.md SL7).
+        Kind::Arrangement(arrangement) => {
+            let mut node = Node::new(Role::Group);
+            node.set_label(arrangement.name.as_str());
+            node
+        }
+        // Named by its label, described by where it lies against the others.
+        Kind::Output(label) => {
+            let mut node = Node::new(Role::Button);
+            node.set_label(label.as_str());
+            node.add_action(Action::Click);
+            node
+        }
         // GTK's day and weekday labels; a day takes the focus, so it is named by its number too.
         Kind::CalendarCell(cell) => {
             let mut node = Node::new(Role::Label);
