@@ -2,10 +2,11 @@
 //! xdg-foreign: the rig's check of SL9 (doc_settings.md section 7; `toolkit_foreign_check.py`).
 //! Lines on the standard input drive it: `window` opens a window and `export` asks for its
 //! handle, printed as `handle <handle>`; `dialog <handle>` opens a dialog over the window that
-//! handle names, and `modal <handle>` a modal one; `close` closes the last surface opened, and
+//! handle names, and `modal <handle>` a modal one; `close` closes the last surface opened,
+//! `status` prints `shown window` or `shown dialog` for each surface open and drawn, and
 //! `quit` ends the run. It prints `drawn` when a surface is first drawn, `keyboard` when one
-//! takes the keyboard, `unparented` when the compositor ends a dialog's parent, `closed` when
-//! a surface closes, and `error <reason>` for a dialog refused.
+//! takes the keyboard, `unparented` when the compositor ends a dialog's parent, `closed window`
+//! or `closed dialog` when a surface closes, and `error <reason>` for a dialog refused.
 
 use athanor_sal::driver::{self, Application, Shell, SurfaceId};
 use athanor_sal::{Event, Kind, Theme, Ui, WindowButton};
@@ -25,15 +26,11 @@ fn surface(text: &str) -> Ui {
 struct Foreign {
     /// The lines read from the standard input since the last turn.
     lines: Arc<Mutex<Vec<String>>>,
-    /// The surfaces open, the last opened last.
-    open: Vec<SurfaceId>,
+    /// The surfaces open, the last opened last, each with its kind: `window` or `dialog`.
+    open: Vec<(SurfaceId, &'static str)>,
 }
 
 impl Application for Foreign {
-    fn close_ends_run(&self) -> bool {
-        false
-    }
-
     fn turn(&mut self, shell: &mut Shell) {
         let lines = match self.lines.lock() {
             Ok(mut lines) => std::mem::take(&mut *lines),
@@ -43,11 +40,11 @@ impl Application for Foreign {
             let (command, handle) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
             match command {
                 "window" => match shell.open_window(surface("Parent"), APP_ID) {
-                    Ok(id) => self.open.push(id),
+                    Ok(id) => self.open.push((id, "window")),
                     Err(error) => shell.fail(error),
                 },
                 "export" => {
-                    let last = self.open.last().copied();
+                    let last = self.open.last().map(|&(id, _)| id);
                     if last.and_then(|id| shell.export_window(id)).is_none() {
                         shell.fail("no window was exported".into());
                     }
@@ -55,14 +52,21 @@ impl Application for Foreign {
                 "dialog" | "modal" => {
                     let modal = command == "modal";
                     match shell.open_foreign_dialog(handle, surface("Dialog"), modal) {
-                        Ok(id) => self.open.push(id),
+                        Ok(id) => self.open.push((id, "dialog")),
                         Err(error) => println!("error {error}"),
                     }
                 }
                 "close" => {
-                    if let Some(id) = self.open.pop() {
+                    if let Some((id, kind)) = self.open.pop() {
                         shell.close(id);
-                        println!("closed");
+                        println!("closed {kind}");
+                    }
+                }
+                "status" => {
+                    for &(id, kind) in &self.open {
+                        if shell.drawn(id) {
+                            println!("shown {kind}");
+                        }
                     }
                 }
                 "quit" => shell.quit(),
@@ -84,8 +88,9 @@ impl Application for Foreign {
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
         if event == Event::Window(WindowButton::Close) {
             shell.close(surface);
-            self.open.retain(|&id| id != surface);
-            println!("closed");
+            if let Some(at) = self.open.iter().position(|&(id, _)| id == surface) {
+                println!("closed {}", self.open.remove(at).1);
+            }
         }
     }
 

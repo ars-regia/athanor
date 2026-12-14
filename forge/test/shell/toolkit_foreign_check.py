@@ -9,8 +9,8 @@ athanor-sulphur gives the keyboard to a new toplevel of another client only when
 client holds the keyboard (its fixture, src/fixture/parented.rs), so B's dialog taking the
 keyboard shows that it is A's child, and a dialog on a handle no window exported, which must not
 take it, is the negative control. Then A closes its window: B's dialog is told its parent ended,
-and stays open. B runs with WAYLAND_DEBUG, whose trace shows the parent set and the dialog made
-modal. Last, a handle of 257 bytes is refused, and B keeps running. Prints one PASS line per case.
+not before, and stays open and drawn. A and B run with WAYLAND_DEBUG; B's trace shows the parent
+set on A's handle and the dialog made modal. Last, a handle of 257 bytes is refused, and B keeps running. Prints one PASS line per case.
 """
 
 import os
@@ -27,8 +27,48 @@ LISTENING = re.compile(r"listening.*\"(wayland-\d+)\"")
 # How long a line the client must print may take, and how long one it must not print is waited for.
 WAIT = 10.0
 QUIET = 5.0
-SET_PARENT = re.compile(r"-> zxdg_imported_v2#\d+\.set_parent_of\(")
-SET_MODAL = re.compile(r"-> xdg_dialog_v1#\d+\.set_modal\(")
+
+
+def made_modal(trace, handle):
+    """Whether `trace` shows the last import of `handle` set as the parent of a toplevel whose
+    xdg_dialog_v1 is made modal: the negative control's dialog sets a parent too, on its own
+    handle. An id is read from the last line that made it before its use, as ids are reused."""
+    imports = list(
+        re.finditer(
+            r"-> zxdg_importer_v2#\d+\.import_toplevel\(new id zxdg_imported_v2#(\d+), "
+            + f'"{re.escape(handle)}"\\)',
+            trace,
+        )
+    )
+    if not imports:
+        return False
+    imported = imports[-1]
+    before = trace[: imported.start()]
+    parent = re.compile(
+        rf"-> zxdg_imported_v2#{imported[1]}\.set_parent_of\(wl_surface#(\d+)\)"
+    ).search(trace, imported.end())
+    if parent is None:
+        return False
+    xdg = re.findall(
+        rf"\.get_xdg_surface\(new id xdg_surface#(\d+), wl_surface#{parent[1]}\)",
+        before,
+    )
+    if not xdg:
+        return False
+    toplevel = re.findall(
+        rf"-> xdg_surface#{xdg[-1]}\.get_toplevel\(new id xdg_toplevel#(\d+)\)", before
+    )
+    if not toplevel:
+        return False
+    dialog = re.compile(
+        rf"\.get_xdg_dialog\(new id xdg_dialog_v1#(\d+), xdg_toplevel#{toplevel[-1]}\)"
+    ).search(trace, imported.end())
+    return dialog is not None and (
+        re.compile(rf"-> xdg_dialog_v1#{dialog[1]}\.set_modal\(\)").search(
+            trace, dialog.end()
+        )
+        is not None
+    )
 
 
 class Client:
@@ -121,7 +161,7 @@ def main():
             time.sleep(0.1)
         display = listening[1]
 
-        a = Client("a", display)
+        a = Client("a", display, Path("/out/toolkit-foreign-a.trace"))
         a.send("window")
         a.expect("drawn", "export")
         a.expect("keyboard", "export")
@@ -138,7 +178,7 @@ def main():
         b.expect("drawn", "negative control", refused=("error", "keyboard"))
         b.quiet("keyboard", "negative control")
         b.send("close")
-        b.expect("closed", "negative control")
+        b.expect("closed dialog", "negative control")
         print(
             "PASS negative control: a dialog on a handle no window exported has no keyboard"
         )
@@ -146,23 +186,29 @@ def main():
         b.send(f"modal {handle}")
         b.expect("drawn", "import")
         b.expect("keyboard", "import")
+        # A's window is open: an unparented now would stand in for the one A's close must bring.
+        b.send("status")
+        b.expect("shown dialog", "import", refused=("error", "unparented"))
         print(
             "PASS import: B's dialog on A's handle takes the keyboard A held, as A's child"
         )
 
-        text = trace.read_text()
-        if not SET_PARENT.search(text) or not SET_MODAL.search(text):
-            raise SystemExit(f"FAIL modal: no set_parent_of and set_modal in {trace}")
+        if not made_modal(trace.read_text(), handle):
+            raise SystemExit(
+                f"FAIL modal: no set_parent_of on A's handle and set_modal in {trace}"
+            )
         print("PASS modal: the dialog's parent was set and the dialog made modal")
 
         a.send("close")
-        a.expect("closed", "revocation")
-        b.expect("unparented", "revocation")
+        a.expect("closed window", "revocation")
+        b.expect("unparented", "revocation", refused=("error", "closed"))
+        b.send("status")
+        b.expect("shown dialog", "revocation", refused=("error", "closed"))
         b.quiet("closed", "revocation")
         if b.process.poll() is not None:
             raise SystemExit("FAIL revocation: B exited")
         b.send("close")
-        b.expect("closed", "revocation")
+        b.expect("closed dialog", "revocation")
         print(
             "PASS revocation: A's window closed, B's dialog told and kept open until closed"
         )
