@@ -12,6 +12,8 @@ athanor-sal = { path = "../../../../system/athanor-sal" }
 athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop"] }
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
+# Only `origin`: where an entry comes from, as the launcher's preview reads it (LA6).
+athanor-preview = { path = "../../../../system/athanor-preview" }
 athanor-search = { path = "../../../../system/athanor-search" }
 athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["gsettings"] }
 athanor-unit = { path = "../../../../system/athanor-unit" }

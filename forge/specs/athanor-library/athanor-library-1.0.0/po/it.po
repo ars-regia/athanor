@@ -8,125 +8,133 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/ui/actions.rs:152
+#: src/ui/actions.rs:158
 msgid "New group"
 msgstr "Nuovo gruppo"
 
-#: src/ui/actions.rs:174
+#: src/ui/actions.rs:180
 msgid "The application could not be added to the group"
 msgstr "Impossibile aggiungere l'applicazione al gruppo"
 
-#: src/ui/actions.rs:192
+#: src/ui/actions.rs:198
 msgid "Group name"
 msgstr "Nome del gruppo"
 
-#: src/ui/actions.rs:195
+#: src/ui/actions.rs:201
 msgid "Rename"
 msgstr "Rinomina"
 
-#: src/ui/actions.rs:241
+#: src/ui/actions.rs:247
 msgid "The name is empty or another group's"
 msgstr "Il nome è vuoto o è già di un altro gruppo"
 
-#: src/ui/actions.rs:270
+#: src/ui/actions.rs:276
 msgid "The groups could not be saved"
 msgstr "Impossibile salvare i gruppi"
 
-#: src/ui/actions.rs:300
+#: src/ui/actions.rs:313
 #, rust-format
 msgid "{name} could not be opened"
 msgstr "Impossibile aprire {name}"
 
-#: src/ui/actions.rs:301
+#: src/ui/actions.rs:314
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: src/ui/actions.rs:326
+#: src/ui/actions.rs:339
 msgid "Open"
 msgstr "Apri"
 
-#: src/ui/actions.rs:327
+#: src/ui/actions.rs:340
 msgid "New window"
 msgstr "Nuova finestra"
 
-#: src/ui/actions.rs:334
+#: src/ui/actions.rs:347
 msgid "Add to dock favourites"
 msgstr "Aggiungi ai preferiti del dock"
 
-#: src/ui/actions.rs:335
+#: src/ui/actions.rs:348
 #, rust-format
 msgid "Add to group {group}"
 msgstr "Aggiungi al gruppo {group}"
 
-#: src/ui/actions.rs:336
+#: src/ui/actions.rs:349
 msgid "Add to a new group"
 msgstr "Aggiungi a un nuovo gruppo"
 
-#: src/ui/mod.rs:190
+#: src/ui/mod.rs:167
+msgid "Flatpak"
+msgstr "Flatpak"
+
+#: src/ui/mod.rs:168
+msgid "Installed by you"
+msgstr "Installata da te"
+
+#: src/ui/mod.rs:212
 msgid "All"
 msgstr "Tutte"
 
-#: src/ui/mod.rs:191
+#: src/ui/mod.rs:213
 msgid "Frequent"
 msgstr "Frequenti"
 
-#: src/ui/mod.rs:194
+#: src/ui/mod.rs:216
 msgid "Sound and Video"
 msgstr "Audio e video"
 
-#: src/ui/mod.rs:195
+#: src/ui/mod.rs:217
 msgid "Development"
 msgstr "Sviluppo"
 
-#: src/ui/mod.rs:196
+#: src/ui/mod.rs:218
 msgid "Education"
 msgstr "Istruzione"
 
-#: src/ui/mod.rs:197
+#: src/ui/mod.rs:219
 msgid "Games"
 msgstr "Giochi"
 
-#: src/ui/mod.rs:198
+#: src/ui/mod.rs:220
 msgid "Graphics"
 msgstr "Grafica"
 
-#: src/ui/mod.rs:199
+#: src/ui/mod.rs:221
 msgid "Internet"
 msgstr "Internet"
 
-#: src/ui/mod.rs:200
+#: src/ui/mod.rs:222
 msgid "Office"
 msgstr "Ufficio"
 
-#: src/ui/mod.rs:201
+#: src/ui/mod.rs:223
 msgid "Science"
 msgstr "Scienza"
 
-#: src/ui/mod.rs:202
+#: src/ui/mod.rs:224
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/ui/mod.rs:203
+#: src/ui/mod.rs:225
 msgid "System"
 msgstr "Sistema"
 
-#: src/ui/mod.rs:204
+#: src/ui/mod.rs:226
 msgid "Utilities"
 msgstr "Accessori"
 
-#: src/ui/mod.rs:218
+#: src/ui/mod.rs:240
 msgid "Search applications"
 msgstr "Cerca applicazioni"
 
-#: src/ui/mod.rs:221
+#: src/ui/mod.rs:243
 msgid "Views"
 msgstr "Viste"
 
-#: src/ui/mod.rs:224
+#: src/ui/mod.rs:246
 msgid "Applications"
 msgstr "Applicazioni"
 
-#: src/ui/mod.rs:475
+#: src/ui/mod.rs:503
 #, rust-format
 msgid "Applications: {count}"
 msgstr "Applicazioni: {count}"

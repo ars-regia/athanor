@@ -16,125 +16,133 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/ui/actions.rs:152
+#: src/ui/actions.rs:158
 msgid "New group"
 msgstr ""
 
-#: src/ui/actions.rs:174
+#: src/ui/actions.rs:180
 msgid "The application could not be added to the group"
 msgstr ""
 
-#: src/ui/actions.rs:192
+#: src/ui/actions.rs:198
 msgid "Group name"
 msgstr ""
 
-#: src/ui/actions.rs:195
+#: src/ui/actions.rs:201
 msgid "Rename"
 msgstr ""
 
-#: src/ui/actions.rs:241
+#: src/ui/actions.rs:247
 msgid "The name is empty or another group's"
 msgstr ""
 
-#: src/ui/actions.rs:270
+#: src/ui/actions.rs:276
 msgid "The groups could not be saved"
 msgstr ""
 
-#: src/ui/actions.rs:300
+#: src/ui/actions.rs:313
 #, rust-format
 msgid "{name} could not be opened"
 msgstr ""
 
-#: src/ui/actions.rs:301
+#: src/ui/actions.rs:314
 msgid "The reason is in the system journal."
 msgstr ""
 
-#: src/ui/actions.rs:326
+#: src/ui/actions.rs:339
 msgid "Open"
 msgstr ""
 
-#: src/ui/actions.rs:327
+#: src/ui/actions.rs:340
 msgid "New window"
 msgstr ""
 
-#: src/ui/actions.rs:334
+#: src/ui/actions.rs:347
 msgid "Add to dock favourites"
 msgstr ""
 
-#: src/ui/actions.rs:335
+#: src/ui/actions.rs:348
 #, rust-format
 msgid "Add to group {group}"
 msgstr ""
 
-#: src/ui/actions.rs:336
+#: src/ui/actions.rs:349
 msgid "Add to a new group"
 msgstr ""
 
-#: src/ui/mod.rs:190
+#: src/ui/mod.rs:167
+msgid "Flatpak"
+msgstr ""
+
+#: src/ui/mod.rs:168
+msgid "Installed by you"
+msgstr ""
+
+#: src/ui/mod.rs:212
 msgid "All"
 msgstr ""
 
-#: src/ui/mod.rs:191
+#: src/ui/mod.rs:213
 msgid "Frequent"
 msgstr ""
 
-#: src/ui/mod.rs:194
+#: src/ui/mod.rs:216
 msgid "Sound and Video"
 msgstr ""
 
-#: src/ui/mod.rs:195
+#: src/ui/mod.rs:217
 msgid "Development"
 msgstr ""
 
-#: src/ui/mod.rs:196
+#: src/ui/mod.rs:218
 msgid "Education"
 msgstr ""
 
-#: src/ui/mod.rs:197
+#: src/ui/mod.rs:219
 msgid "Games"
 msgstr ""
 
-#: src/ui/mod.rs:198
+#: src/ui/mod.rs:220
 msgid "Graphics"
 msgstr ""
 
-#: src/ui/mod.rs:199
+#: src/ui/mod.rs:221
 msgid "Internet"
 msgstr ""
 
-#: src/ui/mod.rs:200
+#: src/ui/mod.rs:222
 msgid "Office"
 msgstr ""
 
-#: src/ui/mod.rs:201
+#: src/ui/mod.rs:223
 msgid "Science"
 msgstr ""
 
-#: src/ui/mod.rs:202
+#: src/ui/mod.rs:224
 msgid "Settings"
 msgstr ""
 
-#: src/ui/mod.rs:203
+#: src/ui/mod.rs:225
 msgid "System"
 msgstr ""
 
-#: src/ui/mod.rs:204
+#: src/ui/mod.rs:226
 msgid "Utilities"
 msgstr ""
 
-#: src/ui/mod.rs:218
+#: src/ui/mod.rs:240
 msgid "Search applications"
 msgstr ""
 
-#: src/ui/mod.rs:221
+#: src/ui/mod.rs:243
 msgid "Views"
 msgstr ""
 
-#: src/ui/mod.rs:224
+#: src/ui/mod.rs:246
 msgid "Applications"
 msgstr ""
 
-#: src/ui/mod.rs:475
+#: src/ui/mod.rs:503
 #, rust-format
 msgid "Applications: {count}"
 msgstr ""

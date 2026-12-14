@@ -627,6 +627,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-i18n",
  "athanor-layout",
+ "athanor-preview",
  "athanor-sal",
  "athanor-search",
  "athanor-style",
