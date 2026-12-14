@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 
 use super::{Key, Kind, Ui, WidgetId};
 use crate::icon::Image;
+use crate::theme::Rgba;
 use crate::wrap::Wrap;
 
 /// A grid's layout state: the width it was last placed at, which the number of its columns,
@@ -16,6 +17,8 @@ use crate::wrap::Wrap;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Grid {
     pub(crate) placed: Option<f32>,
+    /// Whether a selected tile draws a ring round its picture: see [`Ui::grid_mark`].
+    pub(crate) mark: bool,
 }
 
 /// The most characters a tile's label asks room for, and the lines it shows before an
@@ -105,6 +108,55 @@ impl Ui {
         };
         self.set_wrap(text, Some(wrap));
         tile
+    }
+
+    /// Makes grid `grid` draw a ring of the text colour round the picture or swatch of its
+    /// selected tile, besides the accent fill, which an accent swatch would hide. A grid of
+    /// swatches ([`Ui::grid_swatch`]) does so already.
+    ///
+    /// # Panics
+    ///
+    /// When `grid` names no widget of this `Ui`.
+    pub fn grid_mark(&mut self, grid: WidgetId) {
+        if let Kind::List { grid: Some(g), .. } = &mut self.widgets[grid].kind {
+            g.mark = true;
+        }
+    }
+
+    /// Adds a tile at the end of grid `grid`: a disc of `colour` in a square of `size` logical
+    /// pixels, with no visible label. It is named by `name` for assistive technologies, and
+    /// activated as a list's row is. The grid draws a ring round its selected tile
+    /// ([`Ui::grid_mark`]).
+    ///
+    /// # Panics
+    ///
+    /// When `grid` names no widget of this `Ui`.
+    pub fn grid_swatch(&mut self, grid: WidgetId, name: &str, colour: Rgba, size: f32) -> WidgetId {
+        self.grid_mark(grid);
+        let tile = self.add(grid, Kind::ListRow(name.to_owned()));
+        self.add(tile, Kind::Swatch { colour, size });
+        tile
+    }
+
+    /// Adds a tile at the end of grid `grid`: `image` fitted in a square of `size` logical
+    /// pixels, with no visible label, named by `name` for assistive technologies: a thumbnail.
+    ///
+    /// # Panics
+    ///
+    /// When `grid` names no widget of this `Ui`.
+    pub fn grid_picture(&mut self, grid: WidgetId, name: &str, image: Image, size: f32) -> WidgetId {
+        let tile = self.add(grid, Kind::ListRow(name.to_owned()));
+        self.image(tile, image, size, "");
+        tile
+    }
+
+    /// Whether tile `id` is a tile of a grid that marks its selection.
+    pub(crate) fn marks_selection(&self, id: WidgetId) -> bool {
+        let list = self.widgets.get(id).and_then(|w| w.parent);
+        matches!(
+            list.and_then(|l| self.widgets.get(l)).map(|w| &w.kind),
+            Some(Kind::List { grid: Some(Grid { mark: true, .. }), .. })
+        )
     }
 
     /// The tile `key` moves the selection of grid `grid` to, from its selected tile, or from
@@ -507,5 +559,108 @@ mod tests {
             long_h < short_h * 2.5,
             "no third line: {long_h} against {short_h}"
         );
+    }
+
+    /// A grid of swatches and thumbnails named "Swatch 1" to "Swatch n", every third a picture.
+    fn mixed(n: usize, width: f32, rtl: bool) -> (Ui, WidgetId, Vec<WidgetId>) {
+        let mut ui = Ui::new("Library", Theme::default(), rtl);
+        ui.min_width = width;
+        let scroll = ui.scroll(Ui::ROOT, 400.0);
+        let grid = ui.grid(scroll, "Accents");
+        let tiles = (1..=n)
+            .map(|i| {
+                let name = format!("Swatch {i}");
+                if i % 3 == 0 {
+                    let pixels = vec![200; 16 * 9 * 4];
+                    let image = Image::from_rgba8(16, 9, pixels).expect("a 16 by 9 image");
+                    ui.grid_picture(grid, &name, image, 32.0)
+                } else {
+                    ui.grid_swatch(grid, &name, Rgba::rgb(10, 100, 200), 32.0)
+                }
+            })
+            .collect();
+        ui.layout();
+        (ui, grid, tiles)
+    }
+
+    #[test]
+    fn a_swatch_is_an_option_named_by_its_name_with_its_place_in_the_set() {
+        let (mut ui, grid, tiles) = mixed(4, 600.0, false);
+        let state = |ui: &Ui, id| {
+            let update = tree_update(ui, 1.0);
+            update.nodes.into_iter().find(|(n, _)| *n == node_id(id)).map(|(_, n)| n)
+        };
+        for (i, &tile) in tiles.iter().enumerate() {
+            let Some(node) = state(&ui, tile) else { panic!("tile {i} has a node") };
+            assert_eq!(node.role(), accesskit::Role::ListBoxOption);
+            assert_eq!(node.label(), Some(format!("Swatch {}", i + 1).as_str()));
+            assert_eq!(node.is_selected(), Some(false), "selectable from the start");
+            assert_eq!(node.position_in_set(), Some(i));
+        }
+        ui.select_row(tiles[1]);
+        assert_eq!(state(&ui, tiles[1]).and_then(|n| n.is_selected()), Some(true));
+        assert_eq!(state(&ui, tiles[0]).and_then(|n| n.is_selected()), Some(false));
+        assert_eq!(ui.selected(grid), Some(tiles[1]));
+    }
+
+    #[test]
+    fn a_swatch_has_no_text_but_its_name() {
+        let (ui, _, tiles) = mixed(3, 600.0, false);
+        for &tile in &tiles {
+            assert!(ui.widget(tile).text.is_none(), "no layout of text");
+            let update = tree_update(&ui, 1.0);
+            let labels = update.nodes.iter().filter(|(_, n)| n.role() == accesskit::Role::Label);
+            assert_eq!(labels.count(), 0, "no label node inside a tile");
+        }
+    }
+
+    #[test]
+    fn mixed_tiles_wrap_in_equal_cells_at_three_widths_and_mirror() {
+        let mut previous = usize::MAX;
+        for width in [120.0, 300.0, 900.0] {
+            let (ui, _, tiles) = mixed(9, width, false);
+            let cols = row_of(&ui, &tiles);
+            assert!(cols >= 1 && (previous == usize::MAX || cols >= previous), "{cols} at {width}");
+            previous = cols;
+            let first = ui.widget(tiles[0]).rect;
+            for &t in &tiles {
+                let r = ui.widget(t).rect;
+                let (dw, dh) = ((r.w - first.w).abs(), (r.h - first.h).abs());
+                assert!(dw < 0.01 && dh < 0.01, "equal cells at {width}");
+            }
+            let (rtl, _, mirrored) = mixed(9, width, true);
+            assert!(
+                rtl.widget(mirrored[0]).rect.x > rtl.widget(*mirrored.last().expect("tiles")).rect.x
+                    || cols < mirrored.len(),
+                "the first tile starts at the right"
+            );
+        }
+    }
+
+    #[test]
+    fn selecting_a_swatch_deselects_the_other_and_a_grid_of_none_or_one_does_not_panic() {
+        let (mut ui, grid, tiles) = mixed(3, 600.0, false);
+        assert_eq!(ui.selected(grid), None);
+        assert_eq!(ui.select_row(tiles[0]), Some(Event::Selected(tiles[0])));
+        ui.select_row(tiles[2]);
+        assert_eq!(ui.selected(grid), Some(tiles[2]));
+        for n in [0, 1] {
+            let (ui, grid, _) = mixed(n, 600.0, false);
+            for key in [Key::Left, Key::Down, Key::Home, Key::End, Key::PageDown] {
+                let _ = ui.grid_target(grid, &key);
+            }
+        }
+    }
+
+    #[test]
+    fn the_keys_move_among_swatches_and_pictures_and_pages_by_rows() {
+        let (mut ui, grid, tiles) = mixed(60, 300.0, false);
+        let cols = row_of(&ui, &tiles);
+        ui.select_row(tiles[0]);
+        assert_eq!(ui.grid_target(grid, &Key::Right), Some(tiles[1]));
+        assert_eq!(ui.grid_target(grid, &Key::End), tiles.last().copied());
+        assert_eq!(ui.grid_target(grid, &Key::Down), Some(tiles[cols]));
+        let Some(paged) = ui.grid_target(grid, &Key::PageDown) else { panic!("Page Down moves") };
+        assert!(tiles.iter().position(|&t| t == paged).is_some_and(|at| at >= cols));
     }
 }
