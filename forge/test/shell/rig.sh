@@ -76,6 +76,7 @@
 #   rig.sh toolkit-picture  athanor-sal's picture on a full-size background layer surface under headless sway: the output's size at each mode and scale, on each output (SD6; run build-toolkit first)
 #   rig.sh toolkit-solid    athanor-sal's solid-colour layer surface under athanor-sulphur: one single-pixel buffer per output scaled to the output, the client's peak memory on two 3840x2160 outputs within 8 MiB of one 1280x800 output, and each surface destroyed in order once Shell::close closes it and, under headless sway, once its output is unplugged (toolkit_solid_check.py; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-space    athanor-sal activates at Space's release, once while held, from wtype's keyboard, read on the accessibility bus (#1578; run build-toolkit first)
+#   rig.sh toolkit-foreign  athanor-sal's xdg-foreign under athanor-sulphur: a window's handle exported, a dialog of another client on it takes the keyboard as its child where one on an unknown handle does not, stays open when the parent closes, and a handle of 257 bytes is refused (SL9; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-a11y     athanor-sal's root roles, radios, announcements and a surface out of the AT-SPI tree, read on the accessibility bus (Sal's S2; run build-toolkit first)
 #   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation (run build-toolkit first)
 #   rig.sh toolkit-window   athanor-sal's windows opened and closed at run time under headless sway, and a run that outlives its last window; by default a window's close ends the run; an open window raised with an xdg-activation token; Settings' window closed and opened again in its process (SL1, SL2; run build-toolkit first)
@@ -1163,7 +1164,7 @@ build-toolkit)
                  && cargo test --locked -p athanor-sal \
                  && cargo test --locked -p athanor-sal --features gpu \
                  && cargo build --release --locked -p athanor-sal --features gpu --example chooser --example field --example input_method --example layer --example lock --example popup --example pointer --example a11y \
-                 && cargo build --release --locked -p athanor-sal --features gpu --example picture --example resident --example solid \
+                 && cargo build --release --locked -p athanor-sal --features gpu --example picture --example resident --example solid --example foreign \
                  && install -m 0755 /out/target/release/examples/chooser /out/bin/athanor-sal-chooser \
                  && install -m 0755 /out/target/release/examples/field /out/bin/athanor-sal-field \
                  && install -m 0755 /out/target/release/examples/input_method /out/bin/athanor-sal-input-method \
@@ -1175,6 +1176,7 @@ build-toolkit)
                  && install -m 0755 /out/target/release/examples/picture /out/bin/athanor-sal-picture \
                  && install -m 0755 /out/target/release/examples/resident /out/bin/athanor-sal-resident \
                  && install -m 0755 /out/target/release/examples/solid /out/bin/athanor-sal-solid \
+                 && install -m 0755 /out/target/release/examples/foreign /out/bin/athanor-sal-foreign \
                  && cargo build --release --locked -p athanor-settings --example resident_probe \
                  && install -m 0755 /out/target/release/examples/resident_probe /out/bin/athanor-settings-resident \
                  && cargo clippy --locked --manifest-path system/athanor-sal/gallery/Cargo.toml --all-targets -- -D warnings \
@@ -2533,6 +2535,14 @@ toolkit-window)
     require athanor-sal-resident build-toolkit
     require athanor-settings-resident build-toolkit
     in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 python3 /repo/forge/test/shell/toolkit_window_check.py
+    ;;
+toolkit-foreign)
+    # doc_settings.md section 7, SL9: a window exported through xdg-foreign, and a dialog of
+    # another client parented to it by its handle, under athanor-sulphur (toolkit_foreign_check.py).
+    require athanor-sulphur build-compositor
+    require athanor-sal-foreign build-toolkit
+    in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 \
+        dbus-run-session -- python3 /repo/forge/test/shell/toolkit_foreign_check.py
     ;;
 toolkit-a11y)
     # Sal's requirement S2 (doc_osd.md OD11, OD18, OD19): what an on-screen display and its
