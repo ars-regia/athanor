@@ -184,6 +184,37 @@ impl Theme {
     }
 }
 
+/// The colours an output of an arrangement is drawn in: see [`Theme::output_colours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputColours {
+    /// The fill of the rectangle.
+    pub fill: Rgba,
+    /// The line around the rectangle.
+    pub outline: Rgba,
+    /// The label.
+    pub label: Rgba,
+}
+
+impl Theme {
+    /// The colours of an output of an arrangement, the selected one when `selected`: in the
+    /// surface with the text colour when not, and the two swapped when selected, so the label
+    /// holds the 4.5:1 of text (WCAG 1.4.3) in both, which the on-accent ink on the accent
+    /// does not in every variant; outlined in the text colour, which bounds it at WCAG's 3:1
+    /// for a control (1.4.11) on any ground, as a check's box ([`Theme::check_colours`]).
+    pub fn output_colours(&self, selected: bool) -> OutputColours {
+        let (fill, label) = if selected {
+            (self.text, self.surface)
+        } else {
+            (self.surface, self.text)
+        };
+        OutputColours {
+            fill,
+            outline: self.text,
+            label,
+        }
+    }
+}
+
 /// The colours a check's box is drawn in: see [`Theme::check_colours`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckColours {

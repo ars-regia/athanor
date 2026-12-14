@@ -471,6 +471,15 @@ item = "LP8"
 purpose = "The session lock's PAM helper, one root process per connection, its socket and sandbox, and the lock's two PAM stacks"
 
 [[component]]
+path = "forge/specs/athanor-resolver"
+kind = "rpm spec"
+area = "platform"
+status = "specified"
+spec = "doc_settings.md"
+item = "SE9"
+purpose = "Applies the computer's resolver choice as a systemd-resolved drop-in, under polkit"
+
+[[component]]
 path = "forge/specs/athanor-update"
 kind = "rpm spec"
 area = "signing-update"

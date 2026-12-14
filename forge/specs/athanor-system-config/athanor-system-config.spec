@@ -21,7 +21,7 @@ Requires: cosmic-greeter athanor-idle
 Requires: athanor-greeter-ui
 Requires: athanor-calmo
 Requires: xdg-desktop-portal-athanor
-Requires: usbguard bolt
+Requires: usbguard usbguard-dbus bolt
 # athanor-uki-enroll reads the LUKS2 header, the Secure Boot state and PCR 7.
 Requires: cryptsetup mokutil python3 systemd
 # athanor-flatpak-update runs flatpak against the Flathub remote this package ships.
@@ -48,6 +48,8 @@ cp -a %{_sourcedir}/etc %{buildroot}/
 
 mkdir -p %{buildroot}/usr/share/athanor-system-config/flatpak-no-triggers
 mv %{buildroot}/etc/usbguard/usbguard-daemon.conf %{buildroot}/usr/share/athanor-system-config/usbguard-daemon.conf
+# The usbguard package owns /etc/usbguard/rules.conf: system/Containerfile installs Athanor's (#1948).
+rm %{buildroot}/etc/usbguard/rules.conf
 mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-system-config/greenboot.conf
 
 %files
@@ -66,11 +68,16 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/libexec/athanor/session-import-names
 /usr/libexec/athanor/session-environment
 /usr/lib/systemd/system/athanor-usbguard-internal.service
+%dir /usr/lib/systemd/system/usbguard-dbus.service.d
+/usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf
 %dir /usr/share/athanor-system-config/flatpak-no-triggers
 /usr/lib/systemd/system/athanor-flatpak-triggers.service
 /usr/lib/tmpfiles.d/athanor-flatpak.conf
 /usr/lib/systemd/system/athanor-flatpak-update.service
 /usr/lib/systemd/system/athanor-flatpak-update.timer
+/usr/lib/systemd/user/athanor-flatpak-update-user.service
+/usr/lib/systemd/user/athanor-flatpak-update-user.timer
+/usr/lib/systemd/user-preset/80-athanor-system-config.preset
 /usr/share/flatpak/remotes.d/flathub.flatpakrepo
 %dir /usr/lib/systemd/system/greetd.service.d
 /usr/lib/systemd/system/greetd.service.d/10-athanor-wantedby.conf
@@ -92,6 +99,11 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %config(noreplace) %attr(0600,root,root) /etc/usbguard/rules.d/10-athanor-baseline.conf
 
 %changelog
+* Sun Dec 13 2026 Athanor Forge <forge@athanor.os> - 1.0.0-77
+- Ships athanor-flatpak-update-user.timer and its service, enabled for every user by a user
+  preset (doc_software.md, SW15, #1646). The service runs athanor-flatpak-update --user, which
+  skips a metered connection as the system run does; the script defaults to --system.
+
 * Wed Nov 04 2026 Athanor Forge <forge@athanor.os> - 1.0.0-76
 - Fedora 45 base: the release takes the fc45 dist tag, and the cosmic-comp requirement names
   Athanor's fc45 build, which Fedora's own 1.11.0-2.fc45 does not satisfy.

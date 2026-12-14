@@ -159,6 +159,45 @@ def name_items(widget):
         child = child.get_next_sibling()
 
 
+# The outputs of the arrangement, as the toolkit's gallery gives them: each label and its place in
+# the compositor's logical pixels.
+OUTPUTS = (
+    ("1", 0, 0, 2560, 1440),
+    ("2", 2560, 180, 1920, 1080),
+    ("3", 0, 1440, 1920, 1080),
+)
+# The compositor's logical pixels for one of the twin's.
+OUTPUT_SCALE = 32
+
+
+def arrangement(text):
+    """doc_settings.md SL7: GTK has no arrangement of outputs. The twin draws one as athanor-sal
+    reads it: a group named for assistive technologies, of buttons placed in proportion, each
+    named by its output's number and described by where it lies against the outputs it touches,
+    in the words of strings.tsv."""
+
+    def relation(side, label, aligned):
+        return text[f"arrangement.{side}"].replace("{}", label, 1) + text[f"arrangement.{aligned}"]
+
+    described = {
+        "1": text["arrangement.join"].join(
+            [relation("left", "2", "centred"), relation("above", "3", "lefts")]
+        ),
+        "2": relation("right", "1", "centred"),
+        "3": relation("below", "1", "lefts"),
+    }
+    # A fixed, not a box: the arrangement has no orientation, and a box reports one. At the
+    # start edge, as the box held it; its outputs are never mirrored.
+    fixed = Gtk.Fixed(accessible_role=Gtk.AccessibleRole.GROUP, halign=Gtk.Align.START)
+    fixed.update_property([Gtk.AccessibleProperty.LABEL], [text["arrangement"]])
+    for label, x, y, width, height in OUTPUTS:
+        button = Gtk.Button(label=label)
+        button.set_size_request(width // OUTPUT_SCALE, height // OUTPUT_SCALE)
+        button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [described[label]])
+        fixed.put(button, x / OUTPUT_SCALE, y / OUTPUT_SCALE)
+    return fixed
+
+
 def fill_page(page, container, text):
     """The widgets of `page`, as system/athanor-sal/gallery/src/main.rs adds them."""
     if page == "buttons":
@@ -285,10 +324,17 @@ def fill_page(page, container, text):
         # GTK's calendar is on today, the rig's frozen date, and starts its weeks on the locale's
         # first weekday, as the toolkit's strings.tsv says for each language.
         container.append(Gtk.Calendar())
+        # The toolkit's time entries (doc_settings.md SL6), as GNOME Settings' time editor: two
+        # spin buttons that wrap, with a colon between them and, for 12 hours, the AM/PM button.
+        # Hours, minutes and AM/PM stay left to right in either direction.
+        container.append(time_entry(text, "time.24", False, 7, 30))
+        container.append(time_entry(text, "time.12", True, 19, 45))
     elif page == "dialogs":
         button = Gtk.Button(label=text["dialog.open"])
         button.connect("clicked", lambda b: open_dialog(b.get_root(), text))
         container.append(button)
+    elif page == "outputs":
+        container.append(arrangement(text))
     elif page == "menus":
         button = Gtk.Button(label=text["menu.open"])
         button.insert_action_group("menu", menu_actions())
@@ -307,6 +353,39 @@ def fill_page(page, container, text):
         return popover
     else:
         raise ValueError(f"no page {page!r}")
+
+
+def time_entry(text, name, twelve, hour, minute):
+    """A time entry named by text[name], at `hour` and `minute` of a 24-hour clock."""
+    box = Gtk.Box(spacing=8, accessible_role=Gtk.AccessibleRole.GROUP)
+    box.update_property([Gtk.AccessibleProperty.LABEL], [text[name]])
+    box.set_direction(Gtk.TextDirection.LTR)
+    shown = (hour + 11) % 12 + 1 if twelve else hour
+    for label, low, high, value in (
+        (text["time.hours"], 1 if twelve else 0, 12 if twelve else 23, shown),
+        (text["time.minutes"], 0, 59, minute),
+    ):
+        spin = Gtk.SpinButton.new_with_range(low, high, 1)
+        spin.set_wrap(True)
+        spin.set_width_chars(2)
+        spin.set_value(value)
+        spin.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        spin.set_direction(Gtk.TextDirection.LTR)
+        # Two digits, but the hours of a 12-hour clock, as the toolkit shows them.
+        if not (twelve and low == 1):
+            spin.connect("output", two_digits)
+        if box.get_first_child() is not None:
+            box.append(Gtk.Label(label=":"))
+        box.append(spin)
+    if twelve:
+        box.append(Gtk.Button(label=text["time.pm" if hour >= 12 else "time.am"]))
+    return box
+
+
+def two_digits(spin):
+    """A spin button's value with a leading zero, as GNOME's time editor shows it."""
+    spin.set_text(f"{int(spin.get_value()):02d}")
+    return True
 
 
 def open_dialog(parent, text):

@@ -35,6 +35,9 @@ pub(super) struct Dialogs {
     /// The dialogs closed and not yet forgotten by the driver, each with the surface it was
     /// opened on, which takes the keyboard back from it.
     closed: Vec<(SurfaceId, SurfaceId)>,
+    /// The dialogs of [`super::Shell::open_foreign_dialog`], opened over another client's
+    /// window: no window of this run is their parent, and none blocks.
+    foreign: Vec<SurfaceId>,
 }
 
 impl Dialogs {
@@ -45,6 +48,7 @@ impl Dialogs {
             manager: globals.bind(qh, 1..=1, DialogData).ok(),
             open: Vec::new(),
             closed: Vec::new(),
+            foreign: Vec::new(),
         }
     }
 
@@ -67,9 +71,15 @@ impl Dialogs {
         self.open.push((dialog, parent));
     }
 
+    /// Records `dialog`, opened over another client's window: its Close is the
+    /// application's to answer, as any dialog's.
+    pub(super) fn opened_foreign(&mut self, dialog: SurfaceId) {
+        self.foreign.push(dialog);
+    }
+
     /// Whether `id` is a dialog.
     pub(super) fn is_dialog(&self, id: SurfaceId) -> bool {
-        self.open.iter().any(|&(dialog, _)| dialog == id)
+        self.open.iter().any(|&(dialog, _)| dialog == id) || self.foreign.contains(&id)
     }
 
     /// Whether a dialog open on `id` keeps its input from it.
@@ -144,6 +154,7 @@ impl Dialogs {
             self.open
                 .retain(|&(dialog, parent)| dialog != surface && parent != surface);
         }
+        self.foreign.retain(|dialog| !order.contains(dialog));
         order.into_iter().filter(|s| open.contains(s)).collect()
     }
 }

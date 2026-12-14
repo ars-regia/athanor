@@ -9,6 +9,7 @@ enable fstrim.timer
 enable athanor-backup-hourly.timer
 enable athanor-flatpak-update.timer
 enable usbguard.service
+enable usbguard-dbus.service
 enable athanor-usbguard-internal.service
 enable boltd.service
 

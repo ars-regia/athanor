@@ -47,12 +47,13 @@ pub use shortcut::{Shortcut, ShortcutCapture};
 pub use text::TextStyle;
 #[doc(hidden)]
 pub use text::glyph_runs;
-pub use theme::{Backdrop, CheckColours, Rgba, SwitchColours, Theme, TitleBarStyle};
+pub use theme::{Backdrop, CheckColours, OutputColours, Rgba, SwitchColours, Theme, TitleBarStyle};
 pub use tile::Tile;
 pub use wrap::Wrap;
 pub use widget::{
-    Calendar, CalendarText, Cell, Date, Event, FieldAidNames, Key, Kind, Level, Mark, PointerButton, Priority,
-    is_invisible_format, Rect, RootRole, Slider, Ui, Widget, WidgetId, WindowButton,
+    Arrangement, ArrangementText, Calendar, CalendarText, Cell, Date, Event, FieldAidNames, Key, Kind, Level, Mark, OutputRect, PointerButton, Priority,
+    is_invisible_format, Rect, RootRole, Slider, Time, TimeEntry, TimeField, TimeText, Ui, Widget,
+    WidgetId, WindowButton,
 };
 
 #[cfg(test)]

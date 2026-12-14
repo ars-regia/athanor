@@ -26,7 +26,10 @@ store (#472): glib2's transfiletriggerin hides a failed glib-compile-schemas, wh
 key of every schema invisible, and a font directory without a valid system cache, which
 fontconfig's scriptlets delete when SOURCE_DATE_EPOCH is set (system/Containerfile), so a program
 with no writable cache, such as the greeter, rescans every font at each start. The last two checks
-run the image's own tools, so only on the running image's /.
+run the image's own tools, so only on the running image's /. Last, the image's
+/etc/usbguard/usbguard-daemon.conf and rules.conf must be athanor-system-config's, 0600 root root:
+the usbguard RPM ships both in /etc, and tmpfiles never replaces a file that exists, so the daemon
+ran on the package's default configuration (#1948).
 """
 
 import configparser
@@ -125,6 +128,12 @@ SESSION_SERVICE_DIRS = (
 FILE_CHOOSER = "org.freedesktop.impl.portal.FileChooser"
 GREETER_DAEMON = "cosmic-greeter-daemon.service"
 SCHEMA_DIR = "/usr/share/glib-2.0/schemas"
+# The sources system/Containerfile installs into the image's /etc/usbguard; check-image-session.sh
+# mounts the checkout's forge/ at /forge, beside this script.
+USBGUARD_SOURCES = (
+    pathlib.Path(__file__).resolve().parents[1] / "specs/athanor-system-config/SOURCES/etc/usbguard"
+)
+USBGUARD_FILES = ("usbguard-daemon.conf", "rules.conf")
 FONT_DIR = "/usr/share/fonts"
 FONT_CACHE_VALID = ": skipping, existing cache is valid: "
 # What 90_athanor-appearance.gschema.override, 90_athanor-network.gschema.override and
@@ -527,6 +536,31 @@ def problems(root):
     return found
 
 
+def usbguard_problems(root, sources=USBGUARD_SOURCES, owner=(0, 0)):
+    """usbguard-daemon reads Athanor's configuration and policy (#1948). The daemon refuses to
+    start on a file with group or other bits; OWNER is (uid, gid), root's but in the tests."""
+    found = []
+    for name in USBGUARD_FILES:
+        rel = f"/etc/usbguard/{name}"
+        path = root / "etc/usbguard" / name
+        if not path.is_file():
+            found.append(f"{rel} is missing")
+            continue
+        info = path.stat()
+        source = sources / name
+        if path.read_bytes() != source.read_bytes():
+            found.append(
+                f"{rel} differs from Athanor's ({info.st_size} bytes against "
+                f"{source.stat().st_size}): usbguard-daemon runs on another configuration"
+            )
+        mode = stat.S_IMODE(info.st_mode)
+        if mode != 0o600:
+            found.append(f"{rel} has mode {mode:04o}, not 0600")
+        if (info.st_uid, info.st_gid) != owner:
+            found.append(f"{rel} is owned by {info.st_uid}:{info.st_gid}, not root")
+    return found
+
+
 def schema_problems(schema_dir=SCHEMA_DIR):
     """glib-compile-schemas --strict --dry-run must accept schema_dir, and the memory backend
     must read the vendor defaults back from it: a key of an override that the schemas no longer
@@ -606,7 +640,7 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     root = pathlib.Path(argv[1] if len(argv) == 2 else "/")
-    found = problems(root)
+    found = problems(root) + usbguard_problems(root)
     if root.resolve() == pathlib.Path("/"):
         found += schema_problems() + font_cache_problems()
     for line in found:
