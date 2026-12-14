@@ -337,6 +337,7 @@ dependencies = [
  "athanor-bar",
  "athanor-layout",
  "athanor-shelld",
+ "athanor-style",
  "athanor-sulphur",
  "athanor-sulphur-client",
  "athanor-trust-state",
@@ -414,8 +415,10 @@ dependencies = [
 name = "athanor-style"
 version = "1.0.0"
 dependencies = [
- "gio",
+ "calloop",
+ "nix 0.32.0",
  "tracing",
+ "zbus 6.2.1",
 ]
 
 [[package]]
