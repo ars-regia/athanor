@@ -70,79 +70,79 @@ msgstr ""
 msgid "Add to a new group"
 msgstr ""
 
-#: src/ui/mod.rs:167
+#: src/ui/mod.rs:173
 msgid "Flatpak"
 msgstr ""
 
-#: src/ui/mod.rs:168
+#: src/ui/mod.rs:174
 msgid "Installed by you"
 msgstr ""
 
-#: src/ui/mod.rs:212
+#: src/ui/mod.rs:218
 msgid "All"
 msgstr ""
 
-#: src/ui/mod.rs:213
+#: src/ui/mod.rs:219
 msgid "Frequent"
 msgstr ""
 
-#: src/ui/mod.rs:216
+#: src/ui/mod.rs:222
 msgid "Sound and Video"
 msgstr ""
 
-#: src/ui/mod.rs:217
+#: src/ui/mod.rs:223
 msgid "Development"
 msgstr ""
 
-#: src/ui/mod.rs:218
+#: src/ui/mod.rs:224
 msgid "Education"
 msgstr ""
 
-#: src/ui/mod.rs:219
+#: src/ui/mod.rs:225
 msgid "Games"
 msgstr ""
 
-#: src/ui/mod.rs:220
+#: src/ui/mod.rs:226
 msgid "Graphics"
 msgstr ""
 
-#: src/ui/mod.rs:221
+#: src/ui/mod.rs:227
 msgid "Internet"
 msgstr ""
 
-#: src/ui/mod.rs:222
+#: src/ui/mod.rs:228
 msgid "Office"
 msgstr ""
 
-#: src/ui/mod.rs:223
+#: src/ui/mod.rs:229
 msgid "Science"
 msgstr ""
 
-#: src/ui/mod.rs:224
+#: src/ui/mod.rs:230
 msgid "Settings"
 msgstr ""
 
-#: src/ui/mod.rs:225
+#: src/ui/mod.rs:231
 msgid "System"
 msgstr ""
 
-#: src/ui/mod.rs:226
+#: src/ui/mod.rs:232
 msgid "Utilities"
 msgstr ""
 
-#: src/ui/mod.rs:240
+#: src/ui/mod.rs:246
 msgid "Search applications"
 msgstr ""
 
-#: src/ui/mod.rs:243
+#: src/ui/mod.rs:249
 msgid "Views"
 msgstr ""
 
-#: src/ui/mod.rs:246
+#: src/ui/mod.rs:252
 msgid "Applications"
 msgstr ""
 
-#: src/ui/mod.rs:503
+#: src/ui/mod.rs:513
 #, rust-format
 msgid "Applications: {count}"
 msgstr ""

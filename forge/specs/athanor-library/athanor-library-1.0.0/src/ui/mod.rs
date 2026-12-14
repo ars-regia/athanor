@@ -9,6 +9,7 @@ mod icons;
 mod look;
 
 use std::cell::RefCell;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -18,7 +19,7 @@ use athanor_library::view::{self, App, Origin, View};
 use athanor_sal::driver::{
     Anchor, Application, KeyboardInteractivity, Layer, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Event, Key, KeyModifiers, Kind, Priority, Ui, WidgetId, FALLBACK_ICON};
+use athanor_sal::{Event, Key, KeyModifiers, Kind, Priority, Ui, WidgetId, Wrap, FALLBACK_ICON};
 use athanor_search::apps::Catalog;
 use athanor_search::usage::Usage;
 use athanor_style::appearance::{self, Appearance};
@@ -41,6 +42,11 @@ const EDGE: f32 = 48.0;
 const ICON_THEME: &str = "Adwaita";
 /// A tile's icon (`size.icon.library` of the tokens).
 const TILE_ICON: f32 = size::icon::LIBRARY;
+/// The most characters of the caption's size a tile's origin asks room for, about the width of
+/// the name's twelve, and the lines it wraps to before an ellipsis: a longer translation, as
+/// German's, wraps under the name instead of widening every cell of the grid.
+const ORIGIN_CHARS: u32 = 14;
+const ORIGIN_LINES: u32 = 2;
 /// The prefix of the settings pages' entries, which the grid leaves to the launcher.
 const SETTINGS_PREFIX: &str = athanor_sulphur_client::SETTINGS_PAGE_PREFIX;
 
@@ -486,6 +492,10 @@ impl Library {
                     let note = ui.add(tile, Kind::Label(origin.clone()));
                     ui.set_text_style(note, self.look.caption.clone());
                     ui.set_ink(note, Some(self.look.secondary));
+                    let mut wrap = Wrap::default();
+                    wrap.max_width_chars = NonZeroU32::new(ORIGIN_CHARS);
+                    wrap.lines = NonZeroU32::new(ORIGIN_LINES);
+                    ui.set_wrap(note, Some(wrap));
                     ui.set_description(tile, Some(&origin));
                 }
                 (tile, i)

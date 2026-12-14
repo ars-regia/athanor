@@ -62,79 +62,79 @@ msgstr "Add to group {group}"
 msgid "Add to a new group"
 msgstr "Add to a new group"
 
-#: src/ui/mod.rs:167
+#: src/ui/mod.rs:173
 msgid "Flatpak"
 msgstr "Flatpak"
 
-#: src/ui/mod.rs:168
+#: src/ui/mod.rs:174
 msgid "Installed by you"
 msgstr "Installed by you"
 
-#: src/ui/mod.rs:212
+#: src/ui/mod.rs:218
 msgid "All"
 msgstr "All"
 
-#: src/ui/mod.rs:213
+#: src/ui/mod.rs:219
 msgid "Frequent"
 msgstr "Frequent"
 
-#: src/ui/mod.rs:216
+#: src/ui/mod.rs:222
 msgid "Sound and Video"
 msgstr "Sound and Video"
 
-#: src/ui/mod.rs:217
+#: src/ui/mod.rs:223
 msgid "Development"
 msgstr "Development"
 
-#: src/ui/mod.rs:218
+#: src/ui/mod.rs:224
 msgid "Education"
 msgstr "Education"
 
-#: src/ui/mod.rs:219
+#: src/ui/mod.rs:225
 msgid "Games"
 msgstr "Games"
 
-#: src/ui/mod.rs:220
+#: src/ui/mod.rs:226
 msgid "Graphics"
 msgstr "Graphics"
 
-#: src/ui/mod.rs:221
+#: src/ui/mod.rs:227
 msgid "Internet"
 msgstr "Internet"
 
-#: src/ui/mod.rs:222
+#: src/ui/mod.rs:228
 msgid "Office"
 msgstr "Office"
 
-#: src/ui/mod.rs:223
+#: src/ui/mod.rs:229
 msgid "Science"
 msgstr "Science"
 
-#: src/ui/mod.rs:224
+#: src/ui/mod.rs:230
 msgid "Settings"
 msgstr "Settings"
 
-#: src/ui/mod.rs:225
+#: src/ui/mod.rs:231
 msgid "System"
 msgstr "System"
 
-#: src/ui/mod.rs:226
+#: src/ui/mod.rs:232
 msgid "Utilities"
 msgstr "Utilities"
 
-#: src/ui/mod.rs:240
+#: src/ui/mod.rs:246
 msgid "Search applications"
 msgstr "Search applications"
 
-#: src/ui/mod.rs:243
+#: src/ui/mod.rs:249
 msgid "Views"
 msgstr "Views"
 
-#: src/ui/mod.rs:246
+#: src/ui/mod.rs:252
 msgid "Applications"
 msgstr "Applications"
 
-#: src/ui/mod.rs:503
+#: src/ui/mod.rs:513
 #, rust-format
 msgid "Applications: {count}"
 msgstr "Applications: {count}"
