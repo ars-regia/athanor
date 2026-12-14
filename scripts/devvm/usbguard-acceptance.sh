@@ -280,6 +280,14 @@ stage_policy() {
     done
     evidence "the seven actions of org.usbguard1.policy hold upstream's defaults"
     guest_ssh id -nG | grep -qw wheel || fail "$USER_NAME is not in wheel"
+    [[ -n $SESSION ]] || fail "no session of $USER_NAME on seat0"
+    action=org.usbguard.Devices1.applyDevicePolicy
+    pid=$(scope_pid "$USER_NAME" "$SESSION") || fail "no process of $USER_NAME in session $SESSION"
+    out=$(guest_ssh "sudo pkcheck --action-id $action --process $pid 2>&1; echo rc=\$?")
+    [[ $out == *rc=2 ]] || fail "pkcheck for a process of the wheel user's session $SESSION: expected rc=2, got $out"
+    # The later stages call from units of the user manager, which polkit places in the user's
+    # Display, the graphical session once it exists: the same answer is expected there.
+    pid=
     user_start hold 'exec sleep 600'
     for _ in $(seq 10); do
         pid=$(as_user_manager show -p MainPID --value "$(user_unit hold)")
@@ -287,9 +295,8 @@ stage_policy() {
         sleep 1
     done
     [[ $pid -gt 0 ]] || fail "the holding unit did not start"
-    action=org.usbguard.Devices1.applyDevicePolicy
     out=$(guest_ssh "sudo pkcheck --action-id $action --process $pid 2>&1; echo rc=\$?")
-    [[ $out == *rc=2 ]] || fail "pkcheck for the wheel user's session process: expected rc=2, got $out"
+    [[ $out == *rc=2 ]] || fail "pkcheck for a unit of the wheel user's manager: expected rc=2, got $out"
     user_stop hold
     # shellcheck disable=SC2016 # expanded by the guest's shell
     out=$(guest_ssh 'pkcheck --action-id '"$action"' --process $$ 2>&1; echo rc=$?')
@@ -492,8 +499,17 @@ push_probes() {
         guest_ssh "sudo tee $PROBE_DIR/$file > /dev/null" < "$HERE/$file"
     done
 }
-user_session() { guest_ssh loginctl show-user "$USER_NAME" -p Display --value; }
+# seat_session USER: the user's session on seat0, the greeter's; empty with none. Not loginctl's
+# Display: with no graphical session logind elects an SSH login of the user as Display
+# (logind-user.c, elect_display_filter), and every guest_ssh is one.
+seat_session() { guest_ssh loginctl list-sessions --no-legend | awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }'; }
+user_session() { seat_session "$USER_NAME"; }
 user_signed_in() { [[ -n $(user_session) ]]; }
+# scope_pid USER SESSION: a process of USER in the scope of SESSION.
+scope_pid() {
+    # shellcheck disable=SC2016 # expanded by the guest's shell
+    guest_ssh 'uid=$(id -u '"$1"'); for p in $(cat /sys/fs/cgroup/user.slice/user-$uid.slice/session-'"$2"'.scope/cgroup.procs); do [ "$(stat -c %u /proc/$p)" = "$uid" ] && { echo "$p"; exit 0; }; done; exit 1'
+}
 # Signs the VM's user in through the greeter's card, with the dev VM's password, the user's name.
 sign_in_user() {
     local card
@@ -507,7 +523,7 @@ sign_in_user() {
 }
 greeter_probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 greeter_up() { greeter_probe tree > /dev/null; }
-other_display() { guest_ssh loginctl show-user "$OTHER" -p Display --value; }
+other_display() { seat_session "$OTHER"; }
 other_signed_in() { [[ -n $(other_display) ]]; }
 other_user_down() { ! guest_ssh systemctl is-active --quiet "user@$OTHER_UID.service"; }
 other_manager() { guest_ssh sudo systemctl --user --machine="$OTHER@.host" "$@"; }
@@ -533,7 +549,7 @@ remove_other_account() {
 
 stage_other() {
     local display out file before pid=''
-    [[ -z $(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) ]] ||
+    [[ -z $(user_session) ]] ||
         fail "$USER_NAME is signed in: this stage wants the greeter with nobody signed in (run it after reboot)"
     ! guest_ssh getent passwd "$OTHER" > /dev/null || fail "$OTHER exists: remove her (userdel -r $OTHER) first"
     push_probes
@@ -548,8 +564,13 @@ stage_other() {
     wait_until 60 other_signed_in || fail "no graphical session of $OTHER 60 s after the password"
     display=$(other_display)
     [[ $(guest_ssh loginctl show-session "$display" -p Active --value) == yes ]] || fail "the session of $OTHER is not active"
-    # A process of her user manager, which polkit places in her active graphical session,
-    # as it places the wheel user's in `policy`.
+    pid=$(scope_pid "$OTHER" "$display") || fail "no process of $OTHER in session $display"
+    out=$(guest_ssh "sudo pkcheck --action-id org.usbguard.Devices1.applyDevicePolicy --process $pid 2>&1; echo rc=\$?")
+    [[ $out == *rc=2 ]] || fail "pkcheck for a process of $OTHER's session $display: expected rc=2, got $out"
+    evidence "pkcheck of applyDevicePolicy for a process of $OTHER's active session (not in wheel): $out"
+    # Her calls below run in units of her user manager, which polkit places in her Display, the
+    # graphical session: the same answer is expected there.
+    pid=
     guest_ssh sudo systemd-run --quiet --user --machine="$OTHER@.host" --collect --unit=usbguard-acc-other sleep 600
     for _ in $(seq 10); do
         pid=$(other_manager show -p MainPID --value usbguard-acc-other.service)
@@ -558,8 +579,7 @@ stage_other() {
     done
     [[ $pid -gt 0 ]] || fail "the holding unit of $OTHER did not start"
     out=$(guest_ssh "sudo pkcheck --action-id org.usbguard.Devices1.applyDevicePolicy --process $pid 2>&1; echo rc=\$?")
-    [[ $out == *rc=2 ]] || fail "pkcheck for $OTHER's session process: expected rc=2, got $out"
-    evidence "pkcheck of applyDevicePolicy for a process of $OTHER's active session (not in wheel): $out"
+    [[ $out == *rc=2 ]] || fail "pkcheck for a unit of $OTHER's manager: expected rc=2, got $out"
     other_manager stop usbguard-acc-other.service
     # The bus policy file usbguard-dbus installs, which lets her reach the service at all.
     file=$(guest_ssh rpm -ql usbguard-dbus | grep '/dbus-1/system\.d/.*\.conf$') || fail "usbguard-dbus installs no bus policy file"
