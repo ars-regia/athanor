@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use athanor_sal::driver;
+use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_switcher::{bus, confine, i18n};
@@ -122,7 +123,7 @@ fn main() -> ExitCode {
         tracing::error!(%error, "cannot follow the windows");
         return ExitCode::FAILURE;
     }
-    let result = driver::run_with(Switcher::new(inputs, client), glib);
+    let result = driver::run_with_both(Switcher::new(inputs, client), glib, Watch::new());
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,

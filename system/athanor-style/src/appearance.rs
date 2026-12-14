@@ -7,27 +7,34 @@
 //! system font's size is read from GNOME's `font-name` and `text-scaling-factor`, the keys
 //! GTK reads (VL6); `apply` never writes them.
 //!
-//! GIO aborts the process on a schema or a key it cannot find, and a panic is a loss of
-//! service here, so every schema and key is looked up before it is touched. One that is
-//! missing reads as its default and refuses writes.
+//! The keys are read from dconf and written through it without GIO (`crate::dconf`, #1877).
+//! A schema or a key the system does not have reads as its default and refuses writes.
 
-#[cfg(feature = "gsettings")]
-use std::cell::Cell;
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
+use std::cell::{Cell, RefCell};
+#[cfg(feature = "dconf")]
 use std::io;
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
+use std::path::PathBuf;
+#[cfg(feature = "dconf")]
 use std::rc::Rc;
 
-#[cfg(feature = "gsettings")]
-use gio::prelude::*;
+#[cfg(feature = "dconf")]
+use calloop::generic::Generic;
+#[cfg(feature = "dconf")]
+use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+#[cfg(feature = "dconf")]
+use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
 
+#[cfg(feature = "dconf")]
+use crate::dconf::{Store, Value};
 use crate::variant::Variant;
 
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 const INTERFACE: &str = "org.gnome.desktop.interface";
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 const ATHANOR: &str = "org.athanor.desktop.appearance";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +235,7 @@ fn font_px(font_name: &str, scaling: f64) -> (f32, String) {
 /// Logs `problem`, a correction of the system font's size, unless it is the one the last store
 /// read made, so that a store read again with the same keys does not log it again; an empty
 /// `problem`, a read with nothing to correct, forgets the last one. Returns whether it logged.
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 fn warn_once(problem: String) -> bool {
     thread_local! {
         static LAST: Cell<String> = const { Cell::new(String::new()) };
@@ -257,161 +264,72 @@ impl Default for Appearance {
     }
 }
 
-/// One schema of the store, opened only when the system has it.
-#[cfg(feature = "gsettings")]
-struct Store {
-    settings: gio::Settings,
-    schema: gio::SettingsSchema,
-}
-
-#[cfg(feature = "gsettings")]
-impl Store {
-    fn open(id: &str) -> Option<Store> {
-        let schema = gio::SettingsSchemaSource::default()?.lookup(id, true)?;
-        Some(Store {
-            settings: gio::Settings::new(id),
-            schema,
-        })
-    }
-
-    fn string(&self, key: &str) -> Option<String> {
-        self.schema
-            .has_key(key)
-            .then(|| self.settings.string(key).to_string())
-    }
-
-    fn boolean(&self, key: &str) -> Option<bool> {
-        self.schema.has_key(key).then(|| self.settings.boolean(key))
-    }
-
-    fn double(&self, key: &str) -> Option<f64> {
-        self.schema.has_key(key).then(|| self.settings.double(key))
-    }
-
-    fn set_string(&self, key: &str, value: &str) -> io::Result<()> {
-        self.writable(key)?;
-        self.settings
-            .set_string(key, value)
-            .map_err(|err| io::Error::other(format!("{key}: {err}")))
-    }
-
-    fn set_boolean(&self, key: &str, value: bool) -> io::Result<()> {
-        self.writable(key)?;
-        self.settings
-            .set_boolean(key, value)
-            .map_err(|err| io::Error::other(format!("{key}: {err}")))
-    }
-
-    fn writable(&self, key: &str) -> io::Result<()> {
-        if !self.schema.has_key(key) {
-            Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("the schema {} has no key {key}", self.schema.id()),
-            ))
-        } else if !self.settings.is_writable(key) {
-            Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("the key {key} of {} is locked", self.schema.id()),
-            ))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-/// The three schemas of the store; a missing one is `None` and reads as its defaults.
-#[cfg(feature = "gsettings")]
+/// The three schemas of the store, read from dconf; a missing one reads as its defaults.
+#[cfg(feature = "dconf")]
 struct Stores {
-    interface: Option<Store>,
-    a11y: Option<Store>,
-    athanor: Option<Store>,
+    store: Store,
 }
 
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 impl Stores {
     fn open() -> Stores {
-        let open = |id| {
-            let store = Store::open(id);
-            if store.is_none() {
+        let store = Store::system();
+        for id in [INTERFACE, A11Y, ATHANOR] {
+            if store.schema(id).is_none() {
                 tracing::warn!(
                     schema = id,
                     "schema not installed: its appearance keys keep their defaults"
                 );
             }
-            store
-        };
-        Stores {
-            interface: open(INTERFACE),
-            a11y: open(A11Y),
-            athanor: open(ATHANOR),
         }
+        Stores { store }
     }
 
     fn read(&self) -> Appearance {
         let default = Appearance::default();
-        let interface = |key| self.interface.as_ref().and_then(|store| store.string(key));
-        let athanor = |key| self.athanor.as_ref().and_then(|store| store.string(key));
+        let now = self.store.snapshot();
+        let value = |id, key| now.read(&self.store.schema(id)?, key);
+        let text = |id, key| match value(id, key)? {
+            Value::Text(text) => Some(text),
+            _ => None,
+        };
+        let flag = |id, key| match value(id, key)? {
+            Value::Flag(flag) => Some(flag),
+            _ => None,
+        };
         Appearance {
-            dark: interface("color-scheme").is_some_and(|scheme| scheme == "prefer-dark"),
-            high_contrast: self
-                .a11y
-                .as_ref()
-                .and_then(|store| store.boolean("high-contrast"))
-                .unwrap_or(default.high_contrast),
-            accent: interface("accent-color")
+            dark: text(INTERFACE, "color-scheme").is_some_and(|scheme| scheme == "prefer-dark"),
+            high_contrast: flag(A11Y, "high-contrast").unwrap_or(default.high_contrast),
+            accent: text(INTERFACE, "accent-color")
                 .and_then(|name| Accent::from_name(&name))
                 .unwrap_or(default.accent),
-            accent_mode: match athanor("accent-mode").as_deref() {
+            accent_mode: match text(ATHANOR, "accent-mode").as_deref() {
                 Some("wallpaper") => AccentMode::Wallpaper,
                 _ => AccentMode::Fixed,
             },
-            accent_computed: athanor("accent-computed").and_then(|text| Rgb::from_hex(&text)),
-            animations: self
-                .interface
-                .as_ref()
-                .and_then(|store| store.boolean("enable-animations"))
-                .unwrap_or(default.animations),
+            accent_computed: text(ATHANOR, "accent-computed").and_then(|text| Rgb::from_hex(&text)),
+            animations: flag(INTERFACE, "enable-animations").unwrap_or(default.animations),
             font_size: {
+                let scaling = match value(INTERFACE, "text-scaling-factor") {
+                    Some(Value::Number(scaling)) => scaling,
+                    _ => 1.0,
+                };
                 let (size, problem) = font_px(
-                    interface("font-name").as_deref().unwrap_or(DEFAULT_FONT),
-                    self.interface
-                        .as_ref()
-                        .and_then(|store| store.double("text-scaling-factor"))
-                        .unwrap_or(1.0),
+                    text(INTERFACE, "font-name")
+                        .as_deref()
+                        .unwrap_or(DEFAULT_FONT),
+                    scaling,
                 );
                 warn_once(problem);
                 size
             },
         }
     }
-
-    fn all(&self) -> impl Iterator<Item = &Store> {
-        [&self.interface, &self.a11y, &self.athanor]
-            .into_iter()
-            .flatten()
-    }
-}
-
-/// A value `apply` writes to one key.
-#[cfg(feature = "gsettings")]
-enum Value<'a> {
-    Text(&'a str),
-    Flag(bool),
-}
-
-#[cfg(feature = "gsettings")]
-fn required<'a>(store: &'a Option<Store>, id: &str) -> io::Result<&'a Store> {
-    store.as_ref().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("the schema {id} is not installed"),
-        )
-    })
 }
 
 impl Appearance {
     /// The user's appearance from the store.
-    #[cfg(feature = "gsettings")]
+    #[cfg(feature = "dconf")]
     pub fn read() -> Appearance {
         Stores::open().read()
     }
@@ -631,39 +549,217 @@ fn on_accent_with(accent: Rgb, dark_ink: Rgb) -> Rgb {
     }
 }
 
-/// Calls `on_change` with the new appearance each time a key of the store changes it, for
-/// the rest of the process: every surface follows the appearance for its whole life, so
-/// the handlers own the settings they listen to and nothing has to hold the watch.
-#[cfg(feature = "gsettings")]
+/// A caller of [`watch`]: the appearance it last saw, and its callback.
+#[cfg(feature = "dconf")]
+struct Watcher {
+    last: Cell<Appearance>,
+    on_change: Box<dyn Fn(Appearance)>,
+}
+
+#[cfg(feature = "dconf")]
+thread_local! {
+    /// The callers of [`watch`] on this thread, which a [`Watch`] in its loop calls.
+    static WATCHERS: RefCell<Vec<Rc<Watcher>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Calls `on_change` with the new appearance each time a change of the store changes it, for
+/// the rest of the process, while the thread's event loop runs a [`Watch`]: every surface
+/// follows the appearance for its whole life, so nothing has to hold the watch.
+#[cfg(feature = "dconf")]
 pub fn watch(on_change: impl Fn(Appearance) + 'static) {
-    let stores = Rc::new(Stores::open());
-    let on_change = Rc::new(on_change);
-    let last = Rc::new(Cell::new(Appearance::default()));
-    for store in stores.all() {
-        let (stores, last, on_change) = (stores.clone(), last.clone(), on_change.clone());
-        store.settings.connect_changed(None, move |_, _| {
-            let appearance = stores.read();
-            if last.replace(appearance) != appearance {
-                on_change(appearance);
-            }
-        });
+    let watcher = Rc::new(Watcher {
+        last: Cell::new(Appearance::read()),
+        on_change: Box::new(on_change),
+    });
+    WATCHERS.with_borrow_mut(|watchers| watchers.push(watcher));
+}
+
+/// Reads the appearance again and calls each watcher it changed for. The list is copied first:
+/// a callback may watch too.
+#[cfg(feature = "dconf")]
+fn changed() {
+    let watchers = WATCHERS.with_borrow(Vec::clone);
+    if watchers.is_empty() {
+        return;
     }
-    // GSettings signals a change only of a key read since its handler was connected.
-    last.set(stores.read());
+    let appearance = Appearance::read();
+    for watcher in watchers {
+        if watcher.last.replace(appearance) != appearance {
+            (watcher.on_change)(appearance);
+        }
+    }
+}
+
+/// The event source that follows the store for this thread's callers of [`watch`], to insert
+/// in the thread's calloop loop (doc_visual_language.md VL4; #1877): an inotify watch on
+/// `$XDG_CONFIG_HOME/dconf`, where dconf's service replaces the user's database at each change,
+/// and on its parent until the directory exists. A watch that cannot be set up is logged and
+/// follows nothing; the appearance read at the start stays.
+#[cfg(feature = "dconf")]
+pub struct Watch {
+    inner: Option<Inner>,
+}
+
+#[cfg(feature = "dconf")]
+struct Inner {
+    source: Generic<Inotify>,
+    dir: PathBuf,
+    /// The watch on the directory's parent, which reports the directory's creation.
+    parent: Option<WatchDescriptor>,
+}
+
+#[cfg(feature = "dconf")]
+impl Inner {
+    fn new() -> io::Result<Inner> {
+        let dir = crate::dconf::user_dir()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory"))?;
+        let home = dir.parent().unwrap_or(&dir);
+        let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+        // A parent the confinement hides still leaves the database's own directory followed.
+        let parent = inotify
+            .add_watch(
+                home,
+                AddWatchFlags::IN_CREATE | AddWatchFlags::IN_MOVED_TO | AddWatchFlags::IN_ONLYDIR,
+            )
+            .inspect_err(|error| {
+                tracing::warn!(%error, dir = %home.display(), "a dconf directory made later is not followed")
+            })
+            .ok();
+        let inner = Inner {
+            source: Generic::new(inotify, Interest::READ, Mode::Level),
+            dir,
+            parent,
+        };
+        inner.follow_dir();
+        Ok(inner)
+    }
+
+    /// Watches the database's directory, when it exists.
+    fn follow_dir(&self) {
+        let flags = AddWatchFlags::IN_CLOSE_WRITE
+            | AddWatchFlags::IN_MOVED_TO
+            | AddWatchFlags::IN_MOVED_FROM
+            | AddWatchFlags::IN_CREATE
+            | AddWatchFlags::IN_DELETE
+            | AddWatchFlags::IN_ONLYDIR;
+        match self.source.get_ref().add_watch(&self.dir, flags) {
+            Ok(_) | Err(nix::errno::Errno::ENOENT) => {}
+            Err(error) => tracing::warn!(
+                %error,
+                dir = %self.dir.display(),
+                "the appearance is not followed; a change applies at the next start"
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "dconf")]
+impl Watch {
+    /// The watch, or one that follows nothing when inotify refuses, logged.
+    pub fn new() -> Watch {
+        match Inner::new() {
+            Ok(inner) => Watch { inner: Some(inner) },
+            Err(error) => {
+                tracing::warn!(%error, "the appearance is not followed; a change applies at the next start");
+                Watch { inner: None }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "dconf")]
+impl Default for Watch {
+    fn default() -> Watch {
+        Watch::new()
+    }
+}
+
+#[cfg(feature = "dconf")]
+impl EventSource for Watch {
+    type Event = ();
+    type Metadata = ();
+    type Ret = ();
+    type Error = io::Error;
+
+    fn process_events<F>(
+        &mut self,
+        readiness: Readiness,
+        token: Token,
+        _: F,
+    ) -> io::Result<PostAction>
+    where
+        F: FnMut((), &mut ()),
+    {
+        let Some(inner) = &mut self.inner else {
+            return Ok(PostAction::Continue);
+        };
+        let (mut created, mut seen) = (false, false);
+        let parent = inner.parent;
+        let action = inner
+            .source
+            .process_events(readiness, token, |_, inotify| match inotify.read_events() {
+                Ok(events) => {
+                    for event in events {
+                        if Some(event.wd) != parent {
+                            seen = true;
+                        } else if event.name.as_deref() == Some("dconf".as_ref()) {
+                            created = true;
+                        }
+                    }
+                    Ok(PostAction::Continue)
+                }
+                Err(nix::errno::Errno::EAGAIN) => Ok(PostAction::Continue),
+                Err(error) => {
+                    tracing::warn!(%error, "the appearance's watch cannot be read; it stops");
+                    Ok(PostAction::Disable)
+                }
+            })?;
+        if created {
+            // A database written before the directory's watch is caught by the read below.
+            inner.follow_dir();
+        }
+        if created || seen {
+            changed();
+        }
+        Ok(action)
+    }
+
+    fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
+        match &mut self.inner {
+            Some(inner) => inner.source.register(poll, factory),
+            None => Ok(()),
+        }
+    }
+
+    fn reregister(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
+        match &mut self.inner {
+            Some(inner) => inner.source.reregister(poll, factory),
+            None => Ok(()),
+        }
+    }
+
+    fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
+        match &mut self.inner {
+            Some(inner) => inner.source.unregister(poll),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Applies `change` to the appearance the store holds and writes the result, in VL4's
-/// order: the GNOME keys, then `org.athanor.desktop.appearance`, then the compositor's half
+/// order: the GNOME keys, then `org.athanor.desktop.appearance`, in one change through dconf's
+/// service, then the compositor's half
 /// through `compositor` (athanor-sulphur-client's `theme::write`, the only code that knows
 /// COSMIC and the preference store): the file the own compositor draws the focus outline
 /// with and, while COSMIC's applications still read them, COSMIC's keys. The change is applied
 /// to the store's values read here, so a key another process changed since the caller last
-/// read it is not written back.
+/// read it is not written back. It runs on any thread, inside no async runtime's task: the
+/// write blocks on its own.
 /// An error of the last step is returned, with the GNOME keys already written: the shell
 /// reads them and follows, and the compositor keeps the last outline it read. The caller
 /// logs the error; nothing is rolled back. What `compositor` logs and does not return, as `theme::write` does for COSMIC's
 /// keys alone, leaves the result `Ok`.
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 pub fn apply(
     change: impl FnOnce(&mut Appearance),
     compositor: impl FnOnce(&Appearance) -> io::Result<()>,
@@ -678,61 +774,58 @@ pub fn apply(
     } else {
         "default"
     };
+    let text = |text: &str| Value::Text(text.to_owned());
     // Only the keys the choice changes: a value read as its default, such as an accent
     // outside the table, stays as the other tool wrote it.
     let writes = [
         (
             choice.dark != current.dark,
-            &stores.interface,
             INTERFACE,
             "color-scheme",
-            Value::Text(scheme),
+            text(scheme),
         ),
         (
             choice.accent != current.accent,
-            &stores.interface,
             INTERFACE,
             "accent-color",
-            Value::Text(choice.accent.name()),
+            text(choice.accent.name()),
         ),
         (
             choice.high_contrast != current.high_contrast,
-            &stores.a11y,
             A11Y,
             "high-contrast",
             Value::Flag(choice.high_contrast),
         ),
         (
             choice.accent_mode != current.accent_mode,
-            &stores.athanor,
             ATHANOR,
             "accent-mode",
-            Value::Text(choice.accent_mode.name()),
+            text(choice.accent_mode.name()),
         ),
         (
             choice.accent_computed != current.accent_computed,
-            &stores.athanor,
             ATHANOR,
             "accent-computed",
-            Value::Text(&computed),
+            text(&computed),
         ),
     ];
-    // Every key checked before the first write, so a missing or locked one changes nothing.
+    // Every key checked before the write, so a missing or locked one changes nothing.
+    let now = stores.store.snapshot();
     let mut checked = Vec::new();
-    for (changed, store, id, key, value) in writes {
+    for (changed, id, key, value) in writes {
         if changed {
-            let store = required(store, id)?;
-            store.writable(key)?;
-            checked.push((store, key, value));
+            let schema = stores.store.schema(id).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("the schema {id} is not installed"),
+                )
+            })?;
+            checked.push((now.check(&schema, key, &value)?, value));
         }
     }
-    for (store, key, value) in checked {
-        match value {
-            Value::Text(text) => store.set_string(key, text)?,
-            Value::Flag(flag) => store.set_boolean(key, flag)?,
-        }
+    if !checked.is_empty() {
+        stores.store.write(&checked)?;
     }
-    gio::Settings::sync();
     compositor(&choice)
 }
 
@@ -751,7 +844,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "gsettings")]
+    #[cfg(feature = "dconf")]
     fn a_correction_of_the_font_size_is_logged_once_until_the_keys_change() {
         // As `Stores::read` does: the defaults first, then the store's keys.
         let read = |name| {

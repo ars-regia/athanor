@@ -12,6 +12,7 @@ use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_dock::start::{self, Prepared};
 use athanor_sal::driver;
+use athanor_style::appearance::Watch;
 use wayland_client::Connection;
 
 fn main() -> ExitCode {
@@ -69,7 +70,7 @@ fn main() -> ExitCode {
         }
     };
     let dock = dock::Dock::new(source, favorites_file, client);
-    match driver::run_with(dock, glib) {
+    match driver::run_with_both(dock, glib, Watch::new()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the dock stopped");
