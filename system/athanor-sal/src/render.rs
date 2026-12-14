@@ -12,7 +12,7 @@ use parley::{Layout, PositionedLayoutItem};
 use vello_cpu::kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Shape, Stroke};
 use vello_cpu::peniko::{Color, FontData, Gradient, ImageSampler};
 use std::sync::Arc;
-use vello_cpu::{Glyph, Image, ImageSource, Pixmap, RenderContext};
+use vello_cpu::{Glyph, Image, ImageSource, Pixmap, PixmapMut, RenderContext};
 
 /// The error of drawing and of the GPU renderer: any error that can cross threads.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -524,13 +524,26 @@ fn zoom(image: (u32, u32), buffer: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
 /// Lays the window out and draws it with vello_cpu at `scale` physical pixels per logical pixel.
 pub fn render(ui: &mut Ui, scale: f32) -> Result<Pixmap, Error> {
     let (width, height) = layout(ui, scale)?;
-    let mut ctx = RenderContext::new(width, height);
+    let mut pixmap = Pixmap::new(width, height);
+    draw_laid_out(ui, scale, &mut pixmap)?;
+    Ok(pixmap)
+}
+
+/// Draws the window, laid out at `scale` by [`layout`], into `target` of the size [`layout`]
+/// returned, in premultiplied RGBA: every pixel is written, so what `target` held before never
+/// shows through. The driver draws so into a reused `wl_shm` buffer, [`render`] into a new pixmap.
+pub(crate) fn draw_laid_out<'a>(
+    ui: &mut Ui,
+    scale: f32,
+    target: impl Into<PixmapMut<'a>>,
+) -> Result<(), Error> {
+    let target = target.into();
+    let mut ctx = RenderContext::new(target.width(), target.height());
     let mut resources = vello_cpu::Resources::new();
     paint(ui, scale, &mut ctx, &mut resources)?;
     ctx.flush();
-    let mut pixmap = Pixmap::new(width, height);
-    ctx.render(&mut pixmap, &mut resources);
-    Ok(pixmap)
+    ctx.render(target, &mut resources);
+    Ok(())
 }
 
 /// [`render`] for a window laid out at `size` logical pixels, as the driver lays out one that
