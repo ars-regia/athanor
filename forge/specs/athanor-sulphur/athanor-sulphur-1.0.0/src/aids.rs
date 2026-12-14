@@ -10,6 +10,8 @@
 //! second press lets go with the launcher shown, so that it is never locked. The protected keys of
 //! decision 30 pass slow and bounce keys unfiltered. The settings come from `athanor_a11y_v1`;
 //! the compositor keeps them for the session only, and every aid is off until a client sets it.
+//! A known limit: a modifier already held when sticky keys come on is not in `Aids::held`, so
+//! a second tap of Super with that modifier still down shows the launcher.
 
 use crate::bindings;
 use crate::identity::Privilege;
@@ -433,7 +435,8 @@ impl State {
         }
         self.typed(code, key_state, time, source, false);
         if let Some(bits) = tapped {
-            // A lone tap: no other modifier still held, as `bindings::arms_super` asks.
+            // A lone tap: no other modifier key physically down; one that sticky keys latched or
+            // locked is not in `held`.
             let lone = self.aids.held.is_empty();
             let aids = &mut self.aids;
             let again = bits == SUPER && aids.latched & SUPER != 0;
