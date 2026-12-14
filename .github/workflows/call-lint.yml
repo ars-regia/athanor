@@ -96,7 +96,9 @@ jobs:
           python3 -B scripts/ci/unittest_parallel.py forge/scripts/tests 4
           python3 -B scripts/ci/unittest_parallel.py forge/test/shell/tests 4
 
-      - name: Duration budget (ten minutes, the timeout is twenty)
+      # 13 minutes: the slowest of the runs measured on 2026-12-14 took 10:11 on a busy runner
+      # with no finding (median 7:32, 90th percentile 8:57), plus about a quarter (#1936).
+      - name: Duration budget (thirteen minutes, the timeout is twenty)
         run: |
           set -euo pipefail
-          python3 scripts/ci/job_budget.py check "$RUNNER_TEMP/lint-started" 10 | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/job_budget.py check "$RUNNER_TEMP/lint-started" 13 | tee -a "$GITHUB_STEP_SUMMARY"
