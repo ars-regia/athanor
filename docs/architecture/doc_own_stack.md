@@ -409,8 +409,8 @@ departure from it is an entry in the register. Any other model enters through th
 for the launcher, except while sticky keys are on, when Super alone latches and shows nothing and
 Super then A stays reachable (`doc_accessibility.md` AX11, maintainer decision, 2026-10-30), and
 Super+A for the application library, `athanor-library` (`doc_launcher.md` LA8, LA12 stage 1),
-and Super then A for it while sticky keys are on, the launcher being reached then through the
-bar's launcher module and Ctrl+Alt+Tab alone (amended on 2026-10-30, #865; *amended 2026-12-14 (#1590)*); Super+C and
+and Super then A for it while sticky keys are on, the launcher being reached then by Super
+tapped twice (AX11, maintainer decision, 2026-12-14) and through the bar's launcher module and Ctrl+Alt+Tab (amended on 2026-10-30, #865; *amended 2026-12-14 (#1590)*); Super+C and
 Super+N (`doc_control_center.md` CC9) and Super+V (CC10); Super+W and Super+1 to Super+0
 (`doc_overview.md` OV1, OV13), with OV13's Super+Shift and the same keys to move the window,
 Super+Ctrl with the arrows or h, j, k, l to step, Super+Shift+Ctrl to carry the window, and its
@@ -1122,7 +1122,7 @@ amendment's audit:
       amended on 2026-10-30, #865), until the application library, a program of its
       own, `athanor-library` (`doc_launcher.md`), was built with its line in the allow-list. *Amended 2026-12-14 (#1590):*
       under the own compositor the buttons open `athanor-library` through its D-Bus activation and Super+A shows it (`doc_launcher.md` LA12, stage 1); with sticky keys on, Super then A opens it too, and the launcher is reached
-      through the bar's launcher module and Ctrl+Alt+Tab alone, a loss the pull request of stage 1 names.
+      by Super tapped twice (`doc_accessibility.md` AX11, maintainer decision, 2026-12-14) and through the bar's launcher module and Ctrl+Alt+Tab; sticky keys no longer lock Super, a loss the pull request of stage 1 names.
 
     The overview, `athanor-overview`, which replaces cosmic-workspaces (`doc_overview.md`), is not
     an item of OS19: it follows the switch, and cosmic-workspaces' retirement goes with it, in 1.1
