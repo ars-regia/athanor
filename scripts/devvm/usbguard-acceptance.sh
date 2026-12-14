@@ -510,7 +510,7 @@ seat_session() {
     local list ids
     list=$(guest_ssh loginctl list-sessions --no-legend) || die "FAIL  cannot list the guest's sessions"
     ids=$(awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }' <<< "$list")
-    [[ -n $ids ]] || return 0
+    if [[ -z $ids ]]; then return 0; fi
     guest_ssh "for id in ${ids//$'\n'/ }; do
         if ! state=\$(loginctl show-session \$id -p State --value); then
             [ ! -e /run/systemd/sessions/\$id ] || exit 1
