@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the user's Flatpak applications once a day
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_software.md
+
+[Timer]
+OnCalendar=daily
+Persistent=yes
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

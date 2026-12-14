@@ -21,8 +21,10 @@ pub(crate) mod labelled;
 mod rows;
 mod strip;
 pub(crate) mod wheel;
+mod time;
 
 pub use calendar::{Calendar, CalendarText, Cell, Date};
+pub use time::{Time, TimeEntry, TimeField, TimeText};
 
 /// A widget of a [`Ui`], as [`Ui::add`] returns it; [`Ui::ROOT`] is the root column. The id names
 /// the widget's slot in the `Ui` and the slot's generation, and is meaningful only in the `Ui`
@@ -537,6 +539,15 @@ pub enum Kind {
     /// A weekday's name or a day of a [`Kind::Calendar`], which makes them; a day takes the
     /// focus and reads as a label with its number.
     CalendarCell(Cell),
+    /// A time of day, as GNOME Settings' time editor (doc_settings.md SL6): an hours and a
+    /// minutes [`Kind::TimeField`] with a colon between them, and, on a 12-hour clock, a button
+    /// that says AM or PM and switches between them, left to right in either direction. It
+    /// reads as a group named by its label. A change by the person raises [`Event::Changed`]
+    /// for the entry; ask [`Ui::time`] what it is. Add it with [`Ui::time_entry`].
+    TimeEntry(Box<TimeEntry>),
+    /// The hours or the minutes of a [`Kind::TimeEntry`], which makes them: a spin button, a
+    /// stop of the focus, whose − and + at its end step it.
+    TimeField(TimeField),
 }
 
 /// The state of a [`Kind::Level`]: a name, a maximum above zero, a full mark from above zero to
@@ -780,6 +791,7 @@ impl Widget {
                     | Kind::LabelledButton { .. }
                     | Kind::ListRow(_)
                     | Kind::CalendarCell(Cell { day: Some(_), .. })
+                    | Kind::TimeField(_)
             )
     }
 }
@@ -2536,6 +2548,10 @@ impl Ui {
         self.stop_recording();
         // A trusted field the focus leaves hides its characters again.
         self.hide_peek();
+        // A time field the focus leaves forgets a first digit typed in it.
+        if let Some(from) = self.focus {
+            self.forget_typed_time(from);
+        }
         self.focus = to;
         self.quiet_focus = None;
         self.announce_caps_lock();
@@ -2869,6 +2885,7 @@ impl Ui {
             }
             Kind::WindowButton(_) => (size + pad, size + pad),
             Kind::Inline { padding } => strip::measure_inline(&sizes, between, *padding),
+            Kind::TimeEntry(_) => strip::measure_inline(&sizes, between, [0.0; 2]),
             Kind::CenterBox => strip::measure_center(&sizes),
             Kind::LabelledButton {
                 image, size: side, text, ..
@@ -2916,6 +2933,14 @@ impl Ui {
                 let wh = calendar::measure_cell(layout.width(), layout.height(), pad);
                 widget.text = Some(layout);
                 wh
+            }
+            // Room for two digits, whatever it shows, then its − and + in squares at its end.
+            Kind::TimeField(field) => {
+                let digits = self.text.layout("00", size, false, &style).width();
+                let layout = self.text.layout(&field.text, size, false, &style);
+                let h = (layout.height() + pad).max(control_min);
+                widget.text = Some(layout);
+                (digits + 2.0 * pad + time::steps_width(h), h)
             }
             // A shortcut capture shows its prompt while it records.
             Kind::Button(text)
@@ -3052,7 +3077,9 @@ impl Ui {
         let outer = self.widgets[id].rect;
         let children = self.visible_children(id);
         match self.widgets[id].kind {
-            Kind::Inline { padding } => self.place_inline(id, x, y, padding),
+            Kind::Inline { padding } => self.place_inline(id, x, y, padding, self.rtl),
+            // Times are written left to right, in a mirrored layout too.
+            Kind::TimeEntry(_) => self.place_inline(id, x, y, [0.0; 2], false),
             Kind::CenterBox => self.place_center(id, x, y),
             // A preference row's second line under the label at the start edge, the two centred
             // together across the row; it fills the room the track and the gap leave, as a
@@ -3328,6 +3355,9 @@ impl Ui {
         if let Some(calendar) = self.calendar_of(id) {
             return self.activate_in_calendar(calendar, id);
         }
+        if let Some(done) = self.time_activate(id) {
+            return done;
+        }
         match self.widgets[id].kind {
             Kind::Button(_)
             | Kind::MenuItem(_)
@@ -3484,6 +3514,10 @@ impl Ui {
                 if let Some(id) = id.filter(|&id| self.on_peek(id, x, y)) {
                     self.set_peek(id, !self.is_peeking(id));
                     return None;
+                }
+                // The − and + of a time field step it.
+                if let Some(done) = id.and_then(|id| self.time_press(id, x)) {
+                    return done;
                 }
                 // A field puts its caret at the press; a slider takes its value from it, and
                 // from the drag that follows.
@@ -3802,6 +3836,9 @@ impl Ui {
         if let Some(k) = &key {
             if let Some(done) = self.calendar_key(k) {
                 return KeyOutcome::taken(done);
+            }
+            if let Some(done) = self.time_key(k) {
+                return done;
             }
         }
         // Outside a calendar, Ctrl leaves an arrow what it is.

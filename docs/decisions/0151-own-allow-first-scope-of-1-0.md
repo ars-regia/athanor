@@ -3,7 +3,7 @@ id: ADR-0151
 title: "The empty own allow-list is the first target of 1.0, and the file manager, the keyring prompter and the work that gates no release move to 1.1"
 date: 2026-11-28
 status: accepted
-issues: [1292, 1355, 1624, 1652]
+issues: [1292, 1355, 1420, 1424, 1624, 1652, 1653, 1654, 1655]
 areas: [process, shell, apps, security, settings, docs]
 ---
 
@@ -70,6 +70,23 @@ The estimate the maintainer accepted for an empty list, with this scope, is late
      #1369, #1377, #1660, #1661, #1662, #1663 and #1664. #410 is not done (its items still to
      observe are open), so it moves and is not closed. #1364 to #1369 move because spike S1
      passed on 2026-11-20 without them.
+   *Amended on 2026-12-13 (maintainer decision, #1653, #1654, #1655, #1420, #1424):* Five more
+   items are placed, none of which serves an empty `own-allow.txt`:
+   - **Report a problem and PB8 (#1655).** `athanor-report-problem` (`doc_report_problem.md` RP1)
+     and PB8, the scan, the VEX statements and the CSAF advisories (`doc_pipeline.md`), move to 1.1.
+     PB8 is due before 2027-12-11, when the obligations of the Cyber Resilience Act other than
+     reporting apply ([ADR-0081](0081-cra-compliance-posture.md) decisions 1 and 5; the formats of
+     decision 5 stand).
+   - **Input methods (#1654).** They move to 1.1 (`doc_languages.md` LN11 and LN12). In 1.0, users
+     of Chinese, Japanese, Korean and the Indic scripts cannot type their script. Sulphur's protocol
+     half, `zwp_text_input_v3` and `zwp_input_method_v2`, stays ready.
+   - **The portals left on gtk (#1653).** AppChooser, Print, Account, Email, DynamicLauncher and
+     Notification stay on `xdg-desktop-portal-gtk`, and Secret stays on gnome-keyring
+     ([ADR-0147](0147-keyring-prompter-in-1-0-colour-after.md)), as named exceptions of 1.0 beside
+     the file chooser above (`doc_portal.md` decision 6). They are revisited with the file chooser
+     in 1.1.
+   - **The emoji picker and dwell click (#1420, #1424).** F-launcher-15 (`doc_launcher.md` owns it)
+     and F-bar-18 move to 1.1.
 
 4. **Settings ships only its essential rows in 1.0.** These pages and rows of `doc_settings.md`
    move to 1.1:

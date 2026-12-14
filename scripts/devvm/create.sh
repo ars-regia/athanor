@@ -71,7 +71,9 @@ wait "$other"
 grep -aq "Athanor devvm kickstart finished" "$work/serial.log" \
   || die "the install did not finish, see $work/serial.log"
 
-rm -f "$STATE/dev.qcow2" "$STATE/known_hosts"
+# A disk upgrade.sh --save kept sits on the base.qcow2 replaced here: it goes with it.
+rm -f "$STATE/dev.qcow2" "$STATE/known_hosts" "$STATE"/upgraded.qcow2* "$STATE"/upgraded-vars.fd* \
+  "$STATE"/upgraded-known_hosts* "$STATE"/upgraded.digest*
 mv "$work/vars.fd" "$STATE/base-vars.fd"
 mv "$work/base.qcow2" "$STATE/base.qcow2"
 chmod a-w "$STATE/base.qcow2" "$STATE/base-vars.fd"

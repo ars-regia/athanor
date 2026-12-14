@@ -2,7 +2,7 @@
 id: ADR-0108
 title: "A GitHub App for the bump and merge bots, with a review-only bypass"
 date: 2026-10-09
-status: accepted
+status: amended by ADR-0157
 issues: [363]
 areas: [process, security, build]
 ---
