@@ -1,11 +1,16 @@
 #!/usr/bin/python3
-"""settings_show.py <page> [-- <command>...] - opens Settings on a page, as scene.sh's RIG_HOLD,
-beside a Settings started by bar_session.py --client athanor-settings --unit.
+"""settings_show.py <page> [--do <step>] [-- <command>...] - opens Settings on a page, as scene.sh's
+RIG_HOLD, beside a Settings started by bar_session.py --client athanor-settings --unit.
 
 It waits for READY=1, which Settings sends once it owns os.athanor.Settings1, calls
 Show(page, {}) as the bar and the shell do (doc_settings.md SE4), and waits while the window
 opens and draws. The capture follows, or the command, which it then runs in its place:
 atspi_check.py reads the tree of the page it opened.
+
+--do <step> drives the page into a state first, with no hook in Settings (SE25): `recording`
+activates the capture of the first shortcut of the Keyboard page through AT-SPI, which records the
+next combination; `refused` does that, then types Super+J through wtype (a tiling key, which the compositor leaves to the client on a
+workspace that is not tiled), which the page refuses because Super+J is another binding's, and waits for the refusal on its row.
 """
 
 import os
@@ -21,18 +26,28 @@ NAME = "os.athanor.Settings1"
 PATH = "/os/athanor/Settings1"
 # The window opens and draws its first frame in this time; Settings has no property to wait on.
 DRAW = 3.0
+# The first shortcut of the Keyboard page, the user's, named by its keys while it does not record.
+CAPTURE = ("button", "Super+t")
+REFUSAL = "Super+j is used by"
+STEPS = ("recording", "refused")
+TIMEOUT = 10
 
 
 def parse(argv):
-    """(page, command) from the arguments, or None when they are not a page and an optional
-    `--` with a command after it."""
+    """(page, step, command) from the arguments, or None when they are not a page, an optional
+    `--do` with a step, and an optional `--` with a command after it."""
     if not argv or argv[0].startswith("-"):
         return None
-    if len(argv) == 1:
-        return argv[0], []
-    if argv[1] != "--" or len(argv) == 2:
+    page, rest, step = argv[0], argv[1:], None
+    if rest[:1] == ["--do"]:
+        if len(rest) < 2 or rest[1] not in STEPS:
+            return None
+        step, rest = rest[1], rest[2:]
+    if not rest:
+        return page, step, []
+    if rest[0] != "--" or len(rest) == 1:
         return None
-    return argv[0], argv[2:]
+    return page, step, rest[1:]
 
 
 def wait_for(ready, seconds):
@@ -60,13 +75,57 @@ def show(page):
     return None
 
 
+def named(node, wanted):
+    """The first descendant of `node` whose role and name are `wanted`, or whose name starts with
+    the string `wanted`."""
+    from atspi_check import children
+
+    for child in children(node):
+        role_name = (child.get_role_name(), child.get_name())
+        if role_name == wanted or (isinstance(wanted, str) and role_name[1].startswith(wanted)):
+            return child
+        if (found := named(child, wanted)) is not None:
+            return found
+    return None
+
+
+def drive(step):
+    """Takes the open page to `step`; returns why it failed, or None."""
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    from atspi_check import find_application
+    from toolkit_space_check import focus, pump
+    from orca_walk import wtype
+
+    app = find_application(Atspi, "athanor-settings")
+    if app is None:
+        return "no athanor-settings on the accessibility bus"
+    pump(GLib, TIMEOUT, lambda: named(app, CAPTURE) is not None)
+    capture = named(app, CAPTURE)
+    if capture is None or not focus(Atspi, GLib, capture):
+        return f"{CAPTURE[1]!r} is missing or took no focus"
+    capture.do_action(0)
+    time.sleep(DRAW / 3)
+    if step == "refused":
+        typed = subprocess.run([*wtype(), "-M", "logo", "-k", "j", "-m", "logo"], check=False)
+        if typed.returncode != 0:
+            return "wtype failed on Super+J"
+        if not pump(GLib, TIMEOUT, lambda: named(app, REFUSAL) is not None):
+            return f"no {REFUSAL!r} on the page after Super+J"
+    time.sleep(DRAW / 3)
+    return None
+
+
 def main(argv):
     parsed = parse(argv)
     if parsed is None:
         print(__doc__, file=sys.stderr)
         return 2
-    page, command = parsed
-    error = show(page)
+    page, step, command = parsed
+    error = show(page) or (drive(step) if step else None)
     if error:
         print(f"FAIL {error}", file=sys.stderr)
         return 1
