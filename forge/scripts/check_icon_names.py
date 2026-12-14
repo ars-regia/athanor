@@ -42,18 +42,28 @@ def is_name(name):
 
 
 def index_text(icon_roots, theme):
-    """The index.theme of the first root that has one, as Sal's IconTheme::index reads it."""
+    """The index.theme of the first root that has one within MAX_INDEX_FILE bytes, as Sal's
+    IconTheme::index reads it; undecodable UTF-8 raises where Sal skips the theme."""
     for root in icon_roots:
         path = pathlib.Path(root) / theme / "index.theme"
-        if path.is_file():
-            return path.read_text(encoding="utf-8").removeprefix("\ufeff")
+        if path.is_file() and path.stat().st_size <= MAX_INDEX_FILE:
+            return path.read_bytes().decode("utf-8").removeprefix("\ufeff")
     return None
 
 
-# The bounds and the cap of athanor-sal's icon.rs (SIZES, SCALES, THRESHOLDS, MAX_DIRECTORIES).
+# The bounds and the caps of athanor-sal's icon.rs (SIZES, SCALES, THRESHOLDS, MAX_DIRECTORIES,
+# MAX_INDEX_FILE).
 SIZES, SCALES, THRESHOLDS = range(1, 4097), range(1, 17), range(0, 4097)
 MAX_DIRECTORIES = 1024
+MAX_INDEX_FILE = 1 << 20
 INTEGER = re.compile(r"[+-]?[0-9]+")
+# Rust's str::trim strips Unicode White_Space, which Python's str.strip widens with \x1c-\x1f.
+WHITE_SPACE = "\t\n\x0b\x0c\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B)))
+WHITE_SPACE += "\u2028\u2029\u202f\u205f\u3000"
+
+
+def trim(text):
+    return text.strip(WHITE_SPACE)
 
 
 def icon_theme_keys(text):
@@ -62,7 +72,8 @@ def icon_theme_keys(text):
     ScaledDirectories, kept when their group has a Size in SIZES and a Scale, MinSize, MaxSize and
     Threshold that are absent or numbers within their bounds."""
     groups, current = {}, None
-    for line in (line.strip() for line in text.splitlines()):
+    # Rust's str::lines splits at \n only (a \r before it is trimmed), unlike splitlines.
+    for line in (trim(line) for line in text.split("\n")):
         if line.startswith("[") and line.endswith("]"):
             current = groups.get(line[1:-1])
             if current is None:
@@ -71,11 +82,11 @@ def icon_theme_keys(text):
                 current = {}  # a repeated group is ignored
         elif current is not None and "=" in line:
             key, value = line.split("=", 1)
-            current.setdefault(key.strip(), value.strip())
+            current.setdefault(trim(key), trim(value))
 
     def listed(key):
         values = groups.get("Icon Theme", {}).get(key, "")
-        return [v.strip() for v in values.split(",") if v.strip()]
+        return [trim(v) for v in values.split(",") if trim(v)]
 
     def number(keys, name, default, bounds):
         if name not in keys:

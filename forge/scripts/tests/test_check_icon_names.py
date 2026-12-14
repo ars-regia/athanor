@@ -99,6 +99,26 @@ class Problems(unittest.TestCase):
         )
         self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
 
+    def test_a_vertical_tab_does_not_split_a_line(self):
+        # Sal's str::lines keeps "3\x0bgarbage" as one value, which is not a number.
+        self.set_index(
+            "Adwaita",
+            INDEX % ("hicolor", "symbolic")
+            + "[symbolic]\nSize=16\nThreshold=3\x0bgarbage\n",
+        )
+        self.assertIn("a-symbolic", self.run_check('f("a-symbolic");')[0])
+
+    def test_an_oversized_index_is_not_read(self):
+        self.set_index(
+            "Adwaita",
+            INDEX % ("hicolor", "symbolic")
+            + "[symbolic]\nSize=16\n"
+            + "#" * icons.MAX_INDEX_FILE,
+        )
+        self.assertIn(
+            "Adwaita has no index.theme", self.run_check('f("a-symbolic");')[0]
+        )
+
     def test_the_first_group_of_a_name_wins(self):
         self.set_index(
             "Adwaita",
