@@ -143,9 +143,15 @@ sign_in() { # sign_in USER CARD
     type_keys "$1" @enter
     wait_until 60 signed_in "$1" || fail "no graphical session of $1 60 s after the password"
 }
-sign_out() { # sign_out USER
-    guest_ssh sudo loginctl terminate-user "$1"
-    wait_until 60 nobody_signed_in || fail "a seat0 session is left 60 s after terminate-user $1"
+# sign_out USER: ends USER's seat0 sessions only. terminate-user would also end the SSH login
+# that runs it, since on the development VM the wheel user is the SSH user.
+sign_out() {
+    local sessions s
+    sessions=$(guest_ssh loginctl list-sessions --no-legend) || fail "cannot list the guest's sessions"
+    for s in $(awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }' <<< "$sessions"); do
+        guest_ssh sudo loginctl terminate-session "$s" || fail "cannot end session $s of $1"
+    done
+    wait_until 60 nobody_signed_in || fail "a seat0 session is left 60 s after $1's seat0 sessions were ended"
     wait_until 60 greeter_up || fail "no greeter 60 s after $1 signed out"
 }
 other_user_down() { ! guest_ssh systemctl is-active --quiet "user@$OTHER_UID.service"; }
