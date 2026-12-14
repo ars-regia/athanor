@@ -56,15 +56,18 @@ UNSET = " ".join(
 # compositor has been stopped after step 1's stop.
 SYSTEMCTL = """
 case "$*" in
-    *"stop athanor-session.target athanor-sulphur.service")
+    *"stop graphical-session.target athanor-sulphur.service")
         [ ! -e "$W/stop-fails" ] ;;
+    *"stop --no-block graphical-session.target") [ ! -e "$W/noblock-fails" ] ;;
+    *"stop athanor-sulphur.service") [ ! -e "$W/compositor-stop-fails" ] ;;
     *"start --wait athanor-sulphur.service")
         case $START in
             ok) touch "$W/run/athanor-sulphur-session.started" ;;
             fail) exit 1 ;;
-            hold) n=0; until [ "$(grep -c 'stop athanor-session.target' "$W/calls")" -ge 2 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done ;;
+            hold) n=0; until [ "$(grep -c 'stop .*graphical-session.target' "$W/calls")" -ge 2 ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done ;;
         esac ;;
     *"show athanor-sulphur.service"*) echo Result=exit-code; echo ExecMainStatus=1 ;;
+    *"is-active --quiet graphical-session.target") [ -e "$W/graphical-stays" ] ;;
     *is-active*) exit 3 ;;
     *import-environment*) env > "$W/imported-env" ;;
 esac
@@ -183,15 +186,16 @@ class CompositorSession(unittest.TestCase):
         ):
             self.assertIn(call, calls)
         start = calls.index("systemctl --user start --wait athanor-sulphur.service")
-        stops = [
-            i
-            for i, c in enumerate(calls)
-            if c
-            == "systemctl --user stop athanor-session.target athanor-sulphur.service"
-        ]
-        self.assertEqual(len(stops), 2, "step 1's stop and the end's")
-        self.assertLess(stops[0], start)
-        self.assertGreater(stops[1], start)
+        first = calls.index(
+            "systemctl --user stop graphical-session.target athanor-sulphur.service"
+        )
+        queued = calls.index(
+            "systemctl --user stop --no-block graphical-session.target"
+        )
+        awaited = calls.index("systemctl --user stop athanor-sulphur.service")
+        self.assertLess(first, start, "step 1's stop")
+        self.assertLess(start, queued, "the end queues the session's stop")
+        self.assertLess(queued, awaited, "then awaits the compositor's")
         self.assert_cleaned_up()
 
     def test_the_session_follows_the_import_list(self):
@@ -252,7 +256,7 @@ class CompositorSession(unittest.TestCase):
                 # Step 1's cleanup ran; nothing of this session was set or started.
                 calls = self.calls()
                 self.assertIn(
-                    "systemctl --user stop athanor-session.target"
+                    "systemctl --user stop graphical-session.target"
                     " athanor-sulphur.service",
                     calls,
                 )
@@ -350,6 +354,41 @@ class CompositorSession(unittest.TestCase):
         self.assertFalse(self.handed_off())
         self.assertFalse(any("start --wait" in c for c in self.calls()))
 
+    def test_a_target_still_active_after_the_stop_is_logged_after_10_s(self):
+        (self.work / "graphical-stays").write_text("")
+        status, stderr = self.run_session()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(
+            "graphical-session.target is still active 10 s after the session's stop",
+            self.journal(),
+        )
+        calls = self.calls()
+        # The bound passed, and the end went on to remove the session's variables.
+        self.assertLess(
+            calls.index("systemctl --user stop athanor-sulphur.service"),
+            max(i for i, c in enumerate(calls) if "unset-environment" in c),
+        )
+        self.assertFalse(self.handed_off())
+
+    def test_a_target_stop_that_is_not_queued_is_logged_and_the_end_goes_on(self):
+        self.assert_a_failed_stop_is_logged_and_the_end_goes_on(
+            "noblock-fails", "the stop was not queued"
+        )
+
+    def test_a_stop_of_the_compositor_that_fails_is_logged_and_the_end_goes_on(self):
+        self.assert_a_failed_stop_is_logged_and_the_end_goes_on(
+            "compositor-stop-fails", "the session's units did not stop"
+        )
+
+    def assert_a_failed_stop_is_logged_and_the_end_goes_on(self, marker, message):
+        # SN15 step 3 (c): each failure is logged under err, and the wait and (d) still run.
+        (self.work / marker).write_text("")
+        status, stderr = self.run_session()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(message, self.journal())
+        self.assertFalse(self.handed_off())
+        self.assert_cleaned_up()
+
     def test_a_hangup_while_the_compositor_runs_ends_the_session_without_a_hand_off(
         self,
     ):
@@ -411,9 +450,7 @@ class CompositorSession(unittest.TestCase):
             "systemctl --user is-active --quiet cosmic-greeter-locker.scope",
             calls.index("systemctl --user start --wait athanor-sulphur.service"),
         )
-        unit_stop = (
-            "systemctl --user stop athanor-session.target athanor-sulphur.service"
-        )
+        unit_stop = "systemctl --user stop athanor-sulphur.service"
         self.assertGreater(len(calls) - calls[::-1].index(unit_stop) - 1, scope_check)
         self.assert_cleaned_up()
 

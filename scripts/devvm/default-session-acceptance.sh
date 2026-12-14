@@ -30,6 +30,12 @@
 #              greeter back with the default checked and the end state of item 10 (the
 #              session's units inactive, its variables gone, ATHANOR_OWN_COMPOSITOR and
 #              XKB_DEFAULT_* included), no unit failed and no core dump since the sign-in
+#   portal     item 10 with xdg-desktop-portal running (#1939): a Settings ReadOne on the
+#              portal starts xdg-desktop-portal.service on D-Bus, as any client's first call
+#              does, and it is listed among the units that need graphical-session.target; the
+#              bar's logout then brings the greeter back within 60 s in the end state of
+#              `default`, the portal and graphical-session.target inactive, no unit failed and
+#              no core dump since the sign-in
 #   cosmic     items 9 and 10: with cosmic-comp's entry checked, athanor-session starts,
 #              athanor-sulphur.service inactive, ATHANOR_OWN_COMPOSITOR unset, the scope and
 #              athanor-idle.service active, the shortcut unit run with its condition met; the lock and the idle
@@ -100,7 +106,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 source "$HERE/devvm.env"
 
 SHOTS=$ROOT/.scratch/default-session-acceptance
-STAGES=(account default cosmic grants lock dock activation kill exit gate ready keyboard linger a11y localed absent boot)
+STAGES=(account default portal cosmic grants lock dock activation kill exit gate ready keyboard linger a11y localed absent boot)
 USER_NAME=pia
 FULL_NAME=Pia
 USER_UID=1006
@@ -134,6 +140,7 @@ C_ENTRY=$HOME_DIR/.local/share/applications/$APP_C.desktop
 REMOVED=(WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_CLASS ATHANOR_OWN_COMPOSITOR
     XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS)
 # The session's units, none of which is active once it ended (item 2).
+PORTAL=xdg-desktop-portal.service
 SESSION_UNITS=(athanor-session.target "$COMPOSITOR" "$GATE" athanor-shelld.service
     athanor-bar.service athanor-dock.service "${SCOPES[@]}" "$IDLE")
 # systemd-coredump's MESSAGE_ID for a core dump.
@@ -422,10 +429,10 @@ terminated() {
     wait_until 60 greeter_back || fail "no greeter 60 s after terminate-user"
 }
 
-# The bar's Log Out: StopUnit of the session target on the session bus (athanor-bar,
-# src/ui/logind.rs), made here without its confirmation dialog.
+# The bar's Log Out: StopUnit of graphical-session.target on the session bus (athanor-bar,
+# src/logind.rs), made here without its confirmation dialog.
 log_out() { in_session busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-    org.freedesktop.systemd1.Manager StopUnit ss athanor-session.target replace > /dev/null; }
+    org.freedesktop.systemd1.Manager StopUnit ss graphical-session.target replace > /dev/null; }
 
 # The end of the own compositor's session: the greeter back within SECONDS-ALLOWED of
 # STARTED-AT with the default checked, no session of the account, and, while her user manager
@@ -569,6 +576,26 @@ stage_default() {
     started=$SECONDS
     log_out
     ended 60 "$started"
+    no_failures "$SIGN_IN_SINCE"
+}
+
+stage_portal() {
+    local deps started unit
+    linger_on
+    own_up
+    in_session busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+        org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme > /dev/null ||
+        fail "the Settings portal did not answer"
+    wait_until 20 is_active "$PORTAL" || fail "$PORTAL is not active after the portal call"
+    deps=$(in_session systemctl --user list-dependencies --reverse --plain graphical-session.target) ||
+        fail "systemctl --user list-dependencies failed"
+    grep -q "$PORTAL" <<< "$deps" || fail "$PORTAL does not need graphical-session.target: $deps"
+    started=$SECONDS
+    log_out
+    ended 60 "$started"
+    for unit in "$PORTAL" graphical-session.target; do
+        ! is_active "$unit" || fail "$unit is still active after the logout"
+    done
     no_failures "$SIGN_IN_SINCE"
 }
 
