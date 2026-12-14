@@ -81,7 +81,8 @@ hmp() { # one command; a reply naming an error fails
     out=$(monitor "$1") || fail "the QEMU monitor did not take '$1'"
     ! grep -q 'Error' <<< "$out" || fail "QEMU refused '$1': $out"
 }
-attached() { monitor 'info usb' | grep -q "ID: $1\$"; }
+# QEMU's monitor ends every line with CRLF, so the line's end is found with the CR removed.
+attached() { monitor 'info usb' | tr -d '\r' | grep -q "ID: $1\$"; }
 detached() { ! attached "$1"; }
 plug() { # plug DEVICE SERIAL PORT: a QEMU usb-kbd or usb-hub
     local id
