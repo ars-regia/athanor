@@ -1125,13 +1125,15 @@ session_probes() { # session_probes PREFIX SESSION|SESSION_HELD
 # missing. No screendump here: these stages do not reach QEMU's monitor.
 lock_probes() { # lock_probes PREFIX
   probe LOCK "$1"
-  grep -q "^$1lock-locked " "$PHASES" || return 0
-  type_keys wrong @enter
-  probe LOCK_WRONG "$1"
-  grep -q "^$1lock-wrong-ok " "$PHASES" || return 0
-  sleep 3
-  type_keys "$GUEST_USER" @enter
-  probe LOCK_UNLOCK "$1"
+  if grep -q "^$1lock-locked " "$PHASES"; then
+    type_keys wrong @enter
+    probe LOCK_WRONG "$1"
+  fi
+  if grep -q "^$1lock-wrong-ok " "$PHASES"; then
+    sleep 3
+    type_keys "$GUEST_USER" @enter
+    probe LOCK_UNLOCK "$1"
+  fi
 }
 
 # The seeds of ci_stage_seed, all still there.
