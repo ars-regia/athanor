@@ -594,19 +594,24 @@ impl Opener {
     }
 
     /// Whether the button that opens the component is shown. Under the own compositor the
-    /// application library and the workspaces are hidden until athanor-library and
-    /// athanor-overview come: cosmic-app-library and cosmic-workspaces have no line in its
+    /// workspaces are hidden until athanor-overview comes: cosmic-workspaces has no line in its
     /// allow-list (doc_own_stack.md, decision 28).
     pub fn shown(self, own_compositor: bool) -> bool {
-        !own_compositor || self == Opener::Launcher
+        !own_compositor || self != Opener::Workspaces
     }
 
-    /// The bus name and path of `athanor-launcher` when it replaces the component: the
-    /// Launcher under the own compositor, whose allow-list has no line for cosmic-launcher
-    /// (doc_own_stack.md, decision 28).
+    /// The bus name and path of Athanor's program when it replaces the component under the own
+    /// compositor, whose allow-list has no line for cosmic-launcher or cosmic-app-library
+    /// (doc_own_stack.md, decision 28): `athanor-launcher` for the Launcher, `athanor-library`
+    /// for the application library (doc_launcher.md, LA12 stage 1). Each names its interface
+    /// after its bus name.
     fn athanor_launcher(self, own_compositor: bool) -> Option<(&'static str, &'static str)> {
-        (own_compositor && self == Opener::Launcher)
-            .then_some((ATHANOR_LAUNCHER, "/os/athanor/Launcher1"))
+        match self {
+            _ if !own_compositor => None,
+            Opener::Launcher => Some((ATHANOR_LAUNCHER, "/os/athanor/Launcher1")),
+            Opener::AppLibrary => Some((ATHANOR_LIBRARY, "/os/athanor/Library1")),
+            Opener::Workspaces => None,
+        }
     }
 
     /// The object libcosmic exports its activation interface on.
@@ -640,6 +645,8 @@ impl Opener {
 /// athanor-launcher's name and interface (doc_launcher.md, LA8): `Show`, without arguments,
 /// shows the launcher or hides it when shown, and the bus starts its unit when it is down.
 const ATHANOR_LAUNCHER: &str = "os.athanor.Launcher1";
+/// athanor-library's, with the same `Show` (LA8).
+const ATHANOR_LIBRARY: &str = "os.athanor.Library1";
 /// libcosmic's single-instance interface, exported beside the app id's name.
 const ACTIVATION: &str = "org.freedesktop.DbusActivation";
 /// A libcosmic action is the JSON form of the component's subcommand: here `Input` with no
@@ -648,12 +655,12 @@ const SHOW_ACTION: &str = r#"{"Input":{"input":null}}"#;
 
 /// How long a component has to take its name after it was started.
 const APPEAR: Duration = Duration::from_secs(5);
-/// How long athanor-launcher has to answer `Show`, its bus activation included: the same five
-/// seconds a cold component has to appear. Its show time is bounded at 150 ms and measured at
-/// 16 ms through activation (doc_launcher.md, section 5 item 1), so only a launcher that hangs
-/// reaches it, and the press fails then instead of after the bus's default of 25 seconds. The
-/// bus still delivers the call: a launcher that answers later shows itself then, and since
-/// `Show` toggles, a press made after the error hides it again.
+/// How long athanor-launcher or athanor-library has to answer `Show`, its bus activation
+/// included: the same five seconds a cold component has to appear. The launcher's show time is
+/// bounded at 150 ms and measured at 16 ms through activation (doc_launcher.md, section 5 item
+/// 1), so only a program that hangs reaches it, and the press fails then instead of after the
+/// bus's default of 25 seconds. The bus still delivers the call: a program that answers later
+/// shows itself then, and since `Show` toggles, a press made after the error hides it again.
 const SHOW_BOUND_MS: i32 = 5_000;
 const POLL: Duration = Duration::from_millis(50);
 
@@ -670,11 +677,12 @@ impl Client {
     /// Shows the component, starting it first when it does not run; on cosmic-comp it is
     /// left shown when it already is. A component started cold only takes its name, so it is
     /// always shown through the bus (spike P4). Under the own compositor the Launcher is
-    /// athanor-launcher instead, which the bus activates, and its `Show` (LA8) toggles: a
-    /// press while it is shown hides it. A name nothing owns or activates fails at once, and
-    /// a launcher that does not answer within `SHOW_BOUND_MS` fails then. `token`, as
-    /// [`Client::launch`] takes it, reaches the COSMIC component in `platform_data`;
-    /// athanor-launcher's `Show` carries none.
+    /// athanor-launcher instead and the application library athanor-library, which the bus
+    /// activates, and their `Show` (LA8) toggles: a press while it is shown hides it. A name
+    /// nothing owns or activates fails at once, never falling back to the COSMIC component, and
+    /// a program that does not answer within `SHOW_BOUND_MS` fails then. `token`, as
+    /// [`Client::launch`] takes it, reaches the COSMIC component in `platform_data`; the
+    /// `Show` of Athanor's programs carries none.
     pub async fn open(&self, opener: Opener, token: Option<&str>) -> Result<(), LaunchError> {
         self.live()?;
         let bus = gio::bus_get_future(gio::BusType::Session).await?;
@@ -682,7 +690,7 @@ impl Client {
             bus.call_future(
                 Some(name),
                 path,
-                ATHANOR_LAUNCHER,
+                name,
                 "Show",
                 None,
                 None,
@@ -1048,26 +1056,43 @@ mod tests {
     }
 
     #[test]
-    fn only_the_launcher_is_shown_under_the_own_compositor() {
+    fn only_the_workspaces_are_hidden_under_the_own_compositor() {
         for opener in [Opener::Launcher, Opener::AppLibrary, Opener::Workspaces] {
             assert!(opener.shown(false), "{opener:?} hidden under cosmic-comp");
         }
         assert!(Opener::Launcher.shown(true));
-        assert!(!Opener::AppLibrary.shown(true));
+        assert!(Opener::AppLibrary.shown(true));
         assert!(!Opener::Workspaces.shown(true));
     }
 
+    /// Under the own compositor the Launcher and the application library are Athanor's
+    /// programs, with no COSMIC component to fall back to; under cosmic-comp none is.
     #[test]
-    fn only_the_launcher_under_the_own_compositor_opens_athanor_launcher() {
+    fn the_launcher_and_the_library_under_the_own_compositor_are_athanors() {
         assert_eq!(
             Opener::Launcher.athanor_launcher(true),
             Some(("os.athanor.Launcher1", "/os/athanor/Launcher1"))
         );
-        assert_eq!(Opener::Launcher.athanor_launcher(false), None);
-        for opener in [Opener::AppLibrary, Opener::Workspaces] {
-            for own in [true, false] {
-                assert_eq!(opener.athanor_launcher(own), None);
-            }
+        assert_eq!(
+            Opener::AppLibrary.athanor_launcher(true),
+            Some(("os.athanor.Library1", "/os/athanor/Library1"))
+        );
+        assert_eq!(Opener::Workspaces.athanor_launcher(true), None);
+        for opener in [Opener::Launcher, Opener::AppLibrary, Opener::Workspaces] {
+            assert_eq!(opener.athanor_launcher(false), None);
+        }
+    }
+
+    /// The library's name, path and interface are those its program serves.
+    #[test]
+    fn the_library_opener_is_its_program() {
+        let library = include_str!("../../../forge/specs/athanor-library/athanor-library-1.0.0/src/bus.rs");
+        for needle in [
+            format!("NAME: &str = \"{ATHANOR_LIBRARY}\""),
+            "PATH: &str = \"/os/athanor/Library1\"".to_owned(),
+            format!("<interface name=\"{ATHANOR_LIBRARY}\"><method name=\"Show\"/>"),
+        ] {
+            assert!(library.contains(&needle), "{needle}");
         }
     }
 
@@ -1080,6 +1105,11 @@ mod tests {
         );
         let unknown = glib::Error::new(gio::DBusError::ServiceUnknown, "not activatable");
         assert!(matches!(silent(unknown, ATHANOR_LAUNCHER), LaunchError::Bus(_)));
+        let timed_out = glib::Error::new(gio::IOErrorEnum::TimedOut, "Timeout was reached");
+        assert_eq!(
+            silent(timed_out, ATHANOR_LIBRARY).to_string(),
+            "os.athanor.Library1 did not answer within 5000 ms"
+        );
     }
 
     #[test]
