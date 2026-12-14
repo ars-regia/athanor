@@ -1398,7 +1398,7 @@ mod store_tests {
     }
 
     /// The compiled-in copy reads whole: 83 defaults and Athanor's Super+C, eight protected
-    /// keys, the launcher's command.
+    /// keys, the launcher's command and COSMIC's stock one for the library.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
@@ -1406,6 +1406,7 @@ mod store_tests {
         assert_eq!(os13.protected.len(), 8);
         assert_eq!(os13.keyless, ["launcher"]);
         assert!(os13.systems.contains_key("launcher"));
+        assert_eq!(os13.systems["app_library"].as_str(), Some("cosmic-app-library"));
     }
 
     /// A binding replaces the user's on the same keys, in any spelling, and keeps every other
@@ -1493,7 +1494,8 @@ mod store_tests {
     }
 
     /// The import takes every entry that reads, and drops one equal to a default, Athanor's
-    /// own writes, a protected key, the lock's command and an entry it cannot read.
+    /// own writes, COSMIC's stock command for the library, a protected key, the lock's command
+    /// and an entry it cannot read.
     #[test]
     fn the_import_takes_the_users_entries_alone() {
         let dir = scratch("bindings-import");
@@ -1509,6 +1511,7 @@ mod store_tests {
         let systems = r#"{
             Terminal: "kitty",
             LockScreen: "true",
+            AppLibrary: "cosmic-app-library",
             Launcher: "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
             Rocket: "boom",
         }"#;
