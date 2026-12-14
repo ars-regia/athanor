@@ -150,6 +150,8 @@ locked_since() { # locked_since SINCE
     [[ $(hint) == yes ]] && at=$(first_locked "$1") && [[ -n $at ]]
 }
 unlocked() { [[ $(hint) == no ]]; }
+lock_state_of() { in_session systemctl --user show -P ActiveState "$LOCK"; }
+lock_active() { [[ $(lock_state_of) == active ]]; }
 
 # Whether the system journal holds, since the epoch second SINCE, a line containing TEXT.
 journal_has() { # journal_has SINCE TEXT
@@ -295,14 +297,16 @@ stage_crash() {
         # Past HEALTHY_RUN (60 s) the lock has sent RESTART_RESET=1, so its next restart is again
         # at RestartSec=100ms (doc_session.md, SN6).
         sleep 65
-        killed=$(now)
-        in_session systemctl --user kill -s KILL "$LOCK"
+        # The time and the kill in one guest command, so no SSH round trip counts against 1 s.
+        killed=$(in_session "date +%s.%N && systemctl --user kill -s KILL $LOCK") || fail "round $round: the SIGKILL failed"
         [[ $(hint) == yes ]] || fail "round $round: the hint fell when the lock died"
         wait_until 10 locked_since "$killed" || fail "round $round: no new '$LOCKED_LINE' 10 s after the SIGKILL"
         at=$(first_locked "$killed")
         took=$(awk -v a="$killed" -v b="$at" 'BEGIN { printf "%.3f", b - a }')
         awk -v t="$took" 'BEGIN { exit !(t <= 1.0) }' ||
             fail "round $round: the new lock confirmed $took s after the SIGKILL, not within 1 s"
+        # A lock stuck activating would be killed at its start timeout while the session is locked.
+        wait_until 10 lock_active || fail "round $round: $LOCK is $(lock_state_of) after the relock"
     done
     sleep 3
     shot crashed
@@ -318,6 +322,7 @@ stage_stopped() {
     since=$(now)
     in_session systemctl --user start "$LOCK"
     wait_until 10 locked_since "$since" || fail "no '$LOCKED_LINE' 10 s after the lock's start from SSH"
+    wait_until 10 lock_active || fail "$LOCK is $(lock_state_of) after its start on a locked session"
     sleep 2
     unlock_now
 }
@@ -328,13 +333,17 @@ PEER_PROBE="import socket
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(10)
 s.connect('$SOCKET_PATH')
-s.sendall(b'athanor-lock\n')
 got = b''
-while True:
-    part = s.recv(4096)
-    if not part:
-        break
-    got += part
+# The helper refuses before it reads a byte, and closing with the line unread resets the stream.
+try:
+    s.sendall(b'athanor-lock\n')
+    while True:
+        part = s.recv(4096)
+        if not part:
+            break
+        got += part
+except (ConnectionResetError, BrokenPipeError) as error:
+    got += b' closed: ' + type(error).__name__.encode()
 print(repr(got))"
 
 # The refusal of one peer: no prompt came back, and the helper logged the refusal.

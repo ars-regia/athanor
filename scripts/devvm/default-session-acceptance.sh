@@ -476,6 +476,27 @@ no_failures() { # no_failures SINCE
     [[ -z $dumps ]] || fail "core dumps since the sign-in: $dumps"
 }
 
+# systemd's MESSAGE_ID for a unit's start job beginning, its "Starting" line.
+UNIT_STARTING_ID=7d4958e842da4a758f6c1cdc7b36dcc5
+# The guest's second just before the logout of stage_default and stage_cosmic.
+LOGOUT_SINCE=''
+
+# No locker crash and no respawn at the logout (#1908): since the sign-in, no core dump of the
+# lock, no panic line of it and no line of the old supervisor; since LOGOUT_SINCE, no start of
+# the lock's unit.
+no_respawn() {
+    local log
+    log=$(journal "$SIGN_IN_SINCE" -o cat MESSAGE_ID="$COREDUMP_ID") || fail "cannot read the journal's core dumps"
+    ! grep -q athanor-lock <<< "$log" || fail "a core dump of the lock since the sign-in: $log"
+    log=$(unit_journal "$SIGN_IN_SINCE" "$LOCK" -o cat) || fail "cannot read the lock's journal"
+    ! grep -q panicked <<< "$log" || fail "the lock panicked since the sign-in"
+    log=$(journal "$SIGN_IN_SINCE" -o cat) || fail "cannot read the journal"
+    ! grep -q session-components <<< "$log" || fail "a session-components line since the sign-in"
+    log=$(journal "$LOGOUT_SINCE" -o short-unix _UID="$USER_UID" USER_UNIT="$LOCK" MESSAGE_ID="$UNIT_STARTING_ID") ||
+        fail "cannot read the user manager's journal"
+    [[ -z $log ]] || fail "$LOCK started again after the logout began: $log"
+}
+
 # Fails the stage when a session-components process of the old locker's supervisor runs; the
 # bracket keeps pgrep from finding the SSH login's own command line. pgrep exits 1 when it
 # finds nothing.
@@ -625,9 +646,11 @@ stage_default() {
     in_session env DISPLAY="$display" ${xauthority:+XAUTHORITY="$xauthority"} python3 -B "$PROBE_DIR/x11_handshake.py" ||
         fail "no X11 connection setup through DISPLAY=$display"
     started=$SECONDS
+    LOGOUT_SINCE=$(now)
     log_out
     ended 60 "$started"
     no_failures "$SIGN_IN_SINCE"
+    no_respawn
 }
 
 stage_portal() {
@@ -666,9 +689,11 @@ stage_cosmic() {
         fail "$SHORTCUT did not run with its condition met"
     lock_holds
     lock_survives
+    LOGOUT_SINCE=$(now)
     log_out
     wait_until 60 greeter_back || fail "no greeter 60 s after the logout"
     expect_default_checked
+    no_respawn
 }
 
 # The clients the allow-list grants something, by executable under /usr/bin.
