@@ -2294,22 +2294,121 @@ mod tests {
         drawn_in(&rig, Variant::Dark);
     }
 
+    /// Set in the process `in_private_dconf` starts: the test runs there.
+    const PRIVATE_DCONF: &str = "ATHANOR_LOCK_TEST_PRIVATE_DCONF";
+
+    /// Runs `test`, a test of this binary, again in a process of its own on a private bus whose
+    /// dconf service writes in a temporary home: GIO reads its backend and the schema directory
+    /// from the environment once per process, and the bus activates dconf's service with its own
+    /// environment, so both are set before either starts, and never in this process, whose other
+    /// tests run alongside. Fails unless the test ran there and passed.
+    fn in_private_dconf(test: &str) {
+        let dir = std::env::temp_dir().join(format!("athanor-lock-dconf-{}", std::process::id()));
+        let _stale = std::fs::remove_dir_all(&dir);
+        let home = [
+            ("HOME", dir.join("home")),
+            ("XDG_CONFIG_HOME", dir.join("home/config")),
+            ("XDG_DATA_HOME", dir.join("home/data")),
+            ("XDG_CACHE_HOME", dir.join("home/cache")),
+            ("XDG_STATE_HOME", dir.join("home/state")),
+            ("XDG_RUNTIME_DIR", dir.join("home/run")),
+        ];
+        for (_, path) in &home {
+            std::fs::create_dir_all(path).expect("a directory of the home");
+        }
+        std::fs::set_permissions(
+            dir.join("home/run"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .expect("the runtime directory's mode");
+        // The variant reader's schemas: the menu's high-contrast key as `aids::tests::source`
+        // writes it, compiled where the reader looks first.
+        let schemas = dir.join("schemas");
+        std::fs::create_dir_all(&schemas).expect("the schema directory");
+        std::fs::write(
+            schemas.join("org.gnome.desktop.a11y.interface.gschema.xml"),
+            r#"<schemalist><schema id="org.gnome.desktop.a11y.interface" path="/org/gnome/desktop/a11y/interface/"><key name="high-contrast" type="b"><default>false</default></key></schema></schemalist>"#,
+        )
+        .expect("the schema");
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg(&schemas)
+            .status()
+            .expect("glib-compile-schemas");
+        assert!(status.success(), "glib-compile-schemas: {status}");
+        let socket = dir.join("bus");
+        let config = dir.join("bus.conf");
+        std::fs::write(
+            &config,
+            format!(
+                "<busconfig><type>session</type><listen>unix:path={}</listen>\
+                 <servicedir>/usr/share/dbus-1/services</servicedir>\
+                 <policy context=\"default\"><allow send_destination=\"*\"/>\
+                 <allow receive_sender=\"*\"/><allow own=\"*\"/>\
+                 </policy></busconfig>",
+                socket.display()
+            ),
+        )
+        .expect("bus.conf");
+        let mut bus = std::process::Command::new("dbus-daemon")
+            .args(["--nofork", "--nopidfile", "--print-address"])
+            .arg(format!("--config-file={}", config.display()))
+            .envs(home.iter().map(|(name, path)| (*name, path)))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("dbus-daemon on PATH");
+        let mut address = String::new();
+        BufReader::new(bus.stdout.take().expect("stdout"))
+            .read_line(&mut address)
+            .expect("the bus's address");
+        let address = address.trim().to_owned();
+        assert!(
+            address.starts_with(&format!("unix:path={}", socket.display())),
+            "the private bus: {address:?}"
+        );
+        let run = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", test, "--test-threads=1"])
+            .envs(home.iter().map(|(name, path)| (*name, path)))
+            .env("DBUS_SESSION_BUS_ADDRESS", &address)
+            .env("GSETTINGS_BACKEND", "dconf")
+            .env("GSETTINGS_SCHEMA_DIR", &schemas)
+            .env_remove("DCONF_PROFILE")
+            .env(PRIVATE_DCONF, "1")
+            .output()
+            .expect("the test's own process");
+        // Test teardown: a daemon that already exited is fine.
+        bus.kill().ok();
+        bus.wait().ok();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && stdout.contains("test result: ok. 1 passed"),
+            "{test} on the private dconf: {}\n{stdout}\n{}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+
     /// The menu's high-contrast row and the variant are read from the same key at each lock, so
-    /// the row never says on while the lock is drawn without high contrast. The real reader on
-    /// the menu's memory backend, never the real dconf.
+    /// the row never says on while the lock is drawn without high contrast. The real reader and
+    /// the menu's GIO on one real dconf, a private one (`in_private_dconf`), never the user's.
     #[test]
     fn the_menus_high_contrast_row_agrees_with_the_drawn_variant() {
+        if std::env::var_os(PRIVATE_DCONF).is_none() {
+            in_private_dconf(
+                "screen::tests::the_menus_high_contrast_row_agrees_with_the_drawn_variant",
+            );
+            return;
+        }
         use gio::prelude::SettingsExt;
         glib::MainContext::new()
             .with_thread_default(|| {
-                let backend = gio::memory_settings_backend_new();
                 let source = crate::aids::tests::source(&crate::aids::AIDS);
                 let (schema, name) = Aid::HighContrast.key();
                 let schema = source.lookup(schema, true).expect("the schema");
-                let settings = gio::Settings::new_full(&schema, Some(&backend), None::<&str>);
-                let aids = Aids::from(Some(&source), Some(&backend));
-                let variant_keys =
-                    athanor_style::variant_keys::VariantKeys::from(Some(&source), Some(&backend));
+                // GIO's default backend: dconf, from the environment.
+                let settings =
+                    gio::Settings::new_full(&schema, None::<&gio::SettingsBackend>, None::<&str>);
+                let aids = Aids::from(Some(&source), None);
+                let variant_keys = athanor_style::variant_keys::VariantKeys::system();
                 let reader: ReadVariant = Box::new(move |last| variant_keys.read(last));
                 let mut rig = Rig::reading(unreachable(), Fake::default(), aids, reader);
                 rig.screen.turn(&mut rig.shell, Instant::now());
@@ -2318,6 +2417,8 @@ mod tests {
                 // scheme: light, as drawn before.
                 for on in [true, false] {
                     settings.set_boolean(name, on).expect("Settings' write");
+                    // Written, as Settings' write is, before the next lock.
+                    gio::Settings::sync();
                     rig.report(Report::Event(Event::Lock));
                     rig.open(1);
                     rig.screen.locked(&mut rig.shell);
@@ -2337,6 +2438,8 @@ mod tests {
                 rig.screen.toggled(&mut rig.shell, surface, row);
                 drawn_in(&rig, Variant::LightHc);
                 unlocked(&mut rig);
+                // The lock's write, through GIO, reaches the database before the next lock.
+                gio::Settings::sync();
                 rig.report(Report::Event(Event::Lock));
                 rig.open(1);
                 let (ui, card) = card_ui(&rig);
