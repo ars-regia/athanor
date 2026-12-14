@@ -12958,18 +12958,18 @@ fn super_with_a_key_or_a_click_shows_nothing() {
     run.stop();
 }
 
-/// Super+A shows the launcher until `athanor-library` exists; the client sees no A (AX11).
+/// Super+A shows the application library (LA12 stage 1); the client sees no A (AX11).
 #[test]
-fn super_a_shows_the_launcher() {
+fn super_a_shows_the_library() {
     use crate::bindings::Action;
-    use crate::session_calls::LAUNCHER;
+    use crate::session_calls::LIBRARY;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     acts(
         &mut window,
         &mut run,
         &[KEY_LEFTMETA, KEY_A],
-        Some(Action::Call(&LAUNCHER)),
+        Some(Action::Call(&LIBRARY)),
         "Super+A",
     );
     run.stop();

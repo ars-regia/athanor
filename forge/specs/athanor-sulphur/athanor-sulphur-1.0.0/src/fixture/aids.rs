@@ -11,7 +11,7 @@ use super::{
 use crate::aids::{Aid, InvalidDelay, Notice, SHIFT};
 use crate::bindings::Action;
 use crate::identity::AllowList;
-use crate::session_calls::LAUNCHER;
+use crate::session_calls::LIBRARY;
 use smithay::backend::input::{ButtonState, InputTime, TabletToolTipState};
 use smithay::reexports::wayland_server::Resource;
 use std::sync::{Arc, Mutex};
@@ -228,10 +228,11 @@ fn ax11_bounce_keys_reject_a_press_within_the_delay() {
     run.stop();
 }
 
-/// Sticky keys take the launcher's key as well: Super tapped, then A, shows it once, which is
-/// the way to the launcher while Super alone latches (AX11).
+/// Sticky keys take the library's key as well: Super tapped, then A, shows it once. While Super
+/// alone latches, the launcher is reached through the bar's launcher module and Ctrl+Alt+Tab
+/// alone (LA12, "What sticky keys lose"; AX11).
 #[test]
-fn ax11_super_then_a_shows_the_launcher() {
+fn ax11_super_then_a_shows_the_library() {
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     run.state.set_sticky_keys(true, false);
@@ -241,7 +242,7 @@ fn ax11_super_then_a_shows_the_launcher() {
     let (pressed, _) = sent_to(&mut window, &mut run, &[KEY_A]);
     assert_eq!(
         run.state.fired,
-        [Action::Call(&LAUNCHER)],
+        [Action::Call(&LIBRARY)],
         "the latched Super takes A, once"
     );
     assert_eq!(pressed, Vec::<u32>::new(), "which the client is not sent");

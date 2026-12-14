@@ -27,8 +27,7 @@ pub(crate) struct Call {
     pub coalesce: bool,
 }
 
-/// Super alone, and Super+A until `athanor-library` exists: the launcher shows, or hides when
-/// shown (LA8,
+/// Super alone: the launcher shows, or hides when shown (LA8,
 /// `athanor-launcher-1.0.0/src/bus.rs`).
 pub(crate) const LAUNCHER: Call = Call {
     destination: "os.athanor.Launcher1",
@@ -37,6 +36,15 @@ pub(crate) const LAUNCHER: Call = Call {
     method: "Show",
     while_locked: false,
     coalesce: true,
+};
+
+/// Super+A: the application library shows, or hides when shown (LA8, LA12 stage 1,
+/// `athanor-library-1.0.0/src/bus.rs`).
+pub(crate) const LIBRARY: Call = Call {
+    destination: "os.athanor.Library1",
+    path: "/os/athanor/Library1",
+    interface: "os.athanor.Library1",
+    ..LAUNCHER
 };
 
 /// Super+C: the control center opens, or closes when open (CC9,
@@ -601,6 +609,22 @@ mod tests {
             "async fn previous(".to_owned(),
         ] {
             assert!(switcher.contains(&needle), "{needle}");
+        }
+    }
+
+    /// The library's call names what its program serves.
+    #[test]
+    fn the_library_call_is_its_program() {
+        let library = include_str!("../../../athanor-library/athanor-library-1.0.0/src/bus.rs");
+        for needle in [
+            format!("NAME: &str = \"{}\"", LIBRARY.destination),
+            format!("PATH: &str = \"{}\"", LIBRARY.path),
+            format!(
+                "<interface name=\"{}\"><method name=\"{}\"/>",
+                LIBRARY.interface, LIBRARY.method
+            ),
+        ] {
+            assert!(library.contains(&needle), "{needle}");
         }
     }
 

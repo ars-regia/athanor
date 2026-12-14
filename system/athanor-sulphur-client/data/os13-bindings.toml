@@ -15,6 +15,9 @@ protected = [
     "Super+minus",
     "Super+Alt+a",
 ]
+# The system actions with a default that no row binds: the launcher, which Super pressed and
+# released alone shows (D4). A user's binding of one acts without a command of the user's.
+keyless_systems = ["launcher"]
 
 [[binding]]
 keys = "Super+Escape"
@@ -63,7 +66,7 @@ action = "control_center"
 [[binding]]
 keys = "Super+a"
 action = "system"
-system = "launcher"
+system = "app_library"
 
 [[binding]]
 keys = "XF86AudioMute"

@@ -16,7 +16,7 @@
 use crate::bindings::{cosmic, on, protected, Action, Trigger, ALT, CTRL, DEFAULTS, SHIFT, SUPER};
 use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
-    CONTROL_CENTER, LAUNCHER, LOG_OUT, MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS,
+    CONTROL_CENTER, LAUNCHER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS,
     SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
 };
 use crate::state::State;
@@ -61,7 +61,7 @@ impl UserBindings {
 /// COSMIC's system actions and the default action each names; one with none acts only with a
 /// command of the user's.
 const SYSTEMS: &[(&str, Option<Action>)] = &[
-    ("app_library", None),
+    ("app_library", Some(Action::Call(&LIBRARY))),
     (
         "brightness_down",
         Some(Action::Call(&cosmic::BRIGHTNESS_DOWN)),
@@ -386,6 +386,7 @@ mod tests {
             assert!(listed.contains(trigger), "{trigger:?} {action:?} is not listed");
         }
         copy.remove("protected");
+        copy.remove("keyless_systems");
         copy.remove("cosmic");
         let (bindings, skipped) = parse(&toml::to_string(&copy).expect("text")).expect("read");
         let ours = DEFAULTS.iter().filter(|(_, action)| !kept(action)).copied();
@@ -499,9 +500,9 @@ mod tests {
         assert_eq!(action(&read, SUPER | ALT, Keysym::t), Some(Action::Reveal));
     }
 
-    /// The system actions with a default action are those the client's copy binds by default:
-    /// the client's reader lists a user's `system` binding with neither a default nor a command
-    /// by that copy (`shortcuts::list`).
+    /// The system actions with a default action are those the client's copy binds by default,
+    /// on a row or keyless (the launcher, on Super alone): the client's reader lists a user's
+    /// `system` binding with neither a default nor a command by that copy (`shortcuts::list`).
     #[test]
     fn the_systems_with_a_default_are_those_the_defaults_bind() {
         let copy: Table = toml::from_str(OS13).expect("toml");
@@ -510,6 +511,13 @@ mod tests {
             .expect("bindings")
             .iter()
             .filter_map(|binding| binding.get("system").and_then(Value::as_str))
+            .chain(
+                copy["keyless_systems"]
+                    .as_array()
+                    .expect("keyless systems")
+                    .iter()
+                    .filter_map(Value::as_str),
+            )
             .collect();
         bound.sort_unstable();
         bound.dedup();
