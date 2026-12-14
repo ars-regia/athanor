@@ -36,6 +36,7 @@ const RELATIVE: &str = "athanor/sulphur/bindings.toml";
 pub(crate) struct UserBindings {
     table: Vec<(Trigger, Action)>,
     commands: Vec<String>,
+    super_alone: Action,
 }
 
 impl Default for UserBindings {
@@ -43,6 +44,7 @@ impl Default for UserBindings {
         UserBindings {
             table: DEFAULTS.to_vec(),
             commands: Vec::new(),
+            super_alone: Action::Call(&LAUNCHER),
         }
     }
 }
@@ -50,6 +52,12 @@ impl Default for UserBindings {
 impl UserBindings {
     pub(crate) fn table(&self) -> &[(Trigger, Action)] {
         &self.table
+    }
+
+    /// What Super pressed and released alone does (D4): the launcher, or the user's command for
+    /// the `launcher` system action (decision 38).
+    pub(crate) fn super_alone(&self) -> Action {
+        self.super_alone
     }
 
     /// The command line of `Action::Spawn(n)`.
@@ -301,7 +309,16 @@ pub(crate) fn parse(text: &str) -> Result<(UserBindings, Vec<String>), String> {
         .filter(|(trigger, _)| !disabled.contains(trigger))
         .map(|(trigger, action)| (*trigger, replacing(action).unwrap_or(*action)));
     let table = user.into_iter().chain(defaults).collect();
-    Ok((UserBindings { table, commands }, skipped))
+    let launcher = Action::Call(&LAUNCHER);
+    let super_alone = replacing(&launcher).unwrap_or(launcher);
+    Ok((
+        UserBindings {
+            table,
+            commands,
+            super_alone,
+        },
+        skipped,
+    ))
 }
 
 /// Reads the file at start and after each change of it. Without a path or a watch the defaults
@@ -432,6 +449,18 @@ mod tests {
             panic!("terminal")
         };
         assert_eq!(bindings.command(n), Some("foot"));
+    }
+
+    /// Super alone shows the launcher, or runs the user's command for it, which no key binds.
+    #[test]
+    fn super_alone_takes_the_users_launcher_command() {
+        assert_eq!(read("").super_alone(), Action::Call(&LAUNCHER));
+        let bindings = read("[system_actions]\nlauncher = \"my-launcher\"\n");
+        let Action::Spawn(n) = bindings.super_alone() else {
+            panic!("{:?}", bindings.super_alone())
+        };
+        assert_eq!(bindings.command(n), Some("my-launcher"));
+        assert_eq!(bindings.table().len(), DEFAULTS.len(), "and binds no key");
     }
 
     /// A protected key, an imported terminal switch included, and the lock's command are
