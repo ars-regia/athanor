@@ -714,7 +714,8 @@ dock_focus() { # dock_focus NAME
         ((i < 3)) || fail "the dock has no focus after three Ctrl+Alt+Tab"
     done
     for i in $(seq 1 12); do
-        [[ $name != "$1" ]] || break
+        # An entry with windows is labelled "NAME: title" or "NAME (N windows)", as dock_press.py matches.
+        [[ $name != "$1" && $name != "$1: "* && $name != "$1 ("* ]] || break
         ((i < 12)) || fail "Tab did not reach $1's entry on the dock; the focus is on '$name'"
         type_keys @tab
         sleep 0.5
