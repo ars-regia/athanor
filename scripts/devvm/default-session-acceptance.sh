@@ -108,6 +108,7 @@ RUNTIME=/run/user/$USER_UID
 HOME_DIR=/home/$USER_NAME
 CONFIG=$HOME_DIR/.config
 FAVORITES=$CONFIG/athanor/bar/favorites.toml
+LAYOUT=$CONFIG/athanor/bar/layout.toml
 IDLE_DIR=$CONFIG/cosmic/com.system76.CosmicIdle/v1
 FILTER=$HOME_DIR/.local/state/cosmic-comp/a11y_screen_filter.ron
 PROBE_DIR=/run/greeter-acceptance
@@ -141,7 +142,7 @@ STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
 DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' USR_STRIPPED='' IDLE_SET=''
-FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET=''
+FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET='' LAYOUT_SAVED=''
 # The unit launch_c started last.
 LAUNCHED=''
 # Set by sign_in: the guest's second, and this host's $SECONDS, at the password's Enter.
@@ -190,6 +191,9 @@ finish() {
     fi
     if [[ -n $FAVORITES_SAVED ]]; then
         favorites_restored || echo "NOT RESTORED: $FAVORITES ($FAVORITES_SAVED by the dock stage)"
+    fi
+    if [[ -n $LAYOUT_SAVED ]]; then
+        layout_restored || echo "NOT RESTORED: $LAYOUT ($LAYOUT_SAVED by the dock stage)"
     fi
     if [[ -n $LINGER_SET ]]; then
         guest_ssh sudo loginctl disable-linger "$USER_NAME" || echo "NOT RESTORED: lingering is still enabled for $USER_NAME"
@@ -669,6 +673,33 @@ favorites_restored() {
     fi
 }
 
+# Puts the layout back: the saved file, or none when the stage created it.
+layout_restored() {
+    if [[ $LAYOUT_SAVED == moved ]]; then
+        guest_ssh "sudo -u $USER_NAME mv -f $LAYOUT.acceptance $LAYOUT"
+    else
+        guest_ssh "sudo rm -f $LAYOUT"
+    fi
+}
+
+# Shows the dock and puts it on the accessibility bus, before the stage restarts it. The VM's
+# 640x480 output makes the first-session pick the bar, whose dock knob is off: a 1x1
+# placeholder with no entries. A layout file of the user takes the pick's place
+# (athanor-layout first_session.rs), and a Sal client joins the accessibility bus only while
+# org.a11y.Status IsEnabled is true, as a screen reader sets it.
+dock_on() {
+    if guest_ssh "sudo test -e $LAYOUT"; then
+        in_session cp -p "$LAYOUT" "$LAYOUT.acceptance"
+        LAYOUT_SAVED=moved
+    else
+        in_session mkdir -p "${LAYOUT%/*}"
+        LAYOUT_SAVED=created
+    fi
+    printf 'schema = 1\n[output."*"]\npreset = "float"\ndock = "visible"\n' | in_session tee "$LAYOUT" > /dev/null
+    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true ||
+        fail "cannot set org.a11y.Status IsEnabled"
+}
+
 # Moves the keyboard to the dock's entry NAME. Ctrl+Alt+Tab cycles the bar, the dock and the
 # window (AX7): at most three to the dock, then Tab along it to the entry.
 dock_focus() { # dock_focus NAME
@@ -707,6 +738,7 @@ stage_dock() {
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 %s/session_window.py window %s\n' \
         "$APP_A" "$PROBE_DIR" "$APP_A" | in_session tee "$entries/$APP_A.desktop" > /dev/null
     printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_A" | in_session tee "$FAVORITES" > /dev/null
+    dock_on
     in_session systemctl --user restart athanor-dock.service
     a_under_b
     since=$(now)
@@ -723,6 +755,8 @@ stage_dock() {
     in_session rm -f "$entries/$APP_A.desktop"
     favorites_restored
     FAVORITES_SAVED=''
+    layout_restored
+    LAYOUT_SAVED=''
     in_session systemctl --user unset-environment WAYLAND_DEBUG
     DEBUG_ENV_SET=''
     log_out
@@ -803,6 +837,7 @@ stage_activation() {
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 %s/session_window.py window %s\n' \
         "$APP_C" "$PROBE_DIR" "$APP_C" | in_session tee "$C_ENTRY" > /dev/null
     printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_C" | in_session tee "$FAVORITES" > /dev/null
+    dock_on
     in_session systemctl --user restart athanor-dock.service
     # Another window holds the keyboard, so that a new window takes it only with a token
     # (handlers::place).
@@ -830,6 +865,8 @@ stage_activation() {
     ACTIVATION_SET=''
     favorites_restored
     FAVORITES_SAVED=''
+    layout_restored
+    LAYOUT_SAVED=''
     log_out
     ended 60 "$SECONDS"
     no_failures "$SIGN_IN_SINCE"
