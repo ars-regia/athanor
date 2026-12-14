@@ -502,18 +502,27 @@ push_probes() {
 # seat_session USER: the user's session on seat0, the greeter's; empty with none. Not loginctl's
 # Display: with no graphical session logind elects an SSH login of the user as Display
 # (logind-user.c, elect_display_filter), and every guest_ssh is one.
-# Only the active one: during a logout and a new sign-in the closing session is listed too.
+# Only the active one: during a logout and a new sign-in the closing session is listed too. A
+# session that went between the two reads is gone once logind removed its state file; any other
+# failed read fails the run, since it must not read as "not signed in". The stages run in a
+# list, where set -e does not apply: every caller ends on a failure with `|| exit 1`.
 seat_session() {
-    local s
-    for s in $(guest_ssh loginctl list-sessions --no-legend | awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }'); do
-        if [[ $(guest_ssh loginctl show-session "$s" -p State --value) == active ]]; then
-            echo "$s"
-            return
-        fi
-    done
+    local list ids
+    list=$(guest_ssh loginctl list-sessions --no-legend) || die "FAIL  cannot list the guest's sessions"
+    ids=$(awk -v u="$1" '$3 == u && $4 == "seat0" { print $1 }' <<< "$list")
+    [[ -n $ids ]] || return 0
+    guest_ssh "for id in ${ids//$'\n'/ }; do
+        if ! state=\$(loginctl show-session \$id -p State --value); then
+            [ ! -e /run/systemd/sessions/\$id ] || exit 1
+        elif [ \"\$state\" = active ]; then echo \$id; exit 0; fi
+    done" || die "FAIL  cannot read the state of $1's seat0 sessions $ids"
 }
 user_session() { seat_session "$USER_NAME"; }
-user_signed_in() { [[ -n $(user_session) ]]; }
+user_signed_in() {
+    local s
+    s=$(user_session) || exit 1
+    [[ -n $s ]]
+}
 # scope_pid USER SESSION: a process of USER in the scope of SESSION.
 scope_pid() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
@@ -533,7 +542,11 @@ sign_in_user() {
 greeter_probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 greeter_up() { greeter_probe tree > /dev/null; }
 other_display() { seat_session "$OTHER"; }
-other_signed_in() { [[ -n $(other_display) ]]; }
+other_signed_in() {
+    local s
+    s=$(other_display) || exit 1
+    [[ -n $s ]]
+}
 other_user_down() { ! guest_ssh systemctl is-active --quiet "user@$OTHER_UID.service"; }
 other_manager() { guest_ssh sudo systemctl --user --machine="$OTHER@.host" "$@"; }
 # other_call NAME COMMAND: runs COMMAND to its end in her user manager, so in her active session
@@ -557,8 +570,9 @@ remove_other_account() {
 }
 
 stage_other() {
-    local display out file before pid=''
-    [[ -z $(user_session) ]] ||
+    local display out file before pid='' now
+    now=$(user_session) || exit 1
+    [[ -z $now ]] ||
         fail "$USER_NAME is signed in: this stage wants the greeter with nobody signed in (run it after reboot)"
     ! guest_ssh getent passwd "$OTHER" > /dev/null || fail "$OTHER exists: remove her (userdel -r $OTHER) first"
     push_probes
@@ -571,7 +585,7 @@ stage_other() {
     greeter_probe open-card "$OTHER_FULL" || fail "no card of $OTHER_FULL to open"
     type_keys "$OTHER" @enter
     wait_until 60 other_signed_in || fail "no graphical session of $OTHER 60 s after the password"
-    display=$(other_display)
+    display=$(other_display) || exit 1
     [[ $(guest_ssh loginctl show-session "$display" -p Active --value) == yes ]] || fail "the session of $OTHER is not active"
     pid=$(scope_pid "$OTHER" "$display") || fail "no process of $OTHER in session $display"
     out=$(guest_ssh "sudo pkcheck --action-id org.usbguard.Devices1.applyDevicePolicy --process $pid 2>&1; echo rc=\$?")
@@ -643,10 +657,10 @@ guest_ssh true || die "no SSH to the dev VM: start it (start.sh)"
 USER_NAME=$(guest_ssh id -un)
 if (($#)); then STAGES=("$@"); fi
 trap on_exit EXIT
-SESSION=$(user_session)
+SESSION=$(user_session) || exit 1
 if [[ ${STAGES[*]} != other && -z $SESSION ]]; then
     sign_in_user
-    SESSION=$(user_session)
+    SESSION=$(user_session) || exit 1
 fi
 for STAGE in "${STAGES[@]}"; do
     "stage_$STAGE"
