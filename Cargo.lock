@@ -758,6 +758,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-resolver"
+version = "1.0.0"
+dependencies = [
+ "athanor-bus-api",
+ "athanor-unit",
+ "futures-util",
+ "nix 0.32.0",
+ "tokio",
+ "tracing",
+ "zbus 6.2.1",
+]
+
+[[package]]
 name = "athanor-sal"
 version = "0.1.0"
 dependencies = [
