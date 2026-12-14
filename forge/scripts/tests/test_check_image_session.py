@@ -253,11 +253,11 @@ class ImageSession(unittest.TestCase):
         (self.root / IDLE_WANTS / "athanor-lock.service").unlink()
         self.assertProblem("athanor-lock.service is not wanted by athanor-session.target")
 
-    def test_a_masked_helper_socket_fails(self):
+    def test_a_masked_unlockd_socket_fails(self):
         self.write("etc/systemd/system/athanor-unlockd.socket", "")
         self.assertProblem("athanor-unlockd.socket is not enabled")
 
-    def test_an_enabled_helper_socket_without_its_unit_file_fails(self):
+    def test_an_enabled_unlockd_socket_without_its_unit_file_fails(self):
         (self.root / UNLOCKD_SOCKET_UNIT).unlink()
         self.assertProblem("athanor-unlockd.socket is enabled but its unit file is missing")
 
@@ -293,11 +293,31 @@ class ImageSession(unittest.TestCase):
             "Environment=OTHER=1",
             "EnvironmentFile=/tmp/env",
             "PassEnvironment=ATHANOR_I18N_CATALOG",
+            "UnsetEnvironment=",
+            "UnsetEnvironment=OTHER",
             "# ATHANOR_I18N_CATALOG",
         ):
             with self.subTest(line=line):
                 self.write(f"{LOCK_ETC_DROPINS}/50-x.conf", f"[Service]\n{line}\n")
-                self.assertProblem("sets the lock's environment")
+                self.assertProblem("sets or unsets the lock's environment")
+
+    def test_a_drop_in_for_every_service_or_the_prefix_that_sets_the_environment_fails(self):
+        """systemd applies service.d/ and athanor-.service.d/ to the lock as to its own drop-ins."""
+        for directory in (
+            "etc/systemd/user/service.d",
+            "usr/lib/systemd/user/service.d",
+            "etc/systemd/user/athanor-.service.d",
+        ):
+            for line in ("Environment=ATHANOR_I18N_CATALOG=/tmp/x.mo", "UnsetEnvironment="):
+                with self.subTest(directory=directory, line=line):
+                    self.write(f"{directory}/50-x.conf", f"[Service]\n{line}\n")
+                    self.assertProblem("sets or unsets the lock's environment")
+                    (self.root / directory / "50-x.conf").unlink()
+
+    def test_a_drop_in_for_every_service_without_the_environment_passes(self):
+        """systemd's own service.d/10-timeout-abort.conf sets no environment."""
+        self.write("usr/lib/systemd/user/service.d/10-timeout-abort.conf", "[Service]\nTimeoutStopFailureMode=abort\n")
+        self.assertEqual(mod.problems(self.root), [])
 
     def test_a_drop_in_that_replaces_the_lock_fails(self):
         self.write(

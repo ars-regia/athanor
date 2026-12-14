@@ -467,21 +467,30 @@ def allow_list_problems(root):
     return found
 
 
+# What a drop-in may not do to the lock's environment: set it, or unset what the unit unsets,
+# such as the catalogue of #1845; an empty UnsetEnvironment= empties the unit's whole list.
+LOCK_ENVIRONMENT_KEYS = ("Environment", "EnvironmentFile", "PassEnvironment", "UnsetEnvironment")
+
+
 def lock_problems(root):
     """athanor-lock is the session's locker (LP18 step 3): its unit runs as shipped, with no
-    drop-in that sets its environment, the session target wants it, and athanor-unlockd's socket
+    drop-in that sets or unsets its environment, neither its own nor one that systemd applies to
+    every service (service.d) or to its name's prefix (athanor-.service.d), the session target
+    wants it, and athanor-unlockd's socket
     is enabled with its template and the two PAM stacks, so the lock can unlock; the compositor
     grants it alone the session lock, and the old locker's supervisor is gone."""
     found = user_unit_problems(root, LOCK, "the lock")
     found += session_wants_problems(root, LOCK, "nothing locks the session")
-    for dropin in dropins(root, USER_UNITS, LOCK):
-        if (
-            any(assignments(dropin, key) for key in ("Environment", "EnvironmentFile", "PassEnvironment"))
-            or LOCK_CATALOG in dropin.read_text()
-        ):
+    applied = [
+        *dropins(root, USER_UNITS, "service"),
+        *dropins(root, USER_UNITS, "athanor-.service"),
+        *dropins(root, USER_UNITS, LOCK),
+    ]
+    for dropin in applied:
+        if any(assignments(dropin, key) for key in LOCK_ENVIRONMENT_KEYS) or LOCK_CATALOG in dropin.read_text():
             found.append(
-                f"/{dropin.relative_to(root)} sets the lock's environment: a process of the user "
-                "could put its own text on the screen that takes the password (#1845)"
+                f"/{dropin.relative_to(root)} sets or unsets the lock's environment: a process of "
+                "the user could put its own text on the screen that takes the password (#1845)"
             )
     enabled = enabled_units(root)
     if UNLOCKD_SOCKET not in enabled:
