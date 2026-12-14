@@ -48,10 +48,10 @@ hand_off_now() {
     exec /usr/bin/athanor-session
 }
 
-# 1. What a previous session left: units still active, the component scopes, units failed,
-# and the marker. A failure here ends the script with nothing started, and greetd returns
-# to the greeter.
-systemctl --user stop athanor-session.target athanor-sulphur.service
+# 1. What a previous session left: units still active, graphical-session.target among them
+# (#1939), the component scopes, units failed, and the marker. A failure here ends the
+# script with nothing started, and greetd returns to the greeter.
+systemctl --user stop graphical-session.target athanor-sulphur.service
 stop_component_scopes
 systemctl --user reset-failed
 rm -f "$MARKER"
@@ -128,10 +128,10 @@ end_session() {
     if ! stop_component_scopes; then
         log err "a scope of the locker or the idle daemon did not stop"
     fi
-    # The stop returns once both units are inactive, so the greeter never starts on a GPU the
-    # compositor still holds. graphical-session.target stops in a later transaction, and the
-    # gate with it, whose ExecStop= must not unset the next session's display.
-    if ! systemctl --user stop athanor-session.target athanor-sulphur.service; then
+    # Queued, not awaited, so a unit slow to stop holds the greeter back only for the wait below
+    # (#1939); the compositor's stop is awaited, so the greeter never takes a GPU it still holds.
+    systemctl --user stop --no-block graphical-session.target || log err "the stop was not queued"
+    if ! systemctl --user stop athanor-sulphur.service; then
         log err "the session's units did not stop"
     fi
     waited=0

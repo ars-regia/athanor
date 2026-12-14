@@ -10,8 +10,8 @@
 #
 # The target requires athanor-desktop.service, the readiness gate, which blocks until the
 # compositor answers a Wayland round-trip, so no graphical unit starts before cosmic-comp
-# can serve a surface. The session lasts exactly as long as the target is active, and
-# `systemctl --user stop athanor-session.target` is the logout: the wait returns, this
+# can serve a surface. The session lasts exactly as long as the target is active. The logout
+# stops graphical-session.target, which the target binds to (#1939): the wait returns, this
 # process exits, cosmic-comp exits, greetd shows the greeter again.
 #
 # The screen locker runs as a child of the session's supervisor, in its own scope, shared
