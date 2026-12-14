@@ -71,3 +71,4 @@ arrangement.bottoms	, bottoms aligned	, allineati in basso
 arrangement.lefts	, left edges aligned	, allineati a sinistra
 arrangement.rights	, right edges aligned	, allineati a destra
 arrangement.join	; 	; 
+arrangement.refused	Cannot move there	Non si può spostare lì

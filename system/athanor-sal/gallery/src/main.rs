@@ -245,6 +245,7 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
                     t("arrangement.rights")?.into(),
                 ],
                 join: t("arrangement.join")?.into(),
+                refused: t("arrangement.refused")?.into(),
             };
             // A 1440p output, a 1080p one centred on its right and another below it, at their
             // left edges, as the GTK twin places its buttons.

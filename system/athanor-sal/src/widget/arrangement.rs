@@ -59,6 +59,8 @@ pub struct ArrangementText {
     pub stacked: [String; 3],
     /// What separates two relations of one output.
     pub join: String,
+    /// What is announced when an arrow or a drop cannot move the output: nowhere it may go.
+    pub refused: String,
 }
 
 /// An output's place, in logical pixels of the compositor. Every value is a whole number within
@@ -180,37 +182,67 @@ fn side(a: Spot, b: Spot) -> Option<Side> {
     }
 }
 
-/// Whether no two spots overlap and every spot reaches every other through spots that touch.
-fn valid(spots: &[Spot]) -> bool {
-    let overlapping = spots.iter().enumerate().any(|(i, &a)| {
-        spots
-            .iter()
-            .skip(i.saturating_add(1))
-            .any(|&b| overlap(a, b))
-    });
-    if overlapping {
-        return false;
-    }
+/// How far `spots` are from an arrangement an output may be in: the pairs that overlap, and the
+/// groups of spots that reach one another through spots that touch or overlap.
+fn faults(spots: &[Spot]) -> (usize, usize) {
+    let overlapping = spots
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            spots
+                .iter()
+                .skip(i.saturating_add(1))
+                .filter(|&&b| overlap(a, b))
+                .count()
+        })
+        .fold(0usize, usize::saturating_add);
     let mut reached = vec![false; spots.len()];
-    let mut next: Vec<usize> = Vec::new();
-    if let Some(first) = reached.first_mut() {
-        *first = true;
-        next.push(0);
-    }
-    while let Some(i) = next.pop() {
-        let Some(&a) = spots.get(i) else {
+    let mut groups = 0usize;
+    for start in 0..spots.len() {
+        if reached.get(start).is_none_or(|&seen| seen) {
             continue;
-        };
-        for (j, &b) in spots.iter().enumerate() {
-            if let Some(seen) = reached.get_mut(j).filter(|seen| !**seen) {
-                if side(a, b).is_some() {
-                    *seen = true;
-                    next.push(j);
+        }
+        groups = groups.saturating_add(1);
+        let mut next = vec![start];
+        if let Some(seen) = reached.get_mut(start) {
+            *seen = true;
+        }
+        while let Some(i) = next.pop() {
+            let Some(&a) = spots.get(i) else {
+                continue;
+            };
+            for (j, &b) in spots.iter().enumerate() {
+                if let Some(seen) = reached.get_mut(j).filter(|seen| !**seen) {
+                    if side(a, b).is_some() || overlap(a, b) {
+                        *seen = true;
+                        next.push(j);
+                    }
                 }
             }
         }
     }
-    reached.into_iter().all(|seen| seen)
+    (overlapping, groups)
+}
+
+/// Whether no two spots overlap and every spot reaches every other through spots that touch.
+fn valid(spots: &[Spot]) -> bool {
+    faults(spots) == (0, spots.len().min(1))
+}
+
+/// Whether the outputs may go from `before` to `after`: within [`REACH`] of the origin once
+/// normalised, and valid, or, from an arrangement given with overlaps or apart, no worse in
+/// either; so a move never overlaps or splits outputs, and one given so is not stuck.
+fn allowed(before: &[Spot], after: &[Spot]) -> bool {
+    let extent = |lo: fn(&Spot) -> f64, hi: fn(&Spot) -> f64| {
+        let least = after.iter().map(lo).fold(f64::INFINITY, f64::min);
+        let most = after.iter().map(hi).fold(f64::NEG_INFINITY, f64::max);
+        most - least
+    };
+    if extent(|s| s.x, |s| s.right()) > REACH || extent(|s| s.y, |s| s.bottom()) > REACH {
+        return false;
+    }
+    let ((was_over, was_apart), (over, apart)) = (faults(before), faults(after));
+    valid(after) || (over <= was_over && apart <= was_apart)
 }
 
 /// The spots moved together so that the least x and the least y are 0.
@@ -237,7 +269,7 @@ fn with(spots: &[Spot], i: usize, s: Spot) -> Vec<Spot> {
 }
 
 /// The positions along an edge of `b` where `a`, of `len` along it, is aligned with `b`: at
-/// their starts, at their centres (rounded down) and at their ends.
+/// their starts, at their centres (rounded down to a whole pixel) and at their ends.
 fn alignments(b: Spot, axis: Axis, len: f64) -> [f64; 3] {
     let (q, m) = b.along(axis);
     [q, (q + (m - len) / 2.0).floor(), q + m - len]
@@ -369,7 +401,7 @@ fn arrow(spots: &[Spot], i: usize, dir: Dir) -> Option<Vec<Spot>> {
         if now == spots {
             return None;
         }
-        if valid(&now) {
+        if allowed(spots, &now) {
             return Some(normalised(&now));
         }
     }
@@ -422,7 +454,7 @@ fn dropped(spots: &[Spot], i: usize, x: f64, y: f64, snap: f64) -> Option<Vec<Sp
             }
             for along in tries.into_iter().filter(|v| (first..=last).contains(v)) {
                 let s = a.at(axis.other(), across).at(axis, along);
-                if !valid(&with(spots, i, s)) {
+                if !allowed(spots, &with(spots, i, s)) {
                     continue;
                 }
                 let d = (s.x - x).powi(2) + (s.y - y).powi(2);
@@ -456,13 +488,14 @@ fn relations(spots: &[Spot], labels: &[&str], text: &ArrangementText, i: usize) 
                 Side::Below => (below, &text.stacked, Axis::X),
             };
             let [start, centre, end] = words;
-            let (p, l) = a.along(axis);
-            let (q, m) = b.along(axis);
-            let aligned = if p == q {
+            // As the arrows stop: a centre half a pixel off, of an odd difference, is centred.
+            let p = a.along(axis).0;
+            let [at_start, at_centre, at_end] = alignments(b, axis, a.along(axis).1);
+            let aligned = if p == at_start {
                 start.as_str()
-            } else if p + l / 2.0 == q + m / 2.0 {
+            } else if p == at_centre {
                 centre.as_str()
-            } else if p + l == q + m {
+            } else if p == at_end {
                 end.as_str()
             } else {
                 ""
@@ -739,7 +772,28 @@ impl Ui {
             _ => return None,
         };
         let moved = arrow(&self.arrangement(id)?.spots, at, dir);
-        Some(moved.and_then(|spots| self.commit_move(id, at, spots)))
+        let Some(spots) = moved else {
+            self.refuse(id);
+            return Some(None);
+        };
+        Some(self.commit_move(id, at, spots))
+    }
+
+    /// Announces that arrangement `id` could not move an output, in its words.
+    fn refuse(&mut self, id: WidgetId) {
+        let Some(text) = self.arrangement(id).map(|a| a.text.refused.clone()) else {
+            return;
+        };
+        if !text.is_empty() {
+            self.announce(&text, Priority::Polite);
+        }
+    }
+
+    /// Whether an output is being dragged, which the pointer moves on screen at each motion
+    /// though no event is raised until the release.
+    pub(crate) fn dragging_output(&self) -> bool {
+        self.press
+            .is_some_and(|p| p.dragging && self.arrangement_of(p.widget).is_some())
     }
 
     /// The pointer moved with the primary button held on output `id`: past
@@ -792,7 +846,12 @@ impl Ui {
         let snap = f64::from(Self::DRAG_THRESHOLD) / view.scale;
         let moved = dropped(&a.spots, at, x, y, snap);
         a.view = None;
-        Some(moved.and_then(|spots| self.commit_move(arrangement, at, spots)))
+        // Nowhere allowed, or back where it was: the output goes back, and says so.
+        let event = moved.and_then(|spots| self.commit_move(arrangement, at, spots));
+        if event.is_none() {
+            self.refuse(arrangement);
+        }
+        Some(event)
     }
 
     /// The pointer left during a drag of output `id`: it goes back where it was. Whether `id`
@@ -829,6 +888,7 @@ mod tests {
             stacked: [", left edges aligned", ", centred", ", right edges aligned"]
                 .map(String::from),
             join: "; ".to_owned(),
+            refused: "Cannot move there".to_owned(),
         }
     }
 
@@ -1117,27 +1177,138 @@ mod tests {
             })
             .collect();
         assert!(valid(&spots));
-        // Nor do the arrows split them: the middle one turns nowhere it would.
-        assert!(!valid(&[
+        // Nor do the arrows split them: whichever way the middle one goes, it stays, or goes
+        // where the three still touch.
+        for axis in [Axis::X, Axis::Y] {
+            for forward in [true, false] {
+                if let Some(moved) = arrow(&spots, 1, Dir { axis, forward }) {
+                    assert!(valid(&moved), "{axis:?} forward {forward}: {moved:?}");
+                }
+            }
+        }
+        // Down, it would leave 3 alone at the corner past 1: it stays.
+        let below = Dir {
+            axis: Axis::Y,
+            forward: true,
+        };
+        assert_eq!(arrow(&spots, 1, below), None);
+    }
+
+    #[test]
+    fn a_move_that_cannot_happen_is_announced() {
+        let (mut ui, _, outs) = arranged(
+            &[out("1", 0, 0, 1920, 1080), out("2", 1920, 0, 1920, 1080)],
+            false,
+        );
+        ui.set_focus(Some(outs[1]));
+        // Toward the output it touches: nothing moves, and the refusal is heard.
+        assert_eq!(ui.key(Key::Left), None);
+        assert_eq!(
+            ui.announcement(),
+            Some(("Cannot move there", Priority::Polite))
+        );
+        // Alone, a drop goes back, and says so.
+        let (mut ui, _, outs) = arranged(&[out("1", 0, 0, 1920, 1080)], false);
+        let s = scale_of(ui.widget(outs[0]).rect, 1920.0);
+        assert_eq!(drag_by(&mut ui, outs[0], 1000.0, 600.0, s), None);
+        assert_eq!(
+            ui.announcement(),
+            Some(("Cannot move there", Priority::Polite))
+        );
+    }
+
+    #[test]
+    fn an_arrangement_given_overlapping_may_move_without_getting_worse() {
+        // 1 and 2 overlap as given; 3, half as wide, lies below 1. 3 slides along 1, which
+        // leaves the overlap as it was and the outputs touching.
+        let (mut ui, id, outs) = arranged(
+            &[
+                out("1", 0, 0, 100, 100),
+                out("2", 50, 0, 100, 100),
+                out("3", 0, 100, 50, 100),
+            ],
+            false,
+        );
+        ui.set_focus(Some(outs[2]));
+        assert_eq!(ui.key(Key::Right), Some(Event::Changed(id)));
+        assert_eq!(ui.output_positions(id), [(0, 0), (50, 0), (5, 100)]);
+        // Moving 2 clear of 1 to where it touches nothing would split them: refused as ever.
+        let given = [
             Spot {
                 x: 0.0,
                 y: 0.0,
-                w: 1920.0,
-                h: 1080.0
+                w: 100.0,
+                h: 100.0,
+            },
+            Spot {
+                x: 50.0,
+                y: 0.0,
+                w: 100.0,
+                h: 100.0,
+            },
+        ];
+        let apart = Spot {
+            x: 300.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+        };
+        assert!(!allowed(&given, &with(&given, 1, apart)));
+    }
+
+    #[test]
+    fn an_odd_difference_of_size_is_centred_where_the_arrows_stop() {
+        // (1921 - 1000) / 2 is 460.5: the centre's stop is at 460, and there it reads as centred.
+        let (mut ui, id, outs) = arranged(
+            &[out("1", 0, 0, 1921, 1080), out("2", 0, 1080, 1000, 1080)],
+            false,
+        );
+        ui.set_focus(Some(outs[1]));
+        for _ in 0..5 {
+            ui.key(Key::Right);
+        }
+        assert_eq!(ui.output_positions(id), [(0, 0), (460, 1080)]);
+        assert_eq!(
+            description(&ui, outs[1]).as_deref(),
+            Some("Below 1, centred")
+        );
+    }
+
+    #[test]
+    fn a_move_never_takes_the_outputs_past_the_reach() {
+        // 1 as wide as the reach less 1000; 2, 2000 wide, below it at the left edges. Left would
+        // turn 2 to the left of 1, 2^24 + 1000 from 1's right edge: refused.
+        let wide = (1 << 24) - 1000;
+        let (mut ui, id, outs) = arranged(
+            &[out("1", 0, 0, wide, 1000), out("2", 0, 1000, 2000, 1000)],
+            false,
+        );
+        ui.set_focus(Some(outs[1]));
+        assert_eq!(ui.key(Key::Left), None);
+        assert_eq!(ui.output_positions(id), [(0, 0), (0, 1000)]);
+        let below = [
+            Spot {
+                x: 0.0,
+                y: 0.0,
+                w: f64::from(wide),
+                h: 1000.0,
             },
             Spot {
                 x: 0.0,
-                y: 1080.0,
-                w: 1920.0,
-                h: 1080.0
+                y: 1000.0,
+                w: 2000.0,
+                h: 1000.0,
             },
-            Spot {
-                x: 3840.0,
-                y: 0.0,
-                w: 1920.0,
-                h: 1080.0
-            },
-        ]));
+        ];
+        let left = Spot {
+            x: -2000.0,
+            y: 0.0,
+            w: 2000.0,
+            h: 1000.0,
+        };
+        let turned = with(&below, 1, left);
+        assert!(valid(&turned), "valid, but too wide");
+        assert!(!allowed(&below, &turned));
     }
 
     #[test]
@@ -1252,8 +1423,8 @@ mod tests {
             forward: true,
         };
         assert_eq!(arrow(&spots, 1, away), None);
-        // Away from 1, past 3 beyond a gap: 1 is left alone there, which is not allowed, and
-        // the path goes no further.
+        // Away from 1, past 3 beyond a gap, as given: 1 is left alone there, but the outputs
+        // were in two groups already and stay in two, so the move is allowed.
         let gap = [
             Spot {
                 x: 0.0,
@@ -1274,16 +1445,14 @@ mod tests {
                 h: 100.0,
             },
         ];
-        assert_eq!(arrow(&gap, 1, away), None);
-        assert_eq!(
-            step(&gap, 1, away),
-            Some(Spot {
-                x: 400.0,
-                y: 0.0,
-                w: 100.0,
-                h: 100.0
-            })
-        );
+        let past_3 = Spot {
+            x: 400.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+        };
+        assert_eq!(step(&gap, 1, away), Some(past_3));
+        assert_eq!(arrow(&gap, 1, away), Some(with(&gap, 1, past_3)));
         // Alone, the arrows change nothing.
         let (mut ui, id, outs) = arranged(&[out("1", 0, 0, 1920, 1080)], false);
         ui.set_focus(Some(outs[0]));
