@@ -324,6 +324,26 @@ fn ax11_super_twice_shows_nothing_locked_or_inhibited() {
     run.stop();
 }
 
+/// Super tapped again with Shift held is let go and shows nothing: only a lone tap does.
+#[test]
+fn ax11_super_tapped_again_with_shift_held_shows_nothing() {
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    run.state.set_sticky_keys(true, false);
+    tap(&mut run, KEY_LEFTMETA);
+    key(&mut run.state, KEY_LEFTSHIFT, true);
+    tap(&mut run, KEY_LEFTMETA);
+    key(&mut run.state, KEY_LEFTSHIFT, false);
+    window.roundtrip(&mut run);
+    assert_eq!(run.state.fired, [], "Shift held, no launcher");
+    assert_eq!(
+        told(&mut run),
+        [modifiers(SUPER, 0), modifiers(0, 0)],
+        "Super is let go, not locked, and Shift latches nothing"
+    );
+    run.stop();
+}
+
 /// Super tapped twice runs the user's command for the launcher, as Super alone does (decision
 /// 38).
 #[test]

@@ -373,14 +373,14 @@ impl State {
 
     /// Sticky keys around `typed`: a modifier pressed and released alone is latched, then
     /// locked, then let go; a key pressed with the modifiers latched lets them go once it is
-    /// read with them. Super latched and pressed and released alone again is let go and does
-    /// what Super alone does without the aid, the launcher, unless the session is locked or the
-    /// bindings are inhibited (the maintainer's decision of 2026-12-14, AX11), so that sticky keys
-    /// leave a way to the launcher and never lock Super. With two-key-off, a key of the hardware
-    /// keyboard pressed while one of its modifiers is held turns sticky keys off, unless it is
-    /// another modifier or a protected key, so that Ctrl+Alt+Tab does not (the maintainer's
-    /// decision of 2026-10-30, AX11); a client's chord on a virtual keyboard turns off nothing of
-    /// the seat's.
+    /// read with them. Super latched and pressed and released again is let go, and alone, with no
+    /// other modifier held, does what Super alone does without the aid, the launcher, unless the
+    /// session is locked or the bindings are inhibited (the maintainer's decision of 2026-12-14,
+    /// AX11), so that sticky keys leave a way to the launcher and never lock Super. With
+    /// two-key-off, a key of the hardware keyboard pressed while one of its modifiers is held
+    /// turns sticky keys off, unless it is another modifier or a protected key, so that
+    /// Ctrl+Alt+Tab does not (the maintainer's decision of 2026-10-30, AX11); a client's chord on
+    /// a virtual keyboard turns off nothing of the seat's.
     fn sticky_typed(
         &mut self,
         code: Keycode,
@@ -433,9 +433,11 @@ impl State {
         }
         self.typed(code, key_state, time, source, false);
         if let Some(bits) = tapped {
+            // A lone tap: no other modifier still held, as `bindings::arms_super` asks.
+            let lone = self.aids.held.is_empty();
             let aids = &mut self.aids;
-            let launcher = bits == SUPER && aids.latched & SUPER != 0;
-            if launcher {
+            let again = bits == SUPER && aids.latched & SUPER != 0;
+            if again {
                 aids.latched &= !SUPER;
             } else if aids.locked & bits != 0 {
                 aids.locked &= !bits;
@@ -447,7 +449,7 @@ impl State {
             }
             self.sticky_apply();
             // Not while locked (`State::fire`), nor under an inhibitor (decision 30).
-            if launcher && !self.shortcuts_inhibited() {
+            if again && lone && !self.shortcuts_inhibited() {
                 self.fire(self.user_bindings.super_alone());
             }
         }
