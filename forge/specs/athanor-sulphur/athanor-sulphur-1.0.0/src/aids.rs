@@ -6,7 +6,8 @@
 //! the on-screen keyboard, dictation and wtype go through sticky keys alone. Bounce keys drop a
 //! press within their delay of the same key's release; slow keys hold a press back until the
 //! key has been held for their delay; sticky keys latch a modifier pressed and released alone,
-//! lock it when it is pressed again, and let it go at the third press. The protected keys of
+//! lock it when it is pressed again, and let it go at the third press, but for Super, which a
+//! second press lets go with the launcher shown, so that it is never locked. The protected keys of
 //! decision 30 pass slow and bounce keys unfiltered. The settings come from `athanor_a11y_v1`;
 //! the compositor keeps them for the session only, and every aid is off until a client sets it.
 
@@ -372,10 +373,14 @@ impl State {
 
     /// Sticky keys around `typed`: a modifier pressed and released alone is latched, then
     /// locked, then let go; a key pressed with the modifiers latched lets them go once it is
-    /// read with them. With two-key-off, a key of the hardware keyboard pressed while one of its
-    /// modifiers is held turns sticky keys off, unless it is another modifier or a protected key,
-    /// so that Ctrl+Alt+Tab does not (the maintainer's decision of 2026-10-30, AX11); a client's
-    /// chord on a virtual keyboard turns off nothing of the seat's.
+    /// read with them. Super latched and pressed and released alone again is let go and does
+    /// what Super alone does without the aid, the launcher, unless the session is locked or the
+    /// bindings are inhibited (the maintainer's decision of 2026-12-14, AX11), so that sticky keys
+    /// leave a way to the launcher and never lock Super. With two-key-off, a key of the hardware
+    /// keyboard pressed while one of its modifiers is held turns sticky keys off, unless it is
+    /// another modifier or a protected key, so that Ctrl+Alt+Tab does not (the maintainer's
+    /// decision of 2026-10-30, AX11); a client's chord on a virtual keyboard turns off nothing of
+    /// the seat's.
     fn sticky_typed(
         &mut self,
         code: Keycode,
@@ -429,7 +434,10 @@ impl State {
         self.typed(code, key_state, time, source, false);
         if let Some(bits) = tapped {
             let aids = &mut self.aids;
-            if aids.locked & bits != 0 {
+            let launcher = bits == SUPER && aids.latched & SUPER != 0;
+            if launcher {
+                aids.latched &= !SUPER;
+            } else if aids.locked & bits != 0 {
                 aids.locked &= !bits;
             } else if aids.latched & bits != 0 {
                 aids.latched &= !bits;
@@ -438,6 +446,10 @@ impl State {
                 aids.latched |= bits;
             }
             self.sticky_apply();
+            // Not while locked (`State::fire`), nor under an inhibitor (decision 30).
+            if launcher && !self.shortcuts_inhibited() {
+                self.fire(self.user_bindings.super_alone());
+            }
         }
     }
 
