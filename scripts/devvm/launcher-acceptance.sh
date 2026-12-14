@@ -28,6 +28,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 BIN=$ROOT/.scratch/shell-rig/bin
 DATA=$ROOT/forge/specs/athanor-launcher/athanor-launcher-1.0.0/data
@@ -181,17 +183,11 @@ guest_put() { # guest_put PATH
 # The VM, the files and the units this script put in the guest, marked so cleanup removes
 # only those.
 mark() { guest_ssh "mkdir -p $STATE_DIR && touch $STATE_DIR/$1"; }
-a11y_enabled() { in_session busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled; }
 # The toolkit's accessibility tree (AccessKit) is built only while the accessibility bus says
 # it is enabled, as when a screen reader runs; GTK's was always there. The stages read the
-# tree, so every run but a lone cleanup turns it on, marked first: cleanup turns it off again
-# whatever ends the run.
-require_a11y() {
-    [[ $(a11y_enabled) == "b true" ]] && return
-    mark a11y-enabled
-    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true ||
-        fail "the accessibility bus cannot be enabled"
-}
+# tree, so every run but a lone cleanup turns it on (a11y-bus.sh), and cleanup puts it back to
+# what the run found. A run killed before its cleanup leaves it on: the saved value dies with it.
+require_a11y() { a11y_on || fail "the accessibility bus cannot be enabled"; }
 marked() { guest_ssh "test -e $STATE_DIR/$1"; }
 
 now() { in_session date +%s; }
@@ -1154,9 +1150,7 @@ stage_cleanup() {
     if marked super-marker; then
         step "restoring the Super marker" in_session "mkdir -p \$(dirname $SUPER_MARKER) && touch $SUPER_MARKER && rm $STATE_DIR/super-marker"
     fi
-    if marked a11y-enabled; then
-        step "turning the accessibility bus off again" in_session "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b false && rm $STATE_DIR/a11y-enabled"
-    fi
+    step "putting the accessibility bus back" a11y_restore
     if marked set-session-class; then
         step "stopping localsearch" in_session "systemctl --user stop localsearch-3.service"
         step "unsetting XDG_SESSION_CLASS" in_session "systemctl --user unset-environment XDG_SESSION_CLASS; rm -f $STATE_DIR/set-session-class"

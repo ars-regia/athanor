@@ -41,6 +41,8 @@ ROOT=$(cd "$HERE/../.." && pwd)
 # die, guest_ssh, STATE.
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SOURCES=$ROOT/forge/specs/athanor-system-config/SOURCES/etc/usbguard
 FILES=(usbguard-daemon.conf rules.conf)
@@ -118,7 +120,9 @@ push_probes() {
     done
     PROBES_PUSHED=1
 }
-probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+# Sal joins greetd's accessibility bus once org.a11y.Status IsEnabled is true there, so each probe
+# sets it first (a11y-bus.sh): a restarted greeter starts with it off.
+probe() { a11y_on greetd && guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
 greeter_up() { probe tree > /dev/null; }
 display_of() { guest_ssh loginctl show-user "$1" -p Display --value; }
@@ -304,6 +308,10 @@ cleanup() {
     if [[ -n $PROBES_PUSHED ]]; then
         guest_ssh sudo rm -f "$PROBE_DIR/greeter_probe.py" "$PROBE_DIR/keyboard_type.py" || rc=1
     fi
+    a11y_restore greetd || {
+        echo "FAIL  cleanup: the accessibility bus of the greeter is not back" >&2
+        rc=1
+    }
     ((rc == 0)) || echo "FAIL  cleanup: the guest may hold a device or account of this run" >&2
     return $rc
 }

@@ -48,6 +48,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/greeter-acceptance
 STAGES=(accounts list refused order fallback timing hidden names keyboard deadkeys)
@@ -71,6 +73,7 @@ finish() {
         guest_ssh "sudo localectl set-x11-keymap --no-convert $KEYMAP_SAVED && sudo systemctl restart greetd" ||
             echo "NOT RESTORED: the system keyboard; set it back with localectl set-x11-keymap --no-convert $KEYMAP_SAVED, then restart greetd"
     fi
+    a11y_restore greetd || echo "NOT RESTORED: the accessibility bus of the greeter"
     rm -rf "$WORK"
     [[ -z $MODE_SAVED ]] || guest_ssh sudo chmod "$MODE_SAVED" "$LASTLOG"
     [[ -z $SETTING_WRITTEN ]] || guest_ssh sudo rm -f "$SETTING"
@@ -105,8 +108,9 @@ push_probe() {
     done
 }
 
-# greeter_probe.py sets org.a11y.Status IsEnabled on greetd's bus first, which Sal needs to join it.
-probe() { guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+# Sal joins greetd's accessibility bus once org.a11y.Status IsEnabled is true there, so each probe
+# sets it first (a11y-bus.sh): a restarted greeter starts with it off.
+probe() { a11y_on greetd && guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 
 type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
 

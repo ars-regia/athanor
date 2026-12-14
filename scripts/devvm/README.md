@@ -95,6 +95,12 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   --push-to-vm` add `graphical.target.wants/sshd.service`, a link the image's default `/etc`
   lacks and bootc's merge therefore keeps (ADR-0142 point 3, #1677). The tooling needs SSH;
   the image is not changed for it.
+- `a11y-bus.sh` is sourced by every script that reads a Sal surface over AT-SPI, which joins the
+  accessibility bus only while `org.a11y.Status IsEnabled` is true: `a11y_on [USER]` saves the
+  bus's value once and sets it true, `a11y_restore [USER]` puts it back (nothing saved or the bus
+  gone: nothing to do), and each script calls the second from its exit path. `USER` is the
+  account of the bus (`greetd` for the greeter's); empty is the SSH user. No script of `scripts/devvm` sets the
+  property any other way. A run killed with SIGKILL leaves it true until the guest reboots.
 - `layout-acceptance.sh [stage...]` deploys the stage 1c layout crates from
   `.scratch/shell-rig/bin` (build them with `forge/test/shell/rig.sh build-layout`) and runs
   acceptance item 10 of `doc_shell.md` in the VM's session: the first-session default,
@@ -206,7 +212,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   of the list, the VM's own user among them, are ignored. Orca is not run: the greeter has no
   `athanor-a11y` yet, so `names` reads the cards' accessible names, which Orca would read.
   The list is read from the AT-SPI tree, so it needs the greeter on greetd's accessibility
-  bus, which Sal joins once `org.a11y.Status IsEnabled` is true there: each probe sets it first; the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
+  bus, which Sal joins once `org.a11y.Status IsEnabled` is true there: each probe sets it first (`a11y-bus.sh`, which the cleanup undoes); the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
   `cleanup` removes the accounts and the settings the stages made, and is not part of a run.
 - `default-session-acceptance.sh [stage...]` checks items 9 to 15 and 17 to 19 of
   `doc_session.md` section 5 (revision 4: the own compositor's session as the greeter's
