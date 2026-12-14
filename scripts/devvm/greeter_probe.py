@@ -30,7 +30,8 @@ import subprocess
 import sys
 import time
 
-APP = "os.athanor.Greeter"
+# accesskit_unix names the AT-SPI application after the executable, as the rig's goldens show.
+APP = "athanor-greeter-ui"
 OTHER = "Other user"
 FAILED = "Sign-in failed"
 # How long a screen takes to change after a key.
