@@ -34,6 +34,80 @@ pub enum Source {
     Managed(&'static str),
     /// `GetAll` of each (path, interface), then `PropertiesChanged`.
     Fixed(Vec<(&'static str, &'static str)>),
+    /// `GetAll` of one path's interface, then `PropertiesChanged`, keeping the listed properties
+    /// alone: a reader of one value holds none of the service's others.
+    Only(&'static str, &'static str, &'static [&'static str]),
+}
+
+impl Source {
+    /// The properties of `interface` at `path` the mirror keeps: `None` for an interface it does
+    /// not mirror, and `Some(None)` for all of them.
+    fn kept(&self, path: &str, interface: &str) -> Option<Option<&'static [&'static str]>> {
+        match self {
+            Source::Managed(_) => Some(None),
+            Source::Fixed(list) => list
+                .iter()
+                .any(|(at, name)| *at == path && *name == interface)
+                .then_some(None),
+            Source::Only(at, name, names) => {
+                (*at == path && *name == interface).then_some(Some(*names))
+            }
+        }
+    }
+
+    /// What the mirror keeps of `change`: all of it for a managed tree; for fixed objects, their
+    /// listed interfaces alone, and of an `Only` source its listed properties alone, so that an
+    /// object the service announces elsewhere, as NetworkManager announces its devices and access
+    /// points, or a property no reader needs, is never held.
+    fn keep(&self, change: Change) -> Option<Change> {
+        match change {
+            Change::Properties {
+                path,
+                interface,
+                mut changed,
+                mut invalidated,
+            } => {
+                let names = self.kept(&path, &interface)?;
+                if let Some(names) = names {
+                    retain(&mut changed, names);
+                    invalidated.retain(|name| names.contains(&name.as_str()));
+                }
+                Some(Change::Properties {
+                    path,
+                    interface,
+                    changed,
+                    invalidated,
+                })
+            }
+            Change::Added {
+                path,
+                mut interfaces,
+            } => {
+                interfaces.retain(|interface, props| match self.kept(&path, interface) {
+                    Some(names) => {
+                        if let Some(names) = names {
+                            retain(props, names);
+                        }
+                        true
+                    }
+                    None => false,
+                });
+                (!interfaces.is_empty()).then_some(Change::Added { path, interfaces })
+            }
+            Change::Removed {
+                path,
+                mut interfaces,
+            } => {
+                interfaces.retain(|interface| self.kept(&path, interface).is_some());
+                (!interfaces.is_empty()).then_some(Change::Removed { path, interfaces })
+            }
+        }
+    }
+}
+
+/// Keeps the properties `names` lists.
+fn retain(props: &mut Props, names: &[&str]) {
+    props.retain(|name, _| names.contains(&name.as_str()));
 }
 
 /// The mirrored service as its readers see it.
@@ -128,6 +202,35 @@ async fn run(
     }
 }
 
+/// What `read` makes of each snapshot `source` publishes, published only when it changes, from
+/// `handle`'s runtime, until the mirror or every reader ends: a reader of one value wakes for
+/// that value alone, not for each change of the service's other properties.
+pub fn map<T>(
+    handle: &Handle,
+    mut source: watch::Receiver<Snapshot>,
+    read: impl Fn(&Snapshot) -> T + Send + 'static,
+) -> watch::Receiver<T>
+where
+    T: PartialEq + Send + Sync + 'static,
+{
+    let (tx, rx) = watch::channel(read(&source.borrow()));
+    handle.spawn(async move {
+        loop {
+            tokio::select! {
+                changed = source.changed() => if changed.is_err() { return },
+                () = tx.closed() => return,
+            }
+            let value = read(&source.borrow_and_update());
+            tx.send_if_modified(|shown| {
+                let changed = *shown != value;
+                *shown = value;
+                changed
+            });
+        }
+    });
+    rx
+}
+
 /// A load in flight: each reply with its receive position, or nothing for a call that failed.
 type Load = Pin<Box<dyn Future<Output = Vec<(Sequence, Event)>> + Send>>;
 
@@ -187,7 +290,8 @@ impl Mirror<'_> {
         if sender.is_none() || sender != self.owner.as_deref() {
             return;
         }
-        let Some(change) = props::change(message) else {
+        let Some(change) = props::change(message).and_then(|change| self.source.keep(change))
+        else {
             return;
         };
         if self.load.is_some() {
@@ -219,8 +323,11 @@ impl Mirror<'_> {
                     Event::Interface {
                         path,
                         interface,
-                        props,
+                        mut props,
                     } => {
+                        if let Some(Some(names)) = self.source.kept(path, interface) {
+                            retain(&mut props, names);
+                        }
                         snapshot
                             .objects
                             .entry(path.to_owned())
@@ -248,6 +355,7 @@ fn load(connection: &Connection, name: &str, owner: &str, source: &Source) -> Lo
             .iter()
             .map(|(path, interface)| (*path, Some(*interface)))
             .collect(),
+        Source::Only(path, interface, _) => vec![(*path, Some(*interface))],
     };
     let (connection, owner, name) = (connection.clone(), owner.to_owned(), name.to_owned());
     Box::pin(async move {
@@ -402,6 +510,46 @@ mod tests {
         testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(10)).await;
         testbus::set_level(&server, "/root/a", 11).await;
         testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(11)).await;
+    }
+
+    /// A fixed source holds its listed objects alone: an object the service announces elsewhere,
+    /// as NetworkManager announces its devices and access points, is never kept.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_fixed_source_keeps_no_object_it_does_not_list() {
+        let (_bus, server, client) = testbus::start(NAME).await;
+        testbus::add_object(&server, "/root/a", "Alpha", 10).await;
+        let source = Source::Fixed(vec![("/root/a", testbus::INTERFACE)]);
+        let mut rx = spawn(&Handle::current(), client, NAME, source);
+        testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(10)).await;
+        testbus::announce(&server, "/root/b", 7).await;
+        testbus::add_object(&server, "/root/c", "Gamma", 3).await;
+        testbus::set_level(&server, "/root/c", 4).await;
+        // Signals arrive in order: once the listed object's change shows, the others were read.
+        testbus::set_level(&server, "/root/a", 11).await;
+        let snap = testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(11)).await;
+        assert_eq!(snap.objects.keys().collect::<Vec<_>>(), ["/root/a"]);
+    }
+
+    /// An `Only` source holds its listed properties alone, at the load and at each change.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_only_source_keeps_its_listed_properties_alone() {
+        let (_bus, server, client) = testbus::start(NAME).await;
+        testbus::add_object(&server, "/root/a", "Alpha", 10).await;
+        let source = Source::Only("/root/a", testbus::INTERFACE, &["Level"]);
+        let mut rx = spawn(&Handle::current(), client, NAME, source);
+        let snap = testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(10)).await;
+        let held = |snap: &Snapshot| -> Vec<String> {
+            snap.objects["/root/a"][testbus::INTERFACE]
+                .keys()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(held(&snap), ["Level"], "no Name");
+        testbus::announce(&server, "/root/b", 7).await;
+        testbus::set_level(&server, "/root/a", 11).await;
+        let snap = testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(11)).await;
+        assert_eq!(held(&snap), ["Level"]);
+        assert_eq!(snap.objects.keys().collect::<Vec<_>>(), ["/root/a"]);
     }
 
     #[tokio::test(flavor = "current_thread")]

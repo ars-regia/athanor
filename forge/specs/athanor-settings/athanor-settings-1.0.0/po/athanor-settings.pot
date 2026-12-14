@@ -99,7 +99,7 @@ msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:765
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
-#: ../../../../system/athanor-controls/src/sal/network.rs:1114
+#: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -159,7 +159,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1396
+#: ../../../../system/athanor-controls/src/sal/network.rs:1397
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
@@ -316,6 +316,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
+#: src/pages/accessibility.rs:228
 msgid "Accessibility"
 msgstr ""
 
@@ -521,7 +522,157 @@ msgstr ""
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr ""
 
-#: src/window.rs:62 src/window.rs:293
+#: src/pages/accessibility.rs:75
+msgid "Always show the accessibility menu"
+msgstr ""
+
+#: src/pages/accessibility.rs:76
+msgid "Keep the menu in the bar when no aid is on"
+msgstr ""
+
+#: src/pages/accessibility.rs:78
+msgid "Read the screen aloud"
+msgstr ""
+
+#: src/pages/accessibility.rs:78
+msgid "Screen reader"
+msgstr ""
+
+#: src/pages/accessibility.rs:80
+msgid "Magnifier"
+msgstr ""
+
+#: src/pages/accessibility.rs:81
+msgid "Zoom in and out with Super+= and Super+-"
+msgstr ""
+
+#: src/pages/accessibility.rs:83
+msgid "High contrast"
+msgstr ""
+
+#: src/pages/accessibility.rs:84
+msgid "Nothing moves, blinks or slides"
+msgstr ""
+
+#: src/pages/accessibility.rs:84
+msgid "Reduce motion"
+msgstr ""
+
+#: src/pages/accessibility.rs:86
+msgid "Status shapes"
+msgstr ""
+
+#: src/pages/accessibility.rs:87
+msgid "Show a state with a shape as well as a colour"
+msgstr ""
+
+#: src/pages/accessibility.rs:90
+msgid "On-screen keyboard"
+msgstr ""
+
+#: src/pages/accessibility.rs:91
+msgid "Type with a keyboard on screen"
+msgstr ""
+
+#: src/pages/accessibility.rs:94
+msgid "Sticky keys"
+msgstr ""
+
+#: src/pages/accessibility.rs:95
+msgid "Press the keys of a shortcut one at a time"
+msgstr ""
+
+#: src/pages/accessibility.rs:98
+msgid "Slow keys"
+msgstr ""
+
+#: src/pages/accessibility.rs:99
+msgid "A key types only once it has been held"
+msgstr ""
+
+#: src/pages/accessibility.rs:101
+msgid "Bounce keys"
+msgstr ""
+
+#: src/pages/accessibility.rs:101
+msgid "Ignore a key pressed again at once"
+msgstr ""
+
+#: src/pages/accessibility.rs:191
+msgid "In milliseconds"
+msgstr ""
+
+#: src/pages/accessibility.rs:236
+msgid "Seeing"
+msgstr ""
+
+#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:256
+msgid "Default"
+msgstr ""
+
+#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:258
+msgid "Large"
+msgstr ""
+
+#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:259
+msgid "Larger"
+msgstr ""
+
+#: src/pages/accessibility.rs:247
+msgid "Text size"
+msgstr ""
+
+#: src/pages/accessibility.rs:257
+msgid "Medium"
+msgstr ""
+
+#: src/pages/accessibility.rs:260
+msgid "Largest"
+msgstr ""
+
+#: src/pages/accessibility.rs:265
+msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
+msgstr ""
+
+#: src/pages/accessibility.rs:270
+msgid "Cursor size"
+msgstr ""
+
+#: src/pages/accessibility.rs:280
+msgid "Typing"
+msgstr ""
+
+#: src/pages/accessibility.rs:284
+msgid "Slow keys delay"
+msgstr ""
+
+#: src/pages/accessibility.rs:291
+msgid "Bounce keys delay"
+msgstr ""
+
+#: src/pages/accessibility.rs:296
+msgid "Set on the Keyboard page"
+msgstr ""
+
+#: src/pages/accessibility.rs:297
+#, rust-format
+msgid "{} ms"
+msgstr ""
+
+#: src/pages/accessibility.rs:298
+msgid "Repeat delay"
+msgstr ""
+
+#: src/pages/accessibility.rs:299
+#, rust-format
+msgid "{} per second"
+msgstr ""
+
+#: src/pages/accessibility.rs:300
+msgid "Repeat rate"
+msgstr ""
+
+#: src/window.rs:62 src/window.rs:300
 msgid "Settings"
 msgstr ""
 
@@ -533,14 +684,14 @@ msgstr ""
 msgid "Pages"
 msgstr ""
 
-#: src/window.rs:296 src/window.rs:297
+#: src/window.rs:303 src/window.rs:304
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:303 src/window.rs:304 src/window.rs:308
+#: src/window.rs:310 src/window.rs:311 src/window.rs:315
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:321
+#: src/window.rs:328
 msgid "Groups"
 msgstr ""

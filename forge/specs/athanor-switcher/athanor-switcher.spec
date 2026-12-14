@@ -14,9 +14,9 @@ The window switcher on Alt+Tab, drawn with Athanor's own toolkit, Sal (doc_overv
 section 8). It serves os.athanor.Switcher1, Next and Previous, and shows every window of
 every workspace by its application's icon and its title, in order of most recent use, on
 one card on the output of the window used last; releasing the held modifier activates the
-selected window, with its workspace. It is confined with Landlock at start. Nothing binds
-a key to it yet: athanor-sulphur's binding of Alt+Tab and the preset that enables the unit
-come with the next step (OV28 step 4).
+selected window, with its workspace. It is confined with Landlock at start.
+athanor-sulphur calls it on Alt+Tab and Alt+Shift+Tab (OV28 step 4); the preset that
+enables the unit is still to come.
 
 %prep
 

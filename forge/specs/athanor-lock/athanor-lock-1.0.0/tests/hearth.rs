@@ -121,3 +121,82 @@ fn the_lock_draws_the_wallpapers_hearth() {
         matches(Variant::Dark, "dark", width, height);
     }
 }
+
+/// WCAG's relative luminance of an opaque sRGB colour.
+fn luminance(c: [u8; 4]) -> f32 {
+    let linear = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+}
+
+fn contrast(a: [u8; 4], b: [u8; 4]) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `top` at its alpha over `under`, as the canvas draws it.
+fn over(top: [u8; 4], under: [u8; 4]) -> [u8; 4] {
+    let a = f32::from(top[3]) / 255.0;
+    let mix = |t: u8, u: u8| (f32::from(t) * a + f32::from(u) * (1.0 - a)).round() as u8;
+    [
+        mix(top[0], under[0]),
+        mix(top[1], under[1]),
+        mix(top[2], under[2]),
+        255,
+    ]
+}
+
+/// The accessibility menu's switches in every state, in the colours Sal draws them in
+/// (`Theme::switch_colours`), on every colour the hearth shows behind them, since the card is not
+/// filled (`look::theme`): the knob on its track, off and on, hovered or not, and the outline
+/// around the track, off and on, against the ground. The off track's fill is the card's surface,
+/// its outline the boundary, so it is not a cell. A switch is a control, not a text: its states
+/// hold 3:1 in every variant, as WCAG 1.4.11 asks (#1504's PR 3, criterion 14, maintainer
+/// decision, 2026-12-11; #1890).
+#[test]
+fn the_switch_states_read_on_every_colour_behind_them() {
+    let least = 3.0;
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for variant in [
+        Variant::Light,
+        Variant::Dark,
+        Variant::LightHc,
+        Variant::DarkHc,
+    ] {
+        let t = look::theme(variant);
+        let grounds = look::behind_text(variant);
+        let on_ground = |c: [u8; 4]| {
+            grounds
+                .iter()
+                .map(|g| contrast(over(c, g.0), g.0))
+                .fold(f32::INFINITY, f32::min)
+        };
+        let knob = |active, hovered| {
+            let switch = t.switch_colours(active, hovered);
+            contrast(switch.knob.0, switch.track.0)
+        };
+        let outline = |active| on_ground(t.switch_colours(active, false).outline.0);
+        let cells = [
+            ("knob on track on", knob(true, false)),
+            ("knob on track on hovered", knob(true, true)),
+            ("knob off track off", knob(false, false)),
+            ("knob off track off hovered", knob(false, true)),
+            ("outline off on the ground", outline(false)),
+            ("outline on on the ground", outline(true)),
+        ];
+        for (cell, ratio) in cells {
+            table.push_str(&format!("{variant:?}\t{cell}\t{ratio:.3}\n"));
+            if ratio < least {
+                wrong.push(format!("{variant:?} {cell}: {ratio:.3} under {least}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}

@@ -64,3 +64,33 @@ msgstr "Falsches Passwort"
 
 msgid "Authentication failed, try again"
 msgstr "Authentifizierung fehlgeschlagen, versuchen Sie es erneut"
+
+msgid "Change keyboard layout"
+msgstr "Tastaturbelegung ändern"
+
+msgid "Accessibility"
+msgstr "Barrierefreiheit"
+
+msgid "Screen reader"
+msgstr "Bildschirmleser"
+
+msgid "Large text"
+msgstr "Große Schrift"
+
+msgid "High contrast"
+msgstr "Hoher Kontrast"
+
+msgid "Magnifier"
+msgstr "Bildschirmlupe"
+
+msgid "Battery {level}%"
+msgstr "Akku {level} %"
+
+msgid "Connected"
+msgstr "Verbunden"
+
+msgid "Limited connection"
+msgstr "Eingeschränkte Verbindung"
+
+msgid "Not connected"
+msgstr "Nicht verbunden"

@@ -47,6 +47,16 @@ keys = "Ctrl+Alt+Tab"
 action = "focus_cycle"
 
 [[binding]]
+keys = "Alt+Tab"
+action = "system"
+system = "window_switcher"
+
+[[binding]]
+keys = "Alt+Shift+Tab"
+action = "system"
+system = "window_switcher_previous"
+
+[[binding]]
 keys = "Super+c"
 action = "control_center"
 

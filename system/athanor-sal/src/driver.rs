@@ -7,6 +7,7 @@
 
 mod clipboard;
 mod dialog;
+mod foreign;
 mod layout;
 mod modifiers;
 
@@ -21,7 +22,7 @@ use crate::popup::{
     focused_window, keyboard_after_closed, keyboard_after_leave, Dismiss, GrabSerial, OpenPopup, Tooltip,
     TOOLTIP_PADDING,
 };
-use crate::render::{layout, render, Error};
+use crate::render::{layout, Error};
 use crate::theme::Theme;
 use crate::widget::{Event, Key, Kind, PointerButton, Rect, Ui, WidgetId, WindowButton};
 use dialog::CloseRequest;
@@ -58,7 +59,7 @@ use smithay_client_toolkit::{
     delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
-    registry::{ProvidesRegistryState, RegistryState},
+    registry::{ProvidesRegistryState, RegistryState, SimpleGlobal},
     registry_handlers,
     session_lock::{
         SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
@@ -83,7 +84,7 @@ use smithay_client_toolkit::{
         },
         WaylandSurface,
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -307,6 +308,28 @@ pub trait Application {
         false
     }
 
+    /// A key pressed with Alt or Super held, on the surface the key goes to: an open menu's,
+    /// whichever surface the compositor sends it to, else the one the compositor focused, or
+    /// the topmost dialog that blocks it, as for [`Application::key`]. Named as compositors
+    /// name the keys of their bindings: by the character it gives at the first level of the
+    /// first layout where that is a printable ASCII one, so that a shortcut on a letter works
+    /// whichever layout is active, as Super+Alt+A on the key that types `ф` in a Russian layout
+    /// after a US one, and a dead key that types nothing on its press is named too. Called
+    /// before [`Application::key`]; `true` takes the key,
+    /// which then reaches neither [`Application::key`] nor the widgets. Called once per press,
+    /// never for the repeats of a key held down, so that a shortcut held does not act again at
+    /// the repeat rate; a repeat goes to [`Application::key`] alone. Not called for a key no
+    /// layout gives such a character for, nor before the seat's keymap. The default takes none.
+    fn shortcut(
+        &mut self,
+        _shell: &mut Shell,
+        _surface: SurfaceId,
+        _key: char,
+        _modifiers: KeyModifiers,
+    ) -> bool {
+        false
+    }
+
     /// Runs after each turn of the event loop, once its events are handled: where the
     /// application applies what its own source (see [`run_with`]) changed since.
     fn turn(&mut self, _shell: &mut Shell) {}
@@ -352,8 +375,21 @@ pub trait Application {
     fn finished(&mut self, _shell: &mut Shell) {}
 
     /// The compositor's token for the request [`Shell::request_activation_token`] numbered
-    /// `request`.
+    /// `request`. A token asked for by [`Shell::with_activation_token`] goes to its own closure
+    /// instead, and one that comes after its wait ran out comes here, under a number this
+    /// application was never given.
     fn activation_token(&mut self, _shell: &mut Shell, _request: u64, _token: String) {}
+
+    /// The handle of the window [`Shell::export_window`] exported for the request numbered
+    /// `request`, once the compositor gives it: another client parents its own window to this
+    /// one with it, as a portal's dialog takes `wayland:<handle>` for its parent window. It is
+    /// valid until the window closes.
+    fn exported(&mut self, _shell: &mut Shell, _request: u64, _handle: String) {}
+
+    /// The compositor ended the parent of the dialog `surface` of [`Shell::open_foreign_dialog`]
+    /// (`zxdg_imported_v2.destroyed`): the other client's window closed, or its handle was
+    /// revoked. The dialog stays open, without a parent.
+    fn unparented(&mut self, _shell: &mut Shell, _surface: SurfaceId) {}
 
     /// [`Shell::keyboard_layout`] changed: the compositor switched the layout group, or sent a
     /// keymap that names the active group otherwise.
@@ -382,6 +418,98 @@ pub fn run_window(ui: Ui, app_id: &str, on_event: Handler) -> Result<(), Error> 
     run(Single {
         window: Some((ui, role)),
         on_event,
+    })
+}
+
+/// The driver's state on `conn`, its globals read into `globals`, before any surface opens.
+fn new_app(
+    application: Box<dyn Application>,
+    conn: &Connection,
+    globals: &wayland_client::globals::GlobalList,
+    qh: &QueueHandle<App>,
+    loop_handle: LoopHandle<'static, App>,
+    gpu: bool,
+    actions: Sender<FromBus>,
+) -> Result<App, Error> {
+    // Without the gpu feature the shell has no field for it: read it here, under no cfg.
+    let _ = gpu;
+    let shm = Shm::bind(globals, qh)?;
+    let shell = Shell {
+        conn: conn.clone(),
+        registry: globals.registry().clone(),
+        #[cfg(feature = "gpu")]
+        gpu,
+        qh: qh.clone(),
+        shm: SimpleGlobal::from_bound(shm.wl_shm().clone()),
+        compositor: CompositorState::bind(globals, qh)?,
+        // Each is required only by the surfaces of its role, and refused when one is opened.
+        xdg_shell: XdgShell::bind(globals, qh).ok(),
+        layer_shell: LayerShell::bind(globals, qh).ok(),
+        // Optional: without them, the integer scale of wl_surface.
+        fractional_scale: globals.bind(qh, 1..=1, Scaling).ok(),
+        viewporter: globals.bind(qh, 1..=1, Scaling).ok(),
+        actions,
+        next: 0,
+        surfaces: Vec::new(),
+        popup: None,
+        seat: None,
+        grab: GrabSerial::default(),
+        exit: false,
+        failure: None,
+        first_frames: Vec::new(),
+        outputs: Vec::new(),
+        closing: Vec::new(),
+        closed_popups: Vec::new(),
+        reduced_motion: false,
+        space_code: None,
+        layouts: layout::Layouts::default(),
+        settled: Vec::new(),
+        // Bound as the others; where the compositor withholds it, as athanor-sulphur does from a
+        // client its allow-list does not name, Shell::lock is refused.
+        session_lock_state: SessionLockState::new(globals, qh),
+        session_lock: None,
+        lock_asked: Vec::new(),
+        dialogs: dialog::Dialogs::bind(globals, qh),
+        foreign: foreign::Foreign::bind(globals, qh),
+        handles: Vec::new(),
+        next_export: 0,
+        solids: solid::Solids::bind(globals, qh),
+        blocking: Vec::new(),
+        // Optional: without it, an application this one starts gets no token.
+        activation: ActivationState::bind(globals, qh).ok(),
+        next_token: 0,
+        waiting: Vec::new(),
+        loop_handle: loop_handle.clone(),
+        input_surface: None,
+        keyboard: None,
+    };
+    Ok(App {
+        application,
+        shell,
+        outputs: PerOutput::default(),
+        registry: RegistryState::new(globals),
+        seat: SeatState::new(globals, qh),
+        output: OutputState::new(globals, qh),
+        shm,
+        keyboard_focus: None,
+        window_focus: None,
+        pointer: None,
+        // Optional: without it, the pointer keeps the compositor's cursor.
+        cursor_shape: CursorShapeManager::bind(globals, qh).ok(),
+        cursor_shape_device: None,
+        pointer_seat: None,
+        // Optional: without it, text comes from the keyboard alone.
+        text_input_manager: globals.bind(qh, 1..=1, TextInput).ok(),
+        text_input: None,
+        ime: Ime::default(),
+        loop_handle,
+        modifiers: Modifiers::default(),
+        // Optional: without them, a field copies and pastes nothing.
+        clipboards: clipboard::Clipboards::bind(globals, qh),
+        own_menu: None,
+        pressed_at: None,
+        tooltip: Tooltip::default(),
+        error: None,
     })
 }
 
@@ -418,7 +546,7 @@ fn run_on(
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
-    let mut event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+    let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
     WaylandSource::new(conn.clone(), queue)
         .insert(event_loop.handle())
         .map_err(|e| e.error.to_string())?;
@@ -451,83 +579,32 @@ fn run_on(
         })
         .map_err(|e| e.error.to_string())?;
 
-    let shm = Shm::bind(&globals, &qh)?;
-    let shell = Shell {
-        conn: conn.clone(),
-        registry: globals.registry().clone(),
-        #[cfg(feature = "gpu")]
+    let mut app = new_app(
+        Box::new(application),
+        &conn,
+        &globals,
+        &qh,
+        event_loop.handle(),
         gpu,
-        qh: qh.clone(),
-        pool: SlotPool::new(4096, &shm)?,
-        compositor: CompositorState::bind(&globals, &qh)?,
-        // Each is required only by the surfaces of its role, and refused when one is opened.
-        xdg_shell: XdgShell::bind(&globals, &qh).ok(),
-        layer_shell: LayerShell::bind(&globals, &qh).ok(),
-        // Optional: without them, the integer scale of wl_surface.
-        fractional_scale: globals.bind(&qh, 1..=1, Scaling).ok(),
-        viewporter: globals.bind(&qh, 1..=1, Scaling).ok(),
         actions,
-        next: 0,
-        surfaces: Vec::new(),
-        popup: None,
-        seat: None,
-        grab: GrabSerial::default(),
-        exit: false,
-        failure: None,
-        first_frames: Vec::new(),
-        outputs: Vec::new(),
-        closing: Vec::new(),
-        closed_popups: Vec::new(),
-        reduced_motion: false,
-        layouts: layout::Layouts::default(),
-        settled: Vec::new(),
-        // Bound as the others; where the compositor withholds it, as athanor-sulphur does from a
-        // client its allow-list does not name, Shell::lock is refused.
-        session_lock_state: SessionLockState::new(&globals, &qh),
-        session_lock: None,
-        lock_asked: Vec::new(),
-        dialogs: dialog::Dialogs::bind(&globals, &qh),
-        solids: solid::Solids::bind(&globals, &qh),
-        blocking: Vec::new(),
-        // Optional: without it, an application this one starts gets no token.
-        activation: ActivationState::bind(&globals, &qh).ok(),
-        next_token: 0,
-        input_surface: None,
-    };
-    let mut app = App {
-        application: Box::new(application),
-        shell,
-        outputs: PerOutput::default(),
-        registry: RegistryState::new(&globals),
-        seat: SeatState::new(&globals, &qh),
-        output: OutputState::new(&globals, &qh),
-        shm,
-        keyboard: None,
-        keyboard_focus: None,
-        window_focus: None,
-        pointer: None,
-        // Optional: without it, the pointer keeps the compositor's cursor.
-        cursor_shape: CursorShapeManager::bind(&globals, &qh).ok(),
-        cursor_shape_device: None,
-        pointer_seat: None,
-        // Optional: without it, text comes from the keyboard alone.
-        text_input_manager: globals.bind(&qh, 1..=1, TextInput).ok(),
-        text_input: None,
-        ime: Ime::default(),
-        loop_handle: event_loop.handle(),
-        modifiers: Modifiers::default(),
-        // Optional: without them, a field copies and pastes nothing.
-        clipboards: clipboard::Clipboards::bind(&globals, &qh),
-        own_menu: None,
-        pressed_at: None,
-        tooltip: Tooltip::default(),
-        error: None,
-    };
+    )?;
     for (ui, role) in app.application.start() {
         app.shell.open(ui, role, None)?;
     }
+    run_turns(app, event_loop, &conn)
+}
+
+/// The run's turns on `event_loop`, until the application or an error ends it.
+fn run_turns(
+    mut app: App,
+    mut event_loop: EventLoop<'static, App>,
+    conn: &Connection,
+) -> Result<(), Error> {
     while !app.shell.exit {
-        dispatch(&mut event_loop, &conn, wait(!app.shell.settled.is_empty()), &mut app)?;
+        // A handle a turn asked for again is answered at once, not after the next event.
+        let pending = !app.shell.settled.is_empty() || !app.shell.handles.is_empty();
+        dispatch(&mut event_loop, conn, wait(pending), &mut app)?;
+        app.deliver_handles();
         app.application.turn(&mut app.shell);
         // A lock asked for in this turn has its surfaces before anything is drawn.
         app.open_lock_surfaces();
@@ -638,7 +715,7 @@ pub struct Shell {
     #[cfg(feature = "gpu")]
     gpu: bool,
     qh: QueueHandle<App>,
-    pool: SlotPool,
+    shm: SimpleGlobal<wl_shm::WlShm, 1>,
     compositor: CompositorState,
     xdg_shell: Option<XdgShell>,
     layer_shell: Option<LayerShell>,
@@ -666,6 +743,10 @@ pub struct Shell {
     closed_popups: Vec<OpenPopup<SurfaceId>>,
     /// Whether motions only fade ([`Shell::set_reduced_motion`]).
     reduced_motion: bool,
+    /// The keycode of the Space press that holds a widget, whose release activates it
+    /// ([`Ui::release_key`]): matched by keycode, so that a layout level such as AltGr's
+    /// `nobreakspace` at the release does not matter.
+    space_code: Option<u32>,
     /// The keymap's layout names and the effective group ([`Shell::keyboard_layout`]).
     layouts: layout::Layouts,
     /// The surfaces whose motion ended since [`Application::settled`] last ran.
@@ -678,6 +759,12 @@ pub struct Shell {
     lock_asked: Vec<wl_output::WlOutput>,
     /// The modal dialogs open, each on its window.
     dialogs: dialog::Dialogs,
+    /// xdg-foreign's exporter and importer, each when the compositor offers it.
+    foreign: foreign::Foreign,
+    /// The handles [`Application::exported`] is handed at the start of the next turn, each with
+    /// its request's number, and the number of the next request.
+    handles: Vec<(u64, String)>,
+    next_export: u64,
     /// The solid layer surfaces open ([`Shell::open_solid_layer`]).
     solids: solid::Solids,
     /// The windows a dialog opened on since the driver last ended the pointer's press and hover
@@ -686,9 +773,23 @@ pub struct Shell {
     /// xdg_activation_v1, and the number of the next token asked for.
     activation: Option<ActivationState>,
     next_token: u64,
+    /// The requests of [`Shell::with_activation_token`] the compositor has not answered yet,
+    /// each with what runs with its token.
+    waiting: Vec<(u64, TokenThen)>,
+    /// The driver's event loop, which ends the wait of [`Shell::with_activation_token`].
+    loop_handle: LoopHandle<'static, App>,
     /// The surface of the last press of a button or a key, whose serial `grab` keeps.
     input_surface: Option<SurfaceId>,
+    /// The seat's keyboard, while the seat has one ([`Shell::wl_keyboard`]).
+    keyboard: Option<wl_keyboard::WlKeyboard>,
 }
+
+/// What [`Shell::with_activation_token`] runs with the token the compositor gives.
+type TokenThen = Box<dyn FnOnce(Option<String>)>;
+
+/// How long [`Shell::with_activation_token`] waits for the compositor's token. A compositor
+/// answers at once; one that has not by then is taken never to.
+const TOKEN_WAIT: Duration = Duration::from_secs(1);
 
 impl Shell {
     /// The surface and the serial of the last press of a button or a key, after it ended too:
@@ -733,6 +834,40 @@ impl Shell {
         Some(request)
     }
 
+    /// Asks the compositor for an xdg-activation-v1 token naming the surface and the serial of
+    /// the last press ([`Shell::last_input`]), and runs `then` with it once the compositor
+    /// answers: the token a launch that the press started hands the application it starts, so
+    /// that its window takes the focus (doc_bar.md BR2). Without the global, `then` runs at
+    /// once with `None`, and with `None` too after a second without an answer, so that the
+    /// action still happens, its window without the focus. The compositor decides whether the
+    /// token activates anything.
+    pub fn with_activation_token(&mut self, then: impl FnOnce(Option<String>) + 'static) {
+        let input = self.last_input();
+        let surface = input.map(|(surface, _)| surface);
+        let Some(request) = self.request_activation_token(surface, input.map(|(_, s)| s)) else {
+            return then(None);
+        };
+        self.waiting.push((request, Box::new(then)));
+        let timer = Timer::from_duration(TOKEN_WAIT);
+        let inserted = self
+            .loop_handle
+            .insert_source(timer, move |_, _, app: &mut App| {
+                if let Some(then) = app.shell.take_waiting(request) {
+                    then(None);
+                }
+                TimeoutAction::Drop
+            });
+        if let Err(error) = inserted {
+            self.fail(error.error.to_string().into());
+        }
+    }
+
+    /// What waits for the token of `request`, which no longer waits.
+    fn take_waiting(&mut self, request: u64) -> Option<TokenThen> {
+        let at = self.waiting.iter().position(|(asked, _)| *asked == request)?;
+        Some(self.waiting.remove(at).1)
+    }
+
     /// The surfaces open, in the order they were opened.
     pub fn surfaces(&self) -> impl Iterator<Item = SurfaceId> + '_ {
         self.surfaces.iter().map(|s| s.id)
@@ -755,6 +890,16 @@ impl Shell {
     pub fn report_next_frame(&mut self, id: SurfaceId) {
         if let Some(surface) = self.get_mut(id) {
             surface.report = true;
+        }
+    }
+
+    /// Lets go of a Space held on any surface: its release activates nothing. Where the keys
+    /// may go elsewhere before the release: a key but a modifier or a button pressed, a dialog
+    /// or a menu opened, the release itself.
+    fn drop_space_holds(&mut self) {
+        self.space_code = None;
+        for surface in &mut self.surfaces {
+            surface.ui.space_held = None;
         }
     }
 
@@ -825,9 +970,11 @@ impl Shell {
         let new = layer_change(placed, options, version)?;
         let stretch = stretched(options.anchor);
         let was = (surface.ui.min_width, surface.ui.min_height);
-        // An axis no longer stretched takes its widgets' size again.
+        // An axis still stretched keeps the length configured, whatever widgets are in place; one
+        // no longer stretched takes its widgets' size again.
+        let kept = spanned(was, surface.span);
         let shrink = (surface.stretch.0 && !stretch.0, surface.stretch.1 && !stretch.1);
-        let min = (if shrink.0 { 0.0 } else { was.0 }, if shrink.1 { 0.0 } else { was.1 });
+        let min = (if shrink.0 { 0.0 } else { kept.0 }, if shrink.1 { 0.0 } else { kept.1 });
         layout_at_min(&mut surface.ui, surface.scale, min)?;
         let region = match Self::region(compositor, options.input_region.as_deref()) {
             Ok(region) => region,
@@ -846,6 +993,7 @@ impl Shell {
         layer.set_exclusive_zone(options.exclusive_zone);
         layer.set_keyboard_interactivity(options.keyboard);
         surface.stretch = stretch;
+        surface.span = span_after(surface.span, stretch, (0, 0));
         surface.request_size();
         surface
             .wl_surface()
@@ -1084,6 +1232,7 @@ impl Shell {
             }
         }
         self.dialogs.opened(id, parent);
+        self.drop_space_holds();
         // The parent's menu or tooltip closes, since the parent takes no input, and the
         // pointer's press and hover on it end at the end of the turn.
         if self.popup.is_some_and(|p| p.parent == parent) {
@@ -1260,6 +1409,10 @@ impl Shell {
         match self.adopt(ui, Shown::Popup(popup), fractional, input, (false, false)) {
             Ok(id) => {
                 self.popup = Some(open);
+                // A menu takes the keys: a Space held elsewhere activates nothing at its release.
+                if menu {
+                    self.drop_space_holds();
+                }
                 Ok(id)
             }
             Err(error) => {
@@ -1409,17 +1562,21 @@ impl Shell {
             size,
             stretch,
             fill: (0.0, 0.0),
+            span: (0.0, 0.0),
             layer: None,
             output: None,
             configured: false,
             drawn: false,
             report: false,
             frame_pending: false,
+            frames: Frames::default(),
             redraw: false,
             dirty: false,
             motion: None,
             app_id: String::new(),
             modal: None,
+            export: None,
+            import: None,
         });
         if input_region.is_some() {
             self.set_input_region(id, input_region.as_deref())?;
@@ -1464,7 +1621,7 @@ impl Shell {
         for surface in &mut self.surfaces {
             if surface.dirty {
                 let (first, was_pending) = (!surface.drawn, surface.frame_pending);
-                surface.draw(&mut self.pool, &self.qh)?;
+                surface.draw(&self.shm, &self.qh)?;
                 let after = (surface.drawn, surface.frame_pending);
                 if reported(first, surface.report, was_pending, after) {
                     surface.report = false;
@@ -1474,6 +1631,16 @@ impl Shell {
         }
         Ok(())
     }
+}
+
+/// The pointer moved to (`x`, `y`) on `ui`: the event it raises, and whether the surface must
+/// be drawn again, for an event, the hovered widget changing, a field's selection or a dragged
+/// output following the pointer.
+fn moved(ui: &mut Ui, x: f32, y: f32) -> (Option<Event>, bool) {
+    let (before, selecting) = (ui.hovered(), ui.selecting());
+    let event = ui.pointer_motion(x, y);
+    let redraw = event.is_some() || ui.hovered() != before || selecting || ui.dragging_output();
+    (event, redraw)
 }
 
 /// The height a drop-down's menu may take, in logical pixels: that of `output`, the output of
@@ -1639,6 +1806,29 @@ fn stretched(anchor: Anchor) -> (bool, bool) {
         anchor.contains(Anchor::LEFT | Anchor::RIGHT),
         anchor.contains(Anchor::TOP | Anchor::BOTTOM),
     )
+}
+
+/// A layer surface's widgets' minimum size `min`, with the length configured along each axis it
+/// stretches, `span` ([`Surface::span`]), in its place: along such an axis the surface takes the
+/// length configured, whatever minimum its widgets have. An axis of `span` at 0, not stretched or
+/// not configured yet, keeps `min`.
+fn spanned(min: (f32, f32), span: (f32, f32)) -> (f32, f32) {
+    let axis = |min: f32, span: f32| if span > 0.0 { span } else { min };
+    (axis(min.0, span.0), axis(min.1, span.1))
+}
+
+/// A layer surface's [`Surface::span`] after a configure of `new_size`, with `stretch` the axes
+/// it stretches: along a stretched axis the length configured, or the one it had for a configure
+/// of 0, which leaves the length to the surface; along any other 0. [`Shell::set_layer`] passes
+/// a size of 0, which keeps the length of an axis still stretched and drops that of one no
+/// longer stretched.
+fn span_after(span: (f32, f32), stretch: (bool, bool), new_size: (u32, u32)) -> (f32, f32) {
+    let axis = |span: f32, stretch: bool, new: u32| match (stretch, new) {
+        (false, _) => 0.0,
+        (true, 0) => span,
+        (true, new) => new as f32,
+    };
+    (axis(span.0, stretch.0, new_size.0), axis(span.1, stretch.1, new_size.1))
 }
 
 /// The size a layer surface asks for: its widgets' `size`, and 0 along a `stretch`ed axis,
@@ -1853,6 +2043,10 @@ struct Surface {
     /// 0 along an axis it leaves to the window: kept here, so that a [`Ui`] the application
     /// puts in its place fills it too.
     fill: (f32, f32),
+    /// The length the compositor configured a layer surface along each axis it stretches, 0
+    /// along any other and before the first configure: the minimum size its widgets take, kept
+    /// here, so that a [`Ui`] the application puts in its place takes it too ([`spanned`]).
+    span: (f32, f32),
     /// A layer surface's layer and namespace.
     layer: Option<(Layer, String)>,
     /// The output a layer surface was opened on, when one was named: always for the surfaces of
@@ -1866,6 +2060,8 @@ struct Surface {
     /// A frame is committed and its callback has not come: the next one waits for it, so that
     /// drawing never runs ahead of the compositor, which throttles a covered surface.
     frame_pending: bool,
+    /// The wl_shm buffers vello_cpu draws into, which go with the surface; none for vello_gpu.
+    frames: Frames,
     /// The state changed while a frame was pending: the callback draws it.
     redraw: bool,
     /// The widgets changed since the last draw.
@@ -1876,6 +2072,11 @@ struct Surface {
     app_id: String,
     /// A dialog's `xdg_dialog_v1`, when the compositor offers the global.
     modal: Option<dialog::XdgDialogV1>,
+    /// A window's export, once [`Shell::export_window`] asked for one.
+    export: Option<foreign::Export>,
+    /// The parent a dialog of [`Shell::open_foreign_dialog`] imported, until the compositor
+    /// ends it.
+    import: Option<foreign::ZxdgImportedV2>,
 }
 
 impl Drop for Surface {
@@ -1886,6 +2087,12 @@ impl Drop for Surface {
         // Before the toplevel, which the fields drop after this.
         if let Some(modal) = self.modal.take() {
             modal.destroy();
+        }
+        if let Some(export) = self.export.take() {
+            export.exported.destroy();
+        }
+        if let Some(import) = self.import.take() {
+            import.destroy();
         }
         // Before the wl_surface, which the fields drop after this.
         if let Some((scale, viewport)) = self.fractional.take() {
@@ -1913,9 +2120,15 @@ impl Surface {
         leave(&mut a11y, &initial, &mut self.ui, scale, self.window_focused);
     }
 
-    fn draw(&mut self, pool: &mut SlotPool, qh: &QueueHandle<App>) -> Result<(), Error> {
+    fn draw(
+        &mut self,
+        shm: &SimpleGlobal<wl_shm::WlShm, 1>,
+        qh: &QueueHandle<App>,
+    ) -> Result<(), Error> {
         self.dirty = false;
         self.ui.configured = filled(&self.ui, self.fill);
+        let min = (self.ui.min_width, self.ui.min_height);
+        (self.ui.min_width, self.ui.min_height) = spanned(min, self.span);
         if !self.configured {
             return Ok(());
         }
@@ -1927,6 +2140,14 @@ impl Surface {
             self.redraw = true;
             return Ok(());
         }
+        let size = layout(&mut self.ui, self.scale)?;
+        if !self.frames.ready(size) {
+            // The compositor holds both buffers of this size: the release of either wakes
+            // the loop, which draws the surface, still dirty, then (LP15: no third buffer).
+            self.publish_tree();
+            self.dirty = true;
+            return Ok(());
+        }
         self.redraw = false;
         self.frame_pending = true;
         let surface = self.wl_surface().clone();
@@ -1934,7 +2155,6 @@ impl Surface {
         surface.frame(qh, FrameCallbackData(surface.clone()));
         #[cfg(feature = "gpu")]
         if self.gpu.is_some() {
-            layout(&mut self.ui, self.scale)?;
             self.place();
             // Presenting commits the surface, with the state placed here.
             if let Some(gpu) = &mut self.gpu {
@@ -1948,7 +2168,6 @@ impl Surface {
             self.publish_tree();
             return Ok(());
         }
-        let pixmap = render(&mut self.ui, self.scale)?;
         // ext-session-lock-v1 ends the client that commits another size than the configured one.
         if matches!(self.shown, Shown::Lock(_)) && logical_size(&self.ui) != self.size {
             return Err(format!(
@@ -1958,20 +2177,12 @@ impl Surface {
             )
             .into());
         }
-        let (w, h) = (i32::from(pixmap.width()), i32::from(pixmap.height()));
-        let (buffer, canvas) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
-        // vello_cpu writes premultiplied RGBA bytes; ARGB8888 is BGRA in memory.
-        for (dst, src) in canvas
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(pixmap.data_as_u8_slice().as_chunks::<4>().0)
-        {
-            *dst = [src[2], src[1], src[0], src[3]];
-        }
-        self.place();
+        let (w, h) = (i32::from(size.0), i32::from(size.1));
+        let (buffer, canvas) = self.frames.free(shm, w, h)?;
+        frames::paint(&mut self.ui, self.scale, size, canvas)?;
         surface.damage_buffer(0, 0, w, h);
         buffer.attach_to(&surface)?;
+        self.place();
         surface.commit();
         self.drawn = true;
         self.publish_tree();
@@ -2458,7 +2669,6 @@ struct App {
     seat: SeatState,
     output: OutputState,
     shm: Shm,
-    keyboard: Option<wl_keyboard::WlKeyboard>,
     /// The surface that has the keyboard.
     keyboard_focus: Option<SurfaceId>,
     /// The surface whose accessibility adapter is the focused window.
@@ -2956,11 +3166,9 @@ impl App {
         let Some(surface) = self.shell.get_mut(id) else {
             return;
         };
-        let (before, selecting) = (surface.ui.hovered(), surface.ui.selecting());
-        let event = surface.ui.pointer_motion(x, y);
-        let hovered = surface.ui.hovered();
-        let target = hovered.filter(|&w| surface.ui.tooltip(w).is_some());
-        if event.is_some() || hovered != before || selecting {
+        let (event, redraw) = moved(&mut surface.ui, x, y);
+        let target = surface.ui.hovered().filter(|&w| surface.ui.tooltip(w).is_some());
+        if redraw {
             self.changed(id, event);
         }
         self.point_tooltip(target.map(|w| (id, w)));
@@ -2969,6 +3177,7 @@ impl App {
     /// A button pressed on `id`. A press outside the open menu closes it and goes no further,
     /// as with GTK's popovers; a press on a window's title bar outside its buttons moves it.
     fn pointer_pressed(&mut self, id: SurfaceId, (x, y): (f32, f32), button: u32, serial: u32) {
+        self.shell.drop_space_holds();
         self.shell.grab.pressed(serial);
         self.shell.input_surface = Some(id);
         self.hide_tooltip();
@@ -3118,9 +3327,36 @@ impl App {
         }
     }
 
+    /// Space released with `serial`: the surface the keys go to activates the widget it was
+    /// pressed on ([`Ui::release_key`]), with the release's serial, the latest of the keyboard,
+    /// for a popup the activation opens.
+    fn space_released(&mut self, serial: u32) {
+        let held = self
+            .key_receiver()
+            .filter(|&id| self.shell.ui(id).is_some_and(|ui| ui.space_held.is_some()));
+        if let Some(id) = held {
+            self.shell.grab.key(Some(serial));
+            let event = self
+                .shell
+                .get_mut(id)
+                .and_then(|surface| surface.ui.release_key(Key::Text(" ".into())));
+            // An activation may raise no event and still change the widgets, as a shortcut
+            // capture that starts recording or a submenu that slides in.
+            self.changed(id, event);
+            self.shell.grab.key(None);
+        }
+        self.shell.drop_space_holds();
+    }
+
     /// A key pressed, or `repeat`ed as it is held down: a repeat fires no accelerator, which
     /// acts once per press.
     fn key(&mut self, event: KeyEvent, repeat: bool) {
+        // Any key pressed but a modifier lets go of a Space held, whoever takes the key; Space
+        // holds again below if a widget takes it.
+        if lets_go_of_space(event.keysym) {
+            self.shell.drop_space_holds();
+        }
+        let code = event.raw_code;
         if self.record(&event, true) {
             return;
         }
@@ -3144,6 +3380,30 @@ impl App {
                 None => None,
             },
         };
+        // Before a key that types nothing is dropped: a dead key, such as `'` of US-Intl, types
+        // nothing on its press and is still a shortcut's key. Once per press: a shortcut held
+        // does not act again at the repeat rate. The surface is the one the key goes to.
+        let latin = (!repeat && (self.modifiers.alt || self.modifiers.logo))
+            .then(|| self.shell.layouts.latin(event.raw_code))
+            .flatten();
+        if let (Some(latin), Some(id)) = (latin, self.key_receiver()) {
+            if self.shell.get_mut(id).is_some()
+                && self
+                    .application
+                    .shortcut(&mut self.shell, id, latin, modifiers)
+            {
+                self.hide_tooltip();
+                // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
+                if let Some(ui) = self.shell.ui_mut(id) {
+                    ui.quiet_focus = None;
+                }
+                self.changed(id, None);
+                if let Some(ref mut k) = key {
+                    forget(k);
+                }
+                return;
+            }
+        }
         if key.is_none() && accel.is_none() {
             return;
         }
@@ -3196,8 +3456,10 @@ impl App {
         let accel = accel.filter(|_| !repeat);
         let before = surface.ui.focus();
         let event = surface.ui.press_key(key, accel);
+        let held = surface.ui.space_held.is_some();
         let after = surface.ui.focus();
         let tip = after.filter(|&w| surface.ui.tooltip(w).is_some());
+        self.shell.space_code = held.then_some(code);
         self.changed(id, event);
         // The keyboard focus shows its widget's tooltip as the pointer does.
         if after != before {
@@ -3360,14 +3622,11 @@ impl LayerShellHandler for App {
             return;
         };
         // Along a stretched axis the surface takes the size configured; along any other it
-        // keeps its widgets' size whatever the compositor suggests.
-        let (width, height) = configure.new_size;
-        if surface.stretch.0 && width > 0 {
-            surface.ui.min_width = width as f32;
-        }
-        if surface.stretch.1 && height > 0 {
-            surface.ui.min_height = height as f32;
-        }
+        // keeps its widgets' size whatever the compositor suggests. The surface keeps the size,
+        // which each draw gives its widgets again: the application may replace them.
+        surface.span = span_after(surface.span, surface.stretch, configure.new_size);
+        let min = (surface.ui.min_width, surface.ui.min_height);
+        (surface.ui.min_width, surface.ui.min_height) = spanned(min, surface.span);
         surface.configured = true;
         let id = surface.id;
         self.changed(id, None);
@@ -3528,7 +3787,7 @@ impl SeatHandler for App {
         self.shell.seat = Some(seat.clone());
         self.clipboards.seat(qh, &seat);
         let result: Result<(), Error> = match capability {
-            Capability::Keyboard if self.keyboard.is_none() => {
+            Capability::Keyboard if self.shell.keyboard.is_none() => {
                 if let (Some(manager), None) = (&self.text_input_manager, &self.text_input) {
                     self.text_input = Some(manager.get_text_input(&seat, qh, TextInput));
                 }
@@ -3540,7 +3799,7 @@ impl SeatHandler for App {
                         self.loop_handle.clone(),
                         Box::new(|app: &mut App, _, event| app.repeat(event)),
                     )
-                    .map(|k| self.keyboard = Some(k))
+                    .map(|k| self.shell.keyboard = Some(k))
                     .map_err(Into::into)
             }
             Capability::Pointer if self.pointer.is_none() => {
@@ -3572,7 +3831,7 @@ impl SeatHandler for App {
     ) {
         match capability {
             Capability::Keyboard => {
-                if let Some(keyboard) = self.keyboard.take() {
+                if let Some(keyboard) = self.shell.keyboard.take() {
                     keyboard.release();
                 }
                 // No leave follows a released keyboard: the surface that had it loses it here.
@@ -3663,10 +3922,12 @@ impl KeyboardHandler for App {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
-        self.record(&event, false);
+        if !self.record(&event, false) && self.shell.space_code == Some(event.raw_code) {
+            self.space_released(serial);
+        }
     }
 
     fn update_modifiers(
@@ -3827,8 +4088,12 @@ impl TokenHandler for App {
     type RequestUdata = u64;
 
     fn new_token(&mut self, token: String, data: &RequestData<u64>) {
-        self.application
-            .activation_token(&mut self.shell, data.udata, token);
+        match self.shell.take_waiting(data.udata) {
+            Some(then) => then(Some(token)),
+            None => self
+                .application
+                .activation_token(&mut self.shell, data.udata, token),
+        }
     }
 }
 
@@ -3854,7 +4119,7 @@ fn by_id<T>(items: &[T], id: SurfaceId, id_of: impl Fn(&T) -> SurfaceId) -> Opti
 
 /// The longest token, in bytes, that xdg_activation_v1.activate carries.
 // Header 8, length 4, token, NUL and padding to 4, surface 4: at most the 4096 bytes of a message.
-const MAX_TOKEN_LEN: usize = 4096 - 8 - 4 - 4 - 1;
+pub const MAX_TOKEN_LEN: usize = 4096 - 8 - 4 - 4 - 1;
 
 /// Asks `activation` to raise `surface` with `token`: whether there were both to ask with and
 /// a token the request can carry. The request sends the token as a C string, and its
@@ -3910,10 +4175,17 @@ fn named_key(keysym: Keysym, ctrl: bool, shift: bool) -> Option<Key> {
     })
 }
 
+/// Whether a key pressed while Space is held cancels Space's activation at its release: any key
+/// but a modifier, as GTK has it, so that Shift, Ctrl, Alt, Caps Lock or Super pressed meanwhile
+/// leaves the activation armed.
+fn lets_go_of_space(keysym: Keysym) -> bool {
+    !keysym.is_modifier_key()
+}
+
 /// Whether a key held down acts only at its press, not as it repeats: Enter outside a text
-/// area and Space outside a field, which activate, Ctrl+C, Ctrl+X and Ctrl+V, which copy, cut
-/// and paste once per press, the Menu key and F10, which open a context menu, and Escape, which
-/// closes it.
+/// area and Space outside a field, which activate (Space at its release), Ctrl+C, Ctrl+X and
+/// Ctrl+V, which copy, cut and paste once per press, the Menu key and F10, which open a context
+/// menu, and Escape, which closes it.
 fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> bool {
     match keysym {
         Keysym::Return | Keysym::KP_Enter => !in_area,
@@ -3951,13 +4223,45 @@ fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
     }
 }
 
+mod frames;
 mod globals;
 mod solid;
+
+use frames::Frames;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::widget::Priority;
+
+    /// A motion during a drag of an output draws the surface again, so that the output follows
+    /// the pointer on screen; the drag raises no event until the release (doc_settings.md SL7).
+    #[test]
+    fn a_motion_during_an_output_drag_redraws() {
+        use crate::{ArrangementText, OutputRect, PointerButton};
+        let mut ui = Ui::new("Displays", Theme::default(), false);
+        let outputs = [("1", 0), ("2", 1920)].map(|(label, x)| OutputRect {
+            label: label.to_owned(),
+            x,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        });
+        let Some(id) =
+            ui.output_arrangement(Ui::ROOT, "Arrangement", &outputs, &ArrangementText::default())
+        else {
+            panic!("the arrangement was refused");
+        };
+        ui.layout();
+        let Some(&output) = ui.widget(id).children.get(1) else {
+            panic!("no second output");
+        };
+        let r = ui.widget(output).rect;
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        assert_eq!(ui.pointer_press(x, y, PointerButton::Primary), None);
+        assert_eq!(moved(&mut ui, x - 30.0, y + 10.0), (None, true), "past the threshold");
+        assert_eq!(moved(&mut ui, x - 40.0, y + 10.0), (None, true), "and on");
+    }
 
     /// An output withdrawn gives its info once, for one `output_left`, and the others stay.
     #[test]
@@ -4348,6 +4652,41 @@ mod tests {
         assert!(once_per_press(Keysym::Escape, false, false, false));
     }
 
+    /// Space down, Shift down, Space up activates, as with GTK: a modifier pressed while Space
+    /// is held keeps the activation armed, and reaches no widget that would cancel it; any
+    /// other key cancels it.
+    #[test]
+    fn a_modifier_pressed_while_space_is_held_keeps_its_activation() {
+        let mut ui = Ui::new("Space", Theme::default(), false);
+        let button = ui.add(Ui::ROOT, Kind::Button("Button".into()));
+        ui.layout();
+        ui.set_focus(Some(button));
+        let modifiers = [
+            Keysym::Shift_L,
+            Keysym::Shift_R,
+            Keysym::Control_L,
+            Keysym::Alt_L,
+            Keysym::Caps_Lock,
+            Keysym::Super_L,
+            Keysym::ISO_Level3_Shift,
+        ];
+        for modifier in modifiers {
+            assert_eq!(ui.key(Key::Text(" ".into())), None, "Space down");
+            assert!(!lets_go_of_space(modifier), "{modifier:?} down");
+            // `App::key` gives a modifier to no widget: it names no key and no accelerator.
+            assert_eq!(named_key(modifier, false, true), None, "{modifier:?}");
+            assert_eq!(crate::accelerator::key_from_keysym(modifier), None, "{modifier:?}");
+            assert_eq!(
+                ui.release_key(Key::Text(" ".into())),
+                Some(Event::Clicked(button)),
+                "Space up after {modifier:?}"
+            );
+        }
+        for key in [Keysym::a, Keysym::Tab, Keysym::Escape, Keysym::Return, Keysym::space] {
+            assert!(lets_go_of_space(key), "{key:?}");
+        }
+    }
+
     #[test]
     fn the_renderer_variable_falls_back_to_its_old_name() {
         let gpu = || Some(std::ffi::OsString::from("gpu"));
@@ -4416,6 +4755,60 @@ mod tests {
             assert_eq!(requested(logical_size(&ui), all), (0, 0));
         }
         Ok(())
+    }
+
+    /// athanor-wallpaper's `show` puts new widgets in place of a configured surface's: they take
+    /// the size the surface keeps, not a 1×1 buffer the compositor's clear colour shows around.
+    #[test]
+    fn a_layer_surface_keeps_the_size_configured_for_new_widgets() -> Result<(), Error> {
+        let picture = |min: (f32, f32)| -> Result<Ui, Error> {
+            let theme = Theme {
+                margin: 0.0,
+                ..Theme::default()
+            };
+            let mut ui = Ui::new("Wallpaper", theme, false);
+            ui.picture(Ui::ROOT, crate::Image::from_rgba8(1, 1, vec![0, 0, 0, 255])?, "");
+            (ui.min_width, ui.min_height) = min;
+            Ok(ui)
+        };
+        let mut own = picture((0.0, 0.0))?;
+        layout(&mut own, 1.0)?;
+        let own = logical_size(&own);
+        // On all four edges, then across the output only, as `configure` keeps the span; the
+        // new widgets' own minimum, 1×1 or larger than the output, gives way along a stretched
+        // axis and holds along the other.
+        let cases = [
+            ((1280.0, 800.0), (1.0, 1.0), (1280, 800)),
+            ((1280.0, 800.0), (1920.0, 1080.0), (1280, 800)),
+            ((1280.0, 0.0), (1.0, 1.0), (1280, own.1.max(1))),
+            ((1280.0, 0.0), (1920.0, 300.0), (1280, 300)),
+        ];
+        for (span, min, size) in cases {
+            let mut ui = picture(min)?;
+            (ui.min_width, ui.min_height) = spanned((ui.min_width, ui.min_height), span);
+            layout(&mut ui, 1.5)?;
+            assert_eq!(logical_size(&ui), size, "span {span:?}, minimum {min:?}");
+        }
+        Ok(())
+    }
+
+    /// The span `configure` and `set_layer` keep, along each axis.
+    #[test]
+    fn a_layer_surface_keeps_the_length_configured_along_the_axes_it_stretches() {
+        let (all, across, none) = ((true, true), (true, false), (false, false));
+        // A configure gives a stretched axis its length, and none to an axis not stretched.
+        assert_eq!(span_after((0.0, 0.0), all, (1280, 800)), (1280.0, 800.0));
+        assert_eq!(span_after((0.0, 0.0), across, (1280, 40)), (1280.0, 0.0));
+        // A configure of 0 leaves the length to the surface: the one it had stays.
+        assert_eq!(span_after((1280.0, 800.0), all, (0, 0)), (1280.0, 800.0));
+        assert_eq!(span_after((1280.0, 800.0), all, (1920, 0)), (1920.0, 800.0));
+        // `set_layer` to an anchor that no longer stretches an axis drops its length...
+        assert_eq!(span_after((1280.0, 800.0), across, (0, 0)), (1280.0, 0.0));
+        assert_eq!(span_after((1280.0, 800.0), none, (0, 0)), (0.0, 0.0));
+        // ...and stretching it again takes the length of the next configure, not the old one.
+        let again = span_after((1280.0, 0.0), all, (0, 0));
+        assert_eq!(again, (1280.0, 0.0));
+        assert_eq!(span_after(again, all, (1280, 720)), (1280.0, 720.0));
     }
 
     #[test]
@@ -5182,16 +5575,16 @@ mod tests {
     use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 
     /// A request a client sent: its object, its opcode and its arguments, as on the wire.
-    type Request = (u32, u16, Vec<u8>);
+    pub(super) type Request = (u32, u16, Vec<u8>);
 
     /// The word at `at` of a message's arguments.
-    fn word(args: &[u8], at: usize) -> Option<u32> {
+    pub(super) fn word(args: &[u8], at: usize) -> Option<u32> {
         let bytes = args.get(at..at.checked_add(4)?)?;
         Some(u32::from_ne_bytes(bytes.try_into().ok()?))
     }
 
     /// `text` as a Wayland string argument: its length with the NUL, then its bytes, padded.
-    fn string(text: &str) -> Vec<u8> {
+    pub(super) fn string(text: &str) -> Vec<u8> {
         let mut out = (text.len() as u32 + 1).to_ne_bytes().to_vec();
         out.extend_from_slice(text.as_bytes());
         out.resize((out.len() + 1).next_multiple_of(4), 0);
@@ -5199,7 +5592,7 @@ mod tests {
     }
 
     /// A message to `object`, as the compositor sends one.
-    fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
+    pub(super) fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
         let mut out = object.to_ne_bytes().to_vec();
         let size = 8 + args.len() as u32;
         out.extend_from_slice(&((size << 16) | u32::from(opcode)).to_ne_bytes());
@@ -5216,15 +5609,31 @@ mod tests {
     }
 
     /// A compositor on `server` that offers `globals`, each an interface and its version,
-    /// answers each wl_display.sync, and returns the requests it read once the client closed
-    /// the connection: closing it any earlier would fail a flush the client still makes.
-    fn compositor(
+    /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away once the
+    /// client has asked for it, answers each xdg-activation token request with `token-<n>`,
+    /// `n` counting from 0, and returns the requests it read once the client closed the
+    /// connection: closing it any earlier would fail a flush the client still makes.
+    pub(super) fn compositor(
+        server: UnixStream,
+        globals: &'static [(&'static str, u32)],
+    ) -> std::thread::JoinHandle<std::io::Result<Vec<Request>>> {
+        compositor_answering(server, globals, true)
+    }
+
+    /// [`compositor`], which answers no token request unless `answer` says so.
+    fn compositor_answering(
         mut server: UnixStream,
         globals: &'static [(&'static str, u32)],
+        answer: bool,
     ) -> std::thread::JoinHandle<std::io::Result<Vec<Request>>> {
         std::thread::spawn(move || {
             let mut requests = Vec::new();
             let mut registry = 0;
+            let mut seat = 0;
+            let mut activation = 0;
+            let mut tokens = Vec::new();
+            let mut answered = 0;
+            let (mut exporter, mut importer, mut exports) = (0, 0, 0);
             loop {
                 let mut header = [0; 8];
                 match server.read_exact(&mut header) {
@@ -5262,6 +5671,68 @@ mod tests {
                     (object, 0) if object == registry && args.get(8..15) == Some(b"wl_shm\0") => {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         server.write_all(&message(id.unwrap_or(0), 0, &0u32.to_ne_bytes()))?;
+                    }
+                    // wl_registry.bind of wl_seat: the seat's id, the last word, and a seat that
+                    // has a keyboard (wl_seat.capabilities).
+                    (object, 0) if object == registry && args.get(8..16) == Some(b"wl_seat\0") => {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        seat = id.unwrap_or(0);
+                        server.write_all(&message(seat, 0, &KEYBOARD.to_ne_bytes()))?;
+                    }
+                    // wl_seat.get_keyboard: a press of KEY on the new keyboard (wl_keyboard.key),
+                    // then a seat that has lost its keyboard, in one write.
+                    (object, 1) if seat != 0 && object == seat => {
+                        let key: Vec<u8> = [1u32, 0, KEY, 1]
+                            .iter()
+                            .flat_map(|w| w.to_ne_bytes())
+                            .collect();
+                        let mut out = message(new_id, 3, &key);
+                        out.extend(message(seat, 0, &0u32.to_ne_bytes()));
+                        server.write_all(&out)?;
+                    }
+                    // wl_registry.bind of xdg_activation_v1: its id, the last word.
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..26) == Some(b"xdg_activation_v1\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        activation = id.unwrap_or(0);
+                    }
+                    // wl_registry.bind of zxdg_exporter_v2 or zxdg_importer_v2: its id, the last
+                    // word.
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..25) == Some(b"zxdg_exporter_v2\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        exporter = id.unwrap_or(0);
+                    }
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..25) == Some(b"zxdg_importer_v2\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        importer = id.unwrap_or(0);
+                    }
+                    // zxdg_exporter_v2.export_toplevel: zxdg_exported_v2.handle, `handle-<n>`.
+                    (object, 1) if exporter != 0 && object == exporter => {
+                        let handle = string(&format!("handle-{exports}"));
+                        exports += 1;
+                        server.write_all(&message(new_id, 0, &handle))?;
+                    }
+                    // zxdg_importer_v2.import_toplevel: no toplevel has the handle, so the
+                    // import ends at once (zxdg_imported_v2.destroyed).
+                    (object, 1) if importer != 0 && object == importer => {
+                        server.write_all(&message(new_id, 0, &[]))?;
+                    }
+                    // xdg_activation_v1.get_activation_token: a token request, answered at its
+                    // commit.
+                    (object, 1) if activation != 0 && object == activation => tokens.push(new_id),
+                    // xdg_activation_token_v1.commit: xdg_activation_token_v1.done.
+                    (object, 3) if answer && tokens.contains(&object) => {
+                        let token = string(&format!("token-{answered}"));
+                        answered += 1;
+                        server.write_all(&message(object, 0, &token))?;
                     }
                     _ => {}
                 }
@@ -5430,6 +5901,539 @@ mod tests {
         let zero = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 0..=0, ());
         assert!(matches!(zero, Err(BindError::UnsupportedVersion)), "{zero:?}");
         drop((qh, queue, registry, event_loop, conn));
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// The key the fake compositor presses on every keyboard it makes.
+    const KEY: u32 = 30;
+
+    /// The keyboard bit of wl_seat.capability.
+    const KEYBOARD: u32 = 2;
+
+    /// The driver's own state for the seat's keyboard: the keys it read.
+    #[derive(Default)]
+    struct Keys(Vec<u32>);
+
+    impl wayland_client::Dispatch<wl_keyboard::WlKeyboard, ()> for Keys {
+        fn event(
+            state: &mut Self,
+            _: &wl_keyboard::WlKeyboard,
+            event: wl_keyboard::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let wl_keyboard::Event::Key { key, .. } = event {
+                state.0.push(key);
+            }
+        }
+    }
+
+    impl wayland_client::Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListContents>
+        for Keys
+    {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &wayland_client::globals::GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    wayland_client::delegate_noop!(Keys: ignore wl_seat::WlSeat);
+
+    /// An application that opens nothing.
+    struct Idle;
+
+    impl Application for Idle {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+    }
+
+    /// #1504: [`Shell::wl_keyboard`] of the driver's own state follows the seat: `None` before
+    /// the seat has a keyboard, the driver's keyboard once it has one, `None` again once the
+    /// seat loses it.
+    #[test]
+    fn the_shell_hands_the_keyboard_the_seat_has() -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        // wl_seat 3 or later, so that the keyboard the driver releases knows wl_keyboard.release.
+        let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("wl_seat", 7)];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        assert_eq!(app.shell.wl_keyboard(), None, "no keyboard before the seat has one");
+        // The seat bound, and its capabilities: the driver asks for the keyboard.
+        queue.roundtrip(&mut app)?;
+        let keyboard = app.shell.wl_keyboard();
+        assert!(keyboard.is_some(), "the seat's keyboard once it has one");
+        assert_eq!(keyboard, app.shell.wl_keyboard(), "the same keyboard each time");
+        // A key, then capabilities without the keyboard: the driver releases it.
+        queue.roundtrip(&mut app)?;
+        assert_eq!(app.shell.wl_keyboard(), None, "none once the seat lost it");
+        drop((keyboard, app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// An application that records the tokens [`Application::activation_token`] is handed.
+    struct Tokens(std::rc::Rc<std::cell::RefCell<Vec<(u64, String)>>>);
+
+    impl Application for Tokens {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+
+        fn activation_token(&mut self, _: &mut Shell, request: u64, token: String) {
+            self.0.borrow_mut().push((request, token));
+        }
+    }
+
+    /// The globals the driver needs, and xdg_activation_v1.
+    const TOKENS: &[(&str, u32)] = &[
+        ("wl_compositor", 4),
+        ("wl_shm", 1),
+        ("xdg_activation_v1", 1),
+    ];
+
+    /// Runs `act` on the driver's state, its queue and its event loop, on a [`compositor`] that
+    /// offers `offered` and answers token requests when `answer` says so, with a [`Tokens`]
+    /// application: what it was handed.
+    fn tokens_on(
+        offered: &'static [(&'static str, u32)],
+        answer: bool,
+        act: impl FnOnce(
+            &mut App,
+            &mut wayland_client::EventQueue<App>,
+            &mut EventLoop<'static, App>,
+        ) -> Result<(), Error>,
+    ) -> Result<Vec<(u64, String)>, Error> {
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor_answering(server, offered, answer);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let mut event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let handed = std::rc::Rc::default();
+        let tokens = Tokens(std::rc::Rc::clone(&handed));
+        let mut app = new_app(
+            Box::new(tokens),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        act(&mut app, &mut queue, &mut event_loop)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(handed.take())
+    }
+
+    /// The tokens a [`Shell::with_activation_token`] closure is given, in order.
+    type Given = std::rc::Rc<std::cell::RefCell<Vec<Option<String>>>>;
+
+    /// #1878: the token asked for by [`Shell::with_activation_token`] goes to its closure once
+    /// the compositor answers, and the token of [`Shell::request_activation_token`] to
+    /// [`Application::activation_token`], under its number.
+    #[test]
+    fn an_answered_token_goes_to_its_closure_and_the_applications_to_it() -> Result<(), Error> {
+        let given = Given::default();
+        let handed = tokens_on(TOKENS, true, |app, queue, _| {
+            let into = std::rc::Rc::clone(&given);
+            app.shell
+                .with_activation_token(move |token| into.borrow_mut().push(token));
+            let request = app.shell.request_activation_token(None, None);
+            assert_eq!(request, Some(1), "the second request asked for");
+            assert!(given.borrow().is_empty(), "nothing before the compositor answers");
+            queue.roundtrip(app)?;
+            assert!(app.shell.waiting.is_empty(), "nothing waits once answered");
+            Ok(())
+        })?;
+        assert_eq!(*given.borrow(), [Some("token-0".to_owned())]);
+        assert_eq!(handed, [(1, "token-1".to_owned())]);
+        Ok(())
+    }
+
+    /// #1878: a compositor that never answers still lets the action happen, without a token,
+    /// once [`TOKEN_WAIT`] has passed, and leaves nothing waiting.
+    #[test]
+    fn an_unanswered_token_lets_the_action_go_on_without_one() -> Result<(), Error> {
+        let given = Given::default();
+        let handed = tokens_on(TOKENS, false, |app, queue, event_loop| {
+            let into = std::rc::Rc::clone(&given);
+            app.shell
+                .with_activation_token(move |token| into.borrow_mut().push(token));
+            queue.roundtrip(app)?;
+            assert!(given.borrow().is_empty(), "nothing before the wait runs out");
+            let start = Instant::now();
+            while given.borrow().is_empty() && start.elapsed() < TOKEN_WAIT * 5 {
+                event_loop.dispatch(Some(Duration::from_millis(50)), app)?;
+            }
+            assert!(start.elapsed() >= TOKEN_WAIT / 2, "not before the wait");
+            assert!(app.shell.waiting.is_empty(), "nothing waits once the wait ran out");
+            Ok(())
+        })?;
+        assert_eq!(*given.borrow(), [None]);
+        assert!(handed.is_empty());
+        Ok(())
+    }
+
+    /// #1878: without xdg_activation_v1 the closure runs at once, without a token.
+    #[test]
+    fn without_the_activation_global_the_action_runs_at_once() -> Result<(), Error> {
+        let given = Given::default();
+        tokens_on(&[("wl_compositor", 4), ("wl_shm", 1)], true, |app, queue, _| {
+            let into = std::rc::Rc::clone(&given);
+            app.shell
+                .with_activation_token(move |token| into.borrow_mut().push(token));
+            assert_eq!(*given.borrow(), [None]);
+            assert!(app.shell.waiting.is_empty());
+            // Read what the compositor sent, which a close would otherwise reset.
+            queue.roundtrip(app)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// What the token of a [`Shell::with_activation_token`] asked: the requests sent on its
+    /// xdg_activation_token_v1, each an opcode and its arguments, with the ids of the seat and
+    /// of the window's wl_surface.
+    struct Asked {
+        token: Vec<(u16, Vec<u8>)>,
+        seat: u32,
+        surface: u32,
+    }
+
+    /// Opens a window on a [`compositor`] with a seat and xdg_activation_v1, has the driver
+    /// handle a click at `SERIAL` on it when `press` says so, closes the window first when
+    /// `close` says so, then asks [`Shell::with_activation_token`] for a token.
+    fn asked_after(press: bool, close: bool) -> Result<Asked, Error> {
+        const SERIAL: u32 = 42;
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("xdg_wm_base", 1),
+            ("wl_seat", 7),
+            ("xdg_activation_v1", 1),
+        ];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        // The seat, then its keyboard's key and its loss: input before the window's click.
+        queue.roundtrip(&mut app)?;
+        queue.roundtrip(&mut app)?;
+        let mut ui = Ui::new("Tokens", Theme::default(), false);
+        ui.add(Ui::ROOT, Kind::Button("Start".into()));
+        let id = app.shell.open_window(ui, "tokens")?;
+        let surface = app
+            .shell
+            .surfaces
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.wl_surface().id().protocol_id())
+            .ok_or("the window is open")?;
+        let seat = app
+            .shell
+            .seat
+            .as_ref()
+            .map(|seat| seat.id().protocol_id())
+            .ok_or("the seat is bound")?;
+        if press {
+            app.pointer_pressed(id, (1.0, 1.0), BTN_LEFT, SERIAL);
+            app.shell.grab.released();
+            assert_eq!(app.shell.last_input(), Some((id, SERIAL)), "the click");
+        }
+        if close {
+            app.shell.close(id);
+            assert_eq!(
+                app.shell.last_input(),
+                None,
+                "nothing once its surface closed"
+            );
+        }
+        app.shell.with_activation_token(|_| {});
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        let requests = thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
+        // wl_registry.bind of xdg_activation_v1, its id the last word, then its
+        // get_activation_token, the token's id the first.
+        let activation = requests
+            .iter()
+            .find(|(_, opcode, args)| {
+                *opcode == 0 && args.get(8..26) == Some(b"xdg_activation_v1\0")
+            })
+            .and_then(|(_, _, args)| word(args, args.len().checked_sub(4)?))
+            .ok_or("xdg_activation_v1 not bound")?;
+        let token = requests
+            .iter()
+            .find(|(object, opcode, _)| *object == activation && *opcode == 1)
+            .and_then(|(_, _, args)| word(args, 0))
+            .ok_or("no token asked for")?;
+        let token = requests
+            .into_iter()
+            .filter(|(object, _, _)| *object == token)
+            .map(|(_, opcode, args)| (opcode, args))
+            .collect();
+        Ok(Asked {
+            token,
+            seat,
+            surface,
+        })
+    }
+
+    /// #1878: the token a launch asks for after a click names the click's serial with the seat,
+    /// and the surface clicked, before its commit: what the compositor grants a token on.
+    #[test]
+    fn a_token_asked_after_a_click_names_its_serial_seat_and_surface() -> Result<(), Error> {
+        let asked = asked_after(true, false)?;
+        let serial: Vec<u8> = [42, asked.seat]
+            .iter()
+            .flat_map(|w| w.to_ne_bytes())
+            .collect();
+        assert_eq!(
+            asked.token,
+            [
+                (0, serial),
+                (2, asked.surface.to_ne_bytes().to_vec()),
+                (3, Vec::new())
+            ],
+            "set_serial, set_surface, then commit"
+        );
+        Ok(())
+    }
+
+    /// #1878: before any click the token names no serial and no surface, and is still asked
+    /// for: the compositor then grants nothing, and the launch goes on.
+    #[test]
+    fn a_token_asked_before_any_click_names_neither_serial_nor_surface() -> Result<(), Error> {
+        assert_eq!(asked_after(false, false)?.token, [(3, Vec::new())]);
+        Ok(())
+    }
+
+    /// #1878: once the clicked surface has closed, the token names neither the click nor the
+    /// surface, so a menu's row asks for its token before the menu closes.
+    #[test]
+    fn a_token_asked_after_the_clicked_surface_closed_names_neither() -> Result<(), Error> {
+        assert_eq!(asked_after(true, true)?.token, [(3, Vec::new())]);
+        Ok(())
+    }
+
+    /// An application that records the shortcuts and the keys it is handed, takes every key,
+    /// and takes a shortcut when `take` says so.
+    struct Shortcuts {
+        take: bool,
+        seen: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl Application for Shortcuts {
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+
+        fn shortcut(&mut self, _: &mut Shell, _: SurfaceId, key: char, _: KeyModifiers) -> bool {
+            self.seen.borrow_mut().push(format!("shortcut {key}"));
+            self.take
+        }
+
+        fn key(&mut self, _: &mut Shell, _: SurfaceId, key: &Key, _: KeyModifiers) -> bool {
+            self.seen.borrow_mut().push(format!("key {key:?}"));
+            true
+        }
+    }
+
+    /// A keymap of two layouts, US then Russian, whose keys are A and the apostrophe of a US
+    /// keyboard.
+    const US_RU: &str = r#"xkb_keymap {
+    xkb_keycodes "test" { minimum = 8; maximum = 255; <AC01> = 38; <AC11> = 48; };
+    xkb_types "test" {
+        type "ONE_LEVEL" { modifiers = none; level_name[Level1] = "Any"; };
+    };
+    xkb_compat "test" { };
+    xkb_symbols "test" {
+        name[Group1] = "English (US)";
+        name[Group2] = "Russian";
+        key <AC01> { [ a ], [ Cyrillic_ef ] };
+        key <AC11> { [ apostrophe ], [ Cyrillic_e ] };
+    };
+};"#;
+
+    /// What a [`Shortcuts`] application, on a window of a fake compositor that has the keyboard
+    /// focus, is handed for `event` on [`US_RU`] with Russian active, through the driver's own
+    /// key handling: Alt held when `alt`, Super when `logo`, a shortcut taken when `take`, and
+    /// the key pressed, or repeated as it is held down when `repeat`.
+    fn handed(
+        (alt, logo, take, repeat): (bool, bool, bool, bool),
+        event: KeyEvent,
+    ) -> Result<Vec<String>, Error> {
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let seen = std::rc::Rc::default();
+        let application = Shortcuts {
+            take,
+            seen: std::rc::Rc::clone(&seen),
+        };
+        let mut app = new_app(
+            Box::new(application),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        let ui = Ui::new("Shortcuts", Theme::default(), false);
+        let id = app.shell.open_window(ui, "shortcuts")?;
+        app.keyboard_focus = Some(id);
+        assert!(app.shell.layouts.keymap(US_RU), "the keymap read");
+        app.shell.layouts.group(1);
+        app.modifiers.alt = alt;
+        app.modifiers.logo = logo;
+        if repeat {
+            app.repeat(event);
+        } else {
+            app.key(event, false);
+        }
+        let handed = seen.borrow().clone();
+        // The window's requests answered before the connection closes.
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(handed)
+    }
+
+    /// The key A of a US keyboard, which types `ф` with the Russian layout active.
+    fn ef() -> KeyEvent {
+        KeyEvent {
+            time: 0,
+            raw_code: 30,
+            keysym: Keysym::Cyrillic_ef,
+            utf8: Some("ф".into()),
+        }
+    }
+
+    /// #1504: a key pressed with Alt or Super reaches [`Application::shortcut`] first, named by
+    /// the first layout that gives it a Latin letter, here `a` with Russian active: a shortcut
+    /// taken ends the key there, one refused goes on to [`Application::key`] with the text the
+    /// active layout types, and a key without Alt or Super never reaches `shortcut`.
+    #[test]
+    fn a_shortcut_comes_before_the_key_and_one_taken_ends_it() -> Result<(), Error> {
+        let typed = format!("key {:?}", Key::Text("ф".into()));
+        assert_eq!(handed((true, true, true, false), ef())?, ["shortcut a"]);
+        assert_eq!(
+            handed((true, true, false, false), ef())?,
+            ["shortcut a".to_owned(), typed.clone()]
+        );
+        assert_eq!(handed((false, false, true, false), ef())?, [typed]);
+        Ok(())
+    }
+
+    /// #1504: Alt alone and Super alone each make a key a shortcut's; AltGr, which xkb reads as
+    /// ISO_Level3 and as neither, leaves the text it types to [`Application::key`] and never
+    /// reaches [`Application::shortcut`], even on a key a layout names `a` and an application that
+    /// would take every shortcut, as US-Intl's AltGr+A, which types `á`.
+    #[test]
+    fn alt_or_super_alone_make_a_shortcut_and_altgr_types() -> Result<(), Error> {
+        assert_eq!(handed((true, false, true, false), ef())?, ["shortcut a"], "Alt");
+        assert_eq!(handed((false, true, true, false), ef())?, ["shortcut a"], "Super");
+        let acute = KeyEvent {
+            time: 0,
+            raw_code: 30,
+            keysym: Keysym::aacute,
+            utf8: Some("á".into()),
+        };
+        let typed = format!("key {:?}", Key::Text("á".into()));
+        assert_eq!(handed((false, false, true, false), acute)?, [typed], "AltGr");
+        Ok(())
+    }
+
+    /// #1504: a dead key, as `'` of US-Intl, types nothing on its press, and is still a
+    /// shortcut's key: Super with it reaches [`Application::shortcut`], named `'`, which takes it.
+    #[test]
+    fn a_dead_key_reaches_the_shortcut() -> Result<(), Error> {
+        let dead = KeyEvent {
+            time: 0,
+            raw_code: 40,
+            keysym: Keysym::dead_acute,
+            utf8: None,
+        };
+        assert_eq!(handed((false, true, true, false), dead)?, ["shortcut '"]);
+        Ok(())
+    }
+
+    /// #1504: a shortcut held down does not act again at the repeat rate: the repeat of a key
+    /// held with Alt and Super never reaches [`Application::shortcut`], and goes to
+    /// [`Application::key`] alone.
+    #[test]
+    fn a_repeat_never_reaches_the_shortcut() -> Result<(), Error> {
+        let typed = format!("key {:?}", Key::Text("ф".into()));
+        assert_eq!(handed((true, true, true, true), ef())?, [typed]);
+        Ok(())
+    }
+
+    /// #1504: the seat's keyboard handed to the application ([`Shell::wl_keyboard`]) brings it
+    /// no key. The keyboard's events go to the driver's queue, which made it, with the driver's
+    /// data; the application's queue, on which it binds the global that names the keyboard,
+    /// dispatches none of them.
+    #[test]
+    fn the_keyboard_handed_to_the_application_brings_it_no_key() -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor(server, &[("wl_seat", 1)]);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut driver) = registry_queue_init::<Keys>(&conn)?;
+        let seat: wl_seat::WlSeat = globals.bind(&driver.handle(), 1..=1, ())?;
+        let keyboard = seat.get_keyboard(&driver.handle(), ());
+        let handed = keyboard.clone();
+        let mut application = conn.new_event_queue::<Formats>();
+        let mut keys = Keys::default();
+        driver.roundtrip(&mut keys)?;
+        assert_eq!(keys.0, [KEY], "the driver reads the key");
+        let mut formats = Formats::default();
+        let read = application.dispatch_pending(&mut formats)?;
+        assert_eq!(read, 0, "the application reads none");
+        assert_eq!(handed, keyboard, "the application names the driver's keyboard");
+        drop((handed, keyboard, seat, application, globals, driver, conn));
         thread.join().map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }

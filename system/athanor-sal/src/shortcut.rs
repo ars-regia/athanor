@@ -143,10 +143,12 @@ impl Ui {
         capture.recording.take().is_some()
     }
 
-    /// The keyboard left the surface: the capture that records stops, and a key held since it
-    /// ended a combination no longer repeats into it. Whether anything changed.
+    /// The keyboard left the surface: the capture that records stops, a key held since it
+    /// ended a combination no longer repeats into it, and a Space held activates nothing at its
+    /// release. Whether anything changed.
     pub(crate) fn keyboard_left(&mut self) -> bool {
         self.held_back = None;
+        self.space_held = None;
         // A trusted field whose window loses the keyboard hides its characters again.
         let hidden = self.hide_peek();
         self.stop_recording() | hidden

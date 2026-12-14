@@ -174,6 +174,10 @@ class Forms(unittest.TestCase):
         self.assertEqual(len(messages("- then `grant` at `:5`.", lines_kept={})), 1)
         self.assertEqual(messages("- then `grant` at `:5`."), [])
 
+    def test_a_run_id_is_no_line_number(self):
+        self.assertEqual(messages("The tag (`:37691917204`) names one build.", lines_kept={}), [])
+        self.assertEqual(len(messages("The line (`:12`) names one.", lines_kept={})), 1)
+
     def test_a_colour_is_no_citation(self):
         self.assertEqual(
             messages("`src/x.rs#grant` paints `#e62d42` and `#rrggbb`."), []
@@ -342,6 +346,20 @@ class Kinds(unittest.TestCase):
         self.assertEqual(len(messages("In AB2, `docs/other.md#AB1`.")), 1)
         self.assertEqual(messages("The Archives row of `docs/other.md#archives`."), [])
 
+    def test_a_run_of_symbols_holds_the_token_together(self):
+        self.assertEqual(messages("It reads `LIMIT` (`src/x.rs#grant`, `#LIMIT`)."), [])
+        self.assertEqual(messages("It reads `LIMIT` (`src/x.rs#LIMIT`, `#grant`)."), [])
+        alone = messages("It reads `LIMIT` (`src/x.rs#grant`) and `Key` (`#Key`).")
+        self.assertEqual(len(alone), 1, alone)
+        self.assertIn("`src/x.rs#grant` does not hold `LIMIT`", alone[0])
+
+    def test_a_repeated_heading_takes_github_s_numbered_anchor(self):
+        extra = {"docs/r.md": "# R\n\n## Bar\n\nalpha\n\n## Counts\n\n### Bar\n\nbeta\n\n### Bar\n\ngamma\n"}
+        self.assertEqual(lines("docs/r.md", "bar", extra), [(3, 5)])
+        self.assertEqual(lines("docs/r.md", "bar-1", extra), [(9, 11)])
+        self.assertEqual(lines("docs/r.md", "bar-2", extra), [(13, 15)])
+        self.assertEqual(messages("The `alpha` row of `docs/r.md#bar`.", extra), [])
+
 
 class Check(unittest.TestCase):
     def test_a_kept_file_that_no_citation_cites_fails(self):
@@ -357,13 +375,12 @@ class Check(unittest.TestCase):
             result.problems,
         )
 
-    def test_the_line_form_waits_for_the_migration(self):
-        with mock.patch.object(verify, "CITATION_LINES_RETIRED", True):
-            retired = verify.check_symbol_citations()
-        self.assertTrue(
-            any("cites lines: cite a symbol" in p for p in retired.problems)
-        )
+    def test_the_documents_cite_by_symbol(self):
+        self.assertTrue(verify.CITATION_LINES_RETIRED)
         self.assertEqual(verify.check_symbol_citations().problems, [])
+        with mock.patch.object(verify, "CITATION_LINES_KEPT", {}):
+            problems = verify.check_symbol_citations().problems
+        self.assertTrue(any("cites lines: cite a symbol" in p for p in problems))
 
 
 class Signatures(unittest.TestCase):

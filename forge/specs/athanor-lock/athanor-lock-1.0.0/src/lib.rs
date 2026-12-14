@@ -2,8 +2,10 @@
 //! is tested without one.
 
 pub mod account;
+pub mod aids;
 pub mod card;
 pub mod confine;
+pub mod group;
 pub mod i18n;
 pub mod logind;
 pub mod look;

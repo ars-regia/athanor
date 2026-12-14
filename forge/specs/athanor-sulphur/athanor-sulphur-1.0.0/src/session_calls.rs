@@ -50,6 +50,24 @@ pub(crate) const CONTROL_CENTER: Call = Call {
     coalesce: true,
 };
 
+/// Alt+Tab: the window switcher opens on the window used before, or its selection moves on
+/// (doc_overview.md OV21, `athanor-switcher-1.0.0/src/bus.rs`). Every press is sent, held Tabs
+/// included, so it is not coalesced.
+pub(crate) const SWITCHER_NEXT: Call = Call {
+    destination: "os.athanor.Switcher1",
+    path: "/os/athanor/Switcher1",
+    interface: "os.athanor.Switcher1",
+    method: "Next",
+    while_locked: false,
+    coalesce: false,
+};
+
+/// Alt+Shift+Tab: as Alt+Tab, the other way.
+pub(crate) const SWITCHER_PREVIOUS: Call = Call {
+    method: "Previous",
+    ..SWITCHER_NEXT
+};
+
 /// A command the user manager runs as a transient unit (plan D6): a short name for the unit
 /// and a fixed argument vector, whose first element is an absolute path; no shell reads it.
 #[derive(Debug, PartialEq)]
@@ -128,6 +146,16 @@ pub(crate) const LOG_OUT: Command = Command {
 pub(crate) const POWER_OFF: Command = Command {
     name: "power-off",
     argv: &["/usr/bin/cosmic-osd", "shutdown"],
+    while_locked: false,
+    coalesce: true,
+};
+
+/// Super+Alt+S: `athanor-a11y toggle screen-reader` flips the screen reader's key, which
+/// `athanor-a11y watch` follows (doc_accessibility.md AX3); a toggle, so a press repeated while
+/// its request waits is not replayed. Not while locked (doc_lock_and_prompts.md section 1).
+pub(crate) const SCREEN_READER: Command = Command {
+    name: "screen-reader",
+    argv: &["/usr/bin/athanor-a11y", "toggle", "screen-reader"],
     while_locked: false,
     coalesce: true,
 };
@@ -561,6 +589,35 @@ mod tests {
         }
     }
 
+    /// The switcher's calls name what its program serves.
+    #[test]
+    fn the_switcher_calls_are_its_programs() {
+        let switcher = include_str!("../../../athanor-switcher/athanor-switcher-1.0.0/src/bus.rs");
+        for needle in [
+            format!("NAME: &str = \"{}\"", SWITCHER_NEXT.destination),
+            format!("PATH: &str = \"{}\"", SWITCHER_NEXT.path),
+            format!("#[interface(name = \"{}\")]", SWITCHER_NEXT.interface),
+            "async fn next(".to_owned(),
+            "async fn previous(".to_owned(),
+        ] {
+            assert!(switcher.contains(&needle), "{needle}");
+        }
+    }
+
+    /// Every Alt+Tab is sent, one queued behind another's call too: the switcher counts them.
+    #[test]
+    fn every_switcher_press_is_sent() {
+        let next = || at(Job::Call(&SWITCHER_NEXT), 0);
+        assert_eq!(
+            worked(
+                vec![next(), next(), at(Job::Call(&SWITCHER_PREVIOUS), 0)],
+                0,
+                None
+            ),
+            ["Next", "Next", "Previous"]
+        );
+    }
+
     #[test]
     fn a_full_queue_drops_without_waiting() {
         let (calls, requests) = SessionCalls::detached();
@@ -652,6 +709,22 @@ mod tests {
         assert_ne!(unit_name("mute", 4242, 1), unit_name("mute", 4242, 2));
     }
 
+    /// The argument vector is the one `athanor_a11y::cli::parse` takes: one that drifts from it
+    /// exits 2, which shows only in the transient unit's journal. Not while locked, where the
+    /// lock surface gets the key, and a toggle is not replayed.
+    #[test]
+    fn the_screen_reader_runs_athanor_a11y_toggle() {
+        assert_eq!(
+            SCREEN_READER,
+            Command {
+                name: "screen-reader",
+                argv: &["/usr/bin/athanor-a11y", "toggle", "screen-reader"],
+                while_locked: false,
+                coalesce: true,
+            }
+        );
+    }
+
     #[test]
     fn the_properties_run_the_vector_without_a_shell() {
         for command in [
@@ -662,6 +735,7 @@ mod tests {
             &PREVIOUS,
             &LOG_OUT,
             &POWER_OFF,
+            &SCREEN_READER,
         ] {
             assert!(
                 command

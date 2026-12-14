@@ -1,20 +1,16 @@
 //! How the lock looks (doc_lock_and_prompts.md, LP6, LP14): one of Calmo's four variants, read
-//! from the user's appearance once at start, always with the factory accent, so a trusted
-//! surface never changes with a preference an application can read; and the hearth under it,
-//! drawn by Sal from Calmo's numbers (`generate.py`'s `hearth_rows`), or the variant's flat
-//! background in high contrast, where nothing decorative stands behind the text.
+//! from the user's `color-scheme` and `high-contrast` at start and again at each lock (LP14,
+//! amended 2026-12-12), always with the factory accent, or the variant's own in high contrast
+//! (#1911), so a trusted surface never changes with a preference an application can read; and
+//! the hearth under it, drawn by Sal from Calmo's numbers (`generate.py`'s `hearth_rows`), or the
+//! variant's flat background in high contrast, where nothing decorative stands behind the text.
 
 use athanor_sal::{Backdrop, Rgba, Symbolic, Theme};
 use athanor_style::appearance::Appearance;
 use athanor_style::sal::{self, hearth, Palette};
 use athanor_style::variant::Variant;
 
-/// The user's variant, read once: dark or light, and high contrast. The accent is not read.
-pub fn variant() -> Variant {
-    Appearance::read().variant()
-}
-
-/// Calmo's colours for `variant`, with the factory accent.
+/// Calmo's colours for `variant`: the factory accent, or high contrast's own.
 pub fn palette(variant: Variant) -> Palette {
     sal::palette(&Appearance {
         dark: variant.is_dark(),
@@ -144,8 +140,8 @@ mod tests {
                 accent: Accent::Green,
                 ..Appearance::default()
             };
-            // High contrast has one accent, whatever the user chose: there the test shows only
-            // that the lock's is the factory's.
+            // High contrast has one accent, the variant's own, whatever the user chose: there
+            // the test shows only that the lock draws it.
             if !variant.is_high_contrast() {
                 assert_ne!(
                     sal::palette(&chosen).acc,
@@ -193,6 +189,21 @@ mod tests {
                     "{variant:?}: {ink:?} on {behind:?} is {ratio:.2}:1"
                 );
             }
+        }
+    }
+
+    /// The chip and the menu's button carry the text on the button's fill, 4.5:1 and 7:1 in
+    /// high contrast, as every text (LP6, AX9). The switches' states are `tests/hearth.rs`'s.
+    #[test]
+    fn the_buttons_text_reads_on_their_fill() {
+        for variant in VARIANTS {
+            let least = if variant.is_high_contrast() { 7.0 } else { 4.5 };
+            let t = theme(variant);
+            let button = contrast(t.text, t.surface);
+            assert!(
+                button >= least,
+                "{variant:?}: a button's text is {button:.2}:1"
+            );
         }
     }
 }

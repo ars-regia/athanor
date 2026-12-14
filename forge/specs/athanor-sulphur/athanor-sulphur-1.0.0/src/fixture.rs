@@ -6603,6 +6603,63 @@ fn a_click_on_a_bar_without_the_keyboard_grants_a_token() {
     run.stop();
 }
 
+/// A window of a new client whose toplevel is made and, with `token`, activated before its
+/// first buffer, as a toolkit started with `XDG_ACTIVATION_TOKEN` presents it; the surface,
+/// once the window is placed.
+fn started_window(run: &mut Running, token: Option<String>) -> WlSurface {
+    let mut app = Local::connect(run, None);
+    let compositor: wl_compositor::WlCompositor = app.bind(4);
+    let shm: wl_shm::WlShm = app.bind(1);
+    let wm_base: xdg_wm_base::XdgWmBase = app.bind(1);
+    let qh = app.queue.handle();
+    let surface = compositor.create_surface(&qh, ());
+    let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
+    let _toplevel = xdg.get_toplevel(&qh, ());
+    surface.commit();
+    if let Some(token) = token {
+        let activation: xdg_activation_v1::XdgActivationV1 = app.bind(1);
+        activation.activate(token, &surface);
+    }
+    let serial = app.first_configure(run, &xdg);
+    xdg.ack_configure(serial);
+    let (buffer, _) = app.buffer(&shm, WIDTH, HEIGHT, [0, 0, 0, 255]);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    let id = app.id.clone().expect("an id");
+    app.pump(run, "the window is placed", |_, state| {
+        state
+            .space
+            .elements()
+            .any(|window| owned_by(window, &id) && !window.geometry().is_empty())
+    });
+    surface_of(&window_of(run, &id))
+}
+
+/// An application started from a click on the bar takes the keyboard from the window that
+/// holds it with the token the click granted, presented before its window's first buffer
+/// (doc_bar.md BR2.4, #1878); without the token its window is placed under the one typed into.
+#[test]
+fn a_token_presented_before_the_first_buffer_gives_the_started_window_the_keyboard() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    bar.bar(&mut run, 30);
+    let mut other = Local::connect(&mut run, None);
+    other.toplevel(&mut run);
+    let held = keyboard_focus(&run);
+
+    started_window(&mut run, None);
+    assert_eq!(keyboard_focus(&run), held, "without a token the keyboard stays");
+    let serial = click_bar(&mut run, &bar);
+    let token = run.activation_token(&mut bar, serial);
+    let started = started_window(&mut run, Some(token));
+    assert_eq!(
+        keyboard_focus(&run),
+        Some(started),
+        "the started window has the keyboard"
+    );
+    run.stop();
+}
+
 /// While the session is locked no client gets a token, not even the locker, which holds the
 /// keyboard on its lock surface and names its own enter serial: only the lock refuses it (L14).
 #[test]
@@ -11478,8 +11535,7 @@ fn the_unbuilt_targets_do_nothing() {
     run.stop();
 }
 
-/// COSMIC's defaults that no approved document names stay unbound (OS13, D15), Alt+Tab among
-/// them (gap 8).
+/// COSMIC's defaults that no approved document names stay unbound (OS13, D15).
 #[test]
 fn the_unnamed_cosmic_keys_reach_the_client() {
     let mut run = Running::start(None);
@@ -11487,11 +11543,37 @@ fn the_unnamed_cosmic_keys_reach_the_client() {
     for (codes, what) in [
         (&[KEY_LEFTMETA, KEY_M][..], "Super+M"),
         (&[KEY_LEFTMETA, KEY_T], "Super+T"),
-        (&[KEY_LEFTALT, KEY_TAB], "Alt+Tab"),
         (&[KEY_SYSRQ], "Print"),
     ] {
         reaches(&mut window, &mut run, codes, what);
     }
+    run.stop();
+}
+
+/// Alt+Tab calls the window switcher's `Next` and Alt+Shift+Tab its `Previous`, at every press,
+/// and the client is sent only Alt and Shift (doc_overview.md OV21, acceptance item 4); while
+/// locked both reach the lock surface and nothing is called.
+#[test]
+fn alt_tab_calls_the_switcher_at_every_press_and_not_while_locked() {
+    use crate::bindings::Action;
+    use crate::session_calls::{SWITCHER_NEXT, SWITCHER_PREVIOUS};
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    let next = [KEY_LEFTALT, KEY_TAB];
+    let previous = [KEY_LEFTALT, KEY_LEFTSHIFT, KEY_TAB];
+    for press in ["first", "second"] {
+        acts(&mut window, &mut run, &next, Some(Action::Call(&SWITCHER_NEXT)), press);
+        acts(
+            &mut window,
+            &mut run,
+            &previous,
+            Some(Action::Call(&SWITCHER_PREVIOUS)),
+            press,
+        );
+    }
+    let (mut locker, _lock) = lock_session(&mut run);
+    reaches(&mut locker, &mut run, &next, "locked Alt+Tab");
+    reaches(&mut locker, &mut run, &previous, "locked Alt+Shift+Tab");
     run.stop();
 }
 
@@ -13139,12 +13221,12 @@ fn the_volume_and_brightness_keys_call_their_daemon() {
     run.stop();
 }
 
-/// Super+Alt+S toggles the screen reader through cosmic-settings-daemon (D13); not while
+/// Super+Alt+S runs `athanor-a11y toggle screen-reader` (doc_accessibility.md AX3); not while
 /// locked, where it reaches the lock surface.
 #[test]
 fn super_alt_s_toggles_the_screen_reader() {
-    use crate::bindings::cosmic::SCREEN_READER;
     use crate::bindings::Action;
+    use crate::session_calls::SCREEN_READER;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     let keys = [KEY_LEFTMETA, KEY_LEFTALT, KEY_S];
@@ -13152,7 +13234,7 @@ fn super_alt_s_toggles_the_screen_reader() {
         &mut window,
         &mut run,
         &keys,
-        Some(Action::Call(&SCREEN_READER)),
+        Some(Action::Run(&SCREEN_READER)),
         "Super+Alt+S",
     );
     let (mut locker, _lock) = lock_session(&mut run);

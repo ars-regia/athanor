@@ -83,9 +83,18 @@ SURFACES = {
     # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent's dialog. It takes Sal's
     # own theme, not the user's (LP14), and Sal has no dark theme yet: one variant.
     "polkit-agent": {"variants": ("light",), "scales": ("1.0", "1.5")},
+    # doc_settings.md SE18 and SE25: Settings on its Accessibility page, in the user's four
+    # variants, read from GSettings when the window opens.
+    "settings-accessibility": {
+        "variants": ("light", "dark", "hc-light", "hc-dark"),
+        "scales": ("1.0", "1.5"),
+    },
     # doc_lock_and_prompts.md, LP6 and LP14: the lock in the user's four variants, read from
-    # GSettings at start, over the hearth or, in high contrast, a flat background.
+    # GSettings at each lock, over the hearth or, in high contrast, a flat background.
     "lock": {"variants": ("light", "dark", "hc-light", "hc-dark"), "scales": ("1.0", "1.5")},
+    # LP6, Accessibility: the same, with the menu Super+Alt+A opens; `rig.sh surface lock` runs
+    # them after the lock's cases, their goldens in golden/lock/.
+    "lock-menu": {"variants": ("light", "dark", "hc-light", "hc-dark"), "scales": ("1.0", "1.5")},
 }
 
 # doc_own_stack.md, OS10: the gallery, the toolkit's and its GTK twin, shows the same pages. Each
@@ -101,12 +110,19 @@ GALLERY_PAGES = {
     "lists": 3,
     "text": 1,
     "states": 1,
-    "calendar": 5,
+    # The calendar's five, then the time entries' hours and minutes, and the 12-hour one's AM/PM.
+    "calendar": 10,
     "dialogs": 1,
     # Its menu, open at the start, takes the walk's Space and gives the focus back to its button,
     # one control past the page's toggle: the walk counts no control after it.
     "menus": 0,
+    # doc_settings.md SL7: each output of the arrangement is a Tab stop.
+    "outputs": 3,
 }
+# The pages whose walk starts on a control of the page, past the page row, so that its Tabs pass
+# no page toggle: the menus page, whose menu takes the walk's Space and gives the focus back to its
+# button.
+GALLERY_WALKS_FROM_A_CONTROL = {"menus"}
 GALLERIES = ("toolkit-gallery", "gtk-gallery")
 # doc_control_center.md, CC13 and CC5: each page Show opens, against system_fixtures.py, with the
 # interactive widgets of its tree (`rig.sh atspi control-center`, the minimum atspi_check.py asks)
@@ -166,10 +182,12 @@ def gallery_cases(surface):
 
 def gallery_walks():
     """Each page with the Tabs of its walk in Orca: one for each page toggle after the page's
-    own and one for each control on it, from the focus on the page's toggle."""
+    own and one for each control on it, from the focus on the page's toggle; from a control of
+    the page, one for each control after it (GALLERY_WALKS_FROM_A_CONTROL)."""
     pages = list(GALLERY_PAGES)
     return [
-        (page, len(pages) - 1 - i + GALLERY_PAGES[page]) for i, page in enumerate(pages)
+        (page, (0 if page in GALLERY_WALKS_FROM_A_CONTROL else len(pages) - 1 - i) + GALLERY_PAGES[page])
+        for i, page in enumerate(pages)
     ]
 
 

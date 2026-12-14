@@ -90,7 +90,7 @@ msgstr "Play"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:765
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
-#: ../../../../system/athanor-controls/src/sal/network.rs:1114
+#: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -150,7 +150,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr "Type this code on {device}, then press Enter there."
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1396
+#: ../../../../system/athanor-controls/src/sal/network.rs:1397
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connected"
@@ -307,6 +307,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr "notifications;alerts;do not disturb;popups;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
+#: src/pages/accessibility.rs:228
 msgid "Accessibility"
 msgstr "Accessibility"
 
@@ -512,7 +513,157 @@ msgstr "Not verified: this machine does not verify its updates"
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr "Signed, but pinned to one build: it receives no updates"
 
-#: src/window.rs:62 src/window.rs:293
+#: src/pages/accessibility.rs:75
+msgid "Always show the accessibility menu"
+msgstr "Always show the accessibility menu"
+
+#: src/pages/accessibility.rs:76
+msgid "Keep the menu in the bar when no aid is on"
+msgstr "Keep the menu in the bar when no aid is on"
+
+#: src/pages/accessibility.rs:78
+msgid "Read the screen aloud"
+msgstr "Read the screen aloud"
+
+#: src/pages/accessibility.rs:78
+msgid "Screen reader"
+msgstr "Screen reader"
+
+#: src/pages/accessibility.rs:80
+msgid "Magnifier"
+msgstr "Magnifier"
+
+#: src/pages/accessibility.rs:81
+msgid "Zoom in and out with Super+= and Super+-"
+msgstr "Zoom in and out with Super+= and Super+-"
+
+#: src/pages/accessibility.rs:83
+msgid "High contrast"
+msgstr "High contrast"
+
+#: src/pages/accessibility.rs:84
+msgid "Nothing moves, blinks or slides"
+msgstr "Nothing moves, blinks or slides"
+
+#: src/pages/accessibility.rs:84
+msgid "Reduce motion"
+msgstr "Reduce motion"
+
+#: src/pages/accessibility.rs:86
+msgid "Status shapes"
+msgstr "Status shapes"
+
+#: src/pages/accessibility.rs:87
+msgid "Show a state with a shape as well as a colour"
+msgstr "Show a state with a shape as well as a colour"
+
+#: src/pages/accessibility.rs:90
+msgid "On-screen keyboard"
+msgstr "On-screen keyboard"
+
+#: src/pages/accessibility.rs:91
+msgid "Type with a keyboard on screen"
+msgstr "Type with a keyboard on screen"
+
+#: src/pages/accessibility.rs:94
+msgid "Sticky keys"
+msgstr "Sticky keys"
+
+#: src/pages/accessibility.rs:95
+msgid "Press the keys of a shortcut one at a time"
+msgstr "Press the keys of a shortcut one at a time"
+
+#: src/pages/accessibility.rs:98
+msgid "Slow keys"
+msgstr "Slow keys"
+
+#: src/pages/accessibility.rs:99
+msgid "A key types only once it has been held"
+msgstr "A key types only once it has been held"
+
+#: src/pages/accessibility.rs:101
+msgid "Bounce keys"
+msgstr "Bounce keys"
+
+#: src/pages/accessibility.rs:101
+msgid "Ignore a key pressed again at once"
+msgstr "Ignore a key pressed again at once"
+
+#: src/pages/accessibility.rs:191
+msgid "In milliseconds"
+msgstr "In milliseconds"
+
+#: src/pages/accessibility.rs:236
+msgid "Seeing"
+msgstr "Seeing"
+
+#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:256
+msgid "Default"
+msgstr "Default"
+
+#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:258
+msgid "Large"
+msgstr "Large"
+
+#: src/pages/accessibility.rs:241 src/pages/accessibility.rs:259
+msgid "Larger"
+msgstr "Larger"
+
+#: src/pages/accessibility.rs:247
+msgid "Text size"
+msgstr "Text size"
+
+#: src/pages/accessibility.rs:257
+msgid "Medium"
+msgstr "Medium"
+
+#: src/pages/accessibility.rs:260
+msgid "Largest"
+msgstr "Largest"
+
+#: src/pages/accessibility.rs:265
+msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
+msgstr "Applications follow at once; the pointer the desktop draws changes at the next login"
+
+#: src/pages/accessibility.rs:270
+msgid "Cursor size"
+msgstr "Cursor size"
+
+#: src/pages/accessibility.rs:280
+msgid "Typing"
+msgstr "Typing"
+
+#: src/pages/accessibility.rs:284
+msgid "Slow keys delay"
+msgstr "Slow keys delay"
+
+#: src/pages/accessibility.rs:291
+msgid "Bounce keys delay"
+msgstr "Bounce keys delay"
+
+#: src/pages/accessibility.rs:296
+msgid "Set on the Keyboard page"
+msgstr "Set on the Keyboard page"
+
+#: src/pages/accessibility.rs:297
+#, rust-format
+msgid "{} ms"
+msgstr "{} ms"
+
+#: src/pages/accessibility.rs:298
+msgid "Repeat delay"
+msgstr "Repeat delay"
+
+#: src/pages/accessibility.rs:299
+#, rust-format
+msgid "{} per second"
+msgstr "{} per second"
+
+#: src/pages/accessibility.rs:300
+msgid "Repeat rate"
+msgstr "Repeat rate"
+
+#: src/window.rs:62 src/window.rs:300
 msgid "Settings"
 msgstr "Settings"
 
@@ -524,15 +675,15 @@ msgstr "Search settings"
 msgid "Pages"
 msgstr "Pages"
 
-#: src/window.rs:296 src/window.rs:297
+#: src/window.rs:303 src/window.rs:304
 msgid "Your account"
 msgstr "Your account"
 
-#: src/window.rs:303 src/window.rs:304 src/window.rs:308
+#: src/window.rs:310 src/window.rs:311 src/window.rs:315
 msgid "This device"
 msgstr "This device"
 
-#: src/window.rs:321
+#: src/window.rs:328
 msgid "Groups"
 msgstr "Groups"
 

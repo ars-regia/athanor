@@ -1,7 +1,6 @@
 //! athanor-switcher: the window switcher on Alt+Tab of doc_overview.md section 8, OV28 step 3.
 //! It serves `os.athanor.Switcher1` and shows the windows in order of use on a Sal layer
-//! surface. Nothing binds a key to it yet: athanor-sulphur's binding is OV28 step 4, and until
-//! then it is opened by hand with `gdbus call`.
+//! surface. athanor-sulphur calls it on Alt+Tab and Alt+Shift+Tab (OV21, OV28 step 4).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus, and the
 //! toolkit's loop on the main thread, with GLib's main context in it. A call reaches the main
@@ -37,12 +36,13 @@ fn main() -> ExitCode {
         tracing::error!("no absolute XDG_RUNTIME_DIR, or no absolute HOME");
         return ExitCode::FAILURE;
     };
+    // Before Landlock, which leaves no read of an ATHANOR_I18N_CATALOG override outside /usr.
+    i18n::init();
     let grants = confine::switcher(&dirs, |name| env::var_os(name));
     if let Err(error) = sandbox::ensure_single_threaded().and_then(|()| grants.apply()) {
         tracing::error!(%error, "cannot confine the switcher with Landlock; refusing to run unconfined");
         return ExitCode::FAILURE;
     }
-    i18n::init();
 
     let connection = match Connection::connect_to_env() {
         Ok(connection) => connection,

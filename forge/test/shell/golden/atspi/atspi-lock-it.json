@@ -24,6 +24,32 @@
  },
  {
   "depth": 2,
+  "role": "label",
+  "name": "Batteria 72%",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Connesso",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
   "role": "image",
   "name": "Non ancora verificata",
   "description": "",
@@ -134,11 +160,26 @@
  },
  {
   "depth": 2,
-  "role": "label",
-  "name": "English (US)",
+  "role": "button",
+  "name": "Cambia layout della tastiera",
+  "description": "English (US)",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Accessibilità",
   "description": "",
   "states": [
    "enabled",
+   "focusable",
    "sensitive",
    "showing",
    "visible"

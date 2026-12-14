@@ -64,6 +64,23 @@ def colors(tokens, variant, accent=None):
     return palette
 
 
+def shipped_colours(tokens, variant):
+    """The palette a variant ships (#1911): the factory accent of `[sal.accent]` outside high
+    contrast, and the variant's own `acc` in the high-contrast variants, which draw no preset
+    (appearance.rs `accent_css`). The contrast check, the stylesheets and the toolkit's theme
+    all take their palettes from here. The factory accent is purple unless `[sal.accent]` names
+    another; tokens without presets ship their own."""
+    name = shipped_accent(tokens, variant)
+    return colors(tokens, variant, None if name is None else presets(tokens)[name])
+
+
+def shipped_accent(tokens, variant):
+    """The name of the preset `shipped_colours` tints `variant` on, or None for its own `acc`."""
+    if not presets(tokens) or variant.endswith("-hc"):
+        return None
+    return tokens.get("sal", {}).get("accent", {}).get("factory", "purple")
+
+
 def presets(tokens):
     """{name: colour} of libadwaita's nine accent presets."""
     return {name: from_hex(spec) for name, spec in tokens["accent"].get("presets", {}).items()}

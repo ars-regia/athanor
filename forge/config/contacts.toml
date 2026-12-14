@@ -53,6 +53,14 @@ remote_url = "https://dl.flathub.org/repo/"
 remote_fingerprint = "6E5C05D979C76DAF93C081354184DD4D907A7CAE"
 remote_key_sha256 = "8bdc20abc4e19c0796460beb5bfe0e7aa4138716999e19c6f2dbdd78cc41aeaa"
 
+[[contact]]
+id = "applications-user"
+purpose = "Update the applications a person installed for themselves (Flatpak), once a day while they have a session, not on a metered connection (doc_software.md, SW15)"
+destination = "dl.flathub.org, the Flathub repository, checked against Flathub's signing key"
+where_off = "no switch in Settings yet; a person can turn it off with systemctl --user mask --now athanor-flatpak-update-user.timer"
+unit = "athanor-flatpak-update-user.timer"
+# must_enable = true follows once the published athanor-system-config ships the user preset (#1646).
+
 # Timers the image enables that never leave the computer.
 
 [[local]]
@@ -78,6 +86,14 @@ reason = "cleans local temporary files"
 [[local]]
 unit = "logrotate.timer"
 reason = "rotates local logs"
+
+[[local]]
+unit = "fedora-atomic-desktop-appstream-cache-refresh.timer"
+reason = "rebuilds the AppStream cache from the metadata in the image, 15 minutes after boot"
+
+[[local]]
+unit = "fedora-atomic-desktop-mandb-update.timer"
+reason = "rebuilds the man-db index from the manual pages in the image, 15 minutes after boot"
 
 [[local]]
 unit = "raid-check.timer"

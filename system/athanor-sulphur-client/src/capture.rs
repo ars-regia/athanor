@@ -1,7 +1,6 @@
 //! A window's picture for the launcher's preview (doc_launcher.md, LA6), and every output's for
 //! the portal's screenshot (doc_portal.md, PT8), through ext-image-copy-capture-v1 into a
-//! shared-memory buffer: the pixels as the compositor wrote them, and with the `gtk` feature a
-//! GDK texture of a window's.
+//! shared-memory buffer: the pixels as the compositor wrote them.
 
 use std::fs::{File, OpenOptions};
 use std::future::poll_fn;
@@ -11,8 +10,6 @@ use std::path::{Path, PathBuf};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
-#[cfg(feature = "gtk")]
-use gtk4::gdk;
 use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
 use wayland_client::globals::GlobalList;
 use wayland_client::{delegate_noop, Connection, Dispatch, Proxy, QueueHandle, WEnum};
@@ -183,17 +180,6 @@ fn pixel_format(format: wl_shm::Format) -> Option<PixelFormat> {
     }
 }
 
-/// wl_shm formats name the bytes of a little-endian 32-bit word.
-#[cfg(feature = "gtk")]
-fn memory_format(format: PixelFormat) -> gdk::MemoryFormat {
-    match format {
-        PixelFormat::Argb8888 => gdk::MemoryFormat::B8g8r8a8Premultiplied,
-        PixelFormat::Xrgb8888 => gdk::MemoryFormat::B8g8r8x8,
-        PixelFormat::Abgr8888 => gdk::MemoryFormat::R8g8b8a8Premultiplied,
-        PixelFormat::Xbgr8888 => gdk::MemoryFormat::R8g8b8x8,
-    }
-}
-
 /// Stride and length of a buffer of 4-byte pixels, or `None` when it is empty or too big.
 /// Every value it returns is below `i32::MAX`.
 fn layout(width: u32, height: u32) -> Option<(u32, u32)> {
@@ -299,20 +285,6 @@ impl Drop for Forget<'_> {
 }
 
 impl Client {
-    /// The picture of a window, as large as the window, as a GDK texture.
-    #[cfg(feature = "gtk")]
-    pub async fn capture(&self, window: WindowId) -> Result<gdk::MemoryTexture, Error> {
-        let picture = self.capture_pixels(window).await?;
-        Ok(gdk::MemoryTexture::new(
-            // `layout` bounds every size below i32::MAX.
-            picture.width as i32,
-            picture.height as i32,
-            memory_format(picture.format),
-            &glib::Bytes::from_owned(picture.bytes),
-            picture.stride as usize,
-        ))
-    }
-
     /// The picture of a window, as large as the window: its pixels as the compositor wrote
     /// them.
     pub async fn capture_pixels(&self, window: WindowId) -> Result<Picture, Error> {
@@ -610,13 +582,6 @@ mod tests {
         for format in [wl_shm::Format::Argb8888, wl_shm::Format::Xrgb8888, wl_shm::Format::Abgr8888, wl_shm::Format::Xbgr8888] {
             assert!(rank(format) > 0 && pixel_format(format).is_some(), "{format:?}");
         }
-    }
-
-    #[cfg(feature = "gtk")]
-    #[test]
-    fn a_gdk_texture_reads_the_bytes_of_a_little_endian_word() {
-        assert_eq!(memory_format(PixelFormat::Argb8888), gdk::MemoryFormat::B8g8r8a8Premultiplied);
-        assert_eq!(memory_format(PixelFormat::Xbgr8888), gdk::MemoryFormat::R8g8b8x8);
     }
 
     #[test]

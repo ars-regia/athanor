@@ -24,10 +24,35 @@ use crate::pages::{self, Ctx, Notifier};
 /// The application id, as the name of Settings' `.desktop` file.
 pub const APP_ID: &str = "os.athanor.Settings";
 
-/// The target of the oldest queued `Show`, which leaves the queue.
-pub fn take_show(registry: &Registry, shows: &RefCell<VecDeque<String>>) -> Option<Target> {
-    let text = shows.borrow_mut().pop_front()?;
-    Some(resolve(registry, &text))
+/// A `Show` call waiting for the window's next turn: its target, and the caller's
+/// xdg-activation token, which raises the window when it is already open (SE4, SE-Q9).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Show {
+    /// The page or setting the caller asked for, as it named it; `take_show` resolves it.
+    pub target: String,
+    /// The caller's xdg-activation token, if it gave a usable one.
+    pub token: Option<String>,
+}
+
+/// The oldest queued `Show`, which leaves the queue: its target, and its token, which raises
+/// the window it opens.
+pub fn take_show(
+    registry: &Registry,
+    shows: &RefCell<VecDeque<Show>>,
+) -> Option<(Target, Option<String>)> {
+    let show = shows.borrow_mut().pop_front()?;
+    Some((resolve(registry, &show.target), show.token))
+}
+
+/// The token that raises the window for `shows`: the last one given, the freshest of the
+/// tokens, each of which the compositor honours once; else `opening`, the token of the `Show`
+/// that opened the window.
+pub fn raising_token<'a>(opening: Option<&'a str>, shows: &'a [Show]) -> Option<&'a str> {
+    shows
+        .iter()
+        .rev()
+        .find_map(|show| show.token.as_deref())
+        .or(opening)
 }
 
 /// What a `Show` of `text` opens: the target, when it is a page this build draws; otherwise
@@ -47,10 +72,10 @@ pub fn resolve(registry: &Registry, text: &str) -> Target {
 }
 
 /// The first page the window shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum First {
-    /// The target of the `Show` that started the run, built at once.
-    Show(Target),
+    /// The target of the `Show` that started the run, built at once, and its token.
+    Show(Target, Option<String>),
     /// The target a crashed run left (SE5), built only once the compositor has answered, with
     /// window_state's one-shot marker around its first frame.
     Reopen(Target),
@@ -83,6 +108,8 @@ pub struct Settings {
     window: Option<SurfaceId>,
     /// The window was closed, and the next `Show` opens a new one.
     closed: bool,
+    /// The token of the `Show` that opened the window, spent at its first turn.
+    opening_token: Option<String>,
     search: WidgetId,
     nav: WidgetId,
     /// The sidebar's rows and where each leads.
@@ -97,8 +124,8 @@ pub struct Settings {
     dirty: Notifier,
     /// Every page of the build, made once and kept while the process lives (SE5).
     pages: Vec<(&'static str, Box<dyn pages::Page>)>,
-    /// The targets `Show` was called with since the last turn.
-    shows: Rc<RefCell<VecDeque<String>>>,
+    /// The `Show` calls since the last turn.
+    shows: Rc<RefCell<VecDeque<Show>>>,
     /// Where the current target is written (SE5); `None` writes nothing.
     state_dir: Option<PathBuf>,
     /// The reopened page has not drawn its first frame yet.
@@ -112,7 +139,7 @@ impl Settings {
         rtl: bool,
         first: First,
         info: Rc<RefCell<Info>>,
-        shows: Rc<RefCell<VecDeque<String>>>,
+        shows: Rc<RefCell<VecDeque<Show>>>,
         state_dir: Option<PathBuf>,
     ) -> Self {
         let (mut ui, search, nav, page) = frame(&look, rtl);
@@ -123,6 +150,7 @@ impl Settings {
             ui: None,
             window: None,
             closed: false,
+            opening_token: None,
             search,
             nav,
             nav_rows: Vec::new(),
@@ -140,7 +168,10 @@ impl Settings {
         };
         settings.fill_nav(&mut ui, "");
         match first {
-            First::Show(target) => settings.navigate(&mut ui, target),
+            First::Show(target, token) => {
+                settings.opening_token = token;
+                settings.navigate(&mut ui, target);
+            }
             First::Reopen(target) => {
                 settings.current = target;
                 settings.reopening = true;
@@ -475,7 +506,7 @@ impl Application for Settings {
     /// `Show` calls and the answers of the services that came since.
     fn turn(&mut self, shell: &mut Shell) {
         if self.closed {
-            let Some(target) = take_show(&self.registry, &self.shows) else {
+            let Some((target, token)) = take_show(&self.registry, &self.shows) else {
                 return;
             };
             // Read again, as each start read them: they may have changed while no window was open.
@@ -486,21 +517,33 @@ impl Application for Settings {
             info::fetch(&self.info);
             let ui = self.window_at(target);
             match shell.open_window(ui, APP_ID) {
-                Ok(window) => self.window = Some(window),
+                Ok(window) => {
+                    self.window = Some(window);
+                    // A window that opens while another client holds the keyboard gets it
+                    // only with the caller's token.
+                    self.opening_token = token;
+                }
                 Err(error) => return shell.fail(error),
             }
         }
         let Some(window) = self.window else {
             return;
         };
+        if shell.ui(window).is_none() {
+            return;
+        }
+        let shows: Vec<Show> = self.shows.borrow_mut().drain(..).collect();
+        // A Show without a token, or with one the compositor refuses, only navigates (SL2).
+        let opening = self.opening_token.take();
+        let token = raising_token(opening.as_deref(), &shows);
+        if token.is_some_and(|token| !shell.activate_window(window, token)) {
+            tracing::info!("the caller's token cannot be asked with: the window is not raised");
+        }
         let Some(ui) = shell.ui_mut(window) else {
             return;
         };
-        // ponytail: a Show on the open window navigates without raising it, until Sal raises a
-        // window with the caller's activation token (SL2).
-        let shows: Vec<String> = self.shows.borrow_mut().drain(..).collect();
-        for text in &shows {
-            let target = resolve(&self.registry, text);
+        for show in &shows {
+            let target = resolve(&self.registry, &show.target);
             self.navigate(ui, target);
         }
         let changed = std::mem::take(&mut self.info.borrow_mut().changed) && shows.is_empty();
@@ -549,7 +592,7 @@ mod tests {
             Registry::new(),
             crate::look::look(&Appearance::default()),
             false,
-            First::Show(first),
+            First::Show(first, None),
             Rc::default(),
             Rc::default(),
             None,
@@ -559,10 +602,35 @@ mod tests {
     #[test]
     fn a_show_queued_while_the_window_closes_is_taken_once_in_order() {
         let registry = Registry::new();
-        let shows = RefCell::new(VecDeque::from(["about".to_owned(), String::new()]));
-        assert_eq!(take_show(&registry, &shows), Some(Target::Page("about")));
-        assert_eq!(take_show(&registry, &shows), Some(Target::Landing));
+        let about = Show {
+            target: "about".to_owned(),
+            token: Some("t".to_owned()),
+        };
+        let shows = RefCell::new(VecDeque::from([about, Show::default()]));
+        assert_eq!(
+            take_show(&registry, &shows),
+            Some((Target::Page("about"), Some("t".to_owned())))
+        );
+        assert_eq!(take_show(&registry, &shows), Some((Target::Landing, None)));
         assert_eq!(take_show(&registry, &shows), None);
+    }
+
+    /// The window is raised with the last token the Shows since the last turn gave, else with
+    /// the token of the Show that opened it, and Shows without one only navigate (SE4, SE-Q9).
+    #[test]
+    fn the_last_token_given_raises_the_open_window() {
+        let show = |token: Option<&str>| Show {
+            target: "about".to_owned(),
+            token: token.map(str::to_owned),
+        };
+        assert_eq!(raising_token(None, &[]), None);
+        assert_eq!(raising_token(None, &[show(None), show(None)]), None);
+        let shows = [show(Some("first")), show(Some("second")), show(None)];
+        assert_eq!(raising_token(None, &shows), Some("second"));
+        // A window a Show opened after a close is raised with that Show's token.
+        assert_eq!(raising_token(Some("opening"), &[]), Some("opening"));
+        assert_eq!(raising_token(Some("opening"), &[show(None)]), Some("opening"));
+        assert_eq!(raising_token(Some("opening"), &shows), Some("second"));
     }
 
     #[test]
@@ -597,15 +665,20 @@ mod tests {
                 .iter()
                 .map(|(_, t)| *t)
                 .collect::<Vec<_>>(),
-            vec![Target::Page("about")]
+            vec![Target::Page("accessibility"), Target::Page("about")]
         );
         let mut ui = settings.ui.take().expect("not started");
         settings.fill_nav(&mut ui, "network");
         assert!(settings.nav_rows.is_empty(), "Network is not built yet");
         settings.fill_nav(&mut ui, "ABOUT");
         assert_eq!(settings.nav_rows.len(), 1);
+        settings.fill_nav(&mut ui, "sticky keys");
+        assert_eq!(
+            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            vec![Target::Page("accessibility")]
+        );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 1);
+        assert_eq!(settings.nav_rows.len(), 2);
     }
 
     #[test]

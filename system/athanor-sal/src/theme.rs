@@ -123,6 +123,109 @@ pub enum TitleBarStyle {
     Bare,
 }
 
+/// The colours a switch is drawn in: see [`Theme::switch_colours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwitchColours {
+    /// The fill of the track.
+    pub track: Rgba,
+    /// The line around the track.
+    pub outline: Rgba,
+    /// The knob.
+    pub knob: Rgba,
+}
+
+impl Theme {
+    /// The colours of a switch, on when `active`, under the pointer when `hovered`. The track is
+    /// the accent when on and the surface when off, a little toward the knob under the pointer;
+    /// the knob is the on-accent colour when on and the text colour when off; the outline is the
+    /// text colour in both states. A theme holds its text at 4.5:1 on every ground it draws text
+    /// on, so the outline bounds the track at WCAG's 3:1 for a control (1.4.11) on any ground
+    /// and with any accent, and the off knob reads on the surface (#1890).
+    pub fn switch_colours(&self, active: bool, hovered: bool) -> SwitchColours {
+        let (track, knob) = if active {
+            (self.accent, self.on_accent)
+        } else {
+            (self.surface, self.text)
+        };
+        SwitchColours {
+            track: if hovered {
+                crate::render::mix(track, knob, crate::render::HOVER)
+            } else {
+                track
+            },
+            outline: self.text,
+            knob,
+        }
+    }
+
+    /// The colours of a check's box, checked when `active`, under the pointer when `hovered`. The
+    /// box is filled in the accent when checked and the surface when not, a little toward its ink
+    /// under the pointer; the tick is the on-accent colour; the outline is the text colour in both
+    /// states, as a switch's ([`Theme::switch_colours`]): the border colour stood at 1.19:1 to
+    /// 1.39:1 on the fills a check is drawn on in Calmo's Light (`chip`, `surf2`, `surf`), 1.16:1
+    /// to 1.53:1 in Dark and 1.48:1 to 1.84:1 on Sal's default theme, and no accent token bounds
+    /// the checked box at WCAG's 3:1 for a control (1.4.11) on every ground, while the text holds
+    /// 4.5:1 on each (#1909).
+    pub fn check_colours(&self, active: bool, hovered: bool) -> CheckColours {
+        let (fill, ink) = if active {
+            (self.accent, self.on_accent)
+        } else {
+            (self.surface, self.text)
+        };
+        CheckColours {
+            fill: if hovered {
+                crate::render::mix(fill, ink, crate::render::HOVER)
+            } else {
+                fill
+            },
+            outline: self.text,
+            tick: self.on_accent,
+        }
+    }
+}
+
+/// The colours an output of an arrangement is drawn in: see [`Theme::output_colours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputColours {
+    /// The fill of the rectangle.
+    pub fill: Rgba,
+    /// The line around the rectangle.
+    pub outline: Rgba,
+    /// The label.
+    pub label: Rgba,
+}
+
+impl Theme {
+    /// The colours of an output of an arrangement, the selected one when `selected`: in the
+    /// surface with the text colour when not, and the two swapped when selected, so the label
+    /// holds the 4.5:1 of text (WCAG 1.4.3) in both, which the on-accent ink on the accent
+    /// does not in every variant; outlined in the text colour, which bounds it at WCAG's 3:1
+    /// for a control (1.4.11) on any ground, as a check's box ([`Theme::check_colours`]).
+    pub fn output_colours(&self, selected: bool) -> OutputColours {
+        let (fill, label) = if selected {
+            (self.text, self.surface)
+        } else {
+            (self.surface, self.text)
+        };
+        OutputColours {
+            fill,
+            outline: self.text,
+            label,
+        }
+    }
+}
+
+/// The colours a check's box is drawn in: see [`Theme::check_colours`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckColours {
+    /// The fill of the box.
+    pub fill: Rgba,
+    /// The line around the box.
+    pub outline: Rgba,
+    /// The tick of a checked box.
+    pub tick: Rgba,
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self {

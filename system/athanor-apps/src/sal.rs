@@ -1,6 +1,5 @@
-//! The row drawn with Athanor's own toolkit (doc_bar.md, BR3, BR7), as `row` draws it with
-//! GTK: an icon button per entry, its menu of windows, launch and pin, and what a press or a
-//! menu row does. The surface that shows it (the dock's island, the bar's module) owns the
+//! The row drawn with Athanor's own toolkit (doc_bar.md, BR3, BR7): an icon button per
+//! entry, its menu of windows, launch and pin, and what a press or a menu row does. The surface that shows it (the dock's island, the bar's module) owns the
 //! placement, the menu's popup and its own buttons; this module owns the entries' widgets,
 //! so the bar and the dock show one row (CC1).
 
@@ -8,6 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use athanor_layout::favorites;
+use athanor_sal::driver::Shell;
 use athanor_sal::{IconTheme, Image, Kind, Rgba, Side, Ui, WidgetId};
 use athanor_sulphur_client::{Client, Opener, WindowId};
 use gio::glib;
@@ -18,7 +18,7 @@ use crate::favorites::Store;
 use crate::i18n::{tr, tr_with};
 use crate::model::{self, Open, Primary};
 
-/// The size of an entry's icon in the bar, as the GTK row draws it.
+/// The size of an entry's icon in the bar.
 pub const ENTRY_ICON: u16 = 24;
 /// The size of a menu row's icon.
 pub const SMALL_ICON: u16 = 16;
@@ -42,7 +42,7 @@ impl Icons {
 
     /// Drops the cached images, and tints the next ones with `ink`: a new look tints them
     /// anew, and an application installed or removed can bring the icon an entry fell back
-    /// from, as the GTK row follows the theme.
+    /// from.
     pub fn reset(&mut self, ink: Rgba) {
         self.ink = ink;
         self.images.clear();
@@ -206,12 +206,12 @@ pub enum Press {
 
 /// Does what a press on `state`'s button does (`model::primary`). `app` names the program in
 /// a failed start's notification.
-pub fn press(client: &Rc<Client>, state: &State, app: &'static str) -> Press {
+pub fn press(shell: &mut Shell, client: &Rc<Client>, state: &State, app: &'static str) -> Press {
     let (entry, info) = state;
     match model::primary(entry) {
         Primary::Launch => {
             if let Some(info) = info {
-                launch(client, info, app);
+                launch(shell, client, info, app);
             }
         }
         Primary::Activate(id) => {
@@ -226,15 +226,25 @@ pub fn press(client: &Rc<Client>, state: &State, app: &'static str) -> Press {
 }
 
 /// BR2: every start goes through the compositor client, behind a security context
-/// (`entries::launch`).
-pub fn launch(client: &Rc<Client>, info: &DesktopAppInfo, app: &'static str) {
+/// (`entries::launch`), with the activation token of the press that started it, so that the
+/// application's window takes the focus (BR2.4).
+pub fn launch(shell: &mut Shell, client: &Rc<Client>, info: &DesktopAppInfo, app: &'static str) {
     let (client, info) = (client.clone(), info.clone());
-    glib::spawn_future_local(async move { entries::launch(&client, &info, app).await });
+    shell.with_activation_token(move |token| {
+        glib::spawn_future_local(async move {
+            entries::launch(&client, &info, app, token.as_deref()).await;
+        });
+    });
 }
 
-pub fn open(client: &Rc<Client>, opener: Opener) {
+/// Shows the opener's component, with the activation token of the press that asked.
+pub fn open(shell: &mut Shell, client: &Rc<Client>, opener: Opener) {
     let client = client.clone();
-    glib::spawn_future_local(async move { entries::open(&client, opener).await });
+    shell.with_activation_token(move |token| {
+        glib::spawn_future_local(async move {
+            entries::open(&client, opener, token.as_deref()).await;
+        });
+    });
 }
 
 /// What a row of an entry's menu does.
@@ -283,7 +293,7 @@ pub fn menu_title(state: &State) -> String {
 }
 
 /// Fills `parent` of `ui` with `state`'s menu: per window, one line of its row, which takes the
-/// width, then minimise and close, as the GTK dock lays them; then a separator, open or a new
+/// width, then minimise and close; then a separator, open or a new
 /// window, and the pin row labelled by `pin_label(pinned)`.
 pub fn menu(
     ui: &mut Ui,
@@ -352,12 +362,18 @@ pub fn menu(
 }
 
 /// Does what a menu row does.
-pub fn menu_act(client: &Rc<Client>, favorites: &Store, act: MenuAct, app: &'static str) {
+pub fn menu_act(
+    shell: &mut Shell,
+    client: &Rc<Client>,
+    favorites: &Store,
+    act: MenuAct,
+    app: &'static str,
+) {
     match act {
         MenuAct::Activate(window) => entries::activate(client, &window),
         MenuAct::Minimize(id) => entries::minimize(client, id),
         MenuAct::Close(id) => entries::close(client, id),
-        MenuAct::Launch(info) => launch(client, &info, app),
+        MenuAct::Launch(info) => launch(shell, client, &info, app),
         MenuAct::Pin(id) => {
             favorites.change(|ids| favorites::pinned(ids, &id));
         }

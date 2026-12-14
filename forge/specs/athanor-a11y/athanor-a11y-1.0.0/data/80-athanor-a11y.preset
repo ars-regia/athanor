@@ -1,0 +1,2 @@
+# doc_accessibility.md, AX3: the screen reader follows its key in every user's session.
+enable athanor-a11y.service

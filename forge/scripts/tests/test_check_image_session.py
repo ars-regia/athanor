@@ -36,6 +36,13 @@ IDLE_SOURCES = SOURCES / "athanor-idle/athanor-idle-1.0.0/data"
 IDLE_UNIT = "usr/lib/systemd/user/athanor-idle.service"
 IDLE_ETC_DROPINS = "etc/systemd/user/athanor-idle.service.d"
 IDLE_WANTS = "etc/systemd/user/athanor-session.target.wants"
+A11Y_SOURCES = SOURCES / "athanor-a11y/athanor-a11y-1.0.0/data"
+A11Y_UNIT = "usr/lib/systemd/user/athanor-a11y.service"
+A11Y_ETC_DROPINS = "etc/systemd/user/athanor-a11y.service.d"
+ORCA_UNIT = "usr/lib/systemd/user/orca.service"
+ORCA_DROPIN = "usr/lib/systemd/user/orca.service.d/athanor.conf"
+# The lines of orca 51.2's own unit that matter here.
+ORCA_UNIT_TEXT = "[Service]\nType=notify-reload\nExecStart=orca --replace\nRestart=always\n"
 SCREENSAVER = "usr/share/dbus-1/services/org.freedesktop.ScreenSaver.service"
 FAILLOCK_DROPIN_SOURCE = (
     SOURCES / "polkit/SOURCES/polkit-agent-helper-service-faillock.conf"
@@ -112,6 +119,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/cosmic-greeter",
             "usr/bin/athanor-idle",
             "usr/bin/cosmic-osd",
+            "usr/bin/athanor-a11y",
         ):
             self.write(b, "")
         self.write(LAUNCHER, LAUNCHER_SOURCE.read_text())
@@ -124,6 +132,10 @@ class ImageSession(unittest.TestCase):
         )
         self.write(IDLE_UNIT, (IDLE_SOURCES / "athanor-idle.service").read_text())
         self.enable("athanor-idle.service", IDLE_WANTS)
+        self.write(A11Y_UNIT, (A11Y_SOURCES / "athanor-a11y.service").read_text())
+        self.enable("athanor-a11y.service", IDLE_WANTS)
+        self.write(ORCA_UNIT, ORCA_UNIT_TEXT)
+        self.write(ORCA_DROPIN, (A11Y_SOURCES / "orca.service.d/athanor.conf").read_text())
         self.write(SCREENSAVER, (IDLE_SOURCES / "org.freedesktop.ScreenSaver.service").read_text())
         self.write(
             SETTINGS_DAEMON_UNIT,
@@ -184,6 +196,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/cosmic-greeter",
             "usr/bin/athanor-idle",
             "usr/bin/cosmic-osd",
+            "usr/bin/athanor-a11y",
         ):
             with self.subTest(binary=binary):
                 (self.root / binary).unlink()
@@ -312,6 +325,32 @@ class ImageSession(unittest.TestCase):
     def test_a_drop_in_that_lifts_the_idle_daemons_no_new_privileges_fails(self):
         self.write(f"{IDLE_ETC_DROPINS}/50-x.conf", "[Service]\nNoNewPrivileges=no\n")
         self.assertProblem("athanor-idle.service with its drop-ins does not set NoNewPrivileges=true")
+
+    def test_a_screen_reader_watcher_the_session_does_not_want_fails(self):
+        (self.root / IDLE_WANTS / "athanor-a11y.service").unlink()
+        self.assertProblem("athanor-a11y.service is not wanted by athanor-session.target")
+
+    def test_a_missing_screen_reader_watcher_unit_fails(self):
+        (self.root / A11Y_UNIT).unlink()
+        found = mod.problems(self.root)
+        self.assertTrue(any("athanor-a11y.service is missing" in p for p in found), found)
+
+    def test_a_drop_in_that_lifts_the_watchers_no_new_privileges_fails(self):
+        self.write(f"{A11Y_ETC_DROPINS}/50-x.conf", "[Service]\nNoNewPrivileges=no\n")
+        self.assertProblem("athanor-a11y.service with its drop-ins does not set NoNewPrivileges=true")
+
+    def test_a_missing_orca_drop_in_fails(self):
+        (self.root / ORCA_DROPIN).unlink()
+        found = mod.problems(self.root)
+        self.assertTrue(any(f"/{ORCA_DROPIN} is missing" in p for p in found), found)
+
+    def test_a_drop_in_that_replaces_orca_fails(self):
+        self.write("etc/systemd/user/orca.service.d/50-x.conf", "[Service]\nExecStart=\nExecStart=/bin/true\n")
+        self.assertProblem("overrides the screen reader's ExecStart")
+
+    def test_a_missing_orca_unit_fails(self):
+        (self.root / ORCA_UNIT).unlink()
+        self.assertProblem("orca.service is missing")
 
     def test_a_second_screensaver_activation_fails(self):
         self.write("usr/share/dbus-1/services/org.example.Idle.service",
@@ -715,10 +754,10 @@ class ImageSession(unittest.TestCase):
     def test_a_wildcard_is_resolved_for_every_interface(self):
         self.edit(
             PORTALS_CONF,
-            "org.freedesktop.impl.portal.Screenshot=none\n",
-            "org.freedesktop.impl.portal.Screenshot=*\n",
+            "org.freedesktop.impl.portal.ScreenCast=none\n",
+            "org.freedesktop.impl.portal.ScreenCast=*\n",
         )
-        self.assertProblem("Screenshot goes to *, and no portal file lists it")
+        self.assertProblem("ScreenCast goes to *, and no portal file lists it")
 
     def test_cosmic_portals_conf_alone_is_read(self):
         none = (
@@ -791,10 +830,10 @@ class ImageSession(unittest.TestCase):
     def test_an_interface_routed_to_a_backend_that_does_not_list_it_fails(self):
         self.edit(
             PORTALS_CONF,
-            "org.freedesktop.impl.portal.Screenshot=none\n",
-            "org.freedesktop.impl.portal.Screenshot=gtk\n",
+            "org.freedesktop.impl.portal.ScreenCast=none\n",
+            "org.freedesktop.impl.portal.ScreenCast=gtk\n",
         )
-        self.assertProblem("Screenshot goes to gtk, whose portal file does not list it")
+        self.assertProblem("ScreenCast goes to gtk, whose portal file does not list it")
 
     def test_a_backend_the_bus_cannot_activate_fails(self):
         (self.root / DBUS_SERVICES / "org.freedesktop.secrets.service").unlink()
@@ -1182,14 +1221,150 @@ class SchemaMainTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_problems", return_value=[]),
             mock.patch.object(mod, "schema_problems", return_value=[]) as schemas,
+            mock.patch.object(mod, "font_cache_problems", return_value=[]) as fonts,
         ):
             self.assertEqual(mod.main(["x", tmp]), 0)
             schemas.assert_not_called()
             self.assertEqual(mod.main(["x", "/"]), 0)
             schemas.assert_called_once_with()
+            fonts.assert_called_once_with()
             schemas.return_value = ["broken"]
             self.assertEqual(mod.main(["x"]), 1)
+            schemas.return_value = []
+            fonts.return_value = ["no cache"]
+            self.assertEqual(mod.main(["x"]), 1)
+
+    def test_the_usbguard_files_are_checked_for_every_root(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(mod, "problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_problems", return_value=["differs"]) as usbguard,
+        ):
+            self.assertEqual(mod.main(["x", tmp]), 1)
+            usbguard.assert_called_once_with(pathlib.Path(tmp))
+
+
+class UsbguardConfigTest(unittest.TestCase):
+    """The image's /etc/usbguard/usbguard-daemon.conf and rules.conf are Athanor's (#1948): the
+    usbguard RPM ships both in /etc, and nothing at boot replaces a file that exists."""
+
+    FILES = ("usbguard-daemon.conf", "rules.conf")
+    TEXTS = ("ImplicitPolicyTarget=block\n", "allow with-interface equals { 09:*:* }\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sources = pathlib.Path(tmp.name, "sources")
+        self.root = pathlib.Path(tmp.name, "root")
+        self.etc = self.root / "etc/usbguard"
+        self.sources.mkdir()
+        self.etc.mkdir(parents=True)
+        for name, text in zip(self.FILES, self.TEXTS):
+            (self.sources / name).write_text(text)
+            self.install(name)
+        self.owner = (os.getuid(), os.getgid())
+
+    def install(self, name):
+        (self.etc / name).write_text((self.sources / name).read_text())
+        (self.etc / name).chmod(0o600)
+
+    def found(self, owner=None):
+        return mod.usbguard_problems(self.root, self.sources, owner or self.owner)
+
+    def assertNamed(self, found, name, text):
+        self.assertTrue(any(f"/etc/usbguard/{name}" in p and text in p for p in found), found)
+
+    def test_the_sources_are_athanor_system_config(self):
+        self.assertEqual(
+            mod.USBGUARD_SOURCES,
+            ROOT / "forge/specs/athanor-system-config/SOURCES/etc/usbguard",
+        )
+        for name in self.FILES:
+            self.assertTrue((mod.USBGUARD_SOURCES / name).is_file(), name)
+
+    def test_athanor_files_pass(self):
+        self.assertEqual(self.found(), [])
+
+    def test_a_daemon_configuration_that_differs(self):
+        (self.etc / "usbguard-daemon.conf").write_text("ImplicitPolicyTarget=allow\n")
+        self.assertNamed(self.found(), "usbguard-daemon.conf", "differs")
+
+    def test_a_rules_conf_that_differs(self):
+        (self.etc / "rules.conf").write_text("")
+        self.assertNamed(self.found(), "rules.conf", "differs")
+
+    def test_a_missing_file(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                (self.etc / name).unlink()
+                self.assertNamed(self.found(), name, "missing")
+                self.install(name)
+
+    def test_a_mode_other_than_0600(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                (self.etc / name).chmod(0o644)
+                self.assertNamed(self.found(), name, "0644")
+                self.install(name)
+
+    def test_an_owner_other_than_root(self):
+        for owner in ((self.owner[0] + 1, self.owner[1]), (self.owner[0], self.owner[1] + 1)):
+            found = self.found(owner)
+            for name in self.FILES:
+                self.assertNamed(found, name, "owned by")
+
+
+class FontCacheTest(unittest.TestCase):
+    """font_cache_problems with stub setpriv and fc-cache first on PATH, over a scratch font tree."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin = pathlib.Path(tmp.name, "bin")
+        self.fonts = pathlib.Path(tmp.name, "fonts")
+        (self.fonts / "a").mkdir(parents=True)
+        self.bin.mkdir()
+        patcher = mock.patch.dict(
+            os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        setpriv = self.bin / "setpriv"
+        setpriv.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
+        setpriv.chmod(0o755)
+
+    VALID = "skipping, existing cache is valid: 1 fonts, 0 dirs"
+
+    def stub(self, *reports):
+        path = self.bin / "fc-cache"
+        lines = "".join(f"echo '{d}: {status}'\n" for d, status in reports)
+        path.write_text(f"#!/bin/sh\n{lines}")
+        path.chmod(0o755)
+
+    def test_every_directory_valid_gives_no_finding(self):
+        self.stub((self.fonts, self.VALID), (self.fonts / "a", self.VALID))
+        self.assertEqual(mod.font_cache_problems(str(self.fonts)), [])
+
+    def test_a_directory_fc_cache_had_to_cache_is_a_finding(self):
+        self.stub(
+            (self.fonts, self.VALID),
+            (self.fonts / "a", "caching, new cache contents: 1 fonts, 0 dirs"),
+        )
+        found = mod.font_cache_problems(str(self.fonts))
+        self.assertEqual(len(found), 1)
+        self.assertIn(f"{self.fonts / 'a'} has no valid system font cache", found[0])
+
+    def test_an_empty_report_fails_every_directory(self):
+        self.stub()
+        self.assertEqual(len(mod.font_cache_problems(str(self.fonts))), 2)
+
+    def test_a_failed_run_is_a_finding(self):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}):
+            found = mod.font_cache_problems(str(self.fonts))
+        self.assertEqual(len(found), 1)
+        self.assertIn("fc-cache --system-only --verbose as nobody fails", found[0])
 
 
 class SchemaTest(unittest.TestCase):

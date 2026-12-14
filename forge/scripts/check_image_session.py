@@ -10,7 +10,8 @@ cosmic-greeter as the locker, run inside the logind session by the supervisor
 /usr/libexec/athanor/session-components (SN15), which athanor-desktop and athanor-sulphur-session
 start, and cosmic-osd as the polkit agent on polkit 127's socket-activated helper; athanor-idle,
 the idle trigger since SD22's I4, is a user unit the session target wants, and the only activation
-of org.freedesktop.ScreenSaver. Each line below is a way the image has lost one of them without a
+of org.freedesktop.ScreenSaver; athanor-a11y, which starts Orca from its key, is another, and
+Orca's unit carries Athanor's drop-in (doc_accessibility.md AX3, AX4). Each line below is a way the image has lost one of them without a
 build failure: a package dropped from packages.json, a supervisor line removed, the agent's or the
 idle daemon's unit no longer wanted by the session, masked, taken out of NoNewPrivileges or given
 another ExecStart by a drop-in, a second ScreenSaver activation file, the helper socket not enabled or enabled without its unit file, the helper setuid
@@ -22,8 +23,13 @@ cannot be activated, FileChooser routed to none, which fails every Open and Save
 application (#144), the root greeter daemon of CVE-2026-25704 enabled, and the GSettings
 schema directory that does not compile or no longer yields the vendor defaults of the appearance
 store (#472): glib2's transfiletriggerin hides a failed glib-compile-schemas, which leaves every
-key of every schema invisible. That last check runs the image's own tools, so only on the
-running image's /.
+key of every schema invisible, and a font directory without a valid system cache, which
+fontconfig's scriptlets delete when SOURCE_DATE_EPOCH is set (system/Containerfile), so a program
+with no writable cache, such as the greeter, rescans every font at each start. The last two checks
+run the image's own tools, so only on the running image's /. Last, the image's
+/etc/usbguard/usbguard-daemon.conf and rules.conf must be athanor-system-config's, 0600 root root:
+the usbguard RPM ships both in /etc, and tmpfiles never replaces a file that exists, so the daemon
+ran on the package's default configuration (#1948).
 """
 
 import configparser
@@ -36,7 +42,7 @@ import sys
 from check_image_contacts import enabled_units, is_masked
 
 LAUNCHER = "usr/bin/athanor-desktop"
-BINARIES = ("usr/bin/cosmic-greeter", "usr/bin/athanor-idle", "usr/bin/cosmic-osd")
+BINARIES = ("usr/bin/cosmic-greeter", "usr/bin/athanor-idle", "usr/bin/cosmic-osd", "usr/bin/athanor-a11y")
 SUPERVISOR = "usr/libexec/athanor/session-components"
 COMPOSITOR = "usr/bin/athanor-sulphur"
 COMPOSITOR_SESSION = "usr/bin/athanor-sulphur-session"
@@ -76,6 +82,10 @@ AGENT = "cosmic-osd.service"
 AGENT_UNIT = f"{USER_UNITS[0]}/{AGENT}"
 IDLE = "athanor-idle.service"
 IDLE_BUS_NAME = "org.freedesktop.ScreenSaver"
+# doc_accessibility.md AX3 and AX4: the watcher that starts Orca from its key, and Orca's drop-in.
+A11Y = "athanor-a11y.service"
+ORCA = "orca.service"
+ORCA_DROPIN = "usr/lib/systemd/user/orca.service.d/athanor.conf"
 SESSION_TARGET = "usr/lib/systemd/user/athanor-session.target"
 HELPER = "usr/lib/polkit-1/polkit-agent-helper-1"
 HELPER_SOCKET = "polkit-agent-helper.socket"
@@ -118,6 +128,14 @@ SESSION_SERVICE_DIRS = (
 FILE_CHOOSER = "org.freedesktop.impl.portal.FileChooser"
 GREETER_DAEMON = "cosmic-greeter-daemon.service"
 SCHEMA_DIR = "/usr/share/glib-2.0/schemas"
+# The sources system/Containerfile installs into the image's /etc/usbguard; check-image-session.sh
+# mounts the checkout's forge/ at /forge, beside this script.
+USBGUARD_SOURCES = (
+    pathlib.Path(__file__).resolve().parents[1] / "specs/athanor-system-config/SOURCES/etc/usbguard"
+)
+USBGUARD_FILES = ("usbguard-daemon.conf", "rules.conf")
+FONT_DIR = "/usr/share/fonts"
+FONT_CACHE_VALID = ": skipping, existing cache is valid: "
 # What 90_athanor-appearance.gschema.override, 90_athanor-network.gschema.override and
 # org.athanor.desktop.appearance.gschema.xml ship: (schema, key, the value gsettings prints).
 SCHEMA_DEFAULTS = (
@@ -402,16 +420,33 @@ def user_unit_problems(root, unit, role):
     return found
 
 
+def session_wants_problems(root, unit, why):
+    """[why] when athanor-session.target does not want `unit`."""
+    # systemd loads a wants link by its name, whatever it points to, except a link to /dev/null or
+    # an empty file, which it ignores; the first directory's entry shadows the later ones.
+    wants = [root / d / "athanor-session.target.wants" / unit for d in ("etc/systemd/user", USER_UNITS[0])]
+    link = next((p for p in wants if os.path.lexists(p)), None)
+    if link is None or is_masked(link.parent, unit):
+        return [f"{unit} is not wanted by athanor-session.target: {why}"]
+    return []
+
+
+def a11y_problems(root):
+    """The screen reader follows its key (doc_accessibility.md AX3, AX4): athanor-a11y's unit
+    runs as shipped and the session target wants it, and Orca's unit runs as shipped with
+    Athanor's drop-in."""
+    found = user_unit_problems(root, A11Y, "the screen reader's watcher")
+    found += session_wants_problems(root, A11Y, "the screen reader's key starts nothing")
+    if not (root / ORCA_DROPIN).is_file():
+        found.append(f"/{ORCA_DROPIN} is missing: Orca runs without Athanor's confinement")
+    return found + user_unit_problems(root, ORCA, "the screen reader")
+
+
 def idle_problems(root):
     """athanor-idle is the session's only idle lock: its unit must run as shipped, be wanted by
     athanor-session.target, and be the one activation of org.freedesktop.ScreenSaver."""
     found = user_unit_problems(root, IDLE, "the idle daemon")
-    # systemd loads a wants link by its name, whatever it points to, except a link to /dev/null or
-    # an empty file, which it ignores; the first directory's entry shadows the later ones.
-    wants = [root / d / "athanor-session.target.wants" / IDLE for d in ("etc/systemd/user", USER_UNITS[0])]
-    link = next((p for p in wants if os.path.lexists(p)), None)
-    if link is None or is_masked(link.parent, IDLE):
-        found.append(f"{IDLE} is not wanted by athanor-session.target: nothing locks an idle session")
+    found += session_wants_problems(root, IDLE, "nothing locks an idle session")
     # Matched on the Name= line, spaces around = allowed, as the Containerfile's grep does: an unrelated file the bus
     # would skip as malformed is not this check's to fail.
     owners = [
@@ -454,6 +489,7 @@ def problems(root):
         )
     found += user_unit_problems(root, AGENT, "the agent")
     found += idle_problems(root)
+    found += a11y_problems(root)
     target = root / SESSION_TARGET
     if not target.is_file() or "cosmic-osd.service" not in settings(
         target, "Wants", "Unit"
@@ -500,6 +536,31 @@ def problems(root):
     return found
 
 
+def usbguard_problems(root, sources=USBGUARD_SOURCES, owner=(0, 0)):
+    """usbguard-daemon reads Athanor's configuration and policy (#1948). The daemon refuses to
+    start on a file with group or other bits; OWNER is (uid, gid), root's but in the tests."""
+    found = []
+    for name in USBGUARD_FILES:
+        rel = f"/etc/usbguard/{name}"
+        path = root / "etc/usbguard" / name
+        if not path.is_file():
+            found.append(f"{rel} is missing")
+            continue
+        info = path.stat()
+        source = sources / name
+        if path.read_bytes() != source.read_bytes():
+            found.append(
+                f"{rel} differs from Athanor's ({info.st_size} bytes against "
+                f"{source.stat().st_size}): usbguard-daemon runs on another configuration"
+            )
+        mode = stat.S_IMODE(info.st_mode)
+        if mode != 0o600:
+            found.append(f"{rel} has mode {mode:04o}, not 0600")
+        if (info.st_uid, info.st_gid) != owner:
+            found.append(f"{rel} is owned by {info.st_uid}:{info.st_gid}, not root")
+    return found
+
+
 def schema_problems(schema_dir=SCHEMA_DIR):
     """glib-compile-schemas --strict --dry-run must accept schema_dir, and the memory backend
     must read the vendor defaults back from it: a key of an override that the schemas no longer
@@ -540,14 +601,48 @@ def schema_problems(schema_dir=SCHEMA_DIR):
     return found
 
 
+def font_cache_problems(font_dir=FONT_DIR):
+    """Every directory under font_dir must be one that fc-cache, run in the C locale by a user who
+    cannot write the cache, as the greeter cannot, reports with a valid cache: root would write a
+    missing cache before reporting it valid, and an empty or reworded report leaves every
+    directory a finding."""
+    try:
+        run = subprocess.run(
+            ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups",
+             "fc-cache", "--system-only", "--verbose"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={"PATH": os.environ["PATH"], "HOME": "/nonexistent", "LC_ALL": "C"},
+        )
+    except OSError as e:
+        return [f"fc-cache cannot run in the image: {e}"]
+    if run.returncode:
+        return [f"fc-cache --system-only --verbose as nobody fails: {run.stderr.strip()}"]
+    valid = {
+        line.split(FONT_CACHE_VALID)[0]
+        for line in run.stdout.splitlines()
+        if FONT_CACHE_VALID in line
+    }
+    root = pathlib.Path(font_dir)
+    dirs = sorted(str(d) for d in (root, *root.rglob("*")) if d.is_dir())
+    if not dirs:
+        return [f"{font_dir} holds no font directory"]
+    return [
+        f"{d} has no valid system font cache: a program with no writable cache rescans it at each start"
+        for d in dirs
+        if d not in valid
+    ]
+
+
 def main(argv):
     if len(argv) > 2:
         print(__doc__, file=sys.stderr)
         return 2
     root = pathlib.Path(argv[1] if len(argv) == 2 else "/")
-    found = problems(root)
+    found = problems(root) + usbguard_problems(root)
     if root.resolve() == pathlib.Path("/"):
-        found += schema_problems()
+        found += schema_problems() + font_cache_problems()
     for line in found:
         print(line, file=sys.stderr)
     return 1 if found else 0

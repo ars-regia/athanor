@@ -77,7 +77,7 @@ RUN dnf5 upgrade -y && dnf5 install -y --setopt=install_weak_deps=False rpm-buil
 
 # Fedora's atomic desktop base (S1): the bootc base of Silverblue and Kinoite, pinned by
 # digest and moved by the bump bot.
-FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:ebdbb2546b1fa9cf47a095085089a185411474501454c6c5883789eaf591ca74 AS system
+FROM quay.io/fedora-ostree-desktops/base-atomic:45@sha256:0f8fe4b634720640c12a2f628267bbe5c5914e6e0c1db95ed0e014d1e1cd2ca0 AS system
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG FEDORA_VERSION=45
 ENV FEDORA_VERSION=$FEDORA_VERSION
@@ -294,6 +294,19 @@ RUN install -d -m 0755 /etc/security/pwquality.conf.d && \
     printf '%s\n' '# Athanor (system/Containerfile).' 'minlen = 12' \
         > /etc/security/pwquality.conf.d/50-athanor.conf
 
+# USBGuard runs on Athanor's configuration and policy (doc_disks.md section 1, #1948). The usbguard
+# package ships both files in /etc, which tmpfiles never replaces, so they are installed here,
+# 0600 root root as the daemon requires. /etc is merged on update, so a machine that edited a file
+# keeps its own.
+COPY --chmod=0600 forge/specs/athanor-system-config/SOURCES/etc/usbguard/usbguard-daemon.conf \
+    forge/specs/athanor-system-config/SOURCES/etc/usbguard/rules.conf /etc/usbguard/
+COPY forge/specs/athanor-system-config/SOURCES/etc/usbguard/usbguard-daemon.conf forge/specs/athanor-system-config/SOURCES/etc/usbguard/rules.conf /tmp/usbguard-sources/
+RUN for name in usbguard-daemon.conf rules.conf; do \
+        cmp "/tmp/usbguard-sources/$name" "/etc/usbguard/$name" && \
+        test "$(stat -c '%a %U %G' "/etc/usbguard/$name")" = '600 root root' || \
+        { echo "/etc/usbguard/$name is not Athanor's file, 0600 root root" >&2; exit 1; }; \
+    done && rm -r /tmp/usbguard-sources
+
 # The computer never announces itself over mDNS (ADR-0089, decision 2): avahi browses, so printers
 # and services are still found, and publishes nothing, not even the host name. /etc/avahi is
 # merged on update, so a machine that edited the file keeps its own.
@@ -338,6 +351,24 @@ RUN for pkg in greenboot greenboot-default-health-checks; do \
     grep -qx 'GREENBOOT_AUTO_REBOOT=false' /usr/share/athanor-system-config/greenboot.conf && \
     systemd-tmpfiles --cat-config \
         | grep -xF 'L+ /etc/greenboot/greenboot.conf - - - - /usr/share/athanor-system-config/greenboot.conf' > /dev/null
+
+# The system font cache, after the last install. fontconfig's file triggers run fc-cache -s in
+# each transaction that adds or removes font files, but with SOURCE_DATE_EPOCH it records the epoch
+# as each directory's time and its clean-up compares the directory's real time: it deletes the
+# cache of every directory newer than the epoch and exits 0. Without a cache, a program with no
+# writable cache directory, such as the greeter in its sandbox, rescans every font at each start.
+# The font directories take the epoch, as --timestamp gives them in the layer, so the cache is
+# valid in the container; ostree then sets every time to 0, which fontconfig accepts for any cache.
+# The step fails unless a second run, as a user who cannot write the cache, as the greeter cannot,
+# reports every font directory's cache valid: root would write a missing cache before reporting it
+# valid, and an empty or reworded report fails (forge/scripts/check_image_session.py does the same).
+RUN export LC_ALL=C && \
+    find /usr/share/fonts -type d -exec touch -d "@${SOURCE_DATE_EPOCH}" {} + && \
+    fc-cache --system-only --really-force && \
+    valid=$(setpriv --reuid=65534 --regid=65534 --clear-groups env -i PATH=/usr/bin HOME=/nonexistent LC_ALL=C \
+        fc-cache --system-only --verbose | sed -n 's/: skipping, existing cache is valid: .*//p' | sort) && \
+    missing=$(find /usr/share/fonts -type d | sort | comm -23 - <(printf '%s\n' "$valid")) && \
+    if [ -n "$missing" ]; then echo "font directories without a valid cache: $missing" >&2; exit 1; fi
 
 # The last step of the system stage, before the rechunk: the build state, and the repository
 # metadata of the installs that run without a cache mount.

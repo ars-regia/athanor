@@ -259,7 +259,7 @@ impl Center {
             Action::Rebuild => self.rebuild(shell, surface, false),
             Action::Close => self.hide(shell),
             Action::OpenSettings => {
-                self.open_settings();
+                self.open_settings(shell);
                 self.hide(shell);
             }
             Action::SetDark(dark) => {
@@ -278,7 +278,8 @@ impl Center {
         }
     }
 
-    fn open_settings(&self) {
+    /// Starts Settings with the activation token of the press, asked before the panel hides.
+    fn open_settings(&self, shell: &mut Shell) {
         let Some(client) = self.client.clone() else {
             tracing::warn!("no compositor client; Settings is not opened");
             return;
@@ -287,10 +288,12 @@ impl Center {
             tracing::warn!("{SETTINGS} is not installed");
             return;
         };
-        glib::spawn_future_local(async move {
-            if let Err(error) = client.launch(&app).await {
-                tracing::warn!(%error, "Settings did not start");
-            }
+        shell.with_activation_token(move |token| {
+            glib::spawn_future_local(async move {
+                if let Err(error) = client.launch(&app, token.as_deref()).await {
+                    tracing::warn!(%error, "Settings did not start");
+                }
+            });
         });
     }
 }

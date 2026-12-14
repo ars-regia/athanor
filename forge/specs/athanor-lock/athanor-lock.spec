@@ -1,3 +1,4 @@
+# repo-input: system/athanor-sulphur-client/protocols/athanor-keyboard-group-v1.xml
 %global debug_package %{nil}
 Name:           athanor-lock
 Version:        1.0.0

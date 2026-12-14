@@ -1,0 +1,6 @@
+# doc_overview.md OV2: a call to os.athanor.Overview1 starts the overview's unit when it is
+# down. The bus never runs the program itself.
+[D-BUS Service]
+Name=os.athanor.Overview1
+Exec=/bin/false
+SystemdService=athanor-overview.service

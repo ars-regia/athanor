@@ -303,13 +303,14 @@ def spawn_mock(template, log, parameters=None):
     )
 
 
-def networkmanager(bus, held=None):
+def networkmanager(bus, held=None, log="/dev/null"):
     # The agent manager comes with the template, so that it answers the first Register a
     # running bar sends when a restarted NetworkManager appears. `held`: a bus name that
-    # holds the bar's agent ID from the start, as a second bar of the same user would.
+    # holds the bar's agent ID from the start, as a second bar of the same user would. `log`:
+    # only for a scene where no secret agent answers, since a reply's password would be logged.
     process = spawn_mock(
         NM_TEMPLATE,
-        "/dev/null",
+        log,
         {
             "agent_manager": NM_AGENT_MANAGER,
             "fixture": FIXTURE,

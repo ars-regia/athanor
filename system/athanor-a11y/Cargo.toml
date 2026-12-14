@@ -1,0 +1,21 @@
+[package]
+name = "athanor-a11y"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The screen reader's starter: watch starts and stops orca.service as the GNOME key says, toggle flips the key (doc_accessibility.md, AX3)"
+authors = ["Athanor Forge <forge@athanor.os>"]
+
+[dependencies]
+athanor-unit = { path = "../athanor-unit" }
+gio = { workspace = true }
+glib = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
+zbus = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+[lints]
+workspace = true

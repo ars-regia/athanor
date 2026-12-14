@@ -1,17 +1,14 @@
-//! Athanor's style crate. `calmo` is the identity; the accent and appearance engines below
-//! predate Calmo and the lint gate, and keep their warnings silenced (doc_shell.md, SH4).
-//!
-//! Without the `gtk` feature only `appearance`, `variant`, `dock` and `sal` remain: what a surface
-//! drawn without GTK reads. Without `gsettings` too, `appearance` keeps its types and colour rules
-//! but reads, follows and writes no store, and the crate links no GIO.
+//! Athanor's style crate, Calmo's identity for the surfaces: `appearance`, `variant`,
+//! `variant_keys`, `dock` and `sal`. Without the `gsettings` feature `appearance` keeps its
+//! types and colour rules but reads, follows and writes no store, `variant_keys` is absent, and
+//! the crate links no GIO.
 
 pub mod appearance;
-#[cfg(feature = "gtk")]
-pub mod calmo;
 pub mod variant;
+#[cfg(feature = "gsettings")]
+pub mod variant_keys;
 
-/// The dock's measures in pixels, from `calmo/tokens.toml`: the GTK dock reads them through
-/// the stylesheet, a dock drawn without GTK from here.
+/// The dock's measures in pixels, from `calmo/tokens.toml`.
 pub mod dock {
     include!("../calmo/generated/dock.rs");
 }
@@ -62,13 +59,15 @@ pub mod sal {
         }
 
         #[test]
-        fn high_contrast_keeps_the_checked_accent() {
+        fn high_contrast_keeps_its_own_checked_accent() {
+            // The palette's `acc` is the high-contrast variant's own, not a preset (#1911).
             let appearance = Appearance {
                 high_contrast: true,
                 accent: Accent::Yellow,
                 ..Appearance::default()
             };
             assert_eq!(palette(&appearance), LIGHT_HC);
+            assert_ne!(LIGHT_HC.acc, LIGHT.acc);
         }
 
         #[test]
@@ -81,15 +80,3 @@ pub mod sal {
         }
     }
 }
-
-#[cfg(feature = "gtk")]
-#[allow(clippy::all, deprecated)]
-pub mod accent_engine;
-#[cfg(feature = "gtk")]
-#[allow(clippy::all)]
-pub mod appearance_engine;
-
-#[cfg(feature = "gtk")]
-pub use accent_engine::*;
-#[cfg(feature = "gtk")]
-pub use appearance_engine::*;

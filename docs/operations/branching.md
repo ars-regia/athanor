@@ -36,7 +36,7 @@ Counts are as of 2026-10-06; the command beside each recomputes it.
 
 ## 3. The `iso-v0` name (decided 2026-10-08, [ADR-0098](../decisions/0098-update-delivery-ci-operations-batch-4.md))
 
-The maintainer chose option A: keep `iso-v0`. Tag `archive/main-2026-08-31` at `4578bb3f` and delete `main`. The name `main` returns with the fresh repository at the 1.0 tag, decided by the maintainer on 2026-10-08. Option B stays below as the rejected alternative, with its consequences.
+The maintainer chose option A: keep `iso-v0`. Tag `archive/main-2026-08-31` at `4578bb3f` and delete `main`. The name `main` returns with the fresh repository at the 1.0 tag, decided by the maintainer on 2026-10-08. *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; [ADR-0155](../decisions/0155-ship-1-0-from-this-repository.md)):* the fresh repository waits until after 1.0, 1.0 ships from this repository, and `iso-v0` stays the product branch. Option B stays below as the rejected alternative, with its consequences.
 
 | Option | What | Cost |
 | --- | --- | --- |

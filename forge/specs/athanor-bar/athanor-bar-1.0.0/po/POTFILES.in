@@ -27,6 +27,4 @@ src/ui/modules/tray.rs
 ../../../../system/athanor-controls/src/sal/network.rs
 ../../../../system/athanor-controls/src/sal/widgets.rs
 ../../../../system/athanor-apps/src/entries.rs
-../../../../system/athanor-apps/src/openers.rs
-../../../../system/athanor-apps/src/row.rs
 ../../../../system/athanor-apps/src/sal.rs

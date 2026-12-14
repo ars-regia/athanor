@@ -17,7 +17,8 @@ says how to go back to the previous system version: `sudo athanor-update go-back
 It carries the greetd drop-in that starts the console, the target, and the unit that
 writes the message. When greenboot has already queued the previous version after a failed
 health check, the message says to restart instead. The package also enables greenboot's
-units through its preset. It replaces a graphical kiosk, whose source is deleted.
+units through its preset, and keeps greenboot's health check from holding back
+multi-user.target and graphical.target. It replaces a graphical kiosk, whose source is deleted.
 
 %prep
 # Nothing to unpack: the package is a set of files.
@@ -29,6 +30,7 @@ units through its preset. It replaces a graphical kiosk, whose source is deleted
 install -D -m 0644 %{sources}/usr/lib/systemd/system/athanor-recovery.target %{buildroot}/usr/lib/systemd/system/athanor-recovery.target
 install -D -m 0644 %{sources}/usr/lib/systemd/system/athanor-recovery-notice.service %{buildroot}/usr/lib/systemd/system/athanor-recovery-notice.service
 install -D -m 0644 %{sources}/usr/lib/systemd/system/greetd.service.d/recovery-fallback.conf %{buildroot}/usr/lib/systemd/system/greetd.service.d/recovery-fallback.conf
+install -D -m 0644 %{sources}/usr/lib/systemd/system/greenboot-healthcheck.service.d/recovery-order.conf %{buildroot}/usr/lib/systemd/system/greenboot-healthcheck.service.d/recovery-order.conf
 install -D -m 0644 %{sources}/usr/lib/tmpfiles.d/athanor-recovery.conf %{buildroot}/usr/lib/tmpfiles.d/athanor-recovery.conf
 install -D -m 0644 %{sources}/usr/share/athanor-recovery/recovery.issue %{buildroot}/usr/share/athanor-recovery/recovery.issue
 install -D -m 0644 %{sources}/usr/share/athanor-recovery/rollback-queued.issue %{buildroot}/usr/share/athanor-recovery/rollback-queued.issue
@@ -40,6 +42,8 @@ install -D -m 0644 %{sources}/usr/lib/systemd/system-preset/80-athanor-recovery.
 /usr/lib/systemd/system/athanor-recovery-notice.service
 %dir /usr/lib/systemd/system/greetd.service.d
 /usr/lib/systemd/system/greetd.service.d/recovery-fallback.conf
+%dir /usr/lib/systemd/system/greenboot-healthcheck.service.d
+/usr/lib/systemd/system/greenboot-healthcheck.service.d/recovery-order.conf
 /usr/lib/tmpfiles.d/athanor-recovery.conf
 %dir /usr/share/athanor-recovery
 /usr/share/athanor-recovery/recovery.issue

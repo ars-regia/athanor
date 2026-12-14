@@ -40,21 +40,26 @@ impl Launcher {
         }
         // Hiding clears the query: take it first. Usage counts what opened, not what was tried.
         let query = self.engine.current();
-        self.hide(shell);
         let (engine, client, windows) = (
             self.engine.clone(),
             self.client.clone(),
             self.windows.clone(),
         );
-        glib::spawn_future_local(async move {
-            match perform(client.as_deref(), &windows, &hit, &choice).await {
-                Ok(()) => engine.record(&query, &hit.key),
-                Err(err) => {
-                    tracing::error!(title = %hit.title, error = %err, "the result could not be opened");
-                    notify_failure(&hit.title).await;
+        // Asked before the launcher hides, while its key or click is still the latest input:
+        // the application started with the token takes the focus (doc_bar.md BR2.4).
+        shell.with_activation_token(move |token| {
+            glib::spawn_future_local(async move {
+                let token = token.as_deref();
+                match perform(client.as_deref(), &windows, &hit, &choice, token).await {
+                    Ok(()) => engine.record(&query, &hit.key),
+                    Err(err) => {
+                        tracing::error!(title = %hit.title, error = %err, "the result could not be opened");
+                        notify_failure(&hit.title).await;
+                    }
                 }
-            }
+            });
         });
+        self.hide(shell);
     }
 
     /// Tab: the choices of the selected result, in a menu beside its row. Open with asks GIO
@@ -224,6 +229,7 @@ async fn perform(
     windows: &[WindowId],
     hit: &Hit,
     choice: &Choice,
+    token: Option<&str>,
 ) -> Result<(), String> {
     let client = || client.ok_or_else(|| "no compositor client".to_owned());
     match (choice, &hit.action) {
@@ -231,7 +237,7 @@ async fn perform(
             let app = gio_unix::DesktopAppInfo::new(desktop_id)
                 .ok_or_else(|| format!("no desktop entry {desktop_id}"))?;
             client()?
-                .launch(&app)
+                .launch(&app, token)
                 .await
                 .map(drop)
                 .map_err(|err| err.to_string())
@@ -240,7 +246,7 @@ async fn perform(
             let app = gio_unix::DesktopAppInfo::new(desktop_id)
                 .ok_or_else(|| format!("no desktop entry {desktop_id}"))?;
             client()?
-                .launch_with(&app, Some(uri))
+                .launch_with(&app, Some(uri), token)
                 .await
                 .map(drop)
                 .map_err(|err| err.to_string())
@@ -253,7 +259,7 @@ async fn perform(
                 .map_err(|err| err.to_string())
         }
         (Choice::Open, Action::Open { uri } | Action::Web { url: uri }) => client()?
-            .open_uri(uri)
+            .open_uri(uri, token)
             .await
             .map(drop)
             .map_err(|err| err.to_string()),
@@ -263,7 +269,7 @@ async fn perform(
                 .ok_or("the file has no folder")?
                 .uri();
             client()?
-                .open_uri(&folder)
+                .open_uri(&folder, token)
                 .await
                 .map(drop)
                 .map_err(|err| err.to_string())
@@ -280,7 +286,7 @@ async fn perform(
             .await
             .map_err(|err| err.to_string()),
         (Choice::Open, Action::Command { argv }) => client()?
-            .launch_command(argv)
+            .launch_command(argv, token)
             .await
             .map(drop)
             .map_err(|err| err.to_string()),

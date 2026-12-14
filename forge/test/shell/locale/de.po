@@ -68,3 +68,12 @@ msgstr "Herunterfahren"
 
 msgid "%A %-d %B"
 msgstr "%A, %-d. %B"
+
+msgid "Show Text"
+msgstr "Text anzeigen"
+
+msgid "Hide Text"
+msgstr "Text verbergen"
+
+msgid "Caps Lock is on"
+msgstr "Feststelltaste ist aktiviert"

@@ -273,8 +273,8 @@ const COMMAND_ID: &str = "os.athanor.Command.desktop";
 struct Start<'a> {
     id: &'a str,
     name: &'a str,
-    /// For the activation token; none for a command.
-    info: Option<&'a gio::AppInfo>,
+    /// The xdg-activation token of the input that asked for the launch, if any.
+    token: Option<&'a str>,
     working_directory: String,
     /// Starts on the main socket instead of behind a security context of its own.
     main_socket: bool,
@@ -283,9 +283,15 @@ struct Start<'a> {
 impl Client {
     /// Starts `app` in a transient service of the user manager, on a socket of its own
     /// behind a security context, and returns the unit's name. When the context cannot be
-    /// created the application does not start (BR2.6).
-    pub async fn launch(&self, app: &gio_unix::DesktopAppInfo) -> Result<String, LaunchError> {
-        self.launch_with(app, None).await
+    /// created the application does not start (BR2.6). `token`, the xdg-activation token of
+    /// the input that asked for the launch, reaches the application in its environment, so
+    /// that its window takes the focus (BR2.4).
+    pub async fn launch(
+        &self,
+        app: &gio_unix::DesktopAppInfo,
+        token: Option<&str>,
+    ) -> Result<String, LaunchError> {
+        self.launch_with(app, None, token).await
     }
 
     /// As [`Client::launch`], handing `app` one file or URL as its `Exec` line takes it.
@@ -293,6 +299,7 @@ impl Client {
         &self,
         app: &gio_unix::DesktopAppInfo,
         uri: Option<&str>,
+        token: Option<&str>,
     ) -> Result<String, LaunchError> {
         // DBusActivatable is ignored on purpose: bus activation would start the
         // application with the user manager's environment, on the main socket (BR2.5).
@@ -300,7 +307,7 @@ impl Client {
             app: app.name().to_string(),
             reason: "it has no Exec line".to_owned(),
         })?;
-        self.launch_exec(app, &exec, uri).await
+        self.launch_exec(app, &exec, uri, token).await
     }
 
     /// As [`Client::launch`], running the desktop action `action` the entry declares in its
@@ -310,12 +317,13 @@ impl Client {
         &self,
         app: &gio_unix::DesktopAppInfo,
         action: &str,
+        token: Option<&str>,
     ) -> Result<String, LaunchError> {
         let exec = action_exec(app, action).map_err(|reason| LaunchError::Entry {
             app: app.name().to_string(),
             reason,
         })?;
-        self.launch_exec(app, &exec, None).await
+        self.launch_exec(app, &exec, None, token).await
     }
 
     async fn launch_exec(
@@ -323,6 +331,7 @@ impl Client {
         app: &gio_unix::DesktopAppInfo,
         exec: &str,
         uri: Option<&str>,
+        token: Option<&str>,
     ) -> Result<String, LaunchError> {
         self.live()?;
         let name = app.name();
@@ -365,7 +374,7 @@ impl Client {
         let start = Start {
             id: &id,
             name: &name,
-            info: Some(app.upcast_ref()),
+            token,
             working_directory,
             main_socket: keeps_main_socket(&id, location.as_deref()),
         };
@@ -373,8 +382,9 @@ impl Client {
     }
 
     /// Opens a file or a URL with the user's default application for it, started like any
-    /// other (BR2). A local file is typed by its content, as the file manager types it.
-    pub async fn open_uri(&self, uri: &str) -> Result<String, LaunchError> {
+    /// other (BR2), with `token` as [`Client::launch`] takes it. A local file is typed by its
+    /// content, as the file manager types it.
+    pub async fn open_uri(&self, uri: &str, token: Option<&str>) -> Result<String, LaunchError> {
         // Not a URI GIO can name, and an argument an application could read as an option.
         if uri.starts_with('-') {
             return Err(LaunchError::Entry {
@@ -407,14 +417,19 @@ impl Client {
         let app = app
             .downcast::<gio_unix::DesktopAppInfo>()
             .map_err(|app| LaunchError::Missing(format!("a desktop entry for {}", app.name())))?;
-        self.launch_with(&app, Some(uri)).await
+        self.launch_with(&app, Some(uri), token).await
     }
 
     /// Runs a command line in the user's default terminal, in a unit and behind a
     /// security context of its own like an application (doc_launcher.md, LA5). `argv` is
     /// the user's own command, run exactly as given, after `--` so the terminal launcher
     /// takes none of it as an option; a first word starting with `-` is refused as well.
-    pub async fn launch_command(&self, argv: &[String]) -> Result<String, LaunchError> {
+    /// `token` reaches the terminal as [`Client::launch`] hands it on.
+    pub async fn launch_command(
+        &self,
+        argv: &[String],
+        token: Option<&str>,
+    ) -> Result<String, LaunchError> {
         self.live()?;
         let command = |reason: &str| LaunchError::Entry {
             app: "the command".to_owned(),
@@ -429,7 +444,7 @@ impl Client {
         let start = Start {
             id: COMMAND_ID,
             name,
-            info: None,
+            token,
             working_directory: "~".to_owned(),
             main_socket: false,
         };
@@ -515,20 +530,27 @@ impl Client {
         display: &str,
         runtime_directory: Option<String>,
     ) -> Unit {
-        let mut environment = vec![format!("WAYLAND_DISPLAY={display}")];
-        if let Some(token) = self.activation_token(start.info) {
-            environment.push(format!("XDG_ACTIVATION_TOKEN={token}"));
-            environment.push(format!("DESKTOP_STARTUP_ID={token}"));
-        }
         Unit {
             name,
             description: start.name.to_owned(),
             argv,
-            environment,
+            environment: environment(display, start.token),
             working_directory: start.working_directory.clone(),
             runtime_directory,
         }
     }
+}
+
+/// The environment of an application on the Wayland socket `display`, and `token`, the
+/// xdg-activation token of the input that started it, as `XDG_ACTIVATION_TOKEN` and the
+/// startup-notification `DESKTOP_STARTUP_ID` that older toolkits read (doc_bar.md, BR2.4).
+fn environment(display: &str, token: Option<&str>) -> Vec<String> {
+    let mut environment = vec![format!("WAYLAND_DISPLAY={display}")];
+    if let Some(token) = token {
+        environment.push(format!("XDG_ACTIVATION_TOKEN={token}"));
+        environment.push(format!("DESKTOP_STARTUP_ID={token}"));
+    }
+    environment
 }
 
 /// Whether a desktop entry keeps the main socket (doc_bar.md, BR2): Settings and its pages
@@ -650,8 +672,10 @@ impl Client {
     /// always shown through the bus (spike P4). Under the own compositor the Launcher is
     /// athanor-launcher instead, which the bus activates, and its `Show` (LA8) toggles: a
     /// press while it is shown hides it. A name nothing owns or activates fails at once, and
-    /// a launcher that does not answer within `SHOW_BOUND_MS` fails then.
-    pub async fn open(&self, opener: Opener) -> Result<(), LaunchError> {
+    /// a launcher that does not answer within `SHOW_BOUND_MS` fails then. `token`, as
+    /// [`Client::launch`] takes it, reaches the COSMIC component in `platform_data`;
+    /// athanor-launcher's `Show` carries none.
+    pub async fn open(&self, opener: Opener, token: Option<&str>) -> Result<(), LaunchError> {
         self.live()?;
         let bus = gio::bus_get_future(gio::BusType::Session).await?;
         if let Some((name, path)) = opener.athanor_launcher(self.own_compositor()) {
@@ -683,7 +707,7 @@ impl Client {
             }
         }
         let mut platform_data = HashMap::<&str, Variant>::new();
-        if let Some(token) = self.activation_token(None) {
+        if let Some(token) = token {
             platform_data.insert("activation-token", token.to_variant());
             platform_data.insert("desktop-startup-id", token.to_variant());
         }
@@ -760,6 +784,22 @@ mod tests {
         assert!(action_exec(&app, "hidden").is_err(), "not in Actions");
         assert!(action_exec(&app, "missing").is_err());
         fs::remove_file(&path).expect("cleanup");
+    }
+
+    /// The input's activation token reaches the application as both variables toolkits read,
+    /// and a launch without one sets neither (doc_bar.md, BR2.4; #1878).
+    #[test]
+    fn the_activation_token_reaches_the_applications_environment() {
+        let display = "/run/user/1000/athanor/0123/wayland";
+        assert_eq!(
+            environment(display, Some("a-token")),
+            [
+                format!("WAYLAND_DISPLAY={display}"),
+                "XDG_ACTIVATION_TOKEN=a-token".to_owned(),
+                "DESKTOP_STARTUP_ID=a-token".to_owned(),
+            ]
+        );
+        assert_eq!(environment(display, None), [format!("WAYLAND_DISPLAY={display}")]);
     }
 
     #[test]

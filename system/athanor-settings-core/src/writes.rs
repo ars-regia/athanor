@@ -4,7 +4,9 @@
 //! "the Accessibility page writes the keys of AX2 and no others" is checked, not promised.
 //!
 //! Types and ranges are those of the installed schemas: GNOME's under
-//! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config`. Keys whose
+//! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config`, except the
+//! delays of slow and bounce keys, which GNOME's schema leaves unbounded and AX11 bounds to
+//! [`KEY_DELAY`]. Keys whose
 //! schema is not shipped yet (`org.athanor.desktop.a11y`, `org.athanor.desktop.audio`) join the
 //! table with it.
 
@@ -40,6 +42,10 @@ const A11Y_KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.athanor.desktop.background";
 const IDLE: &str = "org.athanor.desktop.idle";
+
+/// The delays of slow and bounce keys, in milliseconds (doc_accessibility.md AX11): Athanor's
+/// bound, since GNOME's schema has none, and the one the compositor refuses a value outside.
+pub const KEY_DELAY: (i32, i32) = (0, 2000);
 
 const fn entry(page: &'static str, schema: &'static str, key: &'static str, kind: Type) -> Entry {
     Entry {
@@ -105,7 +111,7 @@ const ACCESSIBILITY: &[Entry] = &[
         "accessibility",
         A11Y_KEYBOARD,
         "slowkeys-delay",
-        Type::Int(None),
+        Type::Int(Some(KEY_DELAY)),
     ),
     entry(
         "accessibility",
@@ -117,7 +123,7 @@ const ACCESSIBILITY: &[Entry] = &[
         "accessibility",
         A11Y_KEYBOARD,
         "bouncekeys-delay",
-        Type::Int(None),
+        Type::Int(Some(KEY_DELAY)),
     ),
     entry(
         "accessibility",
@@ -365,5 +371,16 @@ mod tests {
         let cursor =
             handle::<i32>("accessibility", INTERFACE, "cursor-size").expect("in the table");
         assert_eq!(cursor.check(48), Ok(48));
+    }
+
+    #[test]
+    fn the_delays_of_slow_and_bounce_keys_lie_within_ax11s_bound() {
+        for key in ["slowkeys-delay", "bouncekeys-delay"] {
+            let delay = handle::<i32>("accessibility", A11Y_KEYBOARD, key).expect("in the table");
+            assert_eq!(delay.check(0), Ok(0), "{key}");
+            assert_eq!(delay.check(2000), Ok(2000), "{key}");
+            assert!(delay.check(-1).is_err(), "{key}");
+            assert!(delay.check(2001).is_err(), "{key}");
+        }
     }
 }

@@ -145,7 +145,9 @@ class FlathubRemote(unittest.TestCase):
     def write(self, text):
         (self.root / REMOTE).write_text(text)
 
-    def problems(self, enabled=("athanor-flatpak-update.timer",), now=CLOCK):
+    def problems(
+        self, enabled=("athanor-flatpak-update.timer", "athanor-flatpak-update-user.timer"), now=CLOCK
+    ):
         return mod.remote_problems(CONTACTS, self.root, set(enabled), now)
 
     def blob(self):
@@ -155,7 +157,7 @@ class FlathubRemote(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_a_timer_that_is_not_enabled_fails(self):
-        self.assertEqual(len(self.problems(enabled=())), 1)
+        self.assertEqual(len(self.problems(enabled=("athanor-flatpak-update-user.timer",))), 1)
 
     def test_a_missing_remote_fails(self):
         (self.root / REMOTE).unlink()

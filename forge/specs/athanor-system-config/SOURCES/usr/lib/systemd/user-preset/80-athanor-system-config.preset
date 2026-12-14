@@ -1,0 +1,3 @@
+# The user's Flatpak applications are updated once a day while the user has a session
+# (doc_software.md, SW15). Numbered below 81, as the system preset is.
+enable athanor-flatpak-update-user.timer

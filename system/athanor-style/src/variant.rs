@@ -1,5 +1,4 @@
 //! The four Calmo variants and their GTK stylesheets, as `calmo/generate.py` writes them.
-//! Kept apart from `calmo`'s loader, which needs GTK, so that the appearance builds without it.
 
 /// One of the four variants the contrast gate validates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -59,35 +59,26 @@ msgstr ""
 msgid "The reason is in the system journal."
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/row.rs:58
-msgid "Running applications"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/row.rs:160
-#: ../../../../system/athanor-apps/src/sal.rs:164
+#: ../../../../system/athanor-apps/src/sal.rs:163
 msgid "Running"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/row.rs:388
-#: ../../../../system/athanor-apps/src/sal.rs:304
+#: ../../../../system/athanor-apps/src/sal.rs:306
 #, rust-format
 msgid "Minimise {title}"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/row.rs:392
-#: ../../../../system/athanor-apps/src/sal.rs:315
+#: ../../../../system/athanor-apps/src/sal.rs:317
 #: src/ui/modules/notifications.rs:899
 #, rust-format
 msgid "Close {title}"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/row.rs:419
-#: ../../../../system/athanor-apps/src/sal.rs:332
+#: ../../../../system/athanor-apps/src/sal.rs:334
 msgid "Open"
 msgstr ""
 
-#: ../../../../system/athanor-apps/src/row.rs:421
-#: ../../../../system/athanor-apps/src/sal.rs:334
+#: ../../../../system/athanor-apps/src/sal.rs:336
 msgid "New Window"
 msgstr ""
 

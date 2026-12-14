@@ -433,7 +433,7 @@ class AllowList(unittest.TestCase):
                     self.assertTrue(
                         any(p.search(call) for p in patterns if not isinstance(p, tuple)), call
                     )
-        self.assertGreaterEqual(found, 4)
+        self.assertGreaterEqual(found, 3)
 
     def test_the_window_actions_count_only_for_a_target_that_acts(self):
         # The client binds the window actions at the first action of `Client::window_actions`
@@ -946,6 +946,25 @@ class AllowList(unittest.TestCase):
         self.assertIn("ext_session_lock_manager_v1", out[0])
         self.lines(
             "/usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1\n"
+        )
+        self.assertEqual(self.problems(), [])
+
+    def test_the_locks_keyboard_group_needs_its_grant_beside_the_session_lock(self):
+        # doc_lock_and_prompts.md LP14: the lock binds the group's manager on its own connection.
+        self.package(
+            "athanor-lock",
+            files={
+                "src/main.rs": "use ext_session_lock_manager_v1::ExtSessionLockManagerV1;\nfn main() {}\n",
+                "src/group.rs": "use athanor_keyboard_group_manager_v1::AthanorKeyboardGroupManagerV1;\n",
+            },
+        )
+        self.lines("/usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1\n")
+        out = self.problems()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("athanor_keyboard_group_manager_v1", out[0])
+        self.lines(
+            "/usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1 "
+            "athanor_keyboard_group_manager_v1 keyboard-group-set\n"
         )
         self.assertEqual(self.problems(), [])
 

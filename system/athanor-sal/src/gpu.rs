@@ -14,8 +14,8 @@ use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use vello_gpu::{
-    ImageSource, Pixmap, RenderOptions, RenderTarget, RenderTargetConfig, TextureBindings,
-    TextureId, TextureRegion,
+    ImageSource, Pixmap, RenderOptions, RenderTarget, RenderTargetConfig, ResetOptions,
+    TextureBindings, TextureId, TextureRegion,
 };
 use wayland_client::{protocol::wl_surface::WlSurface, Connection, Proxy};
 use wgpu::rwh::{HasDisplayHandle, RawWindowHandle, WaylandWindowHandle};
@@ -235,7 +235,10 @@ impl Painter {
         (width, height): (u16, u16),
         view: &wgpu::TextureView,
     ) -> Result<(), Error> {
-        self.scene.reset_and_resize(width, height);
+        self.scene.reset_with(ResetOptions {
+            size: Some((width, height)),
+            shrink: false,
+        });
         self.upload_images(ui);
         paint(ui, scale, &mut self.scene, &mut self.resources)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());

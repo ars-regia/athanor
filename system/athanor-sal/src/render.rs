@@ -12,7 +12,7 @@ use parley::{Layout, PositionedLayoutItem};
 use vello_cpu::kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Shape, Stroke};
 use vello_cpu::peniko::{Color, FontData, Gradient, ImageSampler};
 use std::sync::Arc;
-use vello_cpu::{Glyph, Image, ImageSource, Pixmap, RenderContext};
+use vello_cpu::{Glyph, Image, ImageSource, Pixmap, PixmapMut, RenderContext};
 
 /// The error of drawing and of the GPU renderer: any error that can cross threads.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -215,14 +215,14 @@ fn color(c: Rgba) -> Color {
 
 /// `base` with `part` of `ink` mixed in: a hovered control's fill, darker or lighter toward its
 /// text as libadwaita's, whose buttons go from 10 to 15 percent of the text colour on hover.
-fn mix(base: Rgba, ink: Rgba, part: f32) -> Rgba {
+pub(crate) fn mix(base: Rgba, ink: Rgba, part: f32) -> Rgba {
     let channel = |b: u8, i: u8| (f32::from(b) + (f32::from(i) - f32::from(b)) * part).round() as u8;
     let ([r, g, b, a], [ri, gi, bi, _]) = (base.0, ink.0);
     Rgba([channel(r, ri), channel(g, gi), channel(b, bi), a])
 }
 
 /// How much of its text colour a hovered control's fill takes.
-const HOVER: f32 = 0.05;
+pub(crate) const HOVER: f32 = 0.05;
 /// How much of its opacity an insensitive widget keeps: half, as Adwaita's.
 const INSENSITIVE: f32 = 0.5;
 
@@ -231,9 +231,9 @@ const OTHER_MONTH: f32 = 0.35;
 /// The width of an icon button's indicator, as the GTK dock's inset shadow.
 const INDICATOR: f64 = 2.0;
 
-/// The box of a check, or the track of a switch, in `mark` with corners of `radius`: the accent
-/// when on, the surface with a border when off, each a little toward its ink under the pointer.
-fn draw_box<C: Canvas>(
+/// The box of a check in `mark` with corners of `radius`, in the colours of
+/// [`Theme::check_colours`], with its tick when checked.
+fn draw_check<C: Canvas>(
     ctx: &mut C,
     t: &Theme,
     mark: WRect,
@@ -241,25 +241,21 @@ fn draw_box<C: Canvas>(
     active: bool,
     hovered: bool,
 ) {
-    let (fill, ink) = if active {
-        (t.accent, t.on_accent)
-    } else {
-        (t.surface, t.text)
-    };
-    let fill = if hovered { mix(fill, ink, HOVER) } else { fill };
-    ctx.set_paint(color(fill));
+    let colours = t.check_colours(active, hovered);
+    ctx.set_paint(color(colours.fill));
     ctx.fill_path(&rounded(mark, 0.0, radius));
-    if !active {
-        ctx.set_paint(color(t.border));
-        ctx.set_stroke(Stroke::new(1.0));
-        ctx.stroke_path(&rounded(mark, -0.5, radius));
+    ctx.set_paint(color(colours.outline));
+    ctx.set_stroke(Stroke::new(1.0));
+    ctx.stroke_path(&rounded(mark, -0.5, radius));
+    if active {
+        draw_tick(ctx, colours.tick, mark);
     }
 }
 
-/// A check's tick in its box `mark`, drawn as two lines, as the window buttons' marks.
-fn draw_tick<C: Canvas>(ctx: &mut C, t: &Theme, mark: WRect) {
+/// A check's tick in `ink` in its box `mark`, drawn as two lines, as the window buttons' marks.
+fn draw_tick<C: Canvas>(ctx: &mut C, ink: Rgba, mark: WRect) {
     let (x, y, s) = (f64::from(mark.x), f64::from(mark.y), f64::from(mark.w));
-    ctx.set_paint(color(t.on_accent));
+    ctx.set_paint(color(ink));
     ctx.set_stroke(Stroke::new(1.8));
     for (from, to) in [((0.24, 0.52), (0.42, 0.70)), ((0.42, 0.70), (0.76, 0.30))] {
         let line = Line::new((x + from.0 * s, y + from.1 * s), (x + to.0 * s, y + to.1 * s));
@@ -528,13 +524,26 @@ fn zoom(image: (u32, u32), buffer: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
 /// Lays the window out and draws it with vello_cpu at `scale` physical pixels per logical pixel.
 pub fn render(ui: &mut Ui, scale: f32) -> Result<Pixmap, Error> {
     let (width, height) = layout(ui, scale)?;
-    let mut ctx = RenderContext::new(width, height);
+    let mut pixmap = Pixmap::new(width, height);
+    draw_laid_out(ui, scale, &mut pixmap)?;
+    Ok(pixmap)
+}
+
+/// Draws the window, laid out at `scale` by [`layout`], into `target` of the size [`layout`]
+/// returned, in premultiplied RGBA: every pixel is written, so what `target` held before never
+/// shows through. The driver draws so into a reused `wl_shm` buffer, [`render`] into a new pixmap.
+pub(crate) fn draw_laid_out<'a>(
+    ui: &mut Ui,
+    scale: f32,
+    target: impl Into<PixmapMut<'a>>,
+) -> Result<(), Error> {
+    let target = target.into();
+    let mut ctx = RenderContext::new(target.width(), target.height());
     let mut resources = vello_cpu::Resources::new();
     paint(ui, scale, &mut ctx, &mut resources)?;
     ctx.flush();
-    let mut pixmap = Pixmap::new(width, height);
-    ctx.render(&mut pixmap, &mut resources);
-    Ok(pixmap)
+    ctx.render(target, &mut resources);
+    Ok(())
 }
 
 /// [`render`] for a window laid out at `size` logical pixels, as the driver lays out one that
@@ -646,7 +655,40 @@ pub fn paint<C: Canvas>(
             | Kind::Group(_)
             | Kind::Alert(_)
             | Kind::Menu
+            | Kind::TimeEntry(_)
             | Kind::Scroll { .. } => {}
+            // A spin button as GTK4 draws one: the field's view with its border, the value at
+            // its start, and the − and + in squares at its end, each behind a line.
+            Kind::TimeField(_) => {
+                ctx.set_paint(color(t.view));
+                ctx.fill_path(&rounded(r, 0.0, t.radius));
+                ctx.set_paint(color(t.border));
+                ctx.set_stroke(Stroke::new(1.0));
+                ctx.stroke_path(&rounded(r, -0.5, t.radius));
+                if let Some(layout) = &widget.text {
+                    let at = (r.x + t.padding, r.y + (r.h - layout.height()) / 2.0);
+                    draw_text(ctx, resources, layout, at, t.text)?;
+                }
+                let side = f64::from(r.h);
+                let (top, bottom) = (f64::from(r.y), f64::from(r.bottom()));
+                let arm = f64::from(t.font_size) * 0.35;
+                let cy = f64::from(r.y + r.h / 2.0);
+                for n in [2.0, 1.0] {
+                    let left = f64::from(r.x + r.w) - n * side;
+                    ctx.set_paint(color(t.border));
+                    ctx.fill_rect(&Rect::new(left, top + 1.0, left + 1.0, bottom - 1.0));
+                    let cx = left + side / 2.0;
+                    let mut lines = vec![Line::new((cx - arm, cy), (cx + arm, cy))];
+                    if n == 1.0 {
+                        lines.push(Line::new((cx, cy - arm), (cx, cy + arm)));
+                    }
+                    ctx.set_paint(color(t.text));
+                    ctx.set_stroke(Stroke::new(1.5));
+                    for line in lines {
+                        ctx.stroke_path(&line.to_path(0.1));
+                    }
+                }
+            }
             // A line under its heading, as GTK's header border.
             Kind::Calendar(_) => {
                 if let Some(h) = heading {
@@ -658,6 +700,23 @@ pub fn paint<C: Canvas>(
                         f64::from(r.x + r.w),
                         y + 1.0,
                     ));
+                }
+            }
+            Kind::Arrangement(_) => {}
+            // The focused output, which is the selected one, in the text colour.
+            Kind::Output(_) => {
+                let colours = t.output_colours(focus == Some(id));
+                ctx.set_paint(color(colours.fill));
+                ctx.fill_path(&rounded(r, 0.0, t.radius));
+                ctx.set_paint(color(colours.outline));
+                ctx.set_stroke(Stroke::new(1.0));
+                ctx.stroke_path(&rounded(r, -0.5, t.radius));
+                if let Some(layout) = &widget.text {
+                    let at = (
+                        r.x + (r.w - layout.width()) / 2.0,
+                        r.y + (r.h - layout.height()) / 2.0,
+                    );
+                    draw_text(ctx, resources, layout, at, colours.label)?;
                 }
             }
             Kind::CalendarCell(cell) => {
@@ -826,10 +885,7 @@ pub fn paint<C: Canvas>(
                 };
                 match mark {
                     Some(Mark::Check(active)) => {
-                        draw_box(ctx, &t, start, start.h / 4.0, active, hovered);
-                        if active {
-                            draw_tick(ctx, &t, start);
-                        }
+                        draw_check(ctx, &t, start, start.h / 4.0, active, hovered);
                     }
                     Some(Mark::Radio(active)) => draw_radio(ctx, &t, start, active, hovered),
                     Some(Mark::Submenu(_)) => draw_arrow(ctx, end, ui.rtl, t.text),
@@ -1091,15 +1147,20 @@ pub fn paint<C: Canvas>(
                 let is_switch = matches!(widget.kind, Kind::Switch { .. });
                 let size = mark_size(is_switch, t.font_size);
                 let mark = mark_rect(r, ui.rtl, size, is_switch);
-                let radius = if is_switch { mark.h / 2.0 } else { mark.h / 4.0 };
-                draw_box(ctx, &t, mark, radius, active, hover == Some(id));
                 if is_switch {
+                    let colours = t.switch_colours(active, hover == Some(id));
+                    let radius = mark.h / 2.0;
+                    ctx.set_paint(color(colours.track));
+                    ctx.fill_path(&rounded(mark, 0.0, radius));
+                    ctx.set_paint(color(colours.outline));
+                    ctx.set_stroke(Stroke::new(1.0));
+                    ctx.stroke_path(&rounded(mark, -0.5, radius));
                     let knob = knob_rect(mark, ui.rtl, active);
                     let centre = (f64::from(knob.center_x()), f64::from(knob.y + knob.h / 2.0));
-                    ctx.set_paint(color(if active { t.on_accent } else { t.border }));
+                    ctx.set_paint(color(colours.knob));
                     ctx.fill_path(&Circle::new(centre, f64::from(knob.w / 2.0)).to_path(0.1));
-                } else if active {
-                    draw_tick(ctx, &t, mark);
+                } else {
+                    draw_check(ctx, &t, mark, mark.h / 4.0, active, hover == Some(id));
                 }
                 if let Some(layout) = &widget.text {
                     let x = label_x(r, mark, ui.rtl, is_switch, t.gap, layout.width());
@@ -1309,7 +1370,8 @@ fn scroll_indicator(ui: &Ui, id: crate::widget::WidgetId) -> Option<crate::widge
     if content <= height || !ui.is_visible(id) {
         return None;
     }
-    let (r, w, inset) = (ui.widgets[id].rect, 3.0, 2.0);
+    let (r, w) = (ui.widgets[id].rect, crate::widget::SCROLL_BAR_WIDTH);
+    let inset = crate::widget::SCROLL_BAR_INSET;
     let h = (height * height / content).max(16.0).min(height);
     let x = if ui.rtl { r.x + inset } else { r.x + r.w - inset - w };
     let y = r.y + (height - h) * offset / (content - height);
@@ -1512,11 +1574,25 @@ mod tests {
                 (t.surface, t.text)
             };
             let (fill, m) = (mix(fill, ink, HOVER).0, mark_rect(r, false, (w, h), is_switch));
+            let knob = t.switch_colours(active, true).knob.0;
+            let outline = t.check_colours(active, true).outline.0;
             // A corner of the mark's fill, clear of the knob and the tick.
             let (x, y) = (m.x + m.w * if active { 0.25 } else { 0.75 }, m.y + m.h * 0.8);
             let hovered = render(&mut ui, 1.0)?;
             let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
             assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), fill.to_vec());
+            if is_switch {
+                // The knob's centre, in the colour the theme gives it (#1890).
+                let k = knob_rect(m, false, active);
+                let (x, y) = (k.center_x(), k.y + k.h / 2.0);
+                let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
+                assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), knob.to_vec());
+            } else {
+                // The box's start edge, in the outline the theme gives it in both states (#1909).
+                let (x, y) = (m.x, m.y + m.h / 2.0);
+                let i = 4 * (usize::from(hovered.width()) * y as usize + x as usize);
+                assert_eq!(hovered.data_as_u8_slice()[i..i + 4].to_vec(), outline.to_vec());
+            }
             ui.pointer_leave();
             assert_eq!(hash(&render(&mut ui, 1.0)?), hash(&plain));
         }
@@ -2044,6 +2120,41 @@ mod tests {
             assert_ne!(at(edge, view.bottom() - 8.0), t.border.0.to_vec(), "rtl {rtl}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_scrolls_indicator_keeps_clear_of_what_its_content_draws_at_the_end_edge() {
+        // Settings' page: switches whose tracks end on the scroll's end edge (#1910).
+        let page = |rtl, height| {
+            let mut ui = crate::Ui::new("Scroll", crate::Theme::default(), rtl);
+            let scroll = ui.scroll(crate::Ui::ROOT, height);
+            let column = ui.add(scroll, Kind::Column);
+            let switches: Vec<_> = (1..=10)
+                .map(|n| ui.switch_row(column, &format!("Switch {n}"), "A second line", false))
+                .collect();
+            let natural = ui.layout().0;
+            (ui, scroll, column, switches, natural)
+        };
+        for rtl in [false, true] {
+            // A viewport of about half the content, so that the indicator runs down several rows.
+            let (ui, scroll, column, switches, natural) = page(rtl, 300.0);
+            let bar = scroll_indicator(&ui, scroll).expect("the switches overflow the scroll");
+            let size = mark_size(true, ui.theme.font_size);
+            let marks: Vec<_> =
+                switches.iter().map(|&id| mark_rect(ui.widget(id).rect, rtl, size, true)).collect();
+            // Some tracks lie level with the indicator, and none under it.
+            assert!(marks.iter().any(|m| m.y < bar.bottom() && bar.y < m.bottom()));
+            for mark in marks {
+                assert!(!overlaps(bar, mark), "rtl {rtl}: {bar:?} over {mark:?}");
+            }
+            // The scroll adds the indicator's room to its content's natural width, and keeps it
+            // only while the indicator shows.
+            let (tall, tall_scroll, tall_column, _, roomy) = page(rtl, 10_000.0);
+            assert!(scroll_indicator(&tall, tall_scroll).is_none());
+            assert_eq!(tall.widget(tall_column).rect.w, tall.widget(tall_scroll).rect.w);
+            assert_eq!(ui.widget(column).rect.w, tall.widget(tall_column).rect.w, "rtl {rtl}");
+            assert!(natural > roomy, "rtl {rtl}");
+        }
     }
 
     #[test]

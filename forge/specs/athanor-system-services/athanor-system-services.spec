@@ -35,6 +35,8 @@ mkdir -p %{buildroot}/usr/lib/systemd/user
 cp -a %{_sourcedir}/usr/lib/systemd/user/* %{buildroot}/usr/lib/systemd/user/
 install -Dm0644 %{_sourcedir}/usr/share/user-tmpfiles.d/athanor-state.conf \
   %{buildroot}/usr/share/user-tmpfiles.d/athanor-state.conf
+install -Dm0644 %{_sourcedir}/usr/share/user-tmpfiles.d/athanor-dconf.conf \
+  %{buildroot}/usr/share/user-tmpfiles.d/athanor-dconf.conf
 
 %files
 %dir /usr/share/athanor-system-services
@@ -45,6 +47,7 @@ install -Dm0644 %{_sourcedir}/usr/share/user-tmpfiles.d/athanor-state.conf \
 /usr/lib/systemd/user/cosmic-osd.service
 %dir /usr/share/user-tmpfiles.d
 /usr/share/user-tmpfiles.d/athanor-state.conf
+/usr/share/user-tmpfiles.d/athanor-dconf.conf
 
 %changelog
 * Tue Nov 17 2026 Athanor Forge <forge@athanor.os> - 1.0.1-34

@@ -1,7 +1,7 @@
 """dock_press.py: run in the guest's session by dock-acceptance.sh (stage launch), as
 `python3 - APP NAME < dock_press.py`.
 
-Presses the showing push button called NAME in the accessibility tree of the application
+Presses the showing push button called NAME, or labelled after it with its windows, in the accessibility tree of the application
 APP through its first action, as a click does. Waits up to 10 s for the button; exits 1
 when it never shows.
 """
@@ -24,6 +24,11 @@ def application(name):
     return None
 
 
+def named(label, name):
+    # The dock labels an entry with windows "NAME: title" or "NAME (N windows)" (entry_label).
+    return label == name or label.startswith((f"{name}: ", f"{name} ("))
+
+
 def button(app, name):
     pending = [app]
     while pending:
@@ -31,7 +36,7 @@ def button(app, name):
         try:
             if (
                 node.get_role() == Atspi.Role.PUSH_BUTTON
-                and node.get_name() == name
+                and named(node.get_name(), name)
                 and node.get_state_set().contains(Atspi.StateType.SHOWING)
             ):
                 return node

@@ -263,9 +263,10 @@ could blank the session.
 `athanor_toplevel_manager_v1` reads every window's state and `athanor_toplevel_actions_v1` acts
 on windows: the control center is granted the first, the bar, the dock and the launcher both.
 `athanor_keyboard_group_manager_v1` names the seat's layouts and follows and switches the
-keyboard's layout group: the bar is granted it, for its input-source switch, and the on-screen
-display, for its layout notice (`doc_osd.md` OD6). Only a line with the word
-`keyboard-group-set`, the bar's, switches the group; another client's `set_group` is ignored.
+keyboard's layout group: the bar is granted it, for its input-source switch, the on-screen
+display, for its layout notice (`doc_osd.md` OD6), and the session lock, for its layout chip
+(`doc_lock_and_prompts.md` LP6). Only a line with the word `keyboard-group-set`, the bar's and
+the lock's, switches the group; another client's `set_group` is ignored.
 `athanor_touchpad_switch_v1` (`athanor-touchpad-v1.xml`, `doc_osd.md` K2) sends the state of the
 touchpad key's switch when it is bound and at each change, and changes nothing: the on-screen
 display alone is granted it. The switch is the session's, so nested or headless, with no
@@ -641,18 +642,22 @@ reach the client. The calls go to the session bus from one thread, `session-call
 (`src/session_calls.rs`), through a queue of eight: a full queue drops the call with a warning,
 the loop never waits on the bus, and the bus starts either program at its first call. A call
 asked before the session locked is dropped, and a press of Super or Super+C repeated while its
-first call waits is sent once.
+first call waits is sent once. Alt+Tab and Alt+Shift+Tab call the window switcher's
+`os.athanor.Switcher1.Next` and `Previous` (`doc_overview.md` OV21) through the same thread, every
+press, a held Alt's Tabs included, and not while the session is locked.
 
 The mute, microphone-mute and media keys run `wpctl` and `playerctl` as cosmic-comp's session
-does, and Super+Shift+Escape and the power key cosmic-osd's log-out and power dialogs. A key
+does, Super+Shift+Escape and the power key cosmic-osd's log-out and power dialogs, and Super+Alt+S
+`/usr/bin/athanor-a11y toggle screen-reader`, which flips the screen reader's key that
+`athanor-a11y watch` follows (`doc_accessibility.md` AX3). A key
 forks nothing: the same thread asks the user manager to run each fixed argument
 vector as a transient unit, `app-athanor\x2dcompositor-<name>-<pid>x<n>.service` in
 `app.slice` with `NoNewPrivileges` (`StartTransientUnit`, no shell). The touchpad key, alone or with Super+Ctrl, turns
-the touchpads' events off for the session, and back to the `state` that `input.toml` gives them. The volume and brightness keys and Super+Alt+S
-call cosmic-settings-daemon's `VolumeUp`, `VolumeDown`, `IncreaseDisplayBrightness`,
-`DecreaseDisplayBrightness` and `ScreenReader`, as cosmic-comp's session does, from one file,
-`src/bindings/cosmic.rs` (`doc_own_stack.md` decision 29), until athanor-osd and athanor-a11y
-take those keys; a volume or brightness step is never coalesced.
+the touchpads' events off for the session, and back to the `state` that `input.toml` gives them. The volume and brightness keys
+call cosmic-settings-daemon's `VolumeUp`, `VolumeDown`, `IncreaseDisplayBrightness` and
+`DecreaseDisplayBrightness`, as cosmic-comp's session does, from one file,
+`src/bindings/cosmic.rs` (`doc_own_stack.md` decision 29), until athanor-osd
+takes those keys; a volume or brightness step is never coalesced.
 At Super+Escape's press, whatever follows, the keyboard leaves the exclusive top or overlay
 surface that holds it, and that surface's popup grab ends, for the next exclusive surface or the
 top window: no lock client need run, and logind may fail. Then the compositor asks logind to lock

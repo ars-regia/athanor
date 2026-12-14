@@ -1,4 +1,4 @@
-"""Unit tests of the line-citations check in scripts/verify.py
+"""Unit tests of the line citations that symbol-citations reads in scripts/verify.py
 (python3 -B -m unittest discover -s scripts/tests -v)."""
 
 import importlib.util
@@ -754,49 +754,49 @@ class DiffHunks(unittest.TestCase):
 
 class Kept(unittest.TestCase):
     def test_the_kept_list_only_shrinks(self):
-        self.assertLessEqual(len(verify.LINE_CITATIONS_KEPT), 3)
+        self.assertLessEqual(len(verify.CITATION_FINDINGS_KEPT), 3)
 
     def test_a_kept_entry_covers_one_citation_only(self):
-        for key, why in verify.LINE_CITATIONS_KEPT.items():
+        for key, why in verify.CITATION_FINDINGS_KEPT.items():
             with self.subTest(key=key):
                 moved = {(*key[:2], "1", *key[3:]): why}
-                with mock.patch.object(verify, "LINE_CITATIONS_KEPT", moved):
-                    result = verify.check_line_citations()
+                with mock.patch.object(verify, "CITATION_FINDINGS_KEPT", moved):
+                    result = verify.check_symbol_citations()
                 self.assertTrue(any("matches no finding" in p for p in result.problems))
                 self.assertTrue(any("does not hold" in p for p in result.problems))
 
     def test_a_kept_entry_does_not_hide_a_moved_citation(self):
-        key = next(k for k in verify.LINE_CITATIONS_KEPT if k[3] is None)
+        key = next(k for k in verify.CITATION_FINDINGS_KEPT if not k[2].startswith("#"))
         moved = {key[1]: [(0, 0, 3)]}
         with (
             mock.patch.object(verify, "BASE_REF", "HEAD"),
             mock.patch.object(verify, "diff_hunks", return_value=moved),
         ):
-            result = verify.check_line_citations()
+            result = verify.check_symbol_citations()
         self.assertTrue(
             any(key[0] in p and f"`{key[1]}:{key[2]}` is moved by this change" in p for p in result.problems),
             result.problems,
         )
 
     def test_a_kept_entry_that_matches_no_finding_fails(self):
-        stale = dict(verify.LINE_CITATIONS_KEPT)
+        stale = dict(verify.CITATION_FINDINGS_KEPT)
         stale[("doc_none.md", "src/x.rs", "1", "grant", 1)] = "a reason"
-        with mock.patch.object(verify, "LINE_CITATIONS_KEPT", stale):
-            result = verify.check_line_citations()
+        with mock.patch.object(verify, "CITATION_FINDINGS_KEPT", stale):
+            result = verify.check_symbol_citations()
         stale_problems = [p for p in result.problems if "matches no finding" in p]
         self.assertEqual(len(stale_problems), 1)
         self.assertIn("doc_none.md", stale_problems[0])
 
     def test_a_kept_entry_names_the_nth_citation_of_its_key(self):
-        for key, why in verify.LINE_CITATIONS_KEPT.items():
+        for key, why in verify.CITATION_FINDINGS_KEPT.items():
             with self.subTest(key=key):
                 second = {(*key[:4], 2): why}
-                with mock.patch.object(verify, "LINE_CITATIONS_KEPT", second):
-                    result = verify.check_line_citations()
+                with mock.patch.object(verify, "CITATION_FINDINGS_KEPT", second):
+                    result = verify.check_symbol_citations()
                 self.assertTrue(any("matches no finding" in p for p in result.problems))
 
     def test_the_shipped_documents_pass(self):
-        self.assertEqual(verify.check_line_citations().problems, [])
+        self.assertEqual(verify.check_symbol_citations().problems, [])
 
     def test_an_upstream_citation_is_not_moved_by_the_file_its_path_ends(self):
         # doc_osd.md:40 cites cosmic-settings-daemon's `src/wayland.rs` and `src/main.rs`.
@@ -805,13 +805,13 @@ class Kept(unittest.TestCase):
             mock.patch.object(verify, "BASE_REF", "HEAD"),
             mock.patch.object(verify, "diff_hunks", return_value=idle),
         ):
-            result = verify.check_line_citations()
+            result = verify.check_symbol_citations()
         self.assertFalse([p for p in result.problems if p.startswith("doc_osd.md:40:")], result.problems)
 
     def test_an_upstream_entry_no_citation_writes_fails(self):
         stale = {**verify.LINE_CITATIONS_UPSTREAM, ("doc_osd.md", "src/no_such_file.rs"): "a reason"}
         with mock.patch.object(verify, "LINE_CITATIONS_UPSTREAM", stale):
-            result = verify.check_line_citations()
+            result = verify.check_symbol_citations()
         self.assertEqual(
             [p for p in result.problems if "LINE_CITATIONS_UPSTREAM" in p],
             ["LINE_CITATIONS_UPSTREAM names `src/no_such_file.rs` of doc_osd.md, which no citation writes: "
@@ -831,7 +831,7 @@ class Kept(unittest.TestCase):
     def test_an_upstream_entry_of_a_missing_document_fails_cleanly(self):
         stale = {**verify.LINE_CITATIONS_UPSTREAM, ("doc_renamed.md", "src/wayland.rs"): "a reason"}
         with mock.patch.object(verify, "LINE_CITATIONS_UPSTREAM", stale):
-            result = verify.check_line_citations()
+            result = verify.check_symbol_citations()
         problems = [p for p in result.problems if "LINE_CITATIONS_UPSTREAM" in p]
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("LINE_CITATIONS_UPSTREAM names `src/wayland.rs` of doc_renamed.md, "
@@ -876,7 +876,7 @@ class Kept(unittest.TestCase):
 
 class Ambiguous(unittest.TestCase):
     def test_no_ambiguous_citations_remain_in_architecture_docs(self):
-        self.assertEqual(verify.check_line_citations().problems, [])
+        self.assertEqual(verify.check_symbol_citations().problems, [])
 
     def test_an_ambiguous_citation_fails_the_check(self):
         real = verify.citation_findings
@@ -887,7 +887,7 @@ class Ambiguous(unittest.TestCase):
             return found + [(1, "x.rs", ":2", "grant", problem)] if doc == "doc_osd.md" else found
 
         with mock.patch.object(verify, "citation_findings", with_one_more):
-            self.assertEqual(verify.check_line_citations().problems, [problem])
+            self.assertEqual(verify.check_symbol_citations().problems, [problem])
 
 
 if __name__ == "__main__":

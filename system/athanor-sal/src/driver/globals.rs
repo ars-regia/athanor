@@ -5,6 +5,7 @@
 use smithay_client_toolkit::shell::WaylandSurface;
 use std::ops::RangeInclusive;
 use wayland_client::globals::{BindError, GlobalListContents};
+use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Dispatch, EventQueue, Proxy, QueueHandle};
@@ -58,6 +59,21 @@ impl Shell {
                 super::Shown::Layer(layer) => Some(layer.wl_surface().clone()),
                 _ => None,
             })
+    }
+
+    /// The seat's `wl_keyboard`, for a request of a global bound through [`Shell::bind_global`]
+    /// that names it, as `athanor_keyboard_group_manager_v1.get_keyboard_group` does; `None`
+    /// while the seat has no keyboard. Its events stay the driver's: they are dispatched on the
+    /// driver's queue, with the driver's data, and a clone receives none of them, so no key
+    /// reaches the application through it. The driver releases it when the seat loses its
+    /// keyboard, and then answers `None`; an object made from it is the application's to
+    /// destroy.
+    ///
+    /// The caller must never release the keyboard, nor destroy it any other way: the driver
+    /// would keep the dead object as the seat's keyboard, read no key from it, and never ask
+    /// for another until the seat loses its keyboard and gains one again.
+    pub fn wl_keyboard(&self) -> Option<WlKeyboard> {
+        self.keyboard.clone()
     }
 }
 

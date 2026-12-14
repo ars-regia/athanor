@@ -84,6 +84,21 @@ installation media, then runs the tool again to set a new PIN. While a lockout l
 right PIN fails too. A `systemd-pcrlock` policy, which survives
 announced updates of that kind, arrives with the UKI (P4b, D42).
 
+*Amended on 2026-12-12 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-12, #1912):*
+firmware whose db lacks the Microsoft UEFI CA 2023 holds back the boot loader's updates while
+Secure Boot is on ([doc_kernel_profile.md](doc_kernel_profile.md) section 8, "Boot
+requirements"), and fwupd's db update is the way on. It changes the boot chain in two steps,
+each of which can change PCR 7: the db update, which the first restart measures, and the new
+shim that `bootloader-update.service` installs during that boot, which the restart after it
+measures. The order is therefore: have the passphrase or the recovery key at hand; check the
+firmware (Secure Boot on, the unit's refusal, the CA absent from db, a db update offered by
+fwupd), and stop there if fwupd offers none; apply the db update, without the dbx update;
+restart, so that the unit updates shim and GRUB; restart once more, onto the new shim, and only
+then run `athanor-uki-enroll <device>` again. A PIN enrolled after the first restart binds a
+value of PCR 7 that the boot onto the new shim can change. Whether one passphrase prompt only
+occurs is to be read from a PCR 7 record per boot on the dev VM, and the order is simplified if
+it does (#1912, D-3). The commands are in [system/README.md](../../system/README.md).
+
 ---
 
 ## 2. First run and the greeter

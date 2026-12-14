@@ -1,4 +1,5 @@
 src/pages/about.rs
+src/pages/accessibility.rs
 src/window.rs
 ../../../../system/athanor-settings-core/src/registry.rs
 ../../../../system/athanor-controls/src/labels.rs

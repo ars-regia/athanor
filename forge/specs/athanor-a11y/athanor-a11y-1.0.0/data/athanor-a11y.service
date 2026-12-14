@@ -1,0 +1,38 @@
+[Unit]
+Description=Athanor accessibility: starts and stops the screen reader as its key says
+# A surface (doc_session.md, SN6): while it is down the key changes nothing, and Orca stays as
+# it was. Headless: it talks to the user manager and reads GSettings, never the compositor
+# (SN3). The magnifier and the keyboard aids join it with athanor_a11y_v1 (#1599, PR 3).
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+ExecStart=/usr/bin/athanor-a11y watch
+# The watch ends only when the user manager is lost, and then fails (doc_accessibility.md, AX3).
+Restart=on-failure
+RestartSec=100ms
+Slice=session.slice
+# A budget of 16 MB PSS, and MemoryHigh at 1.5 times it (doc_accessibility.md, AX3, open
+# doubt 8).
+MemoryHigh=24M
+
+# Only lines that keep the host's user namespace (doc_accessibility.md, AX3 as amended on
+# 2026-12-10; doc_lock_and_prompts.md D43): under the user manager ProtectSystem=, ProtectHome=,
+# PrivateTmp=, ProtectKernel*= and ProtectControlGroups= put the unit in a user namespace the user
+# owns, where any process of the same uid may attach to it with ptrace.
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Both D-Buses and journald, over Unix sockets; with SystemCallArchitectures=native no 32-bit
+# socketcall gets past it (D43).
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=athanor-session.target

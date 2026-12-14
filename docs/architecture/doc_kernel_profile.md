@@ -534,6 +534,23 @@ GRUB, not systemd-boot; systemd-boot and UKIs arrive with the composefs step of 
 installer of 1.0 is Anaconda with its web interface, and the x86-64-v3, UEFI and disk
 checks run in its kickstart.
 
+*Amended on 2026-12-12 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-12, #1912):* with Secure Boot on, the
+firmware's db must hold the Microsoft UEFI CA 2023 for the boot loader to be updated. After
+installation, shim and GRUB are updated by Fedora's `bootloader-update.service`, which runs
+bootupd's `bootupctl`; where db lacks the CA, bootupd refuses ("Secure Boot is enabled but the
+Microsoft UEFI CA 2023 certificate was not found in the firmware's signature database"), the
+unit fails at every boot, and the machine keeps the boot loader it has. The remedy is fwupd's
+UEFI db update, which adds the CA beside the 2011 ones; a KEK update is not required. On the
+reference laptop on 2026-12-12 the firmware refused the KEK update, the db update alone was
+written, and the unit then updated shim 15.8-3 and GRUB 2.12-43.fc43 to shim 16.1-7 and GRUB
+2.12-83.fc45, which booted with Secure Boot on (#1912). The procedure, with the re-enrolment of
+a TPM plus PIN keyslot after the boot onto the new shim, is in
+[system/README.md](../../system/README.md), "Firmware without the Microsoft UEFI CA 2023", and
+its order in section 1 of [doc_platform_experience.md](doc_platform_experience.md). Nothing
+masks the unit: no drop-in, no condition on it and no option that skips bootupd's check. A
+session notice when bootupd refuses is decided and not yet built (owed, #1912). The installer's
+db check of D42 is still owed, by a separate issue (#1912, D-5).
+
 **Disk layout** (installation creates it): release 1.0 uses the Fedora layout, a small ESP plus `/boot` on ext4 of 2 GiB (D17); from release 1.1, an ESP of 2 GiB when Athanor owns the disk, or
 XBOOTLDR (VFAT, 2 GiB) next to an existing ESP (D17); storage for two images per D6, each sized
 to twice the largest image built in P4b; root and data on btrfs (`/`, `/var`,

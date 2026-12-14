@@ -939,10 +939,12 @@ impl Bar {
         let module = match (&popover.open, &event) {
             (Open::Entry(rows), Event::Clicked(widget)) => {
                 if let Some(act) = rows.act(*widget) {
-                    self.close_popover(shell);
+                    // Before the popover closes: a launch's token names the press on it, which
+                    // Shell::last_input forgets once its surface is gone.
                     if let Some(client) = &self.client {
-                        row::menu_act(client, &self.favorites, act, APP);
+                        row::menu_act(shell, client, &self.favorites, act, APP);
                     }
+                    self.close_popover(shell);
                     self.stale = true;
                 }
                 return;
@@ -1066,7 +1068,7 @@ impl Bar {
         match out.act(button) {
             Some(Act::Open(opener)) => {
                 if let Some(client) = &self.client {
-                    row::open(client, opener);
+                    row::open(shell, client, opener);
                 }
             }
             Some(Act::Popover(module)) => {
@@ -1087,7 +1089,7 @@ impl Bar {
                 else {
                     return;
                 };
-                if let Press::Menu = row::press(&client, state, APP) {
+                if let Press::Menu = row::press(shell, &client, state, APP) {
                     self.open_entry_menu(shell, surface, button);
                 }
             }

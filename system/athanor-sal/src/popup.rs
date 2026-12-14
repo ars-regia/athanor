@@ -149,9 +149,9 @@ pub(crate) fn keyboard_after_leave<S: PartialEq>(
 pub(crate) struct GrabSerial {
     press: Option<u32>,
     key: Option<u32>,
-    /// The serial of the key pressed last, which its repeats are handled with.
+    /// The serial of the key pressed, or Space released, last; a key's repeats take it.
     pressed_key: Option<u32>,
-    /// The serial of the last press of a button or a key, kept once it ends.
+    /// The serial of the last press of a button or a key, or Space's release, kept once it ends.
     last: Option<u32>,
 }
 
@@ -167,7 +167,7 @@ impl GrabSerial {
         self.press = None;
     }
 
-    /// The key pressed with `serial` is being handled; `None` once it has been.
+    /// The key pressed, or Space released, with `serial` is being handled; `None` once it has been.
     pub fn key(&mut self, serial: Option<u32>) {
         self.key = serial;
         self.pressed_key = serial.or(self.pressed_key);
@@ -187,7 +187,7 @@ impl GrabSerial {
 
     /// The serial of the last press of a button or a key, after it ended too: what an
     /// xdg-activation token names for an action the input started, as GTK names its seat's last
-    /// serial. A key's repeats are no new press.
+    /// serial. A key's repeats are no new press; Space's release, which activates, counts.
     pub fn last(&self) -> Option<u32> {
         self.last
     }

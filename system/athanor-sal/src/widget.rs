@@ -11,6 +11,7 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 mod alert;
+mod arrangement;
 mod calendar;
 mod exact_value;
 mod grid;
@@ -21,8 +22,11 @@ pub(crate) mod labelled;
 mod rows;
 mod strip;
 pub(crate) mod wheel;
+mod time;
 
+pub use arrangement::{Arrangement, ArrangementText, OutputRect};
 pub use calendar::{Calendar, CalendarText, Cell, Date};
+pub use time::{Time, TimeEntry, TimeField, TimeText};
 
 /// A widget of a [`Ui`], as [`Ui::add`] returns it; [`Ui::ROOT`] is the root column. The id names
 /// the widget's slot in the `Ui` and the slot's generation, and is meaningful only in the `Ui`
@@ -371,8 +375,9 @@ pub enum Kind {
     /// A viewport `height` logical pixels high onto its child, which it fills the width with and
     /// scrolls under the wheel and the touchpad, and to keep the keyboard focus in view, as GTK's
     /// `ScrolledWindow`. What lies outside the viewport is not drawn and takes no pointer input;
-    /// a thin indicator at the end edge shows the position while the child is taller. Add it
-    /// with [`Ui::scroll`].
+    /// a thin indicator at the end edge shows the position while the child is taller, and the
+    /// child then leaves it a strip of its own there, so that the indicator covers none of it.
+    /// Add it with [`Ui::scroll`].
     #[non_exhaustive]
     Scroll {
         /// The height of the viewport, in logical pixels.
@@ -536,6 +541,24 @@ pub enum Kind {
     /// A weekday's name or a day of a [`Kind::Calendar`], which makes them; a day takes the
     /// focus and reads as a label with its number.
     CalendarCell(Cell),
+    /// A time of day, as GNOME Settings' time editor (doc_settings.md SL6): an hours and a
+    /// minutes [`Kind::TimeField`] with a colon between them, and, on a 12-hour clock, a button
+    /// that says AM or PM and switches between them, left to right in either direction. It
+    /// reads as a group named by its label. A change by the person raises [`Event::Changed`]
+    /// for the entry; ask [`Ui::time`] what it is. Add it with [`Ui::time_entry`].
+    TimeEntry(Box<TimeEntry>),
+    /// The hours or the minutes of a [`Kind::TimeEntry`], which makes them: a spin button, a
+    /// stop of the focus, whose − and + at its end step it.
+    TimeField(TimeField),
+    /// Outputs drawn as rectangles in proportion, each a [`Kind::Output`], moved by the pointer
+    /// and by the arrows (doc_settings.md SL7). A move raises [`Event::Changed`] for the
+    /// arrangement; [`Ui::output_positions`] reads where the outputs lie. In a column it fills
+    /// the line. Add it with [`Ui::output_arrangement`].
+    Arrangement(Box<Arrangement>),
+    /// An output of a [`Kind::Arrangement`], which makes them, showing its label: a stop of the
+    /// focus that reads as a button named by the label and described by where it lies against
+    /// the others. Focusing or activating it raises [`Event::Selected`].
+    Output(String),
 }
 
 /// The state of a [`Kind::Level`]: a name, a maximum above zero, a full mark from above zero to
@@ -779,6 +802,8 @@ impl Widget {
                     | Kind::LabelledButton { .. }
                     | Kind::ListRow(_)
                     | Kind::CalendarCell(Cell { day: Some(_), .. })
+                    | Kind::TimeField(_)
+                    | Kind::Output(_)
             )
     }
 }
@@ -789,12 +814,14 @@ impl Widget {
 pub enum Event {
     /// A button was activated by the pointer, the keyboard or an assistive technology.
     Clicked(WidgetId),
-    /// A toggle became the active one of its group.
+    /// A toggle became the active one of its group, or an output of an arrangement was focused
+    /// or activated.
     Selected(WidgetId),
     /// A check button, a switch, a tile or an icon toggle was turned on or off; ask
     /// [`Ui::is_active`] which.
     Toggled(WidgetId),
-    /// A slider's value changed; ask [`Ui::value`] what it is.
+    /// A slider's value changed; ask [`Ui::value`] what it is. Or an output of an arrangement
+    /// moved; ask [`Ui::output_positions`] where the outputs lie.
     Changed(WidgetId),
     /// A field's committed text changed, or [`Ui::set_text`] changed a widget's text.
     Edited(WidgetId),
@@ -1103,6 +1130,9 @@ pub struct Ui {
     pub(crate) natural: (f32, f32),
     hover: Option<WidgetId>,
     press: Option<Press>,
+    /// The widget Space was pressed on, which the key's release activates: see
+    /// [`Ui::release_key`].
+    pub(crate) space_held: Option<WidgetId>,
     /// The widget under the pointer the wheel last turned over, and the turns on each axis,
     /// in 120ths, that made no whole step yet ([`Ui::pointer_wheel`]).
     wheel: Option<(WidgetId, [i32; 2])>,
@@ -1181,6 +1211,7 @@ impl Ui {
             natural: (0.0, 0.0),
             hover: None,
             press: None,
+            space_held: None,
             wheel: None,
             clips: Vec::new(),
             offered: None,
@@ -2011,8 +2042,9 @@ impl Ui {
     }
 
     /// Adds a scroll whose viewport is `height` logical pixels high; add its child to the id it
-    /// returns. A height that is negative or not finite counts as 0, and one past 2^64 times
-    /// less than the largest `f32` as that length.
+    /// returns. While the child is taller than the viewport, the scroll is wider than the child by
+    /// the strip its indicator takes at the end edge. A height that is negative or not finite
+    /// counts as 0, and one past 2^64 times less than the largest `f32` as that length.
     ///
     /// # Panics
     ///
@@ -2514,6 +2546,8 @@ impl Ui {
             Some(id) if old.quiet_focus.is_some() => self.focus_quietly(id),
             _ => self.set_focus(id),
         }
+        // A Space held on `old`'s focus activates its counterpart at the release.
+        self.space_held = old.space_held.and(self.focus);
     }
 
     /// Moves the focus to `to`. A field that loses it ends its input method's composition: the
@@ -2522,11 +2556,16 @@ impl Ui {
         if to == self.focus {
             return;
         }
+        self.space_held = None;
         self.end_composition();
         // A shortcut capture the focus leaves stops recording, as at Escape.
         self.stop_recording();
         // A trusted field the focus leaves hides its characters again.
         self.hide_peek();
+        // A time field the focus leaves forgets a first digit typed in it.
+        if let Some(from) = self.focus {
+            self.forget_typed_time(from);
+        }
         self.focus = to;
         self.quiet_focus = None;
         self.announce_caps_lock();
@@ -2793,7 +2832,9 @@ impl Ui {
                 // A height set through `Ui::add` is checked here; NaN falls to 0 in `max`.
                 *height = length(*height);
                 *offset = offset.min(content - *height).max(0.0);
-                (w, if natural { content.min(*height) } else { *height })
+                // The indicator's room, beside the content's width, while it shows (#1910).
+                let room = if content > *height { SCROLL_BAR_ROOM } else { 0.0 };
+                (w + room, if natural { content.min(*height) } else { *height })
             }
             // A line in the middle of a gap.
             Kind::Separator => (0.0, gap + 1.0),
@@ -2858,6 +2899,7 @@ impl Ui {
             }
             Kind::WindowButton(_) => (size + pad, size + pad),
             Kind::Inline { padding } => strip::measure_inline(&sizes, between, *padding),
+            Kind::TimeEntry(_) => strip::measure_inline(&sizes, between, [0.0; 2]),
             Kind::CenterBox => strip::measure_center(&sizes),
             Kind::LabelledButton {
                 image, size: side, text, ..
@@ -2900,11 +2942,26 @@ impl Ui {
                 widget.text = Some(layout);
                 wh
             }
+            // Its column's width, and a height in lines; the place of each output is the
+            // arrangement's to give.
+            Kind::Arrangement(_) => (field_width, arrangement::LINES * size),
+            Kind::Output(label) => {
+                widget.text = Some(self.text.layout(label, size, rtl, &style));
+                (0.0, 0.0)
+            }
             Kind::CalendarCell(cell) => {
                 let layout = self.text.layout(&cell.text, size, rtl, &style);
                 let wh = calendar::measure_cell(layout.width(), layout.height(), pad);
                 widget.text = Some(layout);
                 wh
+            }
+            // Room for two digits, whatever it shows, then its − and + in squares at its end.
+            Kind::TimeField(field) => {
+                let digits = self.text.layout("00", size, false, &style).width();
+                let layout = self.text.layout(&field.text, size, false, &style);
+                let h = (layout.height() + pad).max(control_min);
+                widget.text = Some(layout);
+                (digits + 2.0 * pad + time::steps_width(h), h)
             }
             // A shortcut capture shows its prompt while it records.
             Kind::Button(text)
@@ -3041,8 +3098,11 @@ impl Ui {
         let outer = self.widgets[id].rect;
         let children = self.visible_children(id);
         match self.widgets[id].kind {
-            Kind::Inline { padding } => self.place_inline(id, x, y, padding),
+            Kind::Inline { padding } => self.place_inline(id, x, y, padding, self.rtl),
+            // Times are written left to right, in a mirrored layout too.
+            Kind::TimeEntry(_) => self.place_inline(id, x, y, [0.0; 2], false),
             Kind::CenterBox => self.place_center(id, x, y),
+            Kind::Arrangement(_) => self.place_arrangement(id),
             // A preference row's second line under the label at the start edge, the two centred
             // together across the row; it fills the room the track and the gap leave, as a
             // wrapping label fills its column, and breaks its lines at that width, never below
@@ -3081,14 +3141,20 @@ impl Ui {
             }
             Kind::List { grid: Some(_), .. } => self.place_grid(id, x, y, outer.w),
             Kind::ListRow(_) if self.in_grid(id) => self.place_tile(id, x, y, outer.w),
+            // A scroll's content leaves the indicator its room at the end edge while it shows, so
+            // that the indicator never covers what the content draws there (#1910).
             Kind::Menu | Kind::List { .. } | Kind::Scroll { .. } => {
-                let mut cy = match self.widgets[id].kind {
-                    Kind::Scroll { offset, .. } => y - offset,
-                    _ => y,
+                let (mut cy, room) = match self.widgets[id].kind {
+                    Kind::Scroll { offset, height } => {
+                        let shown = self.content_height(id) > height;
+                        (y - offset, if shown { SCROLL_BAR_ROOM } else { 0.0 })
+                    }
+                    _ => (y, 0.0),
                 };
+                let cx = if self.rtl { x + room } else { x };
                 for c in children {
-                    self.widgets[c].rect.w = outer.w;
-                    self.place(c, x, cy);
+                    self.widgets[c].rect.w = (outer.w - room).max(0.0);
+                    self.place(c, cx, cy);
                     cy += self.widgets[c].rect.h;
                 }
             }
@@ -3192,6 +3258,7 @@ impl Ui {
                             | Kind::Group(_)
                             | Kind::Alert(_)
                             | Kind::Calendar(_)
+                            | Kind::Arrangement(_)
                             | Kind::Menu
                             | Kind::Switch { .. }
                             | Kind::Tile(_)
@@ -3311,6 +3378,9 @@ impl Ui {
         if let Some(calendar) = self.calendar_of(id) {
             return self.activate_in_calendar(calendar, id);
         }
+        if let Some(done) = self.time_activate(id) {
+            return done;
+        }
         match self.widgets[id].kind {
             Kind::Button(_)
             | Kind::MenuItem(_)
@@ -3330,6 +3400,7 @@ impl Ui {
                 Some(Event::Toggled(id))
             }
             Kind::Toggle { .. } => Some(self.select_toggle(id)),
+            Kind::Output(_) => Some(Event::Selected(id)),
             Kind::MenuEntry {
                 mark: Mark::Check(ref mut active),
                 ..
@@ -3412,6 +3483,9 @@ impl Ui {
         if !self.is_sensitive(id) {
             return None;
         }
+        if let Some(done) = self.drag_output(id, x, y) {
+            return done;
+        }
         if let Kind::Slider(_) = self.widgets[id].kind {
             return self.slide(id, x);
         }
@@ -3435,6 +3509,9 @@ impl Ui {
         self.hover = None;
         self.wheel = None;
         let press = self.press.take()?;
+        if self.cancel_output_drag(press.widget) {
+            return None;
+        }
         press.dragging.then_some(Event::DragEnded {
             from: press.widget,
             to: None,
@@ -3447,6 +3524,8 @@ impl Ui {
     /// asks for its context menu; the middle button gives [`Event::MiddleClick`] on a widget
     /// that is not a field or a text area, which paste the primary selection instead.
     pub fn pointer_press(&mut self, x: f32, y: f32, button: PointerButton) -> Option<Event> {
+        // A button pressed lets go of a Space held: its release activates nothing.
+        self.space_held = None;
         let id = self.hit(x, y);
         match button {
             PointerButton::Primary => {
@@ -3465,6 +3544,10 @@ impl Ui {
                 if let Some(id) = id.filter(|&id| self.on_peek(id, x, y)) {
                     self.set_peek(id, !self.is_peeking(id));
                     return None;
+                }
+                // The − and + of a time field step it.
+                if let Some(done) = id.and_then(|id| self.time_press(id, x)) {
+                    return done;
                 }
                 // A field puts its caret at the press; a slider takes its value from it, and
                 // from the drag that follows.
@@ -3685,6 +3768,9 @@ impl Ui {
             return None;
         }
         let press = self.press.take()?;
+        if let Some(done) = self.drop_output(press.widget, press.dragging) {
+            return done;
+        }
         match &self.widgets[press.widget].kind {
             Kind::Slider(_) => return None,
             // The text a drag selected is the primary selection, unless the field turned
@@ -3714,8 +3800,8 @@ impl Ui {
     }
 
     /// Handles a key: a focused field takes text, deletion and the horizontal arrows; otherwise
-    /// Tab and Shift+Tab walk the logical order, the arrows the visual one, and Enter or Space
-    /// activates. A focused slider takes the arrows (Right moves the knob right, which lowers the
+    /// Tab and Shift+Tab walk the logical order, the arrows the visual one, and Enter activates;
+    /// Space activates at its release ([`Ui::release_key`]). A focused slider takes the arrows (Right moves the knob right, which lowers the
     /// value when mirrored; Up and Down are not mirrored), Page Up and Page Down (ten steps) and
     /// Home and End (the least and the greatest value). A focused list row takes Up, Down, Page
     /// Up, Page Down (a viewport), Home and End, which choose a row of its list. A focused text
@@ -3729,6 +3815,18 @@ impl Ui {
         self.press_key(Some(key), None)
     }
 
+    /// Handles a key released: Space activates the widget it was pressed on, unless the focus
+    /// left that widget or another key was pressed since; any other key's release does nothing.
+    /// GTK's buttons also activate at Space's release, and waiting for it lets an assistive
+    /// technology hear the key before the activation closes or opens a window (#1578).
+    pub fn release_key(&mut self, key: Key) -> Option<Event> {
+        if key != Key::Text(" ".into()) {
+            return None;
+        }
+        let id = self.space_held.take()?;
+        (self.focus == Some(id)).then(|| self.activate(id)).flatten()
+    }
+
     /// Handles a key press with its [`Accelerator`] (if any): offers `key` to the focused widget
     /// first, and fires a matching registered accelerator when the widget does not take the key
     /// (doc_own_stack.md SR11).
@@ -3736,6 +3834,8 @@ impl Ui {
     /// Tests call this directly without a compositor.
     pub fn press_key(&mut self, key: Option<Key>, accelerator: Option<Accelerator>) -> Option<Event> {
         self.quiet_focus = None;
+        // Another key pressed while Space is held cancels its activation; Space arms it again.
+        self.space_held = None;
         if let Some(accel) = &accelerator {
             if accelerator_first(accel) {
                 if let Some(id) = self.match_accelerator(accel) {
@@ -3743,9 +3843,11 @@ impl Ui {
                 }
             }
         }
+        let before = self.focus;
         let outcome = self.widget_key(key, accelerator.as_ref());
         if outcome.taken {
-            return outcome.event;
+            // Tab onto an output selects it, as a click does (doc_settings.md SL7).
+            return outcome.event.or_else(|| self.output_focused(before));
         }
         accelerator
             .as_ref()
@@ -3768,6 +3870,12 @@ impl Ui {
         }
         if let Some(k) = &key {
             if let Some(done) = self.calendar_key(k) {
+                return KeyOutcome::taken(done);
+            }
+            if let Some(done) = self.time_key(k) {
+                return done;
+            }
+            if let Some(done) = self.arrangement_key(k) {
                 return KeyOutcome::taken(done);
             }
         }
@@ -3976,8 +4084,10 @@ impl Ui {
         match key {
             Key::Enter => focused
                 .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
-            Key::Text(s) if s == " " => focused
-                .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(self.activate(id))),
+            Key::Text(s) if s == " " => focused.map_or(KeyOutcome::ignored(), |id| {
+                self.space_held = Some(id);
+                KeyOutcome::taken(None)
+            }),
             Key::Menu => focused
                 .map_or(KeyOutcome::ignored(), |id| KeyOutcome::taken(Some(Event::ContextMenu(id)))),
             key => self.navigate_key(key),
@@ -4175,6 +4285,13 @@ impl Ui {
     }
 }
 
+/// The width of a scroll's indicator, in logical pixels.
+pub(crate) const SCROLL_BAR_WIDTH: f32 = 3.0;
+/// The room kept free on either side of a scroll's indicator, in logical pixels.
+pub(crate) const SCROLL_BAR_INSET: f32 = 2.0;
+/// The strip at the end edge of a scroll that its content leaves to the indicator while it shows.
+pub(crate) const SCROLL_BAR_ROOM: f32 = SCROLL_BAR_WIDTH + 2.0 * SCROLL_BAR_INSET;
+
 /// The size of the box of a check button, or of the track of a switch, at text size `font`, in
 /// logical pixels.
 pub(crate) fn mark_size(is_switch: bool, font: f32) -> (f32, f32) {
@@ -4371,7 +4488,7 @@ mod tests {
             [false, true, false, true]
         );
         ui.set_focus(Some(c));
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Selected(c)));
+        assert_eq!(space(&mut ui), Some(Event::Selected(c)));
         assert_eq!(
             [a, b, c, d].map(|id| ui.is_active(id)),
             [false, false, true, true]
@@ -4398,11 +4515,167 @@ mod tests {
         // Checks under one parent are independent, unlike toggles.
         assert_eq!([a, b].map(|id| ui.is_active(id)), [true, true]);
         assert_eq!(ui.focus(), Some(a));
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Toggled(a)));
+        assert_eq!(space(&mut ui), Some(Event::Toggled(a)));
         assert_eq!([a, b].map(|id| ui.is_active(id)), [false, true]);
         ui.set_focus(Some(b));
         assert_eq!(ui.key(Key::Enter), Some(Event::Toggled(b)));
         assert_eq!([a, b].map(|id| ui.is_active(id)), [false, false]);
+    }
+
+    /// Space pressed and released on the focused widget: what the release raises, once the
+    /// press raised nothing.
+    fn space(ui: &mut Ui) -> Option<Event> {
+        assert_eq!(ui.key(Key::Text(" ".into())), None, "Space activates nothing at its press");
+        ui.release_key(Key::Text(" ".into()))
+    }
+
+    /// A button, a check and a list of two rows.
+    fn space_targets() -> (Ui, [WidgetId; 4]) {
+        let mut ui = Ui::new("Space", Theme::default(), false);
+        let button = ui.add(Ui::ROOT, Kind::Button("Button".into()));
+        let check = ui.add(
+            Ui::ROOT,
+            Kind::Check {
+                label: "Check".into(),
+                active: false,
+            },
+        );
+        let list = ui.list(Ui::ROOT, "Rows");
+        let first = ui.list_row(list, "First");
+        let second = ui.list_row(list, "Second");
+        ui.layout();
+        (ui, [button, check, first, second])
+    }
+
+    #[test]
+    fn space_activates_at_its_release_and_enter_at_its_press() {
+        let (mut ui, [button, check, _, second]) = space_targets();
+        ui.set_focus(Some(button));
+        assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(button)));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert_eq!(ui.space_held, Some(button), "the press holds the button");
+        assert_eq!(ui.release_key(Key::Enter), None, "another key's release does nothing");
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(button))
+        );
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "one press, one activation");
+
+        // A check changes, and a list row is chosen, only at the release.
+        ui.set_focus(Some(check));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert!(!ui.is_active(check));
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            Some(Event::Toggled(check))
+        );
+        assert!(ui.is_active(check));
+        ui.set_focus(Some(second));
+        assert_eq!(space(&mut ui), Some(Event::Selected(second)));
+        assert_eq!(ui.focus(), Some(second));
+    }
+
+    #[test]
+    fn space_released_after_the_focus_moved_activates_nothing() {
+        let (mut ui, [button, check, ..]) = space_targets();
+        ui.set_focus(Some(button));
+        ui.key(Key::Text(" ".into()));
+        ui.key(Key::Tab);
+        assert_eq!(ui.focus(), Some(check));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "neither the button nor the check");
+        assert!(!ui.is_active(check));
+
+        // Moved away and back before the release, the focus holds no press either.
+        ui.set_focus(Some(button));
+        ui.key(Key::Text(" ".into()));
+        ui.set_focus(Some(check));
+        ui.set_focus(Some(button));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+
+        // Nor does a window that lost the keyboard.
+        ui.key(Key::Text(" ".into()));
+        ui.keyboard_left();
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+    }
+
+    #[test]
+    fn a_held_space_activates_once() {
+        let (mut ui, [button, ..]) = space_targets();
+        ui.set_focus(Some(button));
+        // The driver hands no widget Space's repeats (`once_per_press`); a press that came
+        // again would only hold the same widget.
+        for _ in 0..3 {
+            assert_eq!(ui.key(Key::Text(" ".into())), None);
+        }
+        assert_eq!(
+            ui.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(button))
+        );
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+
+        // Enter pressed while Space is held activates once, at its press, and the release of
+        // Space nothing more.
+        ui.key(Key::Text(" ".into()));
+        assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(button)));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+    }
+
+    #[test]
+    fn a_click_lets_go_of_a_space_held() {
+        let (mut ui, [_, check, ..]) = space_targets();
+        ui.set_focus(Some(check));
+        ui.key(Key::Text(" ".into()));
+        let r = ui.widget(check).rect;
+        assert_eq!(ui.click(r.x + 1.0, r.y + 1.0), Some(Event::Toggled(check)));
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None, "toggled once, not twice");
+        assert!(ui.is_active(check));
+    }
+
+    #[test]
+    fn space_starts_a_shortcut_capture_at_its_release() {
+        let mut ui = Ui::new("Capture", Theme::default(), false);
+        let capture = ui.shortcut_capture(Ui::ROOT, "Terminal", "Press the new shortcut", None);
+        ui.layout();
+        ui.set_focus(Some(capture));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert!(!ui.is_recording(capture), "not at the press");
+        // No event, and the widgets changed: the driver redraws all the same.
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+        assert!(ui.is_recording(capture));
+        assert_eq!(ui.space_held, None);
+    }
+
+    #[test]
+    fn space_slides_a_submenu_in_and_out_at_its_release() {
+        let mut ui = Ui::new("Menu", Theme::default(), false);
+        let menu = ui.add(Ui::ROOT, Kind::Menu);
+        let (item, page) = ui.submenu(menu, "Volume");
+        ui.menu_radio(page, "Low", true);
+        ui.layout();
+        let title = ui.widget(page).children[0];
+        ui.set_focus(Some(item));
+        assert_eq!(ui.key(Key::Text(" ".into())), None);
+        assert!(!ui.is_visible(page), "not at the press");
+        assert_eq!(ui.release_key(Key::Text(" ".into())), None);
+        assert!(ui.is_visible(page) && !ui.is_visible(menu));
+        assert_eq!(ui.focus(), Some(title));
+        // Space on the page's title, its Back entry, slides out again.
+        assert_eq!(space(&mut ui), None);
+        assert!(ui.is_visible(menu) && !ui.is_visible(page));
+        assert_eq!(ui.focus(), Some(item));
+    }
+
+    #[test]
+    fn a_rebuilt_window_keeps_the_space_held_on_its_focus() {
+        let (mut old, [button, ..]) = space_targets();
+        old.set_focus(Some(button));
+        old.key(Key::Text(" ".into()));
+        let (mut new, [rebuilt, ..]) = space_targets();
+        new.carry_focus(&old, Some(rebuilt));
+        assert_eq!(
+            new.release_key(Key::Text(" ".into())),
+            Some(Event::Clicked(rebuilt))
+        );
     }
 
     #[test]
@@ -4574,7 +4847,7 @@ mod tests {
         ui.set_focus(Some(before));
         ui.key(Key::Tab);
         assert_eq!(ui.focus(), Some(row), "Tab reaches the switch");
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Toggled(row)));
+        assert_eq!(space(&mut ui), Some(Event::Toggled(row)));
         assert!(ui.is_active(row));
         ui.key(Key::Tab);
         assert_eq!(ui.focus(), Some(after), "and passes its second line over");
@@ -4924,7 +5197,7 @@ mod tests {
         ui.set_focus(Some(second));
         assert_eq!(ui.key(Key::Enter), Some(Event::Clicked(second)));
         ui.set_focus(Some(third));
-        assert_eq!(ui.key(Key::Text(" ".into())), Some(Event::Clicked(third)));
+        assert_eq!(space(&mut ui), Some(Event::Clicked(third)));
         let r = ui.widget(first).rect;
         assert_eq!(ui.click(r.x + 1.0, r.y + 1.0), Some(Event::Clicked(first)));
         assert_eq!(ui.focus(), Some(first));

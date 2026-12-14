@@ -371,7 +371,7 @@ impl Dispatch<AthanorWorkspaceWindowV1, WindowId> for State {
                 width,
                 height,
             } => {
-                // An output of another connection's, GDK's, has no name this client read.
+                // An output bound by another reader of the connection has no name this client read.
                 let Some(name) = state.output_name(&output).cloned() else {
                     return;
                 };
