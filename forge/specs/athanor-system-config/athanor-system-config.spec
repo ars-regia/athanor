@@ -14,9 +14,10 @@ Requires: cosmic-comp >= 1.11.0-2.fc45.athanor1
 # athanor-greeter-client builds the greeter's sandbox with bwrap and filters its system
 # bus through xdg-dbus-proxy.
 Requires: bubblewrap xdg-dbus-proxy
-# session-components runs the session's screen locker; athanor-idle is the idle daemon's
-# own guard unit (doc_session_daemons.md, SD22).
-Requires: cosmic-greeter athanor-idle
+# The session lock and the idle daemon are guard units of the session that
+# athanor-session.target wants (doc_lock_and_prompts.md, LP18 step 3; doc_session_daemons.md,
+# SD22).
+Requires: athanor-lock athanor-idle
 # Core UI andDaemons
 Requires: athanor-greeter-ui
 Requires: athanor-calmo
@@ -64,7 +65,6 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %attr(0755,root,root) /usr/libexec/athanor-flatpak-triggers
 %attr(0755,root,root) /usr/libexec/athanor-usbguard-internal
 %dir /usr/libexec/athanor
-/usr/libexec/athanor/session-components
 /usr/libexec/athanor/session-import-names
 /usr/libexec/athanor/session-environment
 /usr/lib/systemd/system/athanor-usbguard-internal.service
