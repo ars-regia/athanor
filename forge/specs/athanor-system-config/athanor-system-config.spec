@@ -21,7 +21,7 @@ Requires: cosmic-greeter athanor-idle
 Requires: athanor-greeter-ui
 Requires: athanor-calmo
 Requires: xdg-desktop-portal-athanor
-Requires: usbguard bolt
+Requires: usbguard usbguard-dbus bolt
 # athanor-uki-enroll reads the LUKS2 header, the Secure Boot state and PCR 7.
 Requires: cryptsetup mokutil python3 systemd
 # athanor-flatpak-update runs flatpak against the Flathub remote this package ships.
@@ -66,6 +66,8 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/libexec/athanor/session-import-names
 /usr/libexec/athanor/session-environment
 /usr/lib/systemd/system/athanor-usbguard-internal.service
+%dir /usr/lib/systemd/system/usbguard-dbus.service.d
+/usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf
 %dir /usr/share/athanor-system-config/flatpak-no-triggers
 /usr/lib/systemd/system/athanor-flatpak-triggers.service
 /usr/lib/tmpfiles.d/athanor-flatpak.conf
