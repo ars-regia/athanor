@@ -109,7 +109,7 @@ MARKERS = (
     (b"LOCK_WRONG_FAILED", "lock-wrong-failed"),
     (b"LOCK_UNLOCKED", "lock-unlocked"),
     (b"LOCK_UNLOCK_FAILED", "lock-unlock-failed"),
-    # An image that does not enable athanor-lock.service, built before LP18 step 3: the lock
+    # An image without the lock's preset, built before LP18 step 3: the lock
     # stage does not apply. And the sentinel window opened, or not, before the lock.
     (b"LOCK_ABSENT", "lock-absent"),
     (b"SENTINEL_UP", "sentinel-up"),
@@ -548,11 +548,12 @@ SETTINGS_DIAGNOSTICS = (
 )
 
 # Session lock acceptance (doc_lock_and_prompts.md LP18 step 3, criterion 13 of #1592). The
-# stage applies to an image that enables athanor-lock.service, which the session target then
-# wants, as the image's presets leave it since LP18 step 3: on any other, such as a candidate
-# built before the switch, each probe answers LOCK_ABSENT and the stage is not run. That the
-# image of this tree enables it is check_image_session.py's to say, before the image is
-# published. Nothing is started by hand. A full-screen window of a sentinel colour
+# stage applies to an image that ships the lock's user preset, 80-athanor-lock.preset, since
+# LP18 step 3: on one without it, a candidate built before the switch, each probe answers
+# LOCK_ABSENT and the stage is not run. With the preset there the lock must be enabled, which
+# an installed image and an upgraded one both owe to the preset's merge into /etc (D-6 of
+# #1592): any other answer, a read that fails included, is LOCK_FAILED. Nothing is started by
+# hand. A full-screen window of a sentinel colour
 # (sentinel_window.py) is opened before the lock and photographed; the session is locked and
 # a lock is LockedHint with the lock's own `locked` line, which it logs when the compositor
 # confirms the lock; a wrong password typed with QEMU sendkey fails in PAM with LockedHint
@@ -566,10 +567,15 @@ LOCK_SESSION = (
 )
 LOCK_SINCE = b'"$XDG_RUNTIME_DIR/athanor-iso-lock-since"'
 SENTINEL_UNIT = b"athanor-iso-sentinel"
-# The lock's state for the user manager; anything but `enabled` is an image without the switch.
+# Absent only when stat finds no preset file; with it, the lock enabled, or a failure.
+LOCK_PRESET = b"/usr/lib/systemd/user-preset/80-athanor-lock.preset"
 LOCK_GATE = (
-    b' st=$(systemctl --user is-enabled athanor-lock.service);'
-    b' if [ "$st" != enabled ]; then printf \'LOCK_%s state:%s\\n\' ABSENT "${st:-none}";'
+    b" preset=$(LC_ALL=C stat -c %F " + LOCK_PRESET + b" 2>&1); found=$?;"
+    b" st=$(systemctl --user is-enabled athanor-lock.service 2>&1);"
+    b' if [ "$found" != 0 ] && printf %s "$preset" | grep -q "No such file or directory";'
+    b" then printf 'LOCK_%s preset:none\\n' ABSENT;"
+    b' elif [ "$found" != 0 ] || [ "$st" != enabled ];'
+    b" then printf 'LOCK_%s stage:gate preset:%s state:%s\\n' FAILED \"$preset\" \"${st:-none}\";"
 )
 SENTINEL_PROBE = (
     LOCK_GATE
@@ -984,7 +990,7 @@ def main() -> int:
         # the lock acceptance stage: the sentinel window, its picture and the lock via
         # loginctl, a wrong password via sendkey against real PAM with a picture while
         # locked, then the unlock via sendkey after the 2 s hold. An image without the
-        # lock answers LOCK_ABSENT, which ends the run.
+        # lock's preset answers LOCK_ABSENT, which ends the run.
         if (
             not HOLD
             and "settings-alive" in seen

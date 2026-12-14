@@ -1120,7 +1120,8 @@ session_probes() { # session_probes PREFIX SESSION|SESSION_HELD
 }
 # The lock stage of the ISO acceptance (doc_lock_and_prompts.md LP18 step 3), on the candidate:
 # the lock, a wrong password and, after the 2 s hold, the password, typed on the guest's
-# keyboard. A candidate that does not enable the lock answers lock-absent to the first probe;
+# keyboard. A candidate without the lock's preset answers lock-absent to the first probe, and
+# one whose preset left the lock disabled lock-failed;
 # each later step runs only once the one before it passed, and the verdict names what is
 # missing. No screendump here: these stages do not reach QEMU's monitor.
 lock_probes() { # lock_probes PREFIX

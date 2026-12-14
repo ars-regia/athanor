@@ -25,8 +25,9 @@ says which part broke:
   settings         the settings application, started inside that session, is still
                    running twenty seconds later
 
-On an image that enables athanor-lock.service (LP18 step 3), four more, which an image that
-does not, built before the switch, answers lock-absent to, and which then do not apply:
+On an image that ships athanor-lock's user preset (LP18 step 3), four more, which an image
+without it, built before the switch, answers lock-absent to, and which then do not apply; with
+the preset, a lock that is not enabled fails lock-locked:
 
   lock-locked      `loginctl lock-session` sets LockedHint and the lock logs its locked line
   lock-wrong-pam   a wrong password typed on the keyboard fails in PAM, the session kept locked
@@ -98,9 +99,9 @@ SETTINGS_SIGNALS = ("settings-alive",)
 LOCK_LOCKED_SIGNALS = ("lock-locked",)
 LOCK_WRONG_SIGNALS = ("lock-wrong-ok",)
 LOCK_UNLOCKED_SIGNALS = ("lock-unlocked",)
-# An image that does not enable athanor-lock.service, built before LP18 step 3, answers
-# lock-absent and the stage does not apply to it; check_image_session.py is what requires the
-# image of a tree with the switch to enable it. On one that does, the sentinel window
+# An image without the lock's user preset, built before LP18 step 3, answers lock-absent and
+# the stage does not apply to it; with the preset, a lock not enabled is lock-failed (console.py,
+# LOCK_GATE). On one that does, the sentinel window
 # (sentinel_window.py) must cover at least SENTINEL_SHARE of the screendump taken before the
 # lock, so that the one taken while locked, which must hold none of its colour, means something.
 LOCK_ABSENT = "lock-absent"
@@ -307,7 +308,7 @@ def main() -> int:
     lock_absent = LOCK_ABSENT in phases
     sentinel_ok = False
     if not upgrade and lock_absent:
-        lines.append(f"- session lock stage: not applicable, the image does not enable athanor-lock.service ({LOCK_ABSENT})")
+        lines.append(f"- session lock stage: not applicable, the image ships no preset of athanor-lock ({LOCK_ABSENT})")
     elif not upgrade:
         if "sentinel-up" in phases:
             sentinel_ok, sentinel = sentinel_check(out)
@@ -409,7 +410,7 @@ def main() -> int:
             missing = [name for name, _ in judged if not checks[prefix + name]]
             lines.append(f"- {label}: {f'all {len(judged)} hold' if not missing else 'NO ' + ', '.join(missing)}")
             if prefix == "upgraded-" and prefix + LOCK_ABSENT in boots:
-                lines.append(f"- {label}: the lock stage does not apply, the candidate does not enable athanor-lock.service")
+                lines.append(f"- {label}: the lock stage does not apply, the candidate ships no preset of athanor-lock")
     ok = all(checks.values())
     lines.insert(1, f"**{'PASS' if ok else 'FAIL'}**")
     report = "\n".join(lines) + "\n"

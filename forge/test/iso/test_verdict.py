@@ -1716,9 +1716,11 @@ def test_lock_probes_do_not_self_match(_tmp: pathlib.Path) -> None:
 
 
 def test_lock_probes_answer_from_the_guest(tmp: pathlib.Path) -> None:
-    """The gate, the lock and the unlock probes run in a shell against fake systemctl,
-    loginctl and journalctl: an image without the enabled lock answers LOCK_ABSENT; one with
-    it locks, keeps the time for the wrong-password probe in the runtime directory, and unlocks."""
+    """The gate, the lock and the unlock probes run in a shell against fake stat, systemctl,
+    loginctl and journalctl: an image without the lock's preset answers LOCK_ABSENT; one with
+    it and the lock not enabled, or whose preset cannot be read, answers LOCK_FAILED; one with
+    it enabled locks, keeps the time for the wrong-password probe in the runtime directory, and
+    unlocks."""
     import console
 
     work = tmp / "lockprobe"
@@ -1726,6 +1728,9 @@ def test_lock_probes_answer_from_the_guest(tmp: pathlib.Path) -> None:
     (work / "bin").mkdir(parents=True)
     (work / "run").mkdir()
     fakes = {
+        "stat": 'case "$FAKE_PRESET" in present) echo "regular file";;'
+                ' absent) echo "stat: cannot statx \'$3\': No such file or directory" >&2; exit 1;;'
+                ' *) echo "stat: cannot statx \'$3\': Permission denied" >&2; exit 1;; esac',
         "systemctl": 'case "$*" in *is-enabled*) echo "$FAKE_ENABLED";; *is-active*) echo active;; esac',
         "loginctl": 'case "$1" in list-sessions) echo "c2 1000 collaudo seat0 tty2";;'
                     ' show-session) cat "$FAKE_HINT";; lock-session) echo yes > "$FAKE_HINT";; esac',
@@ -1737,19 +1742,26 @@ def test_lock_probes_answer_from_the_guest(tmp: pathlib.Path) -> None:
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
-    def run(probe: bytes, enabled: str) -> str:
+    def run(probe: bytes, enabled: str, preset: str = "present") -> str:
         proc = subprocess.run(
             ["sh", "-c", probe.decode()], capture_output=True, text=True, timeout=60,
             env={**os.environ, "PATH": f"{work}/bin:{os.environ['PATH']}", "FAKE_ENABLED": enabled,
+                 "FAKE_PRESET": preset,
                  "FAKE_HINT": str(work / "hint"), "XDG_RUNTIME_DIR": str(work / "run")},
         )
         return proc.stdout + proc.stderr
 
     (work / "hint").write_text("no\n")
     for probe in (console.SENTINEL_PROBE, console.LOCK_PROBE):
-        out = run(probe, "disabled")
-        assert console.phases_in(out.encode()) == ["lock-absent"], out
-        assert (work / "hint").read_text() == "no\n", "an image without the lock must not be locked"
+        for preset, enabled, phase in (
+            ("absent", "disabled", "lock-absent"),
+            ("present", "disabled", "lock-failed"),
+            ("present", "", "lock-failed"),
+            ("unreadable", "enabled", "lock-failed"),
+        ):
+            out = run(probe, enabled, preset)
+            assert console.phases_in(out.encode()) == [phase], (preset, enabled, out)
+            assert (work / "hint").read_text() == "no\n", "a lock the gate refused must not be asked"
     out = run(console.LOCK_PROBE, "enabled")
     assert console.phases_in(out.encode()) == ["lock-locked"], out
     assert (work / "run" / "athanor-iso-lock-since").read_text() == "1700000000\n"
@@ -1759,8 +1771,9 @@ def test_lock_probes_answer_from_the_guest(tmp: pathlib.Path) -> None:
 
 
 def test_lock_absent_is_not_applicable(tmp: pathlib.Path) -> None:
-    """An image built before the switch answers lock-absent: the run ends there and passes
-    without the lock checks, which the report says do not apply."""
+    """An image built before the switch, without the lock's preset, answers lock-absent: the
+    run ends there and passes without the lock checks, which the report says do not apply. With
+    the preset and the lock not enabled the gate answers lock-failed, which fails the run."""
     import console
 
     assert "lock-absent" in console.DECIDED
@@ -1771,6 +1784,11 @@ def test_lock_absent_is_not_applicable(tmp: pathlib.Path) -> None:
     assert code == 0 and data["pass"] is True, report
     assert "session lock stage: not applicable" in report, report
     assert not {"lock-locked", "lock-wrong-pam", "lock-unlocked", "lock-sentinel"} & set(data["checks"]), data
+    phases = [p for p in COMPLETE if p[0] not in lock_phases] + [("lock-failed", 505)]
+    code, report = verdict(tmp, phases, shots={})
+    data = json.loads((tmp / "run" / "verdict.json").read_text())
+    assert code != 0 and data["checks"]["lock-locked"] is False, report
+    assert "session lock (loginctl lock-session): NO (lock-failed)" in report, report
 
 
 def test_sentinel_is_judged_on_the_screendumps(tmp: pathlib.Path) -> None:
@@ -1793,8 +1811,9 @@ def test_sentinel_is_judged_on_the_screendumps(tmp: pathlib.Path) -> None:
 
 
 def test_upgrade_candidate_lock_stage(tmp: pathlib.Path) -> None:
-    """The candidate must pass the lock stage over SSH, unless it answers lock-absent; the
-    boot after GoBack() is not asked."""
+    """The candidate must pass the lock stage over SSH, unless it ships no lock preset
+    (lock-absent); a gate that finds the preset with the lock not enabled, or cannot read it,
+    answers lock-failed, which fails it. The boot after GoBack() is not asked."""
     files = upgrade_files(replace={"upgraded-lock-unlocked": "upgraded-lock-unlock-failed"})
     code, report = verdict(tmp, FIRST_BOOT, 143, "secure-boot", "upgrade", files=files)
     data = json.loads((tmp / "run" / "verdict.json").read_text())
@@ -1808,6 +1827,15 @@ def test_upgrade_candidate_lock_stage(tmp: pathlib.Path) -> None:
     data = json.loads((tmp / "run" / "verdict.json").read_text())
     assert code == 0 and "upgraded-lock" not in data["checks"], report
     assert "the lock stage does not apply" in report, report
+    files = upgrade_files(replace={"upgraded-lock-locked": "upgraded-lock-failed"})
+    files["upgrade-phases.txt"] = "".join(
+        line for line in files["upgrade-phases.txt"].splitlines(keepends=True)
+        if not line.startswith(("upgraded-lock-wrong", "upgraded-lock-unlock"))
+    )
+    code, report = verdict(tmp, FIRST_BOOT, 143, "secure-boot", "upgrade", files=files)
+    data = json.loads((tmp / "run" / "verdict.json").read_text())
+    assert code != 0 and data["checks"]["upgraded-lock"] is False, report
+    assert "the lock stage does not apply" not in report, report
 
 
 def test_sentinel_window_draws_the_sentinel(tmp: pathlib.Path) -> None:
