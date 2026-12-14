@@ -471,6 +471,7 @@ mod tests {
             Action::NextGroup,
             Action::FocusCycle,
             Action::Call(&CONTROL_CENTER),
+            Action::Call(&LIBRARY),
             Action::Run(&MUTE),
             Action::Run(&LOG_OUT),
             Action::TouchpadToggle,

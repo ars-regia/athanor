@@ -660,6 +660,7 @@ mod tests {
             worked(
                 vec![
                     at(Job::Call(&LAUNCHER), 0),
+                    at(Job::Call(&LIBRARY), 0),
                     at(Job::Run(&MUTE), 0),
                     at(Job::Call(&CONTROL_CENTER), 1),
                 ],
@@ -667,7 +668,7 @@ mod tests {
                 None
             ),
             ["mute", "Toggle"],
-            "the Show asked before the lock is not sent after it"
+            "the Shows asked before the lock are not sent after it"
         );
         // A log-out queued behind a slow Show(), then Super+Escape: the session locks while
         // the Show waits, and the log-out is not run on the lock.
