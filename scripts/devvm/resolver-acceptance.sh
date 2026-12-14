@@ -151,9 +151,12 @@ stage_authorisation() { # criterion 11
     USER_ADDED=1
     out=$(g "id -nG $PROBE_USER") || fail "id -nG $PROBE_USER: $out"
     grep -qw wheel <<< "$out" && fail "$PROBE_USER is in wheel"
-    out=$(g "sudo -u $PROBE_USER timeout 60 busctl call ${DEST[0]} ${DEST[1]} ${DEST[2]} Set sss cloudflare '' '' 2>&1") &&
+    # dbus-send, not busctl: busctl prints every AccessDenied as "Access denied", the service's
+    # polkit refusal and the bus policy's alike, so only the message tells them apart.
+    out=$(g "sudo -u $PROBE_USER timeout 60 dbus-send --system --print-reply --dest=${DEST[0]} ${DEST[1]} ${DEST[2]}.Set string:cloudflare string: string: 2>&1") &&
         fail "the call of $PROBE_USER succeeded: $out"
-    grep -qi 'not authorized' <<< "$out" || fail "the call of $PROBE_USER failed otherwise: $out"
+    grep -qxF 'Error org.freedesktop.DBus.Error.AccessDenied: not authorized' <<< "$out" ||
+        fail "the call of $PROBE_USER failed otherwise: $out"
     g "sudo test ! -e $FILE" || fail "$FILE was written for $PROBE_USER"
     pass "a non-wheel user with no agent is refused, and nothing is written"
     out=$(g "sudo timeout 60 busctl call ${DEST[0]} ${DEST[1]} ${DEST[2]} Set sss cloudflare '' '' 2>&1") || fail "root's call failed: $out"
