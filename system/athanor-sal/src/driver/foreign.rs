@@ -130,6 +130,7 @@ impl Shell {
                 return Err(error);
             }
         };
+        self.dialogs.opened_foreign(adopted);
         if let Some(surface) = self.surfaces.iter_mut().find(|s| s.id == adopted) {
             surface.import = import;
             if let (true, Shown::Window(window)) = (modal, &surface.shown) {
@@ -294,7 +295,11 @@ mod tests {
     struct Parented(Seen);
 
     impl Application for Parented {
-        fn event(&mut self, _: &mut Shell, _: SurfaceId, _: Event) {}
+        fn event(&mut self, _: &mut Shell, _: SurfaceId, event: Event) {
+            if event == Event::Window(WindowButton::Close) {
+                self.0.borrow_mut().push("close".into());
+            }
+        }
 
         fn exported(&mut self, _: &mut Shell, request: u64, handle: String) {
             self.0
@@ -431,6 +436,27 @@ mod tests {
             opened.into_iter().collect::<Vec<_>>(),
             "the dialog stays open"
         );
+        Ok(())
+    }
+
+    /// SL9: a foreign dialog's Close, its button or the compositor's request, reaches the
+    /// application as a dialog's does and leaves the run going, under the default
+    /// `close_ends_run`: a portal backend's run outlives the dialogs it opens.
+    #[test]
+    fn a_foreign_dialogs_close_reaches_the_application_and_the_run_goes_on() -> Result<(), Error> {
+        let (seen, _, _) = parented_on(FOREIGN, |app| {
+            let id = app
+                .shell
+                .open_foreign_dialog("handle-of-another", dialog(), true)?;
+            assert!(matches!(
+                app.shell.dialogs.close_request(id),
+                dialog::CloseRequest::Dialog
+            ));
+            app.update(id, Some(Event::Window(WindowButton::Close)));
+            assert!(!app.shell.exit, "the run goes on");
+            Ok(())
+        })?;
+        assert_eq!(seen, ["close", "unparented"]);
         Ok(())
     }
 
