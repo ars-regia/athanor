@@ -407,10 +407,11 @@ keys = "Super+minus"
 action = "zoom_out"
 
 # Athanor's own one-time writes into COSMIC's files (the launcher's and the control center's,
-# ADR-0150 point 6), and COSMIC's stock command for the application library, which Super+A's
-# default replaces (LA12): the defaults above in COSMIC's form, which the import does not import.
+# ADR-0150 point 6), and COSMIC's stock commands for the launcher and the application library,
+# which Super alone and Super+A replace (LA12): the defaults above in COSMIC's form, which the
+# import does not import. Each system action lists the commands that are not the user's.
 [cosmic]
-system_actions = { app_library = "cosmic-app-library", launcher = "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show" }
+system_actions = { app_library = ["cosmic-app-library"], launcher = ["gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show", "cosmic-launcher"] }
 
 [[cosmic.binding]]
 keys = "Super+c"

@@ -865,7 +865,10 @@ pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Resul
                 Some(system) => grammar::command(&line).map(|()| system),
             };
             match checked {
-                Ok(system) if os13.systems.get(system).and_then(Value::as_str) == Some(&line) => {}
+                Ok(system)
+                    if os13.systems.get(system).and_then(Value::as_array).is_some_and(|ours| {
+                        ours.iter().any(|command| command.as_str() == Some(line.as_str()))
+                    }) => {}
                 Ok(system) => {
                     commands.insert(system.to_owned(), Value::String(line));
                 }
@@ -1398,15 +1401,19 @@ mod store_tests {
     }
 
     /// The compiled-in copy reads whole: 83 defaults and Athanor's Super+C, eight protected
-    /// keys, the launcher's command and COSMIC's stock one for the library.
+    /// keys, the launcher's command and COSMIC's stock ones for the launcher and the library.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
         assert_eq!(os13.bindings.len(), 84);
         assert_eq!(os13.protected.len(), 8);
         assert_eq!(os13.keyless, ["launcher"]);
-        assert!(os13.systems.contains_key("launcher"));
-        assert_eq!(os13.systems["app_library"].as_str(), Some("cosmic-app-library"));
+        let ours = |system: &str| -> Vec<&str> {
+            os13.systems[system].as_array().expect("a list").iter().filter_map(Value::as_str).collect()
+        };
+        assert_eq!(ours("launcher").len(), 2);
+        assert_eq!(ours("launcher")[1], "cosmic-launcher");
+        assert_eq!(ours("app_library"), ["cosmic-app-library"]);
     }
 
     /// A binding replaces the user's on the same keys, in any spelling, and keeps every other
@@ -1547,6 +1554,10 @@ mod store_tests {
         let defaults = cosmic(&dir, Some("{ (modifiers: [Super], key: \"q\"): Close }"), None);
         assert_eq!(import(&locked, Some(&defaults)).expect("defaults only"), "imported");
         assert!(!store.dir().join(FILE).exists(), "nothing to write");
+        // COSMIC's stock launcher is not the user's command: Super alone keeps the launcher.
+        let stock = cosmic(&dir, None, Some("{ Launcher: \"cosmic-launcher\" }"));
+        assert_eq!(import(&locked, Some(&stock)).expect("stock launcher"), "imported");
+        assert!(!store.dir().join(FILE).exists(), "no command for the launcher");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
