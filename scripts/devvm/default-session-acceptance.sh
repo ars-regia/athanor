@@ -43,8 +43,17 @@
 #              locks; the password unlocks each time
 #   dock       item 10 and question 11: a press on the dock's pinned, running entry, and
 #              Ctrl+Alt+Tab to the dock then Enter on it, each activate its window from under
-#              another, the dock's journal under WAYLAND_DEBUG=1 holding an `activate` of
+#              another, the dock's journal under WAYLAND_DEBUG=1 (set in the manager's
+#              environment: a drop-in would void the dock's grants) holding an `activate` of
 #              athanor_toplevel_actions_v1 for each
+#   activation doc_bar.md BR2.4 (#1878): with lingering and another window active, the dock's
+#              entry of a pinned application that is not running, reached by Ctrl+Alt+Tab and
+#              Tab and started by Enter, starts a unit holding XDG_ACTIVATION_TOKEN and an equal
+#              DESKTOP_STARTUP_ID, and its window takes the focus; started through the entry's
+#              AT-SPI action, whose request names the dock's last key press, no longer the
+#              seat's latest input once another window took the focus, its unit holds a token
+#              too, which Sulphur did not grant, and its window opens without the focus; Enter
+#              again gives it the focus; no unit failed and no core dump since the sign-in
 #   kill       item 11: with lingering, SIGKILL of athanor-sulphur.service brings the greeter
 #              back within 20 s in the end state, the compositor failed with Result=signal,
 #              no session of the account and no cosmic-comp of hers
@@ -91,7 +100,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 source "$HERE/devvm.env"
 
 SHOTS=$ROOT/.scratch/default-session-acceptance
-STAGES=(account default cosmic grants lock dock kill exit gate ready keyboard linger a11y localed absent boot)
+STAGES=(account default cosmic grants lock dock activation kill exit gate ready keyboard linger a11y localed absent boot)
 USER_NAME=pia
 FULL_NAME=Pia
 USER_UID=1006
@@ -99,6 +108,7 @@ RUNTIME=/run/user/$USER_UID
 HOME_DIR=/home/$USER_NAME
 CONFIG=$HOME_DIR/.config
 FAVORITES=$CONFIG/athanor/bar/favorites.toml
+LAYOUT=$CONFIG/athanor/bar/layout.toml
 IDLE_DIR=$CONFIG/cosmic/com.system76.CosmicIdle/v1
 FILTER=$HOME_DIR/.local/state/cosmic-comp/a11y_screen_filter.ron
 PROBE_DIR=/run/greeter-acceptance
@@ -116,6 +126,9 @@ DROP_IN=default-session-acceptance.conf
 WINDOW_UNIT=default-session-acceptance-window
 APP_A=os.athanor.SessionAcceptanceA
 APP_B=os.athanor.SessionAcceptanceB
+APP_C=os.athanor.SessionAcceptanceC
+# The dock entry the activation stage pins.
+C_ENTRY=$HOME_DIR/.local/share/applications/$APP_C.desktop
 # What the session's end removes from the user manager: the names of the display (SN2), and
 # what only the own compositor's session sets.
 REMOVED=(WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_CLASS ATHANOR_OWN_COMPOSITOR
@@ -129,7 +142,9 @@ STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
 DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' USR_STRIPPED='' IDLE_SET=''
-FILTER_SET='' LOCALED_MASKED=''
+FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET='' LAYOUT_SAVED='' A11Y_WAS=''
+# The unit launch_c started last.
+LAUNCHED=''
 # Set by sign_in: the guest's second, and this host's $SECONDS, at the password's Enter.
 SIGN_IN_SINCE='' SIGN_IN_AT=''
 # Every restore is tried, whatever failed before it, and each one that fails is named.
@@ -158,8 +173,30 @@ finish() {
     if [[ -n $IDLE_SET ]]; then
         idle_set None || echo "NOT RESTORED: $IDLE_DIR/screen_off_time is not None"
     fi
+    if [[ -n $ACTIVATION_SET ]]; then
+        guest_ssh "sudo rm -f $C_ENTRY" || echo "NOT RESTORED: $C_ENTRY is still there"
+        local units=("$WINDOW_UNIT-b")
+        if [[ -n $LAUNCHED ]]; then units+=("$LAUNCHED"); fi
+        if user_up; then
+            for unit in "${units[@]}"; do
+                if is_active "$unit"; then
+                    in_session systemctl --user stop "$unit" || echo "NOT RESTORED: $unit still runs"
+                fi
+            done
+        fi
+    fi
+    if [[ -n $DEBUG_ENV_SET ]] && user_up; then
+        in_session systemctl --user unset-environment WAYLAND_DEBUG ||
+            echo "NOT RESTORED: WAYLAND_DEBUG is still set in $USER_NAME's user manager"
+    fi
     if [[ -n $FAVORITES_SAVED ]]; then
         favorites_restored || echo "NOT RESTORED: $FAVORITES ($FAVORITES_SAVED by the dock stage)"
+    fi
+    if [[ -n $LAYOUT_SAVED ]]; then
+        layout_restored || echo "NOT RESTORED: $LAYOUT ($LAYOUT_SAVED by the dock stage)"
+    fi
+    if [[ -n $A11Y_WAS ]] && user_up; then
+        a11y_restored || echo "NOT RESTORED: org.a11y.Status IsEnabled (was $A11Y_WAS) by the dock stage"
     fi
     if [[ -n $LINGER_SET ]]; then
         guest_ssh sudo loginctl disable-linger "$USER_NAME" || echo "NOT RESTORED: lingering is still enabled for $USER_NAME"
@@ -483,7 +520,8 @@ app_active() { in_session python3 - active "$1" < "$HERE/session_window.py"; }
 # What `activate` requests the dock sent on athanor_toplevel_actions_v1 since SINCE.
 activations() { # activations SINCE
     unit_journal "$1" athanor-dock.service -o cat |
-        grep -cE -- '-> athanor_toplevel_actions_v1#[0-9]+\.activate\(' || [[ $? == 1 ]]
+        # libwayland logs interface#id, wayland-rs (the Sal dock) interface@id.
+        grep -cE -- '-> athanor_toplevel_actions_v1[@#][0-9]+\.activate\(' || [[ $? == 1 ]]
 }
 
 stage_account() {
@@ -616,10 +654,19 @@ stage_lock() {
     ended 60 "$SECONDS"
 }
 
-# Brings the window of APP_B on top of APP_A's, which is then not active.
-b_on_top() {
-    in_session systemctl --user stop "$WINDOW_UNIT-b"
+# Leaves APP_B's window active and APP_A's under it. A window opened without an activation
+# token does not take the focus from another (handlers::place), so no window may hold it
+# when APP_B opens, and APP_A opens after it: the order a user cannot tell from the other.
+a_under_b() {
+    local unit
+    for unit in "$WINDOW_UNIT-a" "$WINDOW_UNIT-b"; do
+        if is_active "$unit"; then
+            in_session systemctl --user stop "$unit"
+        fi
+    done
     window_up "$APP_B" "$WINDOW_UNIT-b"
+    app_active "$APP_B" || fail "$APP_B is not active"
+    window_up "$APP_A" "$WINDOW_UNIT-a"
     ! app_active "$APP_A" || fail "$APP_A is active under $APP_B"
 }
 
@@ -632,10 +679,69 @@ favorites_restored() {
     fi
 }
 
+# Puts the layout back: the saved file, or none when the stage created it.
+layout_restored() {
+    if [[ $LAYOUT_SAVED == moved ]]; then
+        guest_ssh "sudo -u $USER_NAME mv -f $LAYOUT.acceptance $LAYOUT"
+    else
+        guest_ssh "sudo rm -f $LAYOUT"
+    fi
+}
+
+# Shows the dock and puts it on the accessibility bus, before the stage restarts it. The VM's
+# 640x480 output makes the first-session pick the bar, whose dock knob is off: a 1x1
+# placeholder with no entries. A layout file of the user takes the pick's place
+# (athanor-layout first_session.rs), and a Sal client joins the accessibility bus only while
+# org.a11y.Status IsEnabled is true, as a screen reader sets it.
+dock_on() {
+    if guest_ssh "sudo test -e $LAYOUT"; then
+        in_session cp -p "$LAYOUT" "$LAYOUT.acceptance"
+        LAYOUT_SAVED=moved
+    else
+        in_session mkdir -p "${LAYOUT%/*}"
+        LAYOUT_SAVED=created
+    fi
+    printf 'schema = 1\n[output."*"]\npreset = "float"\ndock = "visible"\n' | in_session tee "$LAYOUT" > /dev/null
+    A11Y_WAS=$(in_session busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled) ||
+        fail "cannot read org.a11y.Status IsEnabled"
+    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true ||
+        fail "cannot set org.a11y.Status IsEnabled"
+}
+
+# Puts org.a11y.Status IsEnabled back to what dock_on read ("b false" or "b true").
+a11y_restored() {
+    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "${A11Y_WAS#b }"
+    A11Y_WAS=''
+}
+
+# Moves the keyboard to the dock's entry NAME. Ctrl+Alt+Tab cycles the bar, the dock and the
+# window (AX7): at most three to the dock, then Tab along it to the entry.
+dock_focus() { # dock_focus NAME
+    local name i
+    for i in 1 2 3; do
+        type_keys @ctrl+alt+tab
+        sleep 1
+        if name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py"); then
+            break
+        fi
+        ((i < 3)) || fail "the dock has no focus after three Ctrl+Alt+Tab"
+    done
+    for i in $(seq 1 12); do
+        # An entry with windows is labelled "NAME: title" or "NAME (N windows)", as dock_press.py matches.
+        [[ $name != "$1" && $name != "$1: "* && $name != "$1 ("* ]] || break
+        ((i < 12)) || fail "Tab did not reach $1's entry on the dock; the focus is on '$name'"
+        type_keys @tab
+        sleep 0.5
+        name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py") || fail "the dock lost the focus"
+    done
+}
+
 stage_dock() {
-    local entries=$HOME_DIR/.local/share/applications since pressed name i
-    drop_in athanor-dock.service $'[Service]\nEnvironment=WAYLAND_DEBUG=1'
+    local entries=$HOME_DIR/.local/share/applications since pressed
     own_up
+    # The manager's environment, not a drop-in: Sulphur refuses a client whose unit has one.
+    in_session systemctl --user set-environment WAYLAND_DEBUG=1
+    DEBUG_ENV_SET=1
     if guest_ssh "sudo test -e $FAVORITES"; then
         in_session cp -p "$FAVORITES" "$FAVORITES.acceptance"
         FAVORITES_SAVED=moved
@@ -647,33 +753,16 @@ stage_dock() {
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 %s/session_window.py window %s\n' \
         "$APP_A" "$PROBE_DIR" "$APP_A" | in_session tee "$entries/$APP_A.desktop" > /dev/null
     printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_A" | in_session tee "$FAVORITES" > /dev/null
+    dock_on
     in_session systemctl --user restart athanor-dock.service
-    window_up "$APP_A" "$WINDOW_UNIT-a"
-    window_up "$APP_B" "$WINDOW_UNIT-b"
-    ! app_active "$APP_A" || fail "$APP_A is active under $APP_B"
+    a_under_b
     since=$(now)
     in_session python3 - athanor-dock "$APP_A" < "$HERE/dock_press.py" || fail "no $APP_A button on the dock"
     wait_until 5 app_active "$APP_A" || fail "a press on the dock's running entry did not activate $APP_A"
     pressed=$(activations "$since")
     ((pressed >= 1)) || fail "the dock's log holds no activate on athanor_toplevel_actions_v1 for the press"
-    b_on_top
-    # Ctrl+Alt+Tab cycles the bar, the dock and the window (AX7): at most three to the dock,
-    # then Tab along it to the entry.
-    for i in 1 2 3; do
-        type_keys @ctrl+alt+tab
-        sleep 1
-        if name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py"); then
-            break
-        fi
-        ((i < 3)) || fail "the dock has no focus after three Ctrl+Alt+Tab"
-    done
-    for i in $(seq 1 12); do
-        [[ $name != "$APP_A" ]] || break
-        ((i < 12)) || fail "Tab did not reach $APP_A's entry on the dock; the focus is on '$name'"
-        type_keys @tab
-        sleep 0.5
-        name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py") || fail "the dock lost the focus"
-    done
+    a_under_b
+    dock_focus "$APP_A"
     type_keys @enter
     wait_until 5 app_active "$APP_A" || fail "Enter on the dock's running entry did not activate $APP_A"
     (($(activations "$since") > pressed)) || fail "the dock's log holds no activate on athanor_toplevel_actions_v1 for Enter"
@@ -681,9 +770,123 @@ stage_dock() {
     in_session rm -f "$entries/$APP_A.desktop"
     favorites_restored
     FAVORITES_SAVED=''
+    layout_restored
+    LAYOUT_SAVED=''
+    a11y_restored
+    in_session systemctl --user unset-environment WAYLAND_DEBUG
+    DEBUG_ENV_SET=''
     log_out
     ended 60 "$SECONDS"
-    drop_in_removed athanor-dock.service
+}
+
+# The units the launch path started for APP_C, one per line (doc_bar.md BR2.3).
+c_units() {
+    in_session systemctl --user list-units --all --plain --no-legend "'app-athanor-$APP_C@*.service'" |
+        awk '{print $1}'
+}
+
+# Prints the one unit of APP_C that is not in BEFORE, a list of c_units; fails without one.
+new_c_unit() { # new_c_unit BEFORE
+    local unit
+    unit=$(comm -13 <(sort <<< "$1") <(c_units | sort))
+    [[ -n $unit && $unit != *$'\n'* ]] || return 1
+    echo "$unit"
+}
+
+# The value of NAME in the Environment property of the account's UNIT.
+unit_variable() { # unit_variable UNIT NAME
+    in_session systemctl --user show -p Environment --value "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"
+}
+
+# Starts APP_C from its dock entry, by `keys` (Ctrl+Alt+Tab, Tab, then Enter through the uinput
+# keyboard) or by `atspi` (the entry's accessible action, whose request names the dock's last
+# key press, a serial no longer the seat's latest input once another window has the focus), and
+# sets LAUNCHED to the unit it started, which must hand the application a token as both
+# variables toolkits read (BR2.4). A token is sent whether or not the compositor granted it.
+launch_c() { # launch_c keys|atspi
+    local before token startup
+    before=$(c_units)
+    if [[ $1 == keys ]]; then
+        dock_focus "$APP_C"
+        type_keys @enter
+    else
+        in_session python3 - athanor-dock "$APP_C" < "$HERE/dock_press.py" || fail "no $APP_C button on the dock"
+    fi
+    wait_until 10 new_c_unit "$before" > /dev/null || fail "no new unit of $APP_C 10 s after the $1 launch"
+    LAUNCHED=$(new_c_unit "$before")
+    token=$(unit_variable "$LAUNCHED" XDG_ACTIVATION_TOKEN)
+    startup=$(unit_variable "$LAUNCHED" DESKTOP_STARTUP_ID)
+    [[ -n $token ]] || fail "$LAUNCHED has no XDG_ACTIVATION_TOKEN"
+    [[ $startup == "$token" ]] || fail "$LAUNCHED's DESKTOP_STARTUP_ID '$startup' is not its XDG_ACTIVATION_TOKEN"
+}
+
+# Whether APP_C's window shows in the accessibility tree, active or not.
+c_shown() {
+    local status=0
+    app_active "$APP_C" || status=$?
+    ((status < 2))
+}
+
+# Restarts APP_B's window while no window holds the keyboard, so that it takes it. Its
+# transient unit is collected once stopped, and stopping an unloaded unit fails.
+b_alone() {
+    if is_active "$WINDOW_UNIT-b"; then
+        in_session systemctl --user stop "$WINDOW_UNIT-b"
+    fi
+    window_up "$APP_B" "$WINDOW_UNIT-b"
+    app_active "$APP_B" || fail "$APP_B is not active"
+}
+
+stage_activation() {
+    local i
+    linger_on
+    own_up
+    if guest_ssh "sudo test -e $FAVORITES"; then
+        in_session cp -p "$FAVORITES" "$FAVORITES.acceptance"
+        FAVORITES_SAVED=moved
+    else
+        in_session mkdir -p "${FAVORITES%/*}"
+        FAVORITES_SAVED=created
+    fi
+    in_session mkdir -p "${C_ENTRY%/*}"
+    ACTIVATION_SET=pinned
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 %s/session_window.py window %s\n' \
+        "$APP_C" "$PROBE_DIR" "$APP_C" | in_session tee "$C_ENTRY" > /dev/null
+    printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_C" | in_session tee "$FAVORITES" > /dev/null
+    dock_on
+    in_session systemctl --user restart athanor-dock.service
+    # Another window holds the keyboard, so that a new window takes it only with a token
+    # (handlers::place).
+    b_alone
+    launch_c keys
+    wait_until 5 app_active "$APP_C" || fail "$APP_C, started by Enter on the dock, did not take the focus from $APP_B"
+    ! app_active "$APP_B" || fail "$APP_B is still active under $APP_C"
+    in_session systemctl --user stop "$LAUNCHED"
+    # The dock's last press is no longer the seat's latest input: the focus moved since, so
+    # the accessible action's token is refused, and the window opens behind APP_B's.
+    b_alone
+    launch_c atspi
+    wait_until 10 c_shown || fail "$APP_C's window did not show 10 s after its unit started"
+    for i in 1 2 3 4 5; do
+        ! app_active "$APP_C" || fail "$APP_C, started through its accessible action, took the focus"
+        app_active "$APP_B" || fail "$APP_B lost the focus to $APP_C, started through its accessible action"
+        sleep 1
+    done
+    in_session systemctl --user stop "$LAUNCHED"
+    b_alone
+    launch_c keys
+    wait_until 5 app_active "$APP_C" || fail "$APP_C, started again by Enter on the dock, did not take the focus"
+    in_session systemctl --user stop "$LAUNCHED" "$WINDOW_UNIT-b"
+    in_session rm -f "$C_ENTRY"
+    ACTIVATION_SET=''
+    favorites_restored
+    FAVORITES_SAVED=''
+    layout_restored
+    LAYOUT_SAVED=''
+    a11y_restored
+    log_out
+    ended 60 "$SECONDS"
+    no_failures "$SIGN_IN_SINCE"
 }
 
 stage_kill() {
