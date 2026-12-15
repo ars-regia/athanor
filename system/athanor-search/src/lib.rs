@@ -9,6 +9,7 @@ pub mod command;
 pub mod engine;
 pub mod files;
 pub mod item;
+pub mod origin;
 pub mod providers;
 pub mod rank;
 pub mod usage;

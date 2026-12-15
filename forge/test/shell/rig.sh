@@ -731,8 +731,8 @@ capture_launcher() {
 }
 
 # doc_launcher.md, LA11: the library shown at start on All, under athanor-sulphur, its unit's
-# grant being Sulphur's alone (LA12, Sulphur alone): the rig's applications and CC Window in the
-# grid, and the group "Work" in the sidebar. The rig has no usage, so Frequent is empty; the
+# grant being Sulphur's alone (LA12, Sulphur alone): the rig's applications, CC Window and a Flatpak's
+# entry in the grid, the last two labelled with their origin (F-launcher-33), the group "Work" in the sidebar. The rig has no usage, so Frequent is empty; the
 # library paints no time, so it runs without libfaketime as the launcher does.
 capture_library() {
     in_rig "$(rig_image)" bash -c '
@@ -751,10 +751,10 @@ capture_library() {
             override+=(ATHANOR_I18N_CATALOG="/out/locale/library/$catalog")
         fi
         RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE="$locale" RIG_SETTLE=8 RIG_CONFIG_SEED="/out/seed-$tag" \
-            RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic \
+            RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic:/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
-            bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library --log --unit"
         RIG_COMPOSITOR=athanor surface_not_closed surface library "$tag"
     done < <(python3 -B "$rig/cases.py" library)
@@ -1843,11 +1843,11 @@ atspi)
         fi
         seed_bar "$out/seed-atspi-library" float top visible light
         atspi_variant "$out/seed-atspi-library" ring
-        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library \
+        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library RIG_DATA_OVERLAY=/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/atspi-library${3:+-$3}.json" \
             RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-library 1" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-library -- \
-            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library ${session_unit[*]}"
         surface_not_closed atspi library atspi-library
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
@@ -2213,11 +2213,11 @@ orca)
         fi
         require athanor-library build-library
         seed_bar "$out/seed-orca-library" float top visible light
-        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library \
+        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library RIG_DATA_OVERLAY=/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Down Tab*2" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-library -- \
-            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
         surface_not_closed orca library orca-library
         ;;

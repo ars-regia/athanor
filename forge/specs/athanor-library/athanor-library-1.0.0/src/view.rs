@@ -1,9 +1,13 @@
 //! What the library shows (doc_launcher.md, LA7): the views of the sidebar, and the
 //! applications of a view in the grid, alphabetical, or ranked as the launcher ranks them
-//! (LA3) while the user types.
+//! (LA3) while the user types. A tile names where its application comes from unless that is the
+//! system image (shell-features.md, F-launcher-33).
+
+use std::path::Path;
 
 use athanor_search::apps::{self, Entry};
 use athanor_search::item::Group as Section;
+use athanor_search::origin::{self as provenance, Provenance};
 use athanor_search::rank::Ranker;
 use athanor_search::usage::Usage;
 
@@ -25,11 +29,39 @@ pub const CATEGORIES: [&str; 11] = [
     "Utility",
 ];
 
-/// An application the library shows: the launcher's entry, with its categories.
+/// An application the library shows: the launcher's entry, with its categories and where it
+/// comes from.
 #[derive(Clone, Debug)]
 pub struct App {
     pub entry: Entry,
     pub categories: Vec<String>,
+    /// Where its desktop entry comes from, which its tile names (F-launcher-33).
+    pub origin: Origin,
+}
+
+/// Where an application's desktop entry comes from, read from the entry's path as the
+/// launcher's preview reads it (doc_launcher.md, LA6): never from its `X-Flatpak` key alone,
+/// which any process of the user can write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The system image, which the tile does not name.
+    Image,
+    /// A Flatpak installation, the system's or the user's.
+    Flatpak,
+    /// Anywhere else: installed by the user, or by a process of the user.
+    Local,
+}
+
+impl Origin {
+    /// The origin of the entry at `path`, whose `X-Flatpak` key is `x_flatpak`, for a user whose
+    /// data directory is `data_home`; an entry with no file is the user's.
+    pub fn of(path: Option<&Path>, x_flatpak: Option<&str>, data_home: &Path) -> Origin {
+        match path.map(|path| provenance::provenance(path, x_flatpak, data_home)) {
+            Some(Provenance::Image) => Origin::Image,
+            Some(Provenance::Flatpak(_)) => Origin::Flatpak,
+            Some(Provenance::User) | None => Origin::Local,
+        }
+    }
 }
 
 impl App {
@@ -136,6 +168,7 @@ mod tests {
                 icon: None,
             },
             categories: categories.iter().map(|c| (*c).to_owned()).collect(),
+            origin: Origin::Image,
         }
     }
 
@@ -154,6 +187,24 @@ mod tests {
 
     fn names(apps: &[App], shown: &[usize]) -> Vec<String> {
         shown.iter().map(|&i| apps[i].entry.name.clone()).collect()
+    }
+
+    #[test]
+    fn an_entry_is_a_flatpak_only_where_a_flatpak_installation_exports_it() {
+        let home = Path::new("/var/home/u/.local/share");
+        let of = |path: &str, claimed| Origin::of(Some(Path::new(path)), claimed, home);
+        assert_eq!(
+            of("/usr/share/applications/firefox.desktop", None),
+            Origin::Image
+        );
+        let system = "/var/lib/flatpak/exports/share/applications/org.mozilla.firefox.desktop";
+        assert_eq!(of(system, Some("org.mozilla.firefox")), Origin::Flatpak);
+        let user = "/var/home/u/.local/share/flatpak/exports/share/applications/org.gnome.Calculator.desktop";
+        assert_eq!(of(user, None), Origin::Flatpak);
+        // An entry of the user's that claims to be a Flatpak is still the user's.
+        let claimed = "/var/home/u/.local/share/applications/org.mozilla.firefox.desktop";
+        assert_eq!(of(claimed, Some("org.mozilla.firefox")), Origin::Local);
+        assert_eq!(Origin::of(None, None, home), Origin::Local);
     }
 
     #[test]
