@@ -17,7 +17,7 @@ use athanor_apps::i18n::tr;
 use athanor_apps::model;
 use athanor_apps::sal::{self as row, Icons, Press, Row};
 use athanor_sulphur_client::{Client, Event as Compositor, Opener};
-use athanor_dock::autohide::Rect;
+use athanor_dock::autohide::{self, AutoHide, Rect, Timer};
 use athanor_dock::i18n;
 use athanor_dock::intellihide::{self, Intellihide};
 use athanor_dock::placement::{self, Placement};
@@ -66,6 +66,8 @@ enum Change {
     Reload,
     Appearance(Appearance),
     Apps,
+    /// The reveal timer of an intellihiding surface ran out.
+    Reveal(SurfaceId),
 }
 
 type Queue = Rc<RefCell<Vec<Change>>>;
@@ -152,12 +154,15 @@ fn fade(from: Pose, shown: bool) -> Motion {
     }
 }
 
-/// An intellihiding surface: its overlap object, the rectangle last sent and the answers.
+/// An intellihiding surface: its overlap object, the rectangle last sent and the answers, and
+/// the pointer's reveal from the strip with its one timer.
 struct Hide {
     object: AthanorDockOverlapV1,
     /// None before the first `set_rectangle`.
     sent: Option<Rect>,
     state: Intellihide,
+    reveal: AutoHide,
+    timer: Slot,
 }
 
 impl Drop for Hide {
@@ -234,6 +239,8 @@ impl Overlaps {
             object: self.manager.get_overlap(&surface, &self.queue.handle(), ()),
             sent: None,
             state: Intellihide::default(),
+            reveal: AutoHide::default(),
+            timer: Slot::default(),
         })
     }
 }
@@ -252,6 +259,8 @@ struct Out {
     hide: Option<Hide>,
     /// The keyboard is on the surface; it says so only at its enter.
     keyboard: bool,
+    /// The pointer is on the surface; it says so only at its enter, so a new `Hide` is told.
+    pointer: bool,
 }
 
 impl Out {
@@ -501,10 +510,14 @@ impl Dock {
                 hide.state.keyboard(out.keyboard);
             }
         }
+        let pointer = out.pointer && !had && out.hide.is_some();
         // New widgets are drawn at rest, and `set_layer` gave the surface all the input: a
         // hidden dock goes on from where it was, and one that stopped hiding shows.
         if !out.shown() || (had && out.hide.is_none()) {
             self.fade(shell, id, pose);
+        }
+        if pointer {
+            self.reveal(shell, id, autohide::Event::PointerIn);
         }
     }
 
@@ -584,7 +597,18 @@ impl Dock {
                 self.drop_drag(shell);
             }
         }
-        let region = if shown { None } else { Some(&[][..]) };
+        // Hidden, the strip on its edge, where the pointer reveals it.
+        let strip = self
+            .outs
+            .get(&id)
+            .and_then(|out| out.placement)
+            .zip(shell.ui(id).map(Ui::size))
+            .map(|(placement, size)| [edge::strip(placement.anchor, size)]);
+        let region = match (shown, &strip) {
+            (true, _) => None,
+            (false, Some(strip)) => Some(&strip[..]),
+            (false, None) => Some(&[][..]),
+        };
         for result in [
             shell.set_input_region(id, region),
             shell.set_accessible(id, shown),
@@ -596,6 +620,23 @@ impl Dock {
         let from = from.or_else(|| shell.pose(id)).unwrap_or(Pose::REST);
         if let Err(err) = shell.animate(id, fade(from, shown)) {
             tracing::error!(error = %err, "the dock cannot fade");
+        }
+    }
+
+    /// Feeds `event` to the reveal of the intellihiding surface `id`, runs the timer it asks
+    /// for, and fades the surface when the reveal shows or hides it.
+    fn reveal(&mut self, shell: &mut Shell, id: SurfaceId, event: autohide::Event) {
+        let queue = self.queue.clone();
+        let Some(hide) = self.outs.get_mut(&id).and_then(|out| out.hide.as_mut()) else {
+            return;
+        };
+        match hide.reveal.feed(event) {
+            Timer::Start(after) => hide.timer.start(after, &queue, move || Change::Reveal(id)),
+            Timer::Cancel => hide.timer.cancel(),
+            Timer::Keep => {}
+        }
+        if hide.state.revealed(hide.reveal.shown()) {
+            self.fade(shell, id, None);
         }
     }
 
@@ -622,6 +663,12 @@ impl Dock {
             }
         }
         for id in changed {
+            // A window covered the dock while the pointer was resting on it, before the reveal:
+            // the pointer is over the window now, past the strip the hidden dock keeps, and the
+            // compositor sends no leave until it moves, so the reveal waiting is dropped.
+            if !self.outs.get(&id).is_some_and(Out::shown) {
+                self.reveal(shell, id, autohide::Event::PointerOut);
+            }
             self.fade(shell, id, None);
         }
         for (id, out) in &mut self.outs {
@@ -812,6 +859,7 @@ impl Application for Dock {
                     row: Row::default(),
                     hide: None,
                     keyboard: false,
+                    pointer: false,
                 },
             );
         }
@@ -870,6 +918,20 @@ impl Application for Dock {
             }
             _ => {}
         }
+    }
+
+    /// The pointer on the strip of a hidden dock reveals it after a rest, and it hides again a
+    /// while after the pointer leaves it (maintainer decision, 2026-12-15).
+    fn pointer(&mut self, shell: &mut Shell, surface: SurfaceId, inside: bool) {
+        if let Some(out) = self.outs.get_mut(&surface) {
+            out.pointer = inside;
+        }
+        let event = if inside {
+            autohide::Event::PointerIn
+        } else {
+            autohide::Event::PointerOut
+        };
+        self.reveal(shell, surface, event);
     }
 
     /// The keyboard on a hidden dock shows it, and leaving it hides it again (AX7).
@@ -931,6 +993,7 @@ impl Application for Dock {
                     self.apps = None;
                     self.stale = true;
                 }
+                Change::Reveal(id) => self.reveal(shell, id, autohide::Event::Timer),
             }
         }
         if self.stale && self.menu.is_none() && self.dragging.is_none() {

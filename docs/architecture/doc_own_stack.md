@@ -1841,7 +1841,9 @@ compositor and that the own compositor did not yet offer:
       rectangle again when its size, its position or the output's scale changes. The
       compositor answers on that rectangle, whatever the surface's current geometry, so hiding
       does not change the answer. While
-      intellihide is on, the dock sets no exclusive zone. While the session is locked, the
+      intellihide is on, the dock sets no exclusive zone. *Amended on 2026-12-15 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-15):* the pointer
+      on a strip at the dock's edge also reveals a hidden dock (`doc_bar.md` BR7); the
+      compositor's answer and the rectangle do not change. While the session is locked, the
       compositor sends nothing, and on unlock it sends the current answer. The dock learns at
       most whether the rectangle it asks for is covered, and when that changes. Changing the
       rectangle it sends lets it probe further, bounded by its grant: the dock is trusted
