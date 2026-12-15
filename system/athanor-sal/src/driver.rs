@@ -1429,6 +1429,13 @@ impl Shell {
         }
         let open = OpenPopup::opened(parent, anchor, id, &mut from.ui, &mut ui, menu);
         from.dirty = true;
+        // A menu a click opens shows no ring on its focus, one a key opens does (AX8's
+        // `:focus-visible`, #2008).
+        if menu && self.grab.by_pointer() {
+            if let Some(focus) = ui.focus() {
+                ui.focus_quietly(focus);
+            }
+        }
         // A tooltip takes no pointer: it never stands between the pointer and its widget.
         let input = (!menu).then(Vec::new);
         match self.adopt(ui, Shown::Popup(popup), fractional, input, (false, false)) {
@@ -2828,8 +2835,13 @@ impl App {
         let chosen = items.iter().find(|&&(item, _)| menu.is_active(item)).map(|&(item, _)| item);
         match self.shell.show_popup(id, widget, None, menu, Side::Bottom, true) {
             Ok(surface) => {
+                // Opened by a click, the menu shows no ring on its chosen item (AX8).
+                let quiet = self.shell.grab.by_pointer();
                 if let Some(ui) = self.shell.ui_mut(surface) {
-                    ui.set_focus(chosen);
+                    match chosen {
+                        Some(item) if quiet => ui.focus_quietly(item),
+                        _ => ui.set_focus(chosen),
+                    }
                 }
                 let items = items.into_iter().map(|(item, index)| (item, Choice::Item(index)));
                 self.own_menu = Some((surface, items.collect()));
@@ -6633,9 +6645,9 @@ mod tests {
         Ok(())
     }
 
-    /// A menu a click opened from a bar's button, which shows no ring, takes the keys: one of
-    /// them, Escape that closes the menu included, shows the ring on the button the focus goes
-    /// back to, not on the menu alone (AX8's `:focus-visible`, #2008).
+    /// A menu a click opened from a bar's button, which shows no ring on either, takes the
+    /// keys: one of them, Escape that closes the menu included, shows the ring on the button the
+    /// focus goes back to, not on the menu alone (AX8's `:focus-visible`, #2008).
     #[test]
     fn a_key_in_a_menu_shows_the_ring_on_its_button_too() -> Result<(), Error> {
         for (keysym, raw_code) in [(Keysym::Down, 108), (Keysym::Escape, 1)] {
@@ -6666,9 +6678,13 @@ mod tests {
             let list = menu.add(Ui::ROOT, Kind::Menu);
             menu.add(list, Kind::MenuItem("Files".into()));
             menu.add(list, Kind::MenuItem("Terminal".into()));
+            // The click on the button opens the menu while its press is under way.
+            app.shell.grab.pressed(7);
             let popup = app.shell.show_popup(id, button, None, menu, Side::Bottom, true)?;
+            app.shell.grab.released();
             let quiet = |app: &App, s: SurfaceId| app.shell.ui(s).map(|ui| ui.quiet_focus.is_some());
             assert_eq!(quiet(&app, id), Some(true), "the click left the button's ring hidden");
+            assert_eq!(quiet(&app, popup), Some(true), "and opened the menu without its ring");
             let event = KeyEvent {
                 time: 0,
                 raw_code,
