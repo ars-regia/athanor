@@ -49,8 +49,10 @@ fn main() -> ExitCode {
             None
         }
     };
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
     let bar = ui::bar::Bar::new(source, favorites_file, first_session, client);
-    match driver::run_with_both(bar, glib, Watch::new()) {
+    match driver::run_with_both(bar, glib, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the bar stopped");

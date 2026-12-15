@@ -560,13 +560,24 @@ struct Watcher {
 thread_local! {
     /// The callers of [`watch`] on this thread, which a [`Watch`] in its loop calls.
     static WATCHERS: RefCell<Vec<Rc<Watcher>>> = const { RefCell::new(Vec::new()) };
+    /// Whether a [`Watch`] was made on this thread, and whether its absence was logged.
+    static PAIRING: Cell<(bool, bool)> = const { Cell::new((false, false)) };
 }
 
 /// Calls `on_change` with the new appearance each time a change of the store changes it, for
 /// the rest of the process, while the thread's event loop runs a [`Watch`]: every surface
-/// follows the appearance for its whole life, so nothing has to hold the watch.
+/// follows the appearance for its whole life, so nothing has to hold the watch. The thread
+/// makes its [`Watch`] first; a call on a thread that has none is logged, once.
 #[cfg(feature = "dconf")]
 pub fn watch(on_change: impl Fn(Appearance) + 'static) {
+    let (made, logged) = PAIRING.get();
+    if !made && !logged {
+        tracing::warn!(
+            "appearance::watch on a thread with no appearance::Watch: a change is not followed \
+             until the thread's loop runs one"
+        );
+        PAIRING.set((false, true));
+    }
     let watcher = Rc::new(Watcher {
         last: Cell::new(Appearance::read()),
         on_change: Box::new(on_change),
@@ -598,6 +609,8 @@ fn changed() {
 #[cfg(feature = "dconf")]
 pub struct Watch {
     inner: Option<Inner>,
+    /// Whether a loop holds it: one dropped before is logged.
+    registered: bool,
 }
 
 #[cfg(feature = "dconf")]
@@ -657,12 +670,24 @@ impl Inner {
 impl Watch {
     /// The watch, or one that follows nothing when inotify refuses, logged.
     pub fn new() -> Watch {
-        match Inner::new() {
-            Ok(inner) => Watch { inner: Some(inner) },
-            Err(error) => {
-                tracing::warn!(%error, "the appearance is not followed; a change applies at the next start");
-                Watch { inner: None }
-            }
+        PAIRING.set((true, PAIRING.get().1));
+        let inner = Inner::new()
+            .inspect_err(|error| {
+                tracing::warn!(%error, "the appearance is not followed; a change applies at the next start")
+            })
+            .ok();
+        Watch {
+            inner,
+            registered: false,
+        }
+    }
+}
+
+#[cfg(feature = "dconf")]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if !self.registered {
+            tracing::warn!("an appearance::Watch was dropped before a loop ran it: its thread follows no change");
         }
     }
 }
@@ -725,10 +750,13 @@ impl EventSource for Watch {
     }
 
     fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
-        match &mut self.inner {
-            Some(inner) => inner.source.register(poll, factory),
-            None => Ok(()),
+        if let Some(inner) = &mut self.inner {
+            inner.source.register(poll, factory)?;
         }
+        self.registered = true;
+        // A change between a caller's first read and now, which no event reports.
+        changed();
+        Ok(())
     }
 
     fn reregister(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {

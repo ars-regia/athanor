@@ -200,11 +200,9 @@ fn main() -> ExitCode {
         Appearance::read().dark,
     );
     let layout = Source::Live(Paths::for_config_home(&dirs.config));
-    match driver::run_with_both(
-        Center::new(inputs, client, layout, bus, panel),
-        glib,
-        Watch::new(),
-    ) {
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    match driver::run_with_both(Center::new(inputs, client, layout, bus, panel), glib, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "the control center stopped");

@@ -183,11 +183,9 @@ fn main() -> ExitCode {
             None
         }
     };
-    let result = driver::run_with_both(
-        Osd::new(inputs, client, compositor, answers),
-        glib,
-        Watch::new(),
-    );
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    let result = driver::run_with_both(Osd::new(inputs, client, compositor, answers), glib, watch);
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,

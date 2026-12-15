@@ -69,8 +69,10 @@ fn main() -> ExitCode {
             None
         }
     };
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
     let dock = dock::Dock::new(source, favorites_file, client);
-    match driver::run_with_both(dock, glib, Watch::new()) {
+    match driver::run_with_both(dock, glib, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the dock stopped");

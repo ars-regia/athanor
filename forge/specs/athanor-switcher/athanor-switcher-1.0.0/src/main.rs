@@ -123,7 +123,9 @@ fn main() -> ExitCode {
         tracing::error!(%error, "cannot follow the windows");
         return ExitCode::FAILURE;
     }
-    let result = driver::run_with_both(Switcher::new(inputs, client), glib, Watch::new());
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    let result = driver::run_with_both(Switcher::new(inputs, client), glib, watch);
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,
