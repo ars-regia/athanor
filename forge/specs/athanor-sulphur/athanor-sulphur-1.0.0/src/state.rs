@@ -277,6 +277,11 @@ pub struct State {
     /// gave it to while a layer surface holds it: `restack` keeps it on top while a layer
     /// surface, or nothing, holds the keyboard.
     pub lifted: Option<Window>,
+    /// The output the user acted on last: the output under the pointer at its last press, or
+    /// under the finger at its last touch-down, on any surface, or the output of the window the user activated through
+    /// `athanor_toplevel_actions_v1`. A client mapping or activating its own window never sets
+    /// it. `active_output` reads it first (maintainer decision, 2026-12-15).
+    pub last_output: Option<Output>,
     /// The live objects of athanor-workspace-tiling-v1, those of a workspace gone excepted.
     pub workspace_tilings: Vec<AthanorWorkspaceTilingV1>,
     /// The workspaces pinned through athanor-workspace-v1, kept when they empty for the
@@ -556,6 +561,7 @@ impl State {
             parked: Vec::new(),
             tilings: Vec::new(),
             lifted: None,
+            last_output: None,
             workspace_tilings: Vec::new(),
             pinned: Vec::new(),
             workspace_objects: Vec::new(),
@@ -972,14 +978,14 @@ impl State {
         self.window_area_on(self.space.outputs().next()?)
     }
 
-    /// The first output's `window_area` at the size the layer map lays the output out, its
-    /// logical size rounded rather than the space's ceiling (853 and not 854 for 1280 px at
-    /// 1.5): the non-exclusive zone cosmic-comp places a new window in (`placed`).
+    /// The active output's (`active_output`) `window_area` at the size the layer map lays the
+    /// output out, its logical size rounded rather than the space's ceiling (853 and not 854 for
+    /// 1280 px at 1.5): the non-exclusive zone cosmic-comp places a new window in (`placed`).
     pub fn placement_area(&self) -> Option<Rectangle<i32, Logical>> {
-        let output = self.space.outputs().next()?;
-        let area = self.space.output_geometry(output)?;
-        let laid_out = laid_out(output)?;
-        let zone = layer_map_for_output(output).non_exclusive_zone();
+        let output = self.active_output()?;
+        let area = self.space.output_geometry(&output)?;
+        let laid_out = laid_out(&output)?;
+        let zone = layer_map_for_output(&output).non_exclusive_zone();
         Some(inset(Rectangle::new(area.loc, laid_out), laid_out, zone))
     }
 

@@ -670,7 +670,7 @@ impl State {
         geometry: Rectangle<i32, Logical>,
     ) -> Point<i32, Logical> {
         let first = crate::state::placed(area, geometry);
-        let Some(output) = self.space.outputs().next().cloned() else {
+        let Some(output) = self.active_output() else {
             return first;
         };
         if self.parent_window(window).is_some() || window.user_data().get::<Moved>().is_some() {

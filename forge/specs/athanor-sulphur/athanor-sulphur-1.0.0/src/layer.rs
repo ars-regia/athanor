@@ -387,14 +387,18 @@ pub(crate) fn mapped(surface: &WlSurface) -> bool {
 }
 
 impl State {
-    /// Where a layer surface opened without an output goes (maintainer decision, 2026-12-03):
-    /// the active output, the output of the workspace of the window with the keyboard focus
-    /// (`focused_window`, a popup counting as its window), else the output under the pointer
-    /// (`output_nearest`), else the first output. A window across two outputs counts on its
-    /// workspace's, as `home_output` has it. A layer surface or a lock surface with the keyboard
-    /// is no window, so the pointer decides then. An output turned off (`OutputPower::is_on`)
-    /// is passed over while any output is on (`first_on`).
+    /// Where a layer surface opened without an output, and a new window, go (maintainer
+    /// decisions, 2026-12-03 and 2026-12-15): the active output, the output the user acted on
+    /// last (`last_output`) while it is in the space, else the output of the workspace of the
+    /// window with the keyboard focus (`focused_window`, a popup counting as its window), else
+    /// the output under the pointer (`output_nearest`), else the first output. A window across
+    /// two outputs counts on its workspace's, as `home_output` has it. An output turned off
+    /// (`OutputPower::is_on`) is passed over while any output is on (`first_on`).
     pub fn active_output(&self) -> Option<Output> {
+        let last = self
+            .last_output
+            .clone()
+            .filter(|output| self.space.output_geometry(output).is_some());
         let focused = self
             .focused_window()
             .and_then(|window| self.workspace_of(&window))
@@ -404,8 +408,9 @@ impl State {
             .seat
             .get_pointer()
             .and_then(|pointer| self.output_nearest(pointer.current_location()).cloned());
-        let candidates = focused
+        let candidates = last
             .into_iter()
+            .chain(focused)
             .chain(pointer)
             .chain(self.space.outputs().cloned());
         first_on(candidates, |output| self.output_power.is_on(output))

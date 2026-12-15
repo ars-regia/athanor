@@ -337,10 +337,13 @@ impl State {
     }
 
     /// The output of `window`'s workspace while that output is in the space, else the first
-    /// output, whose active workspace `workspaces_changed` gives the window.
+    /// output, whose active workspace `workspaces_changed` gives the window. A window not yet
+    /// placed has the output it will be placed on (`placement_workspace`).
     pub(crate) fn home_output(&self, window: &Window) -> Option<Output> {
-        self.workspace_of(window)
-            .and_then(|id| self.output_of_workspace(id))
+        let Some(id) = self.workspace_of(window) else {
+            return self.active_output();
+        };
+        self.output_of_workspace(id)
             .filter(|output| self.space.output_geometry(output).is_some())
             .or_else(|| self.space.outputs().next().cloned())
     }
@@ -370,9 +373,10 @@ impl State {
     }
 
     /// The workspace `window` is on, or, before it is placed, the one `place_on_workspace` puts
-    /// it on: the active workspace of the first output, where a new window is placed.
+    /// it on: the active workspace of the active output (`active_output`), where a new window is
+    /// placed.
     pub fn placement_workspace(&self, window: &Window) -> Option<WorkspaceId> {
-        on(window).or_else(|| self.active_workspace(self.space.outputs().next()?))
+        on(window).or_else(|| self.active_workspace(&self.active_output()?))
     }
 
     /// Puts `window`, placed now, on its `placement_workspace`.
