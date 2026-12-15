@@ -9,7 +9,8 @@
 //! (OD18). It numbers the outputs on `IdentifyOutputs` and when the set of enabled outputs
 //! changes (OD19). Started as `cosmic-osd`, the link its package installs at OD17's retirement
 //! step, it is a one-shot client of its own interface instead (OD3, [`link`]). It holds logind's
-//! `handle-power-key` inhibitor while it runs, so the power key opens its dialog (M10), and in
+//! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
+//! key opens its dialog (M10), and in
 //! cosmic-comp's session it rebinds that compositor's system actions to its methods once per
 //! user, before Landlock (OD3, [`rebind`]).
 //!
@@ -32,7 +33,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use athanor_osd::dialog::{Answer, Ask};
-use athanor_osd::logic::{Compositor, Core, Effect, Key};
+use athanor_osd::logic::{self, Compositor, Core, Effect, Key};
 use athanor_osd::{bus, confine, i18n, link, rebind};
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
@@ -129,14 +130,8 @@ fn main() -> ExitCode {
             PathBuf::from(BACKLIGHT_ROOT),
             PathBuf::from(LEDS_ROOT),
         );
-        // Held for the life of the service: closing it gives the power key back to logind.
-        let _power_key = match logind::hold_power_key(&Buses::new(handle.clone())).await {
-            Ok(held) => Some(held),
-            Err(error) => {
-                tracing::error!(%error, "logind gave no handle-power-key inhibitor; the power key may power off without the dialog");
-                None
-            }
-        };
+        // Beside the bus, which is served at once: a slow logind delays no call (M10).
+        handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
         // Held for the life of the service: dropping them releases the name.
         let _connections = match bus::serve(keys).await {
@@ -299,6 +294,29 @@ fn client(args: impl Iterator<Item = String>) -> ExitCode {
 struct FromSurface {
     compositor: mpsc::Receiver<Compositor>,
     answers: mpsc::Receiver<Answer>,
+}
+
+/// Holds logind's `handle-power-key` inhibitor for the life of the service (M10), so the power
+/// key opens the dialog. Each failure is logged and logind is asked again, after a wait that
+/// starts at a second and doubles to a minute: the program keeps serving meanwhile, since an
+/// exit would only restart it toward its start limit.
+async fn hold_power_key(buses: Buses) {
+    let mut delay = logic::POWER_KEY_RETRY;
+    loop {
+        match logind::hold_power_key(&buses).await {
+            Ok(held) => {
+                tracing::info!("the power key's inhibitor is held");
+                // Closing the descriptor gives the power key back to logind.
+                let _held = held;
+                std::future::pending::<()>().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, retry_in = ?delay, "logind gave no handle-power-key inhibitor; the power key may power off without the dialog until it does");
+                tokio::time::sleep(delay).await;
+                delay = logic::next_retry(delay);
+            }
+        }
+    }
 }
 
 /// The dialog a method opens (OD18), or `None` for a method of the core.
