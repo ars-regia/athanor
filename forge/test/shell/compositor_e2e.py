@@ -10,7 +10,8 @@ against athanor-sulphur instead, as its rig unit (rig-cc-probe.service, which
 rig-privileged-clients grants the toplevel list, athanor_toplevel_manager_v1,
 athanor_toplevel_actions_v1, the workspaces and athanor_workspace_tiling_manager_v1), and
 outside that unit sees no window; there its Launcher opener calls athanor-launcher's
-os.athanor.Launcher1 (doc_own_stack.md, decision 28), here a fake that owns the name. There
+os.athanor.Launcher1 and its application library opener athanor-library's os.athanor.Library1
+(doc_own_stack.md, decision 28; doc_launcher.md, LA12 stage 1), here a fake that owns the name. There
 too a client run as the shipped allow-list's athanor-lock line keeps the session lock when it
 turns non-dumpable after connecting, and is denied it when non-dumpable before (D42, #1400;
 dumpable_client.py). Runs as the scene's RIG_HOLD; checks every expectation and exits 1 if any
@@ -39,20 +40,21 @@ PRIVILEGED = set(
     (Path(__file__).resolve().parent / "forbidden-globals.txt").read_text(encoding="utf-8").split()
 )
 FIRST, SECOND = "org.athanor.CcWindow1", "org.athanor.CcWindow2"
-# athanor-launcher's bus interface (doc_launcher.md, LA8), faked: "ready" once the name is
-# owned, then "Show" on each call; with the argument "silent" it never answers.
-FAKE_LAUNCHER = """
+# athanor-launcher's or athanor-library's bus interface (doc_launcher.md, LA8), faked under the
+# name of its first argument: "ready" once the name is owned, then "Show" on each call; with the
+# second argument "silent" it never answers.
+FAKE_SHOW = """
 from gi.repository import Gio, GLib
-NAME = "os.athanor.Launcher1"
+import sys
+NAME = sys.argv[1]
 NODE = Gio.DBusNodeInfo.new_for_xml(
     f'<node><interface name="{NAME}"><method name="Show"/></interface></node>')
-import sys
 def call(connection, sender, path, interface, method, parameters, invocation):
     print(method, flush=True)
-    if sys.argv[1:] != ["silent"]:
+    if sys.argv[2:] != ["silent"]:
         invocation.return_value(None)
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-bus.register_object("/os/athanor/Launcher1", NODE.interfaces[0], call, None, None)
+bus.register_object("/" + NAME.replace(".", "/"), NODE.interfaces[0], call, None, None)
 reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                       "RequestName", GLib.Variant("(su)", (NAME, 4)), None,
                       Gio.DBusCallFlags.NONE, -1, None)
@@ -92,10 +94,10 @@ def line_within(process, seconds):
     return process.stdout.readline().strip() if ready else None
 
 
-def open_launcher():
-    """cc-probe's Launcher opener in its unit: its exit code, its lines and its seconds."""
+def open_opener(opener):
+    """cc-probe's opener in its unit: its exit code, its lines and its seconds."""
     started = time.monotonic()
-    code, lines = probe("open", "launcher", unit=True)
+    code, lines = probe("open", opener, unit=True)
     return code, lines, time.monotonic() - started
 
 
@@ -240,36 +242,39 @@ def athanor():
     expect("athanor: the shell's client knows the own compositor",
            snapshot(lines).get("own_compositor") is True, lines)
 
-    # The Launcher opener calls athanor-launcher, not cosmic-launcher (decision 28), and fails
-    # with a readable error, never falling back to cosmic-launcher: at once when nothing owns
-    # or activates the name (the rig has no activation file for it), and within the call's
-    # 5-second bound when the owner never answers, where the bus alone would wait 25 seconds.
-    # "At once" is the bus's own refusal, not the bound's "did not answer": a duration would
-    # also time the unit's start.
-    code, lines, took = open_launcher()
-    absent = errors_of(lines)
-    expect("athanor: without os.athanor.Launcher1 the Launcher opener fails at once, naming it",
-           code == 1 and len(absent) == 1 and "os.athanor.Launcher1" in absent[0]
-           and "did not answer" not in absent[0], lines + [{"seconds": round(took, 1)}])
-    for mode in ("answering", "silent"):
-        fake = subprocess.Popen(["python3", "-c", FAKE_LAUNCHER, mode], stdout=subprocess.PIPE,
-                                text=True)
-        try:
-            expect(f"athanor: the {mode} fake athanor-launcher owns its name",
-                   line_within(fake, 5) == "ready", [])
-            code, lines, took = open_launcher()
-            called = line_within(fake, 5)
-            if mode == "answering":
-                expect("athanor: the Launcher opener calls os.athanor.Launcher1's Show",
-                       code == 0 and called == "Show", lines)
-            else:
-                silent = errors_of(lines)
-                expect("athanor: a silent os.athanor.Launcher1 fails the opener within its bound",
-                       code == 1 and called == "Show" and took < 9 and len(silent) == 1
-                       and "did not answer" in silent[0], lines + [{"seconds": round(took, 1)}])
-        finally:
-            fake.terminate()
-            fake.wait(timeout=10)
+    # The Launcher opener calls athanor-launcher, not cosmic-launcher (decision 28), and the
+    # application library opener athanor-library, not cosmic-app-library (LA12 stage 1). Each
+    # fails with a readable error, never falling back to the COSMIC component: at once when
+    # nothing owns or activates the name (the rig has no activation file for it), and within
+    # the call's 5-second bound when the owner never answers, where the bus alone would wait 25
+    # seconds. "At once" is the bus's own refusal, not the bound's "did not answer": a duration
+    # would also time the unit's start.
+    for opener, name, program in (("launcher", "os.athanor.Launcher1", "athanor-launcher"),
+                                  ("app-library", "os.athanor.Library1", "athanor-library")):
+        code, lines, took = open_opener(opener)
+        absent = errors_of(lines)
+        expect(f"athanor: without {name} the {opener} opener fails at once, naming it",
+               code == 1 and len(absent) == 1 and name in absent[0]
+               and "did not answer" not in absent[0], lines + [{"seconds": round(took, 1)}])
+        for mode in ("answering", "silent"):
+            fake = subprocess.Popen(["python3", "-c", FAKE_SHOW, name, mode],
+                                    stdout=subprocess.PIPE, text=True)
+            try:
+                expect(f"athanor: the {mode} fake {program} owns its name",
+                       line_within(fake, 5) == "ready", [])
+                code, lines, took = open_opener(opener)
+                called = line_within(fake, 5)
+                if mode == "answering":
+                    expect(f"athanor: the {opener} opener calls {name}'s Show",
+                           code == 0 and called == "Show", lines)
+                else:
+                    silent = errors_of(lines)
+                    expect(f"athanor: a silent {name} fails the {opener} opener within its bound",
+                           code == 1 and called == "Show" and took < 9 and len(silent) == 1
+                           and "did not answer" in silent[0], lines + [{"seconds": round(took, 1)}])
+            finally:
+                fake.terminate()
+                fake.wait(timeout=10)
 
     # The state goes out per frame as a diff: each action has a frame of its own.
     code, lines = probe("minimize", FIRST, "watch", "1", "unminimize", FIRST, "watch", "1",

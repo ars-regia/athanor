@@ -7,13 +7,14 @@
 #   #737: cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)
 #   #918: at scale 1.5 both compositors place a window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)
 #   #744: cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)
+#   #1994: under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge
+#   #1994: at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it
 #
 # Decision 28 of doc_own_stack.md hides controls under the own compositor until their replacement
 # comes: one entry per case and hidden control, covering its absence and the move it causes, for
 # each case that draws it under cosmic-comp (golden_report.py, HIDDEN and hidden(), checks both):
 #
 #   #835: the bar's workspaces module and the dock's workspaces button, until athanor-overview
-#   #836: the bar's and the dock's application library buttons, until athanor-library
 
 [[difference]]
 case = "chooser-light-1.0-en"
@@ -316,74 +317,9 @@ cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output ca
 issue = 744
 
 [[difference]]
-case = "bar-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "bar-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-power-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-power-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-power-light-1.0-de"
@@ -391,19 +327,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-power-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-power-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-power-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-power-light-1.5-en"
@@ -411,19 +337,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-power-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-power-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-power-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-power-light-1.5-rtl"
@@ -431,19 +347,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-power-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-power-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-power-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-power-dark-1.0-de"
@@ -451,19 +357,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-power-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-power-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-power-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-power-dark-1.5-en"
@@ -471,19 +367,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-power-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-power-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-power-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-power-dark-1.5-rtl"
@@ -491,19 +377,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-power-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-input-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-input-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-input-light-1.0-de"
@@ -511,19 +387,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-input-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-input-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-input-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-input-light-1.5-en"
@@ -531,19 +397,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-input-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-input-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-input-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-input-light-1.5-rtl"
@@ -551,19 +407,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-input-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-input-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-input-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-input-dark-1.0-de"
@@ -571,19 +417,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-input-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-input-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-input-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-input-dark-1.5-en"
@@ -591,19 +427,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-input-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-input-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-input-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-input-dark-1.5-rtl"
@@ -611,19 +437,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-input-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-calendar-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-calendar-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-calendar-light-1.0-de"
@@ -631,19 +447,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-calendar-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-calendar-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-calendar-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-calendar-light-1.5-en"
@@ -651,19 +457,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-calendar-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-calendar-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-calendar-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-calendar-light-1.5-rtl"
@@ -671,19 +467,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-calendar-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-calendar-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-calendar-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-calendar-dark-1.0-de"
@@ -691,19 +477,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-calendar-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-calendar-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-calendar-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-calendar-dark-1.5-en"
@@ -711,19 +487,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-calendar-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-calendar-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-calendar-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-calendar-dark-1.5-rtl"
@@ -731,19 +497,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-calendar-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-accessibility-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-accessibility-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-accessibility-light-1.0-de"
@@ -751,19 +507,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-accessibility-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-accessibility-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-accessibility-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-accessibility-light-1.5-en"
@@ -771,19 +517,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-accessibility-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-accessibility-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-accessibility-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-accessibility-light-1.5-rtl"
@@ -791,19 +527,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-accessibility-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-accessibility-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-accessibility-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-accessibility-dark-1.0-de"
@@ -811,19 +537,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-accessibility-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-accessibility-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-accessibility-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-accessibility-dark-1.5-en"
@@ -831,19 +547,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-accessibility-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-accessibility-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-accessibility-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-accessibility-dark-1.5-rtl"
@@ -851,19 +557,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-accessibility-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tiling-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tiling-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tiling-light-1.0-de"
@@ -871,19 +567,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tiling-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tiling-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tiling-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tiling-light-1.5-en"
@@ -891,19 +577,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tiling-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tiling-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tiling-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tiling-light-1.5-rtl"
@@ -911,19 +587,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tiling-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tiling-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tiling-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tiling-dark-1.0-de"
@@ -931,19 +597,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tiling-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tiling-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tiling-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tiling-dark-1.5-en"
@@ -951,19 +607,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tiling-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tiling-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tiling-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tiling-dark-1.5-rtl"
@@ -971,19 +617,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tiling-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-popups-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-popups-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-popups-light-1.0-de"
@@ -991,19 +627,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-popups-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-popups-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-popups-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-popups-light-1.5-en"
@@ -1011,19 +637,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-popups-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-popups-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-popups-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-popups-light-1.5-rtl"
@@ -1031,19 +647,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-popups-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-popups-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-popups-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-popups-dark-1.0-de"
@@ -1051,19 +657,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-popups-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-popups-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-popups-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-popups-dark-1.5-en"
@@ -1071,19 +667,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-popups-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-popups-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-popups-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-popups-dark-1.5-rtl"
@@ -1091,19 +677,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-popups-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-notifications-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-notifications-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-notifications-light-1.0-de"
@@ -1111,19 +687,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-notifications-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-notifications-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-notifications-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-notifications-light-1.5-en"
@@ -1131,19 +697,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-notifications-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-notifications-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-notifications-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-notifications-light-1.5-rtl"
@@ -1151,19 +707,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-notifications-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-notifications-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-notifications-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-notifications-dark-1.0-de"
@@ -1171,19 +717,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-notifications-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-notifications-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-notifications-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-notifications-dark-1.5-en"
@@ -1191,19 +727,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-notifications-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-notifications-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-notifications-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-notifications-dark-1.5-rtl"
@@ -1211,19 +737,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-notifications-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tray-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tray-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tray-light-1.0-de"
@@ -1231,19 +747,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tray-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tray-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tray-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tray-light-1.5-en"
@@ -1251,19 +757,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tray-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tray-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tray-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tray-light-1.5-rtl"
@@ -1271,19 +767,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tray-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tray-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tray-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tray-dark-1.0-de"
@@ -1291,19 +777,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tray-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tray-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tray-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tray-dark-1.5-en"
@@ -1311,19 +787,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tray-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-tray-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-tray-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-tray-dark-1.5-rtl"
@@ -1331,19 +797,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-tray-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-network-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-network-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-network-light-1.0-de"
@@ -1351,19 +807,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-network-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-network-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-network-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-network-light-1.5-en"
@@ -1371,19 +817,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-network-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-network-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-network-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-network-light-1.5-rtl"
@@ -1391,19 +827,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-network-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-network-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-network-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-network-dark-1.0-de"
@@ -1411,19 +837,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-network-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-network-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-network-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-network-dark-1.5-en"
@@ -1431,19 +847,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-network-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-network-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-network-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-network-dark-1.5-rtl"
@@ -1451,19 +857,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-network-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-bluetooth-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-bluetooth-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-bluetooth-light-1.0-de"
@@ -1471,19 +867,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-bluetooth-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-bluetooth-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-bluetooth-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-bluetooth-light-1.5-en"
@@ -1491,19 +877,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-bluetooth-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-bluetooth-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-bluetooth-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-bluetooth-light-1.5-rtl"
@@ -1511,19 +887,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-bluetooth-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-bluetooth-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-bluetooth-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-bluetooth-dark-1.0-de"
@@ -1531,19 +897,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-bluetooth-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-bluetooth-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-bluetooth-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-bluetooth-dark-1.5-en"
@@ -1551,19 +907,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-bluetooth-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-bluetooth-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-bluetooth-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-bluetooth-dark-1.5-rtl"
@@ -1571,19 +917,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-bluetooth-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-audio-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-audio-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-audio-light-1.0-de"
@@ -1591,19 +927,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-audio-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-audio-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-audio-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-audio-light-1.5-en"
@@ -1611,19 +937,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-audio-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-audio-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-audio-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-audio-light-1.5-rtl"
@@ -1631,19 +947,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-audio-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-audio-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-audio-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-audio-dark-1.0-de"
@@ -1651,19 +957,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-audio-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-audio-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-audio-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-audio-dark-1.5-en"
@@ -1671,19 +967,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-audio-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-audio-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-audio-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-audio-dark-1.5-rtl"
@@ -1691,19 +977,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-audio-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-battery-light-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-battery-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-battery-light-1.0-de"
@@ -1711,19 +987,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-battery-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-battery-light-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-battery-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-battery-light-1.5-en"
@@ -1731,19 +997,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-battery-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-battery-light-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-battery-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-battery-light-1.5-rtl"
@@ -1751,19 +1007,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-battery-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-battery-dark-1.0-en"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-battery-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-battery-dark-1.0-de"
@@ -1771,19 +1017,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-battery-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-battery-dark-1.0-rtl"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-battery-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-battery-dark-1.5-en"
@@ -1791,19 +1027,9 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-battery-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
 case = "bar-battery-dark-1.5-de"
 cause = "decision 28 hides the bar's workspaces module"
 issue = 835
-
-[[difference]]
-case = "bar-battery-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
 
 [[difference]]
 case = "bar-battery-dark-1.5-rtl"
@@ -1811,504 +1037,304 @@ cause = "decision 28 hides the bar's workspaces module"
 issue = 835
 
 [[difference]]
-case = "bar-battery-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+case = "dock-light-1.0-en"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-light-1.0-de"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-light-1.0-rtl"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-light-1.5-en"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-light-1.5-de"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-light-1.5-rtl"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-dark-1.0-en"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-dark-1.0-de"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-dark-1.0-rtl"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-dark-1.5-en"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-dark-1.5-de"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "dock-dark-1.5-rtl"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-1o-1.0-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-1o-1.5-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-1o-1.5-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-2o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-2o-1.0-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-2o-1.5-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-2o-1.5-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-none-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-none-1o-1.5-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-none-2o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-none-2o-1.5-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-auto-hide-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-none-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-bottom-visible-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-bottom-visible-1o-1.0-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-float-bottom-auto-hide-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-bottom-none-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-visible-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-visible-1o-1.0-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-auto-hide-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-bottom-visible-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-bottom-visible-1o-1.0-land"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-bottom-auto-hide-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-bottom-none-1o-1.0-land"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-1o-1.0-port"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-top-visible-1o-1.0-port"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
+
+[[difference]]
+case = "layout-minimal-top-none-1o-1.0-port"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-bottom-visible-1o-1.0-port"
+cause = "decision 28 hides the bar's workspaces module"
+issue = 835
+
+[[difference]]
+case = "layout-float-bottom-visible-1o-1.0-port"
+cause = "decision 28 hides the dock's workspaces button"
+issue = 835
 
 [[difference]]
 case = "bar-shield-light-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-light-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-light-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-light-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
+
+[[difference]]
+case = "bar-shield-light-1.5-en"
+cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-light-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
+
+[[difference]]
+case = "bar-shield-light-1.5-de"
+cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-light-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
+
+[[difference]]
+case = "bar-shield-light-1.5-rtl"
+cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-dark-1.0-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-dark-1.0-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-dark-1.0-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-dark-1.5-en"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
+
+[[difference]]
+case = "bar-shield-dark-1.5-en"
+cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-dark-1.5-de"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
+
+[[difference]]
+case = "bar-shield-dark-1.5-de"
+cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
+issue = 1994
 
 [[difference]]
 case = "bar-shield-dark-1.5-rtl"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
+cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
+issue = 1994
 
 [[difference]]
-case = "dock-light-1.0-en"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-light-1.0-en"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-light-1.0-de"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-light-1.0-de"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-light-1.0-rtl"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-light-1.0-rtl"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-light-1.5-en"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-light-1.5-en"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-light-1.5-de"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-light-1.5-de"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-light-1.5-rtl"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-light-1.5-rtl"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-dark-1.0-en"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-dark-1.0-en"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-dark-1.0-de"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-dark-1.0-de"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-dark-1.0-rtl"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-dark-1.0-rtl"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-dark-1.5-en"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-dark-1.5-en"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-dark-1.5-de"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-dark-1.5-de"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "dock-dark-1.5-rtl"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "dock-dark-1.5-rtl"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.5-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.5-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.5-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.5-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.0-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.0-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.5-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.5-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.5-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-2o-1.5-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-bar-bottom-1o-1.5-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-bar-bottom-2o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-bar-bottom-2o-1.5-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-none-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-none-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-none-1o-1.5-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-none-1o-1.5-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-none-2o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-none-2o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-none-2o-1.5-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-none-2o-1.5-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-none-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-none-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-bottom-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-bottom-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-bottom-none-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-bottom-none-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-bottom-visible-1o-1.0-land"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-bottom-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-bottom-auto-hide-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-bottom-none-1o-1.0-land"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-bottom-none-1o-1.0-land"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-port"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-port"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-port"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-top-visible-1o-1.0-port"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-minimal-top-none-1o-1.0-port"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-minimal-top-none-1o-1.0-port"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-port"
-cause = "decision 28 hides the bar's workspaces module"
-issue = 835
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-port"
-cause = "decision 28 hides the bar's application library button"
-issue = 836
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-port"
-cause = "decision 28 hides the dock's workspaces button"
-issue = 835
-
-[[difference]]
-case = "layout-float-bottom-visible-1o-1.0-port"
-cause = "decision 28 hides the dock's application library button"
-issue = 836
+case = "bar-shield-dark-1.5-rtl"
+cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
+issue = 1994
 
 # The layout chooser drawn with athanor-sal against the GTK chooser's goldens, by the item of
 # docs/spikes/t1-own-toolkit.md task 4 (the toolkit's look, then GTK's): closed, or recorded with

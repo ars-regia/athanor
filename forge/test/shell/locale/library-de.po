@@ -23,6 +23,12 @@ msgstr "Gruppenname"
 msgid "Rename"
 msgstr "Umbenennen"
 
+msgid "Flatpak"
+msgstr "Flatpak"
+
+msgid "Installed by you"
+msgstr "Von Ihnen installiert"
+
 msgid "The name is empty or another group's"
 msgstr "Der Name ist leer oder gehört schon einer anderen Gruppe"
 

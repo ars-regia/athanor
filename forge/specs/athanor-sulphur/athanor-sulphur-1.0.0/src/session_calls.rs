@@ -27,8 +27,7 @@ pub(crate) struct Call {
     pub coalesce: bool,
 }
 
-/// Super alone, and Super+A until `athanor-library` exists: the launcher shows, or hides when
-/// shown (LA8,
+/// Super alone: the launcher shows, or hides when shown (LA8,
 /// `athanor-launcher-1.0.0/src/bus.rs`).
 pub(crate) const LAUNCHER: Call = Call {
     destination: "os.athanor.Launcher1",
@@ -37,6 +36,15 @@ pub(crate) const LAUNCHER: Call = Call {
     method: "Show",
     while_locked: false,
     coalesce: true,
+};
+
+/// Super+A: the application library shows, or hides when shown (LA8, LA12 stage 1,
+/// `athanor-library-1.0.0/src/bus.rs`).
+pub(crate) const LIBRARY: Call = Call {
+    destination: "os.athanor.Library1",
+    path: "/os/athanor/Library1",
+    interface: "os.athanor.Library1",
+    ..LAUNCHER
 };
 
 /// Super+C: the control center opens, or closes when open (CC9,
@@ -604,6 +612,22 @@ mod tests {
         }
     }
 
+    /// The library's call names what its program serves.
+    #[test]
+    fn the_library_call_is_its_program() {
+        let library = include_str!("../../../athanor-library/athanor-library-1.0.0/src/bus.rs");
+        for needle in [
+            format!("NAME: &str = \"{}\"", LIBRARY.destination),
+            format!("PATH: &str = \"{}\"", LIBRARY.path),
+            format!(
+                "<interface name=\"{}\"><method name=\"{}\"/>",
+                LIBRARY.interface, LIBRARY.method
+            ),
+        ] {
+            assert!(library.contains(&needle), "{needle}");
+        }
+    }
+
     /// Every Alt+Tab is sent, one queued behind another's call too: the switcher counts them.
     #[test]
     fn every_switcher_press_is_sent() {
@@ -636,6 +660,7 @@ mod tests {
             worked(
                 vec![
                     at(Job::Call(&LAUNCHER), 0),
+                    at(Job::Call(&LIBRARY), 0),
                     at(Job::Run(&MUTE), 0),
                     at(Job::Call(&CONTROL_CENTER), 1),
                 ],
@@ -643,7 +668,7 @@ mod tests {
                 None
             ),
             ["mute", "Toggle"],
-            "the Show asked before the lock is not sent after it"
+            "the Shows asked before the lock are not sent after it"
         );
         // A log-out queued behind a slow Show(), then Super+Escape: the session locks while
         // the Show waits, and the log-out is not run on the lock.

@@ -96,7 +96,7 @@
 #   rig.sh overview-e2e     athanor-overview under athanor-sulphur as its unit, called with gdbus: it owns its name and binds the workspace manager without a protocol error, every call is refused before a fake logind answers and while it reports the session locked, and answered NotSupported otherwise; a second instance exits non-zero; as a unit with no line of the allow-list it keeps its name and refuses every call naming the missing globals; no libvulkan is mapped (overview_e2e.py; run build-overview and build-compositor first)
 #   rig.sh build-polkit-agent   clippy, tests and release build of athanor-polkit-agent into <out>/bin
 #   rig.sh polkit-agent-e2e athanor-polkit-agent under athanor-sulphur as its unit, against a fake logind, polkitd and polkit helper at their real paths: READY=1 after polkitd accepts the registration, no same-uid attach, a wrong then a right password typed through wtype, Escape answered Cancelled, and the overlay layer refused to the binary run from another unit (polkit_agent_e2e.py; run build-polkit-agent and build-compositor first)
-#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first); `rig.sh lock-timing` runs its headless scene alone for RIG_LOCK_TIMING (20) cycles of Lock and Unlock, each after a write to a key the lock never reads or, with RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from logind's Lock to locked, the 95th percentile in <out>/lock-timing-timing.txt (LP14, amended 2026-12-12)
+#   rig.sh lock-e2e         athanor-lock under athanor-sulphur on two outputs, as its unit, against a fake logind at the real system bus: Lock, a lock surface per output, LockedHint, no same-uid attach to the running lock (#1558), a relock after kill -9, and unlock_and_destroy on logind's Unlock; then nested in sway, whose keys it reads as physical, PAM's text for a wrong password and unlock_and_destroy for the right one, with the status's privacy against NetworkManager and UPower mocks, Super+Alt+A's menu, and the layout switched from the chip and by Super+Space and restored at unlock (lock_e2e.py; run build-lock, build-compositor and build-compositor-client first); `rig.sh lock-timing` runs its headless scene alone for RIG_LOCK_TIMING (20) cycles of Lock and Unlock, each after a write to a key the lock never reads or, with RIG_LOCK_TIMING_CHANGE=1, after a change of the variant, timed from logind's Lock to locked, the 95th percentile in <out>/lock-timing-timing.txt (LP14, amended 2026-12-12); `rig.sh lock-memory` runs it on two 3840x2160 outputs at scale 1.0 and 2.0 for RIG_LOCK_MEMORY (20) cycles in each variant and writes the lock's PSS and its cgroup's memory.current at rest and locked, and the cgroup's memory.peak and memory.stat, to <out>/lock-memory-<scale>-memory.json (spike L5, LP15)
 #                           (run build-greeter, build-layout, build-bar, build-dock, build-launcher, build-shelld and build-compositor first)
 #
 # RIG_COMPOSITOR=athanor runs a scene under athanor-sulphur on its headless backend, with
@@ -114,6 +114,8 @@
 # of trusted ones. Concurrent runs on one directory each start their own sccache server, which
 # counts and evicts on its own, so together they can exceed the bound while they run.
 set -euo pipefail
+# in_rig's RIG_PTRACE comes from a recipe's own prefix alone, never from the caller's environment.
+unset RIG_PTRACE
 
 root=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 rig=$root/forge/test/shell
@@ -325,6 +327,9 @@ fi
 # container without systemd mode, and in-unit.sh could not make grim's cgroup (#971).
 # ATHANOR_SAL_RENDERER reaches athanor-sal's clients: cpu (the default) or gpu, which
 # draws through wgpu on the rig's llvmpipe, as the rig has no render node.
+# RIG_PTRACE=1 gives the container CAP_SYS_PTRACE, so the rig reads the smaps_rollup of a
+# non-dumpable client (D42); only lock-memory's prefix sets it (rig.sh unsets it at its start),
+# and no scene that checks a refused attach.
 in_rig() { # in_rig <image> <command...>
     local image=$1 opts=()
     shift
@@ -342,6 +347,9 @@ in_rig() { # in_rig <image> <command...>
     fi
     if [ -n "${ATHANOR_SAL_RENDERER:-}" ]; then
         opts+=(-e ATHANOR_SAL_RENDERER)
+    fi
+    if [ "${RIG_PTRACE:-0}" = 1 ]; then
+        opts+=(--cap-add SYS_PTRACE)
     fi
     mkdir -p "$out"
     podman run --rm --memory 6g --security-opt label=disable "${opts[@]}" \
@@ -723,8 +731,8 @@ capture_launcher() {
 }
 
 # doc_launcher.md, LA11: the library shown at start on All, under athanor-sulphur, its unit's
-# grant being Sulphur's alone (LA12, Sulphur alone): the rig's applications and CC Window in the
-# grid, and the group "Work" in the sidebar. The rig has no usage, so Frequent is empty; the
+# grant being Sulphur's alone (LA12, Sulphur alone): the rig's applications, CC Window and a Flatpak's
+# entry in the grid, the last two labelled with their origin (F-launcher-33), the group "Work" in the sidebar. The rig has no usage, so Frequent is empty; the
 # library paints no time, so it runs without libfaketime as the launcher does.
 capture_library() {
     in_rig "$(rig_image)" bash -c '
@@ -743,10 +751,10 @@ capture_library() {
             override+=(ATHANOR_I18N_CATALOG="/out/locale/library/$catalog")
         fi
         RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE="$locale" RIG_SETTLE=8 RIG_CONFIG_SEED="/out/seed-$tag" \
-            RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic \
+            RIG_DATA_OVERLAY=/repo/system/athanor-style/calmo/generated/cosmic:/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 "$scale" "$tag" -- \
-            bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library --log --unit"
         RIG_COMPOSITOR=athanor surface_not_closed surface library "$tag"
     done < <(python3 -B "$rig/cases.py" library)
@@ -942,7 +950,7 @@ require_for() { # require_for <surface>
 # The subcommands this skips are pinned by forge/test/shell/tests/test_rig_v3_guard.py.
 case "${1:-}" in
 build-image | build-image-ref | build-inputs) ;;
-build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | lock-timing | toolkit-* | dock-roundtrip | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | update-goldens | golden-report | cosmic-preview)
+build-* | no-gtk | cargo | cosmic-comp-version | compositor-* | *-e2e | lock-timing | lock-memory | toolkit-* | dock-roundtrip | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | update-goldens | golden-report | cosmic-preview)
     bash "$root/scripts/ci/check-x86-64-v3.sh"
     ;;
 esac
@@ -1729,9 +1737,9 @@ atspi)
     bar-modules)
         # 12 interactive widgets under float with every fixture: the 8 of `bar`, and audio,
         # Bluetooth, network and battery. The fixtures start first, so the settle is longer.
-        # Under athanor-sulphur 10: as in `bar`, workspaces and applications are hidden.
+        # Under athanor-sulphur 11: as in `bar`, workspaces is hidden.
         widgets=12
-        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=10; fi
+        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=11; fi
         stage_greeter_icons
         seed_bar "$out/seed-atspi-bar-modules" float top visible light
         atspi_variant "$out/seed-atspi-bar-modules"
@@ -1746,8 +1754,8 @@ atspi)
         # 8 interactive widgets under float: workspaces, applications, clock, input source,
         # accessibility, tiling, power, the shield. Under athanor-sulphur the bar runs as its
         # unit, or the compositor closes its surface on the top layer (OS4, C1 task 7), and shows
-        # 6: tiling through athanor_workspace_tiling_v1, and decision 28 of doc_own_stack.md
-        # hides workspaces (#835) and applications (#836). bar-<popover>, any bar surface of
+        # 7: tiling through athanor_workspace_tiling_v1, and decision 28 of doc_own_stack.md
+        # hides workspaces (#835). bar-<popover>, any bar surface of
         # capture_bar's but bar-popups, opens that popover in bar_scene's scene, whose tree the
         # Orca walk of `bar` never reaches; at least the same widgets, and the popover's. The
         # clock's is bar-calendar.
@@ -1761,7 +1769,7 @@ atspi)
         esac
         if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
             require athanor-sulphur build-compositor
-            unit=--unit widgets=6 own=(--own-compositor "$preset" - "${3:-en}")
+            unit=--unit widgets=7 own=(--own-compositor "$preset" - "${3:-en}")
         fi
         opened=()
         if [ -n "$open" ]; then opened=(ATHANOR_BAR_OPEN="$open"); fi
@@ -1782,12 +1790,12 @@ atspi)
         ;;
     dock)
         # 4 interactive widgets under float: launcher, workspaces, the pinned COSMIC
-        # Settings of the seed, applications. Under athanor-sulphur 2: decision 28 hides
-        # workspaces (#835) and applications (#836). The reference, athanor-sal's dock under
+        # Settings of the seed, applications. Under athanor-sulphur 3: decision 28 hides
+        # workspaces (#835). The reference, athanor-sal's dock under
         # cosmic-comp, holds all the GTK dock's held (dock plan task 7); to record it again,
         # copy <out>/atspi-dock[-it].json of a cosmic-comp run into golden/atspi/.
         transcript=atspi-dock${3:+-$3}.json widgets=4 own=()
-        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=2 own=(--own-compositor - visible "${3:-en}"); fi
+        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=3 own=(--own-compositor - visible "${3:-en}"); fi
         seed_bar "$out/seed-atspi-dock" float top visible light
         atspi_variant "$out/seed-atspi-dock"
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-dock \
@@ -1835,11 +1843,11 @@ atspi)
         fi
         seed_bar "$out/seed-atspi-library" float top visible light
         atspi_variant "$out/seed-atspi-library" ring
-        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library \
+        in_rig "$(rig_image)" env "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-library RIG_DATA_OVERLAY=/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/atspi-library${3:+-$3}.json" \
             RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-library 1" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-library -- \
-            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-library ${session_unit[*]}"
         surface_not_closed atspi library atspi-library
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
@@ -2080,7 +2088,7 @@ orca)
         ;;
     dock)
         # The reference is athanor-sal's dock under athanor-sulphur less Orca's key echoes, which
-        # holds all the GTK dock's transcript held but the two buttons decision 28 hides (dock
+        # holds all the GTK dock's transcript held but the button decision 28 hides (dock
         # plan task 7); cosmic-comp 1.11 does not
         # speak the dock's Shift+F10 menu, so the walk runs under athanor-sulphur only.
         if [ -z "$unit" ]; then
@@ -2089,15 +2097,15 @@ orca)
         fi
         # orca_dock.py runs the test window and a minimised second app, then starts the dock
         # again. A layer surface takes the keyboard on a click or on Ctrl+Alt+Tab (AX7), not
-        # when it maps, so the walk starts with that key. The dock shows four buttons (Workspaces
-        # and Applications are hidden, decision 28, and the reference holds neither): Tab*6 goes
+        # when it maps, so the walk starts with that key. The dock shows five buttons (Workspaces
+        # is hidden, decision 28, and the reference does not hold it): Tab*7 goes
         # round to the test window, whose menu Shift+F10 opens, the arrows walk, and Escape
         # closes, and orca_dock.py fails the walk unless the first button Orca says after Escape
         # is the one whose menu closed (AX7). KP_Enter, "where am I", is Orca's own command,
         # which reaches Orca through the keyboard monitor; orca_dock.py fails the walk when Orca
         # does not answer.
         seed_bar "$out/seed-orca-dock" float top visible light
-        walk=(ctrl+alt+Tab Tab*6 KP_Enter shift+F10 Down*4 Escape)
+        walk=(ctrl+alt+Tab Tab*7 KP_Enter shift+F10 Down*4 Escape)
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-dock \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_dock.py athanor-dock /out/$transcript ${walk[*]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-dock -- \
@@ -2107,10 +2115,9 @@ orca)
     bar)
         # Eight modules under float, one button each: Workspaces, Applications, Clock, Input
         # source, Accessibility, Tiling, Power, the Shield (as `atspi bar`; under athanor-sulphur
-        # decision 28 hides Workspaces and Applications, exempt through `own`). Under cosmic-comp
-        # the seven Tabs go from the first to the eighth. Under athanor-sulphur Ctrl+Alt+Tab
-        # reaches the Clock and the seven Tabs go round the six buttons left, Input source among
-        # them.
+        # decision 28 hides Workspaces, exempt through `own`). Under cosmic-comp the seven Tabs go
+        # from the first to the eighth. Under athanor-sulphur Ctrl+Alt+Tab reaches Applications and
+        # the seven Tabs go round the seven buttons left, Input source among them.
         stage_greeter_icons
         seed_bar "$out/seed-orca-bar" float top visible light
         walk=(Tab*7)
@@ -2205,11 +2212,11 @@ orca)
         fi
         require athanor-library build-library
         seed_bar "$out/seed-orca-library" float top visible light
-        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library \
+        in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-library RIG_DATA_OVERLAY=/var/lib/flatpak/exports/share \
             ATHANOR_LIBRARY_SHOW= \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript Down Tab*2" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-library -- \
-            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group \
+            bash -c "$enable && python3 /repo/forge/test/shell/launcher_fixtures.py --group --flatpak \
                      && exec python3 /repo/forge/test/shell/bar_session.py $unit --client athanor-library"
         surface_not_closed orca library orca-library
         ;;
@@ -2507,6 +2514,26 @@ lock-timing)
     RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
         RIG_LOCK_TIMING="${RIG_LOCK_TIMING:-20}" RIG_LOCK_TIMING_CHANGE="${RIG_LOCK_TIMING_CHANGE:-0}" RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-timing -- sleep 600
+    ;;
+lock-memory)
+    # Spike L5 (LP15): the lock's memory on two 4K outputs, the largest the budget names, at scale
+    # 1.0 and 2.0, over RIG_LOCK_MEMORY (20) cycles of logind's Lock and Unlock in each of the four
+    # variants (lock_e2e.py): its PSS at rest and locked against LP15's budgets, read with
+    # CAP_SYS_PTRACE as the lock is not dumpable (D42), and its cgroup's memory.current and
+    # memory.peak, which the unit's MemoryMax= caps, in <out>/lock-memory-<scale>-memory.json.
+    # A cgroup gets a memory controller only from its parent's subtree_control, which the kernel
+    # refuses to set while the container's root cgroup holds a process: the command first moves
+    # itself into the leaf /sys/fs/cgroup/rig, so in-unit.sh's athanor-lock.service is charged.
+    require athanor-lock build-lock
+    require athanor-sulphur build-compositor
+    for scale in 1.0 2.0; do
+        # shellcheck disable=SC2016 # $$ and $@ expand in the container's shell
+        RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 RIG_PTRACE=1 in_rig "$(rig_image)" bash -c \
+            'mkdir /sys/fs/cgroup/rig && echo $$ > /sys/fs/cgroup/rig/cgroup.procs && echo +memory > /sys/fs/cgroup/cgroup.subtree_control && exec "$@"' lock-memory \
+            env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 \
+            RIG_LOCK_MEMORY="${RIG_LOCK_MEMORY:-20}" RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 3840 2160 "$scale" "lock-memory-$scale" -- sleep 600
+    done
     ;;
 toolkit-motion)
     # Sal's requirement S3 (doc_osd.md OD10): a motion advances on the surface's frame callbacks

@@ -109,6 +109,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/default-session-acceptance
 STAGES=(account default portal cosmic grants lock dock activation kill exit gate ready keyboard linger a11y localed absent boot)
@@ -155,7 +157,7 @@ STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
 DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' USR_STRIPPED='' IDLE_SET=''
-FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET='' LAYOUT_SAVED='' A11Y_WAS=''
+FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET='' LAYOUT_SAVED=''
 # The unit launch_c started last.
 LAUNCHED=''
 # Set by sign_in: the guest's second, and this host's $SECONDS, at the password's Enter.
@@ -208,9 +210,8 @@ finish() {
     if [[ -n $LAYOUT_SAVED ]]; then
         layout_restored || echo "NOT RESTORED: $LAYOUT ($LAYOUT_SAVED by the dock stage)"
     fi
-    if [[ -n $A11Y_WAS ]] && user_up; then
-        a11y_restored || echo "NOT RESTORED: org.a11y.Status IsEnabled (was $A11Y_WAS) by the dock stage"
-    fi
+    a11y_restore "$USER_NAME" || echo "NOT RESTORED: the accessibility bus of $USER_NAME"
+    a11y_restore greetd || echo "NOT RESTORED: the accessibility bus of the greeter"
     if [[ -n $LINGER_SET ]]; then
         guest_ssh sudo loginctl disable-linger "$USER_NAME" || echo "NOT RESTORED: lingering is still enabled for $USER_NAME"
     fi
@@ -253,7 +254,9 @@ push_probe() {
     done
 }
 
-probe() { guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+# Sal joins greetd's accessibility bus once org.a11y.Status IsEnabled is true there, so each probe
+# sets it first (a11y-bus.sh): a restarted greeter starts with it off.
+probe() { a11y_on greetd && guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 
 type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
 
@@ -809,16 +812,7 @@ dock_on() {
         LAYOUT_SAVED=created
     fi
     printf 'schema = 1\n[output."*"]\npreset = "float"\ndock = "visible"\n' | in_session tee "$LAYOUT" > /dev/null
-    A11Y_WAS=$(in_session busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled) ||
-        fail "cannot read org.a11y.Status IsEnabled"
-    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true ||
-        fail "cannot set org.a11y.Status IsEnabled"
-}
-
-# Puts org.a11y.Status IsEnabled back to what dock_on read ("b false" or "b true").
-a11y_restored() {
-    in_session busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "${A11Y_WAS#b }"
-    A11Y_WAS=''
+    a11y_on "$USER_NAME" || fail "cannot set the accessibility bus"
 }
 
 # Moves the keyboard to the dock's entry NAME. Ctrl+Alt+Tab cycles the bar, the dock and the
@@ -879,7 +873,7 @@ stage_dock() {
     FAVORITES_SAVED=''
     layout_restored
     LAYOUT_SAVED=''
-    a11y_restored
+    a11y_restore "$USER_NAME" || fail "cannot put the accessibility bus back"
     in_session systemctl --user unset-environment WAYLAND_DEBUG
     DEBUG_ENV_SET=''
     log_out
@@ -990,7 +984,7 @@ stage_activation() {
     FAVORITES_SAVED=''
     layout_restored
     LAYOUT_SAVED=''
-    a11y_restored
+    a11y_restore "$USER_NAME" || fail "cannot put the accessibility bus back"
     log_out
     ended 60 "$SECONDS"
     no_failures "$SIGN_IN_SINCE"

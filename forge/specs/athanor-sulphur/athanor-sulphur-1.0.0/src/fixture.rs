@@ -12930,6 +12930,21 @@ fn super_alone_shows_the_launcher() {
     run.stop();
 }
 
+/// A user's command for the launcher runs from Super alone, in place of the launcher
+/// (decision 38).
+#[test]
+fn super_alone_runs_the_users_launcher_command() {
+    use crate::bindings::Action;
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    let text = "schema = 1\n[system_actions]\nlauncher = \"my-launcher\"\n";
+    run.state.user_bindings = crate::user_bindings::parse(text).expect("read").0;
+    sent_to(&mut window, &mut run, &[KEY_LEFTMETA]);
+    assert_eq!(run.state.fired, [Action::Spawn(0)]);
+    assert_eq!(run.state.user_bindings.command(0), Some("my-launcher"));
+    run.stop();
+}
+
 /// Super with another key, with a click, or followed by Ctrl shows nothing on its release (D4).
 #[test]
 fn super_with_a_key_or_a_click_shows_nothing() {
@@ -12958,18 +12973,18 @@ fn super_with_a_key_or_a_click_shows_nothing() {
     run.stop();
 }
 
-/// Super+A shows the launcher until `athanor-library` exists; the client sees no A (AX11).
+/// Super+A shows the application library (LA12 stage 1); the client sees no A (AX11).
 #[test]
-fn super_a_shows_the_launcher() {
+fn super_a_shows_the_library() {
     use crate::bindings::Action;
-    use crate::session_calls::LAUNCHER;
+    use crate::session_calls::LIBRARY;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     acts(
         &mut window,
         &mut run,
         &[KEY_LEFTMETA, KEY_A],
-        Some(Action::Call(&LAUNCHER)),
+        Some(Action::Call(&LIBRARY)),
         "Super+A",
     );
     run.stop();

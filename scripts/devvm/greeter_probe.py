@@ -3,7 +3,8 @@
 
 Keys go through a throwaway uinput keyboard (keyboard_type.py's key tables), opened as root
 before the probe drops to the greetd user; the greeter is read over AT-SPI on greetd's session
-bus, as that user, the way a screen reader at the greeter would read it. Prints JSON, or one
+bus, as that user, the way a screen reader at the greeter would read it; the caller turns
+org.a11y.Status IsEnabled on there first (a11y-bus.sh) and puts it back. Prints JSON, or one
 number per line for `attempts`; exits 1 with a reason on stderr when what it waited for did
 not appear.
 
@@ -26,7 +27,6 @@ import os
 import pwd
 import statistics
 import struct
-import subprocess
 import sys
 import time
 
@@ -89,17 +89,6 @@ def drop_to_greetd():
     os.setgroups([])
     os.setgid(entry.pw_gid)
     os.setuid(entry.pw_uid)
-
-
-def enable_accessibility():
-    """Sal joins greetd's accessibility bus when org.a11y.Status IsEnabled is true, at its start
-    or when the property changes later (accesskit_unix's run_event_loop), as a screen reader
-    sets it; the rig sets it before every Sal AT-SPI run. Runs as greetd's user."""
-    subprocess.run(
-        ["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus",
-         "org.a11y.Status", "IsEnabled", "b", "true"],
-        check=True,
-    )  # fmt: skip
 
 
 class Greeter:
@@ -321,7 +310,6 @@ def main(argv):
     keys = Keyboard()
     try:
         drop_to_greetd()
-        enable_accessibility()
         greeter = Greeter()
         match argv[0]:
             case "tree":

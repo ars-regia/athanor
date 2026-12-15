@@ -169,6 +169,11 @@ jobs:
         # does an entry the image no longer needs. verify.py own checks the crates of the same list.
         run: bash system/check-image-own.sh "$(<artifacts/system-image.iid)"
 
+      - name: 🎨 Check the icon names against Adwaita
+        # #1604: Sal draws a fallback glyph for a -symbolic name the theme chain lacks, so every
+        # name the Rust sources look up must resolve in Adwaita, AdwaitaLegacy or hicolor.
+        run: bash system/check-image-icons.sh "$(<artifacts/system-image.iid)"
+
       - name: 🔒 Check the enabled units against the contacts list
         # forge/config/contacts.toml lists what the image contacts by itself (ADR-0056); an
         # enabled timer it does not list, or an enabled unit it calls silent, fails the build.
