@@ -42,15 +42,15 @@ impl Face {
     }
 }
 
-pub fn new(start: &Start) -> Option<Box<dyn Module>> {
+pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
     let Some(services) = bridge::services() else {
         tracing::warn!("no runtime for the models; the battery module is hidden");
         return None;
     };
-    // The page first: its follower of the model is woken before the bar's.
-    let page = Page::new(&services);
-    bridge::follow(services.battery.0.clone(), controls::waker(start.wake));
-    Some(Box::new(BatteryModule { page, drawn: None }))
+    Some(Box::new(BatteryModule {
+        page: Page::new(&services),
+        drawn: None,
+    }))
 }
 
 fn face(page: &Page) -> Option<Face> {
@@ -86,6 +86,10 @@ impl Module for BatteryModule {
     fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         self.page.event(ui, &event);
         Reply::Stay
+    }
+
+    fn changed(&self) -> bool {
+        self.page.changed()
     }
 
     fn closed(&mut self) {

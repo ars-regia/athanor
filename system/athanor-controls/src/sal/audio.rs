@@ -435,6 +435,12 @@ impl Page {
         page
     }
 
+    /// Whether the models changed since the page last showed them: the surface calls
+    /// [`Page::turn`] then.
+    pub fn changed(&self) -> bool {
+        (self.service.states.get(), self.service.failures.get()) != self.seen
+    }
+
     /// Shows what changed since the last call: a new state, and a failure as the note under
     /// the page.
     pub fn turn(&mut self, ui: &mut Ui) -> Turn {
@@ -685,6 +691,39 @@ mod tests {
             assert_eq!(page.turn(&mut ui), Turn::Rebuild, "{why}");
             ui = build(&mut page);
         }
+    }
+
+    /// The surface polls the page at each turn of its loop (#2009). A state the model's
+    /// follower applies after the surface's turn, as a new default sink once the bar woke
+    /// first, is shown at the next turn, and the person's actions then go to the new sink.
+    #[test]
+    fn a_state_applied_after_the_surfaces_turn_is_shown_at_the_next_one() {
+        let (mut page, mut received) = page();
+        let mut state = speakers_and_headset();
+        state.default_output = Some("speakers".into());
+        publish(&page, state.clone());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        assert!(!page.changed(), "built on the last state");
+        assert_eq!(page.turn(&mut ui), Turn::Unchanged, "the bar woke before the follower ran");
+
+        state.default_output = Some("headset".into());
+        publish(&page, state);
+        assert!(page.changed(), "the follower applied the new default sink");
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(!page.changed());
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        let (slider, mute) = (ids.output.slider, ids.output.mute);
+        assert_eq!(slider.and_then(|s| ui.value(s)), Some(70.0));
+        assert!(ui.is_active(mute), "the headset is muted");
+        let event = ui.activate(mute).expect("the switch turns");
+        assert!(page.event(&mut ui, &event));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(AudioCommand::Mute { sink: true, name, on: false }) if name == "headset"
+        ));
     }
 
     #[test]
