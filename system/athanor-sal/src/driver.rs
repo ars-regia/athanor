@@ -492,6 +492,7 @@ fn new_app(
         output: OutputState::new(globals, qh),
         shm,
         keyboard_focus: None,
+        entering: None,
         window_focus: None,
         pointer: None,
         // Optional: without it, the pointer keeps the compositor's cursor.
@@ -2695,6 +2696,9 @@ struct App {
     shm: Shm,
     /// The surface that has the keyboard.
     keyboard_focus: Option<SurfaceId>,
+    /// The surface the keyboard entered, until the modifiers that follow the enter tell whether
+    /// a key moved it there ([`navigates`]).
+    entering: Option<SurfaceId>,
     /// The surface whose accessibility adapter is the focused window.
     window_focus: Option<SurfaceId>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -3904,12 +3908,14 @@ impl KeyboardHandler for App {
         wl: &wl_surface::WlSurface,
         _: u32,
         _: &[u32],
-        held: &[Keysym],
+        _: &[Keysym],
     ) {
         let entered = self.shell.find(wl).map(|surface| surface.id);
         self.keyboard_focus = entered;
+        // What the keyboard enters with comes in the modifiers that follow (`update_modifiers`).
+        self.entering = entered;
         if let Some(ui) = entered.and_then(|id| self.shell.ui_mut(id)) {
-            enter_focus(ui, navigates(held));
+            enter_focus(ui, false);
         }
         self.keyboard_moved(wl, true);
     }
@@ -3925,6 +3931,9 @@ impl KeyboardHandler for App {
         // A closed popup's leave, which may come after its keyboard was handed back, leaves the
         // focus where it is.
         let left = self.shell.find(wl).map(|surface| surface.id);
+        if self.entering == left {
+            self.entering = None;
+        }
         self.keyboard_focus = keyboard_after_leave(self.keyboard_focus, left);
         self.keyboard_moved(wl, false);
     }
@@ -3985,6 +3994,13 @@ impl KeyboardHandler for App {
         }
         if let Some(id) = self.keyboard_focus {
             let state = self.shell.layouts.split([raw.depressed, raw.latched, raw.locked]);
+            // The first modifiers after the keyboard's enter tell what it entered with.
+            if self.entering.take() == Some(id) {
+                if let Some(surface) = self.shell.get_mut(id) {
+                    enter_focus(&mut surface.ui, navigates(&state));
+                    surface.dirty = true;
+                }
+            }
             self.application.modifiers(&mut self.shell, id, state);
             self.draw_dirty();
         }
@@ -4253,14 +4269,17 @@ fn enter_focus(ui: &mut Ui, by_key: bool) {
     }
 }
 
-/// Whether the keys held as the keyboard enters a surface moved it there: Ctrl and Alt, of
-/// Ctrl+Alt+Tab, the compositor's one binding that sends the keyboard to a surface (AX7), which
-/// sends the modifiers it forwarded and not the Tab it took. Any other key held was pressed on
+/// Whether the modifiers the keyboard enters a surface with say a key moved it there: Control
+/// and Mod1 held, by whichever keys give them (Meta too, under xkb's `altwin:meta_alt`), as
+/// Sulphur reads its binding of Ctrl+Alt+Tab, its one default that sends the keyboard to a
+/// surface (AX7); it keeps the Tab and forwards the modifiers. Any other key held was pressed on
 /// the surface the keyboard left, as the Escape that closed the launcher over the bar, or the
-/// Super of Super+A that closed the library, and moved nothing here (#2008).
-fn navigates(held: &[Keysym]) -> bool {
-    let any = |keys: [Keysym; 2]| held.iter().any(|key| keys.contains(key));
-    any([Keysym::Control_L, Keysym::Control_R]) && any([Keysym::Alt_L, Keysym::Alt_R])
+/// Super of Super+A that closed the library, and moved nothing here (#2008). A focus cycle the
+/// user binds to another chord, Super+Tab say, reaches the surface as Super+A leaves it: the
+/// client cannot tell them apart, and the ring waits for the first key there.
+fn navigates(state: &ModifierState) -> bool {
+    let held = [state.depressed, state.latched, state.locked];
+    held.iter().any(|m| m.ctrl) && held.iter().any(|m| m.alt)
 }
 
 fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
@@ -4576,35 +4595,49 @@ mod tests {
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), None));
     }
 
-    /// Ctrl+Alt+Tab reaches the surface it moves to with Ctrl and Alt held, and not the Tab the
-    /// compositor took: the ring shows at once. The Escape that closed the launcher over the bar
-    /// after a click on it, and the Super of Super+A that closed the library, were pressed there,
-    /// and show none (#2008).
+    /// Ctrl+Alt+Tab reaches the surface it moves to with Control and Mod1 held, and not the Tab
+    /// the compositor took: the ring shows at once, the two locked or latched by sticky keys too.
+    /// The Escape that closed the launcher over the bar after a click on it, which holds no
+    /// modifier, the Super of Super+A that closed the library, and Alt alone, of Alt+F4, were
+    /// pressed there, and show none (#2008).
     #[test]
     fn only_ctrl_and_alt_held_show_the_ring_at_the_keyboards_enter() {
-        assert!(navigates(&[Keysym::Control_L, Keysym::Alt_L]));
-        assert!(navigates(&[Keysym::Alt_R, Keysym::Shift_L, Keysym::Control_R]));
-        for held in [
-            &[][..],
-            &[Keysym::Escape],
-            &[Keysym::Return],
-            &[Keysym::Super_L],
-            &[Keysym::Super_L, Keysym::a],
-            &[Keysym::Alt_L],
-            &[Keysym::Alt_L, Keysym::F4],
-            &[Keysym::Control_L],
-            &[Keysym::Shift_L, Keysym::a],
+        let mods = |ctrl, alt, logo| KeyModifiers {
+            ctrl,
+            alt,
+            logo,
+            ..KeyModifiers::default()
+        };
+        let held = |ctrl, alt, logo| ModifierState {
+            depressed: mods(ctrl, alt, logo),
+            ..ModifierState::default()
+        };
+        assert!(navigates(&held(true, true, false)));
+        assert!(navigates(&held(true, true, true)));
+        let sticky = ModifierState {
+            latched: mods(true, false, false),
+            locked: mods(false, true, false),
+            ..ModifierState::default()
+        };
+        assert!(navigates(&sticky), "latched Control, locked Mod1");
+        for (ctrl, alt, logo) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (true, false, false),
+            (false, true, true),
+            (true, false, true),
         ] {
-            assert!(!navigates(held), "{held:?}");
+            assert!(!navigates(&held(ctrl, alt, logo)), "{ctrl} {alt} {logo}");
         }
         let mut ui = Ui::new("Bar", Theme::default(), false);
         let first = ui.add(Ui::ROOT, Kind::Button("Applications".into()));
         ui.layout();
         let r = ui.widget(first).rect;
         ui.pointer_press(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
-        enter_focus(&mut ui, navigates(&[Keysym::Escape]));
+        enter_focus(&mut ui, navigates(&held(false, false, false)));
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), Some(first)));
-        enter_focus(&mut ui, navigates(&[Keysym::Control_L, Keysym::Alt_L]));
+        enter_focus(&mut ui, navigates(&held(true, true, false)));
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), None));
     }
 
