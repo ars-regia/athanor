@@ -1,11 +1,10 @@
 //! The rebinding of doc_osd.md OD3 in cosmic-comp's session: at the program's first start for
 //! a user there, each system action of OD3's table runs the `gdbus` call of its method of
 //! `os.athanor.Osd1`, the form LA8 uses for the launcher, so the keys whose COSMIC commands
-//! named the retired program still act. An action the user set to a command of their own stays
-//! theirs (`athanor_sulphur_client::shortcuts`); after the first complete try the entries are
-//! the user's, so the marker ends the attempts.
+//! named the retired program still act. Each action is bound with `set_system_action_once`
+//! (`athanor_sulphur_client::shortcuts`), as OD3 says: an action the user set to a command of
+//! their own stays theirs, and the action's marker ends the attempts.
 
-use std::fs::{self, File};
 use std::path::Path;
 
 use athanor_sulphur_client::shortcuts::{Binding, ShortcutError};
@@ -37,43 +36,30 @@ pub fn command(method: &str) -> String {
     )
 }
 
-/// Binds every action of [`ACTIONS`] with `bind`, unless `marker` exists, when nothing is
-/// bound and the result is `None`. The marker is created once every action was tried without
-/// an error; a failed binding stops the round and leaves no marker, so the next start tries
-/// again, and an action already bound to its call is then found unchanged.
-pub fn rebind_once(
-    marker: &Path,
-    mut bind: impl FnMut(&str, &str) -> Result<Binding, ShortcutError>,
-) -> Result<Option<Vec<(&'static str, Binding)>>, ShortcutError> {
-    if marker.try_exists()? {
-        return Ok(None);
-    }
-    let mut bound = Vec::with_capacity(ACTIONS.len());
-    for (action, method) in ACTIONS {
-        bound.push((action, bind(action, &command(method))?));
-    }
-    let created = marker
-        .parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| File::create(marker));
-    if let Err(error) = created {
-        // The bindings stand; without the marker the next start checks the entries again.
-        tracing::warn!(%error, marker = %marker.display(), "the rebinding's marker was not written");
-    }
-    Ok(Some(bound))
+/// The result of one action's binding: `None` when its marker already existed.
+pub type Bound = Result<Option<Binding>, ShortcutError>;
+
+/// Binds every action of [`ACTIONS`] with `bind_once`, `set_system_action_once` in the program,
+/// each with its own marker `markers/<action>`: an action bound once already is skipped, and one
+/// whose binding fails leaves no marker, so the next start tries it again while the others stand.
+pub fn rebind_each(
+    markers: &Path,
+    mut bind_once: impl FnMut(&str, &str, &Path) -> Bound,
+) -> Vec<(&'static str, Bound)> {
+    ACTIONS
+        .iter()
+        .map(|&(action, method)| {
+            (
+                action,
+                bind_once(action, &command(method), &markers.join(action)),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("athanor-osd-rebind-{}-{name}", std::process::id()));
-        fs::remove_dir_all(&dir).ok();
-        dir
-    }
 
     /// Every method of the table is one the program serves (`bus.rs`), and the command is LA8's.
     #[test]
@@ -101,45 +87,41 @@ mod tests {
         );
     }
 
+    /// Each action is asked once, with its call and its own marker; the user's choice and an
+    /// action bound before are reported, and a failure stops none of the others.
     #[test]
-    fn every_action_is_bound_once_and_then_the_marker_ends_the_attempts() {
-        let dir = scratch("once");
-        let marker = dir.join("athanor/osd/keys-bound");
+    fn every_action_is_bound_with_its_own_marker() {
+        let markers = Path::new("/state/athanor/osd/keys-bound");
         let mut asked = Vec::new();
-        let first = rebind_once(&marker, |action, command| {
-            asked.push((action.to_owned(), command.to_owned()));
-            Ok(if action == "Mute" {
-                Binding::UserChoice
-            } else {
-                Binding::Added
-            })
-        });
-        let bound = first.ok().flatten().unwrap_or_default();
-        assert_eq!(bound.len(), 12);
-        assert!(
-            bound.contains(&("Mute", Binding::UserChoice)),
-            "the user's command stays"
-        );
-        assert_eq!(asked[10], ("LogOut".to_owned(), command("AskLogOut")));
-        assert!(marker.exists());
-        let again = rebind_once(&marker, |_, _| panic!("bound after the marker"));
-        assert!(matches!(again, Ok(None)));
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn a_failed_binding_leaves_no_marker() {
-        let dir = scratch("failed");
-        let marker = dir.join("keys-bound");
-        let failed = rebind_once(&marker, |action, _| {
-            if action == "BrightnessUp" {
-                Err(ShortcutError::NoConfig)
-            } else {
-                Ok(Binding::Added)
+        let bound = rebind_each(markers, |action, command, marker| {
+            asked.push((action.to_owned(), command.to_owned(), marker.to_owned()));
+            match action {
+                "Mute" => Ok(Some(Binding::UserChoice)),
+                "PlayPause" => Ok(None),
+                "BrightnessUp" => Err(ShortcutError::NoConfig),
+                _ => Ok(Some(Binding::Added)),
             }
         });
-        assert!(failed.is_err());
-        assert!(!marker.exists(), "the next start tries again");
-        fs::remove_dir_all(&dir).ok();
+        assert_eq!(asked.len(), 12, "a failure stops none of the others");
+        assert_eq!(
+            asked[10],
+            (
+                "LogOut".to_owned(),
+                command("AskLogOut"),
+                markers.join("LogOut")
+            )
+        );
+        assert!(matches!(
+            bound.iter().find(|(action, _)| *action == "Mute"),
+            Some((_, Ok(Some(Binding::UserChoice))))
+        ));
+        assert!(matches!(
+            bound.iter().find(|(action, _)| *action == "PlayPause"),
+            Some((_, Ok(None)))
+        ));
+        assert!(matches!(
+            bound.iter().find(|(action, _)| *action == "BrightnessUp"),
+            Some((_, Err(ShortcutError::NoConfig)))
+        ));
     }
 }

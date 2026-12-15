@@ -29,8 +29,8 @@ CacheDirectoryMode=0700
 MemoryHigh=48M
 MemoryMax=96M
 # OD3's rebinding in cosmic-comp's session writes that compositor's shortcuts before Landlock,
-# and the touchpad key its override, under ProtectHome=read-only; the rebinding's marker lives in
-# the state directory.
+# and the touchpad key its override, under ProtectHome=read-only; the rebinding's markers, one per action,
+# live in the state directory.
 ConfigurationDirectory=cosmic/com.system76.CosmicSettings.Shortcuts/v1 cosmic/com.system76.CosmicComp/v1
 StateDirectory=athanor/osd
 # "dconf" because the overlay reads the appearance and the reduced-motion preference through

@@ -232,9 +232,9 @@ struct Models {
     media_commands: mpsc::UnboundedSender<MediaCommand>,
 }
 
-/// OD3's rebinding in cosmic-comp's session, once per user: the marker lives in the unit's state
-/// directory. A failure is logged and tried again at the next start; the keys then keep the
-/// commands they had.
+/// OD3's rebinding in cosmic-comp's session, once per user and action: the markers live in the
+/// unit's state directory. A failure is logged and that action is tried again at the next start;
+/// its key keeps the command it had.
 fn rebind_cosmic() {
     let state = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -244,17 +244,13 @@ fn rebind_cosmic() {
         tracing::warn!("no state directory; cosmic-comp's keys are not rebound");
         return;
     };
-    match rebind::rebind_once(&state.join("athanor/osd/keys-bound"), shortcuts::set_system_action) {
-        Ok(None) => tracing::info!("cosmic-comp's keys were rebound once already"),
-        Ok(Some(bound)) => {
-            for (action, binding) in bound {
-                match binding {
-                    Binding::UserChoice => tracing::info!(action, "the action keeps the user's command; its key shows no overlay"),
-                    found => tracing::info!(action, ?found, "the action calls {}", bus::NAME),
-                }
-            }
+    for (action, bound) in rebind::rebind_each(&state.join("athanor/osd/keys-bound"), shortcuts::set_system_action_once) {
+        match bound {
+            Ok(None) => tracing::debug!(action, "the action was rebound once already"),
+            Ok(Some(Binding::UserChoice)) => tracing::info!(action, "the action keeps the user's command; its key shows no overlay"),
+            Ok(Some(found)) => tracing::info!(action, ?found, "the action calls {}", bus::NAME),
+            Err(error) => tracing::warn!(action, %error, "the action is not rebound; the next start tries again"),
         }
-        Err(error) => tracing::warn!(%error, "cosmic-comp's keys are not rebound; the next start tries again"),
     }
 }
 
