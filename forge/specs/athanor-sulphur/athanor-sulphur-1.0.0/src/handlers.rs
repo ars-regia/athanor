@@ -616,12 +616,19 @@ impl State {
         if geometry.size.w <= 0 || geometry.size.h <= 0 {
             return;
         }
-        let Some(area) = self.placement_area() else {
+        // Chosen once: `focus` below changes what `active_output` answers (`placement_output`).
+        let Some(output) = self.placement_output(window) else {
+            return;
+        };
+        let Some(area) = self.placement_area_on(&output) else {
             return;
         };
         if !window.user_data().insert_if_missing(|| Placed) {
             return;
         }
+        window
+            .user_data()
+            .insert_if_missing(|| crate::workspace::PlacedOn(output));
         if let Some(toplevel) = window.toplevel() {
             let (title, app_id) = names(toplevel);
             let handle = self
@@ -670,7 +677,7 @@ impl State {
         geometry: Rectangle<i32, Logical>,
     ) -> Point<i32, Logical> {
         let first = crate::state::placed(area, geometry);
-        let Some(output) = self.space.outputs().next().cloned() else {
+        let Some(output) = self.placement_output(window) else {
             return first;
         };
         if self.parent_window(window).is_some() || window.user_data().get::<Moved>().is_some() {

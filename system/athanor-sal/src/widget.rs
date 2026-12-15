@@ -453,6 +453,15 @@ pub enum Kind {
         /// that only decorates.
         description: String,
     },
+    /// A disc of `colour` in a square of `size` logical pixels: the swatch of a grid's tile. It
+    /// takes no input and only decorates; its tile names it. Add it with [`Ui::grid_swatch`].
+    #[non_exhaustive]
+    Swatch {
+        /// The disc's colour.
+        colour: crate::theme::Rgba,
+        /// The side of the square, in logical pixels.
+        size: f32,
+    },
     /// A picture of decoded pixels that fills its column's width and the rest of its height, a
     /// wallpaper's surface whole when it is the root's only child and the theme's margin is 0. It
     /// is drawn with "zoom": scaled by one factor until it covers its rectangle in physical
@@ -2838,7 +2847,7 @@ impl Ui {
             }
             // A line in the middle of a gap.
             Kind::Separator => (0.0, gap + 1.0),
-            Kind::Image { size, .. } => (*size, *size),
+            Kind::Image { size, .. } | Kind::Swatch { size, .. } => (*size, *size),
             // Its place gives it its size.
             Kind::Picture { .. } => (0.0, 0.0),
             // GTK's box: the padding outside the minimum, across the line of text only.
