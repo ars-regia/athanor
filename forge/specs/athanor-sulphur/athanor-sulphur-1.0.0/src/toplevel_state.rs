@@ -194,6 +194,8 @@ impl Dispatch2<AthanorToplevelActionsV1, State> for ToplevelActions {
                     }
                     state.focus(&window);
                 }
+                // The user chose it, through the dock, the switcher or the overview.
+                state.last_output = state.home_output(&window);
             }
             Request::SetMinimized { toplevel } => {
                 if let Some(window) = acted_on(state, &toplevel) {
