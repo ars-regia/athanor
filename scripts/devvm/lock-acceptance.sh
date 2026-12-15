@@ -30,7 +30,7 @@
 #   stopped    the lock stopped while locked leaves the hint true; its start from SSH locks again
 #   peer       a connection to the helper's socket from the user's own transient unit and from the
 #              pia account (default-session-acceptance.sh account) is refused and logged (item 5)
-#   idle       athanor-idle locks within 10 s of a 5 s blank-after (the user's value is restored)
+#   idle       athanor-idle locks within 30 s of a 5 s blank-after (the user's value is restored)
 #   secret     the wrong password of `wrong` occurs in no journal, and no core dump since sign-in
 #              (item 2; the dev VM's password is the user's name, which every journal names)
 #   grant      with Sulphur's debug log on (debug-on, then sign out and in): the lock's connection
@@ -390,7 +390,11 @@ stage_idle() {
     trap restore_idle EXIT
     since=$(now)
     in_session gsettings set "$IDLE_SCHEMA" blank-after 5
-    wait_until 10 locked_since "$since" || fail "no lock 10 s after a 5 s blank-after"
+    # athanor-idle asks for the lock only after the blank's fade, 5 s
+    # (system/athanor-idle/src/sequence.rs#FADE), and its lock delay, 0.5 s
+    # (system/athanor-idle/src/sequence.rs#LOCK_DELAY): 10.5 s after the idle time begins at the
+    # earliest, then the lock's confirmation. 30 s, as the stage waited before LP18 step 3.
+    wait_until 30 locked_since "$since" || fail "no lock 30 s after a 5 s blank-after"
     restore_idle
     trap - EXIT
     # A key wakes the blanked outputs first.
