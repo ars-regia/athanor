@@ -2311,16 +2311,14 @@ mod tests {
         }
     }
 
-    /// The real user's dconf directory and database, with their modification times now.
-    fn real_dconf() -> Vec<(std::path::PathBuf, Option<std::time::SystemTime>)> {
+    /// Whether the real user's dconf directory exists, and its database's modification time:
+    /// what a write of the test would change, and the user's own session, writing another
+    /// database of that directory, would not.
+    fn real_dconf() -> (std::path::PathBuf, bool, Option<std::time::SystemTime>) {
         let dir = athanor_style::dconf::user_dir().expect("HOME or XDG_CONFIG_HOME is set");
-        [dir.join("user"), dir]
-            .into_iter()
-            .map(|path| {
-                let time = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
-                (path, time)
-            })
-            .collect()
+        let user = dir.join("user");
+        let time = std::fs::metadata(&user).and_then(|meta| meta.modified()).ok();
+        (user, dir.is_dir(), time)
     }
 
     /// Runs `test`, a test of this binary, again in a process of its own on a private bus whose
@@ -2389,9 +2387,19 @@ mod tests {
                 .spawn()
                 .expect("dbus-daemon on PATH"),
         );
-        let mut address = String::new();
-        BufReader::new(bus.0.stdout.take().expect("stdout"))
-            .read_line(&mut address)
+        let deadline = Instant::now() + PRIVATE_DCONF_DEADLINE;
+        // The address, read on a thread of its own so that a bus that prints nothing fails the
+        // test at the deadline; killing the bus ends the read.
+        let stdout = bus.0.stdout.take().expect("stdout");
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut address = String::new();
+            let read = BufReader::new(stdout).read_line(&mut address);
+            sent.send(read.map(|_| address)).ok();
+        });
+        let address = received
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("the bus's address within the deadline")
             .expect("the bus's address");
         let address = address.trim().to_owned();
         assert!(
@@ -2413,7 +2421,6 @@ mod tests {
                 .spawn()
                 .expect("the test's own process"),
         );
-        let deadline = Instant::now() + PRIVATE_DCONF_DEADLINE;
         let status = loop {
             if let Some(status) = run.0.try_wait().expect("the test's status") {
                 break Some(status);
@@ -2427,13 +2434,14 @@ mod tests {
         drop(bus);
         let stdout = std::fs::read_to_string(&out).unwrap_or_default();
         let stderr = std::fs::read_to_string(&err).unwrap_or_default();
+        // Before the test's own result: a write that leaked is reported whatever else failed.
+        assert_eq!(real_dconf(), real, "the real user's dconf is untouched\n{stdout}\n{stderr}");
         assert!(
             status.is_some_and(|status| status.success())
                 && stdout.contains("test result: ok. 1 passed"),
             "{test} on the private dconf: {status:?} (none: killed after \
              {PRIVATE_DCONF_DEADLINE:?})\n{stdout}\n{stderr}"
         );
-        assert_eq!(real_dconf(), real, "the real user's dconf is untouched");
     }
 
     /// The menu's high-contrast row and the variant are read from the same key at each lock, so
