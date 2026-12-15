@@ -212,7 +212,7 @@ fn paint_backdrop<C: Canvas>(ctx: &mut C, backdrop: &Backdrop, w: f64, h: f64) {
 /// round the tile's first widget, its disc or its picture, which holds against an accent swatch
 /// where the accent fill does not.
 fn draw_selection_ring<C: Canvas>(ctx: &mut C, ui: &Ui, tile: WidgetId, t: &Theme) {
-    let Some(first) = ui.visible_children(tile).first().map(|&c| &ui.widgets[c]) else {
+    let Some(first) = ui.visible_children(tile).first().and_then(|&c| ui.widgets.get(c)) else {
         return;
     };
     // A text tile of the same grid has nothing to ring.

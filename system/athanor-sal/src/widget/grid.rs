@@ -112,13 +112,9 @@ impl Ui {
 
     /// Makes grid `grid` draw a ring of the text colour round the picture or swatch of its
     /// selected tile, besides the accent fill, which an accent swatch would hide. A grid of
-    /// swatches ([`Ui::grid_swatch`]) does so already.
-    ///
-    /// # Panics
-    ///
-    /// When `grid` names no widget of this `Ui`.
+    /// swatches ([`Ui::grid_swatch`]) does so already. A widget that is not a grid is left as it is.
     pub fn grid_mark(&mut self, grid: WidgetId) {
-        if let Kind::List { grid: Some(g), .. } = &mut self.widgets[grid].kind {
+        if let Some(Kind::List { grid: Some(g), .. }) = self.widgets.get_mut(grid).map(|w| &mut w.kind) {
             g.mark = true;
         }
     }
