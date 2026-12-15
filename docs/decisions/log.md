@@ -11,6 +11,7 @@ still gets one, and the log line then links to it.
 A line has the form `YYYY-MM-DD: what was decided. Where.` Documents cite a decision as
 "maintainer decision, <date>", and the date of that citation is the date of the line.
 
+- 2026-12-15: the dock hidden by intellihide is revealed by the pointer resting 200 ms on a 4 px strip at its edge, and hides 1 s after the pointer leaves while a window still covers it. [doc_bar](../architecture/doc_bar.md).
 - 2026-12-15: Sulphur's active output is the output the user last used, by a press, a touch or a window activated through the dock, the switcher or the overview; new windows and layer surfaces opened without an output go there. [doc_overview](../architecture/doc_overview.md).
 - 2026-12-13: a Sal surface that replaces a COSMIC component in 1.0 is enabled by default once it has every register entry that names COSMIC as a source and passes ST5 to ST8; its other missing entries become issues in 1.1, and ST2 holds unchanged from 1.1 ([#1657](https://github.com/ars-regia/athanor/issues/1657)). [ADR-0154](0154-cosmic-replacements-enabled-at-cosmic-parity.md), [doc_shell_standard](../architecture/doc_shell_standard.md) ST2.
 - 2026-12-13: release 1.0 ships from this repository and the fresh repository waits until after 1.0, with `iso-v0` the product branch, reversing the plan of 2026-10-08 so that the identity change and key 2 do not land in one release ([#1656](https://github.com/ars-regia/athanor/issues/1656)). [ADR-0155](0155-ship-1-0-from-this-repository.md), [branching](../operations/branching.md) section 3.
