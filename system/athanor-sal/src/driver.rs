@@ -4549,6 +4549,20 @@ mod tests {
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), None));
     }
 
+    /// A field the keyboard's enter focused without its ring, as the launcher's at map, shows
+    /// it at a click (AX8, #2008).
+    #[test]
+    fn a_click_on_a_field_focused_quietly_shows_its_ring() {
+        let mut ui = Ui::new("Launcher", Theme::default(), false);
+        let field = ui.field(Ui::ROOT, "Search", "");
+        ui.layout();
+        enter_focus(&mut ui, false);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), Some(field)));
+        let r = ui.widget(field).rect;
+        ui.pointer_press(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), None));
+    }
+
     /// Ctrl+Alt+Tab reaches the surface it moves to with Ctrl and Alt held, and not the Tab the
     /// compositor took: the ring shows at once. The Escape that closed the launcher over the bar
     /// after a click on it, and the Super of Super+A that closed the library, were pressed there,
