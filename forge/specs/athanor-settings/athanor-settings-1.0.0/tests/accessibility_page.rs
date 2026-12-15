@@ -35,9 +35,21 @@ const GNOME: &[&str] = &[
 /// The private session: its bus, and what must not change outside it.
 struct Session {
     bus: Child,
-    /// The real user's dconf directory and database, where the user's dconf writes
-    /// (`$XDG_CONFIG_HOME/dconf`), with their modification times before the run.
-    real: Vec<(PathBuf, Option<SystemTime>)>,
+    /// The real user's database, where the user's dconf writes (`$XDG_CONFIG_HOME/dconf/user`),
+    /// as [`real`] found it before the run.
+    real: Real,
+}
+
+/// Whether a database's directory exists, and the database's modification time: what a write
+/// of the test would change, and the user's own session, writing another database of that
+/// directory, would not.
+type Real = (PathBuf, bool, Option<SystemTime>);
+
+/// The state of the database `user` now.
+fn real(user: PathBuf) -> Real {
+    let exists = user.parent().is_some_and(Path::is_dir);
+    let time = modified(&user);
+    (user, exists, time)
 }
 
 impl Drop for Session {
@@ -50,6 +62,16 @@ impl Drop for Session {
         // Test teardown: a daemon that already exited is fine.
         self.bus.kill().ok();
         self.bus.wait().ok();
+        // On every path, a failed assertion's included: a write that leaked is reported.
+        let now = real(self.real.0.clone());
+        if now != self.real {
+            let leak = format!("the real user's dconf changed: {:?} to {now:?}", self.real);
+            if std::thread::panicking() {
+                eprintln!("{leak}");
+            } else {
+                panic!("{leak}");
+            }
+        }
     }
 }
 
@@ -65,14 +87,11 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// GIO runs and before the private bus starts, whose dconf service inherits it. Never the real
 /// session's bus: the bus is the test's own or the test fails.
 fn private_session() -> Session {
-    let real = athanor_style::dconf::user_dir().expect("HOME or XDG_CONFIG_HOME is set");
-    let real = [real.join("user"), real]
-        .into_iter()
-        .map(|path| {
-            let time = modified(&path);
-            (path, time)
-        })
-        .collect();
+    let real = real(
+        athanor_style::dconf::user_dir()
+            .expect("HOME or XDG_CONFIG_HOME is set")
+            .join("user"),
+    );
     let dir = std::env::temp_dir().join(format!("athanor-settings-a11y-{}", std::process::id()));
     let _stale = std::fs::remove_dir_all(&dir);
     let schemas = dir.join("schemas");
@@ -436,12 +455,6 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     // Criterion 1: what was written is the table's Accessibility keys, all of them and no other.
     let expected: BTreeSet<String> = keys_of("accessibility").into_iter().collect();
     assert_eq!(written(), expected);
-    for (path, before) in &session.real {
-        assert_eq!(
-            modified(path),
-            *before,
-            "the real {} is untouched",
-            path.display()
-        );
-    }
+    // The real database is compared when the session ends.
+    drop(session);
 }
