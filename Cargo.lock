@@ -893,6 +893,7 @@ version = "1.0.0"
 dependencies = [
  "calloop",
  "nix 0.32.0",
+ "tokio",
  "tracing",
  "zbus 6.2.1",
 ]

@@ -782,8 +782,10 @@ impl EventSource for Watch {
 /// with and, while COSMIC's applications still read them, COSMIC's keys. The change is applied
 /// to the store's values read here, so a key another process changed since the caller last
 /// read it is not written back. It runs on any thread, inside no async runtime's task: the
-/// write blocks on its own, at most a few seconds (`dconf::Store::write`), and a service that
-/// does not answer in time is an error, with nothing written to the compositor.
+/// write blocks on its own, at most a few seconds with the connection to the bus included
+/// (`dconf::Store::write`), and a bus or service that does not answer in time is an error, with
+/// nothing written to the compositor. dconf may still apply such a change later: the watch then
+/// reports it, and the surfaces follow.
 /// An error of the last step is returned, with the GNOME keys already written: the shell
 /// reads them and follows, and the compositor keeps the last outline it read. The caller
 /// logs the error; nothing is rolled back. What `compositor` logs and does not return, as `theme::write` does for COSMIC's
