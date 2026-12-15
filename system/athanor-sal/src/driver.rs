@@ -3896,7 +3896,7 @@ impl KeyboardHandler for App {
         let entered = self.shell.find(wl).map(|surface| surface.id);
         self.keyboard_focus = entered;
         if let Some(ui) = entered.and_then(|id| self.shell.ui_mut(id)) {
-            enter_focus(ui, !held.is_empty());
+            enter_focus(ui, navigates(held));
         }
         self.keyboard_moved(wl, true);
     }
@@ -4228,9 +4228,9 @@ fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> 
 /// Forgets the settling of a motion of `id` that a new one replaces, so that the application
 /// is not told of it during the new one, and queues `id` once if the new motion `ended` at once.
 /// Focuses the first control of a surface the keyboard enters (AX7), as GTK's at map. Entered
-/// by a key, as Ctrl+Alt+Tab with its keys still held, it shows the ring at once, as a bar or
-/// dock that holds the keyboard does; entered with no key held, as at map, the ring waits for
-/// the first key (AX8's `:focus-visible`).
+/// by a key, as Ctrl+Alt+Tab with its keys still held ([`navigates`]), it shows the ring at
+/// once, as a bar or dock that holds the keyboard does; entered with no key held, as at map,
+/// the ring waits for the first key (AX8's `:focus-visible`).
 fn enter_focus(ui: &mut Ui, by_key: bool) {
     if let Some(first) = focus::on_enter(ui) {
         ui.focus_quietly(first);
@@ -4238,6 +4238,16 @@ fn enter_focus(ui: &mut Ui, by_key: bool) {
     if by_key {
         ui.quiet_focus = None;
     }
+}
+
+/// Whether the keys held as the keyboard enters a surface moved it there: Ctrl and Alt, of
+/// Ctrl+Alt+Tab, the compositor's one binding that sends the keyboard to a surface (AX7), which
+/// sends the modifiers it forwarded and not the Tab it took. Any other key held was pressed on
+/// the surface the keyboard left, as the Escape that closed the launcher over the bar, or the
+/// Super of Super+A that closed the library, and moved nothing here (#2008).
+fn navigates(held: &[Keysym]) -> bool {
+    let any = |keys: [Keysym; 2]| held.iter().any(|key| keys.contains(key));
+    any([Keysym::Control_L, Keysym::Control_R]) && any([Keysym::Alt_L, Keysym::Alt_R])
 }
 
 fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
@@ -4509,6 +4519,65 @@ mod tests {
         let first = ui.add(Ui::ROOT, Kind::Button("Workspaces".into()));
         ui.layout();
         enter_focus(&mut ui, true);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), None));
+    }
+
+    /// A click focuses a bar's control without its ring, the one the keyboard's ring was on
+    /// too, and the first key afterwards shows it; a field shows its ring however it took the
+    /// focus (AX8's `:focus-visible`, #2008).
+    #[test]
+    fn a_click_focuses_without_the_ring_until_a_key() {
+        let mut ui = Ui::new("Bar", Theme::default(), false);
+        let first = ui.add(Ui::ROOT, Kind::Button("Applications".into()));
+        let clock = ui.add(Ui::ROOT, Kind::Button("Clock".into()));
+        let field = ui.field(Ui::ROOT, "Search", "");
+        ui.layout();
+        let at = |ui: &Ui, id: WidgetId| {
+            let r = ui.widget(id).rect;
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        let (x, y) = at(&ui, first);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), Some(first)));
+        ui.press_key(Some(Key::Tab), None);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(clock), None));
+        let (x, y) = at(&ui, clock);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(clock), Some(clock)));
+        let (x, y) = at(&ui, field);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), None));
+    }
+
+    /// Ctrl+Alt+Tab reaches the surface it moves to with Ctrl and Alt held, and not the Tab the
+    /// compositor took: the ring shows at once. The Escape that closed the launcher over the bar
+    /// after a click on it, and the Super of Super+A that closed the library, were pressed there,
+    /// and show none (#2008).
+    #[test]
+    fn only_ctrl_and_alt_held_show_the_ring_at_the_keyboards_enter() {
+        assert!(navigates(&[Keysym::Control_L, Keysym::Alt_L]));
+        assert!(navigates(&[Keysym::Alt_R, Keysym::Shift_L, Keysym::Control_R]));
+        for held in [
+            &[][..],
+            &[Keysym::Escape],
+            &[Keysym::Return],
+            &[Keysym::Super_L],
+            &[Keysym::Super_L, Keysym::a],
+            &[Keysym::Alt_L],
+            &[Keysym::Alt_L, Keysym::F4],
+            &[Keysym::Control_L],
+            &[Keysym::Shift_L, Keysym::a],
+        ] {
+            assert!(!navigates(held), "{held:?}");
+        }
+        let mut ui = Ui::new("Bar", Theme::default(), false);
+        let first = ui.add(Ui::ROOT, Kind::Button("Applications".into()));
+        ui.layout();
+        let r = ui.widget(first).rect;
+        ui.pointer_press(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
+        enter_focus(&mut ui, navigates(&[Keysym::Escape]));
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), Some(first)));
+        enter_focus(&mut ui, navigates(&[Keysym::Control_L, Keysym::Alt_L]));
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), None));
     }
 
