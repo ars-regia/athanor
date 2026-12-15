@@ -113,7 +113,20 @@ shot() {
     "$HERE/screenshot.sh" "$SHOTS/$1.png" > /dev/null || echo "note: no screenshot $1 (grim refused)" >&2
 }
 
-type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
+# keyboard_type.py with its tokens set in the program it reads on stdin, never on its command
+# line: sudo logs each command line to the journal, which `secret` searches for the password.
+typing_program() { # typing_program TOKEN...
+    printf 'import sys\nsys.argv[1:] = ['
+    printf '"%s", ' "$@"
+    printf ']\n'
+    cat "$HERE/keyboard_type.py"
+}
+# A token is set between double quotes, so one holding a double quote or a backslash is refused,
+# here and not in the pipeline, whose output goes to the guest.
+type_keys() {
+    [[ $* != *[\"\\]* ]] || fail "a token to type holds a double quote or a backslash"
+    typing_program "$@" | guest_ssh "sudo python3 -"
+}
 
 USER_NAME=$(guest_ssh id -un)
 SESSION=$(guest_ssh loginctl show-user "$USER_NAME" -p Display --value) || SESSION=
@@ -542,7 +555,8 @@ stage_cancel() {
 # waited for the same way. It prints what it found and exits 1 on the first failure.
 # shellcheck disable=SC2016 # expanded by the guest's shell
 LOCKOUT_GUEST='set -euo pipefail
-session=$1 deny=$2 unlock=$3 wrong=$4 right=$5 tool=$6
+# $wrong is set by the line before this script, on stdin: no command line holds it.
+session=$1 deny=$2 unlock=$3 right=$4 tool=$5
 since=$(date +%s)
 hint() { loginctl show-session "$session" -p LockedHint --value; }
 # The helper'\''s verdict lines since the stage began, colours stripped; status 2 when the
@@ -565,9 +579,11 @@ verdict_n() { # verdict_n COUNT SECONDS
         sleep 1
     done
 }
+# The tokens in the program on stdin, as type_keys sets them: sudo logs its command line.
+typed() { { printf "import sys\nsys.argv[1:] = ["; printf "\"%s\", " "$@"; printf "]\n"; cat "$tool"; } | sudo python3 -; }
 tokens=()
 for _ in $(seq "$deny"); do tokens+=("$wrong" @enter "@shift*2:3"); done
-sudo python3 "$tool" "${tokens[@]}" "@shift*2:10" "$right" @enter
+typed "${tokens[@]}" "@shift*2:10" "$right" @enter
 inside=$(verdict_n $((deny + 1)) 60) || { echo "no verdict on the right password inside the lockout 60 s after it: $(verdicts)"; exit 1; }
 grep -q "verdict=Failure" <<< "$inside" || { echo "the right password inside the lockout was not refused: $inside"; exit 1; }
 [[ $(hint) == yes ]] || { echo "the right password unlocked inside the lockout"; exit 1; }
@@ -589,7 +605,8 @@ stage_lockout() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
     tool=$(guest_ssh 'echo "/run/user/$(id -u)/keyboard_type.py"')
     guest_ssh "cat > $tool" < "$HERE/keyboard_type.py"
-    reason=$(guest_ssh bash -s -- "$SESSION" "$deny" "$unlock" "$WRONG" "$USER_NAME" "$tool" <<< "$LOCKOUT_GUEST") ||
+    reason=$(guest_ssh bash -s -- "$SESSION" "$deny" "$unlock" "$USER_NAME" "$tool" <<< "wrong=$WRONG
+$LOCKOUT_GUEST") ||
         fail "${reason:-the lockout script in the guest exited non-zero}"
     shot lockout-over
 }
