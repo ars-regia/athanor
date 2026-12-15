@@ -2297,12 +2297,39 @@ mod tests {
     /// Set in the process `in_private_dconf` starts: the test runs there.
     const PRIVATE_DCONF: &str = "ATHANOR_LOCK_TEST_PRIVATE_DCONF";
 
+    /// How long the test's own process may run before it is killed and the test fails.
+    const PRIVATE_DCONF_DEADLINE: Duration = Duration::from_secs(120);
+
+    /// A process of the test, killed and reaped however the test ends.
+    struct Reaped(std::process::Child);
+
+    impl Drop for Reaped {
+        fn drop(&mut self) {
+            // Test teardown: a process that already exited is fine.
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    /// The real user's dconf directory and database, with their modification times now.
+    fn real_dconf() -> Vec<(std::path::PathBuf, Option<std::time::SystemTime>)> {
+        let dir = athanor_style::dconf::user_dir().expect("HOME or XDG_CONFIG_HOME is set");
+        [dir.join("user"), dir]
+            .into_iter()
+            .map(|path| {
+                let time = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+                (path, time)
+            })
+            .collect()
+    }
+
     /// Runs `test`, a test of this binary, again in a process of its own on a private bus whose
     /// dconf service writes in a temporary home: GIO reads its backend and the schema directory
     /// from the environment once per process, and the bus activates dconf's service with its own
     /// environment, so both are set before either starts, and never in this process, whose other
     /// tests run alongside. Fails unless the test ran there and passed.
     fn in_private_dconf(test: &str) {
+        let real = real_dconf();
         let dir = std::env::temp_dir().join(format!("athanor-lock-dconf-{}", std::process::id()));
         let _stale = std::fs::remove_dir_all(&dir);
         let home = [
@@ -2321,6 +2348,9 @@ mod tests {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )
         .expect("the runtime directory's mode");
+        // The user's database alone: no system database of the machine is merged in.
+        let profile = dir.join("profile");
+        std::fs::write(&profile, "user-db:user\n").expect("dconf's profile");
         // The variant reader's schemas: the menu's high-contrast key as `aids::tests::source`
         // writes it, compiled where the reader looks first.
         let schemas = dir.join("schemas");
@@ -2349,15 +2379,18 @@ mod tests {
             ),
         )
         .expect("bus.conf");
-        let mut bus = std::process::Command::new("dbus-daemon")
-            .args(["--nofork", "--nopidfile", "--print-address"])
-            .arg(format!("--config-file={}", config.display()))
-            .envs(home.iter().map(|(name, path)| (*name, path)))
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("dbus-daemon on PATH");
+        let mut bus = Reaped(
+            std::process::Command::new("dbus-daemon")
+                .args(["--nofork", "--nopidfile", "--print-address"])
+                .arg(format!("--config-file={}", config.display()))
+                .envs(home.iter().map(|(name, path)| (*name, path)))
+                .env("DCONF_PROFILE", &profile)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("dbus-daemon on PATH"),
+        );
         let mut address = String::new();
-        BufReader::new(bus.stdout.take().expect("stdout"))
+        BufReader::new(bus.0.stdout.take().expect("stdout"))
             .read_line(&mut address)
             .expect("the bus's address");
         let address = address.trim().to_owned();
@@ -2365,26 +2398,42 @@ mod tests {
             address.starts_with(&format!("unix:path={}", socket.display())),
             "the private bus: {address:?}"
         );
-        let run = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-            .args(["--exact", test, "--test-threads=1"])
-            .envs(home.iter().map(|(name, path)| (*name, path)))
-            .env("DBUS_SESSION_BUS_ADDRESS", &address)
-            .env("GSETTINGS_BACKEND", "dconf")
-            .env("GSETTINGS_SCHEMA_DIR", &schemas)
-            .env_remove("DCONF_PROFILE")
-            .env(PRIVATE_DCONF, "1")
-            .output()
-            .expect("the test's own process");
-        // Test teardown: a daemon that already exited is fine.
-        bus.kill().ok();
-        bus.wait().ok();
-        let stdout = String::from_utf8_lossy(&run.stdout);
-        assert!(
-            run.status.success() && stdout.contains("test result: ok. 1 passed"),
-            "{test} on the private dconf: {}\n{stdout}\n{}",
-            run.status,
-            String::from_utf8_lossy(&run.stderr)
+        let (out, err) = (dir.join("test.out"), dir.join("test.err"));
+        let mut run = Reaped(
+            std::process::Command::new(std::env::current_exe().expect("this test binary"))
+                .args(["--exact", test, "--test-threads=1"])
+                .envs(home.iter().map(|(name, path)| (*name, path)))
+                .env("DBUS_SESSION_BUS_ADDRESS", &address)
+                .env("GSETTINGS_BACKEND", "dconf")
+                .env("GSETTINGS_SCHEMA_DIR", &schemas)
+                .env("DCONF_PROFILE", &profile)
+                .env(PRIVATE_DCONF, "1")
+                .stdout(std::fs::File::create(&out).expect("the test's output"))
+                .stderr(std::fs::File::create(&err).expect("the test's errors"))
+                .spawn()
+                .expect("the test's own process"),
         );
+        let deadline = Instant::now() + PRIVATE_DCONF_DEADLINE;
+        let status = loop {
+            if let Some(status) = run.0.try_wait().expect("the test's status") {
+                break Some(status);
+            }
+            if Instant::now() > deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        drop(run);
+        drop(bus);
+        let stdout = std::fs::read_to_string(&out).unwrap_or_default();
+        let stderr = std::fs::read_to_string(&err).unwrap_or_default();
+        assert!(
+            status.is_some_and(|status| status.success())
+                && stdout.contains("test result: ok. 1 passed"),
+            "{test} on the private dconf: {status:?} (none: killed after \
+             {PRIVATE_DCONF_DEADLINE:?})\n{stdout}\n{stderr}"
+        );
+        assert_eq!(real_dconf(), real, "the real user's dconf is untouched");
     }
 
     /// The menu's high-contrast row and the variant are read from the same key at each lock, so
