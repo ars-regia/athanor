@@ -77,7 +77,7 @@ mod tests {
                 })
                 .collect();
             assert!(
-                served.contains(&format!("fn {snake}(&mut self")),
+                served.contains(&format!("fn {snake}(&self")),
                 "{method}"
             );
         }

@@ -601,7 +601,7 @@ mod tests {
                 format!("NAME: &str = \"{}\"", call.destination),
                 format!("PATH: &str = \"{}\"", call.path),
                 format!("#[interface(name = \"{}\")]", call.interface),
-                format!("fn {function}(&mut self"),
+                format!("fn {function}(&self"),
             ] {
                 assert!(osd.contains(&needle), "{call:?}: {needle}");
             }

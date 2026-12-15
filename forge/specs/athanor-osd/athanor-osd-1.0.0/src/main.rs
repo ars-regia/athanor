@@ -17,8 +17,9 @@
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
 //! main context in it. The core hands what to show to the main thread over a channel, which a
-//! task of GLib's context drains into the surfaces' queue. Both of the overlay's channels are
-//! bounded: the bus drops a key the core's queue cannot hold (`bus::KEYS`), and the core waits
+//! task of GLib's context drains into the surfaces' queue. The overlay's channels are
+//! bounded: the bus drops a key the core's queue cannot hold (`bus::KEYS`), and refuses a
+//! dialog's call past `bus::ASKS`, and the core waits
 //! for room in the surfaces' channel ([`VIEWS`]), so a stalled main thread holds the keys at
 //! the bus rather than a growing queue.
 
@@ -32,7 +33,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use athanor_osd::dialog::{Answer, Ask};
+use athanor_osd::dialog::Answer;
 use athanor_osd::logic::{self, Compositor, Core, Effect, Key};
 use athanor_osd::{bus, confine, i18n, link, rebind};
 use athanor_sal::driver;
@@ -133,8 +134,9 @@ fn main() -> ExitCode {
         // Beside the bus, which is served at once: a slow logind delays no call (M10).
         handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
+        let (asks, ask_rx) = mpsc::channel(bus::ASKS);
         // Held for the life of the service: dropping them releases the name.
-        let _connections = match bus::serve(keys).await {
+        let _connections = match bus::serve(keys, asks).await {
             Ok(connections) => connections,
             Err(error) => {
                 let error = format!("cannot serve {} on the session bus: {error}", bus::NAME);
@@ -161,7 +163,7 @@ fn main() -> ExitCode {
         };
         drive(
             Core::new(AMPLIFY),
-            key_rx,
+            (key_rx, ask_rx),
             from_surface,
             models,
             session,
@@ -319,16 +321,6 @@ async fn hold_power_key(buses: Buses) {
     }
 }
 
-/// The dialog a method opens (OD18), or `None` for a method of the core.
-fn asked(method: Key) -> Option<Ask> {
-    match method {
-        Key::AskLogOut => Some(Ask::LogOut),
-        Key::AskRestart => Some(Ask::Restart),
-        Key::AskPowerOff => Some(Ask::PowerOff),
-        _ => None,
-    }
-}
-
 /// The keys' core: each key against the models' states, their changes, the compositor's events,
 /// and the clock of the timeout and the announcement. Ends when the bus, the audio model or the
 /// surfaces do; without the battery model, which ends without the system bus, the brightness
@@ -336,7 +328,7 @@ fn asked(method: Key) -> Option<Ask> {
 /// without the media model.
 async fn drive(
     mut core: Core,
-    mut keys: mpsc::Receiver<Key>,
+    (mut keys, mut asks): (mpsc::Receiver<Key>, mpsc::Receiver<bus::Asked>),
     from_surface: FromSurface,
     models: Models,
     mut session: Session,
@@ -376,18 +368,27 @@ async fn drive(
                     to_surfaces = Some(Input::Identify(false));
                     Vec::new()
                 }
-                Some(key) => match asked(key) {
-                    Some(ask) => {
-                        to_surfaces = session.ask(ask).await;
-                        Vec::new()
-                    }
-                    None => {
-                        let seen = state.borrow().clone();
-                        core.key(key, &seen, Instant::now())
-                    }
-                },
+                Some(key) => {
+                    let seen = state.borrow().clone();
+                    core.key(key, &seen, Instant::now())
+                }
                 None => {
                     tracing::error!("the bus stopped; the overlay takes no more keys");
+                    return;
+                }
+            },
+            asked = asks.recv() => match asked {
+                Some((ask, reply)) => {
+                    let opened = session.ask(ask).await;
+                    let answer = opened.as_ref().map(|_| ()).map_err(Clone::clone);
+                    to_surfaces = opened.ok();
+                    if reply.send(answer).is_err() {
+                        tracing::info!(?ask, "the dialog's caller left before its answer");
+                    }
+                    Vec::new()
+                }
+                None => {
+                    tracing::error!("the bus stopped; the overlay opens no more dialogs");
                     return;
                 }
             },

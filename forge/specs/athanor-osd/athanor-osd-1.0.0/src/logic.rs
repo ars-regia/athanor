@@ -80,10 +80,6 @@ pub enum Key {
     PlayPause,
     Next,
     Previous,
-    /// The dialogs of OD18, which the program opens beside the core (`crate::dialog`).
-    AskLogOut,
-    AskRestart,
-    AskPowerOff,
     /// Monitor identification (OD19), which the surfaces carry out (`crate::identify`).
     IdentifyOutputs,
     DismissOutputIdentifiers,
@@ -415,11 +411,7 @@ impl Core {
             Key::ToggleAirplane => return self.airplane(now),
             Key::ToggleTouchpad => return self.touchpad_key(),
             Key::PlayPause | Key::Next | Key::Previous => return self.media_key(key, now),
-            Key::AskLogOut
-            | Key::AskRestart
-            | Key::AskPowerOff
-            | Key::IdentifyOutputs
-            | Key::DismissOutputIdentifiers => return Vec::new(),
+            Key::IdentifyOutputs | Key::DismissOutputIdentifiers => return Vec::new(),
             _ => {}
         }
         if matches!(
@@ -502,9 +494,6 @@ impl Core {
             | Key::PlayPause
             | Key::Next
             | Key::Previous
-            | Key::AskLogOut
-            | Key::AskRestart
-            | Key::AskPowerOff
             | Key::IdentifyOutputs
             | Key::DismissOutputIdentifiers => return Vec::new(),
         };
