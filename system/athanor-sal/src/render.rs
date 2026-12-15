@@ -2297,7 +2297,8 @@ mod tests {
         let green = [10, 200, 30, 255].repeat(16 * 9);
         let picture = crate::icon::Image::from_rgba8(16, 9, green)?;
         let tile = ui.grid_picture(grid, "Wallpaper", picture, 64.0);
-        ui.grid_picture(grid, "Other", crate::icon::Image::from_rgba8(16, 9, [1, 2, 3, 255].repeat(16 * 9))?, 64.0);
+        let other = crate::icon::Image::from_rgba8(16, 9, [1, 2, 3, 255].repeat(16 * 9))?;
+        ui.grid_picture(grid, "Other", other, 64.0);
         ui.layout();
         let cell = ui.widget(ui.visible_children(tile)[0]).rect;
         // 16:9 in a 64 pixel square: 36 pixels high, centred, so 14 pixels of cell above it.
@@ -2306,14 +2307,16 @@ mod tests {
         ui.select_row(tile);
         let after = render(&mut ui, 1.0)?;
         let ink = ui.theme.text.0.to_vec();
-        assert_eq!(pixel(&after, c, top - 3.0), ink, "the ring hugs the image, 3 pixels off its top");
-        assert_ne!(pixel(&after, c, cell.y + 1.0), ink, "and not the square cell's edge, 14 pixels off");
-        assert_eq!(pixel(&after, c, top + 2.0), vec![10, 200, 30, 255], "the image");
+        let at = |y: f32| pixel(&after, c, y);
+        assert_eq!(at(top - 3.0), ink, "the ring hugs the image, 3 pixels off its top");
+        assert_ne!(at(cell.y + 1.0), ink, "and not the cell's edge, 14 pixels off");
+        assert_eq!(at(top + 2.0), vec![10, 200, 30, 255], "the image");
         Ok(())
     }
 
     #[test]
-    fn a_selected_swatch_is_ringed_in_the_text_colour_and_a_text_tile_is_not() -> Result<(), Error> {
+    fn a_selected_swatch_is_ringed_in_the_text_colour_and_a_text_tile_is_not() -> Result<(), Error>
+    {
         let mut ui = crate::Ui::new("Swatches", crate::Theme::default(), false);
         let grid = ui.grid(crate::Ui::ROOT, "Accents");
         let accent = ui.theme.accent;

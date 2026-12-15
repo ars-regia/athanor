@@ -9,8 +9,9 @@
 
 use athanor_sal::driver::Role;
 use athanor_sal::{
-    driver, Application, ArrangementText, CalendarText, Date, Event, IconTheme, Image, Kind, OutputRect,
-    Rgba, Shell, Side, SurfaceId, Theme, Time, TimeText, Ui, WidgetId, WindowButton, Wrap,
+    driver, Application, ArrangementText, CalendarText, Date, Event, IconTheme, Image, Kind,
+    OutputRect, Rgba, Shell, Side, SurfaceId, Theme, Time, TimeText, Ui, WidgetId, WindowButton,
+    Wrap,
 };
 use std::num::NonZeroU32;
 use std::process::ExitCode;
@@ -180,7 +181,8 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             for n in 1..=TILES {
                 ui.grid_tile(grid, &format!("{tile} {n}"), None, 0.0);
             }
-            // A swatch and a thumbnail among them (doc_settings.md SL8), the second selected, as GTK fills the selected tile in the accent.
+            // A swatch and a thumbnail among them (doc_settings.md SL8), the second selected,
+            // as GTK fills the selected tile in the accent.
             ui.grid_swatch(grid, t("swatch")?, Rgba::rgb(0x35, 0x84, 0xe4), SWATCH);
             let red = ui.grid_swatch(grid, t("swatch.other")?, Rgba::rgb(0xe0, 0x1b, 0x24), SWATCH);
             let picture = Image::from_rgba8(16, 9, thumbnail()).map_err(|e| e.to_string())?;
