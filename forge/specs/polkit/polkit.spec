@@ -5,9 +5,10 @@
 # session handling, and revalidates the administrator behind auth_admin_keep.
 #
 # Why: polkit 127 brings polkit-agent-helper.socket, a socket-activated helper that runs
-# as a system service and needs no setuid bit. The session's polkit agent (cosmic-osd)
-# runs under NoNewPrivileges=true and RestrictSUIDSGID=true, where the setuid
-# polkit-agent-helper-1 of 126 cannot run, so every password prompt failed (issue #144).
+# as a system service and needs no setuid bit. The session's polkit agent, cosmic-osd then and
+# athanor-polkit-agent since doc_lock_and_prompts.md LP18 step 5, runs under NoNewPrivileges=true
+# and RestrictSUIDSGID=true, where the setuid polkit-agent-helper-1 of 126 cannot run, so every
+# password prompt failed (issue #144).
 # libpolkit-agent 127 connects to /run/polkit/agent-helper.socket when it exists.
 #
 # Differences from Fedora's spec:
@@ -55,7 +56,7 @@
 Summary: An authorization framework
 Name: polkit
 Version: 128
-Release: 1.fc45.athanor1
+Release: 1.fc45.athanor2
 License: LGPL-2.0-or-later
 URL: https://github.com/polkit-org/polkit
 Source0: https://github.com/polkit-org/polkit/archive/refs/tags/%{version}.tar.gz#/polkit-%{version}.tar.gz
@@ -249,6 +250,11 @@ exit $fail
 %{_libdir}/girepository-1.0/*.typelib
 
 %changelog
+* Tue Dec 15 2026 Athanor Forge <forge@athanor.os> - 128-1.fc45.athanor2
+- The comment on the helper socket names athanor-polkit-agent, which replaced cosmic-osd as
+  the session's agent (doc_lock_and_prompts.md LP18 step 5); the sources and patches are
+  unchanged
+
 * Wed Oct 21 2026 Athanor Forge <forge@athanor.os> - 128-1.fc45.athanor1
 - Rebuild for the Fedora 45 base: the release takes the fc45 dist tag; the sources and patches
   are unchanged
