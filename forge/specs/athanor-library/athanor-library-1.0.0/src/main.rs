@@ -14,6 +14,7 @@ use athanor_layout::favorites;
 use athanor_layout::loader;
 use athanor_layout::user::write_target;
 use athanor_sal::driver;
+use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
@@ -160,7 +161,9 @@ fn main() -> glib::ExitCode {
         favorites_file,
         show: env::var("ATHANOR_LIBRARY_SHOW").ok(),
     };
-    match driver::run_with(ui::Library::new(options, client), glib) {
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    match driver::run_with_both(ui::Library::new(options, client), glib, watch) {
         Ok(()) => glib::ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the library stopped");

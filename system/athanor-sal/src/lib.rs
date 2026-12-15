@@ -32,7 +32,7 @@ mod wrap;
 pub use accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 pub use align::Align;
 pub use driver::{
-    run_with, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side, SurfaceId,
+    run_with, run_with_both, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side, SurfaceId,
 };
 pub use drop_down::DropDown;
 pub use icon::{IconTheme, Image, Symbolic, FALLBACK_ICON, MAX_IMAGE_SIDE};

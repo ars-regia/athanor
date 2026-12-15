@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use athanor_bar::start::{self, Prepared};
 use athanor_sal::driver;
+use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use wayland_client::Connection;
@@ -48,8 +49,10 @@ fn main() -> ExitCode {
             None
         }
     };
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
     let bar = ui::bar::Bar::new(source, favorites_file, first_session, client);
-    match driver::run_with(bar, glib) {
+    match driver::run_with_both(bar, glib, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the bar stopped");

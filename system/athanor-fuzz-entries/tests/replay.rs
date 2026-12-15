@@ -51,6 +51,7 @@ replay_tests! {
     "layout" trust_state => athanor_fuzz_entries::layout::trust_state;
     "sulphur" sulphur_protocol => athanor_fuzz_entries::sulphur::protocol;
     "auth" auth_protocol => athanor_fuzz_entries::auth::protocol;
+    "style" style_dconf => athanor_fuzz_entries::style::dconf;
 }
 
 /// A corpus directory or a `[[bin]]` without a line above is a target nobody replays.

@@ -525,12 +525,36 @@ pub fn run_with<S>(application: impl Application + 'static, source: S) -> Result
 where
     S: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
 {
+    run_on(application, |handle| insert(handle, source))
+}
+
+/// Runs `application` as [`run_with`] does, with two sources in the event loop, each inserted
+/// on its own: GLib's main context and `athanor-style`'s appearance watch, say.
+pub fn run_with_both<S, T>(
+    application: impl Application + 'static,
+    first: S,
+    second: T,
+) -> Result<(), Error>
+where
+    S: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
+    T: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
+{
     run_on(application, |handle| {
-        handle
-            .insert_source(source, |_, _, _| {})
-            .map(drop)
-            .map_err(|e| e.error.to_string().into())
+        insert(handle, first)?;
+        insert(handle, second)
     })
+}
+
+/// Inserts `source`, whose events need no callback: the application reads what it left in
+/// [`Application::turn`].
+fn insert<D, S>(handle: &LoopHandle<'static, D>, source: S) -> Result<(), Error>
+where
+    S: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
+{
+    handle
+        .insert_source(source, |_, _, _| {})
+        .map(drop)
+        .map_err(|e| e.error.to_string().into())
 }
 
 fn run_on(
@@ -4233,6 +4257,96 @@ use frames::Frames;
 mod tests {
     use super::*;
     use crate::widget::Priority;
+
+    use smithay_client_toolkit::reexports::calloop::{
+        self,
+        ping::{make_ping, PingError, PingSource},
+    };
+
+    /// A ping that records each dispatch, as a source of `run_with_both` would act on one.
+    struct Counted {
+        ping: PingSource,
+        dispatched: std::rc::Rc<std::cell::Cell<u32>>,
+    }
+
+    impl EventSource for Counted {
+        type Event = ();
+        type Metadata = ();
+        type Ret = ();
+        type Error = PingError;
+
+        fn process_events<F>(
+            &mut self,
+            readiness: calloop::Readiness,
+            token: calloop::Token,
+            _: F,
+        ) -> Result<calloop::PostAction, Self::Error>
+        where
+            F: FnMut((), &mut ()),
+        {
+            let dispatched = &self.dispatched;
+            self.ping.process_events(readiness, token, |(), &mut ()| {
+                dispatched.set(dispatched.get() + 1);
+            })
+        }
+
+        fn register(
+            &mut self,
+            poll: &mut calloop::Poll,
+            factory: &mut calloop::TokenFactory,
+        ) -> calloop::Result<()> {
+            self.ping.register(poll, factory)
+        }
+
+        fn reregister(
+            &mut self,
+            poll: &mut calloop::Poll,
+            factory: &mut calloop::TokenFactory,
+        ) -> calloop::Result<()> {
+            self.ping.reregister(poll, factory)
+        }
+
+        fn unregister(
+            &mut self,
+            poll: &mut calloop::Poll,
+        ) -> calloop::Result<()> {
+            self.ping.unregister(poll)
+        }
+    }
+
+    /// The two sources of `run_with_both` each reach the loop on their own: a wake-up of either
+    /// dispatches it, and the other is left alone.
+    #[test]
+    fn both_sources_are_dispatched_each_on_its_own() {
+        let mut event_loop: EventLoop<'static, ()> = EventLoop::try_new().expect("a loop");
+        let mut pings = Vec::new();
+        let mut counts = Vec::new();
+        for _ in 0..2 {
+            let (ping, source) = make_ping().expect("a ping");
+            let dispatched = std::rc::Rc::new(std::cell::Cell::new(0));
+            insert(
+                &event_loop.handle(),
+                Counted {
+                    ping: source,
+                    dispatched: dispatched.clone(),
+                },
+            )
+            .expect("inserted");
+            pings.push(ping);
+            counts.push(dispatched);
+        }
+        let turn = |event_loop: &mut EventLoop<'static, ()>| {
+            event_loop
+                .dispatch(Some(std::time::Duration::from_millis(100)), &mut ())
+                .expect("a turn");
+        };
+        pings[1].ping();
+        turn(&mut event_loop);
+        assert_eq!((counts[0].get(), counts[1].get()), (0, 1), "the second alone");
+        pings[0].ping();
+        turn(&mut event_loop);
+        assert_eq!((counts[0].get(), counts[1].get()), (1, 1), "then the first alone");
+    }
 
     /// A motion during a drag of an output draws the surface again, so that the output follows
     /// the pointer on screen; the drag raises no event until the release (doc_settings.md SL7).
