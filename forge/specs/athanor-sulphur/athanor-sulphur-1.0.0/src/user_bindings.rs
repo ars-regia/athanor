@@ -13,11 +13,13 @@
 //! or the screen reader, a binding by key code or with no key, a key name xkbcommon does not
 //! know, and an action the compositor does not carry out. A file refused whole changes nothing.
 
-use crate::bindings::{cosmic, on, protected, Action, Trigger, ALT, CTRL, DEFAULTS, SHIFT, SUPER};
+use crate::bindings::{on, protected, Action, Trigger, ALT, CTRL, DEFAULTS, SHIFT, SUPER};
 use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
-    CONTROL_CENTER, LAUNCHER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS,
-    SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    AIRPLANE, BRIGHTNESS_DOWN, BRIGHTNESS_UP, CONTROL_CENTER, CYCLE_KEYBOARD_BRIGHTNESS,
+    KEYBOARD_BRIGHTNESS_DOWN, KEYBOARD_BRIGHTNESS_UP, LAUNCHER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE,
+    NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    VOLUME_DOWN, VOLUME_UP,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -70,32 +72,35 @@ impl UserBindings {
 /// command of the user's.
 const SYSTEMS: &[(&str, Option<Action>)] = &[
     ("app_library", Some(Action::Call(&LIBRARY))),
-    (
-        "brightness_down",
-        Some(Action::Call(&cosmic::BRIGHTNESS_DOWN)),
-    ),
-    ("brightness_up", Some(Action::Call(&cosmic::BRIGHTNESS_UP))),
+    ("brightness_down", Some(Action::Call(&BRIGHTNESS_DOWN))),
+    ("brightness_up", Some(Action::Call(&BRIGHTNESS_UP))),
     ("display_toggle", None),
     ("home_folder", None),
     ("input_source_switch", Some(Action::NextGroup)),
-    ("keyboard_brightness_down", None),
-    ("keyboard_brightness_up", None),
+    (
+        "keyboard_brightness_down",
+        Some(Action::Call(&KEYBOARD_BRIGHTNESS_DOWN)),
+    ),
+    (
+        "keyboard_brightness_up",
+        Some(Action::Call(&KEYBOARD_BRIGHTNESS_UP)),
+    ),
     ("launcher", Some(Action::Call(&LAUNCHER))),
     ("lock_screen", Some(Action::Lock)),
-    ("log_out", Some(Action::Run(&LOG_OUT))),
-    ("mute", Some(Action::Run(&MUTE))),
-    ("mute_mic", Some(Action::Run(&MIC_MUTE))),
-    ("play_pause", Some(Action::Run(&PLAY_PAUSE))),
-    ("play_next", Some(Action::Run(&NEXT))),
-    ("play_prev", Some(Action::Run(&PREVIOUS))),
-    ("power_off", Some(Action::Run(&POWER_OFF))),
+    ("log_out", Some(Action::Call(&LOG_OUT))),
+    ("mute", Some(Action::Call(&MUTE))),
+    ("mute_mic", Some(Action::Call(&MIC_MUTE))),
+    ("play_pause", Some(Action::Call(&PLAY_PAUSE))),
+    ("play_next", Some(Action::Call(&NEXT))),
+    ("play_prev", Some(Action::Call(&PREVIOUS))),
+    ("power_off", Some(Action::Call(&POWER_OFF))),
     ("screen_reader", Some(Action::Run(&SCREEN_READER))),
     ("screenshot", None),
     ("suspend", None),
     ("terminal", None),
     ("touchpad_toggle", Some(Action::TouchpadToggle)),
-    ("volume_lower", Some(Action::Call(&cosmic::VOLUME_DOWN))),
-    ("volume_raise", Some(Action::Call(&cosmic::VOLUME_UP))),
+    ("volume_lower", Some(Action::Call(&VOLUME_DOWN))),
+    ("volume_raise", Some(Action::Call(&VOLUME_UP))),
     ("web_browser", None),
     ("window_switcher", Some(Action::Call(&SWITCHER_NEXT))),
     (
@@ -221,6 +226,8 @@ fn row(
         "reveal" => Action::Reveal,
         "focus_cycle" => Action::FocusCycle,
         "control_center" => Action::Call(&CONTROL_CENTER),
+        "cycle_keyboard_brightness" => Action::Call(&CYCLE_KEYBOARD_BRIGHTNESS),
+        "toggle_airplane" => Action::Call(&AIRPLANE),
         "spawn" => {
             let line = table
                 .get("command")

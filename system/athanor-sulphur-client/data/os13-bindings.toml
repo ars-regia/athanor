@@ -134,6 +134,28 @@ action = "system"
 system = "brightness_down"
 
 [[binding]]
+keys = "XF86KbdBrightnessUp"
+action = "system"
+system = "keyboard_brightness_up"
+
+[[binding]]
+keys = "XF86KbdBrightnessDown"
+action = "system"
+system = "keyboard_brightness_down"
+
+[[binding]]
+keys = "XF86KbdLightOnOff"
+action = "cycle_keyboard_brightness"
+
+[[binding]]
+keys = "XF86WLAN"
+action = "toggle_airplane"
+
+[[binding]]
+keys = "XF86RFKill"
+action = "toggle_airplane"
+
+[[binding]]
 keys = "Super+Alt+s"
 action = "system"
 system = "screen_reader"

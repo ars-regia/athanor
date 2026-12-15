@@ -89,74 +89,51 @@ pub(crate) struct Command {
     pub coalesce: bool,
 }
 
-/// `XF86AudioMute`, as cosmic-comp's session runs it (`defaults:117`), until `ToggleMute`
-/// (doc_osd.md OD3).
-pub(crate) const MUTE: Command = Command {
-    name: "mute",
-    argv: &[
-        "/usr/bin/wpctl",
-        "set-mute",
-        "@DEFAULT_AUDIO_SINK@",
-        "toggle",
-    ],
-    while_locked: true,
-    coalesce: true,
-};
+/// A method of `os.athanor.Osd1`, which carries the key out and shows it (doc_osd.md OD3, OD4);
+/// the bus starts athanor-osd through its service file when it is down. Each row keeps the
+/// `while_locked` and `coalesce` of the row it replaced: a step is never coalesced, so five
+/// presses are five steps (OD6).
+const fn osd(method: &'static str, while_locked: bool, coalesce: bool) -> Call {
+    Call {
+        destination: "os.athanor.Osd1",
+        path: "/os/athanor/Osd1",
+        interface: "os.athanor.Osd1",
+        method,
+        while_locked,
+        coalesce,
+    }
+}
 
-/// `XF86AudioMicMute` (`defaults:118`), until `ToggleMicMute`.
-pub(crate) const MIC_MUTE: Command = Command {
-    name: "mic-mute",
-    argv: &[
-        "/usr/bin/wpctl",
-        "set-mute",
-        "@DEFAULT_AUDIO_SOURCE@",
-        "toggle",
-    ],
-    while_locked: false,
-    coalesce: true,
-};
-
-/// `XF86AudioPlay` (`defaults:121`), until `PlayPause` (OD3).
-pub(crate) const PLAY_PAUSE: Command = Command {
-    name: "play-pause",
-    argv: &["/usr/bin/playerctl", "play-pause"],
-    while_locked: false,
-    coalesce: true,
-};
-
-/// `XF86AudioNext` (`defaults:122`), until `Next` (OD3).
-pub(crate) const NEXT: Command = Command {
-    name: "next",
-    argv: &["/usr/bin/playerctl", "next"],
-    while_locked: false,
-    coalesce: false,
-};
-
-/// `XF86AudioPrev` (`defaults:123`), until `Previous` (OD3).
-pub(crate) const PREVIOUS: Command = Command {
-    name: "previous",
-    argv: &["/usr/bin/playerctl", "previous"],
-    while_locked: false,
-    coalesce: false,
-};
-
-/// Super+Shift+Escape: cosmic-osd's log-out dialog (`defaults:3`), until
-/// `os.athanor.Osd1.AskLogOut` (OD3, OD15).
-pub(crate) const LOG_OUT: Command = Command {
-    name: "log-out",
-    argv: &["/usr/bin/cosmic-osd", "log-out"],
-    while_locked: false,
-    coalesce: true,
-};
-
-/// `XF86PowerOff`: cosmic-osd's power dialog, as cosmic-comp's `system_actions` runs it
-/// (`defaults:124`), until `AskPowerOff` (OD3).
-pub(crate) const POWER_OFF: Command = Command {
-    name: "power-off",
-    argv: &["/usr/bin/cosmic-osd", "shutdown"],
-    while_locked: false,
-    coalesce: true,
-};
+/// `XF86AudioRaiseVolume`; also while locked (doc_lock_and_prompts.md section 1).
+pub(crate) const VOLUME_UP: Call = osd("VolumeUp", true, false);
+/// `XF86AudioLowerVolume`; also while locked.
+pub(crate) const VOLUME_DOWN: Call = osd("VolumeDown", true, false);
+/// `XF86MonBrightnessUp`; also while locked.
+pub(crate) const BRIGHTNESS_UP: Call = osd("BrightnessUp", true, false);
+/// `XF86MonBrightnessDown`; also while locked.
+pub(crate) const BRIGHTNESS_DOWN: Call = osd("BrightnessDown", true, false);
+/// `XF86AudioMute`; also while locked.
+pub(crate) const MUTE: Call = osd("ToggleMute", true, true);
+/// `XF86AudioMicMute`.
+pub(crate) const MIC_MUTE: Call = osd("ToggleMicMute", false, true);
+/// `XF86AudioPlay`.
+pub(crate) const PLAY_PAUSE: Call = osd("PlayPause", false, true);
+/// `XF86AudioNext`: a step.
+pub(crate) const NEXT: Call = osd("Next", false, false);
+/// `XF86AudioPrev`: a step.
+pub(crate) const PREVIOUS: Call = osd("Previous", false, false);
+/// Super+Shift+Escape: the log-out dialog (OD18).
+pub(crate) const LOG_OUT: Call = osd("AskLogOut", false, true);
+/// `XF86PowerOff`: the shut-down dialog (OD18).
+pub(crate) const POWER_OFF: Call = osd("AskPowerOff", false, true);
+/// `XF86KbdBrightnessUp`, a new row of OD3: a step.
+pub(crate) const KEYBOARD_BRIGHTNESS_UP: Call = osd("KeyboardBrightnessUp", false, false);
+/// `XF86KbdBrightnessDown`: a step.
+pub(crate) const KEYBOARD_BRIGHTNESS_DOWN: Call = osd("KeyboardBrightnessDown", false, false);
+/// `XF86KbdLightOnOff`: the keyboard backlight's next level.
+pub(crate) const CYCLE_KEYBOARD_BRIGHTNESS: Call = osd("CycleKeyboardBrightness", false, true);
+/// `XF86WLAN` and `XF86RFKill`: airplane mode.
+pub(crate) const AIRPLANE: Call = osd("ToggleAirplane", false, true);
 
 /// Super+Alt+S: `athanor-a11y toggle screen-reader` flips the screen reader's key, which
 /// `athanor-a11y watch` follows (doc_accessibility.md AX3); a toggle, so a press repeated while
@@ -539,11 +516,11 @@ mod tests {
     fn the_epoch_is_read_after_the_connection_is_opened() {
         assert_eq!(
             worked(
-                vec![at(Job::Run(&LOG_OUT), 0), at(Job::Run(&MUTE), 0)],
+                vec![at(Job::Call(&LOG_OUT), 0), at(Job::Call(&MUTE), 0)],
                 0,
                 Some(CONNECT)
             ),
-            ["mute"],
+            ["ToggleMute"],
             "a lock that starts while the bus connects drops the log-out"
         );
     }
@@ -562,9 +539,9 @@ mod tests {
 
     #[test]
     fn a_repeat_from_another_lock_epoch_is_not_coalesced() {
-        let mute = |epoch| at(Job::Run(&MUTE), epoch);
-        assert_eq!(worked(vec![mute(0), mute(1)], 1, None), ["mute", "mute"]);
-        assert_eq!(worked(vec![mute(1), mute(1)], 1, None), ["mute"]);
+        let mute = |epoch| at(Job::Call(&MUTE), epoch);
+        assert_eq!(worked(vec![mute(0), mute(1)], 1, None), ["ToggleMute", "ToggleMute"]);
+        assert_eq!(worked(vec![mute(1), mute(1)], 1, None), ["ToggleMute"]);
     }
 
     #[test]
@@ -594,6 +571,53 @@ mod tests {
             ),
         ] {
             assert!(source.contains(&command), "{call:?}: {command}");
+        }
+    }
+
+    /// The keys' calls of `os.athanor.Osd1` name what athanor-osd serves (doc_osd.md OD3, OD4):
+    /// its name, path and interface, and a method for each.
+    #[test]
+    fn the_osd_calls_are_its_programs() {
+        let osd = include_str!("../../../athanor-osd/athanor-osd-1.0.0/src/bus.rs");
+        let calls = [
+            (&VOLUME_UP, "volume_up"),
+            (&VOLUME_DOWN, "volume_down"),
+            (&BRIGHTNESS_UP, "brightness_up"),
+            (&BRIGHTNESS_DOWN, "brightness_down"),
+            (&MUTE, "toggle_mute"),
+            (&MIC_MUTE, "toggle_mic_mute"),
+            (&PLAY_PAUSE, "play_pause"),
+            (&NEXT, "next"),
+            (&PREVIOUS, "previous"),
+            (&LOG_OUT, "ask_log_out"),
+            (&POWER_OFF, "ask_power_off"),
+            (&KEYBOARD_BRIGHTNESS_UP, "keyboard_brightness_up"),
+            (&KEYBOARD_BRIGHTNESS_DOWN, "keyboard_brightness_down"),
+            (&CYCLE_KEYBOARD_BRIGHTNESS, "cycle_keyboard_brightness"),
+            (&AIRPLANE, "toggle_airplane"),
+        ];
+        for (call, function) in calls {
+            for needle in [
+                format!("NAME: &str = \"{}\"", call.destination),
+                format!("PATH: &str = \"{}\"", call.path),
+                format!("#[interface(name = \"{}\")]", call.interface),
+                format!("fn {function}(&mut self"),
+            ] {
+                assert!(osd.contains(&needle), "{call:?}: {needle}");
+            }
+            let snake: String = call
+                .method
+                .chars()
+                .enumerate()
+                .flat_map(|(at, c)| {
+                    let lower = c.to_ascii_lowercase();
+                    (c.is_ascii_uppercase() && at > 0)
+                        .then_some('_')
+                        .into_iter()
+                        .chain(std::iter::once(lower))
+                })
+                .collect();
+            assert_eq!(snake, function, "{call:?}: zbus names the method from the function");
         }
     }
 
@@ -661,13 +685,13 @@ mod tests {
                 vec![
                     at(Job::Call(&LAUNCHER), 0),
                     at(Job::Call(&LIBRARY), 0),
-                    at(Job::Run(&MUTE), 0),
+                    at(Job::Call(&MUTE), 0),
                     at(Job::Call(&CONTROL_CENTER), 1),
                 ],
                 1,
                 None
             ),
-            ["mute", "Toggle"],
+            ["ToggleMute", "Toggle"],
             "the Shows asked before the lock are not sent after it"
         );
         // A log-out queued behind a slow Show(), then Super+Escape: the session locks while
@@ -676,13 +700,13 @@ mod tests {
             worked(
                 vec![
                     at(Job::Call(&LAUNCHER), 0),
-                    at(Job::Run(&LOG_OUT), 0),
-                    at(Job::Run(&MUTE), 0),
+                    at(Job::Call(&LOG_OUT), 0),
+                    at(Job::Call(&MUTE), 0),
                 ],
                 0,
                 Some("Show")
             ),
-            ["Show", "mute"]
+            ["Show", "ToggleMute"]
         );
     }
 
@@ -703,21 +727,27 @@ mod tests {
             ["Show", "Toggle", "Show"],
             "Show, Toggle, Show: the third Show is still sent"
         );
-        let next = || at(Job::Run(&NEXT), 0);
+        let next = || at(Job::Call(&NEXT), 0);
         assert_eq!(
             worked(vec![next(), next(), next()], 0, None),
-            ["next", "next", "next"],
-            "a step is run every time"
+            ["Next", "Next", "Next"],
+            "a step is sent every time"
         );
-        let mute = || at(Job::Run(&MUTE), 0);
+        let mute = || at(Job::Call(&MUTE), 0);
         assert_eq!(
             worked(
-                vec![mute(), mute(), at(Job::Run(&NEXT), 0), mute()],
+                vec![mute(), mute(), at(Job::Call(&NEXT), 0), mute()],
                 0,
                 None
             ),
-            ["mute", "next", "mute"],
-            "a toggle's repeat is dropped, as a call's"
+            ["ToggleMute", "Next", "ToggleMute"],
+            "a toggle's repeat is dropped"
+        );
+        let reader = || at(Job::Run(&SCREEN_READER), 0);
+        assert_eq!(
+            worked(vec![reader(), reader()], 0, None),
+            ["screen-reader"],
+            "a command's repeat is dropped, as a call's"
         );
     }
 
@@ -752,49 +782,39 @@ mod tests {
 
     #[test]
     fn the_properties_run_the_vector_without_a_shell() {
-        for command in [
-            &MUTE,
-            &MIC_MUTE,
-            &PLAY_PAUSE,
-            &NEXT,
-            &PREVIOUS,
-            &LOG_OUT,
-            &POWER_OFF,
-            &SCREEN_READER,
-        ] {
-            assert!(
-                command
-                    .argv
-                    .first()
-                    .is_some_and(|program| program.starts_with('/')),
-                "{command:?} runs an absolute path"
-            );
-            assert!(
-                command
-                    .name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'-'),
-                "{command:?}: a name of a unit's component"
-            );
-            let properties = transient_properties(command.argv);
-            let argv: Vec<String> = command.argv.iter().map(|arg| arg.to_string()).collect();
-            assert_eq!(
-                properties,
-                [
-                    (
-                        "ExecStart",
-                        Variant::from(vec![(argv[0].clone(), argv.clone(), false)])
-                    ),
-                    ("Type", Variant::from("exec")),
-                    ("NoNewPrivileges", Variant::from(true)),
-                    ("CollectMode", Variant::from("inactive-or-failed")),
-                    ("Slice", Variant::from("app.slice")),
-                ]
-            );
-            assert!(
-                !format!("{properties:?}").contains("/bin/sh"),
-                "{command:?}: no shell"
-            );
-        }
+        let command = &SCREEN_READER;
+        assert!(
+            command
+                .argv
+                .first()
+                .is_some_and(|program| program.starts_with('/')),
+            "{command:?} runs an absolute path"
+        );
+        assert!(
+            command
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'-'),
+            "{command:?}: a name of a unit's component"
+        );
+        let properties = transient_properties(command.argv);
+        let argv: Vec<String> = command.argv.iter().map(|arg| arg.to_string()).collect();
+        assert_eq!(
+            properties,
+            [
+                (
+                    "ExecStart",
+                    Variant::from(vec![(argv[0].clone(), argv.clone(), false)])
+                ),
+                ("Type", Variant::from("exec")),
+                ("NoNewPrivileges", Variant::from(true)),
+                ("CollectMode", Variant::from("inactive-or-failed")),
+                ("Slice", Variant::from("app.slice")),
+            ]
+        );
+        assert!(
+            !format!("{properties:?}").contains("/bin/sh"),
+            "{command:?}: no shell"
+        );
     }
 }

@@ -274,10 +274,10 @@ fn bindings_toml_is_followed_live() {
         &mut locker,
         &mut run,
         &[KEY_MUTE],
-        Some(Action::Run(&MUTE)),
+        Some(Action::Call(&MUTE)),
         "locked, mute",
     );
-    assert_eq!(job(), Some(Job::Run(&MUTE)), "the default, not the user's command");
+    assert_eq!(job(), Some(Job::Call(&MUTE)), "the default, not the user's command");
     reaches(&mut locker, &mut run, &super_t, "locked, Super+t");
     assert_eq!(job(), None);
 
