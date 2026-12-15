@@ -1737,9 +1737,9 @@ atspi)
     bar-modules)
         # 12 interactive widgets under float with every fixture: the 8 of `bar`, and audio,
         # Bluetooth, network and battery. The fixtures start first, so the settle is longer.
-        # Under athanor-sulphur 10: as in `bar`, workspaces and applications are hidden.
+        # Under athanor-sulphur 11: as in `bar`, workspaces is hidden.
         widgets=12
-        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=10; fi
+        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=11; fi
         stage_greeter_icons
         seed_bar "$out/seed-atspi-bar-modules" float top visible light
         atspi_variant "$out/seed-atspi-bar-modules"
@@ -1754,8 +1754,8 @@ atspi)
         # 8 interactive widgets under float: workspaces, applications, clock, input source,
         # accessibility, tiling, power, the shield. Under athanor-sulphur the bar runs as its
         # unit, or the compositor closes its surface on the top layer (OS4, C1 task 7), and shows
-        # 6: tiling through athanor_workspace_tiling_v1, and decision 28 of doc_own_stack.md
-        # hides workspaces (#835) and applications (#836). bar-<popover>, any bar surface of
+        # 7: tiling through athanor_workspace_tiling_v1, and decision 28 of doc_own_stack.md
+        # hides workspaces (#835). bar-<popover>, any bar surface of
         # capture_bar's but bar-popups, opens that popover in bar_scene's scene, whose tree the
         # Orca walk of `bar` never reaches; at least the same widgets, and the popover's. The
         # clock's is bar-calendar.
@@ -1769,7 +1769,7 @@ atspi)
         esac
         if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
             require athanor-sulphur build-compositor
-            unit=--unit widgets=6 own=(--own-compositor "$preset" - "${3:-en}")
+            unit=--unit widgets=7 own=(--own-compositor "$preset" - "${3:-en}")
         fi
         opened=()
         if [ -n "$open" ]; then opened=(ATHANOR_BAR_OPEN="$open"); fi
@@ -1790,12 +1790,12 @@ atspi)
         ;;
     dock)
         # 4 interactive widgets under float: launcher, workspaces, the pinned COSMIC
-        # Settings of the seed, applications. Under athanor-sulphur 2: decision 28 hides
-        # workspaces (#835) and applications (#836). The reference, athanor-sal's dock under
+        # Settings of the seed, applications. Under athanor-sulphur 3: decision 28 hides
+        # workspaces (#835). The reference, athanor-sal's dock under
         # cosmic-comp, holds all the GTK dock's held (dock plan task 7); to record it again,
         # copy <out>/atspi-dock[-it].json of a cosmic-comp run into golden/atspi/.
         transcript=atspi-dock${3:+-$3}.json widgets=4 own=()
-        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=2 own=(--own-compositor - visible "${3:-en}"); fi
+        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=3 own=(--own-compositor - visible "${3:-en}"); fi
         seed_bar "$out/seed-atspi-dock" float top visible light
         atspi_variant "$out/seed-atspi-dock"
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-dock \
@@ -2088,7 +2088,7 @@ orca)
         ;;
     dock)
         # The reference is athanor-sal's dock under athanor-sulphur less Orca's key echoes, which
-        # holds all the GTK dock's transcript held but the two buttons decision 28 hides (dock
+        # holds all the GTK dock's transcript held but the button decision 28 hides (dock
         # plan task 7); cosmic-comp 1.11 does not
         # speak the dock's Shift+F10 menu, so the walk runs under athanor-sulphur only.
         if [ -z "$unit" ]; then
@@ -2097,15 +2097,15 @@ orca)
         fi
         # orca_dock.py runs the test window and a minimised second app, then starts the dock
         # again. A layer surface takes the keyboard on a click or on Ctrl+Alt+Tab (AX7), not
-        # when it maps, so the walk starts with that key. The dock shows four buttons (Workspaces
-        # and Applications are hidden, decision 28, and the reference holds neither): Tab*6 goes
+        # when it maps, so the walk starts with that key. The dock shows five buttons (Workspaces
+        # is hidden, decision 28, and the reference does not hold it): Tab*7 goes
         # round to the test window, whose menu Shift+F10 opens, the arrows walk, and Escape
         # closes, and orca_dock.py fails the walk unless the first button Orca says after Escape
         # is the one whose menu closed (AX7). KP_Enter, "where am I", is Orca's own command,
         # which reaches Orca through the keyboard monitor; orca_dock.py fails the walk when Orca
         # does not answer.
         seed_bar "$out/seed-orca-dock" float top visible light
-        walk=(ctrl+alt+Tab Tab*6 KP_Enter shift+F10 Down*4 Escape)
+        walk=(ctrl+alt+Tab Tab*7 KP_Enter shift+F10 Down*4 Escape)
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-dock \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_dock.py athanor-dock /out/$transcript ${walk[*]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-dock -- \
@@ -2115,10 +2115,9 @@ orca)
     bar)
         # Eight modules under float, one button each: Workspaces, Applications, Clock, Input
         # source, Accessibility, Tiling, Power, the Shield (as `atspi bar`; under athanor-sulphur
-        # decision 28 hides Workspaces and Applications, exempt through `own`). Under cosmic-comp
-        # the seven Tabs go from the first to the eighth. Under athanor-sulphur Ctrl+Alt+Tab
-        # reaches the Clock and the seven Tabs go round the six buttons left, Input source among
-        # them.
+        # decision 28 hides Workspaces, exempt through `own`). Under cosmic-comp the seven Tabs go
+        # from the first to the eighth. Under athanor-sulphur Ctrl+Alt+Tab reaches Applications and
+        # the seven Tabs go round the seven buttons left, Input source among them.
         stage_greeter_icons
         seed_bar "$out/seed-orca-bar" float top visible light
         walk=(Tab*7)

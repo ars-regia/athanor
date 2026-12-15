@@ -496,11 +496,13 @@ pub const FILE: &str = "bindings.toml";
 const OS13: &str = include_str!("../data/os13-bindings.toml");
 
 /// `OS13` read: the default bindings and Athanor's COSMIC bindings, each checked, the
-/// protected keys and Athanor's COSMIC system actions. `defaults` is the compositor's alone.
+/// protected keys, the system actions with a default on no row, and Athanor's COSMIC system
+/// actions. `defaults` is the compositor's alone.
 struct Os13 {
     bindings: Vec<Table>,
     defaults: Vec<Table>,
     protected: Vec<String>,
+    keyless: Vec<String>,
     systems: Table,
 }
 
@@ -528,16 +530,23 @@ fn os13() -> Os13 {
             .map(|key| key.as_str().ok_or("a protected key that is not a string".to_owned()))
             .map(|key| key.and_then(grammar::keys))
             .collect::<Result<_, _>>()?;
+        let keyless = table
+            .get("keyless_systems")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|name| name.as_str().map(str::to_owned).ok_or("a keyless system that is not a string".to_owned()))
+            .collect::<Result<_, _>>()?;
         let systems = cosmic
             .and_then(|c| c.get("system_actions"))
             .and_then(Value::as_table)
             .cloned()
             .unwrap_or_default();
-        Ok(Os13 { bindings, defaults, protected, systems })
+        Ok(Os13 { bindings, defaults, protected, keyless, systems })
     };
     read().unwrap_or_else(|reason| {
         tracing::error!("the compiled-in defaults of {FILE} do not read: {reason}");
-        Os13 { bindings: Vec::new(), defaults: Vec::new(), protected: Vec::new(), systems: Table::new() }
+        Os13 { bindings: Vec::new(), defaults: Vec::new(), protected: Vec::new(), keyless: Vec::new(), systems: Table::new() }
     })
 }
 
@@ -590,9 +599,9 @@ pub struct Listing {
 /// user bound or disabled is not listed. Skipped, each alone and logged: a key the file does not
 /// know, a field a binding does not know, a binding the grammar refuses, by key code, with no
 /// key or on a protected key, a `focus` inwards or outwards, a `system` action with neither a
-/// default (OS13 binds every one that has) nor the user's command, and the lock's or the screen
-/// reader's command or a name that is not a system action. A file `Store::read` refuses is an
-/// error and lists nothing.
+/// default (OS13 binds every one that has, on a row or keyless) nor the user's command, and
+/// the lock's or the screen reader's command or a name that is not a system action. A file
+/// `Store::read` refuses is an error and lists nothing.
 // shortcut: a key name xkbcommon does not know, and an action of COSMIC's that Sulphur does not
 // carry out (`maximize`, `orientation` and the like), are listed while the compositor skips
 // them: the client links no xkbcommon and holds no list of Sulphur's actions. Upgrade if
@@ -671,7 +680,8 @@ fn listed(entry: &Value, os13: &Os13, commands: &[(String, String)]) -> Result<T
         return Err(format!("{keys}: focus in or out is not carried out by the compositor"));
     }
     if let (Some("system"), Some(system)) = (text("action"), text("system")) {
-        let defaulted = os13.defaults.iter().any(|default| default.get("system").and_then(Value::as_str) == Some(system));
+        let defaulted = os13.defaults.iter().any(|default| default.get("system").and_then(Value::as_str) == Some(system))
+            || os13.keyless.iter().any(|name| name == system);
         if !defaulted && !commands.iter().any(|(name, _)| name == system) {
             return Err(format!("{keys}: {system} has no command"));
         }
@@ -855,7 +865,10 @@ pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Resul
                 Some(system) => grammar::command(&line).map(|()| system),
             };
             match checked {
-                Ok(system) if os13.systems.get(system).and_then(Value::as_str) == Some(&line) => {}
+                Ok(system)
+                    if os13.systems.get(system).and_then(Value::as_array).is_some_and(|ours| {
+                        ours.iter().any(|command| command.as_str() == Some(line.as_str()))
+                    }) => {}
                 Ok(system) => {
                     commands.insert(system.to_owned(), Value::String(line));
                 }
@@ -1249,6 +1262,22 @@ mod tests {
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
+    /// A user's key for the launcher, whose default is Super alone and no row, is listed
+    /// without a command, as the compositor carries it out; one for a system action with no
+    /// default is not.
+    #[test]
+    fn list_a_users_key_for_the_launcher() {
+        let (dir, store) = listed_store(
+            "list-launcher",
+            "schema = 1\n[[binding]]\nkeys = \"Super+y\"\naction = \"system\"\nsystem = \"launcher\"\n\
+             [[binding]]\nkeys = \"Super+u\"\naction = \"system\"\nsystem = \"terminal\"\n",
+        );
+        let listing = list(&store).expect("list");
+        assert!(find(&listing, "Super+y").is_some_and(|listed| listed.origin == Origin::User));
+        assert!(find(&listing, "Super+u").is_none(), "the terminal has no command");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
     /// A file that does not parse, has a newer schema, is too large or is not a regular file is
     /// refused whole, as `Store::read` refuses it.
     #[test]
@@ -1372,13 +1401,19 @@ mod store_tests {
     }
 
     /// The compiled-in copy reads whole: 83 defaults and Athanor's Super+C, eight protected
-    /// keys, the launcher's command.
+    /// keys, the launcher's command and COSMIC's stock ones for the launcher and the library.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
         assert_eq!(os13.bindings.len(), 84);
         assert_eq!(os13.protected.len(), 8);
-        assert!(os13.systems.contains_key("launcher"));
+        assert_eq!(os13.keyless, ["launcher"]);
+        let ours = |system: &str| -> Vec<&str> {
+            os13.systems[system].as_array().expect("a list").iter().filter_map(Value::as_str).collect()
+        };
+        assert_eq!(ours("launcher").len(), 2);
+        assert_eq!(ours("launcher")[1], "cosmic-launcher");
+        assert_eq!(ours("app_library"), ["cosmic-app-library"]);
     }
 
     /// A binding replaces the user's on the same keys, in any spelling, and keeps every other
@@ -1466,7 +1501,8 @@ mod store_tests {
     }
 
     /// The import takes every entry that reads, and drops one equal to a default, Athanor's
-    /// own writes, a protected key, the lock's command and an entry it cannot read.
+    /// own writes, COSMIC's stock command for the library, a protected key, the lock's command
+    /// and an entry it cannot read.
     #[test]
     fn the_import_takes_the_users_entries_alone() {
         let dir = scratch("bindings-import");
@@ -1482,6 +1518,7 @@ mod store_tests {
         let systems = r#"{
             Terminal: "kitty",
             LockScreen: "true",
+            AppLibrary: "cosmic-app-library",
             Launcher: "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
             Rocket: "boom",
         }"#;
@@ -1517,6 +1554,10 @@ mod store_tests {
         let defaults = cosmic(&dir, Some("{ (modifiers: [Super], key: \"q\"): Close }"), None);
         assert_eq!(import(&locked, Some(&defaults)).expect("defaults only"), "imported");
         assert!(!store.dir().join(FILE).exists(), "nothing to write");
+        // COSMIC's stock launcher is not the user's command: Super alone keeps the launcher.
+        let stock = cosmic(&dir, None, Some("{ Launcher: \"cosmic-launcher\" }"));
+        assert_eq!(import(&locked, Some(&stock)).expect("stock launcher"), "imported");
+        assert!(!store.dir().join(FILE).exists(), "no command for the launcher");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 

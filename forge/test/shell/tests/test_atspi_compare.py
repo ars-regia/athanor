@@ -674,7 +674,7 @@ class HiddenTest(unittest.TestCase):
         return reference, [n for n in reference if n["name"] not in exempt], exempt
 
     def test_the_dock_without_the_controls_decision_28_hides_passes_with_their_exemptions(self):
-        for lang, names in (("en", ["Workspaces", "Applications"]), ("it", ["Spazi di lavoro", "Applicazioni"])):
+        for lang, names in (("en", ["Workspaces"]), ("it", ["Spazi di lavoro"])):
             reference, transcript, exempt = self.dock(lang)
             self.assertEqual(sorted(exempt), sorted(names))
             self.assertEqual(
@@ -703,7 +703,6 @@ class HiddenTest(unittest.TestCase):
             compare.compare(reference, reference, exempt)[1],
             [
                 "button 'Workspaces': present, but exempt: decision 28 hides the dock's workspaces button (#835)",
-                "button 'Applications': present, but exempt: decision 28 hides the dock's application library button (#836)",
             ],
         )
 
@@ -711,10 +710,7 @@ class HiddenTest(unittest.TestCase):
         exempt = gr.exemptions("float", "-", "en")
         self.assertEqual(
             compare.compare(REFERENCE, REFERENCE, exempt)[1],
-            [
-                "exemption 'Applications' names no element of the reference",
-                "exemption 'Workspaces' names no element of the reference",
-            ],
+            ["exemption 'Workspaces' names no element of the reference"],
         )
 
 

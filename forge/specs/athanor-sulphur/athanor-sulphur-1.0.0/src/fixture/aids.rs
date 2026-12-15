@@ -8,10 +8,10 @@ use super::{
     chord, focused_window, key, lock_session, sent_to, write_xkb, xkb_file, Local, Running,
     VirtualKeyboard, FIXTURE_ALLOW_LIST, HEIGHT, SWAPPED_KEYMAP, WIDTH,
 };
-use crate::aids::{Aid, InvalidDelay, Notice, SHIFT};
+use crate::aids::{Aid, InvalidDelay, Notice, CONTROL, SHIFT, SUPER};
 use crate::bindings::Action;
 use crate::identity::AllowList;
-use crate::session_calls::LAUNCHER;
+use crate::session_calls::{LAUNCHER, LIBRARY};
 use smithay::backend::input::{ButtonState, InputTime, TabletToolTipState};
 use smithay::reexports::wayland_server::Resource;
 use std::sync::{Arc, Mutex};
@@ -228,10 +228,9 @@ fn ax11_bounce_keys_reject_a_press_within_the_delay() {
     run.stop();
 }
 
-/// Sticky keys take the launcher's key as well: Super tapped, then A, shows it once, which is
-/// the way to the launcher while Super alone latches (AX11).
+/// Sticky keys take the library's key as well: Super tapped, then A, shows it once (LA12, AX11).
 #[test]
-fn ax11_super_then_a_shows_the_launcher() {
+fn ax11_super_then_a_shows_the_library() {
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     run.state.set_sticky_keys(true, false);
@@ -241,10 +240,123 @@ fn ax11_super_then_a_shows_the_launcher() {
     let (pressed, _) = sent_to(&mut window, &mut run, &[KEY_A]);
     assert_eq!(
         run.state.fired,
-        [Action::Call(&LAUNCHER)],
+        [Action::Call(&LIBRARY)],
         "the latched Super takes A, once"
     );
     assert_eq!(pressed, Vec::<u32>::new(), "which the client is not sent");
+    run.stop();
+}
+
+/// Super tapped twice shows the launcher once and is let go, never locked; Ctrl still latches,
+/// locks and is let go (the maintainer's decision of 2026-12-14, AX11).
+#[test]
+fn ax11_super_twice_shows_the_launcher() {
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    run.state.set_sticky_keys(true, false);
+    tap(&mut run, KEY_LEFTMETA);
+    window.roundtrip(&mut run);
+    assert_eq!(run.state.fired, [], "Super tapped latches, no launcher");
+    assert_eq!(told(&mut run), [modifiers(SUPER, 0)]);
+    tap(&mut run, KEY_LEFTMETA);
+    window.roundtrip(&mut run);
+    assert_eq!(
+        run.state.fired,
+        [Action::Call(&LAUNCHER)],
+        "twice, the launcher, once"
+    );
+    assert_eq!(
+        told(&mut run),
+        [modifiers(0, 0)],
+        "and Super is let go, not locked"
+    );
+    let (pressed, _) = sent_to(&mut window, &mut run, &[KEY_A]);
+    assert_eq!(pressed, [KEY_A], "the next key has no Super");
+    assert_eq!(run.state.fired, [Action::Call(&LAUNCHER)]);
+
+    for told_now in [
+        modifiers(CONTROL, 0),
+        modifiers(0, CONTROL),
+        modifiers(0, 0),
+    ] {
+        tap(&mut run, KEY_LEFTCTRL);
+        assert_eq!(told(&mut run), [told_now], "Ctrl latches, locks, is let go");
+    }
+    assert_eq!(run.state.fired, [Action::Call(&LAUNCHER)]);
+    run.stop();
+}
+
+/// Super tapped twice shows nothing while the session is locked or under a shortcuts
+/// inhibitor, where it is let go all the same.
+#[test]
+fn ax11_super_twice_shows_nothing_locked_or_inhibited() {
+    let mut run = Running::start(None);
+    let (_locker, _lock) = lock_session(&mut run);
+    run.state.set_sticky_keys(true, false);
+    tap(&mut run, KEY_LEFTMETA);
+    tap(&mut run, KEY_LEFTMETA);
+    assert_eq!(run.state.fired, [], "locked, no launcher");
+    run.stop();
+
+    let mut run = Running::start(None);
+    let mut window = Local::connect(&mut run, None);
+    let seat: wl_seat::WlSeat = window.bind(1);
+    let _keyboard = seat.get_keyboard(&window.queue.handle(), ());
+    window.toplevel(&mut run);
+    let (surface, _) = window.window.clone().expect("a window");
+    window.pump(&mut run, "the window has the keyboard", |client, state| {
+        let focus = state.seat.get_keyboard().and_then(|k| k.current_focus());
+        client.keymaps > 0 && focus.is_some()
+    });
+    let inhibit: ZwpKeyboardShortcutsInhibitManagerV1 = window.bind(1);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let _inhibitor =
+        inhibit.inhibit_shortcuts(&surface, &seat, &window.queue.handle(), log.clone());
+    window.pump(&mut run, "the inhibitor is active", move |_, _| {
+        *log.lock().expect("the log") == ["active"]
+    });
+    run.state.set_sticky_keys(true, false);
+    tap(&mut run, KEY_LEFTMETA);
+    tap(&mut run, KEY_LEFTMETA);
+    window.roundtrip(&mut run);
+    assert_eq!(run.state.fired, [], "inhibited, no launcher");
+    assert_eq!(told(&mut run), [modifiers(SUPER, 0), modifiers(0, 0)]);
+    run.stop();
+}
+
+/// Super tapped again with Shift held is let go and shows nothing: only a lone tap does.
+#[test]
+fn ax11_super_tapped_again_with_shift_held_shows_nothing() {
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    run.state.set_sticky_keys(true, false);
+    tap(&mut run, KEY_LEFTMETA);
+    key(&mut run.state, KEY_LEFTSHIFT, true);
+    tap(&mut run, KEY_LEFTMETA);
+    key(&mut run.state, KEY_LEFTSHIFT, false);
+    window.roundtrip(&mut run);
+    assert_eq!(run.state.fired, [], "Shift held, no launcher");
+    assert_eq!(
+        told(&mut run),
+        [modifiers(SUPER, 0), modifiers(0, 0)],
+        "Super is let go, not locked, and Shift latches nothing"
+    );
+    run.stop();
+}
+
+/// Super tapped twice runs the user's command for the launcher, as Super alone does (decision
+/// 38).
+#[test]
+fn ax11_super_twice_runs_the_users_launcher_command() {
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    let text = "schema = 1\n[system_actions]\nlauncher = \"my-launcher\"\n";
+    run.state.user_bindings = crate::user_bindings::parse(text).expect("read").0;
+    run.state.set_sticky_keys(true, false);
+    tap(&mut run, KEY_LEFTMETA);
+    tap(&mut run, KEY_LEFTMETA);
+    window.roundtrip(&mut run);
+    assert_eq!(run.state.fired, [Action::Spawn(0)]);
     run.stop();
 }
 
