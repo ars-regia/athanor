@@ -3,7 +3,7 @@ Description=Athanor launcher
 Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_launcher.md
 # Enabled by hand until the switch (doc_launcher.md, LA12): systemctl --user enable --now
 # athanor-launcher. The session bus also starts it through os.athanor.Launcher1 (LA8).
-After=graphical-session.target athanor-desktop.service athanor-lock.service
+After=graphical-session.target athanor-desktop.service athanor-lock.service athanor-polkit-agent.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
 # The calculator's exchange rates (Task 6) matter only while the launcher runs.
