@@ -442,6 +442,21 @@ connected_greeter() {
     log=$(compositor_log) && [[ -n $(connection "$log" /usr/bin/cosmic-greeter) ]]
 }
 
+# Stops the hand-run cosmic-greeter's scope. A scope ends with its process, and the greeter
+# refused the session lock may have exited already: systemctl's status 5, "not loaded", is then
+# the scope already stopped. Any other failure fails the stage.
+stop_greeter_scope() {
+    local out status
+    out=$(in_session "systemctl --user stop cosmic-greeter-locker.scope 2>&1; echo \"status=\$?\"") ||
+        fail "cannot run systemctl to stop cosmic-greeter-locker.scope"
+    status=${out##*status=}
+    case $status in
+    0) ;;
+    5) grep -q 'not loaded' <<< "$out" || fail "systemctl stop cosmic-greeter-locker.scope, status 5: ${out%status=*}" ;;
+    *) fail "systemctl stop cosmic-greeter-locker.scope, status $status: ${out%status=*}" ;;
+    esac
+}
+
 stage_grant() {
     local log line out status
     log=$(compositor_log) || fail "cannot read the compositor's journal"
@@ -453,7 +468,7 @@ stage_grant() {
     # The old locker, by hand, in the scope its line named (doc_session.md, SN15).
     in_session "systemd-run --user --scope --unit=cosmic-greeter-locker.scope /usr/bin/cosmic-greeter \
         < /dev/null > \$XDG_RUNTIME_DIR/lock-acceptance-greeter.log 2>&1 &"
-    trap 'in_session systemctl --user stop cosmic-greeter-locker.scope' EXIT
+    trap stop_greeter_scope EXIT
     wait_until 10 connected_greeter || fail "no connection of the hand-run cosmic-greeter in 10 s"
     log=$(compositor_log) || fail "cannot read the compositor's journal"
     line=$(connection "$log" /usr/bin/cosmic-greeter)
@@ -461,7 +476,7 @@ stage_grant() {
         fail "the hand-run cosmic-greeter was granted something: $line"
     lock_now
     unlock_now
-    in_session systemctl --user stop cosmic-greeter-locker.scope
+    stop_greeter_scope
     trap - EXIT
     out=$(in_session "systemd-run --user --unit=$LOCK /usr/bin/true 2>&1; echo \"status=\$?\"") || fail "cannot run systemd-run"
     status=${out##*status=}
