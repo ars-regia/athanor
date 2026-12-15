@@ -114,7 +114,9 @@ impl Ui {
     /// selected tile, besides the accent fill, which an accent swatch would hide. A grid of
     /// swatches ([`Ui::grid_swatch`]) does so already. A widget that is not a grid is left as it is.
     pub fn grid_mark(&mut self, grid: WidgetId) {
-        if let Some(Kind::List { grid: Some(g), .. }) = self.widgets.get_mut(grid).map(|w| &mut w.kind) {
+        if let Some(Kind::List { grid: Some(g), .. }) =
+            self.widgets.get_mut(grid).map(|w| &mut w.kind)
+        {
             g.mark = true;
         }
     }
@@ -140,7 +142,13 @@ impl Ui {
     /// # Panics
     ///
     /// When `grid` names no widget of this `Ui`.
-    pub fn grid_picture(&mut self, grid: WidgetId, name: &str, image: Image, size: f32) -> WidgetId {
+    pub fn grid_picture(
+        &mut self,
+        grid: WidgetId,
+        name: &str,
+        image: Image,
+        size: f32,
+    ) -> WidgetId {
         let tile = self.add(grid, Kind::ListRow(name.to_owned()));
         self.image(tile, image, size, "");
         tile
@@ -151,7 +159,10 @@ impl Ui {
         let list = self.widgets.get(id).and_then(|w| w.parent);
         matches!(
             list.and_then(|l| self.widgets.get(l)).map(|w| &w.kind),
-            Some(Kind::List { grid: Some(Grid { mark: true, .. }), .. })
+            Some(Kind::List {
+                grid: Some(Grid { mark: true, .. }),
+                ..
+            })
         )
     }
 
@@ -335,7 +346,12 @@ impl Ui {
 
     /// Selects `tile` as a key moved to it would, for the focused tile: [`super::Event::Selected`]
     /// when the selection changed.
-    pub(super) fn grid_key(&mut self, grid: WidgetId, tile: WidgetId, key: Key) -> super::KeyOutcome {
+    pub(super) fn grid_key(
+        &mut self,
+        grid: WidgetId,
+        tile: WidgetId,
+        key: Key,
+    ) -> super::KeyOutcome {
         let tiles = self.tiles(grid);
         let at = tiles.iter().position(|&t| t == tile).unwrap_or(0);
         match self.grid_step(grid, &tiles, at, &key) {
@@ -357,8 +373,8 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Event;
     use crate::a11y::{node_id, tree_update};
+    use crate::Event;
     use crate::Theme;
 
     /// A grid of `n` tiles named "Tile 1" to "Tile n" in a scroll, on a surface `width` wide.
@@ -454,7 +470,11 @@ mod tests {
         // The field lies below the grid here: Down on the last row leaves for it.
         ui.set_focus(Some(tiles[9]));
         ui.key(Key::Down);
-        assert_eq!(ui.focus(), Some(field), "Down on the last row leaves the grid");
+        assert_eq!(
+            ui.focus(),
+            Some(field),
+            "Down on the last row leaves the grid"
+        );
     }
 
     #[test]
@@ -492,7 +512,11 @@ mod tests {
             let (gap, k) = (8.0, f32::from(n));
             let cell = (width - gap * (k - 1.0)) / k;
             let last = width - (k - 1.0) * (cell + gap);
-            assert_eq!(columns(Some(width), cell.max(last), gap), usize::from(n), "{width} in {n}");
+            assert_eq!(
+                columns(Some(width), cell.max(last), gap),
+                usize::from(n),
+                "{width} in {n}"
+            );
         }
     }
 
@@ -584,18 +608,30 @@ mod tests {
         let (mut ui, grid, tiles) = mixed(4, 600.0, false);
         let state = |ui: &Ui, id| {
             let update = tree_update(ui, 1.0);
-            update.nodes.into_iter().find(|(n, _)| *n == node_id(id)).map(|(_, n)| n)
+            update
+                .nodes
+                .into_iter()
+                .find(|(n, _)| *n == node_id(id))
+                .map(|(_, n)| n)
         };
         for (i, &tile) in tiles.iter().enumerate() {
-            let Some(node) = state(&ui, tile) else { panic!("tile {i} has a node") };
+            let Some(node) = state(&ui, tile) else {
+                panic!("tile {i} has a node")
+            };
             assert_eq!(node.role(), accesskit::Role::ListBoxOption);
             assert_eq!(node.label(), Some(format!("Swatch {}", i + 1).as_str()));
             assert_eq!(node.is_selected(), Some(false), "selectable from the start");
             assert_eq!(node.position_in_set(), Some(i));
         }
         ui.select_row(tiles[1]);
-        assert_eq!(state(&ui, tiles[1]).and_then(|n| n.is_selected()), Some(true));
-        assert_eq!(state(&ui, tiles[0]).and_then(|n| n.is_selected()), Some(false));
+        assert_eq!(
+            state(&ui, tiles[1]).and_then(|n| n.is_selected()),
+            Some(true)
+        );
+        assert_eq!(
+            state(&ui, tiles[0]).and_then(|n| n.is_selected()),
+            Some(false)
+        );
         assert_eq!(ui.selected(grid), Some(tiles[1]));
     }
 
@@ -605,7 +641,10 @@ mod tests {
         for &tile in &tiles {
             assert!(ui.widget(tile).text.is_none(), "no layout of text");
             let update = tree_update(&ui, 1.0);
-            let labels = update.nodes.iter().filter(|(_, n)| n.role() == accesskit::Role::Label);
+            let labels = update
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == accesskit::Role::Label);
             assert_eq!(labels.count(), 0, "no label node inside a tile");
         }
     }
@@ -616,7 +655,10 @@ mod tests {
         for width in [120.0, 300.0, 900.0] {
             let (ui, _, tiles) = mixed(9, width, false);
             let cols = row_of(&ui, &tiles);
-            assert!(cols >= 1 && (previous == usize::MAX || cols >= previous), "{cols} at {width}");
+            assert!(
+                cols >= 1 && (previous == usize::MAX || cols >= previous),
+                "{cols} at {width}"
+            );
             previous = cols;
             let first = ui.widget(tiles[0]).rect;
             for &t in &tiles {
@@ -626,11 +668,76 @@ mod tests {
             }
             let (rtl, _, mirrored) = mixed(9, width, true);
             assert!(
-                rtl.widget(mirrored[0]).rect.x > rtl.widget(*mirrored.last().expect("tiles")).rect.x
+                rtl.widget(mirrored[0]).rect.x
+                    > rtl.widget(*mirrored.last().expect("tiles")).rect.x
                     || cols < mirrored.len(),
                 "the first tile starts at the right"
             );
         }
+    }
+
+    #[test]
+    fn a_swatch_and_a_picture_are_chosen_by_pointer_enter_and_space_once() {
+        for at in [0, 2] {
+            let (mut ui, grid, tiles) = mixed(4, 600.0, false);
+            let r = ui.widget(tiles[at]).rect;
+            let hit = (r.center_x(), r.y + r.h / 2.0);
+            assert_eq!(
+                ui.click(hit.0, hit.1),
+                Some(Event::Selected(tiles[at])),
+                "pointer, tile {at}"
+            );
+            assert_eq!(ui.selected(grid), Some(tiles[at]));
+            let next = tiles[at + 1];
+            ui.set_focus(Some(next));
+            assert_eq!(
+                ui.key(Key::Enter),
+                Some(Event::Selected(next)),
+                "Enter, tile {at}"
+            );
+            assert_eq!(ui.selected(grid), Some(next), "the first is deselected");
+            ui.set_focus(Some(tiles[at]));
+            assert_eq!(
+                ui.press_key(Some(Key::Text(" ".into())), None),
+                None,
+                "Space acts on release"
+            );
+            assert_eq!(
+                ui.release_key(Key::Text(" ".into())),
+                Some(Event::Selected(tiles[at]))
+            );
+            assert_eq!(ui.selected(grid), Some(tiles[at]));
+        }
+    }
+
+    #[test]
+    fn forty_mixed_tiles_rewrap_and_keep_the_selection_in_view_and_pages_go_by_rows() {
+        let (mut ui, grid, tiles) = mixed(40, 300.0, false);
+        let cols = row_of(&ui, &tiles);
+        let target = tiles[30];
+        ui.activate(target);
+        ui.layout();
+        let scroll = ui.widget(grid).parent.expect("the grid sits in a scroll");
+        let inside = |ui: &Ui| {
+            let (r, view) = (ui.widget(target).rect, ui.widget(scroll).rect);
+            r.y >= view.y && r.bottom() <= view.bottom() + 0.5
+        };
+        assert!(inside(&ui), "in view at {cols} columns");
+        ui.min_width = 900.0;
+        ui.layout();
+        let wide = row_of(&ui, &tiles);
+        assert!(wide > cols, "{cols} then {wide} columns");
+        assert_eq!(ui.selected(grid), Some(target), "still selected");
+        ui.activate(target);
+        ui.layout();
+        assert!(inside(&ui), "in view at {wide} columns");
+        ui.select_row(tiles[0]);
+        let rows = ((400.0 / (ui.widget(tiles[0]).rect.h + ui.theme.gap)).floor() as usize).max(1);
+        assert_eq!(
+            ui.grid_target(grid, &Key::PageDown),
+            tiles.get(rows * wide).copied(),
+            "{rows} rows of {wide}"
+        );
     }
 
     #[test]
@@ -656,7 +763,12 @@ mod tests {
         assert_eq!(ui.grid_target(grid, &Key::Right), Some(tiles[1]));
         assert_eq!(ui.grid_target(grid, &Key::End), tiles.last().copied());
         assert_eq!(ui.grid_target(grid, &Key::Down), Some(tiles[cols]));
-        let Some(paged) = ui.grid_target(grid, &Key::PageDown) else { panic!("Page Down moves") };
-        assert!(tiles.iter().position(|&t| t == paged).is_some_and(|at| at >= cols));
+        let Some(paged) = ui.grid_target(grid, &Key::PageDown) else {
+            panic!("Page Down moves")
+        };
+        assert!(tiles
+            .iter()
+            .position(|&t| t == paged)
+            .is_some_and(|at| at >= cols));
     }
 }
