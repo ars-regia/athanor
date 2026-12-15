@@ -1,16 +1,32 @@
 //! Where the dock's surface sits for a placement: the layer surface's anchors and zone, the
 //! island's margin from Calmo's dock rules, and the sides its menus and indicators take.
 
+use athanor_dock::autohide::STRIP_PX;
 use athanor_dock::placement::{Anchor, Placement};
+use athanor_sal::Rect;
 use athanor_style::dock;
 use athanor_sal::driver::{Anchor as Edges, KeyboardInteractivity, Layer, LayerOptions, Side};
+
+/// The input region of a dock hidden by intellihide, `size` logical pixels: the strip of
+/// `autohide::STRIP_PX` along its edge, where the pointer reveals it (`toolkit::dock`).
+pub fn strip(anchor: Anchor, size: (f32, f32)) -> Rect {
+    let (w, h) = size;
+    let px = STRIP_PX as f32;
+    let (x, y, w, h) = match anchor {
+        Anchor::Bottom => (0.0, (h - px).max(0.0), w, px.min(h)),
+        Anchor::Left => (0.0, 0.0, px.min(w), h),
+        Anchor::Right => ((w - px).max(0.0), 0.0, px.min(w), h),
+    };
+    Rect { x, y, w, h }
+}
 
 /// The layer shell namespace cosmic-comp and the rig know the dock by.
 pub const NAMESPACE: &str = "athanor-dock";
 
 /// The layer surface of `placement`, `depth` logical pixels deep across its edge, which
 /// reserves its depth unless it `hides` by intellihide, and takes no input while it is not
-/// `shown`: `set_layer` commits, so a hidden dock rebuilt never takes the pointer for a frame.
+/// `shown`, until the fade gives it its [`strip`]: `set_layer` commits, so a hidden dock rebuilt
+/// never takes the pointer for a frame.
 /// An output without a dock keeps an empty surface that takes no input: cosmic-comp closes the
 /// connection of a client that unmaps a layer surface and maps it again (`ui/surface.rs`).
 pub fn layer(placement: Option<Placement>, depth: i32, hides: bool, shown: bool) -> LayerOptions {
@@ -106,6 +122,16 @@ mod tests {
         let options = layer(placed(Anchor::Bottom, true), 60, true, false);
         assert_eq!(options.input_region, Some(Vec::new()));
         assert_eq!(options.exclusive_zone, -1);
+    }
+
+    #[test]
+    fn a_hidden_dock_keeps_a_strip_on_its_edge() {
+        let px = STRIP_PX as f32;
+        let at = |x, y, w, h| Rect { x, y, w, h };
+        assert_eq!(strip(Anchor::Bottom, (500.0, 80.0)), at(0.0, 80.0 - px, 500.0, px));
+        assert_eq!(strip(Anchor::Left, (80.0, 500.0)), at(0.0, 0.0, px, 500.0));
+        assert_eq!(strip(Anchor::Right, (80.0, 500.0)), at(80.0 - px, 0.0, px, 500.0));
+        assert_eq!(strip(Anchor::Bottom, (1.0, 1.0)), at(0.0, 0.0, 1.0, 1.0), "within the surface");
     }
 
     #[test]
