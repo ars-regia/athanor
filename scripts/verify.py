@@ -7578,12 +7578,8 @@ CITATION_LINES_KEPT = {
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-skel-sync.service":
         "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-osd.service":
-        "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-settings-daemon.service":
         "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-system-services/athanor-system-services.spec":
-        "an RPM spec file",
     "forge/specs/athanor-update/SOURCES/usr/lib/systemd/user/athanor-update-notify.service":
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-xdg-desktop-portal-athanor/xdg-desktop-portal-athanor-1.0.0/athanor.portal":
