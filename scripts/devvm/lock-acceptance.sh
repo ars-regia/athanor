@@ -433,8 +433,10 @@ compositor_log() {
 }
 
 # The newest connection line of the executable PATH in LOG, or nothing.
+# The last connection line of PATH in LOG, or nothing. awk, not a grep pipeline: under pipefail a
+# grep that finds nothing would end the script in `line=$(connection ...)`, with no FAIL line.
 connection() { # connection LOG PATH
-    grep -F 'a client connected' <<< "$1" | grep -F "executable: \"$2\"" | tail -n 1
+    awk -v path="executable: \"$2\"" 'index($0, "a client connected") && index($0, path) { last = $0 } END { if (last != "") print last }' <<< "$1"
 }
 
 connected_greeter() {
