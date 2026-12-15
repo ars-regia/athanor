@@ -239,7 +239,8 @@ fn draw_selection_ring<C: Canvas>(ctx: &mut C, ui: &Ui, tile: WidgetId, t: &Them
     } else if let Kind::Image { image, .. } = &first.kind {
         // The picture as drawn, not its square cell: a 16:9 thumbnail is letterboxed in it.
         let f = fitted(image, r);
-        let (o, radius) = (gap, f64::from(t.radius) + gap);
+        let o = f64::from(gap);
+        let radius = f64::from(t.radius) + o;
         let ring = RoundedRect::new(f.x0 - o, f.y0 - o, f.x1 + o, f.y1 + o, radius.max(0.0));
         ctx.stroke_path(&ring.to_path(0.1));
     }
