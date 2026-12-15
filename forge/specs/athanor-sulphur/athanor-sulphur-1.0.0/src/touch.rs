@@ -114,6 +114,8 @@ impl State {
         let Some(seat_slot) = free else {
             return;
         };
+        // A touch-down makes its output the active one, as a press does (`button_input`).
+        self.last_output = self.output_nearest(location).cloned();
         // By the rule of a click (`button_input`), which focuses only when the pointer holds no
         // grab: a finger after the first, one during a move, or one while a button is held or a
         // popup holds the pointer changes no focus.
