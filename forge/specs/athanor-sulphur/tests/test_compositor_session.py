@@ -4,11 +4,12 @@ sign-in to cosmic-comp's session (doc_session.md revision 4, SN14 and SN15)
 
 systemctl, systemd-cat, loginctl, busctl, gsettings, the compositor, the USBGuard hook and
 athanor-session are stand-ins that record their arguments; the script's absolute paths are
-rewritten to them. The supervisor of the locker and the idle daemon is the real one, and
-finds athanor-session.target never active, so it starts nothing; the reader of the import
-list and the list are the real ones, from athanor-system-config.
+rewritten to them. The reader of the import list and the list are the real ones, from
+athanor-system-config. Since LP18 step 3 the script supervises nothing: the lock is a guard
+unit of the session (doc_session.md, SN9).
 """
 
+import re
 import shutil
 import signal
 import subprocess
@@ -21,9 +22,6 @@ SPECS = Path(__file__).resolve().parents[2]
 SCRIPT = (
     SPECS
     / "athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
-)
-COMPONENTS = (
-    SPECS / "athanor-system-config/SOURCES/usr/libexec/athanor/session-components"
 )
 READER = "/usr/libexec/athanor/session-import-names"
 ENVIRONMENT = "/usr/libexec/athanor/session-environment"
@@ -101,9 +99,7 @@ class CompositorSession(unittest.TestCase):
         self.stub("gsettings", "echo false")
         self.stub("athanor-usbguard-hook", "")
         self.stub("athanor-session", 'echo "$XDG_SESSION_TYPE" > "$W/handed-off"')
-        text = SCRIPT.read_text().replace(
-            "/usr/libexec/athanor/session-components", str(COMPONENTS)
-        )
+        text = SCRIPT.read_text()
         for path in (READER, ENVIRONMENT, IMPORT_LIST):
             self.assertIn(path, text)
             text = text.replace(path, str(CONFIG_SOURCES / path.lstrip("/")))
@@ -197,6 +193,23 @@ class CompositorSession(unittest.TestCase):
         self.assertLess(start, queued, "the end queues the session's stop")
         self.assertLess(queued, awaited, "then awaits the compositor's")
         self.assert_cleaned_up()
+
+    def test_no_supervisor_runs_and_no_scope_is_stopped(self):
+        # SN9 and SN13 step 4, at LP18 step 3: step 1 and the exit handler stop
+        # graphical-session.target and the compositor, and no scope; there is no `sup`.
+        text = SCRIPT.read_text()
+        self.assertNotIn("session-components", text)
+        self.assertIsNone(re.search(r"\bsup\b", text))
+        status, stderr = self.run_session()
+        self.assertEqual(status, 0, stderr)
+        calls = self.calls()
+        self.assertFalse([c for c in calls if ".scope" in c], calls)
+        for stop in (
+            "systemctl --user stop graphical-session.target athanor-sulphur.service",
+            "systemctl --user stop --no-block graphical-session.target",
+            "systemctl --user stop athanor-sulphur.service",
+        ):
+            self.assertIn(stop, calls)
 
     def test_the_session_follows_the_import_list(self):
         listing = self.work / "session-import"
@@ -401,57 +414,6 @@ class CompositorSession(unittest.TestCase):
         _, stderr = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 129, stderr)
         self.assertFalse(self.handed_off())
-        self.assert_cleaned_up()
-
-    def test_a_supervisor_that_ignores_term_is_killed_and_the_session_still_ends(self):
-        # The stand-in ignores TERM and loops, as a supervisor stuck in systemd-run would.
-        stuck = self.work / "session-components"
-        stuck.write_text(
-            f". {COMPONENTS}\n"
-            "session_components() {\n"
-            f'    trap "" TERM; : > "{self.work}/stuck-ready"\n'
-            # An orphan, which only the group's kill reaches: its parent is gone.
-            f'    ( sh -c \'echo $$ > "{self.work}/grandchild"; exec sleep 1000\' & )\n'
-            "    while :; do sleep 0.1; done\n"
-            "}\n"
-        )
-        self.script.write_text(self.text.replace(str(COMPONENTS), str(stuck)))
-        process = self.start(start="hold")
-        deadline = time.monotonic() + 10
-        while not (
-            (self.work / "stuck-ready").exists()
-            and any("start --wait" in c for c in self.calls_so_far())
-        ):
-            self.assertLess(time.monotonic(), deadline, "the session never started")
-            time.sleep(0.05)
-        began = time.monotonic()
-        process.send_signal(signal.SIGHUP)
-        # The pipes close only when the supervisor and its sleeps are gone.
-        _, stderr = process.communicate(timeout=30)
-        self.assertGreaterEqual(time.monotonic() - began, 4.5)
-        self.assertLess(time.monotonic() - began, 15)
-        self.assertEqual(process.returncode, 129, stderr)
-        journal = self.journal()
-        self.assertIn("did not end within 5 s; killing it and its jobs", journal)
-        self.assertNotIn("could not be", journal)
-        self.assertNotIn("killed from outside", journal)
-        self.assertNotIn("ended with status", journal)
-        # bash itself reports the supervisor's KILL, once, on the forced path only.
-        self.assertEqual(stderr.count("Killed"), 1, stderr)
-        self.assertNotIn("Done", stderr)
-        grandchild = int((self.work / "grandchild").read_text())
-        try:
-            state = Path(f"/proc/{grandchild}/stat").read_text().rsplit(")", 1)[1]
-        except FileNotFoundError:
-            state = " Z"
-        self.assertEqual(state.split()[0], "Z", "the grandchild is still running")
-        calls = self.calls()
-        scope_check = calls.index(
-            "systemctl --user is-active --quiet cosmic-greeter-locker.scope",
-            calls.index("systemctl --user start --wait athanor-sulphur.service"),
-        )
-        unit_stop = "systemctl --user stop athanor-sulphur.service"
-        self.assertGreater(len(calls) - calls[::-1].index(unit_stop) - 1, scope_check)
         self.assert_cleaned_up()
 
     def calls_so_far(self):

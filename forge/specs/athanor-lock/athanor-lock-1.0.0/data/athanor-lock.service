@@ -9,6 +9,13 @@ PartOf=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
+# SN4: a guard reports ready only once it can do its work. The lock sends READY=1 once logind has
+# found its session, it holds the sleep inhibitor and the compositor offers it the session lock
+# (src/screen.rs), and the shell's surfaces start after it.
+Type=notify
+# A lock that never gets ready ends its start here, which holds the surfaces after it 15 s at
+# most; past the 10 s ceiling of Sulphur's origin check, which admits the lock while it starts.
+TimeoutStartSec=15s
 ExecStart=/usr/bin/athanor-lock
 # LP15: the lock draws with vello_cpu only. Sal's renderer switches would make this build, which
 # has no gpu feature, refuse to start, so a value set in the user manager's environment never
@@ -49,6 +56,6 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 
-# Installed and not enabled until LP18 step 3, the switch, adds its user preset.
+# Enabled for every user by its user preset, 80-athanor-lock.preset (LP18 step 3).
 [Install]
 WantedBy=athanor-session.target

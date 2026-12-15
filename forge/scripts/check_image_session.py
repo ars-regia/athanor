@@ -5,14 +5,17 @@ chooser that release 0.9 ships.
 Usage: check_image_session.py [IMAGE_ROOT]
 system/check-image-session.sh runs it inside a built image (IMAGE_ROOT defaults to /).
 
-ADR-0115 ships upstream components for 0.9, chosen in docs/spikes/lock-and-polkit-agent-0-9.md:
-cosmic-greeter as the locker, run inside the logind session by the supervisor
-/usr/libexec/athanor/session-components (SN15), which athanor-desktop and athanor-sulphur-session
-start, and cosmic-osd as the polkit agent on polkit 127's socket-activated helper; athanor-idle,
+The locker is athanor-lock since LP18 step 3 (doc_lock_and_prompts.md): a guard user unit the
+session target wants, enabled by its user preset, which unlocks through athanor-unlockd's socket,
+enabled by a system preset, and its PAM stacks; the compositor grants the session lock to its
+unit alone, and nothing supervises a locker any more (doc_session.md, SN9). ADR-0115 ships
+cosmic-osd as the polkit agent on polkit 127's socket-activated helper; athanor-idle,
 the idle trigger since SD22's I4, is a user unit the session target wants, and the only activation
 of org.freedesktop.ScreenSaver; athanor-a11y, which starts Orca from its key, is another, and
 Orca's unit carries Athanor's drop-in (doc_accessibility.md AX3, AX4). Each line below is a way the image has lost one of them without a
-build failure: a package dropped from packages.json, a supervisor line removed, the agent's or the
+build failure: a package dropped from packages.json, the lock's unit or the helper's socket not
+enabled, or one without the other, a PAM stack of the lock missing, a drop-in that sets the lock's
+environment (#1845), a second grant of the session lock, the old supervisor back, the lock's, the agent's or the
 idle daemon's unit no longer wanted by the session, masked, taken out of NoNewPrivileges or given
 another ExecStart by a drop-in, a second ScreenSaver activation file, the helper socket not enabled or enabled without its unit file, the helper setuid
 again (polkit 126), the helper's sandbox read-only over pam_faillock's tally directory (#144,
@@ -41,26 +44,33 @@ import sys
 
 from check_image_contacts import enabled_units, is_masked
 
-LAUNCHER = "usr/bin/athanor-desktop"
-BINARIES = ("usr/bin/cosmic-greeter", "usr/bin/athanor-idle", "usr/bin/cosmic-osd", "usr/bin/athanor-a11y")
-SUPERVISOR = "usr/libexec/athanor/session-components"
+BINARIES = (
+    "usr/bin/athanor-lock",
+    "usr/libexec/athanor-unlockd",
+    "usr/bin/athanor-idle",
+    "usr/bin/cosmic-osd",
+    "usr/bin/athanor-a11y",
+)
 COMPOSITOR = "usr/bin/athanor-sulphur"
-COMPOSITOR_SESSION = "usr/bin/athanor-sulphur-session"
-# What each script must hold as a whole active line (doc_session.md SN15): the sessions start
-# the supervisor, which runs the locker in a scope of its own.
-LAUNCHER_LINES = (
-    ". /usr/libexec/athanor/session-components",
-    'session_components "$$" &',
+# The supervisor of the old locker, which left at LP18 step 3 (doc_session.md, SN9), and the
+# session scripts that sourced it.
+SUPERVISOR = "usr/libexec/athanor/session-components"
+SESSION_SCRIPTS = (
+    "usr/bin/athanor-desktop",
+    "usr/bin/athanor-session",
+    "usr/bin/athanor-sulphur-session",
 )
-COMPOSITOR_LINES = (
-    ". /usr/libexec/athanor/session-components",
-    'session_components "$$" target < /dev/null &',
-)
-SUPERVISED = (
-    'session_component "$anchor" cosmic-greeter \\',
-    "systemd-run --user --scope --collect --property=TimeoutStopSec=5s --unit=cosmic-greeter-locker.scope cosmic-greeter &",
-)
-LOCKER_PAM = ("etc/pam.d/cosmic-greeter", "usr/lib/pam.d/cosmic-greeter")
+# The lock, its helper's socket and template, and the PAM stacks the helper runs (LP8, D30).
+LOCK = "athanor-lock.service"
+UNLOCKD_SOCKET = "athanor-unlockd.socket"
+UNLOCKD_SERVICE = "athanor-unlockd@.service"
+LOCK_PAM = ("usr/lib/pam.d/athanor-lock", "usr/lib/pam.d/athanor-lock-fingerprint")
+# athanor-i18n's catalog override, which a drop-in could set for the lock (#1845).
+LOCK_CATALOG = "ATHANOR_I18N_CATALOG"
+# The compositor's allow-list (doc_own_stack.md OS4) and the one grant of the session lock (LP3).
+ALLOW_LIST = "usr/share/athanor/sulphur/privileged-clients"
+SESSION_LOCK = "ext_session_lock_manager_v1"
+LOCK_GRANT = ("/usr/bin/athanor-lock", LOCK)
 # Unit directories as an image has them, the lowest priority first (systemd.unit(5), "User Unit
 # Search Path": /etc/xdg/systemd/user comes from XDG_CONFIG_DIRS and beats /etc/systemd/user).
 USER_UNITS = (
@@ -382,16 +392,6 @@ def portal_problems(root):
     return found
 
 
-def script_problems(root, rel, wanted, required):
-    """One finding per line of `wanted` that is not a whole active line of the script (a
-    commented line does not count); a missing script is a finding only if `required`."""
-    script = root / rel
-    if not script.is_file():
-        return [f"/{rel} is missing"] if required else []
-    lines = {line.strip() for line in script.read_text().splitlines()}
-    return [f"/{rel} does not run `{c}`" for c in wanted if c not in lines]
-
-
 def user_unit_problems(root, unit, role):
     """Why the user unit cannot run as shipped: missing, NoNewPrivileges lifted or ExecStart
     replaced by a drop-in, or masked or replaced in a later unit directory."""
@@ -442,6 +442,75 @@ def a11y_problems(root):
     return found + user_unit_problems(root, ORCA, "the screen reader")
 
 
+def allow_list_problems(root):
+    """The compositor grants the session lock to athanor-lock's unit alone (LP3, LP18 step 3).
+    An image without the compositor needs no list; one with it must grant the lock."""
+    path = root / ALLOW_LIST
+    if not path.is_file():
+        if (root / COMPOSITOR).is_file():
+            return [f"/{ALLOW_LIST} is missing: the compositor grants the session lock to no one"]
+        return []
+    lines = [
+        line.split()
+        for line in path.read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    lockers = [tuple(words[:2]) for words in lines if SESSION_LOCK in words[2:]]
+    found = [
+        f"/{ALLOW_LIST} grants {SESSION_LOCK} to {' '.join(locker)}: only "
+        f"{' '.join(LOCK_GRANT)} may lock the session"
+        for locker in lockers
+        if locker != LOCK_GRANT
+    ]
+    if LOCK_GRANT not in lockers:
+        found.append(f"/{ALLOW_LIST} does not grant {' '.join(LOCK_GRANT)} {SESSION_LOCK}: the session cannot lock")
+    return found
+
+
+# What a drop-in may not do to the lock's environment: set it, or unset what the unit unsets,
+# such as the catalogue of #1845; an empty UnsetEnvironment= empties the unit's whole list.
+LOCK_ENVIRONMENT_KEYS = ("Environment", "EnvironmentFile", "PassEnvironment", "UnsetEnvironment")
+
+
+def lock_problems(root):
+    """athanor-lock is the session's locker (LP18 step 3): its unit runs as shipped, with no
+    drop-in that sets or unsets its environment, neither its own nor one that systemd applies to
+    every service (service.d) or to its name's prefix (athanor-.service.d), the session target
+    wants it, and athanor-unlockd's socket
+    is enabled with its template and the two PAM stacks, so the lock can unlock; the compositor
+    grants it alone the session lock, and the old locker's supervisor is gone."""
+    found = user_unit_problems(root, LOCK, "the lock")
+    found += session_wants_problems(root, LOCK, "nothing locks the session")
+    applied = [
+        *dropins(root, USER_UNITS, "service"),
+        *dropins(root, USER_UNITS, "athanor-.service"),
+        *dropins(root, USER_UNITS, LOCK),
+    ]
+    for dropin in applied:
+        if any(assignments(dropin, key) for key in LOCK_ENVIRONMENT_KEYS) or LOCK_CATALOG in dropin.read_text():
+            found.append(
+                f"/{dropin.relative_to(root)} sets or unsets the lock's environment: a process of "
+                "the user could put its own text on the screen that takes the password (#1845)"
+            )
+    enabled = enabled_units(root)
+    if UNLOCKD_SOCKET not in enabled:
+        found.append(f"{UNLOCKD_SOCKET} is not enabled: the lock can never unlock")
+    elif not any((root / d / UNLOCKD_SOCKET).is_file() for d in SYSTEM_UNITS):
+        found.append(f"{UNLOCKD_SOCKET} is enabled but its unit file is missing")
+    if not any((root / d / UNLOCKD_SERVICE).is_file() for d in SYSTEM_UNITS):
+        found.append(f"/{SYSTEM_UNITS[0]}/{UNLOCKD_SERVICE} is missing: the lock can never unlock")
+    found += [f"/{p} is missing: the lock can never unlock" for p in LOCK_PAM if not (root / p).is_file()]
+    found += allow_list_problems(root)
+    if os.path.lexists(root / SUPERVISOR):
+        found.append(f"/{SUPERVISOR} is back: a second locker would race athanor-lock (#1826)")
+    found += [
+        f"/{script} names {SUPERVISOR}: a second locker would race athanor-lock (#1826)"
+        for script in SESSION_SCRIPTS
+        if (root / script).is_file() and SUPERVISOR in (root / script).read_text()
+    ]
+    return found
+
+
 def idle_problems(root):
     """athanor-idle is the session's only idle lock: its unit must run as shipped, be wanted by
     athanor-session.target, and be the one activation of org.freedesktop.ScreenSaver."""
@@ -476,17 +545,7 @@ def idle_problems(root):
 
 def problems(root):
     found = [f"/{b} is missing" for b in BINARIES if not (root / b).is_file()]
-    found += script_problems(root, LAUNCHER, LAUNCHER_LINES, required=True)
-    found += script_problems(root, SUPERVISOR, SUPERVISED, required=True)
-    # The own compositor's package is not in every image: where its binary is, its session
-    # script is required.
-    found += script_problems(
-        root, COMPOSITOR_SESSION, COMPOSITOR_LINES, (root / COMPOSITOR).is_file()
-    )
-    if not any((root / p).is_file() for p in LOCKER_PAM):
-        found.append(
-            "the locker's PAM service cosmic-greeter is missing: the lock could never open"
-        )
+    found += lock_problems(root)
     found += user_unit_problems(root, AGENT, "the agent")
     found += idle_problems(root)
     found += a11y_problems(root)

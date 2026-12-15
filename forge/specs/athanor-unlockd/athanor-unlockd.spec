@@ -15,7 +15,8 @@ pam_faillock can write its root-owned tally while the lock stays confined. syste
 one helper per connection on /run/athanor/unlockd.socket; the helper admits only the
 uid's athanor-lock.service of an active Wayland session, runs the athanor-lock or
 athanor-lock-fingerprint stack the client names, and answers SUCCESS or FAILURE in
-polkit-agent-helper-1's line protocol. It never sets credentials or opens a session.
+polkit-agent-helper-1's line protocol. It never sets credentials or opens a session. Its
+system preset enables the socket with the lock's user preset (D30, LP18 step 3).
 
 %prep
 
@@ -29,6 +30,8 @@ install -D -m 0644 %{sources}/usr/lib/systemd/system/athanor-unlockd.socket \
     %{buildroot}/usr/lib/systemd/system/athanor-unlockd.socket
 install -D -m 0644 %{sources}/usr/lib/systemd/system/athanor-unlockd@.service \
     %{buildroot}/usr/lib/systemd/system/athanor-unlockd@.service
+install -D -m 0644 %{sources}/usr/lib/systemd/system-preset/80-athanor-unlockd.preset \
+    %{buildroot}/usr/lib/systemd/system-preset/80-athanor-unlockd.preset
 install -D -m 0644 %{sources}/usr/lib/pam.d/athanor-lock %{buildroot}/usr/lib/pam.d/athanor-lock
 install -D -m 0644 %{sources}/usr/lib/pam.d/athanor-lock-fingerprint \
     %{buildroot}/usr/lib/pam.d/athanor-lock-fingerprint
@@ -46,6 +49,7 @@ install -D -m 0644 %{sources}/usr/lib/pam.d/athanor-lock-fingerprint \
 /usr/libexec/athanor-unlockd
 /usr/lib/systemd/system/athanor-unlockd.socket
 /usr/lib/systemd/system/athanor-unlockd@.service
+/usr/lib/systemd/system-preset/80-athanor-unlockd.preset
 /usr/lib/pam.d/athanor-lock
 /usr/lib/pam.d/athanor-lock-fingerprint
 

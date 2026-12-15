@@ -1105,6 +1105,24 @@ session_probes() { # session_probes PREFIX SESSION|SESSION_HELD
   probe "$2" "$1"
   probe SETTINGS "$1"
 }
+# The lock stage of the ISO acceptance (doc_lock_and_prompts.md LP18 step 3), on the candidate:
+# the lock, a wrong password and, after the 2 s hold, the password, typed on the guest's
+# keyboard. A candidate without the lock's preset answers lock-absent to the first probe, and
+# one whose preset left the lock disabled lock-failed;
+# each later step runs only once the one before it passed, and the verdict names what is
+# missing. No screendump here: these stages do not reach QEMU's monitor.
+lock_probes() { # lock_probes PREFIX
+  probe LOCK "$1"
+  if grep -q "^$1lock-locked " "$PHASES"; then
+    type_keys wrong @enter
+    probe LOCK_WRONG "$1"
+  fi
+  if grep -q "^$1lock-wrong-ok " "$PHASES"; then
+    sleep 3
+    type_keys "$GUEST_USER" @enter
+    probe LOCK_UNLOCK "$1"
+  fi
+}
 
 # The seeds of ci_stage_seed, all still there.
 seeds_kept() { # seeds_kept DESCRIPTION
@@ -1243,6 +1261,7 @@ ci_stage_check() { # UD18 5
   [[ $sum == "$(< "$ACC_STATE/shipped-sum")" ]] || die "FAIL  UD18 5: the candidate changed the shipped probe file: the merge is not tested"
   seeds_kept "UD18 5"
   session_probes upgraded- SESSION
+  lock_probes upgraded-
 }
 
 ci_stage_goback() { # UD18 6

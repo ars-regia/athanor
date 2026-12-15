@@ -15,10 +15,10 @@
 # The idle daemon (doc_session_daemons.md, SD22 step 1): the output power manager for the blank
 # and the overlay layer for its fade.
 /usr/bin/athanor-idle athanor-idle.service zwlr_output_power_manager_v1 zwlr_layer_shell_v1
-# Upstream clients no spec of the tree installs and no crate of the tree builds
-# (doc_session.md, SN12 and SN15): the locker and the polkit agent. The locker and athanor-lock,
-# the last line, alone are granted the session lock.
-/usr/bin/cosmic-greeter cosmic-greeter-locker.scope ext_session_lock_manager_v1
+# An upstream client no spec of the tree installs and no crate of the tree builds
+# (doc_session.md, SN12): the polkit agent. cosmic-greeter's locker and its line left at
+# LP18 step 3 (doc_lock_and_prompts.md); athanor-lock's line below alone is granted the
+# session lock.
 /usr/bin/cosmic-osd cosmic-osd.service zwlr_layer_shell_v1
 # Settings waits at start-up on cosmic-randr, which waits for this global (#880); the launcher
 # starts Settings and each of its pages in a unit of its own. The line leaves with cosmic-settings.
@@ -35,9 +35,9 @@
 # their captures, the workspaces, and the control and capture of the workspaces, which no other
 # line grants.
 /usr/bin/athanor-overview athanor-overview.service zwlr_layer_shell_v1 ext_foreign_toplevel_list_v1 athanor_toplevel_manager_v1 athanor_toplevel_actions_v1 ext_workspace_manager_v1 athanor_workspace_manager_v1 ext_foreign_toplevel_image_capture_source_manager_v1 ext_image_copy_capture_manager_v1
-# The session lock (doc_lock_and_prompts.md, LP3), installed beside cosmic-greeter's locker and
-# inert until LP18 step 3 enables its unit and drops the locker's line. Its layout chip switches
-# the group, and it restores at unlock the group of the lock's request (LP14).
+# The session lock (doc_lock_and_prompts.md, LP3), since LP18 step 3 the one client granted the
+# session lock. Its layout chip switches the group, and it restores at unlock the group of the
+# lock's request (LP14).
 /usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1 athanor_keyboard_group_manager_v1 keyboard-group-set
 # The polkit authentication agent (doc_lock_and_prompts.md, LP11; D35): its dialog on the
 # overlay layer, a trusted prompt; installed and not enabled until cosmic-osd's retirement.

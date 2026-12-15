@@ -3,7 +3,7 @@ Description=Athanor Settings
 Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_settings.md
 # No [Install]: the session bus starts it through os.athanor.Settings1, which the desktop
 # entry's forwarder and every caller of Show call (doc_settings.md, SE4, SE5).
-After=graphical-session.target athanor-desktop.service
+After=graphical-session.target athanor-desktop.service athanor-lock.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
 # The surface class's limits (doc_session.md, SN6): the process outlives its window

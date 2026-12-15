@@ -14,8 +14,8 @@
 # stops graphical-session.target, which the target binds to (#1939): the wait returns, this
 # process exits, cosmic-comp exits, greetd shows the greeter again.
 #
-# The screen locker runs as a child of the session's supervisor, in its own scope, shared
-# with the own compositor's session (/usr/libexec/athanor/session-components; doc_session.md, SN15).
+# The screen locker is athanor-lock.service, a guard unit athanor-session.target wants in
+# both sessions (doc_lock_and_prompts.md, LP2 and LP18 step 3); nothing here supervises it.
 set -eu
 # localsearch's unit starts only with XDG_SESSION_CLASS=user (ConditionEnvironment=), and
 # greetd hands the session no class: read it from logind and publish it with the rest.
@@ -35,11 +35,5 @@ fi
 names=$(session_import_names /usr/share/athanor-system-config/session-import)
 # shellcheck disable=SC2086 # one word per name, each one validated by the reader
 systemctl --user import-environment $names
-
-# The locker, at once: cosmic-comp already serves. The anchor is this
-# process, whose PID stays the same once it execs systemctl below.
-# shellcheck source=SCRIPTDIR/../libexec/athanor/session-components
-. /usr/libexec/athanor/session-components
-session_components "$$" &
 
 exec systemctl --user start --wait athanor-session.target
