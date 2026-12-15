@@ -35,8 +35,9 @@ const GNOME: &[&str] = &[
 /// The private session: its bus, and what must not change outside it.
 struct Session {
     bus: Child,
-    /// The real user's database, and its modification time before the run.
-    real: (PathBuf, Option<SystemTime>),
+    /// The real user's dconf directory and database, where the user's dconf writes
+    /// (`$XDG_CONFIG_HOME/dconf`), with their modification times before the run.
+    real: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
 impl Drop for Session {
@@ -64,10 +65,14 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// GIO runs and before the private bus starts, whose dconf service inherits it. Never the real
 /// session's bus: the bus is the test's own or the test fails.
 fn private_session() -> Session {
-    let real = std::env::var_os("HOME")
-        .map(|home| Path::new(&home).join(".config/dconf/user"))
-        .expect("HOME is set");
-    let real = (real.clone(), modified(&real));
+    let real = athanor_style::dconf::user_dir().expect("HOME or XDG_CONFIG_HOME is set");
+    let real = [real.join("user"), real]
+        .into_iter()
+        .map(|path| {
+            let time = modified(&path);
+            (path, time)
+        })
+        .collect();
     let dir = std::env::temp_dir().join(format!("athanor-settings-a11y-{}", std::process::id()));
     let _stale = std::fs::remove_dir_all(&dir);
     let schemas = dir.join("schemas");
@@ -431,9 +436,12 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     // Criterion 1: what was written is the table's Accessibility keys, all of them and no other.
     let expected: BTreeSet<String> = keys_of("accessibility").into_iter().collect();
     assert_eq!(written(), expected);
-    assert_eq!(
-        modified(&session.real.0),
-        session.real.1,
-        "the real user's database is untouched"
-    );
+    for (path, before) in &session.real {
+        assert_eq!(
+            modified(path),
+            *before,
+            "the real {} is untouched",
+            path.display()
+        );
+    }
 }
