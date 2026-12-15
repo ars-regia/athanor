@@ -3635,10 +3635,13 @@ fn opened_on(
 #[test]
 fn new_window_opens_on_the_output_last_clicked() {
     let mut run = Running::start(None);
-    let second = output_at(&run, 1);
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
     let at = bottom_of(&run, &second);
     press(&mut run, at);
     release(&mut run);
+    // The pointer moving away without a press changes nothing.
+    let away = bottom_of(&run, &first);
+    run.state.pointer_to(away, InputTime::now());
     assert_eq!(run.state.active_output(), Some(second.clone()), "the output pressed last");
     let mut app = Local::connect(&mut run, None);
     let opened = app.another(&mut run, "opened");
@@ -3648,8 +3651,8 @@ fn new_window_opens_on_the_output_last_clicked() {
 }
 
 /// The user activating a window on the first output through the dock or the switcher makes the
-/// first output active again, after a press on the second; a client mapping its own window
-/// does not.
+/// first output active again, after a press on the second. The client neither moves it by
+/// mapping a window nor by activating its window on the first output with a token.
 #[test]
 fn keyboard_focus_moves_the_active_output() {
     let mut run = Running::start(None);
@@ -3666,8 +3669,24 @@ fn keyboard_focus_moves_the_active_output() {
     let other = app.another(&mut run, "mapped by the client");
     let mapped = app.server_window(&run, &other.surface);
     assert!(opened_on(&run, &mapped, &second), "on the output pressed last");
-    assert_eq!(run.state.active_output(), Some(second), "a client's own window moves nothing");
 
+    // A click on its window on the second output gives the client a token, which it spends on
+    // its window on the first.
+    let inside = run.state.space.element_geometry(&mapped).expect("shown");
+    press(&mut run, (inside.loc + Point::from((10, 10))).to_f64());
+    release(&mut run);
+    let (serial, to) = run.state.grab_serials.button.clone().expect("a press");
+    assert_eq!(Some(to), app.id, "the press went to the client");
+    let token = run.activation_token(&mut app, serial.into());
+    let activation: xdg_activation_v1::XdgActivationV1 = app.bind(1);
+    activation.activate(token, &on_first.surface);
+    app.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&window)), "the client activated it");
+    assert_eq!(run.state.active_output(), Some(second.clone()), "the client moves nothing");
+
+    let at = bottom_of(&run, &second);
+    press(&mut run, at);
+    release(&mut run);
     dock.actions.activate(&handle, &dock.seat);
     dock.local.roundtrip(&mut run);
     assert_eq!(run.state.active_output(), Some(first.clone()), "the activated window's output");

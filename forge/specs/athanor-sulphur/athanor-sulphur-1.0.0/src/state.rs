@@ -981,11 +981,16 @@ impl State {
     /// The active output's (`active_output`) `window_area` at the size the layer map lays the
     /// output out, its logical size rounded rather than the space's ceiling (853 and not 854 for
     /// 1280 px at 1.5): the non-exclusive zone cosmic-comp places a new window in (`placed`).
+    #[cfg(test)]
     pub fn placement_area(&self) -> Option<Rectangle<i32, Logical>> {
-        let output = self.active_output()?;
-        let area = self.space.output_geometry(&output)?;
-        let laid_out = laid_out(&output)?;
-        let zone = layer_map_for_output(&output).non_exclusive_zone();
+        self.placement_area_on(&self.active_output()?)
+    }
+
+    /// `placement_area` on `output`.
+    pub fn placement_area_on(&self, output: &Output) -> Option<Rectangle<i32, Logical>> {
+        let area = self.space.output_geometry(output)?;
+        let laid_out = laid_out(output)?;
+        let zone = layer_map_for_output(output).non_exclusive_zone();
         Some(inset(Rectangle::new(area.loc, laid_out), laid_out, zone))
     }
 

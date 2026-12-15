@@ -295,6 +295,10 @@ impl Bound {
     }
 }
 
+/// The output `place` chose for a window, kept until the window is on its workspace
+/// (`State::placement_output`).
+pub(crate) struct PlacedOn(pub(crate) Output);
+
 impl State {
     /// The workspaces of `output`, in order; none for an output not in the space. The overview
     /// reads it (doc_overview.md).
@@ -341,7 +345,7 @@ impl State {
     /// placed has the output it will be placed on (`placement_workspace`).
     pub(crate) fn home_output(&self, window: &Window) -> Option<Output> {
         let Some(id) = self.workspace_of(window) else {
-            return self.active_output();
+            return self.placement_output(window);
         };
         self.output_of_workspace(id)
             .filter(|output| self.space.output_geometry(output).is_some())
@@ -373,10 +377,22 @@ impl State {
     }
 
     /// The workspace `window` is on, or, before it is placed, the one `place_on_workspace` puts
-    /// it on: the active workspace of the active output (`active_output`), where a new window is
-    /// placed.
+    /// it on: the active workspace of its `placement_output`, where a new window is placed.
     pub fn placement_workspace(&self, window: &Window) -> Option<WorkspaceId> {
-        on(window).or_else(|| self.active_workspace(&self.active_output()?))
+        on(window).or_else(|| self.active_workspace(&self.placement_output(window)?))
+    }
+
+    /// The output a window not yet on a workspace is placed on: the one `place` chose for it
+    /// (`PlacedOn`) while it is in the space, else the active output (`active_output`). `place`
+    /// focuses the window before it puts it on its workspace, and the focus changes what
+    /// `active_output` answers, so the choice is made once.
+    pub(crate) fn placement_output(&self, window: &Window) -> Option<Output> {
+        window
+            .user_data()
+            .get::<PlacedOn>()
+            .map(|placed| placed.0.clone())
+            .filter(|output| self.space.output_geometry(output).is_some())
+            .or_else(|| self.active_output())
     }
 
     /// Puts `window`, placed now, on its `placement_workspace`.
