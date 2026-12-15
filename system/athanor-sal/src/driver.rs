@@ -3328,6 +3328,20 @@ impl App {
         true
     }
 
+    /// A key shows the ring (AX8's `:focus-visible`) on the surface `id` it goes to, and on the
+    /// surface an open menu there was opened from, where the focus goes back when it closes: a
+    /// menu a click opened shows no ring on its button, and the keys that work it show it there
+    /// too (#2008).
+    fn key_shows_ring(&mut self, id: SurfaceId) {
+        let opener = self.shell.popup.filter(|open| open.surface == id).map(|open| open.parent);
+        for s in std::iter::once(id).chain(opener) {
+            if let Some(surface) = self.shell.get_mut(s) {
+                surface.ui.quiet_focus = None;
+                surface.dirty = true;
+            }
+        }
+    }
+
     /// A key held down: as pressed again, with the serial of its press, which the repeat does
     /// not carry, except the keys that act once per press.
     fn repeat(&mut self, event: KeyEvent) {
@@ -3418,9 +3432,7 @@ impl App {
             {
                 self.hide_tooltip();
                 // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
-                if let Some(ui) = self.shell.ui_mut(id) {
-                    ui.quiet_focus = None;
-                }
+                self.key_shows_ring(id);
                 self.changed(id, None);
                 if let Some(ref mut k) = key {
                     forget(k);
@@ -3438,6 +3450,9 @@ impl App {
                 .popup
                 .is_some_and(|p| p.dismissed_by(Dismiss::Escape))
         {
+            if let Some(open) = self.shell.popup {
+                self.key_shows_ring(open.surface);
+            }
             self.close_popup();
             return;
         }
@@ -3450,9 +3465,7 @@ impl App {
             return;
         };
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
-        if let Some(ui) = self.shell.ui_mut(id) {
-            ui.quiet_focus = None;
-        }
+        self.key_shows_ring(id);
         if let Some(ref mut k) = key {
             let arrow = k.control_arrow();
             if self.shell.get_mut(id).is_some()
@@ -6584,6 +6597,64 @@ mod tests {
         };
         let typed = format!("key {:?}", Key::Text("á".into()));
         assert_eq!(handed((false, false, true, false), acute)?, [typed], "AltGr");
+        Ok(())
+    }
+
+    /// A menu a click opened from a bar's button, which shows no ring, takes the keys: one of
+    /// them, Escape that closes the menu included, shows the ring on the button the focus goes
+    /// back to, not on the menu alone (AX8's `:focus-visible`, #2008).
+    #[test]
+    fn a_key_in_a_menu_shows_the_ring_on_its_button_too() -> Result<(), Error> {
+        for (keysym, raw_code) in [(Keysym::Down, 108), (Keysym::Escape, 1)] {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let mut app = new_app(
+                Box::new(Idle),
+                &conn,
+                &globals,
+                &qh,
+                event_loop.handle(),
+                false,
+                actions,
+            )?;
+            let mut bar = Ui::new("Bar", Theme::default(), false);
+            let button = bar.add(Ui::ROOT, Kind::Button("Applications".into()));
+            bar.set_has_popup(button, true);
+            bar.focus_quietly(button);
+            let id = app.shell.open_window(bar, "bar")?;
+            app.keyboard_focus = Some(id);
+            let mut menu = Ui::new("Applications", Theme::default(), false);
+            let list = menu.add(Ui::ROOT, Kind::Menu);
+            menu.add(list, Kind::MenuItem("Files".into()));
+            menu.add(list, Kind::MenuItem("Terminal".into()));
+            let popup = app.shell.show_popup(id, button, None, menu, Side::Bottom, true)?;
+            let quiet = |app: &App, s: SurfaceId| app.shell.ui(s).map(|ui| ui.quiet_focus.is_some());
+            assert_eq!(quiet(&app, id), Some(true), "the click left the button's ring hidden");
+            let event = KeyEvent {
+                time: 0,
+                raw_code,
+                keysym,
+                utf8: None,
+            };
+            app.key(event, false);
+            assert_eq!(quiet(&app, id), Some(false), "{keysym:?} shows the button's ring");
+            if keysym == Keysym::Escape {
+                assert!(app.shell.popup.is_none(), "Escape closed the menu");
+            } else {
+                assert_eq!(quiet(&app, popup), Some(false), "and the menu's");
+            }
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
+        }
         Ok(())
     }
 
