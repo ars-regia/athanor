@@ -1,17 +1,17 @@
 //! The power menu of the toolkit bar (doc_bar.md, BR3), as `ui/power.rs` draws the GTK one:
 //! Lock, Log Out, Suspend, Restart and Shut Down, each asked once more before it runs. Log Out,
 //! Restart and Shut Down open athanor-osd's dialog, which asks (doc_osd.md OD18); Lock and
-//! Suspend, and the three others when athanor-osd cannot be reached (OD13), are asked on a
-//! second page with Cancel, which takes the focus, and the action's own button. Suspend,
+//! Suspend, and the three others when athanor-osd refuses or cannot be started (OD13), are
+//! asked on a second page with Cancel, which takes the focus, and the action's own button. Suspend,
 //! Restart and Shut Down show only while logind offers them, asked each time the menu opens.
 //! "Restart to update" stands beside "Restart" while an update is downloaded, and is the
 //! update service's Apply, sent through the shield (BR3).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use athanor_bar::i18n::tr;
-use athanor_bar::logind;
+use athanor_bar::logind::{self, Asked};
 use athanor_bar::power::Action;
 use athanor_sal::{Event, Kind, Theme, Ui, WidgetId, Wrap};
 
@@ -120,15 +120,52 @@ pub fn build(theme: Theme, rtl: bool, top: bool, page: Page, answers: Answers) -
 /// logind's last answers, in the order of [`Action::ALL`].
 type Offered = Rc<Cell<[bool; 5]>>;
 
-/// The action last asked of athanor-osd and whether its dialog opened, until the menu follows.
-type Asked = Rc<Cell<Option<(Action, bool)>>>;
+/// The menu's calls to athanor-osd: each belongs to the opening of the menu that made it, and
+/// its answer counts only while that opening lasts.
+#[derive(Debug, Default)]
+struct Calls {
+    /// The menu's closings so far, which name the current opening.
+    opening: u64,
+    /// The opening whose call has not answered yet.
+    pending: Option<u64>,
+    /// The current opening's answer, until the menu follows it.
+    answer: Option<(Action, Asked)>,
+}
+
+impl Calls {
+    /// The opening a click calls for, or `None` while its call has not answered: a second
+    /// click sends no second call.
+    fn ask(&mut self) -> Option<u64> {
+        if self.pending == Some(self.opening) {
+            return None;
+        }
+        self.pending = Some(self.opening);
+        Some(self.opening)
+    }
+
+    /// The answer of the call made at `opening`, kept only while that opening lasts.
+    fn answered(&mut self, opening: u64, action: Action, asked: Asked) {
+        if self.pending == Some(opening) {
+            self.pending = None;
+        }
+        if opening == self.opening {
+            self.answer = Some((action, asked));
+        }
+    }
+
+    /// The menu closed: a call still out answers to no later opening.
+    fn closed(&mut self) {
+        self.opening += 1;
+        self.answer = None;
+    }
+}
 
 struct Power {
     offered: Offered,
     update: Update,
     wake: Wake,
     page: Page,
-    asked: Asked,
+    calls: Rc<RefCell<Calls>>,
     /// The open menu's buttons, and the answers it was drawn with.
     menu: Option<(Menu, Answers)>,
 }
@@ -139,7 +176,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         update: Update::new(start),
         wake: start.wake.clone(),
         page: Page::Actions,
-        asked: Asked::default(),
+        calls: Rc::default(),
         menu: None,
     };
     power.ask_logind();
@@ -192,18 +229,16 @@ impl Module for Power {
         };
         match self.menu.as_ref().and_then(|(menu, _)| menu.act(widget)) {
             Some(Act::Ask(Choice::Logind(action))) if action.osd_method().is_some() => {
-                // The menu stays until athanor-osd answers: closed once its dialog opens, or on
-                // its own confirmation page when the call fails (`refresh`).
-                let (asked, wake) = (self.asked.clone(), self.wake.clone());
+                // The menu stays until athanor-osd answers: closed once its dialog opens or
+                // the call goes unanswered, on its own confirmation page when athanor-osd
+                // refuses (`refresh`).
+                let Some(opening) = self.calls.borrow_mut().ask() else {
+                    return Reply::Stay;
+                };
+                let (calls, wake) = (self.calls.clone(), self.wake.clone());
                 glib::spawn_future_local(async move {
-                    let opened = match logind::ask_osd(action).await {
-                        Ok(()) => true,
-                        Err(err) => {
-                            tracing::warn!(error = %err, action = action.id(), "athanor-osd did not open its dialog; the menu asks itself");
-                            false
-                        }
-                    };
-                    asked.set(Some((action, opened)));
+                    let asked = logind::ask_osd(action).await;
+                    calls.borrow_mut().answered(opening, action, asked);
                     wake(Wakeup::Changed);
                 });
                 Reply::Stay
@@ -233,9 +268,10 @@ impl Module for Power {
     }
 
     fn refresh(&mut self, _cx: &mut Cx, _ui: &mut Ui) -> Reply {
-        match self.asked.take() {
-            Some((_, true)) => return Reply::Close,
-            Some((action, false)) => {
+        let answer = self.calls.borrow_mut().answer.take();
+        match answer {
+            Some((_, Asked::Opened | Asked::Unknown)) => return Reply::Close,
+            Some((action, Asked::Refused)) => {
                 self.page = Page::Confirm(Choice::Logind(action));
                 return Reply::Reopen;
             }
@@ -252,7 +288,7 @@ impl Module for Power {
 
     fn closed(&mut self) {
         self.page = Page::Actions;
-        self.asked.set(None);
+        self.calls.borrow_mut().closed();
         self.menu = None;
     }
 }
@@ -260,6 +296,36 @@ impl Module for Power {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A second click while athanor-osd has not answered sends no second call; once it has,
+    /// the menu may call again.
+    #[test]
+    fn a_click_while_the_call_is_out_sends_no_second_call() {
+        let mut calls = Calls::default();
+        let opening = calls.ask();
+        assert_eq!(opening, Some(0));
+        assert_eq!(calls.ask(), None);
+        calls.answered(0, Action::PowerOff, Asked::Refused);
+        assert_eq!(calls.answer, Some((Action::PowerOff, Asked::Refused)));
+        assert_eq!(calls.ask(), Some(0));
+    }
+
+    /// An answer that comes after the menu closed reaches no later opening: the next menu
+    /// neither closes nor opens on the old confirmation page, and may call at once.
+    #[test]
+    fn an_answer_after_the_menu_closed_is_ignored() {
+        let mut calls = Calls::default();
+        assert_eq!(calls.ask(), Some(0));
+        calls.closed();
+        assert_eq!(calls.ask(), Some(1), "the new opening is not held by the old call");
+        calls.answered(0, Action::LogOut, Asked::Refused);
+        assert_eq!(calls.answer, None);
+        assert_eq!(calls.ask(), None, "the new opening's own call is still out");
+        calls.answered(1, Action::Reboot, Asked::Opened);
+        assert_eq!(calls.answer, Some((Action::Reboot, Asked::Opened)));
+        calls.closed();
+        assert_eq!(calls.answer, None);
+    }
 
     #[test]
     fn lock_and_log_out_show_without_an_answer_from_logind() {
