@@ -134,7 +134,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 | Accessibility quick menu                | Super+Alt+A (decision 8)               |
 | Screen reader on and off                | Super+Alt+S                            |
 
-- When the bar or the dock holds the keyboard it shows the focus ring on the focused item; Escape gives the focus back to the window that had it.
+- When the bar or the dock holds the keyboard it shows the focus ring on the focused item; Escape gives the focus back to the window that had it. *Amended on 2026-12-15 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-15):* the ring shows at once when the keyboard reaches the bar or the dock by Ctrl+Alt+Tab, with Ctrl and Alt still held and the Tab the compositor keeps; reached by a click, or with any other key pressed on the surface it left still held, as the Escape that closed the launcher or the Super of Super+A that closed the library, the ring waits for the first key, as AX8's `:focus-visible` has it. A click shows no ring on the control it focuses, a field's aside (AX8), on every surface ([#2008](https://github.com/ars-regia/athanor/issues/2008); `system/athanor-sal/src/driver.rs#navigates`, `system/athanor-sal/src/widget.rs#pointer_press`).
 - Surfaces that take the keyboard rely on Athanor's cosmic-comp patch 0001 (layer-surface keyboard focus follows `keyboard_interactivity`), which `doc_launcher.md` already requires.
 
 **AX8. The focus ring.**
