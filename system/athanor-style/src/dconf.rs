@@ -11,6 +11,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 pub use crate::gvariant::Value;
 
@@ -304,10 +305,17 @@ impl Snapshot<'_> {
     }
 }
 
+/// How long a write waits for dconf's service, activation included, before it gives up: the
+/// callers write from a surface's thread, which a hung service would otherwise freeze.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+
 impl Store {
     /// Writes `changes`, each a key's path and its value, in one change through dconf's
     /// service, which has written the user's database when the call returns. The caller has
-    /// checked each key with [`Snapshot::check`].
+    /// checked each key with [`Snapshot::check`]. It blocks the calling thread on zbus's own
+    /// runtime for at most [`WRITE_TIMEOUT`] once connected, and returns `TimedOut`, logged,
+    /// when the service does not answer in time. Never call it from a tokio task: zbus's
+    /// runtime cannot block inside another runtime's thread.
     pub fn write(&self, changes: &[(String, Value)]) -> io::Result<()> {
         let Some(name) = self
             .databases
@@ -326,8 +334,11 @@ impl Store {
         let blob = gvariant::changeset(&entries);
         let object = format!("/ca/desrt/dconf/Writer/{name}");
         // zbus's own runtime, on this thread: the callers run on no runtime of theirs.
-        zbus::block_on(async {
-            let bus = zbus::Connection::session().await?;
+        let written = zbus::block_on(async {
+            let bus = zbus::connection::Builder::session()
+                .method_timeout(WRITE_TIMEOUT)
+                .build()
+                .await?;
             bus.call_method(
                 Some(SERVICE),
                 object.as_str(),
@@ -337,8 +348,17 @@ impl Store {
             )
             .await
             .map(drop)
+        });
+        written.map_err(|error| match error {
+            zbus::Error::InputOutput(error) if error.kind() == io::ErrorKind::TimedOut => {
+                tracing::warn!(timeout = ?WRITE_TIMEOUT, "dconf's writer did not answer in time");
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "dconf's writer did not answer in time",
+                )
+            }
+            error => io::Error::other(format!("dconf's writer: {error}")),
         })
-        .map_err(|error| io::Error::other(format!("dconf's writer: {error}")))
     }
 }
 
