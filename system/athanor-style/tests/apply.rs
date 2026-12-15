@@ -32,7 +32,11 @@ fn apply_writes_the_store_then_the_compositor() {
     // override sets it (GNOME's own default is blue).
     assert!(!session.database().exists());
     assert_eq!(Appearance::read(), Appearance::default());
-    assert_eq!(Appearance::read().accent, Accent::Purple, "the vendor's accent");
+    assert_eq!(
+        Appearance::read().accent,
+        Accent::Purple,
+        "the vendor's accent"
+    );
 
     let choice = Appearance {
         dark: true,
@@ -123,12 +127,10 @@ fn apply_writes_the_store_then_the_compositor() {
     assert!(Appearance::read().animations);
 
     // From a thread with no async runtime and no GLib context, as Settings calls it.
-    std::thread::spawn(|| {
-        appearance::apply(|current| current.accent = Accent::Green, |_| Ok(()))
-    })
-    .join()
-    .expect("the thread")
-    .expect("apply");
+    std::thread::spawn(|| appearance::apply(|current| current.accent = Accent::Green, |_| Ok(())))
+        .join()
+        .expect("the thread")
+        .expect("apply");
     assert_eq!(read(INTERFACE, "accent-color"), "'green'");
 
     // A key a system database locks: its value is that database's, and a change of it is
@@ -140,10 +142,17 @@ fn apply_writes_the_store_then_the_compositor() {
         &["/org/gnome/desktop/interface/accent-color"],
     );
     let profile = session.home.join("profile");
-    std::fs::write(&profile, format!("user-db:user\nfile-db:{}\n", locked.display()))
-        .expect("the profile");
+    std::fs::write(
+        &profile,
+        format!("user-db:user\nfile-db:{}\n", locked.display()),
+    )
+    .expect("the profile");
     std::env::set_var("DCONF_PROFILE", &profile);
-    assert_eq!(Appearance::read().accent, Accent::Orange, "the lock's value");
+    assert_eq!(
+        Appearance::read().accent,
+        Accent::Orange,
+        "the lock's value"
+    );
     let before = std::fs::read(session.database()).expect("the user's database");
     let refused = appearance::apply(
         |current| {
@@ -159,6 +168,9 @@ fn apply_writes_the_store_then_the_compositor() {
         before,
         "nothing is written"
     );
-    assert!(Appearance::read().dark, "the scheme of the same change is not written");
+    assert!(
+        Appearance::read().dark,
+        "the scheme of the same change is not written"
+    );
     std::env::remove_var("DCONF_PROFILE");
 }

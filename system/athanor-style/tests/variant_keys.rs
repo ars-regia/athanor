@@ -20,7 +20,10 @@ const ACCENT: &str = r#"<key name="accent-color" type="s"><default>'blue'</defau
 /// A directory of its own per call: tests run in parallel.
 fn dir() -> PathBuf {
     static CALLS: AtomicU32 = AtomicU32::new(0);
-    common::scratch(&format!("variant-keys-{}", CALLS.fetch_add(1, Ordering::Relaxed)))
+    common::scratch(&format!(
+        "variant-keys-{}",
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 /// `schemas`, each an id and its keys, compiled into a directory of their own.
@@ -56,10 +59,7 @@ fn user(path: &Path, scheme: &str, contrast: bool) {
 }
 
 fn keys(schema_dirs: &[PathBuf], database: &Path) -> VariantKeys {
-    VariantKeys::from(Store::new(
-        schema_dirs,
-        vec![Database::read_only(database)],
-    ))
+    VariantKeys::from(Store::new(schema_dirs, vec![Database::read_only(database)]))
 }
 
 #[test]
@@ -67,7 +67,11 @@ fn the_reader_takes_scheme_and_contrast() {
     let compiled = schemas(&[(INTERFACE, SCHEME), (A11Y, CONTRAST)]);
     let database = dir().join("user");
     let keys = keys(&[compiled], &database);
-    assert_eq!(keys.read(Variant::DarkHc), Variant::Light, "no database: the defaults");
+    assert_eq!(
+        keys.read(Variant::DarkHc),
+        Variant::Light,
+        "no database: the defaults"
+    );
     for (scheme, contrast, variant) in [
         ("prefer-dark", false, Variant::Dark),
         ("prefer-dark", true, Variant::DarkHc),
@@ -124,10 +128,16 @@ fn an_absent_schema_or_key_keeps_the_last_value() {
 fn the_reader_needs_no_accent_key() {
     let database = dir().join("user");
     user(&database, "prefer-dark", false);
-    let without = keys(&[schemas(&[(INTERFACE, SCHEME), (A11Y, CONTRAST)])], &database);
+    let without = keys(
+        &[schemas(&[(INTERFACE, SCHEME), (A11Y, CONTRAST)])],
+        &database,
+    );
     assert_eq!(without.read(Variant::Light), Variant::Dark);
     let with = keys(
-        &[schemas(&[(INTERFACE, &format!("{SCHEME}{ACCENT}")), (A11Y, CONTRAST)])],
+        &[schemas(&[
+            (INTERFACE, &format!("{SCHEME}{ACCENT}")),
+            (A11Y, CONTRAST),
+        ])],
         &database,
     );
     for accent in ["green", "red"] {
@@ -147,6 +157,12 @@ fn the_first_directory_with_the_schema_wins() {
     let first = schemas(&[(INTERFACE, dark), (A11Y, CONTRAST)]);
     let second = schemas(&[(INTERFACE, SCHEME), (A11Y, CONTRAST)]);
     let nothing = dir().join("user");
-    assert_eq!(keys(&[first.clone(), second.clone()], &nothing).read(Variant::Light), Variant::Dark);
-    assert_eq!(keys(&[second, first], &nothing).read(Variant::Dark), Variant::Light);
+    assert_eq!(
+        keys(&[first.clone(), second.clone()], &nothing).read(Variant::Light),
+        Variant::Dark
+    );
+    assert_eq!(
+        keys(&[second, first], &nothing).read(Variant::Dark),
+        Variant::Light
+    );
 }
