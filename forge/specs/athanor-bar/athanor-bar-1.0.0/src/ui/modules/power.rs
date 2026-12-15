@@ -1,5 +1,7 @@
 //! The power menu of the toolkit bar (doc_bar.md, BR3), as `ui/power.rs` draws the GTK one:
-//! Lock, Log Out, Suspend, Restart and Shut Down, each asked once more before it runs, on a
+//! Lock, Log Out, Suspend, Restart and Shut Down, each asked once more before it runs. Log Out,
+//! Restart and Shut Down open athanor-osd's dialog, which asks (doc_osd.md OD18); Lock and
+//! Suspend, and the three others when athanor-osd cannot be reached (OD13), are asked on a
 //! second page with Cancel, which takes the focus, and the action's own button. Suspend,
 //! Restart and Shut Down show only while logind offers them, asked each time the menu opens.
 //! "Restart to update" stands beside "Restart" while an update is downloaded, and is the
@@ -118,11 +120,15 @@ pub fn build(theme: Theme, rtl: bool, top: bool, page: Page, answers: Answers) -
 /// logind's last answers, in the order of [`Action::ALL`].
 type Offered = Rc<Cell<[bool; 5]>>;
 
+/// The action last asked of athanor-osd and whether its dialog opened, until the menu follows.
+type Asked = Rc<Cell<Option<(Action, bool)>>>;
+
 struct Power {
     offered: Offered,
     update: Update,
     wake: Wake,
     page: Page,
+    asked: Asked,
     /// The open menu's buttons, and the answers it was drawn with.
     menu: Option<(Menu, Answers)>,
 }
@@ -133,6 +139,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         update: Update::new(start),
         wake: start.wake.clone(),
         page: Page::Actions,
+        asked: Asked::default(),
         menu: None,
     };
     power.ask_logind();
@@ -184,6 +191,23 @@ impl Module for Power {
             return Reply::Stay;
         };
         match self.menu.as_ref().and_then(|(menu, _)| menu.act(widget)) {
+            Some(Act::Ask(Choice::Logind(action))) if action.osd_method().is_some() => {
+                // The menu stays until athanor-osd answers: closed once its dialog opens, or on
+                // its own confirmation page when the call fails (`refresh`).
+                let (asked, wake) = (self.asked.clone(), self.wake.clone());
+                glib::spawn_future_local(async move {
+                    let opened = match logind::ask_osd(action).await {
+                        Ok(()) => true,
+                        Err(err) => {
+                            tracing::warn!(error = %err, action = action.id(), "athanor-osd did not open its dialog; the menu asks itself");
+                            false
+                        }
+                    };
+                    asked.set(Some((action, opened)));
+                    wake(Wakeup::Changed);
+                });
+                Reply::Stay
+            }
             Some(Act::Ask(choice)) => {
                 self.page = Page::Confirm(choice);
                 Reply::Reopen
@@ -209,6 +233,14 @@ impl Module for Power {
     }
 
     fn refresh(&mut self, _cx: &mut Cx, _ui: &mut Ui) -> Reply {
+        match self.asked.take() {
+            Some((_, true)) => return Reply::Close,
+            Some((action, false)) => {
+                self.page = Page::Confirm(Choice::Logind(action));
+                return Reply::Reopen;
+            }
+            None => {}
+        }
         // A row comes or goes with logind's answer and the update's state.
         match &self.menu {
             Some((_, drawn)) if self.page == Page::Actions && *drawn != self.answers() => {
@@ -220,6 +252,7 @@ impl Module for Power {
 
     fn closed(&mut self) {
         self.page = Page::Actions;
+        self.asked.set(None);
         self.menu = None;
     }
 }
