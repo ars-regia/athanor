@@ -436,7 +436,6 @@ compositor_log() {
         sed 's/\x1b\[[0-9;]*m//g'
 }
 
-# The newest connection line of the executable PATH in LOG, or nothing.
 # The last connection line of PATH in LOG, or nothing. awk, not a grep pipeline: under pipefail a
 # grep that finds nothing would end the script in `line=$(connection ...)`, with no FAIL line.
 connection() { # connection LOG PATH
@@ -568,7 +567,8 @@ stage_cancel() {
 }
 
 # The guest's half of `lockout`, in one SSH login: its arguments are the session, deny=,
-# unlock_time=, the wrong and the right password and the keyboard tool's path. Sudo types the
+# unlock_time=, the right password and the keyboard tool's path (session deny unlock right
+# tool); the wrong password comes as `wrong=` on stdin, ahead of the script. Sudo types the
 # wrong passwords and the right one inside the lockout, spaced by taps of Shift, which types
 # nothing; the helper's verdict on that right password, its deny+1-th since the stage began,
 # is waited for, with a deadline, and must be a failure with the session still locked. The
@@ -601,7 +601,8 @@ verdict_n() { # verdict_n COUNT SECONDS
     done
 }
 # The tokens in the program on stdin, as type_keys sets them: sudo logs its command line.
-typed() { { printf "import sys\nsys.argv[1:] = ["; printf "\"%s\", " "$@"; printf "]\n"; cat "$tool"; } | sudo python3 -; }
+program() { printf "import sys\nsys.argv[1:] = ["; printf "\"%s\", " "$@"; printf "]\n"; cat "$tool"; }
+typed() { program "$@" | sudo python3 -; }
 tokens=()
 for _ in $(seq "$deny"); do tokens+=("$wrong" @enter "@shift*2:3"); done
 typed "${tokens[@]}" "@shift*2:10" "$right" @enter
@@ -611,7 +612,7 @@ grep -q "verdict=Failure" <<< "$inside" || { echo "the right password inside the
 failures=$(faillock --user "$USER" | awk '\''$NF == "V" { n++ } END { print n + 0 }'\'')
 ((failures >= deny)) || { echo "the tally holds $failures valid failures, not $deny"; exit 1; }
 # unlock_time is the lockout itself: Shift is tapped once a minute through it and a minute past.
-sudo timeout $((unlock + 300)) python3 "$tool" "@shift*$(((unlock + 60) / 60 + 1)):60" "@shift*2:2" "$right" @enter
+program "@shift*$(((unlock + 60) / 60 + 1)):60" "@shift*2:2" "$right" @enter | timeout $((unlock + 300)) sudo python3 -
 after=$(verdict_n $((deny + 2)) 60) || { echo "no verdict on the right password after unlock_time 60 s after it: $(verdicts)"; exit 1; }
 grep -q "verdict=Success" <<< "$after" || { echo "the right password was refused after unlock_time: $after"; exit 1; }
 for _ in $(seq 30); do [[ $(hint) == no ]] && break; sleep 1; done
@@ -626,7 +627,7 @@ stage_lockout() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
     tool=$(guest_ssh 'echo "/run/user/$(id -u)/keyboard_type.py"')
     guest_ssh "cat > $tool" < "$HERE/keyboard_type.py"
-    reason=$(guest_ssh bash -s -- "$SESSION" "$deny" "$unlock" "$USER_NAME" "$tool" <<< "wrong=$WRONG
+    reason=$(guest_ssh bash -s -- "$SESSION" "$deny" "$unlock" "$USER_NAME" "$tool" <<< "wrong=$(printf '%q' "$WRONG")
 $LOCKOUT_GUEST") ||
         fail "${reason:-the lockout script in the guest exited non-zero}"
     shot lockout-over

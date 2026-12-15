@@ -32,10 +32,23 @@ type_keys "$@"
 GUEST = r"""
 set -euo pipefail
 tool=$1/keyboard_type.py
-eval "$(grep '^typed()' "$1/lock-acceptance.sh")"
+eval "$(grep -E '^(program|typed)\(\)' "$1/lock-acceptance.sh")"
 shift
 sudo() { printf '%s\n' "$*" > "$OUT.argv"; cat > "$OUT.stdin"; }
 typed "$@"
+"""
+
+# The lockout's second typing, the script's own line, with unlock_time 0 and $2 the right
+# password; timeout records its bound and runs the rest.
+GUEST_TIMED = r"""
+set -euo pipefail
+tool=$1/keyboard_type.py
+eval "$(grep '^program()' "$1/lock-acceptance.sh")"
+line=$(grep -F '| timeout $((unlock + 300)) sudo python3 -' "$1/lock-acceptance.sh")
+unlock=0 right=$2
+sudo() { printf '%s\n' "$*" > "$OUT.argv"; cat > "$OUT.stdin"; }
+timeout() { printf '%s\n' "$1" > "$OUT.limit"; shift; "$@"; }
+eval "$line"
 """
 
 
@@ -80,6 +93,23 @@ class TypingTests(unittest.TestCase):
         self.assertEqual(argv, "python3 -\n")
         self.check(argv, stdin, [TOKEN, "@enter", "@shift*2:3"])
 
+    def test_the_lockout_s_bounded_typing_is_on_stdin_only(self):
+        result, out = self.run_helper(GUEST_TIMED, TOKEN)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        argv = Path(f"{out}.argv").read_text()
+        self.assertEqual(argv, "python3 -\n")
+        self.assertEqual(Path(f"{out}.limit").read_text(), "300\n")
+        stdin = Path(f"{out}.stdin").read_text()
+        self.check(argv, stdin, ["@shift*2:60", "@shift*2:2", TOKEN, "@enter"])
+
+    def test_no_typing_puts_a_token_on_sudo_s_command_line(self):
+        guest = SCRIPT.read_text().split("LOCKOUT_GUEST='", 1)[1].split("\n'\n", 1)[0]
+        for line in guest.splitlines():
+            if "python3" in line:
+                self.assertIn("sudo python3 -", line)
+                # Nothing follows but the end of typed()'s body.
+                self.assertNotRegex(line.split("sudo python3 -", 1)[1], r"[^\s;}]")
+
     def test_a_token_with_a_double_quote_is_refused(self):
         result, _ = self.run_helper(HOST, 'a"b')
         self.assertNotEqual(result.returncode, 0)
@@ -94,7 +124,7 @@ class TypingTests(unittest.TestCase):
         )
         command, _, stdin = call.partition("<<<")
         self.assertNotIn("$WRONG", command)
-        self.assertIn("wrong=$WRONG", stdin)
+        self.assertIn("wrong=$(printf '%q' \"$WRONG\")", stdin)
 
 
 if __name__ == "__main__":
