@@ -32,5 +32,13 @@ required-features = ["dconf"]
 name = "variant_keys"
 required-features = ["dconf"]
 
+[[test]]
+name = "watch"
+required-features = ["dconf"]
+
+[[test]]
+name = "write_timeout"
+required-features = ["dconf"]
+
 [lints]
 workspace = true
