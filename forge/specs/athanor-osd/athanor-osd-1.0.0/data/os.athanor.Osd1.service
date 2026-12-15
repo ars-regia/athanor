@@ -1,0 +1,6 @@
+# doc_osd.md OD3: a key pressed while athanor-osd is down starts its unit, under either
+# compositor, instead of being lost. The bus never runs the program itself.
+[D-BUS Service]
+Name=os.athanor.Osd1
+Exec=/bin/false
+SystemdService=athanor-osd.service

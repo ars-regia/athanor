@@ -101,6 +101,12 @@ pub fn toggle_touchpad_override() -> io::Result<bool> {
     toggle_in(&user, &system_dirs())
 }
 
+/// The directory of the user's copy of the touchpad's override, which a caller confined with
+/// Landlock must be granted to write (doc_osd.md OD12); `None` without a configuration home.
+pub fn touchpad_override_dir() -> Option<PathBuf> {
+    user_dir().map(|user| component(&user, COMPOSITOR))
+}
+
 /// [`toggle_touchpad_override`] with the user's and the system's `cosmic` directories.
 fn toggle_in(user: &Path, system: &[PathBuf]) -> io::Result<bool> {
     let dirs: Vec<PathBuf> = std::iter::once(user.to_owned())

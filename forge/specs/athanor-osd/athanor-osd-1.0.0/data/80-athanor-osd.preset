@@ -1,0 +1,3 @@
+# doc_osd.md OD15, OD17 step 5: the on-screen display starts with every user's session, where it
+# holds the power key's inhibitor (M10); the bus also starts it on a key.
+enable athanor-osd.service
