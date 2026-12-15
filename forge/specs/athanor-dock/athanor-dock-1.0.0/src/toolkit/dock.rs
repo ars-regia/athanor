@@ -259,6 +259,8 @@ struct Out {
     hide: Option<Hide>,
     /// The keyboard is on the surface; it says so only at its enter.
     keyboard: bool,
+    /// The pointer is on the surface; it says so only at its enter, so a new `Hide` is told.
+    pointer: bool,
 }
 
 impl Out {
@@ -508,10 +510,14 @@ impl Dock {
                 hide.state.keyboard(out.keyboard);
             }
         }
+        let pointer = out.pointer && !had && out.hide.is_some();
         // New widgets are drawn at rest, and `set_layer` gave the surface all the input: a
         // hidden dock goes on from where it was, and one that stopped hiding shows.
         if !out.shown() || (had && out.hide.is_none()) {
             self.fade(shell, id, pose);
+        }
+        if pointer {
+            self.reveal(shell, id, autohide::Event::PointerIn);
         }
     }
 
@@ -657,6 +663,12 @@ impl Dock {
             }
         }
         for id in changed {
+            // A window covered the dock while the pointer was resting on it, before the reveal:
+            // the pointer is over the window now, past the strip the hidden dock keeps, and the
+            // compositor sends no leave until it moves, so the reveal waiting is dropped.
+            if !self.outs.get(&id).is_some_and(Out::shown) {
+                self.reveal(shell, id, autohide::Event::PointerOut);
+            }
             self.fade(shell, id, None);
         }
         for (id, out) in &mut self.outs {
@@ -847,6 +859,7 @@ impl Application for Dock {
                     row: Row::default(),
                     hide: None,
                     keyboard: false,
+                    pointer: false,
                 },
             );
         }
@@ -910,6 +923,9 @@ impl Application for Dock {
     /// The pointer on the strip of a hidden dock reveals it after a rest, and it hides again a
     /// while after the pointer leaves it (maintainer decision, 2026-12-15).
     fn pointer(&mut self, shell: &mut Shell, surface: SurfaceId, inside: bool) {
+        if let Some(out) = self.outs.get_mut(&surface) {
+            out.pointer = inside;
+        }
         let event = if inside {
             autohide::Event::PointerIn
         } else {
