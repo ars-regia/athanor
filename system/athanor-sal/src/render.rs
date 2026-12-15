@@ -208,6 +208,47 @@ fn paint_backdrop<C: Canvas>(ctx: &mut C, backdrop: &Backdrop, w: f64, h: f64) {
     }
 }
 
+/// Where `image` is drawn in `r`: it keeps its aspect ratio, centred.
+fn fitted(image: &crate::icon::Image, r: crate::widget::Rect) -> Rect {
+    let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+    let fit = (f64::from(r.w) / w).min(f64::from(r.h) / h);
+    let (w, h) = (w * fit, h * fit);
+    let x = f64::from(r.x) + (f64::from(r.w) - w) / 2.0;
+    let y = f64::from(r.y) + (f64::from(r.h) - h) / 2.0;
+    Rect::new(x, y, x + w, y + h)
+}
+
+/// The mark of a selected tile of a grid that marks its selection: a ring of the text colour
+/// round the tile's first widget, its disc or its picture, which holds against an accent swatch
+/// where the accent fill does not.
+fn draw_selection_ring<C: Canvas>(ctx: &mut C, ui: &Ui, tile: WidgetId, t: &Theme) {
+    let Some(first) = ui.visible_children(tile).first().and_then(|&c| ui.widgets.get(c)) else {
+        return;
+    };
+    // A text tile of the same grid has nothing to ring.
+    if !matches!(first.kind, Kind::Swatch { .. } | Kind::Image { .. }) {
+        return;
+    }
+    let (r, gap) = (first.rect, 3.0);
+    ctx.set_paint(color(t.text));
+    ctx.set_stroke(Stroke::new(SELECTION_RING));
+    if matches!(first.kind, Kind::Swatch { .. }) {
+        let centre = (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
+        let radius = f64::from(r.w.min(r.h) / 2.0 + gap);
+        ctx.stroke_path(&Circle::new(centre, radius).to_path(0.1));
+    } else if let Kind::Image { image, .. } = &first.kind {
+        // The picture as drawn, not its square cell: a 16:9 thumbnail is letterboxed in it.
+        let f = fitted(image, r);
+        let o = f64::from(gap);
+        let radius = f64::from(t.radius) + o;
+        let ring = RoundedRect::new(f.x0 - o, f.y0 - o, f.x1 + o, f.y1 + o, radius.max(0.0));
+        ctx.stroke_path(&ring.to_path(0.1));
+    }
+}
+
+/// The width of a selection ring, in logical pixels.
+pub(crate) const SELECTION_RING: f64 = 2.0;
+
 fn color(c: Rgba) -> Color {
     let [r, g, b, a] = c.0;
     Color::from_rgba8(r, g, b, a)
@@ -841,6 +882,9 @@ pub fn paint<C: Canvas>(
                     ctx.set_paint(color(fill));
                     ctx.fill_path(&rounded(r, -1.0, t.radius - 1.0));
                 }
+                if selected && ui.marks_selection(id) {
+                    draw_selection_ring(ctx, ui, id, &t);
+                }
                 let widget = &ui.widgets[id];
                 if let Some(layout) = &widget.text {
                     let x = if ui.rtl {
@@ -971,13 +1015,12 @@ pub fn paint<C: Canvas>(
                 }
             }
             Kind::Image { image, .. } => {
-                // The image keeps its aspect ratio, centred in its square.
-                let (w, h) = (f64::from(image.width()), f64::from(image.height()));
-                let fit = (f64::from(r.w) / w).min(f64::from(r.h) / h);
-                let (w, h) = (w * fit, h * fit);
-                let x = f64::from(r.x) + (f64::from(r.w) - w) / 2.0;
-                let y = f64::from(r.y) + (f64::from(r.h) - h) / 2.0;
-                ctx.fill_image(resources, &Rect::new(x, y, x + w, y + h), image.pixmap());
+                ctx.fill_image(resources, &fitted(image, r), image.pixmap());
+            }
+            Kind::Swatch { colour, .. } => {
+                let centre = (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
+                ctx.set_paint(color(*colour));
+                ctx.fill_path(&Circle::new(centre, f64::from(r.w.min(r.h) / 2.0)).to_path(0.1));
             }
             Kind::Picture { image, .. } => {
                 // Whole physical pixels that cover the rectangle, so that no edge is left
@@ -2243,6 +2286,59 @@ mod tests {
         ui.pointer_motion(x, y);
         let hovered = render(&mut ui, 1.0)?;
         assert_eq!(pixel(&hovered, x, y), mix(t.title_bar, t.text, HOVER).0.to_vec());
+        Ok(())
+    }
+
+    #[test]
+    fn a_selected_picture_is_ringed_round_the_image_as_drawn_not_its_square() -> Result<(), Error> {
+        let mut ui = crate::Ui::new("Pictures", crate::Theme::default(), false);
+        let grid = ui.grid(crate::Ui::ROOT, "Wallpapers");
+        ui.grid_mark(grid);
+        let green = [10, 200, 30, 255].repeat(16 * 9);
+        let picture = crate::icon::Image::from_rgba8(16, 9, green)?;
+        let tile = ui.grid_picture(grid, "Wallpaper", picture, 64.0);
+        let other = crate::icon::Image::from_rgba8(16, 9, [1, 2, 3, 255].repeat(16 * 9))?;
+        ui.grid_picture(grid, "Other", other, 64.0);
+        ui.layout();
+        let cell = ui.widget(ui.visible_children(tile)[0]).rect;
+        // 16:9 in a 64 pixel square: 36 pixels high, centred, so 14 pixels of cell above it.
+        let top = cell.y + (cell.h - cell.w * 9.0 / 16.0) / 2.0;
+        let c = cell.center_x();
+        ui.select_row(tile);
+        let after = render(&mut ui, 1.0)?;
+        let ink = ui.theme.text.0.to_vec();
+        let at = |y: f32| pixel(&after, c, y);
+        assert_eq!(at(top - 3.0), ink, "the ring hugs the image, 3 pixels off its top");
+        assert_ne!(at(cell.y + 1.0), ink, "and not the cell's edge, 14 pixels off");
+        assert_eq!(at(top + 2.0), vec![10, 200, 30, 255], "the image");
+        Ok(())
+    }
+
+    #[test]
+    fn a_selected_swatch_is_ringed_in_the_text_colour_and_a_text_tile_is_not() -> Result<(), Error>
+    {
+        let mut ui = crate::Ui::new("Swatches", crate::Theme::default(), false);
+        let grid = ui.grid(crate::Ui::ROOT, "Accents");
+        let accent = ui.theme.accent;
+        let swatch = ui.grid_swatch(grid, "Accent", accent, 32.0);
+        ui.grid_swatch(grid, "Other", accent, 32.0);
+        let text = ui.grid_tile(grid, "Text", None, 0.0);
+        ui.layout();
+        let before = render(&mut ui, 1.0)?;
+        let ink = ui.theme.text.0;
+        let inked = |p: &Pixmap| {
+            p.data_as_u8_slice().as_chunks::<4>().0.iter().filter(|&&px| px == ink).count()
+        };
+        ui.select_row(swatch);
+        let after = render(&mut ui, 1.0)?;
+        // A ring of two pixels at a radius of about 19: well over a hundred pixels of ink.
+        assert!(inked(&after) >= inked(&before) + 100, "{} then {}", inked(&before), inked(&after));
+        let r = ui.widget(swatch).rect;
+        let c = r.center_x();
+        assert_eq!(pixel(&after, c, r.y + r.h / 2.0), accent.0.to_vec(), "the disc");
+        ui.select_row(text);
+        let moved = render(&mut ui, 1.0)?;
+        assert!(inked(&moved) < inked(&after), "the ring went with the selection");
         Ok(())
     }
 }

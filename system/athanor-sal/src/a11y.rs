@@ -202,6 +202,12 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         }
         // AccessKit's splitter is AT-SPI's separator.
         Kind::Separator => Node::new(Role::Splitter),
+        // A swatch only decorates: its tile names it.
+        Kind::Swatch { .. } => {
+            let mut node = Node::new(Role::Image);
+            node.set_hidden();
+            node
+        }
         // An image or a picture without a description only decorates: its node is hidden, so
         // assistive technologies skip it.
         Kind::Image { description, .. } | Kind::Picture { description, .. } => {
