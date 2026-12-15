@@ -83,14 +83,14 @@ const COMPOSITOR: &str = "com.system76.CosmicComp";
 const TOUCHPAD_OVERRIDE: &str = "input_touchpad_override";
 /// cosmic-comp's `TouchpadOverride` values as cosmic-config writes them: `ForceDisable` while
 /// the touchpad is off, read from cosmic-comp's strings, so inferred (spike O8); `None`, as
-/// cosmic-osd writes, while it is not overridden.
+/// upstream cosmic-osd wrote before it left the image (OD17 step 5), while it is not overridden.
 const FORCE_DISABLE: &str = "ForceDisable";
 const NOT_OVERRIDDEN: &str = "None";
 
 /// The touchpad key in cosmic-comp's session (doc_osd.md OD2, M23): reads cosmic-comp's
 /// `input_touchpad_override`, the user's copy first, then each `cosmic` directory of
-/// `XDG_DATA_DIRS`, writes the opposite value to the user's copy, as `cosmic-osd touchpad`
-/// does, and returns whether the touchpad is now on. A missing key is not overridden.
+/// `XDG_DATA_DIRS`, writes the opposite value to the user's copy, as upstream's
+/// `cosmic-osd touchpad` did, and returns whether the touchpad is now on. A missing key is not overridden.
 pub fn toggle_touchpad_override() -> io::Result<bool> {
     let user = user_dir().ok_or_else(|| {
         io::Error::new(

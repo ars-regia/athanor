@@ -10,8 +10,8 @@ BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel l
 %description
 The polkit authentication agent of doc_lock_and_prompts.md (LP11), written in Athanor's own
 toolkit, Sal, and run as a guard of the session: it registers with polkitd for the session,
-shows each request in a dialog on the overlay layer and answers it through polkit's helper. The
-unit is installed and not enabled; cosmic-osd's retirement adds its preset (OD17 step 5).
+shows each request in a dialog on the overlay layer and answers it through polkit's helper. Its
+user preset starts it with every user's session (LP18 step 5, doc_osd.md OD17 step 5).
 
 %prep
 
@@ -30,6 +30,8 @@ done < forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/po/LINGUAS
 install -D -m 0755 target/release/athanor-polkit-agent %{buildroot}/usr/bin/athanor-polkit-agent
 install -D -m 0644 forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/data/athanor-polkit-agent.service \
     %{buildroot}/usr/lib/systemd/user/athanor-polkit-agent.service
+install -D -m 0644 forge/specs/athanor-polkit-agent/athanor-polkit-agent-1.0.0/data/80-athanor-polkit-agent.preset \
+    %{buildroot}/usr/lib/systemd/user-preset/80-athanor-polkit-agent.preset
 
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
@@ -38,6 +40,7 @@ cp -a locale-build/. %{buildroot}/usr/share/locale/
 %files -f athanor-polkit-agent.lang
 /usr/bin/athanor-polkit-agent
 /usr/lib/systemd/user/athanor-polkit-agent.service
+/usr/lib/systemd/user-preset/80-athanor-polkit-agent.preset
 
 %changelog
 * Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1

@@ -3306,9 +3306,9 @@ OUTSIDE_THE_LIST = {"/usr/bin/athanor-greeter-ui"}
 # forge/specs installs them and no crate of the tree builds them, so neither the executable nor
 # its interfaces can be derived here; their interfaces come from SN12's derivation run. Each
 # must keep one line, for the unit it runs in, and a spec that comes to install one ends its
-# exemption with a failure. cosmic-greeter's locker left at LP18 step 3 (doc_lock_and_prompts.md).
-UPSTREAM = {"/usr/bin/cosmic-osd": "cosmic-osd.service",
-            "/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"}
+# exemption with a failure. cosmic-greeter's locker left at LP18 step 3 (doc_lock_and_prompts.md),
+# cosmic-osd at doc_osd.md OD17 step 5.
+UPSTREAM = {"/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"}
 PACKAGES_JSON = "forge/config/packages.json"
 # Settings keeps the main socket for this client's sake, and no longer than it stays upstream.
 SETTINGS_CLIENT = "/usr/bin/cosmic-randr"
@@ -5737,9 +5737,9 @@ SESSION_UNITS = {
     "athanor-library.service": ("surface", True, "activated"),
     "athanor-control-center.service": ("surface", True, "activated"),
     "athanor-settings.service": ("surface", True, "activated"),
-    # Started by nothing until its bus service file comes with doc_osd.md's retirement step
-    # (OD15, OD17 step 5).
-    "athanor-osd.service": ("surface", True, "activated"),
+    # Started with the session, where it holds the power key's inhibitor (doc_osd.md OD1, OD15,
+    # M10), and D-Bus-activated as well when it is down (OD3).
+    "athanor-osd.service": ("surface", True, "preset"),
     # D-Bus-activated; nothing calls it until OV28 step 4 binds Alt+Tab (doc_overview.md OV20).
     "athanor-switcher.service": ("surface", True, "activated"),
     # D-Bus-activated; nothing calls it until the bar, the dock and the keys reach it, and a
@@ -5754,7 +5754,6 @@ SESSION_UNITS = {
     "xdg-desktop-portal-athanor.service": ("helper", True, "activated"),
     "athanor-desktop.service": ("step", False, "target"),
     "athanor-skel-sync.service": ("step", False, "target"),
-    "cosmic-osd.service": ("cosmic", True, "target"),
     "cosmic-settings-daemon.service": ("cosmic", True, "target"),
     # The own compositor (SN15): athanor-sulphur-session starts it and waits on it, and its
     # ExecStartPost= starts athanor-session.target, so it precedes the gate, which probes it.
@@ -5817,10 +5816,7 @@ SESSION_EXEMPT = {
     ("athanor-skel-sync.service", f"no PartOf=graphical-session.target {SN3_CITE}"):
         "SN13 step 1 does not list it",
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("cosmic-osd.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("athanor-polkit-agent.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
-        "installed and not enabled until its preset in cosmic-osd's retirement (doc_lock_and_prompts.md, LP11 and LP18 step 5)",
     ("athanor-launcher.service", ACTIVATED_INSTALL):
         "enabled by hand until the switch (doc_launcher.md, LA12)",
     ("athanor-library.service", ACTIVATED_INSTALL):
@@ -6220,7 +6216,6 @@ FOREIGN_PROGRAMS = {
     ("athanor-launcher-rates.service", "mkdir"): "an ExecStartPre= that creates qalculate's directory",
     ("athanor-launcher-rates.service", "qalc"): "Qalculate's command line refreshes the currency rates and accepts no connection",
     ("athanor-skel-sync.service", "bash"): "a script that copies /etc/skel once and accepts no connection",
-    ("cosmic-osd.service", "cosmic-osd"): "upstream COSMIC's program; no code of this repository runs in it",
     ("cosmic-settings-daemon.service", "cosmic-settings-daemon"): "upstream COSMIC's program; no code of this repository runs in it",
     ("athanor-settings.service", "mkdir"): "an ExecStartPre= that creates the wallpaper copies' directory of SE6",
 }
