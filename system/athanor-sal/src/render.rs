@@ -208,6 +208,16 @@ fn paint_backdrop<C: Canvas>(ctx: &mut C, backdrop: &Backdrop, w: f64, h: f64) {
     }
 }
 
+/// Where `image` is drawn in `r`: it keeps its aspect ratio, centred.
+fn fitted(image: &crate::icon::Image, r: crate::widget::Rect) -> Rect {
+    let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+    let fit = (f64::from(r.w) / w).min(f64::from(r.h) / h);
+    let (w, h) = (w * fit, h * fit);
+    let x = f64::from(r.x) + (f64::from(r.w) - w) / 2.0;
+    let y = f64::from(r.y) + (f64::from(r.h) - h) / 2.0;
+    Rect::new(x, y, x + w, y + h)
+}
+
 /// The mark of a selected tile of a grid that marks its selection: a ring of the text colour
 /// round the tile's first widget, its disc or its picture, which holds against an accent swatch
 /// where the accent fill does not.
@@ -226,8 +236,12 @@ fn draw_selection_ring<C: Canvas>(ctx: &mut C, ui: &Ui, tile: WidgetId, t: &Them
         let centre = (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
         let radius = f64::from(r.w.min(r.h) / 2.0 + gap);
         ctx.stroke_path(&Circle::new(centre, radius).to_path(0.1));
-    } else {
-        ctx.stroke_path(&rounded(r, gap, t.radius));
+    } else if let Kind::Image { image, .. } = &first.kind {
+        // The picture as drawn, not its square cell: a 16:9 thumbnail is letterboxed in it.
+        let f = fitted(image, r);
+        let (o, radius) = (gap, f64::from(t.radius) + gap);
+        let ring = RoundedRect::new(f.x0 - o, f.y0 - o, f.x1 + o, f.y1 + o, radius.max(0.0));
+        ctx.stroke_path(&ring.to_path(0.1));
     }
 }
 
@@ -1000,13 +1014,7 @@ pub fn paint<C: Canvas>(
                 }
             }
             Kind::Image { image, .. } => {
-                // The image keeps its aspect ratio, centred in its square.
-                let (w, h) = (f64::from(image.width()), f64::from(image.height()));
-                let fit = (f64::from(r.w) / w).min(f64::from(r.h) / h);
-                let (w, h) = (w * fit, h * fit);
-                let x = f64::from(r.x) + (f64::from(r.w) - w) / 2.0;
-                let y = f64::from(r.y) + (f64::from(r.h) - h) / 2.0;
-                ctx.fill_image(resources, &Rect::new(x, y, x + w, y + h), image.pixmap());
+                ctx.fill_image(resources, &fitted(image, r), image.pixmap());
             }
             Kind::Swatch { colour, .. } => {
                 let centre = (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
@@ -2277,6 +2285,29 @@ mod tests {
         ui.pointer_motion(x, y);
         let hovered = render(&mut ui, 1.0)?;
         assert_eq!(pixel(&hovered, x, y), mix(t.title_bar, t.text, HOVER).0.to_vec());
+        Ok(())
+    }
+
+    #[test]
+    fn a_selected_picture_is_ringed_round_the_image_as_drawn_not_its_square() -> Result<(), Error> {
+        let mut ui = crate::Ui::new("Pictures", crate::Theme::default(), false);
+        let grid = ui.grid(crate::Ui::ROOT, "Wallpapers");
+        ui.grid_mark(grid);
+        let green = [10, 200, 30, 255].repeat(16 * 9);
+        let picture = crate::icon::Image::from_rgba8(16, 9, green)?;
+        let tile = ui.grid_picture(grid, "Wallpaper", picture, 64.0);
+        ui.grid_picture(grid, "Other", crate::icon::Image::from_rgba8(16, 9, [1, 2, 3, 255].repeat(16 * 9))?, 64.0);
+        ui.layout();
+        let cell = ui.widget(ui.visible_children(tile)[0]).rect;
+        // 16:9 in a 64 pixel square: 36 pixels high, centred, so 14 pixels of cell above it.
+        let top = cell.y + (cell.h - cell.w * 9.0 / 16.0) / 2.0;
+        let c = cell.center_x();
+        ui.select_row(tile);
+        let after = render(&mut ui, 1.0)?;
+        let ink = ui.theme.text.0.to_vec();
+        assert_eq!(pixel(&after, c, top - 3.0), ink, "the ring hugs the image, 3 pixels off its top");
+        assert_ne!(pixel(&after, c, cell.y + 1.0), ink, "and not the square cell's edge, 14 pixels off");
+        assert_eq!(pixel(&after, c, top + 2.0), vec![10, 200, 30, 255], "the image");
         Ok(())
     }
 
