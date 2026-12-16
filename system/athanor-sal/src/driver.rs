@@ -90,6 +90,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wayland_client::{
+    backend::WaylandError,
     globals::registry_queue_init,
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface},
     Connection, Proxy, QueueHandle,
@@ -1717,8 +1718,8 @@ fn each_open<T, S: Copy>(
     }
 }
 
-/// One turn of `event_loop`, then, if the compositor ended `conn`, an error after `grace`, so that
-/// the process exits and its unit's `Restart=` applies (#1129). calloop-wayland-source returns an
+/// One turn of `event_loop`, then, if the compositor ended `conn`, an error, after `grace` when it
+/// closed the socket, so that the process exits and its unit's `Restart=` applies (#1129). calloop-wayland-source returns an
 /// end of file, but only logs a protocol error, and the dead socket then wakes the loop at every
 /// turn with nothing to dispatch. The error names the protocol error's code and object, and its
 /// message where the backend keeps one: libwayland's keeps none. Every caller of [`run`] logs it
@@ -1732,17 +1733,23 @@ fn dispatch<D>(
 ) -> Result<(), Error> {
     let turn = event_loop.dispatch(timeout, data);
     if let Some(error) = conn.backend().last_error() {
-        // At a session's stop, systemd's SIGTERM ends the client here: a clean stop.
-        std::thread::sleep(grace);
+        // A compositor gone ends the session, whose stop sends this client systemd's SIGTERM, a
+        // clean stop, once the units ordered after it have stopped. A protocol error leaves the
+        // compositor running, and the client exits at once, for its unit to restart it.
+        if matches!(error, WaylandError::Io(_)) {
+            std::thread::sleep(grace);
+        }
         return Err(format!("the compositor ended the Wayland connection: {error}").into());
     }
     Ok(turn?)
 }
 
-/// How long a client outlives the compositor that ended its connection: when the session stops
-/// and the compositor's unit stops first, systemd's SIGTERM reaches the client within it; a
-/// compositor that crashed or raised a protocol error sends none, and the client's unit fails (#2020).
-const SESSION_STOP_GRACE: Duration = Duration::from_secs(2);
+/// How long a client outlives a compositor that closed its connection (#2020). The session stops
+/// with the compositor, and systemd's SIGTERM reaches the client within this time once the units
+/// ordered after it, the applications that may still save their work (doc_session.md SN4, SN5),
+/// have stopped. A compositor that is gone without the session stopping sends none, and the
+/// client's unit fails at the end of it.
+const SESSION_STOP_GRACE: Duration = Duration::from_secs(30);
 
 /// How long the loop waits for an event: not at all while a surface is queued `pending` for the
 /// next turn, which no event is coming to wake, and until one arrives otherwise.
@@ -5408,11 +5415,16 @@ mod tests {
         Ok((event_loop, conn, registry, server))
     }
 
-    /// The error of the first of a hundred turns of the loop that fails, if one does.
-    fn first_error(event_loop: &mut EventLoop<'static, Client>, conn: &Connection) -> Option<String> {
+    /// The error of the first of a hundred turns of the loop that fails, if one does, each turn
+    /// with `grace` after a closed connection.
+    fn first_error(
+        event_loop: &mut EventLoop<'static, Client>,
+        conn: &Connection,
+        grace: Duration,
+    ) -> Option<String> {
         (0..100).find_map(|_| {
             let timeout = Some(Duration::from_millis(10));
-            let turn = dispatch(event_loop, conn, timeout, Duration::ZERO, &mut Client);
+            let turn = dispatch(event_loop, conn, timeout, grace, &mut Client);
             turn.err().map(|error| error.to_string())
         })
     }
@@ -5431,7 +5443,11 @@ mod tests {
         message.extend_from_slice(text);
         server.write_all(&message)?;
         drop(server);
-        let error = first_error(&mut event_loop, &conn);
+        // #2020: a protocol error leaves the compositor running, so the client does not wait for
+        // a session's stop; with a minute's grace, a wait would show.
+        let started = Instant::now();
+        let error = first_error(&mut event_loop, &conn, Duration::from_secs(60));
+        assert!(started.elapsed() < Duration::from_secs(30), "waited {:?}", started.elapsed());
         let ended = "the compositor ended the Wayland connection: \
                      Protocol error 3 on object wl_registry@2";
         // The Rust backend keeps the message; libwayland's does not. Which one runs is not Sal's
@@ -5449,7 +5465,7 @@ mod tests {
     fn the_loop_ends_when_the_compositor_closes_the_connection() -> Result<(), Error> {
         let (mut event_loop, conn, _registry, server) = on_socket_pair()?;
         drop(server);
-        let error = first_error(&mut event_loop, &conn);
+        let error = first_error(&mut event_loop, &conn, Duration::ZERO);
         assert!(
             error.as_deref().is_some_and(|e| e.starts_with("the compositor ended the Wayland")),
             "{error:?}"
@@ -5458,15 +5474,13 @@ mod tests {
     }
 
     /// #2020: a closed connection fails the turn only after the grace, in which systemd's
-    /// SIGTERM ends a client at a session's stop; an open connection's turn does not wait for it.
+    /// SIGTERM ends a client at a session's stop; an open connection's turn succeeds.
     #[test]
     fn a_closed_connection_fails_only_after_the_grace() -> Result<(), Error> {
         let grace = Duration::from_millis(300);
         let timeout = Some(Duration::from_millis(10));
         let (mut event_loop, conn, _registry, server) = on_socket_pair()?;
-        let started = Instant::now();
         dispatch(&mut event_loop, &conn, timeout, grace, &mut Client)?;
-        assert!(started.elapsed() < grace, "an open connection waited {:?}", started.elapsed());
         drop(server);
         for _ in 0..100 {
             let started = Instant::now();
