@@ -481,11 +481,11 @@ mod tests {
     }
 
     #[test]
-    fn it_reads_as_a_button_named_by_its_label() {
+    fn it_reads_as_a_button_named_by_its_prompt_while_it_records() {
         let (ui, capture) = recording();
         assert!(ui.widget(capture).is_focusable());
         let node = crate::a11y::node(&ui, capture, 1.0);
         assert_eq!(node.role(), accesskit::Role::Button);
-        assert_eq!(node.label(), Some("Terminal"));
+        assert_eq!(node.label(), Some("Press the new shortcut"));
     }
 }
