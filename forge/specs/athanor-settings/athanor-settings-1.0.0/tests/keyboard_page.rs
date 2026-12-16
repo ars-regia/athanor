@@ -521,11 +521,12 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
             .and_then(|focus| ui.description(focus).map(str::to_owned))
     };
     draw(&mut page, &mut ui);
+    // The last binding the user can reassign, below the fold of the page's view.
     let listing = shortcuts::list(&store).expect("lists").bindings;
     let at = listing
         .iter()
-        .position(|listed| listed.keys() == "Super+t")
-        .expect("Super+t is listed");
+        .rposition(|listed| !listed.protected && listed.keys() != "Super+space")
+        .expect("a binding to reassign");
     let name = Some(holder_name(&listing[at]));
     let used = widgets(&ui)
         .into_iter()
@@ -533,7 +534,7 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
             matches!(ui.widget(id).kind, Kind::Shortcut(_))
                 && ui.description(id) == name.as_deref()
         })
-        .expect("Super+t's capture");
+        .expect("its capture");
     ui.set_focus(Some(used));
     assert_eq!(capture(&ui), name);
 
@@ -542,7 +543,21 @@ fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
     assert!(window.dirty.take(), "the refusal draws the page again");
     draw(&mut page, &mut ui);
     assert_eq!(capture(&ui), name);
-    assert!(has_label(&ui, |text| text.contains("is used by")));
+    let rect = |id: WidgetId| ui.widget(id).rect;
+    let view = widgets(&ui)
+        .into_iter()
+        .find(|&id| matches!(ui.widget(id).kind, Kind::Scroll { .. }))
+        .map(rect)
+        .expect("the page's view");
+    let refusal = widgets(&ui)
+        .into_iter()
+        .find(|&id| matches!(&ui.widget(id).kind, Kind::Label(text) if text.contains("is used by")))
+        .map(rect)
+        .expect("the refusal");
+    assert!(
+        refusal.y >= view.y && refusal.y + refusal.h <= view.y + view.h,
+        "the refusal {refusal:?} is outside the view {view:?}"
+    );
 
     page.turn(&window.ctx(), &mut ui);
     page.leave();

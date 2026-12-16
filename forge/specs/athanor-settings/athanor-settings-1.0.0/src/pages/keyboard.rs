@@ -617,9 +617,13 @@ impl Page for Keyboard {
             .take()
             .and_then(|kept| self.controls.iter().find(|&&(_, control)| control == kept));
         if let Some(&(id, _)) = kept {
-            // Placed first, so that the focus scrolls it into view.
+            // Placed first, so that the focus scrolls it into view, and its row with it: the
+            // refusal is the note under the row's title.
             ui.layout();
             ui.set_focus(Some(id));
+            if let Some(row) = ui.widget(id).parent {
+                ui.reveal(row);
+            }
         }
     }
 
