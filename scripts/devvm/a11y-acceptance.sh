@@ -7,8 +7,9 @@
 #   (deploy.sh; gone at the next guest boot) and starts athanor-a11y.service. Build the binary
 #   first with forge/test/shell/rig.sh cargo build --locked --release -p athanor-a11y.
 # - pending: from a cold start, two toggles GAP s apart, each run as a transient user unit as the
-#   own compositor runs Super+Alt+S's command: the second, made while orca.service's start job is
-#   still pending, is ignored (#1944). orca.service becomes active within START s, the key stays
+#   own compositor runs Super+Alt+S's command, in one guest command so that no SSH round trip
+#   widens the gap: the second, made while orca.service's start job is still pending, is ignored
+#   (#1944). orca.service becomes active within START s, the key stays
 #   true, and the second unit's journal holds IGNORED; a third toggle once Orca is active makes
 #   the key false and orca.service inactive within 1 s. Cold is as far as the run allows: it
 #   follows deploy, so in a full run it is Orca's first start of the session, and it prints
@@ -200,14 +201,29 @@ stage_key() {
     wait_state 1 inactive || fail "orca.service is $(orca_state) 1 s after the key became false"
 }
 
-# toggled UNIT: runs `athanor-a11y toggle screen-reader` as the transient user unit UNIT and waits
-# for its end, as the own compositor runs Super+Alt+S's command, so its lines reach the journal.
-toggled() {
-    in_session "systemd-run --user --quiet --wait --collect --unit=$1 /usr/bin/athanor-a11y toggle screen-reader"
+# toggle_command UNIT: the guest's command that runs `athanor-a11y toggle screen-reader` as the
+# transient user unit UNIT and waits for its end, as the own compositor runs Super+Alt+S's command,
+# so its lines reach the journal.
+toggle_command() {
+    echo "systemd-run --user --quiet --wait --collect --unit=$1 /usr/bin/athanor-a11y toggle screen-reader"
+}
+
+# toggled UNIT: runs toggle_command UNIT in the session.
+toggled() { in_session "$(toggle_command "$1")"; }
+
+# two_toggles: in one guest command, the first toggle, the key after it, orca.service's state GAP s
+# later and the second toggle, so the second comes GAP s after the first by the guest's clock.
+# Prints the key and the state, one a line; exits 11 when the first toggle fails, 12 when the second
+# does, 13 when the key and 14 when the state cannot be read, at the step that failed.
+two_toggles() {
+    in_session "$(toggle_command a11y-pending-1) || exit 11; gsettings get $SCHEMA $KEY || exit 13; \
+sleep $GAP; systemctl --user show -P ActiveState orca.service || exit 14; \
+$(toggle_command a11y-pending-2) || exit 12"
 }
 
 stage_pending() {
-    local first since log
+    local first since log toggles status
+    local -a lines
     set_key false
     wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
     first=$(in_session systemctl --user show -P InactiveExitTimestampMonotonic orca.service) ||
@@ -218,12 +234,17 @@ stage_pending() {
         echo "orca.service has started before in this boot: this start is warmer than a cold one"
     fi
     since=$(guest_ssh date +%s)
-    toggled a11y-pending-1 || fail "the first toggle failed"
-    [[ $(key) == true ]] || fail "the key is $(key) after the first toggle"
-    sleep "$GAP"
-    [[ $(orca_state) != active ]] ||
+    if toggles=$(two_toggles); then status=0; else status=$?; fi
+    ((status == 0 || (status >= 11 && status <= 14))) ||
+        fail "the guest command of the two toggles exited $status: $toggles"
+    mapfile -t lines <<< "$toggles"
+    ((status != 11)) || fail "the first toggle failed"
+    ((status != 13)) || fail "the key could not be read after the first toggle"
+    [[ ${lines[0]-} == true ]] || fail "the key is ${lines[0]-} after the first toggle"
+    ((status != 14)) || fail "orca.service's state could not be read $GAP s after the first toggle"
+    [[ ${lines[1]-} != active ]] ||
         fail "orca.service was active $GAP s after the first toggle, started in $(started_in): the case needs a colder start"
-    toggled a11y-pending-2 || fail "the second toggle failed"
+    ((status != 12)) || fail "the second toggle failed"
     [[ $(key) == true ]] || fail "the key is $(key) after the second toggle, made while orca.service was starting"
     wait_state "$START" active ||
         fail "orca.service is $(orca_state) $START s after the first toggle: $(orca_journal "$since")"
