@@ -27,8 +27,9 @@ use athanor_settings_core::target;
 use athanor_settings_core::window_state;
 use athanor_style::appearance::Appearance;
 use athanor_sulphur_client::glib_loop::GlibSource;
+use athanor_sulphur_client::keyboard;
 use athanor_sulphur_client::store::Store;
-use athanor_unit::dirs::{self, Dirs};
+use athanor_unit::dirs::{self, Checked, Dirs};
 use athanor_unit::{journal, sandbox};
 
 const UNIT: &str = "athanor-settings.service";
@@ -110,7 +111,8 @@ fn data_home(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
 }
 
-/// The user configuration and data directories SE6 grants for writing (`doc_settings.md:68-70`).
+/// The user configuration and data directories SE6 grants for writing (`doc_settings.md:68-70`),
+/// besides the directory of `xkb_config`, which `keyboard_grant` grants narrower.
 /// The preference store directory comes from `athanor_sulphur_client::store::Store` (ADR-0150).
 /// `$XDG_CONFIG_HOME/autostart` (`doc_settings.md:71`), a persistence path of TM3, is not
 /// granted yet: its grant comes back with the Autostart page that writes there (SD10).
@@ -133,6 +135,26 @@ fn create_se6_dirs(paths: &[PathBuf]) {
         if let Err(error) = fs::DirBuilder::new().recursive(true).mode(0o755).create(path) {
             let error = dirs::not_granted(path, error);
             tracing::warn!(%error, "cannot create an SE6 directory");
+        }
+    }
+}
+
+/// The directory of the user's `xkb_config` (`keyboard::dir`), checked, for SE6's grant of the
+/// file Sulphur reads there: `keyboard::write` replaces it by a rename in that directory, so it
+/// is granted that and nothing wider (`sandbox::restrict_writes_and_replace`). It is never
+/// created here: one that is missing or fails the check is not granted, with a warning, and the
+/// Keyboard page's writes fail until a start that finds it (`athanor-osd.service` makes it).
+fn keyboard_grant(dir: Option<PathBuf>) -> Vec<Checked> {
+    let Some(dir) = dir else {
+        tracing::warn!("no configuration home; the keyboard settings cannot be saved");
+        return Vec::new();
+    };
+    match dirs::own_dir(&dir) {
+        Ok(checked) => vec![checked],
+        Err(error) => {
+            let error = dirs::not_granted(&dir, error);
+            tracing::warn!(%error, "the keyboard settings cannot be saved until the next start");
+            Vec::new()
         }
     }
 }
@@ -178,8 +200,9 @@ fn main() -> ExitCode {
     existing_dirs.push(dirs.cache.as_path());
     existing_dirs.extend(se6.iter().map(PathBuf::as_path));
     write.extend(dirs::existing(&existing_dirs, dirs::owned_dir));
+    let replace = keyboard_grant(keyboard::dir());
     let confined = sandbox::ensure_single_threaded()
-        .and_then(|()| sandbox::restrict_writes(&write, &[]))
+        .and_then(|()| sandbox::restrict_writes_and_replace(&write, &[], &replace))
         .and_then(|()| sandbox::deny_tcp());
     if let Err(err) = confined {
         tracing::error!(error = %err, "cannot confine Settings with Landlock; refusing to run unconfined");
@@ -395,6 +418,28 @@ mod tests {
         create_se6_dirs(&blocked);
         let blocked_paths: Vec<&Path> = blocked.iter().map(PathBuf::as_path).collect();
         assert!(dirs::existing(&blocked_paths, dirs::owned_dir).is_empty());
+        fs::remove_dir_all(&home).expect("remove the test home");
+    }
+
+    #[test]
+    fn the_keyboard_directory_is_granted_only_when_it_exists_and_never_created() {
+        let home = env::temp_dir().join(format!(
+            "athanor-settings-keyboard-grant-{}",
+            std::process::id()
+        ));
+        let _stale = fs::remove_dir_all(&home);
+        let dir = home.join("component").join("v1");
+        assert!(keyboard_grant(None).is_empty(), "no configuration home");
+        assert!(keyboard_grant(Some(dir.clone())).is_empty(), "missing");
+        assert!(!home.exists(), "neither it nor a parent is created");
+
+        fs::create_dir_all(&dir).expect("the directory");
+        assert_eq!(keyboard_grant(Some(dir.clone())).len(), 1, "granted once it exists");
+
+        // A link in its place is refused, not followed to what it names.
+        fs::remove_dir(&dir).expect("remove the directory");
+        std::os::unix::fs::symlink(&home, &dir).expect("a link");
+        assert!(keyboard_grant(Some(dir)).is_empty(), "a link is not granted");
         fs::remove_dir_all(&home).expect("remove the test home");
     }
 }

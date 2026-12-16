@@ -63,6 +63,19 @@ pub fn restrict_writes(
     write: &[Checked],
     write_file: &[CheckedNode],
 ) -> Result<(), Box<dyn Error>> {
+    restrict_writes_and_replace(write, write_file, &[])
+}
+
+/// `restrict_writes`, and beneath each directory `replace` holds open only what replacing a file
+/// by a rename within it takes (`athanor_layout::atomic::write_atomically`): creating a regular
+/// file, writing it, and removing a file, which the rename over the old copy and the cleanup of a
+/// failed temporary need. No directory, link, device, socket or pipe is made there, no file is
+/// truncated, and nothing is linked or renamed in from another directory.
+pub fn restrict_writes_and_replace(
+    write: &[Checked],
+    write_file: &[CheckedNode],
+    replace: &[Checked],
+) -> Result<(), Box<dyn Error>> {
     let writes = AccessFs::from_write(ABI::V3);
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
@@ -70,6 +83,12 @@ pub fn restrict_writes(
         .create()?;
     for dir in write {
         ruleset = ruleset.add_rule(PathBeneath::new(dir.as_fd(), writes))?;
+    }
+    for dir in replace {
+        ruleset = ruleset.add_rule(PathBeneath::new(
+            dir.as_fd(),
+            AccessFs::MakeReg | AccessFs::WriteFile | AccessFs::RemoveFile,
+        ))?;
     }
     for node in write_file {
         ruleset = ruleset.add_rule(PathBeneath::new(node.as_fd(), AccessFs::WriteFile))?;
@@ -203,6 +222,68 @@ mod tests {
                     .kind(),
                 std::io::ErrorKind::PermissionDenied
             );
+        })
+        .join()
+        .expect("sandboxed thread");
+        std::fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn a_replace_grant_takes_a_rename_over_a_file_and_nothing_else() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "athanor-unit-landlock-replace-{}",
+            std::process::id()
+        ));
+        let (replace, sibling) = (base.join("replace"), base.join("sibling"));
+        for dir in [&replace, &sibling] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+            std::fs::write(dir.join("file"), b"old").expect("write");
+        }
+        let denied = |result: std::io::Result<()>, what: &str| {
+            assert_eq!(
+                result.expect_err(what).kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "{what}"
+            );
+        };
+        std::thread::spawn(move || {
+            let dir = crate::dirs::owned_dir(&replace).expect("open");
+            restrict_writes_and_replace(&[], &[], &[dir])
+                .expect("Landlock must be enforced, not skipped");
+            // A temporary written and renamed over the file, as `write_atomically` does.
+            let temporary = replace.join(".file.tmp");
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o644)
+                .open(&temporary)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, b"new"))
+                .expect("a new file is created and written");
+            std::fs::rename(&temporary, replace.join("file")).expect("renamed over the file");
+            assert_eq!(std::fs::read(replace.join("file")).expect("read"), b"new");
+            std::fs::write(replace.join("gone"), b"x").expect("created");
+            std::fs::remove_file(replace.join("gone")).expect("a file is removed");
+            denied(std::fs::create_dir(replace.join("sub")), "no directory");
+            denied(
+                std::os::unix::fs::symlink("/etc", replace.join("link")),
+                "no link",
+            );
+            denied(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(replace.join("file"))
+                    .map(drop),
+                "no truncation",
+            );
+            denied(
+                std::fs::rename(sibling.join("file"), replace.join("moved")),
+                "nothing renamed in from another directory",
+            );
+            denied(std::fs::write(sibling.join("new"), b"x"), "no write beside it");
+            denied(std::fs::write(base.join("new"), b"x"), "no write in its parent");
         })
         .join()
         .expect("sandboxed thread");
