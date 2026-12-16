@@ -4,8 +4,8 @@
 //! with any letter included: the modifiers Shift, Ctrl, Alt and Super, left or right, add up
 //! until another key ends the combination, or until one of them is released with no other key
 //! in between, which records it alone. Bare Escape, or the focus leaving it, cancels and keeps
-//! the combination it had. It reads as a button, named by its label, and announces its prompt
-//! when it starts recording, which it shows in place of the label until it stops.
+//! the combination it had. It reads as a button named by what it shows: its label, and its
+//! prompt from when it starts recording, which it announces then, until it stops.
 
 use crate::driver::KeyModifiers;
 use crate::widget::{Event, Kind, Priority, Ui, WidgetId};
@@ -26,9 +26,9 @@ pub struct Shortcut {
 
 /// A shortcut capture: see [`Ui::shortcut_capture`].
 pub struct ShortcutCapture {
-    /// Its name for assistive technologies, drawn while it does not record.
+    /// What it shows, and its name for assistive technologies, while it does not record.
     pub label: String,
-    /// What it announces when it starts recording, drawn while it records.
+    /// What it shows, and its name, while it records, announced when it starts recording.
     pub prompt: String,
     /// The combination it holds, if any: the last one recorded.
     pub value: Option<Shortcut>,
@@ -342,6 +342,31 @@ mod tests {
         assert!(width(&mut ui) > label, "it shows its prompt");
         ui.record_press(9, Keysym::Escape, KeyModifiers::default());
         assert_eq!(width(&mut ui), label, "and its label again");
+    }
+
+    #[test]
+    fn it_is_named_by_its_prompt_while_it_records() {
+        let mut ui = Ui::new("Shortcuts", Theme::default(), false);
+        let capture = ui.shortcut_capture(Ui::ROOT, "Super+t", "Press the new shortcut", None);
+        ui.layout();
+        let name = |ui: &Ui| {
+            crate::a11y::node(ui, capture, 1.0)
+                .label()
+                .map(str::to_owned)
+        };
+        assert_eq!(name(&ui).as_deref(), Some("Super+t"));
+        ui.activate(capture);
+        assert_eq!(name(&ui).as_deref(), Some("Press the new shortcut"));
+        // Cancelled by bare Escape, then ended by a combination: its label both times.
+        ui.record_press(9, Keysym::Escape, KeyModifiers::default());
+        assert_eq!(name(&ui).as_deref(), Some("Super+t"));
+        ui.activate(capture);
+        let none = KeyModifiers::default();
+        assert_eq!(
+            ui.record_press(23, Keysym::Tab, none),
+            Some(Some(Event::Recorded(capture)))
+        );
+        assert_eq!(name(&ui).as_deref(), Some("Super+t"));
     }
 
     #[test]
