@@ -2,7 +2,7 @@
 //! `xkb_config`, written through `athanor_sulphur_client::keyboard::write` alone; the keyboard
 //! the login screen uses, which localed's `SetX11Keyboard` takes; and the shortcuts of
 //! `bindings.toml`, listed by `shortcuts::list`, with a new binding checked against the bindings
-//! in force by `athanor-settings-core` before `shortcuts::bind` writes it. Rows whose writer is
+//! in force by `athanor-settings-core` before `shortcuts::rebind` writes it. Rows whose writer is
 //! not shipped are absent (maintainer decision, 2026-12-09): the input sources have no writer
 //! and no `athanor-ime.service` (LN15), so the page has no row for them. A shortcut can be
 //! reassigned and removed; a new one with a command of its own is not offered yet.
