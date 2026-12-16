@@ -981,11 +981,21 @@ second_head() { # second_head on|off|detect
 launcher_pss() { in_session "awk '/^Pss:/ { print \$2 }' /proc/$(unit show -p MainPID --value)/smaps_rollup"; }
 # The compositor lists exactly N outputs: a removal has been processed.
 outputs_are() { [[ $(in_session "wayland-info | grep -c \"interface: 'wl_output'\"") == "$1" ]]; }
-# The screen position "X Y" of the launcher's shown surface, which spans the output the
-# compositor put it on: the origin differs from one output to the next.
-shown_at() { in_session python3 - < "$HERE/launcher_origin.py"; }
-shown_at_is() { [[ $(shown_at) == "$1" ]]; }
-shown_elsewhere_than() { local at; at=$(shown_at); [[ -n $at && $at != "$1" ]]; }
+# The outputs of the two virtio heads, as the compositor names them.
+FIRST_OUTPUT=Virtual-1
+SECOND_OUTPUT=Virtual-2
+# output_width NAME: the output's logical width, from the compositor's xdg-output. awk reads
+# to the end: one that left early would end the run on SIGPIPE, with nothing said.
+output_width() {
+    in_session wayland-info | awk -v name="'$1'" '$1 == "name:" { on = ($2 == name) } on && $1 == "logical_width:" && !done++ { sub(",", "", $2); print $2 }'
+}
+# The width of the launcher's shown surface (launcher_width.py): the compositor configures the
+# overlay to span the output it put it on, so with outputs of different widths the width names
+# the output. Nothing names it more directly: Sulphur logs no layer surface's output and offers
+# no query of it, a session client such as grim gets no screen capture, and the AT-SPI origin
+# of a Sal surface is always 0,0.
+shown_width() { in_session python3 - < "$HERE/launcher_width.py"; }
+shown_width_is() { [[ $(shown_width) == "$1" ]]; }
 same_process() { [[ $(unit show -p MainPID --value) == "$1" ]]; }
 
 # An output that comes and goes: the launcher keeps its process, shows on the compositor's
@@ -994,9 +1004,9 @@ same_process() { [[ $(unit show -p MainPID --value) == "$1" ]]; }
 # hidden there is no surface. The GTK launcher kept an empty window instead, because
 # cosmic-comp 1.8.0 closed the connection of a client that destroyed a departed output's layer
 # surface; the unchanged MainPID after each removal is what shows that the compositor no
-# longer does. The origin of the shown surface stands for its output (shown_at).
+# longer does. The width of the shown surface stands for its output (shown_width).
 stage_hotplug() {
-    local pid restarts a=/tmp/athanor-launcher-acceptance-window-a pss0 pss1 pss2 pss3 since cycle first_at
+    local pid restarts a=/tmp/athanor-launcher-acceptance-window-a pss0 pss1 pss2 pss3 since cycle first_width second_width
     guest_ssh "test -e $HEAD2" || fail "one head: start the dev VM with GPU_OUTPUTS=2 (devvm.env)"
     fresh_start
     pid=$(unit show -p MainPID --value)
@@ -1010,9 +1020,11 @@ stage_hotplug() {
     # loads (the panel, the icons, the renderer) is a cost per process, not per unplug, so it
     # is in the baseline.
     since=$(now)
+    first_width=$(output_width "$FIRST_OUTPUT") || fail "the width of $FIRST_OUTPUT cannot be read"
+    [[ $first_width =~ ^[0-9]+$ ]] || fail "the compositor names no output $FIRST_OUTPUT: width '$first_width'"
     open_launcher
-    wait_until 5 eval "[[ -n \$(shown_at) ]]" || fail "the shown launcher has no surface position: $(launcher_journal "$since" | tail -n 3)"
-    first_at=$(shown_at)
+    wait_until 5 shown_width_is "$first_width" ||
+        fail "with one output, the launcher's surface is '$(shown_width)' wide, not $FIRST_OUTPUT's $first_width: $(launcher_journal "$since" | tail -n 3)"
     close_launcher || fail "the launcher does not close"
     sleep 5
     pss0=$(launcher_pss)
@@ -1030,18 +1042,25 @@ stage_hotplug() {
     # The third cycle, with the launcher shown on the output that leaves.
     second_head on
     wait_until 20 outputs_are 2 || fail "the compositor does not list the second output"
-    # Then a window on the second output: the pointer is moved across (a uinput relative mouse;
-    # an absolute one maps onto the first output only) and cosmic-comp maps the next window
-    # where the pointer is. The compositor's move shortcut does not reach the window from a
-    # uinput keyboard. The launcher follows the activated window to the second output.
-    guest_ssh "sudo python3 - 3000" < "$HERE/pointer_move.py"
+    second_width=$(output_width "$SECOND_OUTPUT") || fail "the width of $SECOND_OUTPUT cannot be read"
+    [[ $second_width =~ ^[0-9]+$ && $second_width != "$first_width" ]] ||
+        fail "$FIRST_OUTPUT is $first_width wide and $SECOND_OUTPUT '$second_width': the width cannot tell them apart"
+    # Then the second output made the active one. Sulphur's active output is the one last
+    # pressed, touched or activated on, else the focused window's, else the pointer's; it maps
+    # the next window there, and the launcher, which names no output, too. A press on the
+    # first output's wallpaper first (pointer_click.py, an absolute pointer mapped onto that
+    # output; 2 % and 50 % of its width and height) makes the first output the active one, so
+    # that the pointer alone cannot carry the launcher across. Then the pointer is moved across
+    # (a uinput relative mouse) and clicks there.
+    guest_ssh "sudo python3 - 2 50 100 100" < "$HERE/pointer_click.py" > /dev/null ||
+        fail "the press on $FIRST_OUTPUT failed"
+    guest_ssh "sudo python3 - 3000" < "$HERE/pointer_move.py" || fail "the move and click on $SECOND_OUTPUT failed"
     start_term acceptance-hotplug-second /tmp/athanor-launcher-acceptance-window-b
     sleep 3
     open_launcher
-    wait_until 5 shown_elsewhere_than "$first_at" ||
-        fail "with the pointer and the window on the second output, the launcher showed at '$(shown_at)', the first output's origin '$first_at'"
+    wait_until 5 shown_width_is "$second_width" ||
+        fail "after a click on $SECOND_OUTPUT, the launcher's surface is '$(shown_width)' wide, not $SECOND_OUTPUT's $second_width"
     [[ $(surfaces) == 1 ]] || fail "with the window on the second output: $(surfaces) launcher surfaces show the panel, want 1"
-    "$HERE/screenshot.sh" "$SHOTS/hotplug-second-output.png" > /dev/null
     second_head off
     wait_until 20 outputs_are 1 || fail "the compositor still lists two outputs after the last one left"
     wait_until 20 hidden || fail "the launcher is still shown after its output left: $(surfaces) surfaces"
@@ -1049,8 +1068,8 @@ stage_hotplug() {
     same_process "$pid" || fail "MainPID changed from $pid when the shown launcher's output left"
     # Super opens a new surface, on the output that is left.
     open_launcher
-    wait_until 5 shown_at_is "$first_at" ||
-        fail "after its output left, the launcher showed at '$(shown_at)', want '$first_at'"
+    wait_until 5 shown_width_is "$first_width" ||
+        fail "after its output left, the launcher's surface is '$(shown_width)' wide, not $FIRST_OUTPUT's $first_width"
     close_launcher || fail "the launcher does not close"
     sleep 5
     pss2=$(launcher_pss)

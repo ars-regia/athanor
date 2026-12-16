@@ -2,8 +2,11 @@
 `python3 - DX < pointer_move.py`.
 
 Moves the pointer DX device units to the right through a throwaway uinput relative mouse, so
-that the compositor's pointer crosses onto the next output and the next window is mapped
-there. An absolute pointer (pointer_click.py) is mapped onto the first output only.
+that the compositor's pointer crosses onto the next output, then moves it down off the bar and
+presses and releases the left button on the wallpaper at that output's right edge. Sulphur
+makes an output its active one, where it maps the next window and a layer surface that names
+no output, only on a press, a touch or an activation: motion alone leaves the active output
+where it was. An absolute pointer (pointer_click.py) is mapped onto the first output only.
 
 The pointer is pinned to the top edge first. The second output is shorter than the first, so a
 pointer left lower down (QEMU's USB tablet moves it wherever the host's mouse crosses the gtk
@@ -26,6 +29,8 @@ SETTLE_S = 1.5
 STEP = 20
 # More than any output's height, after acceleration: the pointer ends on the top edge.
 TOP = -3000
+# Below the bar, after acceleration; at most the bottom edge, where the centred dock is not.
+DOWN = 300
 
 
 def emit(fd, kind, code, value):
@@ -49,6 +54,15 @@ def main():
         emit(fd, EV_REL, REL_X, STEP if dx > 0 else -STEP)
         emit(fd, EV_SYN, 0, 0)
         time.sleep(0.005)
+    for _ in range(DOWN // STEP):
+        emit(fd, EV_REL, REL_Y, STEP)
+        emit(fd, EV_SYN, 0, 0)
+        time.sleep(0.005)
+    time.sleep(0.3)
+    for value in (1, 0):
+        emit(fd, EV_KEY, BTN_LEFT, value)
+        emit(fd, EV_SYN, 0, 0)
+        time.sleep(0.1)
     time.sleep(0.3)
     fcntl.ioctl(fd, UI_DEV_DESTROY)
 

@@ -1,5 +1,5 @@
-"""pointer_click.py: run as root in the guest by switch-acceptance.sh (stage orca), as
-`python3 - X Y WIDTH HEIGHT < pointer_click.py`.
+"""pointer_click.py: run as root in the guest by switch-acceptance.sh (stage orca) and
+launcher-acceptance.sh (stage hotplug), as `python3 - X Y WIDTH HEIGHT < pointer_click.py`.
 
 Clicks the left button at X, Y on a WIDTH x HEIGHT output through a throwaway uinput
 absolute pointer, so the click reaches the compositor as a real input device's would: a

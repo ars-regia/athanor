@@ -1,9 +1,11 @@
-"""launcher_origin.py: run in the guest's session by launcher-acceptance.sh (stage hotplug), as
-`python3 - < launcher_origin.py`.
+"""launcher_width.py: run in the guest's session by launcher-acceptance.sh (stage hotplug), as
+`python3 - < launcher_width.py`.
 
-Prints the screen position `X Y` of the first athanor-launcher window that is showing and has
-a child: where the compositor put the launcher's surface, which tells the output it is on
-(the surface spans its output). Prints nothing when no such window exists. Exits 0.
+Prints the width of the first athanor-launcher window that is showing and has a child: the
+width the compositor configured the launcher's overlay with, which spans its output, so the
+width tells the output apart from one of another width. Its position cannot: a Wayland client
+is not told it, and the AT-SPI origin of a Sal surface is always 0,0. Prints nothing when no
+such window exists. Exits 0.
 """
 
 import gi
@@ -24,8 +26,7 @@ for index in range(desktop.get_child_count()):
                 and window.get_state_set().contains(Atspi.StateType.SHOWING)
                 and window.get_child_count() > 0
             ):
-                extents = window.get_extents(Atspi.CoordType.SCREEN)
-                print(extents.x, extents.y)
+                print(window.get_extents(Atspi.CoordType.WINDOW).width)
                 raise SystemExit(0)
         except GLib.Error:
             continue
