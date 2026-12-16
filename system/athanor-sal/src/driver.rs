@@ -5864,8 +5864,8 @@ mod tests {
     }
 
     /// A compositor on `server` that offers `globals`, each an interface and its version,
-    /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away once the
-    /// client has asked for it, answers each xdg-activation token request with `token-<n>`,
+    /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away at the
+    /// first wl_display.sync after the client asked for it, answers each xdg-activation token request with `token-<n>`,
     /// `n` counting from 0, and returns the requests it read once the client closed the
     /// connection: closing it any earlier would fail a flush the client still makes.
     pub(super) fn compositor(
@@ -5885,6 +5885,10 @@ mod tests {
             let mut requests = Vec::new();
             let mut registry = 0;
             let mut seat = 0;
+            // A key on the keyboard asked for, and the seat's loss of it, sent before the next
+            // sync's done: sent at once, they could reach the client in the read that brings
+            // the done of the roundtrip during which it asked, which dispatches them too.
+            let mut keyboard_out: Vec<u8> = Vec::new();
             let mut activation = 0;
             let mut tokens = Vec::new();
             let mut answered = 0;
@@ -5917,7 +5921,8 @@ mod tests {
                     // write: the client may close once it reads done, and a second write
                     // would then find no reader.
                     (1, 0) => {
-                        let mut done = message(new_id, 0, &0u32.to_ne_bytes());
+                        let mut done = std::mem::take(&mut keyboard_out);
+                        done.extend(message(new_id, 0, &0u32.to_ne_bytes()));
                         done.extend(message(1, 1, &new_id.to_ne_bytes()));
                         server.write_all(&done)?;
                     }
@@ -5935,15 +5940,14 @@ mod tests {
                         server.write_all(&message(seat, 0, &KEYBOARD.to_ne_bytes()))?;
                     }
                     // wl_seat.get_keyboard: a press of KEY on the new keyboard (wl_keyboard.key),
-                    // then a seat that has lost its keyboard, in one write.
+                    // then a seat that has lost its keyboard, before the next sync's done.
                     (object, 1) if seat != 0 && object == seat => {
                         let key: Vec<u8> = [1u32, 0, KEY, 1]
                             .iter()
                             .flat_map(|w| w.to_ne_bytes())
                             .collect();
-                        let mut out = message(new_id, 3, &key);
-                        out.extend(message(seat, 0, &0u32.to_ne_bytes()));
-                        server.write_all(&out)?;
+                        keyboard_out.extend(message(new_id, 3, &key));
+                        keyboard_out.extend(message(seat, 0, &0u32.to_ne_bytes()));
                     }
                     // wl_registry.bind of xdg_activation_v1: its id, the last word.
                     (object, 0)
