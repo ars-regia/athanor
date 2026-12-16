@@ -827,9 +827,14 @@ seed_settings() { # seed_settings <dir>
 # at 1.5 does not hold: the scenes are 1920x1080.
 capture_settings() { # capture_settings <surface>
     # settings-keyboard-recording and -refused are the Keyboard page after a step of settings_show.py.
-    local page=${1#settings-} step=()
+    # The step drives the page through AT-SPI, and Sal exports its tree only once a screen reader
+    # sets IsEnabled, as the atspi cases do.
+    local page=${1#settings-} step=() client="exec python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit"
     case "$page" in
-    keyboard-*) step=(--do "${page#keyboard-}") page=keyboard ;;
+    keyboard-*)
+        step=(--do "${page#keyboard-}") page=keyboard
+        client="busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true && $client"
+        ;;
     esac
     in_rig "$(rig_image)" bash -c '
         set -euo pipefail
@@ -850,7 +855,7 @@ capture_settings() { # capture_settings <surface>
             RIG_CONFIG_SEED="/out/seed-$tag" "${override[@]}" \
             RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py $page ${step[*]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
-            python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit
+            bash -c "$client"
         RIG_COMPOSITOR=athanor surface_not_closed surface "$1" "$tag"
     done < <(python3 -B "$rig/cases.py" "$1")
 }
