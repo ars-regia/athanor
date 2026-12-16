@@ -159,13 +159,14 @@ impl Keyboard {
     /// Where a row's controls go: the row itself for one, a column at its end for two, one
     /// under the other. A row's cells are as wide as its widest, so two controls beside the title
     /// would make the page wider than half of a 1280-pixel output, and the window wider than it
-    /// at scale 1.5.
-    fn controls_cell(ui: &mut Ui, frame: WidgetId, two: bool) -> WidgetId {
-        if two {
-            row::column(ui, frame)
-        } else {
-            frame
+    /// at scale 1.5. In the column the two are as wide as the cell, a control's gap apart.
+    fn controls_cell(ctx: &Ctx, ui: &mut Ui, frame: WidgetId, two: bool) -> WidgetId {
+        if !two {
+            return frame;
         }
+        let column = row::column(ui, frame);
+        ui.set_spacing(column, Some(ctx.look.theme.gap));
+        column
     }
 
     /// A line of the page's own, in the note's ink.
@@ -235,11 +236,13 @@ impl Keyboard {
             let title = tr("Layout {}").replacen("{}", &at.saturating_add(1).to_string(), 1);
             let note = self.note(Slot::Layouts, String::new());
             let frame = row::row_frame(ui, group, ctx.look, &title, Some(&note));
-            let controls = Self::controls_cell(ui, frame, many);
+            let controls = Self::controls_cell(ctx, ui, frame, many);
             let drop = ui.drop_down(controls, &title, &texts, chosen.unwrap_or_default());
+            ui.set_fill(drop, true);
             self.controls.push((drop, Control::Layout(at)));
             if many {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
+                ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
                 self.controls.push((remove, Control::RemoveLayout(at)));
             }
@@ -403,17 +406,19 @@ impl Keyboard {
                 continue;
             }
             let removable = check_remove(&self.bindings, &identity(listed)).is_ok();
-            let controls = Self::controls_cell(ui, frame, removable);
+            let controls = Self::controls_cell(ctx, ui, frame, removable);
             let capture = ui.shortcut_capture(
                 controls,
                 listed.keys(),
                 &tr("Press the new shortcut"),
                 Some(shortcut_of(listed.keys())),
             );
+            ui.set_fill(capture, true);
             ui.set_description(capture, Some(&title));
             self.controls.push((capture, Control::Capture(at)));
             if removable {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
+                ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
                 self.controls.push((remove, Control::RemoveShortcut(at)));
             }
