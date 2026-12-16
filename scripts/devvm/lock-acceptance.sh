@@ -3,7 +3,7 @@
 # The session lock of LP18 step 3 (docs/architecture/doc_lock_and_prompts.md) and the polkit
 # agent of release 0.9 (ADR-0115) in the dev VM's real session: athanor-lock.service, the guard
 # unit athanor-session.target wants, unlocking through athanor-unlockd's socket, athanor-idle,
-# and cosmic-osd's agent on polkit 127's socket helper, as the image ships them. Keys reach the
+# and athanor-polkit-agent on polkit's socket helper (LP18 step 5), as the image ships them. Keys reach the
 # compositor through a throwaway uinput keyboard (keyboard_type.py); the password is the dev
 # VM's, the user's name (README.md). With no argument it runs every stage of STAGES in order;
 # with arguments, only those, in the order given. Prints PASS <stage> or FAIL <stage>: <what

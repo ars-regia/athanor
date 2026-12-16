@@ -25,12 +25,11 @@ pipeline and installation; the image is specified in
   never `target/`; privileged state goes under `/run/athanor`, not `/tmp` (`verify.py paths`).
 - **Only `athanor-sulphur-client` depends on COSMIC** or reads its configuration
   (`verify.py boundary`), besides `forge/tools/calmo-cosmic-theme/`. The other exceptions are
-  three files of athanor-sulphur under `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/`,
+  two files of athanor-sulphur under `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/`,
   which depend on no COSMIC crate (`doc_shell.md` SH2): `src/xkb_config.rs` reads cosmic-comp's
-  keyboard layouts (`doc_own_stack.md` decision 27), `src/screen_filter.rs` its colour filter
-  (decision 28), and
-  `src/bindings/cosmic.rs` calls cosmic-settings-daemon for the volume and brightness keys
-  (decision 29). The first two leave as their families move to the preference store under `$XDG_CONFIG_HOME/athanor/sulphur/` (ADR-0150), which only `athanor-sulphur-client` writes; `src/focus_theme.rs` already has, and reads the store.
+  keyboard layouts (`doc_own_stack.md` decision 27) and `src/screen_filter.rs` its colour filter
+  (decision 28); the volume and brightness keys call `os.athanor.Osd1` since `doc_osd.md`
+  OD17 step 5. Both leave as their families move to the preference store under `$XDG_CONFIG_HOME/athanor/sulphur/` (ADR-0150), which only `athanor-sulphur-client` writes; `src/focus_theme.rs` already has, and reads the store.
 - **The polkit subject identifies the caller**, not the bus connection, and every action the
   code checks is declared in a `.policy` file (`verify.py polkit polkit-subject`).
 - **Shared dependency versions** come from `[workspace.dependencies]` in the root `Cargo.toml`;

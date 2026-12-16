@@ -8,12 +8,11 @@
 //! That change is `user_bindings.rs` (decision 38): the user's bindings come before these
 //! while the session is unlocked, and only these act while it is locked.
 
-pub(crate) mod cosmic;
-
 use crate::session_calls::{
-    Call, Command, Job, Request, CONTROL_CENTER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE, NEXT,
-    PLAY_PAUSE,
-    POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    Call, Command, Job, Request, AIRPLANE, BRIGHTNESS_DOWN, BRIGHTNESS_UP, CONTROL_CENTER,
+    CYCLE_KEYBOARD_BRIGHTNESS, KEYBOARD_BRIGHTNESS_DOWN, KEYBOARD_BRIGHTNESS_UP, LIBRARY, LOG_OUT,
+    MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT,
+    SWITCHER_PREVIOUS, VOLUME_DOWN, VOLUME_UP,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -162,34 +161,28 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
     (on(ALT | SHIFT, Keysym::Tab), Action::Call(&SWITCHER_PREVIOUS)),
     (on(SUPER, Keysym::c), Action::Call(&CONTROL_CENTER)),
     (on(SUPER, Keysym::a), Action::Call(&LIBRARY)),
-    (on(0, Keysym::XF86_AudioMute), Action::Run(&MUTE)),
-    (on(0, Keysym::XF86_AudioMicMute), Action::Run(&MIC_MUTE)),
-    (on(0, Keysym::XF86_AudioPlay), Action::Run(&PLAY_PAUSE)),
-    (on(0, Keysym::XF86_AudioNext), Action::Run(&NEXT)),
-    (on(0, Keysym::XF86_AudioPrev), Action::Run(&PREVIOUS)),
-    (on(SUPER | SHIFT, Keysym::Escape), Action::Run(&LOG_OUT)),
-    (on(0, Keysym::XF86_PowerOff), Action::Run(&POWER_OFF)),
+    (on(0, Keysym::XF86_AudioMute), Action::Call(&MUTE)),
+    (on(0, Keysym::XF86_AudioMicMute), Action::Call(&MIC_MUTE)),
+    (on(0, Keysym::XF86_AudioPlay), Action::Call(&PLAY_PAUSE)),
+    (on(0, Keysym::XF86_AudioNext), Action::Call(&NEXT)),
+    (on(0, Keysym::XF86_AudioPrev), Action::Call(&PREVIOUS)),
+    (on(SUPER | SHIFT, Keysym::Escape), Action::Call(&LOG_OUT)),
+    (on(0, Keysym::XF86_PowerOff), Action::Call(&POWER_OFF)),
     (on(0, Keysym::XF86_TouchpadToggle), Action::TouchpadToggle),
     (
         on(SUPER | CTRL, Keysym::XF86_TouchpadToggle),
         Action::TouchpadToggle,
     ),
-    (
-        on(0, Keysym::XF86_AudioRaiseVolume),
-        Action::Call(&cosmic::VOLUME_UP),
-    ),
-    (
-        on(0, Keysym::XF86_AudioLowerVolume),
-        Action::Call(&cosmic::VOLUME_DOWN),
-    ),
-    (
-        on(0, Keysym::XF86_MonBrightnessUp),
-        Action::Call(&cosmic::BRIGHTNESS_UP),
-    ),
-    (
-        on(0, Keysym::XF86_MonBrightnessDown),
-        Action::Call(&cosmic::BRIGHTNESS_DOWN),
-    ),
+    (on(0, Keysym::XF86_AudioRaiseVolume), Action::Call(&VOLUME_UP)),
+    (on(0, Keysym::XF86_AudioLowerVolume), Action::Call(&VOLUME_DOWN)),
+    (on(0, Keysym::XF86_MonBrightnessUp), Action::Call(&BRIGHTNESS_UP)),
+    (on(0, Keysym::XF86_MonBrightnessDown), Action::Call(&BRIGHTNESS_DOWN)),
+    // The new rows of doc_osd.md OD3: none acts while locked.
+    (on(0, Keysym::XF86_KbdBrightnessUp), Action::Call(&KEYBOARD_BRIGHTNESS_UP)),
+    (on(0, Keysym::XF86_KbdBrightnessDown), Action::Call(&KEYBOARD_BRIGHTNESS_DOWN)),
+    (on(0, Keysym::XF86_KbdLightOnOff), Action::Call(&CYCLE_KEYBOARD_BRIGHTNESS)),
+    (on(0, Keysym::XF86_WLAN), Action::Call(&AIRPLANE)),
+    (on(0, Keysym::XF86_RFKill), Action::Call(&AIRPLANE)),
     (on(SUPER | ALT, Keysym::s), Action::Run(&SCREEN_READER)),
     (on(SUPER, Keysym::_1), Action::Workspace(1)),
     (on(SUPER, Keysym::_2), Action::Workspace(2)),
@@ -472,10 +465,11 @@ mod tests {
             Action::FocusCycle,
             Action::Call(&CONTROL_CENTER),
             Action::Call(&LIBRARY),
-            Action::Run(&MUTE),
-            Action::Run(&LOG_OUT),
+            Action::Call(&MUTE),
+            Action::Call(&LOG_OUT),
             Action::TouchpadToggle,
-            Action::Call(&cosmic::VOLUME_UP),
+            Action::Call(&VOLUME_UP),
+            Action::Call(&AIRPLANE),
             Action::Run(&SCREEN_READER),
             Action::ZoomIn,
             Action::ZoomOut,
@@ -493,8 +487,8 @@ mod tests {
                 Action::Vt(1),
                 Action::Terminate,
                 Action::NextGroup,
-                Action::Run(&MUTE),
-                Action::Call(&cosmic::VOLUME_UP)
+                Action::Call(&MUTE),
+                Action::Call(&VOLUME_UP)
             ]
         );
         let kept: Vec<Action> = all.into_iter().filter(Action::kept_while_locked).collect();
@@ -505,8 +499,8 @@ mod tests {
                 Action::Terminate,
                 Action::Reveal,
                 Action::NextGroup,
-                Action::Run(&MUTE),
-                Action::Call(&cosmic::VOLUME_UP)
+                Action::Call(&MUTE),
+                Action::Call(&VOLUME_UP)
             ],
             "the reveal key is kept from the lock surface, and acts on nothing"
         );
@@ -526,12 +520,12 @@ mod tests {
         ] {
             assert!(action.never_inhibited(), "{action:?}");
         }
-        assert!(!Action::Call(&cosmic::VOLUME_UP).never_inhibited());
+        assert!(!Action::Call(&VOLUME_UP).never_inhibited());
         assert!(!Action::CloseFocused.never_inhibited());
         assert!(!Action::NextGroup.never_inhibited());
         assert!(!Action::Call(&CONTROL_CENTER).never_inhibited());
-        assert!(!Action::Run(&LOG_OUT).never_inhibited());
-        assert!(!Action::Run(&MUTE).never_inhibited());
+        assert!(!Action::Call(&LOG_OUT).never_inhibited());
+        assert!(!Action::Call(&MUTE).never_inhibited());
         assert!(!Action::TouchpadToggle.never_inhibited());
         for action in [
             Action::FocusToward(Direction::Up),
@@ -577,7 +571,7 @@ mod tests {
         );
         assert_eq!(
             plain(SUPER | SHIFT, Keysym::Escape, false),
-            Some(Action::Run(&LOG_OUT))
+            Some(Action::Call(&LOG_OUT))
         );
         for (mods, what) in [
             (SUPER | CTRL, "Super+Ctrl+Escape"),

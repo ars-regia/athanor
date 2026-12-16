@@ -2,8 +2,8 @@
 //! is a one-shot client of `os.athanor.Osd1` that accepts two subcommands of cosmic-osd and
 //! refuses every other argument, cosmic-osd 1.11's `enter-bios` among them. It refuses
 //! `confirm-headphones` too: `ConfirmHeadset` waits for step 8 of the session-daemons
-//! construction, whose daemon calls it itself (maintainer decision, 2026-12-04). Nothing
-//! installs the name before the retirement step.
+//! construction, whose daemon calls it itself (maintainer decision, 2026-12-04). The package
+//! installs the name as a link to the program from the retirement step (OD17 step 5).
 
 /// The call a command line makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

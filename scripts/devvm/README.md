@@ -150,7 +150,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   right one over athanor-unlockd's socket, the four style variants, logind's Unlock, ten
   crashes while locked, a stop and a start, refused peers of the helper, the idle lock, no
   typed password in the journals and no core dump, the compositor's grants (after
-  `debug-on` and a new sign-in), `pkexec true` answered in cosmic-osd's dialog with the user's pam_faillock tally
+  `debug-on` and a new sign-in), `pkexec true` answered in athanor-polkit-agent's dialog with the user's pam_faillock tally
   present, and six cancelled prompts that must record no failure (the stage refuses to start
   within two failures of `deny=`, so it never locks the account). Before each cancel it
   checks only that a helper is alive, 2 s after the prompt opened: no state or log line shows

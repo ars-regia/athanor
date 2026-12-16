@@ -9,7 +9,10 @@ BuildArch:      noarch
 Requires:       systemd
 # The wallpaper since SD22 step 2 (doc_session_daemons.md), in place of cosmic-bg.
 Requires:       athanor-wallpaper
-Requires:       cosmic-settings-daemon cosmic-osd
+Requires:       cosmic-settings-daemon
+# The on-screen display, the end-of-session dialogs and the polkit agent, which replaced
+# cosmic-osd in one step (doc_osd.md OD15, OD17 step 5; doc_lock_and_prompts.md LP18 step 5).
+Requires:       athanor-osd athanor-polkit-agent
 # The shell of the session since the switch of stage 2; the session is not usable without it.
 Requires:       athanor-bar athanor-dock athanor-shelld
 Requires:       wayland-utils
@@ -44,7 +47,6 @@ install -Dm0644 %{_sourcedir}/usr/share/user-tmpfiles.d/athanor-dconf.conf \
 /usr/lib/systemd/user/athanor-desktop.service
 /usr/lib/systemd/user/athanor-skel-sync.service
 /usr/lib/systemd/user/cosmic-settings-daemon.service
-/usr/lib/systemd/user/cosmic-osd.service
 %dir /usr/share/user-tmpfiles.d
 /usr/share/user-tmpfiles.d/athanor-state.conf
 /usr/share/user-tmpfiles.d/athanor-dconf.conf

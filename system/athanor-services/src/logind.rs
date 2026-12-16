@@ -1,6 +1,7 @@
 //! logind and the user's systemd as the end-of-session dialogs use them (doc_osd.md OD18, M25):
 //! whether the session is locked, the inhibitors logind lists, whether the firmware takes a
-//! restart into its setup, and the calls that end the session. Log out stops
+//! restart into its setup, the inhibitor that keeps the power key from logind (M10), and the
+//! calls that end the session. Log out stops
 //! `graphical-session.target` with mode `replace` on the user's systemd, as the bar does; restart
 //! and shut down are logind's `Reboot(true)` and `PowerOff(true)`. Every call allows interactive
 //! authorisation, so polkit can ask through the session's agent; none adds or changes a polkit
@@ -107,6 +108,26 @@ pub async fn firmware_setup(buses: &Buses) -> zbus::Result<bool> {
     Ok(answer == "yes")
 }
 
+/// What the power key's inhibitor says, as `systemd-inhibit --list` and the end-of-session
+/// dialogs show it: the dialog lists only `shutdown` blockers, so this one is never among them.
+const POWER_KEY: (&str, &str, &str, &str) = (
+    "handle-power-key",
+    "athanor-osd",
+    "The power key asks before it shuts down",
+    "block",
+);
+
+/// Takes logind's `handle-power-key` inhibitor in `block` mode, so the power key reaches the
+/// session's dialog instead of powering off at once (doc_osd.md M10, M21). The inhibitor lasts
+/// while the returned descriptor is open.
+pub async fn hold_power_key(buses: &Buses) -> zbus::Result<zbus::OwnedFd> {
+    within(TIMEOUT, async {
+        let proxy = Proxy::new(&system(buses).await?, LOGIN1, MANAGER_PATH, MANAGER).await?;
+        proxy.call("Inhibit", &POWER_KEY).await
+    })
+    .await
+}
+
 /// Ends the session as `end` says.
 pub async fn end(buses: &Buses, end: SessionEnd) -> zbus::Result<()> {
     let interactive = MethodFlags::ALLOW_INTERACTIVE_AUTH;
@@ -180,6 +201,22 @@ mod tests {
                     43,
                 ),
             ]
+        }
+
+        fn inhibit(
+            &self,
+            what: String,
+            who: String,
+            why: String,
+            mode: String,
+        ) -> zbus::fdo::Result<zbus::OwnedFd> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("Inhibit({what}, {who}, {why}, {mode})"));
+            let file = std::fs::File::open("/dev/null")
+                .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
+            Ok(std::os::fd::OwnedFd::from(file).into())
         }
 
         fn can_reboot_to_firmware_setup(&self) -> String {
@@ -279,6 +316,9 @@ mod tests {
             listed[0].why
         );
 
+        let held = hold_power_key(&buses).await.expect("Inhibit");
+        drop(held);
+
         for each in [
             SessionEnd::LogOut,
             SessionEnd::Reboot,
@@ -290,6 +330,7 @@ mod tests {
         assert_eq!(
             *calls.lock().unwrap(),
             [
+                "Inhibit(handle-power-key, athanor-osd, The power key asks before it shuts down, block)",
                 "StopUnit(graphical-session.target, replace)",
                 "Reboot(true)",
                 "PowerOff(true)",

@@ -1219,7 +1219,7 @@ mod tests {
     fn list_an_absent_file_gives_the_defaults() {
         let dir = crate::store::tests::scratch("list-absent").join("store");
         let listing = list(&Store::at(dir.clone())).expect("list");
-        assert_eq!(listing.bindings.len(), 83);
+        assert_eq!(listing.bindings.len(), 88);
         assert!(listing.bindings.iter().all(|listed| listed.origin == Origin::Default));
         assert!(listing.commands.is_empty());
         let lock = find(&listing, "Super+Escape").expect("the lock");
@@ -1255,7 +1255,7 @@ mod tests {
             .collect();
         assert_eq!(user, [("Super+t", "spawn"), ("Super+q", "workspace")]);
         assert_eq!(listing.bindings[0].binding.get("command").and_then(Value::as_str), Some("foot"));
-        assert_eq!(listing.bindings.len(), 2 + 83 - 2, "Super+q displaced, Super+o disabled");
+        assert_eq!(listing.bindings.len(), 2 + 88 - 2, "Super+q displaced, Super+o disabled");
         assert!(find(&listing, "Super+o").is_none());
         assert!(listing.bindings.iter().filter(|listed| listed.keys() == "Super+q").count() == 1);
         assert_eq!(listing.commands, [("terminal".to_owned(), "foot".to_owned())]);
@@ -1353,7 +1353,7 @@ mod tests {
         unbind(&store, "Super+T").expect("unbind");
         set_command(&store, "terminal", None).expect("remove");
         let listing = list(&store).expect("list");
-        assert_eq!((listing.bindings.len(), listing.commands.len()), (83, 0));
+        assert_eq!((listing.bindings.len(), listing.commands.len()), (88, 0));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -1400,12 +1400,12 @@ mod store_tests {
         table(&fs::read_to_string(dir.join(FILE)).expect("read"))
     }
 
-    /// The compiled-in copy reads whole: 83 defaults and Athanor's Super+C, eight protected
+    /// The compiled-in copy reads whole: 88 defaults and Athanor's Super+C, eight protected
     /// keys, the launcher's command and COSMIC's stock ones for the launcher and the library.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
-        assert_eq!(os13.bindings.len(), 84);
+        assert_eq!(os13.bindings.len(), 89);
         assert_eq!(os13.protected.len(), 8);
         assert_eq!(os13.keyless, ["launcher"]);
         let ours = |system: &str| -> Vec<&str> {

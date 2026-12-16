@@ -26,8 +26,9 @@
 #   account    pia (1006, "Pia"), password pia, her idle timers off; the greeter restarted
 #   default    items 9 and 10: the menu shows both entries, "Athanor" checked and cosmic-comp's
 #              with its line; a sign-in that leaves it alone starts the own compositor's
-#              session: the compositor, the gate, shelld, the bar, the dock, cosmic-osd,
-#              cosmic-settings-daemon, athanor-lock.service and athanor-idle.service active,
+#              session: the compositor, the gate, shelld, the bar, the dock, athanor-osd,
+#              athanor-polkit-agent, cosmic-settings-daemon, athanor-lock.service and
+#              athanor-idle.service active,
 #              athanor-control-center-shortcut inactive with its condition unmet; an X11 client
 #              (x11_handshake.py) completes the connection setup through DISPLAY; with lingering, the bar's logout brings the
 #              greeter back with the default checked and the end state of item 10 (the
@@ -47,7 +48,8 @@
 #              confirms and the password unlocks (D-1)
 #   grants     item 10: with the compositor's debug log on, a line granting something to the
 #              bar, the dock, the launcher (Super), the control center (the bar's button),
-#              athanor-lock, athanor-idle and cosmic-osd; no top or overlay surface closed
+#              athanor-lock, athanor-idle, athanor-osd and athanor-polkit-agent; no top or
+#              overlay surface closed
 #   lock       item 10: a GTK window holding an inhibitor through zwp_idle_inhibit_manager_v1,
 #              seen under WAYLAND_DEBUG=1, keeps the session unlocked past a one-minute idle
 #              time; once it closes, athanor-idle locks within 90 s; `loginctl lock-session`
@@ -99,7 +101,8 @@
 #
 # Not here: that the screen stays lit under the
 # inhibitor, which only the console shows (the stage reads the lock, not the output power);
-# the lines of athanor-lock, athanor-idle and cosmic-osd against SN12's derivation run, and
+# the lines of athanor-lock, athanor-idle, athanor-osd and athanor-polkit-agent against SN12's
+# derivation run, and
 # `verify.py allow-list`, which are read from the pull request and the tree; question 12's
 # lock on PrepareForSleep; item 16, which is the maintainer's. The dock's entry is pressed
 # through its AT-SPI action, as a click is handled, not with the pointer.
@@ -635,8 +638,8 @@ stage_default() {
     shot menu
     type_keys @escape @shift+tab @escape
     own_up
-    for unit in "$GATE" athanor-shelld.service athanor-bar.service athanor-dock.service cosmic-osd.service \
-        cosmic-settings-daemon.service; do
+    for unit in "$GATE" athanor-shelld.service athanor-bar.service athanor-dock.service athanor-osd.service \
+        athanor-polkit-agent.service cosmic-settings-daemon.service; do
         wait_until 20 is_active "$unit" || fail "$unit is not active in the default session"
     done
     result=$(in_session systemctl --user show -p ActiveState -p ConditionResult "$SHORTCUT" | sort | paste -sd ' ') ||
@@ -700,7 +703,8 @@ stage_cosmic() {
 }
 
 # The clients the allow-list grants something, by executable under /usr/bin.
-GRANTED=(athanor-bar athanor-dock athanor-launcher athanor-control-center athanor-lock athanor-idle cosmic-osd)
+GRANTED=(athanor-bar athanor-dock athanor-launcher athanor-control-center athanor-lock athanor-idle athanor-osd
+    athanor-polkit-agent)
 GRANTS_LOG=''
 
 # Reads the compositor's journal since the sign-in into GRANTS_LOG and holds once each of

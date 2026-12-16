@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run by .github/workflows/call-system-image.yml on the system image. Fails when IMAGE lacks the
 # session lock or the polkit agent (athanor-lock with athanor-unlockd's socket, LP18 step 3;
-# athanor-idle; cosmic-osd on polkit 127's socket helper, ADR-0115), when cosmic-settings-daemon's sandbox leaves the runtime
+# athanor-idle; athanor-osd; athanor-polkit-agent on polkit's socket helper, LP18 step 5, ADR-0115), when cosmic-settings-daemon's sandbox leaves the runtime
 # directory read-only (the volume keys, #144), when athanor-portals.conf routes an interface to a
 # backend that cannot serve it or gives FileChooser none (Open and Save in Flatpak applications,
 # #144), when the root greeter daemon is enabled, when the GSettings schemas do not compile

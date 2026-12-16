@@ -2481,7 +2481,7 @@ fn task8_super_escape_takes_the_keyboard_back_and_asks_for_the_lock() {
     );
     assert_eq!(
         run.state.fired.last(),
-        Some(&crate::bindings::Action::Run(&crate::session_calls::LOG_OUT))
+        Some(&crate::bindings::Action::Call(&crate::session_calls::LOG_OUT))
     );
     assert_eq!(
         run.state.lock_requests,
@@ -11618,9 +11618,8 @@ fn decision_28_keys_reach_the_client_and_do_nothing() {
     run.stop();
 }
 
-/// The keys whose target is not built stay unbound (D12, OD15): Super+N (no
-/// `ToggleNotifications`), Super+Alt+A (no entry point of the bar's accessibility menu), and the
-/// keyboard-light, WLAN and RFKill keys (no `os.athanor.Osd1`).
+/// The keys whose target is not built stay unbound (D12): Super+N (no `ToggleNotifications`)
+/// and Super+Alt+A (no entry point of the bar's accessibility menu).
 #[test]
 fn the_unbuilt_targets_do_nothing() {
     let mut run = Running::start(None);
@@ -11628,11 +11627,6 @@ fn the_unbuilt_targets_do_nothing() {
     for (codes, what) in [
         (&[KEY_LEFTMETA, KEY_N][..], "Super+N"),
         (&[KEY_LEFTMETA, KEY_LEFTALT, KEY_A], "Super+Alt+A"),
-        (&[KEY_KBDILLUMTOGGLE], "XF86KbdLightOnOff"),
-        (&[KEY_KBDILLUMDOWN], "XF86KbdBrightnessDown"),
-        (&[KEY_KBDILLUMUP], "XF86KbdBrightnessUp"),
-        (&[KEY_WLAN], "XF86WLAN"),
-        (&[KEY_RFKILL], "XF86RFKill"),
     ] {
         reaches(&mut window, &mut run, codes, what);
     }
@@ -13196,11 +13190,10 @@ fn a_call_carries_the_current_lock_epoch() {
     run.stop();
 }
 
-/// The media keys run their commands as transient units of the user manager (D6): mute,
-/// microphone mute, play and pause, next and previous, each with the table's vector; locked,
-/// only mute acts, and the others reach the lock surface.
+/// The media keys call `os.athanor.Osd1` (doc_osd.md OD3): mute, microphone mute, play and
+/// pause, next and previous; locked, only mute acts, and the others reach the lock surface.
 #[test]
-fn the_media_keys_run_their_commands() {
+fn the_media_keys_call_the_osd() {
     use crate::bindings::Action;
     use crate::session_calls::{MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, PREVIOUS};
     let mut run = Running::start(None);
@@ -13212,21 +13205,15 @@ fn the_media_keys_run_their_commands() {
         (KEY_NEXTSONG, &NEXT, "XF86AudioNext"),
         (KEY_PREVIOUSSONG, &PREVIOUS, "XF86AudioPrev"),
     ];
-    for (code, command, what) in keys {
-        acts(
-            &mut window,
-            &mut run,
-            &[code],
-            Some(Action::Run(command)),
-            what,
-        );
+    for (code, call, what) in keys {
+        acts(&mut window, &mut run, &[code], Some(Action::Call(call)), what);
     }
     let (mut locker, _lock) = lock_session(&mut run);
     acts(
         &mut locker,
         &mut run,
         &[KEY_MUTE],
-        Some(Action::Run(&MUTE)),
+        Some(Action::Call(&MUTE)),
         "locked, XF86AudioMute",
     );
     for (code, _, what) in &keys[1..] {
@@ -13235,10 +13222,10 @@ fn the_media_keys_run_their_commands() {
     run.stop();
 }
 
-/// Super+Shift+Escape and `XF86PowerOff` run cosmic-osd's log-out and power dialogs (D6);
-/// neither acts while locked.
+/// Super+Shift+Escape and `XF86PowerOff` open athanor-osd's log-out and shut-down dialogs
+/// (doc_osd.md OD3, OD18); neither acts while locked.
 #[test]
-fn the_session_keys_run_their_commands() {
+fn the_session_keys_ask_the_osd() {
     use crate::bindings::Action;
     use crate::session_calls::{LOG_OUT, POWER_OFF};
     let mut run = Running::start(None);
@@ -13248,14 +13235,14 @@ fn the_session_keys_run_their_commands() {
         &mut window,
         &mut run,
         &log_out,
-        Some(Action::Run(&LOG_OUT)),
+        Some(Action::Call(&LOG_OUT)),
         "Super+Shift+Escape",
     );
     acts(
         &mut window,
         &mut run,
         &[KEY_POWER],
-        Some(Action::Run(&POWER_OFF)),
+        Some(Action::Call(&POWER_OFF)),
         "XF86PowerOff",
     );
     let (mut locker, _lock) = lock_session(&mut run);
@@ -13300,12 +13287,12 @@ fn the_touchpad_key_toggles_the_touchpads() {
     run.stop();
 }
 
-/// The volume and brightness keys call cosmic-settings-daemon as cosmic-comp's session does
-/// (D13, decision 29), unlocked and locked (section 1).
+/// The volume and brightness keys call `os.athanor.Osd1` (doc_osd.md OD3), unlocked and locked
+/// (section 1).
 #[test]
-fn the_volume_and_brightness_keys_call_their_daemon() {
-    use crate::bindings::cosmic::{BRIGHTNESS_DOWN, BRIGHTNESS_UP, VOLUME_DOWN, VOLUME_UP};
+fn the_volume_and_brightness_keys_call_the_osd() {
     use crate::bindings::Action;
+    use crate::session_calls::{BRIGHTNESS_DOWN, BRIGHTNESS_UP, VOLUME_DOWN, VOLUME_UP};
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     let keys = [
@@ -13337,6 +13324,48 @@ fn the_volume_and_brightness_keys_call_their_daemon() {
             what,
         );
     }
+    run.stop();
+}
+
+/// The new rows of doc_osd.md OD3, one test each (OS13): the keyboard-light keys and the
+/// airplane keys call `os.athanor.Osd1`; none acts while locked, where each reaches the lock
+/// surface.
+#[test]
+fn the_keyboard_brightness_up_key_calls_the_osd() {
+    use crate::session_calls::KEYBOARD_BRIGHTNESS_UP;
+    osd_row(KEY_KBDILLUMUP, &KEYBOARD_BRIGHTNESS_UP, "XF86KbdBrightnessUp");
+}
+
+#[test]
+fn the_keyboard_brightness_down_key_calls_the_osd() {
+    use crate::session_calls::KEYBOARD_BRIGHTNESS_DOWN;
+    osd_row(KEY_KBDILLUMDOWN, &KEYBOARD_BRIGHTNESS_DOWN, "XF86KbdBrightnessDown");
+}
+
+#[test]
+fn the_keyboard_light_key_calls_the_osd() {
+    use crate::session_calls::CYCLE_KEYBOARD_BRIGHTNESS;
+    osd_row(KEY_KBDILLUMTOGGLE, &CYCLE_KEYBOARD_BRIGHTNESS, "XF86KbdLightOnOff");
+}
+
+#[test]
+fn the_wlan_key_calls_the_osd() {
+    osd_row(KEY_WLAN, &crate::session_calls::AIRPLANE, "XF86WLAN");
+}
+
+#[test]
+fn the_rfkill_key_calls_the_osd() {
+    osd_row(KEY_RFKILL, &crate::session_calls::AIRPLANE, "XF86RFKill");
+}
+
+/// `code` calls `call` unlocked and reaches the lock surface locked.
+fn osd_row(code: u32, call: &'static crate::session_calls::Call, what: &str) {
+    use crate::bindings::Action;
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    acts(&mut window, &mut run, &[code], Some(Action::Call(call)), what);
+    let (mut locker, _lock) = lock_session(&mut run);
+    reaches(&mut locker, &mut run, &[code], what);
     run.stop();
 }
 
