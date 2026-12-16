@@ -803,11 +803,14 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     let apply = button(&ui, "Apply");
     page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
     let ui = until(&window, &mut page, |ui| {
-        has_label(ui, |text| {
-            text.starts_with("Not saved: ") && text.contains("Interactive authentication required")
-        })
+        has_label(ui, |text| text.starts_with("Not saved: "))
     });
-    assert!(has_label(&ui, |text| text.starts_with("Not saved: ")), "{:?}", labels(&ui));
+    // The reason as localed gave it, without the remote error's name in front.
+    assert!(
+        has_label(&ui, |text| text == "Not saved: Interactive authentication required."),
+        "{:?}",
+        labels(&ui)
+    );
     assert_eq!(snapshot(&config), record);
     assert_eq!(fake.calls.borrow().len(), 2, "once per click");
 }

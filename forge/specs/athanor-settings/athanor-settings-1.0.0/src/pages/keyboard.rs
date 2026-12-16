@@ -626,8 +626,10 @@ fn set_x11_keyboard(
 fn answered(sent: &RefCell<Sent>, dirty: &Notifier, reply: Result<(), glib::Error>) {
     *sent.borrow_mut() = match reply {
         Ok(()) => Sent::Done,
-        Err(error) => {
+        Err(mut error) => {
             tracing::error!(%error, "localed refused the system keyboard");
+            // The reason alone, without GDBus's "GDBus.Error:<name>: " in front of it.
+            gio::DBusError::strip_remote_error(&mut error);
             Sent::Refused(error.message().to_owned())
         }
     };
