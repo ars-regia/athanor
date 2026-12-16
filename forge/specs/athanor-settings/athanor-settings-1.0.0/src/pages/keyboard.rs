@@ -120,8 +120,9 @@ pub struct Keyboard {
     /// The system bus, once a call is made; a test lends its own.
     bus: Option<gio::DBusConnection>,
     sent: Rc<RefCell<Sent>>,
-    /// What `evdev.xml` offers, read at the first draw that can.
-    offered: Vec<AvailableLayout>,
+    /// What `evdev.xml` offers, read at the first draw that can and kept: the file is the
+    /// image's, and does not change while Settings runs.
+    offered: Option<Vec<AvailableLayout>>,
     /// The drop-down's entries as drawn last: the offered, then a stored layout it lacks.
     choices: Vec<Choice>,
     compose: Vec<String>,
@@ -143,7 +144,7 @@ impl Keyboard {
             store: Store::from_env(),
             bus,
             sent: Rc::new(RefCell::new(Sent::Idle)),
-            offered: Vec::new(),
+            offered: None,
             choices: Vec::new(),
             compose: Vec::new(),
             listing: Vec::new(),
@@ -192,7 +193,7 @@ impl Keyboard {
     /// the layouts the record holds that it does not.
     fn choices_for(&self, xkb: &XkbLayouts) -> Vec<Choice> {
         let mut choices = Vec::new();
-        for layout in &self.offered {
+        for layout in self.offered.iter().flatten() {
             choices.push(Choice {
                 layout: layout.name.clone(),
                 variant: String::new(),
@@ -224,14 +225,19 @@ impl Keyboard {
 
     fn layouts(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId, xkb: &XkbLayouts) {
         let group = Self::group(ctx, ui, body, &tr("Layouts"));
-        match keyboard::available() {
-            Ok(offered) => self.offered = offered,
-            Err(error) => {
-                tracing::warn!(%error, "the layouts evdev.xml offers are not listed");
-                let text =
-                    tr("The layouts cannot be listed: {}").replacen("{}", &error.to_string(), 1);
-                Self::note_line(ctx, ui, group, text);
-                return;
+        if self.offered.is_none() {
+            match keyboard::available() {
+                Ok(offered) => self.offered = Some(offered),
+                Err(error) => {
+                    tracing::warn!(%error, "the layouts evdev.xml offers are not listed");
+                    let text = tr("The layouts cannot be listed: {}").replacen(
+                        "{}",
+                        &error.to_string(),
+                        1,
+                    );
+                    Self::note_line(ctx, ui, group, text);
+                    return;
+                }
             }
         }
         self.choices = self.choices_for(xkb);
