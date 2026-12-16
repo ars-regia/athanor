@@ -662,7 +662,7 @@
  {
   "depth": 4,
   "role": "button",
-  "name": "Super+t",
+  "name": "Press the new shortcut",
   "description": "Run foot",
   "states": [
    "enabled",
