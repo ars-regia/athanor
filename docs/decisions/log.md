@@ -11,6 +11,7 @@ still gets one, and the log line then links to it.
 A line has the form `YYYY-MM-DD: what was decided. Where.` Documents cite a decision as
 "maintainer decision, <date>", and the date of that citation is the date of the line.
 
+- 2026-12-16: Sal's shortcut capture is named by its prompt while it records and by its label otherwise, and `Ui::reveal` is public, so that the Keyboard page shows a refused shortcut's row whole. [doc_settings](../architecture/doc_settings.md) SL4 and SL5.
 - 2026-12-15: section 5 item 11 of the lock (the input-method grab) is met in 1.0 by Sulphur's fixture cases of the grab while locked, and its run with ibus on the reference laptop moves to LN19 step 5, which adds `ibus-wayland`, since input methods are 1.1 (ADR-0151). [doc_lock_and_prompts](../architecture/doc_lock_and_prompts.md), #1592.
 - 2026-12-15: the launcher names no output at Show: it opens one layer surface without one, so that Sulphur puts it on its active output, and a hide closes it, as the library does since 2026-12-04. [doc_launcher](../architecture/doc_launcher.md) LA5 and LA8.
 - 2026-12-15: the dock hidden by intellihide is revealed by the pointer resting 200 ms on a 4 px strip at its edge, and hides 1 s after the pointer leaves while a window still covers it. [doc_bar](../architecture/doc_bar.md).
