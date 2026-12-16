@@ -20,6 +20,9 @@ msgstr "Seiten"
 msgid "System"
 msgstr "System"
 
+msgid "Device"
+msgstr "Gerät"
+
 msgid "Accessibility"
 msgstr "Barrierefreiheit"
 
