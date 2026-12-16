@@ -630,8 +630,10 @@ fn absent_rows_have_no_node_and_an_unreadable_file_leaves_one_note() {
     );
 }
 
-/// What `SetX11Keyboard` was called with: layout, model, variant, options, convert, interactive.
-type Call = (String, String, String, String, bool, bool);
+/// What `SetX11Keyboard` was called with: layout, model, variant, options, convert, interactive,
+/// then whether the message allowed interactive authorisation (its header's flag, which polkit
+/// needs to ask for a password).
+type Call = (String, String, String, String, bool, bool, bool);
 
 /// The model the fake localed holds, which the page must send back unchanged.
 const MODEL: &str = "pc105";
@@ -686,9 +688,13 @@ fn fake_localed(dir: &Path) -> FakeLocaled {
                             .to_owned()
                     };
                     let flag = |at| parameters.child_value(at).get::<bool>().unwrap_or_default();
+                    let asks = invocation
+                        .message()
+                        .flags()
+                        .contains(gio::DBusMessageFlags::ALLOW_INTERACTIVE_AUTHORIZATION);
                     calls
                         .borrow_mut()
-                        .push((text(0), text(1), text(2), text(3), flag(4), flag(5)));
+                        .push((text(0), text(1), text(2), text(3), flag(4), flag(5), asks));
                     if deny.get() {
                         invocation.return_dbus_error(
                             "org.freedesktop.DBus.Error.AccessDenied",
@@ -794,9 +800,11 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
             "intl,".to_owned(),
             "compose:ralt".to_owned(),
             true,
+            true,
             true
         )],
-        "SetX11Keyboard(layout, model, variant, options, convert, interactive)"
+        "SetX11Keyboard(layout, model, variant, options, convert, interactive), allowing \
+         interactive authorisation"
     );
     assert!(has_label(&ui, |text| text == "Sent to the system"));
 

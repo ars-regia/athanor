@@ -41,6 +41,9 @@ const COMPOSE: [&str; 6] = ["ralt", "menu", "rctrl", "rwin", "caps", "prsc"];
 
 const LOCALED: &str = "org.freedesktop.locale1";
 const LOCALED_PATH: &str = "/org/freedesktop/locale1";
+/// How long `SetX11Keyboard` waits, polkit's password prompt included: as long as a person
+/// needs to answer, as athanor-services' logind calls wait.
+const INTERACTIVE_TIMEOUT_MS: i32 = 300_000;
 
 /// What a control of the page does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -634,8 +637,10 @@ fn set_x11_keyboard(
                         "SetX11Keyboard",
                         Some(&(layout, model, variant, options, true, true).to_variant()),
                         None,
-                        gio::DBusCallFlags::NONE,
-                        -1,
+                        // polkit asks for the administrator's password: the call allows it, and
+                        // waits as long as a person needs to answer.
+                        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                        INTERACTIVE_TIMEOUT_MS,
                         gio::Cancellable::NONE,
                         move |reply| answered(&sent, &dirty, keymap, reply.map(|_| ())),
                     );
