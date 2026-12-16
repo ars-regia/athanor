@@ -627,7 +627,7 @@ fn run_turns(
     while !app.shell.exit {
         // A handle a turn asked for again is answered at once, not after the next event.
         let pending = !app.shell.settled.is_empty() || !app.shell.handles.is_empty();
-        dispatch(&mut event_loop, conn, wait(pending), &mut app)?;
+        dispatch(&mut event_loop, conn, wait(pending), SESSION_STOP_GRACE, &mut app)?;
         app.deliver_handles();
         app.application.turn(&mut app.shell);
         // A lock asked for in this turn has its surfaces before anything is drawn.
@@ -1717,24 +1717,32 @@ fn each_open<T, S: Copy>(
     }
 }
 
-/// One turn of `event_loop`, then an error if the compositor ended `conn`, so that the process
-/// exits and its unit's `Restart=` applies (#1129). calloop-wayland-source returns an end of file,
-/// but only logs a protocol error, and the dead socket then wakes the loop at every turn with
-/// nothing to dispatch. The error names the protocol error's code and object, and its message
-/// where the backend keeps one: libwayland's keeps none. Every caller of [`run`] logs it before
-/// it exits.
+/// One turn of `event_loop`, then, if the compositor ended `conn`, an error after `grace`, so that
+/// the process exits and its unit's `Restart=` applies (#1129). calloop-wayland-source returns an
+/// end of file, but only logs a protocol error, and the dead socket then wakes the loop at every
+/// turn with nothing to dispatch. The error names the protocol error's code and object, and its
+/// message where the backend keeps one: libwayland's keeps none. Every caller of [`run`] logs it
+/// before it exits.
 fn dispatch<D>(
     event_loop: &mut EventLoop<'static, D>,
     conn: &Connection,
     timeout: Option<Duration>,
+    grace: Duration,
     data: &mut D,
 ) -> Result<(), Error> {
     let turn = event_loop.dispatch(timeout, data);
     if let Some(error) = conn.backend().last_error() {
+        // At a session's stop, systemd's SIGTERM ends the client here: a clean stop.
+        std::thread::sleep(grace);
         return Err(format!("the compositor ended the Wayland connection: {error}").into());
     }
     Ok(turn?)
 }
+
+/// How long a client outlives the compositor that ended its connection: when the session stops
+/// and the compositor's unit stops first, systemd's SIGTERM reaches the client within it; a
+/// compositor that crashed or raised a protocol error sends none, and the client's unit fails (#2020).
+const SESSION_STOP_GRACE: Duration = Duration::from_secs(2);
 
 /// How long the loop waits for an event: not at all while a surface is queued `pending` for the
 /// next turn, which no event is coming to wake, and until one arrives otherwise.
@@ -5403,7 +5411,8 @@ mod tests {
     /// The error of the first of a hundred turns of the loop that fails, if one does.
     fn first_error(event_loop: &mut EventLoop<'static, Client>, conn: &Connection) -> Option<String> {
         (0..100).find_map(|_| {
-            let turn = dispatch(event_loop, conn, Some(Duration::from_millis(10)), &mut Client);
+            let timeout = Some(Duration::from_millis(10));
+            let turn = dispatch(event_loop, conn, timeout, Duration::ZERO, &mut Client);
             turn.err().map(|error| error.to_string())
         })
     }
@@ -5446,6 +5455,29 @@ mod tests {
             "{error:?}"
         );
         Ok(())
+    }
+
+    /// #2020: a closed connection fails the turn only after the grace, in which systemd's
+    /// SIGTERM ends a client at a session's stop; an open connection's turn does not wait for it.
+    #[test]
+    fn a_closed_connection_fails_only_after_the_grace() -> Result<(), Error> {
+        let grace = Duration::from_millis(300);
+        let timeout = Some(Duration::from_millis(10));
+        let (mut event_loop, conn, _registry, server) = on_socket_pair()?;
+        let started = Instant::now();
+        dispatch(&mut event_loop, &conn, timeout, grace, &mut Client)?;
+        assert!(started.elapsed() < grace, "an open connection waited {:?}", started.elapsed());
+        drop(server);
+        for _ in 0..100 {
+            let started = Instant::now();
+            if let Err(error) = dispatch(&mut event_loop, &conn, timeout, grace, &mut Client) {
+                assert!(started.elapsed() >= grace, "failed after {:?}", started.elapsed());
+                let error = error.to_string();
+                assert!(error.starts_with("the compositor ended the Wayland"), "{error}");
+                return Ok(());
+            }
+        }
+        Err("the closed connection never failed a turn".into())
     }
 
     use std::num::NonZeroU32;
@@ -5982,7 +6014,8 @@ mod tests {
         assert_eq!(shm.version(), 1, "the highest the compositor offers");
         let mut formats = Formats::default();
         for _ in 0..100 {
-            dispatch(&mut event_loop, &conn, Some(Duration::from_millis(10)), &mut Client)?;
+            let timeout = Some(Duration::from_millis(10));
+            dispatch(&mut event_loop, &conn, timeout, Duration::ZERO, &mut Client)?;
             queue.dispatch_pending(&mut formats)?;
             if !formats.0.is_empty() {
                 break;
