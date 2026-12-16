@@ -6,6 +6,15 @@
 # - deploy: installs athanor-a11y, its unit and Orca's drop-in in the guest's /usr overlay
 #   (deploy.sh; gone at the next guest boot) and starts athanor-a11y.service. Build the binary
 #   first with forge/test/shell/rig.sh cargo build --locked --release -p athanor-a11y.
+# - pending: from a cold start, two toggles GAP s apart, each run as a transient user unit as the
+#   own compositor runs Super+Alt+S's command, in one guest command so that no SSH round trip
+#   widens the gap: the second, made while orca.service's start job is still pending, is ignored
+#   (#1944). orca.service becomes active within START s, the key stays
+#   true, and the second unit's journal holds IGNORED; a third toggle once Orca is active makes
+#   the key false and orca.service inactive within 1 s. Cold is as far as the run allows: it
+#   follows deploy, so in a full run it is Orca's first start of the session, and it prints
+#   whether it is the first of the boot. It fails, saying so, when orca.service is already
+#   active before the second toggle, as a warm start can be (about 1.1 s in the dev VM).
 # - key: setting screen-reader-enabled true makes orca.service leave inactive within REQUEST ms
 #   of the key's write, by the guest's monotonic clock (acceptance 1: what athanor-a11y does);
 #   false makes it inactive within 1 s. Orca's own start, from Starting to Started, is upstream's
@@ -67,11 +76,13 @@ DATA=$ROOT/forge/specs/athanor-a11y/athanor-a11y-1.0.0/data
 DROPIN=/usr/lib/systemd/user/orca.service.d/athanor.conf
 SCHEMA=org.gnome.desktop.a11y.applications
 KEY=screen-reader-enabled
-STAGES=(deploy key toggle restart confine score memory shortcut cleanup)
+STAGES=(deploy pending key toggle restart confine score memory shortcut cleanup)
 REQUEST=200
 LOGGED=50
 RESPAWN=1000
 START=5
+GAP=1
+IGNORED="the screen reader is still starting: the toggle is ignored"
 STAGE=
 ORIGINAL=
 CLEANED=0
@@ -188,6 +199,63 @@ stage_key() {
         fail "orca.service left inactive $requested ms after the key's write, not within $REQUEST ms"
     set_key false
     wait_state 1 inactive || fail "orca.service is $(orca_state) 1 s after the key became false"
+}
+
+# toggle_command UNIT: the guest's command that runs `athanor-a11y toggle screen-reader` as the
+# transient user unit UNIT and waits for its end, as the own compositor runs Super+Alt+S's command,
+# so its lines reach the journal.
+toggle_command() {
+    echo "systemd-run --user --quiet --wait --collect --unit=$1 /usr/bin/athanor-a11y toggle screen-reader"
+}
+
+# toggled UNIT: runs toggle_command UNIT in the session.
+toggled() { in_session "$(toggle_command "$1")"; }
+
+# two_toggles: in one guest command, the first toggle, the key after it, orca.service's state GAP s
+# later and the second toggle, so the second comes GAP s after the first by the guest's clock.
+# Prints the key and the state, one a line; exits 11 when the first toggle fails, 12 when the second
+# does, 13 when the key and 14 when the state cannot be read, at the step that failed.
+two_toggles() {
+    in_session "$(toggle_command a11y-pending-1) || exit 11; gsettings get $SCHEMA $KEY || exit 13; \
+sleep $GAP; systemctl --user show -P ActiveState orca.service || exit 14; \
+$(toggle_command a11y-pending-2) || exit 12"
+}
+
+stage_pending() {
+    local first since log toggles status
+    local -a lines
+    set_key false
+    wait_state 1 inactive || fail "orca.service is $(orca_state) with the key false"
+    first=$(in_session systemctl --user show -P InactiveExitTimestampMonotonic orca.service) ||
+        fail "orca.service's InactiveExitTimestampMonotonic could not be read"
+    if [[ $first == 0 ]]; then
+        echo "orca.service has not started before in this boot"
+    else
+        echo "orca.service has started before in this boot: this start is warmer than a cold one"
+    fi
+    since=$(guest_ssh date +%s)
+    if toggles=$(two_toggles); then status=0; else status=$?; fi
+    ((status == 0 || (status >= 11 && status <= 14))) ||
+        fail "the guest command of the two toggles exited $status: $toggles"
+    mapfile -t lines <<< "$toggles"
+    ((status != 11)) || fail "the first toggle failed"
+    ((status != 13)) || fail "the key could not be read after the first toggle"
+    [[ ${lines[0]-} == true ]] || fail "the key is ${lines[0]-} after the first toggle"
+    ((status != 14)) || fail "orca.service's state could not be read $GAP s after the first toggle"
+    [[ ${lines[1]-} != active ]] ||
+        fail "orca.service was active $GAP s after the first toggle, started in $(started_in): the case needs a colder start"
+    ((status != 12)) || fail "the second toggle failed"
+    [[ $(key) == true ]] || fail "the key is $(key) after the second toggle, made while orca.service was starting"
+    wait_state "$START" active ||
+        fail "orca.service is $(orca_state) $START s after the first toggle: $(orca_journal "$since")"
+    [[ $(key) == true ]] || fail "the key is $(key) once orca.service is active"
+    log=$(in_session "journalctl --user -u a11y-pending-2 --since @$since -o cat --no-pager") ||
+        fail "the journal of a11y-pending-2 could not be read"
+    [[ $log == *"$IGNORED"* ]] || fail "no \"$IGNORED\" in the journal of a11y-pending-2: $log"
+    echo "orca.service started in $(started_in); the second toggle, $GAP s after the first, was ignored"
+    toggled a11y-pending-3 || fail "the third toggle failed"
+    [[ $(key) == false ]] || fail "the key is $(key) after the third toggle"
+    wait_state 1 inactive || fail "orca.service is $(orca_state) after the third toggle"
 }
 
 stage_toggle() {

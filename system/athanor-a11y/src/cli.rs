@@ -10,7 +10,7 @@ const SYNOPSIS: &str = "usage: athanor-a11y watch | athanor-a11y toggle screen-r
 pub enum Command {
     /// Start and stop Orca as the key says, for as long as the session lasts.
     Watch,
-    /// Flip the screen reader's key and exit.
+    /// Flip the screen reader's key and exit, unless it would stop Orca while Orca starts.
     ToggleScreenReader,
 }
 
