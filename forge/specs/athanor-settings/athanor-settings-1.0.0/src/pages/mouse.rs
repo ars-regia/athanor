@@ -3,7 +3,7 @@
 //! checks every key and value against Sulphur's list; Sulphur follows the file live. A key the
 //! file leaves out shows the value the compositor applies for it (`input::MOUSE_DEFAULTS`,
 //! `input::TOUCHPAD_DEFAULTS`). The tablet and touchscreen rows are absent (maintainer
-//! decision, 2026-12-09): no interface names the input devices or the outputs yet (#1586).
+//! decision, 2026-12-09): no interface names the input devices or the outputs yet (#1956).
 
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_sulphur_client::input::{self, Input, Section, Setting, Stored};
@@ -455,7 +455,7 @@ mod tests {
     fn a_scroll_speed_between_the_choices_shows_the_nearest() {
         assert_eq!(nearest(1.0), 1);
         assert_eq!(nearest(0.1), 0);
-        assert_eq!(nearest(1.7), 2, "the first of two at equal distance");
+        assert_eq!(nearest(1.7), 2, "1.5 is nearer than 2.0");
         assert_eq!(nearest(2.4), 3);
         assert_eq!(nearest(10.0), 4);
     }
