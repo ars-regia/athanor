@@ -1216,14 +1216,14 @@ impl State {
             .user_data()
             .insert_if_missing(|| DrmConnector(connector.handle()));
         offer_modes(&output, connector);
-        let kept_lit = lit_in(drm.heads.device(), connector, crtc, &mode);
+        let kept_lit = lit_in(drm.heads.device(), connector.handle(), crtc, &mode);
         self.drive(connector, crtc, &output, mode)?;
         crate::state::publish_output(&self.display_handle, &output);
         tracing::info!(
             output = name,
             size = ?wl_mode.size,
             refresh_mhz = wl_mode.refresh,
-            kept_lit,
+            kept_lit = %kept_lit.map_or("unknown", |lit| if lit { "true" } else { "false" }),
             "a monitor was plugged in"
         );
         self.map_output(&output);
@@ -1871,18 +1871,31 @@ fn stays_lit(shown: Option<Timing>, active: bool, bound: bool, wanted: Timing) -
     active && bound && shown == Some(wanted)
 }
 
-/// `stays_lit` for the monitor of `connector` on `crtc` in `mode`, read before its first commit.
-/// The answer is only logged: a CRTC or a property that cannot be read counts as dark.
+/// `stays_lit` for the monitor of `connector` on `crtc` in `mode`, read before its first commit;
+/// `None`, with a warning, when the CRTC or a property cannot be read. A legacy device was reset
+/// when it was opened, so nothing on it is lit. The answer is only logged.
 fn lit_in(
-    device: &impl ControlDevice,
-    connector: &connector::Info,
+    device: &DrmDevice,
+    connector: connector::Handle,
     crtc: crtc::Handle,
     mode: &smithay::reexports::drm::control::Mode,
-) -> bool {
-    let shown = device.get_crtc(crtc).ok().and_then(|info| info.mode());
-    let active = property_of(device, crtc, c"ACTIVE").is_ok_and(|(_, raw)| raw == 1);
-    let bound = bound_crtc(device, connector.handle()).is_ok_and(|bound| bound == Some(crtc));
-    stays_lit(shown.as_ref().map(timing), active, bound, timing(mode))
+) -> Option<bool> {
+    if !device.is_atomic() {
+        return Some(false);
+    }
+    let read = || -> std::io::Result<bool> {
+        let shown = device.get_crtc(crtc)?.mode();
+        let (_, active) = property_of(device, crtc, c"ACTIVE")?;
+        let bound = bound_crtc(device, connector)? == Some(crtc);
+        Ok(stays_lit(shown.as_ref().map(timing), active == 1, bound, timing(mode)))
+    };
+    match read() {
+        Ok(lit) => Some(lit),
+        Err(error) => {
+            tracing::warn!(%error, ?connector, "whether a monitor stays lit could not be read");
+            None
+        }
+    }
 }
 
 /// The property `name` of the DRM object `object`: its handle and its raw value. A property
