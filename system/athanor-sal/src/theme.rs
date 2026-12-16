@@ -184,6 +184,17 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// The colours of a radio's disc, chosen when `active`, under the pointer when `hovered`, its
+    /// dot in `tick`: a check's box's ([`Theme::check_colours`]), as GTK fills a chosen radio
+    /// in the accent with a dot in its ink. The border colour's ring stood at 1.16:1 to 1.53:1
+    /// on the grounds a radio is drawn on in Calmo's Light and Dark, and the accent's dot on
+    /// the surface at 2.24:1 to 2.96:1 in Dark, under WCAG's 3:1 for a control (1.4.11) (#1927).
+    pub fn radio_colours(&self, active: bool, hovered: bool) -> CheckColours {
+        self.check_colours(active, hovered)
+    }
+}
+
 /// The colours an output of an arrangement is drawn in: see [`Theme::output_colours`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutputColours {

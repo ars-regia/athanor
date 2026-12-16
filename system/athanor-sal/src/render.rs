@@ -348,19 +348,18 @@ fn draw_caps_lock<C: Canvas>(ctx: &mut C, t: &Theme, square: WRect) {
     ctx.fill_rect(&Rect::new(x - stem, y + s * 0.28, x + stem, y + s * 0.4));
 }
 
-/// A radio's ring in `mark`, as GTK's radio check button: the chosen one's ring and the dot in it
-/// in the accent.
+/// A radio's disc in `mark`, as GTK's radio check button, in [`Theme::radio_colours`]: ringed in
+/// the text colour, and the chosen one filled in the accent with a dot in its ink.
 fn draw_radio<C: Canvas>(ctx: &mut C, t: &Theme, mark: WRect, active: bool, hovered: bool) {
     let centre = (f64::from(mark.center_x()), f64::from(mark.y + mark.h / 2.0));
-    let fill = if hovered { mix(t.surface, t.text, HOVER) } else { t.surface };
-    ctx.set_paint(color(fill));
+    let colours = t.radio_colours(active, hovered);
+    ctx.set_paint(color(colours.fill));
     ctx.fill_path(&Circle::new(centre, f64::from(mark.w / 2.0)).to_path(0.1));
-    ctx.set_paint(color(if active { t.accent } else { t.border }));
-    ctx.set_stroke(Stroke::new(if active { 2.0 } else { 1.0 }));
-    let ring = f64::from(mark.w / 2.0) - if active { 1.0 } else { 0.5 };
-    ctx.stroke_path(&Circle::new(centre, ring).to_path(0.1));
+    ctx.set_paint(color(colours.outline));
+    ctx.set_stroke(Stroke::new(1.0));
+    ctx.stroke_path(&Circle::new(centre, f64::from(mark.w / 2.0) - 0.5).to_path(0.1));
     if active {
-        ctx.set_paint(color(t.accent));
+        ctx.set_paint(color(colours.tick));
         ctx.fill_path(&Circle::new(centre, f64::from(mark.w / 5.0)).to_path(0.1));
     }
 }
@@ -1066,8 +1065,8 @@ pub fn paint<C: Canvas>(
                 }
             }
             // A radio: one choice of several, drawn as GTK's radio check button rather than as
-            // an on/off toggle, a ring at the start edge and the label after it; the chosen one's
-            // ring and the dot in it take the accent.
+            // an on/off toggle, a disc at the start edge and the label after it; the chosen one's
+            // disc takes the accent.
             Kind::Toggle {
                 active,
                 radio: true,
@@ -1643,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn a_radio_is_a_ring_with_the_accent_dot_only_when_chosen() -> Result<(), Error> {
+    fn a_radio_is_a_disc_filled_in_the_accent_only_when_chosen() -> Result<(), Error> {
         let mut ui = crate::Ui::new("Radio", crate::Theme::default(), false);
         let group = ui.add(crate::Ui::ROOT, crate::Kind::Column);
         let chosen = ui.radio(group, "Headphones", true);
@@ -1661,12 +1660,12 @@ mod tests {
         let (on, off) = (mark(chosen), mark(other));
         let centre = |m: crate::widget::Rect| (m.center_x(), m.y + m.h / 2.0);
         let (x, y) = centre(on);
-        assert_eq!(at(x, y), t.accent.0.to_vec(), "the chosen radio's dot");
+        assert_eq!(at(x, y), t.on_accent.0.to_vec(), "the chosen radio's dot");
         let (x, y) = centre(off);
         assert_eq!(at(x, y), t.surface.0.to_vec(), "no dot in the other");
-        // The ring's left edge, a pixel in: the accent around the chosen one only.
-        assert_eq!(at(on.x + 1.0, on.y + on.h / 2.0), t.accent.0.to_vec());
-        assert_ne!(at(off.x + 1.0, off.y + off.h / 2.0), t.accent.0.to_vec());
+        // Between the dot and the ring: the accent in the chosen one only.
+        assert_eq!(at(on.x + 3.0, on.y + on.h / 2.0), t.accent.0.to_vec());
+        assert_eq!(at(off.x + 3.0, off.y + off.h / 2.0), t.surface.0.to_vec());
         // Its label follows the ring, as a check button's does, not centred as a toggle's.
         let label = ui.widget(chosen).text.as_ref().map(|l| l.width());
         assert!(label.is_some_and(|w| ui.widget(chosen).rect.w >= on.w + t.gap + w));
