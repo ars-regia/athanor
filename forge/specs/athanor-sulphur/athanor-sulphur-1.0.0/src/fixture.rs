@@ -1615,6 +1615,14 @@ impl Running {
     }
 }
 
+/// The fixture's headless backend.
+fn headless(run: &mut Running) -> &mut crate::headless::Headless {
+    let crate::state::Backend::Headless(headless) = &mut run.state.backend else {
+        panic!("the fixture runs headless");
+    };
+    headless
+}
+
 /// Starts the compositor on `node`, or on Pixman, with two outputs and one client, and checks
 /// the globals, the window and the frames of both outputs.
 fn fixture(node: Option<&Path>) {

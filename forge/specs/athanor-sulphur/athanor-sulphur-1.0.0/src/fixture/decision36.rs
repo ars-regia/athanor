@@ -152,14 +152,6 @@ fn refuse_leases(run: &mut Running, cause: Option<&str>) {
     headless(run).lease_refused = cause.map(str::to_owned);
 }
 
-/// The fixture's headless backend.
-fn headless(run: &mut Running) -> &mut crate::headless::Headless {
-    let crate::state::Backend::Headless(headless) = &mut run.state.backend else {
-        panic!("the fixture runs headless");
-    };
-    headless
-}
-
 /// Requests a lock, and runs until the compositor holds it.
 fn request_lock(run: &mut Running, locker: &mut Local) -> ext_session_lock_v1::ExtSessionLockV1 {
     let locks: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = locker.bind(1);

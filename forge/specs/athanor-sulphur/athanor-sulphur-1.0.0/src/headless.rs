@@ -87,6 +87,10 @@ pub struct Headless {
     /// presented.
     #[cfg(test)]
     pub undrawn: Option<Output>,
+    /// The fixture stops the frame timer's draws and the flush that ends them, as the DRM
+    /// backend draws only on request.
+    #[cfg(test)]
+    pub still: bool,
 }
 
 struct Virtual {
@@ -135,6 +139,8 @@ pub fn start(
         lease_refused: None,
         #[cfg(test)]
         undrawn: None,
+        #[cfg(test)]
+        still: false,
     };
     let mut state = State::new(event_loop, display, Backend::Headless(Box::new(headless)))?;
     for (index, spec) in outputs.iter().enumerate() {
@@ -326,6 +332,10 @@ impl State {
         let Backend::Headless(headless) = &mut self.backend else {
             return;
         };
+        #[cfg(test)]
+        if headless.still {
+            return;
+        }
         let frame_target = self.clock.now() + period;
         let mut frames = Vec::with_capacity(headless.outputs.len());
         let mut shown = 0;
