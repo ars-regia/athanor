@@ -1,14 +1,17 @@
-//! The Accessibility page (doc_settings.md SE18) against a private keyfile backend (SE25): its
-//! controls driven as the keyboard and an assistive technology drive them, and the keys they
-//! write read back from the keyfile. A test binary of its own, with one test: GIO reads the
-//! backend, the schema directory and the user's configuration directory once per process, from
-//! the environment, and the page's writes, high contrast's through the apply function among
-//! them, go to the default backend.
+//! The Accessibility page (doc_settings.md SE18) against a private dconf (SE25): its controls
+//! driven as the keyboard and an assistive technology drive them, and the keys they write read
+//! back from the user's database, which a dconf service on a private bus writes in a temporary
+//! home. A test binary of its own, with one test: GIO reads the backend, the schema directory and
+//! the user's configuration directory once per process, from the environment, and the page's
+//! writes go to dconf, GIO's through its dconf backend and high contrast's through the apply
+//! function, which writes through dconf's service without GIO (#1877).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::SystemTime;
 
 use athanor_sal::{Event, Key, Kind, Ui, WidgetId};
 use athanor_settings::gsettings::Store;
@@ -29,10 +32,66 @@ const GNOME: &[&str] = &[
     "org.gnome.desktop.enums.xml",
 ];
 
-/// A fresh directory of this run: GSettings' schemas, the user's configuration with a keyboard
-/// record whose repeat the page shows, and the keyfile, set in the environment before anything
-/// of GIO runs. Returns the keyfile's path.
-fn private_session() -> PathBuf {
+/// The private session: its bus, and what must not change outside it.
+struct Session {
+    bus: Child,
+    /// The real user's database, where the user's dconf writes (`$XDG_CONFIG_HOME/dconf/user`),
+    /// as [`real`] found it before the run.
+    real: Real,
+}
+
+/// Whether a database's directory exists, and the database's modification time: what a write
+/// of the test would change, and the user's own session, writing another database of that
+/// directory, would not.
+type Real = (PathBuf, bool, Option<SystemTime>);
+
+/// The state of the database `user` now.
+fn real(user: PathBuf) -> Real {
+    let exists = user.parent().is_some_and(Path::is_dir);
+    let time = modified(&user);
+    (user, exists, time)
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // GIO raises SIGTERM when its session connection closes, which would end the run before
+        // the harness reports the test.
+        if let Ok(connection) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+            connection.set_exit_on_close(false);
+        }
+        // Test teardown: a daemon that already exited is fine.
+        self.bus.kill().ok();
+        self.bus.wait().ok();
+        // On every path, a failed assertion's included: a write that leaked is reported.
+        let now = real(self.real.0.clone());
+        if now != self.real {
+            let leak = format!("the real user's dconf changed: {:?} to {now:?}", self.real);
+            if std::thread::panicking() {
+                eprintln!("{leak}");
+            } else {
+                panic!("{leak}");
+            }
+        }
+    }
+}
+
+/// The modification time of `path`, `None` when it does not exist.
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
+/// A fresh directory of this run: GSettings' schemas, and a home with the user's configuration
+/// and a keyboard record whose repeat the page shows, set in the environment before anything of
+/// GIO runs and before the private bus starts, whose dconf service inherits it. Never the real
+/// session's bus: the bus is the test's own or the test fails.
+fn private_session() -> Session {
+    let real = real(
+        athanor_style::dconf::user_dir()
+            .expect("HOME or XDG_CONFIG_HOME is set")
+            .join("user"),
+    );
     let dir = std::env::temp_dir().join(format!("athanor-settings-a11y-{}", std::process::id()));
     let _stale = std::fs::remove_dir_all(&dir);
     let schemas = dir.join("schemas");
@@ -59,11 +118,60 @@ fn private_session() -> PathBuf {
         .status()
         .expect("glib-compile-schemas");
     assert!(status.success(), "the schemas compile: {status}");
-    let config = dir.join("config");
-    std::env::set_var("GSETTINGS_BACKEND", "keyfile");
+    std::env::set_var("GSETTINGS_BACKEND", "dconf");
     std::env::set_var("GSETTINGS_SCHEMA_DIR", &schemas);
-    std::env::set_var("XDG_CONFIG_HOME", &config);
-    std::env::set_var("HOME", &dir);
+    // The user's database alone: a system database of the machine, which `dconf dump` and
+    // GSettings would merge in, is not the page's write.
+    let profile = dir.join("profile");
+    std::fs::write(&profile, "user-db:user\n").expect("dconf's profile");
+    std::env::set_var("DCONF_PROFILE", &profile);
+    for (name, sub) in [
+        ("HOME", ""),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_RUNTIME_DIR", "run"),
+    ] {
+        let path = dir.join(sub);
+        std::fs::create_dir_all(&path).expect("a directory of the home");
+        std::env::set_var(name, &path);
+    }
+    std::fs::set_permissions(
+        dir.join("run"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("the runtime directory's mode");
+    let socket = dir.join("bus");
+    let bus_config = dir.join("bus.conf");
+    std::fs::write(
+        &bus_config,
+        format!(
+            "<busconfig><type>session</type><listen>unix:path={}</listen>\
+             <servicedir>/usr/share/dbus-1/services</servicedir>\
+             <policy context=\"default\"><allow send_destination=\"*\"/>\
+             <allow receive_sender=\"*\"/><allow own=\"*\"/>\
+             </policy></busconfig>",
+            socket.display()
+        ),
+    )
+    .expect("bus.conf");
+    let mut bus = Command::new("dbus-daemon")
+        .args(["--nofork", "--nopidfile", "--print-address"])
+        .arg(format!("--config-file={}", bus_config.display()))
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("dbus-daemon on PATH: the test never falls back to the session's bus");
+    let mut address = String::new();
+    BufReader::new(bus.stdout.take().expect("stdout"))
+        .read_line(&mut address)
+        .expect("the bus's address");
+    let address = address.trim();
+    assert!(
+        address.starts_with(&format!("unix:path={}", socket.display())),
+        "the private bus, never the session's: {address:?}"
+    );
+    std::env::set_var("DBUS_SESSION_BUS_ADDRESS", address);
     // The keyboard record, written by the client that owns it, as the Keyboard page writes it.
     keyboard::write(&keyboard::XkbLayouts {
         repeat_delay: 250,
@@ -71,7 +179,7 @@ fn private_session() -> PathBuf {
         ..keyboard::XkbLayouts::default()
     })
     .expect("the keyboard record");
-    config.join("glib-2.0/settings/keyfile")
+    Session { bus, real }
 }
 
 /// What the page is lent, as the window lends it.
@@ -146,9 +254,17 @@ fn labels(ui: &Ui) -> Vec<String> {
         .collect()
 }
 
-/// Every `schema key` the keyfile holds: a group is a schema's path, `/` for `.`.
-fn written(keyfile: &Path) -> BTreeSet<String> {
-    let text = std::fs::read_to_string(keyfile).unwrap_or_default();
+/// Every `schema key` the user's database holds, from `dconf dump /` on the private bus: a
+/// group is a schema's path, `/` for `.`.
+fn written() -> BTreeSet<String> {
+    // GIO's dconf backend writes in the background: what it holds reaches the database first.
+    gio::Settings::sync();
+    let dump = Command::new("dconf")
+        .args(["dump", "/"])
+        .output()
+        .expect("dconf on PATH");
+    assert!(dump.status.success(), "dconf dump: {dump:?}");
+    let text = String::from_utf8(dump.stdout).expect("UTF-8");
     let mut schema = String::new();
     let mut keys = BTreeSet::new();
     for line in text.lines() {
@@ -194,7 +310,7 @@ fn choose(window: &Window, page: &mut dyn Page, ui: &mut Ui, name: &str, at: usi
 
 #[test]
 fn the_page_writes_the_keys_of_ax2_and_no_others() {
-    let keyfile = private_session();
+    let session = private_session();
     let window = Window {
         look: athanor_settings::look::look(&Appearance::default()),
         registry: Registry::new(),
@@ -252,7 +368,8 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
             .any(|text| text.contains("changes at the next login")),
         "{shown:?}"
     );
-    assert!(written(&keyfile).is_empty(), "drawing writes nothing");
+    let drawn = written();
+    assert!(drawn.is_empty(), "drawing writes nothing: {drawn:?}");
 
     // Criteria 2 and 9: each switch writes its key; reduced motion is the key's inverse.
     let page = page.as_mut();
@@ -337,5 +454,7 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
 
     // Criterion 1: what was written is the table's Accessibility keys, all of them and no other.
     let expected: BTreeSet<String> = keys_of("accessibility").into_iter().collect();
-    assert_eq!(written(&keyfile), expected);
+    assert_eq!(written(), expected);
+    // The real database is compared when the session ends.
+    drop(session);
 }

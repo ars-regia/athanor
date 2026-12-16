@@ -1,6 +1,6 @@
 //! The calls the power menu makes. Manager calls go to logind on the system bus and allow
-//! interactive authorisation, so polkit can ask. Logging out stops the session target on
-//! the user's systemd, which ends the session and returns to the greeter. Every call has a
+//! interactive authorisation, so polkit can ask. Logging out stops `graphical-session.target`
+//! on the user's systemd, which ends the session and returns to the greeter. Every call has a
 //! timeout: a logind that does not answer leaves the bar running and the action unoffered.
 
 use crate::power::{self, Action};
@@ -13,7 +13,9 @@ const MANAGER: &str = "org.freedesktop.login1.Manager";
 /// logind resolves `auto` to the caller's session, or else to the user's display session.
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/auto";
 const SESSION: &str = "org.freedesktop.login1.Session";
-const SESSION_TARGET: &str = "athanor-session.target";
+/// Stopped itself rather than left to stop once unneeded: a unit that still needs it, such
+/// as xdg-desktop-portal, would keep the session running (doc_session.md, SN15; #1939).
+const SESSION_TARGET: &str = "graphical-session.target";
 
 async fn call(
     bus: gio::BusType,

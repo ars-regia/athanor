@@ -265,6 +265,44 @@ def fill_page(page, container, text):
             tile = Gtk.FlowBoxChild(accessible_role=Gtk.AccessibleRole.LIST_ITEM, child=label)
             tile.update_property([Gtk.AccessibleProperty.LABEL], [name])
             grid.append(tile)
+        # A swatch and a thumbnail among them (doc_settings.md SL8), named but not drawn as
+        # text; the red swatch is selected, GTK fills it in the accent.
+        def disc(colour):
+            def draw(_area, cr, width, height):
+                cr.set_source_rgb(*colour)
+                cr.arc(width / 2, height / 2, min(width, height) / 2, 0, 6.2832)
+                cr.fill()
+
+            return draw
+
+        def thumbnail(_area, cr, width, height):
+            cr.set_source_rgb(0x62 / 255, 0xA0 / 255, 0xEA / 255)
+            cr.rectangle(0, 0, width, height * 5 / 9)
+            cr.fill()
+            cr.set_source_rgb(0x26 / 255, 0xA2 / 255, 0x69 / 255)
+            cr.rectangle(0, height * 5 / 9, width, height * 4 / 9)
+            cr.fill()
+
+        selected = None
+        for key, draw, size in (
+            ("swatch", disc((0x35 / 255, 0x84 / 255, 0xE4 / 255)), (32, 32)),
+            ("swatch.other", disc((0xE0 / 255, 0x1B / 255, 0x24 / 255)), (32, 32)),
+            ("picture", thumbnail, (32, 18)),
+        ):
+            area = Gtk.DrawingArea(
+                content_width=size[0],
+                content_height=size[1],
+                halign=Gtk.Align.CENTER,
+                valign=Gtk.Align.CENTER,
+                accessible_role=Gtk.AccessibleRole.PRESENTATION,
+            )
+            area.set_draw_func(draw)
+            tile = Gtk.FlowBoxChild(accessible_role=Gtk.AccessibleRole.LIST_ITEM, child=area)
+            tile.update_property([Gtk.AccessibleProperty.LABEL], [text[key]])
+            grid.append(tile)
+            if key == "swatch.other":
+                selected = tile
+        grid.select_child(selected)
         container.append(grid)
         scroll = Gtk.ScrolledWindow(
             min_content_height=200,

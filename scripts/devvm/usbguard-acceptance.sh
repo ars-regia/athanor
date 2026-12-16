@@ -57,6 +57,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # die, pass, guest_ssh, STATE, ROOT, boot_id, now_guest, type_keys, journal_since.
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/acceptance/lib.sh"
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/usbguard-acceptance
 STAGES=(image s6a policy blocked once always noclass locked ipc hub exposure health reboot health other)
@@ -539,7 +541,9 @@ sign_in_user() {
     wait_until 60 user_signed_in || die "FAIL  no graphical session of $USER_NAME 60 s after the password at the greeter"
     sleep 15 # the session's polkit agent registers after the compositor starts
 }
-greeter_probe() { guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+# Sal joins greetd's accessibility bus once org.a11y.Status IsEnabled is true there, so each probe
+# sets it first (a11y-bus.sh): a restarted greeter starts with it off.
+greeter_probe() { a11y_on greetd && guest_ssh "sudo python3 $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 greeter_up() { greeter_probe tree > /dev/null; }
 other_display() { seat_session "$OTHER"; }
 other_signed_in() {
@@ -641,6 +645,10 @@ cleanup() {
     if [[ -n $PROBES_PUSHED ]]; then
         guest_ssh sudo rm -f "$PROBE_DIR/greeter_probe.py" "$PROBE_DIR/keyboard_type.py" || rc=1
     fi
+    a11y_restore greetd || {
+        echo "FAIL  cleanup: the accessibility bus of the greeter is not back" >&2
+        rc=1
+    }
     rm -f "$STICK"
     ((rc == 0)) || echo "FAIL  cleanup: the guest may hold a device, unit or rule of this run" >&2
     return $rc

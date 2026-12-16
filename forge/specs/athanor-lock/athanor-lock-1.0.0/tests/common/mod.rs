@@ -51,9 +51,12 @@ impl Bus {
             ),
         )
         .expect("bus.conf");
+        // dbus-daemon sends its own READY=1 where NOTIFY_SOCKET is set, which tests/ready.rs sets
+        // for the lock's.
         let mut daemon = Command::new("dbus-daemon")
             .args(["--nofork", "--nopidfile", "--print-address"])
             .arg(format!("--config-file={}", config.display()))
+            .env_remove("NOTIFY_SOCKET")
             .stdout(Stdio::piped())
             .spawn()
             .expect("dbus-daemon on PATH");

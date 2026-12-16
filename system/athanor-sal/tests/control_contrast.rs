@@ -247,3 +247,56 @@ fn every_output_of_an_arrangement_and_its_ring_hold_three_to_one_on_every_ground
     eprintln!("{table}");
     assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
 }
+
+/// `ink` mixed into `base` by `part`, as Sal's renderer tints a tile (`src/render.rs#mix`).
+fn tinted(base: Rgba, ink: Rgba, part: f32) -> [u8; 4] {
+    let channel = |b: u8, i: u8| (f32::from(b) * (1.0 - part) + f32::from(i) * part).round() as u8;
+    [
+        channel(base.0[0], ink.0[0]),
+        channel(base.0[1], ink.0[1]),
+        channel(base.0[2], ink.0[2]),
+        255,
+    ]
+}
+
+#[test]
+fn every_selection_mark_of_a_grid_holds_three_to_one_on_every_ground() {
+    // The ring of a selected tile is drawn in the text colour (doc_settings.md SL8), on the
+    // tile's own fill: the view's sheet, tinted with the accent when selected (0.15, SELECTED in
+    // `src/render.rs`) and toward the text under the pointer (0.05, HOVER). A swatch's own colour
+    // is asked nothing: its name is announced, not drawn.
+    let mut cases = Vec::new();
+    for (name, appearance) in appearances() {
+        let p = sal::palette(&appearance);
+        // The tile sits on the list's sheet, `view`: the surfaces Settings' lists and the
+        // bar's pages are drawn on.
+        let mut themes = themes(&p);
+        let mut on_sheets = Vec::new();
+        for sheet in [p.surf, p.surf2] {
+            for theme in &themes {
+                let mut theme = theme.clone();
+                theme.view = Rgba(sheet);
+                on_sheets.push(theme);
+            }
+        }
+        themes.clear();
+        cases.push((name, on_sheets));
+    }
+    cases.push(("Sal default".to_owned(), vec![Theme::default()]));
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for (name, themes) in &cases {
+        let grounds = |t: &Theme| {
+            let selected = tinted(t.view, t.accent, 0.15);
+            let hovered = tinted(Rgba(selected), t.text, 0.05);
+            [t.view.0, selected, hovered]
+        };
+        let measured = least(themes.iter().flat_map(|t| grounds(t).map(|g| ratio(t.text.0, g))));
+        table.push_str(&format!("{name}\tring on the tile\t{measured:.2}\n"));
+        if measured < LEAST {
+            wrong.push(format!("{name}: {measured:.2} under {LEAST}"));
+        }
+    }
+    eprintln!("{table}");
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}

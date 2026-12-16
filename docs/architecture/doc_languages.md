@@ -119,7 +119,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - GNOME's wall clock looks up its time-format strings in the catalog of the `LC_TIME` locale, not of the messages locale (gnome-desktop `libgnome-desktop/gnome-wall-clock.c:288-306`, master, read 2026-10-05).
   - `org.gnome.desktop.interface clock-format` (`'24h'` or `'12h'`) exists in gsettings-desktop-schemas 49.1.
 - **Where the session starts today.**
-  - `athanor-session` exports `XDG_CURRENT_DESKTOP` and `XDG_DATA_DIRS`, then execs cosmic-comp. It sets no XKB variable. It sources `session-environment` (`athanor-session:42-43`), which exports the user's language, region and cursor (SN13, #823).
+  - `athanor-session` exports `XDG_CURRENT_DESKTOP` and `XDG_DATA_DIRS`, then execs cosmic-comp. It sets no XKB variable. It sources `session-environment` (`athanor-session:39-40`), which exports the user's language, region and cursor (SN13, #823).
   - `athanor-desktop` imports the names of `/usr/share/athanor-system-config/session-import` into the user manager (`athanor-desktop:35-37`): `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_TYPE` and `XDG_SESSION_CLASS`, then `LANG`, `LANGUAGE`, the `LC_*` formats of the region and the cursor variables. So the bar and every other user unit run with the user's own language and region, read by `session-environment`, and with `/etc/locale.conf` only where that script exports nothing.
   - The greeter's `StartSession` passes only `XDG_SESSION_TYPE` and `XDG_CURRENT_DESKTOP` (`athanor-greeter-ui`, `forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/auth.rs#exchange`).
   - `system/athanor-oobe` is an unpackaged first-run prototype. It maps language names to locales and writes `/etc/locale.conf` and `/etc/vconsole.conf` directly when `localectl` fails (`system/athanor-oobe/src/main.rs`). It is not a model for this document. ADR-0073 deleted it from the tree.
@@ -269,7 +269,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - The current read-only label (`forge/specs/athanor-greeter-ui/athanor-greeter-ui-1.0.0/src/ui.rs#layout_chip`) is replaced.
   - The password field keeps its focus after a switch.
 - **No input method in the greeter.** Passwords are typed with XKB layouts only. The greeter's compositor runs no input-method client, so cosmic-comp#2702 cannot occur there.
-  - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1).
+  - `athanor-greeter-session` exports `GTK_IM_MODULE=simple`, so that a password typed with dead keys reaches the greeter whole (LN11, section 1). *Amended on 2026-12-10 (proposed, to be approved by the maintainer with the pull request that records it; #1591, P4):* the greeter drawn with Sal has no GTK, takes its text from xkb's compose state for the locale in its environment, and keeps the trusted password field off text-input-v3; `athanor-greeter-session` no longer exports the variable.
 
 **LN11. Input methods: framework and enablement.** *Amended 2026-12-13 (maintainer decision, ADR-0151 decision 3 as amended on that date, #1654):* Input methods are 1.1, here and in LN12. In 1.0, Chinese, Japanese, Korean and Indic users cannot type their script; Sulphur's `zwp_text_input_v3` and `zwp_input_method_v2` stay ready.
 
@@ -281,7 +281,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - When the engine list is not empty, `athanor-ime.service`, a user unit started by `athanor-session.target`, runs `ibus-daemon` in Wayland mode (`ibus start --type wayland`, which runs `ibus-wayland`) with the candidate panel. When the list becomes empty, the unit stops.
   - `ibus-wayland` and `ibus-panel` join the image.
 - **The environment.** When the unit is enabled, `athanor-session` exports `XMODIFIERS=@im=ibus` (XWayland), `QT_IM_MODULES="wayland;ibus"` and `QT_IM_MODULE=ibus`, as gnome-session does when ibus-daemon is present (`leader-main.c`, d3c610c1).
-  - While no engine is enabled, `athanor-session`, `athanor-greeter-session` and the user manager's environment (`50-athanor-desktop.conf`) set `GTK_IM_MODULE=simple`, so that GTK composes dead keys itself (section 1; maintainer decision, 2026-10-08). Until `athanor-ime.service` exists, the three set it unconditionally.
+  - While no engine is enabled, `athanor-session`, `athanor-greeter-session` and the user manager's environment (`50-athanor-desktop.conf`) set `GTK_IM_MODULE=simple`, so that GTK composes dead keys itself (section 1; maintainer decision, 2026-10-08). Until `athanor-ime.service` exists, the three set it unconditionally. *Amended on 2026-12-10 (proposed, to be approved by the maintainer with the pull request that records it; #1591, P4):* `athanor-greeter-session` no longer sets it, as its greeter has no GTK (LN10); the other two do.
   - With an engine enabled, the variable is not set, and GTK 3 and 4 use text-input-v3 through their `wayland` module, which outranks IBus's module (section 1); IBus composes dead keys.
     - At login, `athanor-session` does not export it when the engine list is not empty.
     - The unit's start runs `systemctl --user unset-environment GTK_IM_MODULE`; its stop runs `systemctl --user set-environment GTK_IM_MODULE=simple`.
@@ -411,6 +411,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
    - `athanor-ime.service` and its sandbox.
    - The environment of LN11.
    - `athanor-ibus` and the bar's engine display.
+   - *Amended on 2026-12-15 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-15):* the lock's run with an input method, moved here from `doc_lock_and_prompts.md` section 5 item 11 and LP17: on Sulphur, with ibus holding its keyboard grab as LN11 configures it, the session locks with `athanor-lock`; a known string typed at the lock reaches the lock's field and unlocks, and ibus receives no key from the lock until after unlock. It runs in CI with LP17's test input-method client and on the reference laptop with ibus.
    - The Chromium override in Software.
 6. **The font case and the rest of the rig cases of LN17,** then the acceptance of section 5 signed by the maintainer.
 

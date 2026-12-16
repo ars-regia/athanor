@@ -1,7 +1,7 @@
 # branch container-toolkit
-# version 1.20.2
+# version 1.20.3
 # repository https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/
-af01a75035ada2dd34835f7fb5689724f5ad299095348c5436ef1071a5c16e9a  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/libnvidia-container-tools-1.20.2-1.x86_64.rpm
-0e7cfa7a63e9a4348931015b184104c9594f118c2649904d0341b65ddb0cb482  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/libnvidia-container1-1.20.2-1.x86_64.rpm
-109eb8439d1b25c6588a1cec0daf366a835262069bf15d56420ff125a078a977  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/nvidia-container-toolkit-1.20.2-1.x86_64.rpm
-69e4841173901fe7566a7376b806a262b279003d7d9dcbcbe5ea9ed426cd59f7  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/nvidia-container-toolkit-base-1.20.2-1.x86_64.rpm
+03f948e5bb6fcbd16b0826938fa3bb9a777f450604e960cfb3cb4ac66280832f  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/libnvidia-container-tools-1.20.3-1.x86_64.rpm
+db2e7f0982d1b74ee6d2febf333df8a6d6b143b14b2ac7da9e1b5cabc8dfaae1  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/libnvidia-container1-1.20.3-1.x86_64.rpm
+47200d4a85223b0129fb3215b55c8703853f7e19d3306ad39a28f48f8edff7e0  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/nvidia-container-toolkit-1.20.3-1.x86_64.rpm
+0284257af6b41797ba623a8fec5b2d2af85e984c81f7105a8d48717690539a3d  https://nvidia.github.io/libnvidia-container/stable/rpm/x86_64/nvidia-container-toolkit-base-1.20.3-1.x86_64.rpm

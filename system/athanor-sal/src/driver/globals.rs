@@ -47,6 +47,13 @@ impl Shell {
         bind(&self.registry, queue, version, data)
     }
 
+    /// Whether the compositor announced the global named `interface` to this client, read from
+    /// the registry without binding it: athanor-sulphur announces a privileged global only to a
+    /// client its allow-list grants it.
+    pub fn offers(&self, interface: &str) -> bool {
+        offers(&self.registry, interface)
+    }
+
     /// The `wl_surface` of the open layer surface `id`, for a request of a global bound through
     /// [`Shell::bind_global`] that names it; `None` once it is closed, and for a surface of any
     /// other role: a lock surface's, above all, never leaves the driver. The driver keeps its
@@ -75,6 +82,15 @@ impl Shell {
     pub fn wl_keyboard(&self) -> Option<WlKeyboard> {
         self.keyboard.clone()
     }
+}
+
+/// Whether `registry` announced a global of `interface`.
+pub(super) fn offers(registry: &WlRegistry, interface: &str) -> bool {
+    registry
+        .data::<GlobalListContents>()
+        .is_some_and(|globals| {
+            globals.with_list(|list| list.iter().any(|global| global.interface == interface))
+        })
 }
 
 /// Binds the global of interface `I` that `registry` announced, at the highest version of

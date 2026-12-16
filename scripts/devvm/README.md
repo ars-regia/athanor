@@ -95,6 +95,12 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   --push-to-vm` add `graphical.target.wants/sshd.service`, a link the image's default `/etc`
   lacks and bootc's merge therefore keeps (ADR-0142 point 3, #1677). The tooling needs SSH;
   the image is not changed for it.
+- `a11y-bus.sh` is sourced by every script that reads a Sal surface over AT-SPI, which joins the
+  accessibility bus only while `org.a11y.Status IsEnabled` is true: `a11y_on [USER]` saves the
+  bus's value once and sets it true, `a11y_restore [USER]` puts it back (nothing saved or the bus
+  gone: nothing to do), and each script calls the second from its exit path. `USER` is the
+  account of the bus (`greetd` for the greeter's); empty is the SSH user. No script of `scripts/devvm` sets the
+  property any other way. A run killed with SIGKILL leaves it true until the guest reboots.
 - `layout-acceptance.sh [stage...]` deploys the stage 1c layout crates from
   `.scratch/shell-rig/bin` (build them with `forge/test/shell/rig.sh build-layout`) and runs
   acceptance item 10 of `doc_shell.md` in the VM's session: the first-session default,
@@ -137,17 +143,21 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   restricted socket in a transient unit, a `Terminal=true` entry through `xdg-terminal-exec`,
   and the three COSMIC openers, cold and warm. Screenshots land in
   `.scratch/compositor-acceptance/`; look at the openers' ones.
-- `lock-acceptance.sh [stage...]` checks the session lock and the polkit agent of release 0.9
-  on the image as installed (ADR-0115, `docs/spikes/lock-and-polkit-agent-0-9.md`): the sleep
-  inhibitor, `loginctl lock-session`, a wrong password (seen in PAM's journal line) and a
-  right one, a locker killed while locked that leaves the session locked and comes back, the
-  idle lock, `pkexec true` answered in cosmic-osd's dialog with the user's pam_faillock tally
+- `lock-acceptance.sh [stage...]` checks the session lock of LP18 step 3,
+  `athanor-lock.service`, and the polkit agent of release 0.9 on the image as installed
+  (`doc_lock_and_prompts.md`, ADR-0115): the unit and its presets, the sleep inhibitor,
+  `loginctl lock-session` and Super+Escape, a wrong password (seen in PAM's journal line) and a
+  right one over athanor-unlockd's socket, the four style variants, logind's Unlock, ten
+  crashes while locked, a stop and a start, refused peers of the helper, the idle lock, no
+  typed password in the journals and no core dump, the compositor's grants (after
+  `debug-on` and a new sign-in), `pkexec true` answered in cosmic-osd's dialog with the user's pam_faillock tally
   present, and six cancelled prompts that must record no failure (the stage refuses to start
   within two failures of `deny=`, so it never locks the account). Before each cancel it
   checks only that a helper is alive, 2 s after the prompt opened: no state or log line shows
-  that the helper is asking for the password. "Locked" is cosmic-greeter's
-  marker file, the locker's intent: cosmic-comp exposes no lock state, so the screenshots in
-  `.scratch/lock-acceptance/` are the only check of what the compositor draws; look at them.
+  that the helper is asking for the password. "Locked" is logind's LockedHint, which the lock
+  sets at the request, and the lock's `locked` journal line, which it logs when the compositor
+  confirms the lock; the screenshots in `.scratch/lock-acceptance/` are the only check of what
+  the compositor draws; look at them. `lockout` (about 12 min) runs only when named.
   The login creates the tally, so `polkit` fails on images built before #445 merged
   (#144), and `cancel` fails until #447 is fixed. `lock-acceptance.sh polkit` is the polkit
   criterion of #144. Log in at the greeter first.
@@ -206,7 +216,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   of the list, the VM's own user among them, are ignored. Orca is not run: the greeter has no
   `athanor-a11y` yet, so `names` reads the cards' accessible names, which Orca would read.
   The list is read from the AT-SPI tree, so it needs the greeter on greetd's accessibility
-  bus, which Sal joins once `org.a11y.Status IsEnabled` is true there: each probe sets it first; the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
+  bus, which Sal joins once `org.a11y.Status IsEnabled` is true there: each probe sets it first (`a11y-bus.sh`, which the cleanup undoes); the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
   `cleanup` removes the accounts and the settings the stages made, and is not part of a run.
 - `default-session-acceptance.sh [stage...]` checks items 9 to 15 and 17 to 19 of
   `doc_session.md` section 5 (revision 4: the own compositor's session as the greeter's

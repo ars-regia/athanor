@@ -1,0 +1,3 @@
+# doc_lock_and_prompts.md, D30 and LP18 step 3: the session lock's PAM helper, enabled with the
+# lock's user preset, 80-athanor-lock.preset.
+enable athanor-unlockd.socket

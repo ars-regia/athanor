@@ -12,16 +12,13 @@ set -eu
 # a compositor that died, units failed -- would have this one start half-way. Clear it.
 systemctl --user stop athanor-session.target
 systemctl --user reset-failed
-# A session on the own compositor killed before its exit handler ran leaves its compositor,
-# the scope of the locker, and its variables (doc_session.md, SN15).
+# A session on the own compositor killed before its exit handler ran leaves its compositor
+# and its variables (doc_session.md, SN15).
 # The compositor's unit is stopped only where its package is installed: stopping a unit that
 # is not loaded fails, and would end this session.
 if [ -e /usr/lib/systemd/user/athanor-sulphur.service ]; then
     systemctl --user stop athanor-sulphur.service
 fi
-# shellcheck source=SCRIPTDIR/../libexec/athanor/session-components
-. /usr/libexec/athanor/session-components
-stop_component_scopes
 systemctl --user unset-environment ATHANOR_OWN_COMPOSITOR XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
 
 # A colon-separated list, most specific first, as the specification reads it: COSMIC's
@@ -33,8 +30,8 @@ export XDG_SESSION_TYPE=wayland
 
 # Athanor's defaults for COSMIC come from a data directory ahead of /usr/share (see
 # /usr/lib/environment.d/60-athanor-cosmic-defaults.conf, which covers the user
-# manager). cosmic-comp, and the locker athanor-desktop starts, are
-# children of this script, not of the user manager, so they need it from here.
+# manager). cosmic-comp is a child of this script, not of the user manager, so it
+# needs it from here.
 export XDG_DATA_DIRS="/usr/share/athanor/cosmic-defaults:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 # The user's language, region and cursor (doc_session.md SN2), which athanor-desktop imports

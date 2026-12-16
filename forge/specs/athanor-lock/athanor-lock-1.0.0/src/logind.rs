@@ -77,6 +77,9 @@ pub enum Report {
         /// The session's `LockedHint` as read after the subscriptions.
         locked_hint: bool,
     },
+    /// logind gave the sleep inhibitor that `Call::TakeInhibitor` asked for: the lock now holds
+    /// it (LP4), which its readiness waits for (doc_session.md, SN4).
+    Inhibiting,
     /// A signal of logind, or the end of the thread.
     Event(Event),
     /// logind refused the power action, or did not answer it (LP6).
@@ -315,6 +318,9 @@ async fn run(
                     Some(Call::TakeInhibitor) => {
                         let [what, who, why, mode] = INHIBITOR;
                         inhibitor.replace(manager.inhibit(what, who, why, mode).await?);
+                        if !main.send(Report::Inhibiting) {
+                            return Ok(None);
+                        }
                     }
                     Some(Call::ReleaseInhibitor) => drop(inhibitor.take()),
                     Some(Call::Power(power)) => {

@@ -84,7 +84,7 @@ fn set_locked_hint_is_called_on_the_session() {
 
 #[test]
 fn the_sleep_inhibitor_is_taken_in_delay_mode_and_released_by_closing_it() {
-    let (_bus, fake, lock, _) = ready(Setup::default());
+    let (_bus, fake, mut lock, _) = ready(Setup::default());
     lock.call(Call::TakeInhibitor);
     assert_eq!(
         fake.record(),
@@ -98,6 +98,8 @@ fn the_sleep_inhibitor_is_taken_in_delay_mode_and_released_by_closing_it() {
             .map(str::to_owned)
         )
     );
+    // Held, which the lock's readiness waits for (doc_session.md, SN4).
+    assert_eq!(lock.next(), Report::Inhibiting);
     lock.call(Call::ReleaseInhibitor);
     assert_eq!(fake.record(), Record::Released);
 }

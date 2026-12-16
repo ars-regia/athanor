@@ -16,10 +16,10 @@
 #     cgroup and network namespaces. The client has no network: every socket it talks
 #     to is a filesystem socket bound in below.
 #   - The filesystem is empty except for what is bound in: /usr and /etc read-only,
-#     sysfs read-only and the DRM nodes for rendering, the Wayland socket of this
-#     compositor, greetd's IPC socket ($GREETD_SOCK), a filtered system bus and the
-#     AccountsService avatars. /tmp, $HOME and $XDG_RUNTIME_DIR are private tmpfs
-#     mounts. No home directory, no /var.
+#     the Wayland socket of this compositor, greetd's IPC socket ($GREETD_SOCK) and a
+#     filtered system bus. No GPU node, no /sys and no udev database: the greeter draws
+#     with vello_cpu into wl_shm buffers. No account picture: it decodes none. /tmp, $HOME
+#     and $XDG_RUNTIME_DIR are private tmpfs mounts. No home directory, no /var.
 #   - The system bus is not the real one. The process that reads the password would
 #     otherwise hold every call polkit grants an active local session (udisks2,
 #     NetworkManager, ...). xdg-dbus-proxy runs outside the sandbox, as the same user, and
@@ -36,17 +36,19 @@
 #     needs no rule: the proxy lets that call of the bus driver through for any name, so
 #     the greeter can learn the uid of any peer, as every bus client can. Nothing else is
 #     asked of the system bus.
-#   - The session bus is filtered the same way, for accessibility: the greeter may own
-#     its GApplication name and talk to org.a11y.Bus, which hands out the address of the
-#     AT-SPI bus, and that bus's socket alone is bound read-only, so a screen reader can
-#     reach the greeter. The greetd user's session bus comes from the
+#   - The session bus is filtered the same way, for accessibility: the greeter owns no
+#     name and may talk only to org.a11y.Bus, which hands out the address of the AT-SPI
+#     bus, and that bus's socket alone is bound read-only, so a screen reader can reach
+#     the greeter. The greetd user's session bus comes from the
 #     user manager logind starts for the greeter session; where there is none, the
 #     greeter runs without accessibility and says so in the journal.
 #   - --die-with-parent ends the client with the compositor, and --new-session keeps it
 #     off the compositor's terminal.
 #
-# Nested user namespaces stay allowed: gdk-pixbuf decodes images through glycin, whose
-# loaders run in bubblewrap sandboxes of their own.
+# Nested user namespaces stay allowed. With --disable-userns, bwrap cannot open
+# /proc/sys/user/max_user_namespaces (EACCES, no AVC logged) and the greeter never starts:
+# measured in the enforcing dev VM on 2026-12-11 (the plan of 2026-11-26, section 3.2,
+# item 2). The greeter starts no program, so it makes no nested namespace either way.
 #
 # Fail closed: the greeter is only ever exec'd by bwrap. If a required socket is missing,
 # the D-Bus proxy does not come up or bwrap cannot build the sandbox, this script exits
@@ -91,7 +93,7 @@ set -- unix:path=/run/dbus/system_bus_socket "$dbus_dir/system" \
 session_bus=$XDG_RUNTIME_DIR/bus
 if [ -S "$session_bus" ]; then
     set -- "$@" "unix:path=$session_bus" "$dbus_dir/session" \
-        --filter --own=os.athanor.Greeter --talk=org.a11y.Bus
+        --filter --talk=org.a11y.Bus
 fi
 xdg-dbus-proxy --fd=3 "$@" 3> "$dbus_dir/ready" &
 exec 4< "$dbus_dir/ready"
@@ -132,39 +134,12 @@ if [ -S "$dbus_dir/session" ]; then
 else
     echo "athanor-greeter-client: no session bus at $session_bus, the greeter runs without accessibility" >&2
 fi
-# The NVIDIA driver's device nodes, for the -nvidia image variants: the control and
-# modeset nodes by name, one numbered node per GPU. A node that does not exist is skipped.
-# The nvidia-uvm nodes serve CUDA only and stay out: the greeter renders without them, and
-# they are created late with a generic SELinux label that xdm_t may not stat, which bwrap
-# treats as fatal and which left the machine at a black screen.
-for node in /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia[0-9]*; do
-    set -- "$@" --dev-bind-try "$node" "$node"
-done
 
-# The driver reads /sys/module/nvidia to learn that its module is loaded. Without it the
-# driver runs the setuid nvidia-modprobe, which no-new-privileges refuses (avc
-# nnp_transition xdm_t to xserver_t); EGL then finds no NVIDIA device and GTK renders in
-# software (#535). With the module visible the driver still calls nvidia-modprobe to
-# create the nodes, which already exist: the helper is masked by /usr/bin/true, which
-# reports them made. The mask comes from /usr, whose read-only remount xdm_t may make;
-# a mask from /dev/null needs a remount of devtmpfs that SELinux refuses xdm_t, and bwrap
-# then fails, which left the -nvidia greeter at a black screen.
-set -- "$@" --ro-bind-try /sys/module/nvidia /sys/module/nvidia
-if [ -e /usr/bin/nvidia-modprobe ]; then
-    set -- "$@" --ro-bind /usr/bin/true /usr/bin/nvidia-modprobe
-fi
-
-# /dev/dri is absent on a machine with no DRM driver at all, where GTK renders in
-# software: its bind is optional, like the udev database, the avatar and font cache
-# directories, and pam_lastlog2's database directory.
+# The font cache directory and pam_lastlog2's database directory are bound where they
+# exist.
 # /var/lib/lastlog is read-only: the greeter orders its account list by the latest greetd
 # sign-in recorded there, and opens the database read-only without waiting on a lock
 # (doc_lock_and_prompts.md, LP19, D22). Without it the list follows the name order.
-# /sys is bound by the device-tree directories libdrm, udev and the GPU drivers read,
-# the set Flatpak exposes (plus /sys/module/nvidia, bound above), rather than whole: a
-# recursive read-only bind of /sys would also carry efivarfs, securityfs, tracefs, bpffs,
-# pstore and the cgroup tree, and SELinux refuses xdm_t the remount that makes each of
-# those read-only.
 exec bwrap \
     --unshare-all \
     --die-with-parent \
@@ -178,16 +153,8 @@ exec bwrap \
     --ro-bind /etc /etc \
     --proc /proc \
     --dev /dev \
-    --dev-bind-try /dev/dri /dev/dri \
-    --ro-bind /sys/block /sys/block \
-    --ro-bind /sys/bus /sys/bus \
-    --ro-bind /sys/class /sys/class \
-    --ro-bind /sys/dev /sys/dev \
-    --ro-bind /sys/devices /sys/devices \
-    --ro-bind-try /run/udev /run/udev \
     --tmpfs /tmp \
     --ro-bind-try /var/cache/fontconfig /var/cache/fontconfig \
-    --ro-bind-try /var/lib/AccountsService/icons /var/lib/AccountsService/icons \
     --ro-bind-try /var/lib/lastlog /var/lib/lastlog \
     --symlink ../run /var/run \
     --ro-bind "$dbus_dir/system" /run/dbus/system_bus_socket \

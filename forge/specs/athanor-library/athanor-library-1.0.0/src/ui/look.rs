@@ -1,14 +1,17 @@
 //! The library's colours and measures: the toolkit's theme (`athanor_style::sal`,
 //! doc_visual_language.md VL10) for the appearance's variant and accent, as the dock's look.
 
-use athanor_sal::{Rgba, Theme};
+use athanor_sal::{Rgba, TextStyle, Theme};
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 
-/// The themes of the panel and of its menu of actions.
+/// The themes of the panel and of its menu of actions, and a tile's secondary line: where its
+/// application comes from (shell-features.md, F-launcher-33).
 pub struct Look {
     pub panel: Theme,
     pub menu: Theme,
+    pub caption: TextStyle,
+    pub secondary: Rgba,
 }
 
 /// The look of `appearance`: its variant's colours, with its accent when it has one, and the
@@ -41,7 +44,17 @@ pub fn look(appearance: &Appearance) -> Look {
     menu.background = Rgba(palette.surf);
     menu.margin = 4.0;
     menu.radius = 8.0;
-    Look { panel, menu }
+    let caption = TextStyle {
+        scale: sal::size::CAPTION.scale,
+        weight: sal::size::CAPTION.weight,
+        ..TextStyle::default()
+    };
+    Look {
+        panel,
+        menu,
+        caption,
+        secondary: Rgba(palette.ink2),
+    }
 }
 
 #[cfg(test)]

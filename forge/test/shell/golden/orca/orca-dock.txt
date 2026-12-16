@@ -9,6 +9,7 @@ opens popup
 org.athanor.CcWindow2: cc-window-2 collapsed button
 Running
 opens popup
+Applications button
 Launcher button
 COSMIC Settings collapsed button
 opens popup

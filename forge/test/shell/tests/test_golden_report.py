@@ -289,34 +289,27 @@ class GoldenReportTest(unittest.TestCase):
         self.assertTrue(all("#1147" in e["reason"] for e in items if e["item"] in (5, 6)))
 
     def test_the_controls_decision_28_hides_follow_the_presets(self):
-        bar_ws, bar_lib = "bar-workspaces", "bar-library"
-        dock = {"dock-workspaces", "dock-library"}
-        self.assertEqual(gr.hidden("bar", "bar-light-1.0-en"), {bar_lib})
-        self.assertEqual(gr.hidden("bar-shield", "bar-shield-dark-1.5-de"), {bar_lib})
-        self.assertEqual(gr.hidden("bar-power", "bar-power-light-1.0-en"), {bar_ws, bar_lib})
+        bar_ws, dock_ws = "bar-workspaces", "dock-workspaces"
+        self.assertEqual(gr.hidden("bar", "bar-light-1.0-en"), set())
+        self.assertEqual(gr.hidden("bar-shield", "bar-shield-dark-1.5-de"), set())
+        self.assertEqual(gr.hidden("bar-power", "bar-power-light-1.0-en"), {bar_ws})
+        self.assertEqual(gr.hidden("bar-accessibility", "bar-accessibility-light-1.0-rtl"), {bar_ws})
+        self.assertEqual(gr.hidden("dock", "dock-light-1.0-en"), {dock_ws})
         self.assertEqual(
-            gr.hidden("bar-accessibility", "bar-accessibility-light-1.0-rtl"), {bar_ws, bar_lib}
+            gr.hidden("layout", "layout-float-top-visible-2o-1.5-land"), {bar_ws, dock_ws}
         )
-        self.assertEqual(gr.hidden("dock", "dock-light-1.0-en"), dock)
-        self.assertEqual(
-            gr.hidden("layout", "layout-float-top-visible-2o-1.5-land"), {bar_ws, bar_lib} | dock
-        )
-        self.assertEqual(gr.hidden("layout", "layout-float-bottom-auto-hide-1o-1.0-land"), {bar_ws, bar_lib})
-        self.assertEqual(gr.hidden("layout", "layout-minimal-top-none-1o-1.0-port"), {bar_ws, bar_lib})
-        self.assertEqual(gr.hidden("layout", "layout-bar-bottom-1o-1.0-land"), {bar_lib})
+        self.assertEqual(gr.hidden("layout", "layout-float-bottom-auto-hide-1o-1.0-land"), {bar_ws})
+        self.assertEqual(gr.hidden("layout", "layout-minimal-top-none-1o-1.0-port"), {bar_ws})
+        self.assertEqual(gr.hidden("layout", "layout-bar-bottom-1o-1.0-land"), set())
         self.assertEqual(gr.hidden("launcher", "launcher-light-1.0-en"), set())
         self.assertEqual(gr.hidden("chooser", "chooser-dark-1.5-de"), set())
         counts = {control: 0 for control in gr.HIDDEN}
         for surface, tag in gr.expected(gr.surfaces()):
             for control in gr.hidden(surface, tag):
                 counts[control] += 1
-        # The 12 bar surfaces under float and the 21 float and minimal layout cases; the 14 bar
-        # surfaces and the 27 layout cases; dock and the 9 layout cases with a visible dock.
-        self.assertEqual(
-            counts,
-            {bar_ws: 12 * 12 + 21, bar_lib: 14 * 12 + 27,
-             "dock-workspaces": 12 + 9, "dock-library": 12 + 9},
-        )
+        # The 12 bar surfaces under float and the 21 float and minimal layout cases; dock and the
+        # 9 layout cases with a visible dock.
+        self.assertEqual(counts, {bar_ws: 12 * 12 + 21, dock_ws: 12 + 9})
 
     def test_the_bar_surfaces_run_the_presets_rig_sh_gives_them(self):
         rig = (Path(gr.HERE) / "rig.sh").read_text(encoding="utf-8")
@@ -330,10 +323,10 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(bar, set(gr.BAR_PRESET_SURFACES))
 
     def test_a_differing_case_names_each_control_decision_28_hides(self):
-        tag = "bar-power-light-1.0-en"
-        entries = hidden_entries("bar-power", tag)
+        tag = "layout-float-top-visible-2o-1.5-land"
+        entries = hidden_entries("layout", tag)
         self.assertEqual(len(entries), 2)
-        r = result(tag, 100, surface="bar-power")
+        r = result(tag, 100, surface="layout")
         self.assertEqual(gr.report([r], entries)[1], [])
         _, problems = gr.report([r], entries[:1])
         self.assertEqual(len(problems), 1)
@@ -369,13 +362,10 @@ class GoldenReportTest(unittest.TestCase):
 
 
     def test_the_comparators_exempt_by_the_same_rule(self):
-        bar_ws, bar_lib = gr.HIDDEN["bar-workspaces"], gr.HIDDEN["bar-library"]
-        dock_ws, dock_lib = gr.HIDDEN["dock-workspaces"], gr.HIDDEN["dock-library"]
-        self.assertEqual(gr.exemptions("float", "-", "en"), {"Workspaces": bar_ws, "Applications": bar_lib})
-        self.assertEqual(gr.exemptions("bar", "-", "it"), {"Applicazioni": bar_lib})
-        self.assertEqual(
-            gr.exemptions(None, "visible", "it"), {"Spazi di lavoro": dock_ws, "Applicazioni": dock_lib}
-        )
+        bar_ws, dock_ws = gr.HIDDEN["bar-workspaces"], gr.HIDDEN["dock-workspaces"]
+        self.assertEqual(gr.exemptions("float", "-", "en"), {"Workspaces": bar_ws})
+        self.assertEqual(gr.exemptions("bar", "-", "it"), {})
+        self.assertEqual(gr.exemptions(None, "visible", "it"), {"Spazi di lavoro": dock_ws})
         self.assertEqual(gr.exemptions(None, "-", "en"), {})
 
 

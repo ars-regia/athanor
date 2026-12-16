@@ -67,6 +67,19 @@ pub(super) fn down(run: &mut Running, id: u32, at: Point<f64, Logical>) {
     run.state.touch_frame();
 }
 
+/// A touch-down on the second output makes it the active output, as a press does (maintainer
+/// decision, 2026-12-15).
+#[test]
+fn a_touch_down_makes_its_output_active() {
+    let mut run = Running::start(None);
+    let second = output_at(&run, 1);
+    let shown = run.state.space.output_geometry(&second).expect("placed");
+    let at = (shown.loc + Point::from((shown.size.w / 2, shown.size.h / 2))).to_f64();
+    down(&mut run, 0, at);
+    assert_eq!(run.state.active_output(), Some(second), "the output touched last");
+    run.stop();
+}
+
 pub(super) fn motion(run: &mut Running, id: u32, at: Point<f64, Logical>) {
     run.state
         .touch_motion(SCREEN, slot(id), at, InputTime::now());

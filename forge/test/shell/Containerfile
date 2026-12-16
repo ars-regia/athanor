@@ -19,7 +19,7 @@ RUN dnf5 -y upgrade && dnf5 -y install --setopt=install_weak_deps=False \
       mesa-dri-drivers mesa-libEGL mesa-libGL mesa-libgbm libxkbcommon \
       sway grim wayland-utils ImageMagick libfaketime \
       dbus-daemon dbus-tools at-spi2-core \
-      gtk4 gtk4-layer-shell python3-gobject gobject-introspection librsvg2 glycin-loaders bubblewrap \
+      gtk4 python3-gobject gobject-introspection librsvg2 glycin-loaders bubblewrap \
       rsms-inter-fonts google-noto-sans-fonts google-noto-sans-arabic-fonts \
       glibc-langpack-en glibc-langpack-de glibc-langpack-it glibc-langpack-ar gettext \
       procps-ng libcap jq binutils \
@@ -98,7 +98,7 @@ FROM rig AS build
 # mold is the linker that .cargo/config.toml names for every build of the workspace (ADR-0143).
 RUN dnf5 -y install --setopt=install_weak_deps=False \
       rust cargo clippy sccache mold gcc gcc-c++ clang-devel pkgconf-pkg-config \
-      gtk4-devel glib2-devel gtk4-layer-shell-devel gsettings-desktop-schemas \
+      gtk4-devel glib2-devel gsettings-desktop-schemas \
       speech-dispatcher-devel upower-devel pam-devel tpm2-tss-devel systemd-devel \
       pulseaudio-libs-devel tinysparql-devel poppler-glib-devel \
       libseccomp-devel fontconfig-devel sqlite-devel libxkbcommon-devel \

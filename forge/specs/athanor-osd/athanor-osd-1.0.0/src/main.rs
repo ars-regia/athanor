@@ -32,6 +32,7 @@ use athanor_osd::dialog::{Answer, Ask};
 use athanor_osd::logic::{Compositor, Core, Effect, Key};
 use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver;
+use athanor_style::appearance::Watch;
 use athanor_services::audio::{self, AudioCommand, AudioState};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::media::{self, MediaCommand, MediaState};
@@ -182,7 +183,9 @@ fn main() -> ExitCode {
             None
         }
     };
-    let result = driver::run_with(Osd::new(inputs, client, compositor, answers), glib);
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    let result = driver::run_with_both(Osd::new(inputs, client, compositor, answers), glib, watch);
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,

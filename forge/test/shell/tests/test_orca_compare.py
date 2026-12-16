@@ -391,10 +391,10 @@ class HiddenTest(unittest.TestCase):
                 reference = (GOLDEN / f"orca-{surface}{'-it' if lang == 'it' else ''}.txt").read_text().splitlines()
                 exempt = gr.exemptions(preset, dock, lang)
                 spoken = [u for u in reference if u not in {f"{name} {compare.BUTTON[lang]}" for name in exempt}]
-                self.assertEqual(len(compare.compare(reference, spoken)[1]), 2, (surface, lang))
+                self.assertEqual(len(compare.compare(reference, spoken)[1]), 1, (surface, lang))
                 lines, failures = compare.compare(reference, spoken, exempt, lang)
                 self.assertEqual(failures, [], (surface, lang))
-                self.assertEqual(sum(" hidden; decision 28 hides " in line for line in lines), 2)
+                self.assertEqual(sum(" hidden; decision 28 hides " in line for line in lines), 1)
 
     def test_the_bar_walk_under_the_own_compositor_speaks_the_tiling_button(self):
         # athanor-sulphur serves athanor_workspace_tiling_v1, so the bar shows its tiling
@@ -426,25 +426,16 @@ class HiddenTest(unittest.TestCase):
                 self.assertFalse(hidden & set(reference))
 
     def test_an_exemption_for_a_spoken_or_absent_button_fails(self):
-        # The dock's walk under cosmic-comp, which speaks both buttons decision 28 hides.
-        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines() + [
-            "Workspaces button",
-            "Applications button",
-        ]
+        # The dock's walk under cosmic-comp, which speaks the button decision 28 hides.
+        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines() + ["Workspaces button"]
         exempt = gr.exemptions(None, "visible", "en")
         self.assertEqual(
             compare.compare(reference, reference, exempt)[1],
-            [
-                "'Workspaces button': spoken, but exempt: decision 28 hides the dock's workspaces button (#835)",
-                "'Applications button': spoken, but exempt: decision 28 hides the dock's application library button (#836)",
-            ],
+            ["'Workspaces button': spoken, but exempt: decision 28 hides the dock's workspaces button (#835)"],
         )
         self.assertEqual(
             compare.compare(REFERENCE, REFERENCE, exempt)[1],
-            [
-                "exemption 'Applications button' names no utterance of the reference",
-                "exemption 'Workspaces button' names no utterance of the reference",
-            ],
+            ["exemption 'Workspaces button' names no utterance of the reference"],
         )
 
 

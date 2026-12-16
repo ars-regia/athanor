@@ -3306,11 +3306,9 @@ OUTSIDE_THE_LIST = {"/usr/bin/athanor-greeter-ui"}
 # forge/specs installs them and no crate of the tree builds them, so neither the executable nor
 # its interfaces can be derived here; their interfaces come from SN12's derivation run. Each
 # must keep one line, for the unit it runs in, and a spec that comes to install one ends its
-# exemption with a failure. A scope is the one the supervisor of SESSION_COMPONENTS starts it in.
-UPSTREAM = {"/usr/bin/cosmic-greeter": "cosmic-greeter-locker.scope",
-            "/usr/bin/cosmic-osd": "cosmic-osd.service",
+# exemption with a failure. cosmic-greeter's locker left at LP18 step 3 (doc_lock_and_prompts.md).
+UPSTREAM = {"/usr/bin/cosmic-osd": "cosmic-osd.service",
             "/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"}
-SESSION_COMPONENTS = "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor/session-components"
 PACKAGES_JSON = "forge/config/packages.json"
 # Settings keeps the main socket for this client's sake, and no longer than it stays upstream.
 SETTINGS_CLIENT = "/usr/bin/cosmic-randr"
@@ -3797,7 +3795,6 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
     for executable in lines:
         if executable not in installed and executable not in upstream:
             problems.append(f"{ALLOW_LIST}: {executable} is installed by no spec under forge/specs")
-    components = read(root / SESSION_COMPONENTS) if (root / SESSION_COMPONENTS).is_file() else ""
     packages = json.loads(read(root / PACKAGES_JSON)) if (root / PACKAGES_JSON).is_file() else {}
     image = {name for key, names in packages.items() if key.startswith("upstream_") for name in names}
     launch = root / CLIENT_CRATE / "src/launch.rs"
@@ -3811,10 +3808,6 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
         elif [line[0] for line in lines[executable]] != [unit]:
             problems.append(f"{ALLOW_LIST}: {executable} is upstream and needs one line, for {unit}, "
                             "the unit it runs in")
-        started = rf"^[ \t]*systemd-run(?:[ \t]+-\S*)*[ \t]+--unit={re.escape(unit)}(?:[ \t]|$)"
-        if unit.endswith(".scope") and not re.search(started, components, re.MULTILINE):
-            problems.append(f"{executable}: {SESSION_COMPONENTS} starts no {unit}, the scope its line "
-                            "names: the grant would reach nothing")
         if Path(executable).name not in image:
             problems.append(f"{executable} is upstream and {PACKAGES_JSON} no longer installs it: "
                             f"remove its line and its entry in UPSTREAM (doc_settings.md SE23)")
@@ -5829,8 +5822,6 @@ SESSION_EXEMPT = {
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("cosmic-osd.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("athanor-lock.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
-        "installed and not enabled until its preset at the switch (doc_lock_and_prompts.md, LP18 step 3)",
     ("athanor-polkit-agent.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
         "installed and not enabled until its preset in cosmic-osd's retirement (doc_lock_and_prompts.md, LP11 and LP18 step 5)",
     ("athanor-launcher.service", ACTIVATED_INSTALL):
@@ -6342,7 +6333,8 @@ SEPARATED_USER_UNITS = ("athanor-lock.service", "athanor-polkit-agent.service")
 # ProtectProc=, ProcSubset= and PrivateBPF=, created one, IPCNamespacePath= and
 # UserNamespacePath= kept the unit from running, and JoinsNamespaceOf= joins another unit's
 # namespaces. Those three kept the host's, and are left out as no separated unit sets them.
-# WantedBy= acts only when the unit is enabled.
+# WantedBy= acts only when the unit is enabled. TimeoutStartSec= was measured the same way on
+# systemd 262 on 2026-12-14 (#1592, LP18 step 3) and kept the host's.
 SEPARATED_UNIT_KEYS = {
     "Unit": frozenset({
         "Description", "Documentation", "After", "Before", "Wants", "Requires", "Requisite",
@@ -6350,7 +6342,7 @@ SEPARATED_UNIT_KEYS = {
     }),
     "Service": frozenset({
         "ExecStart", "Type", "Environment", "UnsetEnvironment", "NotifyAccess", "Restart",
-        "RestartSec", "RestartSteps", "RestartMaxDelaySec", "Slice", "MemoryMax", "UMask",
+        "RestartSec", "RestartSteps", "RestartMaxDelaySec", "TimeoutStartSec", "Slice", "MemoryMax", "UMask",
         "KeyringMode", "RemoveIPC", "NoNewPrivileges", "SystemCallArchitectures",
         "SystemCallFilter", "SystemCallErrorNumber", "RestrictAddressFamilies", "LockPersonality",
         "RestrictRealtime", "RestrictSUIDSGID", "RestrictNamespaces", "MemoryDenyWriteExecute",
@@ -7585,8 +7577,6 @@ CITATION_LINES_KEPT = {
     "forge/specs/athanor-system-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset":
         "a preset list",
     "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor-greeter-client":
-        "a script whose cited lines are top-level statements, outside any function",
-    "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor/session-components":
         "a script whose cited lines are top-level statements, outside any function",
     "forge/specs/athanor-system-config/athanor-system-config.spec":
         "an RPM spec file",

@@ -6,19 +6,18 @@
 # logind, so this runs in the dev VM's Sulphur session, whose allow-list grants the lock the
 # session-lock global.
 #
-# The image does not ship the lock before LP18 step 3: the binary of this checkout and its unit
-# are installed in the guest's /usr overlay (deploy.sh; gone at the next guest boot). Build it
-# first with forge/test/shell/rig.sh cargo build --locked --release -p athanor-lock.
+# Since LP18 step 3 the image ships the lock and the session starts it: the probe runs against
+# the image's binary and unit, as the session started them, with nothing started or frozen by
+# hand.
 #
 # Steps: log the guest user in on seat0 into Sulphur's session through greetd's initial_session
-# (unless a session is there); start athanor-lock.service; freeze cosmic-greeter's locker scope,
-# which the session still runs and which would otherwise race the lock for the session lock;
+# (unless a session is there); check that athanor-lock.service is active and has not restarted;
 # `loginctl lock-session` until LockedHint is yes; run lock_attach_probe.py over SSH, a sibling
 # of the lock (its three rows: the lock refused, a dumpable control read, a control in a user
 # namespace of its own attached); `loginctl unlock-session` until LockedHint is no. The lock's
-# unit is never changed. On exit the session is unlocked if it is still locked, the locker's
-# scope thawed, the lock stopped and greetd's configuration restored. Prints PASS <step> or
-# FAIL <step>: <what was read>; exits non-zero on the first failure.
+# unit is never changed. On exit the session is unlocked if it is still locked and greetd's
+# configuration restored. Prints PASS <step> or FAIL <step>: <what was read>; exits non-zero on
+# the first failure.
 #
 # What "locked" means here: the session's LockedHint, which the lock sets when it asks for the
 # lock (D41). It is the lock's intent, not the compositor's state, which no step reads, as in
@@ -27,25 +26,21 @@
 # /usr/lib/systemd/user/ and be owned by a package (`rpm -qf` in the guest), such as systemd's
 # own service.d/10-timeout-abort.conf; a drop-in under /etc, /run or the home, or one no package
 # owns, is a FAIL. The unlock is logind's, `loginctl unlock-session`, so the second half of
-# #1573 is not covered: the lock kept up through a wrong password and a password unlock through
-# athanor-unlockd and PAM, under the unit's second SystemCallFilter= line.
+# #1573 is not covered here: lock-acceptance.sh's `wrong` and `unlock` cover it, the lock kept
+# up through a wrong password and a password unlock through athanor-unlockd and PAM, under the
+# unit's second SystemCallFilter= line.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
 
-BIN=${ATHANOR_RIG_OUT:-$ROOT/.scratch/shell-rig}/target/release/athanor-lock
-UNIT_FILE=$ROOT/forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service
 ALLOW_LIST=/usr/share/athanor/sulphur/privileged-clients
 SESSION_COMMAND=/usr/bin/athanor-sulphur-session
 GREETD_OWN=/usr/share/athanor-system-config/greetd.toml
-LOCKER=cosmic-greeter-locker.scope
 PROBE=lock_attach_probe.py
 STEP=
 GREETD_CHANGED=0
-FROZEN=0
 
 in_session() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
@@ -80,15 +75,10 @@ sulphur_active() { in_session "systemctl --user is-active --quiet athanor-sulphu
 
 cleanup() {
     local status=$?
-    if ((FROZEN)); then
-        in_session systemctl --user thaw "$LOCKER" || echo "WARN cleanup: $LOCKER is still frozen"
-    fi
-    # A lock stopped while locked would leave the compositor's lock with no client (LP10).
     if is_locked; then
         guest_ssh sudo loginctl unlock-session "$(seat_session)" || echo "WARN cleanup: unlock-session failed"
         wait_until 30 is_unlocked || echo "WARN cleanup: LockedHint is $(locked_hint) after unlock-session"
     fi
-    in_session systemctl --user stop athanor-lock.service || echo "WARN cleanup: athanor-lock.service still runs"
     guest_ssh rm -f "/var/tmp/$PROBE" || echo "WARN cleanup: /var/tmp/$PROBE is left in the guest"
     if ((GREETD_CHANGED)) && ! guest_ssh sudo ln -sfn "$GREETD_OWN" /etc/greetd/config.toml; then
         echo "FAIL cleanup: /etc/greetd/config.toml may still log $GUEST_USER in"
@@ -97,9 +87,6 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-
-STEP=build
-[[ -x $BIN ]] || fail "no $BIN: run forge/test/shell/rig.sh cargo build --locked --release -p athanor-lock"
 
 STEP=session
 if ! has_seat_session; then
@@ -117,19 +104,16 @@ wait_until 90 sulphur_active || fail "athanor-sulphur.service is not active in t
 is_unlocked || fail "the session's LockedHint is $(locked_hint) before the probe"
 echo "PASS $STEP"
 
-STEP=deploy
+STEP=unit
 guest_ssh "grep -q '^/usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1' $ALLOW_LIST" ||
     fail "$ALLOW_LIST grants athanor-lock no session lock"
-"$HERE/deploy.sh" "$BIN:/usr/bin/athanor-lock" "$UNIT_FILE:/usr/lib/systemd/user/athanor-lock.service" > /dev/null
-in_session systemctl --user daemon-reload
-in_session systemctl --user start athanor-lock.service || fail "athanor-lock.service does not start"
+state=$(in_session systemctl --user show -P ActiveState athanor-lock.service) || fail "cannot read athanor-lock.service"
+[[ $state == active ]] || fail "athanor-lock.service is $state: the session did not start it"
+restarts=$(in_session systemctl --user show -P NRestarts athanor-lock.service)
+[[ $restarts == 0 ]] || fail "athanor-lock.service restarted $restarts times"
 echo "PASS $STEP"
 
 STEP=lock
-if in_session systemctl --user -q is-active "$LOCKER"; then
-    in_session systemctl --user freeze "$LOCKER" || fail "$LOCKER could not be frozen"
-    FROZEN=1
-fi
 guest_ssh loginctl lock-session "$(seat_session)" || fail "loginctl lock-session failed"
 wait_until 30 is_locked || fail "LockedHint is $(locked_hint) 30 s after the lock request"
 echo "PASS $STEP"

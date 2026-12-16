@@ -339,13 +339,7 @@ fn names_unit(grant: &str, unit: &str) -> bool {
 /// admits the process as the main process of its unit, defined beneath `/usr/lib/systemd/user`
 /// (doc_own_stack.md OS4). Each entry is the executable and the unit of its line, then why that
 /// unit is transient; a new transient line that is not listed here is refused.
-pub(crate) const TRANSIENT: [(&str, &str, &str); 2] = [
-    (
-        "/usr/bin/cosmic-greeter",
-        "cosmic-greeter-locker.scope",
-        "session-components starts the locker with `systemd-run --user --scope`: a scope, which \
-         no unit file defines (privileged-clients, the locker's line)",
-    ),
+pub(crate) const TRANSIENT: [(&str, &str, &str); 1] = [
     (
         "/usr/bin/cosmic-randr",
         "app-athanor-com.system76.CosmicSettings*@.service",
@@ -976,12 +970,12 @@ mod tests {
     /// privileged global the compositor offers it; a client is granted only the ones it uses:
     /// the dock lists windows, the launcher lists and captures them, the library and the control
     /// center only draw on the overlay layer; athanor-idle blanks the outputs and draws its fade
-    /// (doc_session_daemons.md, SD22). Then the upstream clients of doc_session.md revision 4,
-    /// SN12 and SN15, which no crate of the tree builds: the locker and cosmic-osd; then the
+    /// (doc_session_daemons.md, SD22). Then the upstream client of doc_session.md revision 4,
+    /// SN12, which no crate of the tree builds: cosmic-osd; then the
     /// window switcher, which lists and activates windows (doc_overview.md, OV26); the overview,
     /// which also captures them and controls and captures the workspaces (OV31, OV32); last the
     /// lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 15] = [
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 14] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1052,11 +1046,6 @@ mod tests {
             "athanor-idle",
             "athanor-idle.service",
             &["zwlr_output_power_manager_v1", "zwlr_layer_shell_v1"],
-        ),
-        (
-            "cosmic-greeter",
-            "cosmic-greeter-locker.scope",
-            &["ext_session_lock_manager_v1"],
         ),
         ("cosmic-osd", "cosmic-osd.service", &["zwlr_layer_shell_v1"]),
         (
@@ -1235,18 +1224,24 @@ mod tests {
             })
             .collect();
         assert_eq!(shipped.0, expected);
-        // Only the lockers lock the session: cosmic-greeter's (SN15), and athanor-lock, which
-        // replaces it at LP18 step 3 (doc_lock_and_prompts.md, LP3).
-        assert!(shipped.0.iter().all(|(path, unit, privileges)| {
-            !privileges.contains(&Privilege::SessionLock)
-                || (path == Path::new("/usr/bin/cosmic-greeter")
-                    && unit == "cosmic-greeter-locker.scope")
-                || (path == Path::new("/usr/bin/athanor-lock") && unit == "athanor-lock.service")
-        }));
+        // Only the lock locks the session: athanor-lock in its unit, the one grant since LP18
+        // step 3 (doc_lock_and_prompts.md, LP3).
+        let lockers: Vec<_> = shipped
+            .0
+            .iter()
+            .filter(|(_, _, privileges)| privileges.contains(&Privilege::SessionLock))
+            .map(|(path, unit, _)| (path.as_path(), unit.as_str()))
+            .collect();
+        assert_eq!(
+            lockers,
+            [(Path::new("/usr/bin/athanor-lock"), "athanor-lock.service")]
+        );
     }
 
-    /// The two transient lines are granted when their client connects; every other line, the
-    /// bar's here, waits for the origin check.
+    /// The transient line is granted when its client connects; every other line, the bar's
+    /// here, waits for the origin check. The old locker, cosmic-greeter in the scope its
+    /// supervisor started it in, is granted nothing, and no entry makes it transient: a hand-run
+    /// copy cannot lock the session (doc_lock_and_prompts.md, LP18 step 3).
     #[test]
     fn a_transient_line_is_granted_at_once_and_any_other_after_the_origin_check() {
         /// Every path is the file of every process.
@@ -1271,13 +1266,8 @@ mod tests {
             executable: "/usr/bin/cosmic-greeter".into(),
             unit: Some("cosmic-greeter-locker.scope".into()),
         };
-        assert_eq!(
-            shipped.grants(&locker, BAR_PID, &Any),
-            Grants {
-                exempt: vec![Privilege::SessionLock],
-                by_origin: Vec::new(),
-            }
-        );
+        assert!(!transient(&locker.executable, "cosmic-greeter-locker.scope"));
+        assert_eq!(shipped.grants(&locker, BAR_PID, &Any), Grants::default());
         let randr = Identity {
             executable: "/usr/bin/cosmic-randr".into(),
             unit: Some("app-athanor-com.system76.CosmicSettings@0123abcd.service".into()),
@@ -1289,12 +1279,10 @@ mod tests {
         // The same executable and unit on a line of another list is not exempt: an entry names
         // its line, the unit as the line writes it.
         let other = AllowList::parse(
-            "/usr/bin/cosmic-greeter cosmic-greeter-locker.scope zwlr_layer_shell_v1\n\
-             /usr/bin/cosmic-randr app-athanor-com.system76.CosmicSettings@0123abcd.service \
+            "/usr/bin/cosmic-randr app-athanor-com.system76.CosmicSettings@0123abcd.service \
              zwlr_output_manager_v1\n",
         )
         .expect("allow-list");
-        assert!(other.grants(&locker, BAR_PID, &Any).by_origin.is_empty());
         assert!(other.grants(&randr, BAR_PID, &Any).exempt.is_empty());
     }
 

@@ -3,8 +3,9 @@
 # Items 9 to 15 and 17 to 19 of docs/architecture/doc_session.md section 5 (revision 4, SN13
 # step 6) on the dev VM with athanor-sulphur installed: the greeter's default session on
 # the own compositor, cosmic-comp's session as the second entry, the hand-offs of
-# athanor-sulphur-session to cosmic-comp's session, the supervisor of the locker in its
-# scope, the idle daemon's unit, and the cleanup at the end of a session. The sessions are a
+# athanor-sulphur-session to cosmic-comp's session, the session lock's unit
+# (athanor-lock.service, LP18 step 3), the idle daemon's unit, and the cleanup at the end of
+# a session. The sessions are a
 # test account's, signed in at the greeter through a throwaway uinput keyboard and read over
 # AT-SPI by greeter_probe.py, as greeter-acceptance.sh does; the account's password is its
 # name. The session menu is driven by the keyboard: from the password field, Tab reaches the
@@ -16,35 +17,54 @@
 #
 # The drop-ins of items 11 to 13 and of the debug logs are written as root under
 # /run/systemd/user/<unit>.d/, which outlives the account's sessions; the trap removes them,
-# with every other change a stage made in the guest. "Locked" is cosmic-greeter's marker
-# file, as in lock-acceptance.sh. The end-state checks read REMOVED below: what
+# with every other change a stage made in the guest. "Locked" is logind's LockedHint of
+# the account's session, which athanor-lock sets (D41), and the lock's `locked` line in its
+# journal, as in lock-acceptance.sh. The end-state checks also find no session-components
+# process and no cosmic-greeter-locker.scope. They read REMOVED below: what
 # athanor-sulphur-session removes.
 #
 #   account    pia (1006, "Pia"), password pia, her idle timers off; the greeter restarted
 #   default    items 9 and 10: the menu shows both entries, "Athanor" checked and cosmic-comp's
 #              with its line; a sign-in that leaves it alone starts the own compositor's
 #              session: the compositor, the gate, shelld, the bar, the dock, cosmic-osd,
-#              cosmic-settings-daemon, the locker's scope and athanor-idle.service active,
+#              cosmic-settings-daemon, athanor-lock.service and athanor-idle.service active,
 #              athanor-control-center-shortcut inactive with its condition unmet; an X11 client
 #              (x11_handshake.py) completes the connection setup through DISPLAY; with lingering, the bar's logout brings the
 #              greeter back with the default checked and the end state of item 10 (the
 #              session's units inactive, its variables gone, ATHANOR_OWN_COMPOSITOR and
 #              XKB_DEFAULT_* included), no unit failed and no core dump since the sign-in
+#   portal     item 10 with xdg-desktop-portal running (#1939): a Settings ReadOne on the
+#              portal starts xdg-desktop-portal.service on D-Bus, as any client's first call
+#              does, and it is listed among the units that need graphical-session.target; the
+#              bar's logout then brings the greeter back within 60 s in the end state of
+#              `default`, the portal and graphical-session.target inactive, no unit failed and
+#              no core dump since the sign-in
 #   cosmic     items 9 and 10: with cosmic-comp's entry checked, athanor-session starts,
-#              athanor-sulphur.service inactive, ATHANOR_OWN_COMPOSITOR unset, the scope and
-#              athanor-idle.service active, the shortcut unit run with its condition met; the lock and the idle
-#              lock hold as in `lock`
+#              athanor-sulphur.service inactive, ATHANOR_OWN_COMPOSITOR unset, athanor-lock.service
+#              (NRestarts 0) and athanor-idle.service active, the shortcut unit run with its condition
+#              met; the lock and the idle lock hold as in `lock`; locked, a wrong password leaves it
+#              locked, and after a SIGKILL of the lock the session stays locked, a new lock
+#              confirms and the password unlocks (D-1)
 #   grants     item 10: with the compositor's debug log on, a line granting something to the
 #              bar, the dock, the launcher (Super), the control center (the bar's button),
-#              cosmic-greeter, athanor-idle and cosmic-osd; no top or overlay surface closed
+#              athanor-lock, athanor-idle and cosmic-osd; no top or overlay surface closed
 #   lock       item 10: a GTK window holding an inhibitor through zwp_idle_inhibit_manager_v1,
 #              seen under WAYLAND_DEBUG=1, keeps the session unlocked past a one-minute idle
 #              time; once it closes, athanor-idle locks within 90 s; `loginctl lock-session`
 #              locks; the password unlocks each time
 #   dock       item 10 and question 11: a press on the dock's pinned, running entry, and
 #              Ctrl+Alt+Tab to the dock then Enter on it, each activate its window from under
-#              another, the dock's journal under WAYLAND_DEBUG=1 holding an `activate` of
+#              another, the dock's journal under WAYLAND_DEBUG=1 (set in the manager's
+#              environment: a drop-in would void the dock's grants) holding an `activate` of
 #              athanor_toplevel_actions_v1 for each
+#   activation doc_bar.md BR2.4 (#1878): with lingering and another window active, the dock's
+#              entry of a pinned application that is not running, reached by Ctrl+Alt+Tab and
+#              Tab and started by Enter, starts a unit holding XDG_ACTIVATION_TOKEN and an equal
+#              DESKTOP_STARTUP_ID, and its window takes the focus; started through the entry's
+#              AT-SPI action, whose request names the dock's last key press, no longer the
+#              seat's latest input once another window took the focus, its unit holds a token
+#              too, which Sulphur did not grant, and its window opens without the focus; Enter
+#              again gives it the focus; no unit failed and no core dump since the sign-in
 #   kill       item 11: with lingering, SIGKILL of athanor-sulphur.service brings the greeter
 #              back within 20 s in the end state, the compositor failed with Result=signal,
 #              no session of the account and no cosmic-comp of hers
@@ -59,8 +79,8 @@
 #              apostrophe at once and leaves XKB_DEFAULT_VARIANT out of the compositor's
 #              environment
 #   linger     item 15: with lingering, SIGKILL of athanor-sulphur-session brings the
-#              greeter back, which draws and takes keys while the compositor still runs, both
-#              scopes stopped within 1 s of the kill by the journal's clock; a sign-in to
+#              greeter back, which draws and takes keys while the compositor still runs, no
+#              session-components process left; a sign-in to
 #              cosmic-comp's entry stops the compositor in athanor-session's cleanup before
 #              cosmic-comp starts, and runs the shortcut unit; after a second SIGKILL, a sign-in
 #              to the default stops the compositor in step 1 before it starts it again
@@ -74,12 +94,12 @@
 #              and a sign-in starts athanor-session, its cleanup passing over the absent unit;
 #              reboots to put /usr back
 #   boot       item 10: after a reboot, the first sign-in reaches the own compositor's session
-#              with the scope and athanor-idle.service active
+#              with athanor-lock.service and athanor-idle.service active
 #   cleanup    removes the account and the probes; run only on request
 #
 # Not here: that the screen stays lit under the
 # inhibitor, which only the console shows (the stage reads the lock, not the output power);
-# the lines of cosmic-greeter, athanor-idle and cosmic-osd against SN12's derivation run, and
+# the lines of athanor-lock, athanor-idle and cosmic-osd against SN12's derivation run, and
 # `verify.py allow-list`, which are read from the pull request and the tree; question 12's
 # lock on PrepareForSleep; item 16, which is the maintainer's. The dock's entry is pressed
 # through its AT-SPI action, as a click is handled, not with the pointer.
@@ -89,9 +109,11 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/devvm.env"
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/default-session-acceptance
-STAGES=(account default cosmic grants lock dock kill exit gate ready keyboard linger a11y localed absent boot)
+STAGES=(account default portal cosmic grants lock dock activation kill exit gate ready keyboard linger a11y localed absent boot)
 USER_NAME=pia
 FULL_NAME=Pia
 USER_UID=1006
@@ -99,6 +121,7 @@ RUNTIME=/run/user/$USER_UID
 HOME_DIR=/home/$USER_NAME
 CONFIG=$HOME_DIR/.config
 FAVORITES=$CONFIG/athanor/bar/favorites.toml
+LAYOUT=$CONFIG/athanor/bar/layout.toml
 IDLE_DIR=$CONFIG/cosmic/com.system76.CosmicIdle/v1
 FILTER=$HOME_DIR/.local/state/cosmic-comp/a11y_screen_filter.ron
 PROBE_DIR=/run/greeter-acceptance
@@ -110,26 +133,33 @@ READER=/usr/bin/athanor-sulphur
 COMPOSITOR=athanor-sulphur.service
 GATE=athanor-desktop.service
 SHORTCUT=athanor-control-center-shortcut.service
-SCOPES=(cosmic-greeter-locker.scope)
+LOCK=athanor-lock.service
+LOCKED_LINE='athanor-lock: locked'
 IDLE=athanor-idle.service
 DROP_IN=default-session-acceptance.conf
 WINDOW_UNIT=default-session-acceptance-window
 APP_A=os.athanor.SessionAcceptanceA
 APP_B=os.athanor.SessionAcceptanceB
+APP_C=os.athanor.SessionAcceptanceC
+# The dock entry the activation stage pins.
+C_ENTRY=$HOME_DIR/.local/share/applications/$APP_C.desktop
 # What the session's end removes from the user manager: the names of the display (SN2), and
 # what only the own compositor's session sets.
 REMOVED=(WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_SESSION_CLASS ATHANOR_OWN_COMPOSITOR
     XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS)
 # The session's units, none of which is active once it ended (item 2).
+PORTAL=xdg-desktop-portal.service
 SESSION_UNITS=(athanor-session.target "$COMPOSITOR" "$GATE" athanor-shelld.service
-    athanor-bar.service athanor-dock.service "${SCOPES[@]}" "$IDLE")
+    athanor-bar.service athanor-dock.service "$LOCK" "$IDLE")
 # systemd-coredump's MESSAGE_ID for a core dump.
 COREDUMP_ID=fc2e22bc6ee647b6b90729ab34a250b1
 STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
 DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' USR_STRIPPED='' IDLE_SET=''
-FILTER_SET='' LOCALED_MASKED=''
+FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET='' LAYOUT_SAVED=''
+# The unit launch_c started last.
+LAUNCHED=''
 # Set by sign_in: the guest's second, and this host's $SECONDS, at the password's Enter.
 SIGN_IN_SINCE='' SIGN_IN_AT=''
 # Every restore is tried, whatever failed before it, and each one that fails is named.
@@ -158,9 +188,30 @@ finish() {
     if [[ -n $IDLE_SET ]]; then
         idle_set None || echo "NOT RESTORED: $IDLE_DIR/screen_off_time is not None"
     fi
+    if [[ -n $ACTIVATION_SET ]]; then
+        guest_ssh "sudo rm -f $C_ENTRY" || echo "NOT RESTORED: $C_ENTRY is still there"
+        local units=("$WINDOW_UNIT-b")
+        if [[ -n $LAUNCHED ]]; then units+=("$LAUNCHED"); fi
+        if user_up; then
+            for unit in "${units[@]}"; do
+                if is_active "$unit"; then
+                    in_session systemctl --user stop "$unit" || echo "NOT RESTORED: $unit still runs"
+                fi
+            done
+        fi
+    fi
+    if [[ -n $DEBUG_ENV_SET ]] && user_up; then
+        in_session systemctl --user unset-environment WAYLAND_DEBUG ||
+            echo "NOT RESTORED: WAYLAND_DEBUG is still set in $USER_NAME's user manager"
+    fi
     if [[ -n $FAVORITES_SAVED ]]; then
         favorites_restored || echo "NOT RESTORED: $FAVORITES ($FAVORITES_SAVED by the dock stage)"
     fi
+    if [[ -n $LAYOUT_SAVED ]]; then
+        layout_restored || echo "NOT RESTORED: $LAYOUT ($LAYOUT_SAVED by the dock stage)"
+    fi
+    a11y_restore "$USER_NAME" || echo "NOT RESTORED: the accessibility bus of $USER_NAME"
+    a11y_restore greetd || echo "NOT RESTORED: the accessibility bus of the greeter"
     if [[ -n $LINGER_SET ]]; then
         guest_ssh sudo loginctl disable-linger "$USER_NAME" || echo "NOT RESTORED: lingering is still enabled for $USER_NAME"
     fi
@@ -203,7 +254,9 @@ push_probe() {
     done
 }
 
-probe() { guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
+# Sal joins greetd's accessibility bus once org.a11y.Status IsEnabled is true there, so each probe
+# sets it first (a11y-bus.sh): a restarted greeter starts with it off.
+probe() { a11y_on greetd && guest_ssh "sudo python3 -B $PROBE_DIR/greeter_probe.py $(printf '%q ' "$@")"; }
 
 type_keys() { guest_ssh "sudo python3 - $(printf '%q ' "$@")" < "$HERE/keyboard_type.py"; }
 
@@ -346,9 +399,9 @@ compositor_restarted() { # compositor_restarted BEFORE
 }
 
 # Signs in to the default and waits for a compositor this sign-in started, which a
-# compositor left running by a killed script is not, the session target, the scope and athanor-idle.service.
+# compositor left running by a killed script is not, the session target, the lock and athanor-idle.service.
 own_up() {
-    local before=0 scope
+    local before=0 unit
     if user_up; then
         before=$(compositor_pid) || fail "cannot read the MainPID of $COMPOSITOR"
     fi
@@ -357,8 +410,8 @@ own_up() {
         fail "no $COMPOSITOR started 60 s after the sign-in: $(in_session systemctl --user --failed --no-legend)"
     wait_until 60 is_active athanor-session.target ||
         fail "athanor-session.target is not active 60 s after the sign-in: $(in_session systemctl --user --failed --no-legend)"
-    for scope in "${SCOPES[@]}" "$IDLE"; do
-        wait_until 20 is_active "$scope" || fail "$scope is not active in the default session"
+    for unit in "$LOCK" "$IDLE"; do
+        wait_until 20 is_active "$unit" || fail "$unit is not active in the default session"
     done
 }
 
@@ -385,10 +438,10 @@ terminated() {
     wait_until 60 greeter_back || fail "no greeter 60 s after terminate-user"
 }
 
-# The bar's Log Out: StopUnit of the session target on the session bus (athanor-bar,
-# src/ui/logind.rs), made here without its confirmation dialog.
+# The bar's Log Out: StopUnit of graphical-session.target on the session bus (athanor-bar,
+# src/logind.rs), made here without its confirmation dialog.
 log_out() { in_session busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-    org.freedesktop.systemd1.Manager StopUnit ss athanor-session.target replace > /dev/null; }
+    org.freedesktop.systemd1.Manager StopUnit ss graphical-session.target replace > /dev/null; }
 
 # The end of the own compositor's session: the greeter back within SECONDS-ALLOWED of
 # STARTED-AT with the default checked, no session of the account, and, while her user manager
@@ -399,12 +452,13 @@ ended() { # ended SECONDS-ALLOWED STARTED-AT(SECONDS)
     echo "the greeter came back after $((SECONDS - $2)) s"
     ((SECONDS - $2 <= $1)) || fail "the greeter came back later than $1 s after the session's end"
     expect_default_checked
+    no_old_locker
     if ! user_up; then
         echo "the user manager had stopped: nothing of the session is left to read"
         return
     fi
     local unit name
-    for unit in "${SESSION_UNITS[@]}"; do
+    for unit in "${SESSION_UNITS[@]}" cosmic-greeter-locker.scope; do
         ! is_active "$unit" || fail "$unit is still active"
     done
     read_environment
@@ -425,22 +479,58 @@ no_failures() { # no_failures SINCE
     [[ -z $dumps ]] || fail "core dumps since the sign-in: $dumps"
 }
 
-# Prints locked or unlocked, from cosmic-greeter's marker of the account's session
-# (src/locker.rs:41-44); nothing when the read fails, so that neither predicate holds then.
+# systemd's MESSAGE_ID for a unit's start job beginning, its "Starting" line.
+UNIT_STARTING_ID=7d4958e842da4a758f6c1cdc7b36dcc5
+# The guest's second just before the logout of stage_default and stage_cosmic.
+LOGOUT_SINCE=''
+
+# No locker crash and no respawn at the logout (#1908): since the sign-in, no core dump of the
+# lock, no panic line of it and no line of the old supervisor; since LOGOUT_SINCE, no start of
+# the lock's unit.
+no_respawn() {
+    local log
+    log=$(journal "$SIGN_IN_SINCE" -o cat MESSAGE_ID="$COREDUMP_ID") || fail "cannot read the journal's core dumps"
+    ! grep -q athanor-lock <<< "$log" || fail "a core dump of the lock since the sign-in: $log"
+    log=$(unit_journal "$SIGN_IN_SINCE" "$LOCK" -o cat) || fail "cannot read the lock's journal"
+    ! grep -q panicked <<< "$log" || fail "the lock panicked since the sign-in"
+    log=$(journal "$SIGN_IN_SINCE" -o cat) || fail "cannot read the journal"
+    ! grep -q session-components <<< "$log" || fail "a session-components line since the sign-in"
+    log=$(journal "$LOGOUT_SINCE" -o short-unix _UID="$USER_UID" USER_UNIT="$LOCK" MESSAGE_ID="$UNIT_STARTING_ID") ||
+        fail "cannot read the user manager's journal"
+    [[ -z $log ]] || fail "$LOCK started again after the logout began: $log"
+}
+
+# Fails the stage when a session-components process of the old locker's supervisor runs; the
+# bracket keeps pgrep from finding the SSH login's own command line. pgrep exits 1 when it
+# finds nothing.
+no_old_locker() {
+    local out
+    out=$(guest_ssh "pgrep -a -f '[s]ession-components'; echo \"status=\$?\"") || fail "cannot run pgrep"
+    [[ ${out##*status=} == 1 ]] || fail "a session-components process runs, or pgrep failed: ${out%status=*}"
+}
+
+# Prints yes or no, logind's LockedHint of the account's session, which athanor-lock sets;
+# nothing when the read fails, so that neither predicate holds then.
 lock_state() {
     local id
     read_sessions
     id=${SESSIONS%%$'\n'*}
     [[ -n $id ]] || return 0
-    guest_ssh "if sudo test -e $RUNTIME/cosmic-greeter-$id.lock; then echo locked; else echo unlocked; fi"
+    guest_ssh loginctl show-session "$id" -p LockedHint --value
 }
-locked() { [[ $(lock_state) == locked ]]; }
-unlocked() { [[ $(lock_state) == unlocked ]]; }
+# Locked: the hint, and the lock's journal line since the epoch second LOCK_SINCE.
+locked() {
+    local log
+    [[ $(lock_state) == yes ]] &&
+        log=$(guest_ssh sudo journalctl -q -b --since "@$LOCK_SINCE" -o cat "_SYSTEMD_USER_UNIT=$LOCK") &&
+        grep -qF -- "$LOCKED_LINE" <<< "$log"
+}
+unlocked() { [[ $(lock_state) == no ]]; }
+LOCK_SINCE=0
 
-# Types the password into the locker and waits for the unlock.
+# Types the password into the lock and waits for the unlock.
 unlock() {
-    # No log line marks the locker's surfaces as drawn; keys typed before they map reach no
-    # surface. A fixed settle time, as lock-acceptance.sh has.
+    # The field takes keys once the lock holds; on a virgl VM its surfaces take a moment to map.
     sleep 5
     type_keys "$USER_NAME" @enter
     wait_until 10 unlocked || fail "still locked 10 s after the password"
@@ -452,15 +542,44 @@ lock_holds() {
     unlocked || fail "the session is locked, or its lock cannot be read, before the lock"
     read_sessions
     [[ -n $SESSIONS ]] || fail "no session of $USER_NAME to lock"
+    LOCK_SINCE=$(guest_ssh date +%s)
     guest_ssh sudo loginctl lock-session "${SESSIONS%%$'\n'*}"
     wait_until 10 locked || fail "no lock 10 s after loginctl lock-session"
     unlock
+    LOCK_SINCE=$(guest_ssh date +%s)
     IDLE_SET=1
     idle_set 'Some(60000)'
     wait_until 90 locked || fail "no lock 90 s after a one-minute idle time"
     idle_set None
     IDLE_SET=''
     unlock
+}
+
+# D-1: locked, a wrong password leaves the session locked; the lock killed with SIGKILL
+# leaves it locked and a new lock confirms; the password then unlocks it.
+lock_survives() {
+    local since
+    read_sessions
+    LOCK_SINCE=$(guest_ssh date +%s)
+    guest_ssh sudo loginctl lock-session "${SESSIONS%%$'\n'*}"
+    wait_until 10 locked || fail "no lock 10 s after loginctl lock-session"
+    sleep 5
+    since=$(guest_ssh date +%s)
+    type_keys lockacceptance7319 @enter
+    wait_until 10 in_journal "$since" "pam_unix(athanor-lock:auth): authentication failure" ||
+        fail "no PAM failure of athanor-lock 10 s after a wrong password"
+    [[ $(lock_state) == yes ]] || fail "a wrong password unlocked the session"
+    LOCK_SINCE=$(guest_ssh date +%s)
+    in_session systemctl --user kill -s KILL "$LOCK"
+    [[ $(lock_state) == yes ]] || fail "the hint fell when the lock died"
+    wait_until 10 locked || fail "no new lock 10 s after the SIGKILL of the lock"
+    unlock
+}
+
+# Whether the system journal holds, since the epoch second SINCE, a line containing TEXT.
+in_journal() { # in_journal SINCE TEXT
+    local log
+    log=$(guest_ssh sudo journalctl -q -b --since "@$1" -o cat) && grep -qF -- "$2" <<< "$log"
 }
 
 window_up() { # window_up APP-ID UNIT [COMMAND [systemd-run argument...]]
@@ -483,7 +602,8 @@ app_active() { in_session python3 - active "$1" < "$HERE/session_window.py"; }
 # What `activate` requests the dock sent on athanor_toplevel_actions_v1 since SINCE.
 activations() { # activations SINCE
     unit_journal "$1" athanor-dock.service -o cat |
-        grep -cE -- '-> athanor_toplevel_actions_v1#[0-9]+\.activate\(' || [[ $? == 1 ]]
+        # libwayland logs interface#id, wayland-rs (the Sal dock) interface@id.
+        grep -cE -- '-> athanor_toplevel_actions_v1[@#][0-9]+\.activate\(' || [[ $? == 1 ]]
 }
 
 stage_account() {
@@ -529,8 +649,30 @@ stage_default() {
     in_session env DISPLAY="$display" ${xauthority:+XAUTHORITY="$xauthority"} python3 -B "$PROBE_DIR/x11_handshake.py" ||
         fail "no X11 connection setup through DISPLAY=$display"
     started=$SECONDS
+    LOGOUT_SINCE=$(now)
     log_out
     ended 60 "$started"
+    no_failures "$SIGN_IN_SINCE"
+    no_respawn
+}
+
+stage_portal() {
+    local deps started unit
+    linger_on
+    own_up
+    in_session busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+        org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme > /dev/null ||
+        fail "the Settings portal did not answer"
+    wait_until 20 is_active "$PORTAL" || fail "$PORTAL is not active after the portal call"
+    deps=$(in_session systemctl --user list-dependencies --reverse --plain graphical-session.target) ||
+        fail "systemctl --user list-dependencies failed"
+    grep -q "$PORTAL" <<< "$deps" || fail "$PORTAL does not need graphical-session.target: $deps"
+    started=$SECONDS
+    log_out
+    ended 60 "$started"
+    for unit in "$PORTAL" graphical-session.target; do
+        ! is_active "$unit" || fail "$unit is still active after the logout"
+    done
     no_failures "$SIGN_IN_SINCE"
 }
 
@@ -542,19 +684,23 @@ stage_cosmic() {
     ! is_active "$COMPOSITOR" || fail "$COMPOSITOR is active in cosmic-comp's session"
     read_environment
     ! grep -q '^ATHANOR_OWN_COMPOSITOR=' <<< "$ENVIRONMENT" || fail "ATHANOR_OWN_COMPOSITOR is set in cosmic-comp's session"
-    for unit in "${SCOPES[@]}" "$IDLE"; do
+    for unit in "$LOCK" "$IDLE"; do
         wait_until 20 is_active "$unit" || fail "$unit is not active in cosmic-comp's session"
     done
+    [[ $(in_session systemctl --user show -P NRestarts "$LOCK") == 0 ]] || fail "$LOCK restarted in cosmic-comp's session"
     wait_until 20 in_session "systemctl --user show -p ConditionResult --value $SHORTCUT | grep -qx yes" ||
         fail "$SHORTCUT did not run with its condition met"
     lock_holds
+    lock_survives
+    LOGOUT_SINCE=$(now)
     log_out
     wait_until 60 greeter_back || fail "no greeter 60 s after the logout"
     expect_default_checked
+    no_respawn
 }
 
 # The clients the allow-list grants something, by executable under /usr/bin.
-GRANTED=(athanor-bar athanor-dock athanor-launcher athanor-control-center cosmic-greeter athanor-idle cosmic-osd)
+GRANTED=(athanor-bar athanor-dock athanor-launcher athanor-control-center athanor-lock athanor-idle cosmic-osd)
 GRANTS_LOG=''
 
 # Reads the compositor's journal since the sign-in into GRANTS_LOG and holds once each of
@@ -583,7 +729,8 @@ stage_grants() {
     wait_until 20 all_connected || fail "a client did not connect within 20 s"
     for name in "${GRANTED[@]}"; do
         line=$(grep -F "executable: \"/usr/bin/$name\"" <<< "$GRANTS_LOG" | grep 'a client connected')
-        ! grep -qF 'grants=[]' <<< "$line" || fail "/usr/bin/$name was granted nothing: $line"
+        # tracing prints the compositor's Grants with Debug: both parts empty is a grant of nothing.
+        ! grep -qF 'grants=Grants { exempt: [], by_origin: [] }' <<< "$line" || fail "/usr/bin/$name was granted nothing: $line"
     done
     closed=$(grep -c 'not granted them was closed' <<< "$GRANTS_LOG" || [[ $? == 1 ]])
     ((closed == 0)) || fail "the compositor closed $closed top or overlay surfaces"
@@ -606,6 +753,7 @@ stage_lock() {
     idle_set 'Some(60000)'
     sleep 90
     unlocked || fail "the session locked, or its lock cannot be read, under the inhibitor"
+    LOCK_SINCE=$(guest_ssh date +%s)
     in_session systemctl --user stop "$WINDOW_UNIT-inhibit"
     wait_until 90 locked || fail "no lock 90 s after the inhibiting window closed, with a one-minute idle time"
     idle_set None
@@ -616,10 +764,19 @@ stage_lock() {
     ended 60 "$SECONDS"
 }
 
-# Brings the window of APP_B on top of APP_A's, which is then not active.
-b_on_top() {
-    in_session systemctl --user stop "$WINDOW_UNIT-b"
+# Leaves APP_B's window active and APP_A's under it. A window opened without an activation
+# token does not take the focus from another (handlers::place), so no window may hold it
+# when APP_B opens, and APP_A opens after it: the order a user cannot tell from the other.
+a_under_b() {
+    local unit
+    for unit in "$WINDOW_UNIT-a" "$WINDOW_UNIT-b"; do
+        if is_active "$unit"; then
+            in_session systemctl --user stop "$unit"
+        fi
+    done
     window_up "$APP_B" "$WINDOW_UNIT-b"
+    app_active "$APP_B" || fail "$APP_B is not active"
+    window_up "$APP_A" "$WINDOW_UNIT-a"
     ! app_active "$APP_A" || fail "$APP_A is active under $APP_B"
 }
 
@@ -632,10 +789,60 @@ favorites_restored() {
     fi
 }
 
+# Puts the layout back: the saved file, or none when the stage created it.
+layout_restored() {
+    if [[ $LAYOUT_SAVED == moved ]]; then
+        guest_ssh "sudo -u $USER_NAME mv -f $LAYOUT.acceptance $LAYOUT"
+    else
+        guest_ssh "sudo rm -f $LAYOUT"
+    fi
+}
+
+# Shows the dock and puts it on the accessibility bus, before the stage restarts it. The VM's
+# 640x480 output makes the first-session pick the bar, whose dock knob is off: a 1x1
+# placeholder with no entries. A layout file of the user takes the pick's place
+# (athanor-layout first_session.rs), and a Sal client joins the accessibility bus only while
+# org.a11y.Status IsEnabled is true, as a screen reader sets it.
+dock_on() {
+    if guest_ssh "sudo test -e $LAYOUT"; then
+        in_session cp -p "$LAYOUT" "$LAYOUT.acceptance"
+        LAYOUT_SAVED=moved
+    else
+        in_session mkdir -p "${LAYOUT%/*}"
+        LAYOUT_SAVED=created
+    fi
+    printf 'schema = 1\n[output."*"]\npreset = "float"\ndock = "visible"\n' | in_session tee "$LAYOUT" > /dev/null
+    a11y_on "$USER_NAME" || fail "cannot set the accessibility bus"
+}
+
+# Moves the keyboard to the dock's entry NAME. Ctrl+Alt+Tab cycles the bar, the dock and the
+# window (AX7): at most three to the dock, then Tab along it to the entry.
+dock_focus() { # dock_focus NAME
+    local name i
+    for i in 1 2 3; do
+        type_keys @ctrl+alt+tab
+        sleep 1
+        if name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py"); then
+            break
+        fi
+        ((i < 3)) || fail "the dock has no focus after three Ctrl+Alt+Tab"
+    done
+    for i in $(seq 1 12); do
+        # An entry with windows is labelled "NAME: title" or "NAME (N windows)", as dock_press.py matches.
+        [[ $name != "$1" && $name != "$1: "* && $name != "$1 ("* ]] || break
+        ((i < 12)) || fail "Tab did not reach $1's entry on the dock; the focus is on '$name'"
+        type_keys @tab
+        sleep 0.5
+        name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py") || fail "the dock lost the focus"
+    done
+}
+
 stage_dock() {
-    local entries=$HOME_DIR/.local/share/applications since pressed name i
-    drop_in athanor-dock.service $'[Service]\nEnvironment=WAYLAND_DEBUG=1'
+    local entries=$HOME_DIR/.local/share/applications since pressed
     own_up
+    # The manager's environment, not a drop-in: Sulphur refuses a client whose unit has one.
+    in_session systemctl --user set-environment WAYLAND_DEBUG=1
+    DEBUG_ENV_SET=1
     if guest_ssh "sudo test -e $FAVORITES"; then
         in_session cp -p "$FAVORITES" "$FAVORITES.acceptance"
         FAVORITES_SAVED=moved
@@ -647,33 +854,16 @@ stage_dock() {
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 %s/session_window.py window %s\n' \
         "$APP_A" "$PROBE_DIR" "$APP_A" | in_session tee "$entries/$APP_A.desktop" > /dev/null
     printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_A" | in_session tee "$FAVORITES" > /dev/null
+    dock_on
     in_session systemctl --user restart athanor-dock.service
-    window_up "$APP_A" "$WINDOW_UNIT-a"
-    window_up "$APP_B" "$WINDOW_UNIT-b"
-    ! app_active "$APP_A" || fail "$APP_A is active under $APP_B"
+    a_under_b
     since=$(now)
     in_session python3 - athanor-dock "$APP_A" < "$HERE/dock_press.py" || fail "no $APP_A button on the dock"
     wait_until 5 app_active "$APP_A" || fail "a press on the dock's running entry did not activate $APP_A"
     pressed=$(activations "$since")
     ((pressed >= 1)) || fail "the dock's log holds no activate on athanor_toplevel_actions_v1 for the press"
-    b_on_top
-    # Ctrl+Alt+Tab cycles the bar, the dock and the window (AX7): at most three to the dock,
-    # then Tab along it to the entry.
-    for i in 1 2 3; do
-        type_keys @ctrl+alt+tab
-        sleep 1
-        if name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py"); then
-            break
-        fi
-        ((i < 3)) || fail "the dock has no focus after three Ctrl+Alt+Tab"
-    done
-    for i in $(seq 1 12); do
-        [[ $name != "$APP_A" ]] || break
-        ((i < 12)) || fail "Tab did not reach $APP_A's entry on the dock; the focus is on '$name'"
-        type_keys @tab
-        sleep 0.5
-        name=$(in_session python3 - focused athanor-dock < "$HERE/session_window.py") || fail "the dock lost the focus"
-    done
+    a_under_b
+    dock_focus "$APP_A"
     type_keys @enter
     wait_until 5 app_active "$APP_A" || fail "Enter on the dock's running entry did not activate $APP_A"
     (($(activations "$since") > pressed)) || fail "the dock's log holds no activate on athanor_toplevel_actions_v1 for Enter"
@@ -681,9 +871,123 @@ stage_dock() {
     in_session rm -f "$entries/$APP_A.desktop"
     favorites_restored
     FAVORITES_SAVED=''
+    layout_restored
+    LAYOUT_SAVED=''
+    a11y_restore "$USER_NAME" || fail "cannot put the accessibility bus back"
+    in_session systemctl --user unset-environment WAYLAND_DEBUG
+    DEBUG_ENV_SET=''
     log_out
     ended 60 "$SECONDS"
-    drop_in_removed athanor-dock.service
+}
+
+# The units the launch path started for APP_C, one per line (doc_bar.md BR2.3).
+c_units() {
+    in_session systemctl --user list-units --all --plain --no-legend "'app-athanor-$APP_C@*.service'" |
+        awk '{print $1}'
+}
+
+# Prints the one unit of APP_C that is not in BEFORE, a list of c_units; fails without one.
+new_c_unit() { # new_c_unit BEFORE
+    local unit
+    unit=$(comm -13 <(sort <<< "$1") <(c_units | sort))
+    [[ -n $unit && $unit != *$'\n'* ]] || return 1
+    echo "$unit"
+}
+
+# The value of NAME in the Environment property of the account's UNIT.
+unit_variable() { # unit_variable UNIT NAME
+    in_session systemctl --user show -p Environment --value "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"
+}
+
+# Starts APP_C from its dock entry, by `keys` (Ctrl+Alt+Tab, Tab, then Enter through the uinput
+# keyboard) or by `atspi` (the entry's accessible action, whose request names the dock's last
+# key press, a serial no longer the seat's latest input once another window has the focus), and
+# sets LAUNCHED to the unit it started, which must hand the application a token as both
+# variables toolkits read (BR2.4). A token is sent whether or not the compositor granted it.
+launch_c() { # launch_c keys|atspi
+    local before token startup
+    before=$(c_units)
+    if [[ $1 == keys ]]; then
+        dock_focus "$APP_C"
+        type_keys @enter
+    else
+        in_session python3 - athanor-dock "$APP_C" < "$HERE/dock_press.py" || fail "no $APP_C button on the dock"
+    fi
+    wait_until 10 new_c_unit "$before" > /dev/null || fail "no new unit of $APP_C 10 s after the $1 launch"
+    LAUNCHED=$(new_c_unit "$before")
+    token=$(unit_variable "$LAUNCHED" XDG_ACTIVATION_TOKEN)
+    startup=$(unit_variable "$LAUNCHED" DESKTOP_STARTUP_ID)
+    [[ -n $token ]] || fail "$LAUNCHED has no XDG_ACTIVATION_TOKEN"
+    [[ $startup == "$token" ]] || fail "$LAUNCHED's DESKTOP_STARTUP_ID '$startup' is not its XDG_ACTIVATION_TOKEN"
+}
+
+# Whether APP_C's window shows in the accessibility tree, active or not.
+c_shown() {
+    local status=0
+    app_active "$APP_C" || status=$?
+    ((status < 2))
+}
+
+# Restarts APP_B's window while no window holds the keyboard, so that it takes it. Its
+# transient unit is collected once stopped, and stopping an unloaded unit fails.
+b_alone() {
+    if is_active "$WINDOW_UNIT-b"; then
+        in_session systemctl --user stop "$WINDOW_UNIT-b"
+    fi
+    window_up "$APP_B" "$WINDOW_UNIT-b"
+    app_active "$APP_B" || fail "$APP_B is not active"
+}
+
+stage_activation() {
+    local i
+    linger_on
+    own_up
+    if guest_ssh "sudo test -e $FAVORITES"; then
+        in_session cp -p "$FAVORITES" "$FAVORITES.acceptance"
+        FAVORITES_SAVED=moved
+    else
+        in_session mkdir -p "${FAVORITES%/*}"
+        FAVORITES_SAVED=created
+    fi
+    in_session mkdir -p "${C_ENTRY%/*}"
+    ACTIVATION_SET=pinned
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 %s/session_window.py window %s\n' \
+        "$APP_C" "$PROBE_DIR" "$APP_C" | in_session tee "$C_ENTRY" > /dev/null
+    printf 'schema = 1\nfavorites = ["%s.desktop"]\n' "$APP_C" | in_session tee "$FAVORITES" > /dev/null
+    dock_on
+    in_session systemctl --user restart athanor-dock.service
+    # Another window holds the keyboard, so that a new window takes it only with a token
+    # (handlers::place).
+    b_alone
+    launch_c keys
+    wait_until 5 app_active "$APP_C" || fail "$APP_C, started by Enter on the dock, did not take the focus from $APP_B"
+    ! app_active "$APP_B" || fail "$APP_B is still active under $APP_C"
+    in_session systemctl --user stop "$LAUNCHED"
+    # The dock's last press is no longer the seat's latest input: the focus moved since, so
+    # the accessible action's token is refused, and the window opens behind APP_B's.
+    b_alone
+    launch_c atspi
+    wait_until 10 c_shown || fail "$APP_C's window did not show 10 s after its unit started"
+    for i in 1 2 3 4 5; do
+        ! app_active "$APP_C" || fail "$APP_C, started through its accessible action, took the focus"
+        app_active "$APP_B" || fail "$APP_B lost the focus to $APP_C, started through its accessible action"
+        sleep 1
+    done
+    in_session systemctl --user stop "$LAUNCHED"
+    b_alone
+    launch_c keys
+    wait_until 5 app_active "$APP_C" || fail "$APP_C, started again by Enter on the dock, did not take the focus"
+    in_session systemctl --user stop "$LAUNCHED" "$WINDOW_UNIT-b"
+    in_session rm -f "$C_ENTRY"
+    ACTIVATION_SET=''
+    favorites_restored
+    FAVORITES_SAVED=''
+    layout_restored
+    LAYOUT_SAVED=''
+    a11y_restore "$USER_NAME" || fail "cannot put the accessibility bus back"
+    log_out
+    ended 60 "$SECONDS"
+    no_failures "$SIGN_IN_SINCE"
 }
 
 stage_kill() {
@@ -810,19 +1114,14 @@ greeter_beside_compositor() { # greeter_beside_compositor STARTED-AT(SECONDS)
 }
 
 stage_linger() {
-    local killed_us started scope stopped_us comp log first_stop first_start
+    local started stopped_us comp log first_stop first_start
     linger_on
     own_up
     started=$SECONDS
-    killed_us=$(script_killed)
+    script_killed > /dev/null
     greeter_beside_compositor "$started"
-    for scope in "${SCOPES[@]}"; do
-        stopped_us=$(unit_journal "$SIGN_IN_SINCE" "$scope" -o json | jq -rs \
-            'first(.[] | select(.MESSAGE | strings | test("^Stopped |Deactivated successfully")) | .__REALTIME_TIMESTAMP) // ""') ||
-            fail "cannot read the journal of $scope"
-        [[ -n $stopped_us ]] || fail "the journal shows no stop of $scope after the SIGKILL"
-        ((stopped_us - killed_us <= 1000000)) || fail "$scope stopped $(((stopped_us - killed_us) / 1000)) ms after the SIGKILL, not within 1 s"
-    done
+    # Since LP18 step 3 nothing of the session runs outside the user manager's units.
+    no_old_locker
     sign_in cosmic
     comp=$(wait_until 60 guest_ssh pgrep -n -u "$USER_NAME" -x cosmic-comp) || fail "no cosmic-comp in cosmic-comp's session"
     stopped_us=$(unit_journal "$SIGN_IN_SINCE" "$COMPOSITOR" -o json | jq -rs \
