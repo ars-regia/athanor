@@ -183,9 +183,10 @@ pub fn prepare() -> Prepared {
         return Prepared::Exit(false);
     }
     // `appearance.toml` holds what this image derives from the person's choice, so that a
-    // derivation an upgrade changed reaches a choice that did not (#2025). A refused file is
-    // logged and the bar runs; the compositor keeps the outline it read.
-    match theme::refresh(&Appearance::read()) {
+    // derivation an upgrade changed reaches a choice that did not (#2025). The choice is read
+    // under the file's lock. A refused file is logged and the bar runs; the compositor keeps
+    // the outline it read.
+    match theme::refresh(Appearance::read) {
         Ok(true) => tracing::info!("appearance.toml refreshed from the appearance"),
         Ok(false) => {}
         Err(err) => tracing::warn!(error = %err, "cannot refresh appearance.toml"),
