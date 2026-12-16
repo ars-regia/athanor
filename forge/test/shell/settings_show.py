@@ -20,7 +20,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bar_session import READY_FILE  # noqa: E402
 
 NAME = "os.athanor.Settings1"
 PATH = "/os/athanor/Settings1"
@@ -63,6 +62,9 @@ def wait_for(ready, seconds):
 
 def show(page):
     """Shows `page`; returns why it failed, or None."""
+    # Imported here: bar_session needs gi, which the unit tests of this module run without.
+    from bar_session import READY_FILE
+
     if not wait_for(READY_FILE.exists, 20):
         return "Settings sent no READY=1"
     result = subprocess.run(
