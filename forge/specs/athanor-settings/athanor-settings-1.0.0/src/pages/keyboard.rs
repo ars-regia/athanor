@@ -91,8 +91,7 @@ enum Sent {
     Idle,
     Waiting,
     Done(Keymap),
-    /// The keymap sent, `None` when the record could not be read to send one.
-    Refused(Option<Keymap>, String),
+    Refused(Keymap, String),
 }
 
 /// A layout or a variant `evdev.xml` offers: the codes the record holds and the words.
@@ -385,7 +384,7 @@ impl Keyboard {
         let note = match &*self.sent.borrow() {
             Sent::Waiting => tr("Waiting for the system"),
             Sent::Done(sent) if *sent == held => tr("Sent to the system"),
-            Sent::Refused(sent, error) if sent.as_ref().is_none_or(|sent| *sent == held) => {
+            Sent::Refused(sent, error) if *sent == held => {
                 tr("Not saved: {}").replacen("{}", error, 1)
             }
             _ => tr("Use these layouts and options when you sign in"),
@@ -486,10 +485,12 @@ impl Keyboard {
         if *self.sent.borrow() == Sent::Waiting {
             return;
         }
+        // A record that cannot be read sends nothing; the page's draw shows why in place of the
+        // row, and no refusal is kept to outlive the failure on a later draw that reads it.
         let keymap = match keyboard::read() {
             Ok(xkb) => keymap_of(&xkb),
             Err(error) => {
-                *self.sent.borrow_mut() = Sent::Refused(None, error.to_string());
+                tracing::error!(%error, "the system keyboard is not sent");
                 ctx.dirty.notify();
                 return;
             }
@@ -663,7 +664,7 @@ fn answered(
             tracing::error!(%error, "localed refused the system keyboard");
             // The reason alone, without GDBus's "GDBus.Error:<name>: " in front of it.
             gio::DBusError::strip_remote_error(&mut error);
-            Sent::Refused(Some(keymap), error.message().to_owned())
+            Sent::Refused(keymap, error.message().to_owned())
         }
     };
     dirty.notify();

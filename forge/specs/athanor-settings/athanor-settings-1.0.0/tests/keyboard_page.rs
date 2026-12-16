@@ -840,3 +840,44 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     assert_eq!(snapshot(&config), record);
     assert_eq!(fake.calls.borrow().len(), 2, "once per click");
 }
+
+#[test]
+fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    keyboard::write(&XkbLayouts {
+        layouts: vec![keyboard::Layout {
+            layout: "us".into(),
+            variant: String::new(),
+        }],
+        ..XkbLayouts::default()
+    })
+    .expect("the record");
+    let record = keyboard::dir()
+        .expect("a configuration home")
+        .join("xkb_config");
+    let good = std::fs::read_to_string(&record).expect("the record's text");
+    let fake = fake_localed(&config);
+    let mut page = Keyboard::new(Some(fake.client.clone()));
+    let mut ui = window.draw(&mut page);
+    let apply = button(&ui, "Apply");
+
+    // Apply while the record cannot be read: nothing is sent, and the page says why.
+    std::fs::write(&record, "not a record").expect("break the record");
+    page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
+    let ui = window.draw(&mut page);
+    assert!(has_label(&ui, |text| text
+        .starts_with("The keyboard settings cannot be read: ")));
+
+    // Readable again: the row is as before any call, with no refusal left from the failure.
+    std::fs::write(&record, good).expect("restore the record");
+    let ui = window.draw(&mut page);
+    assert!(
+        !has_label(&ui, |text| text.starts_with("Not saved: ")),
+        "{:?}",
+        labels(&ui)
+    );
+    assert!(has_label(&ui, |text| text == "Use these layouts and options when you sign in"));
+    while glib::MainContext::default().iteration(false) {}
+    assert!(fake.calls.borrow().is_empty(), "localed is not called");
+}
