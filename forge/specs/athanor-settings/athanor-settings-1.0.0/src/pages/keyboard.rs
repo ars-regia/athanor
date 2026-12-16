@@ -546,8 +546,14 @@ impl Keyboard {
         let store = self.store.as_ref().map_err(ToString::to_string)?;
         let mut table = listed.binding.clone();
         table.insert("keys".to_owned(), Value::String(keys));
-        shortcuts::bind(store, &table).map_err(|error| error.to_string())?;
-        self.free(store, listed)
+        // One write: a refusal leaves the old keys bound and the new ones free.
+        shortcuts::rebind(
+            store,
+            &table,
+            listed.keys(),
+            listed.origin == Origin::Default,
+        )
+        .map_err(|error| error.to_string())
     }
 
     /// Takes `listed`'s keys from its action: the user's binding goes, a default is disabled.
