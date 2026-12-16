@@ -14,8 +14,10 @@
 //! - read the user's fonts, icon themes and fontconfig configuration, the dconf database
 //!   GSettings reads for the appearance and the reduced-motion preference (T1), the schema
 //!   directories GLib reads besides `/usr`, and libpulse's `~/.config/pulse` (its cookie);
-//! - read `$XDG_RUNTIME_DIR/pulse`, whose owner and mode libpulse checks by opening it before
-//!   it tries the socket inside; denied, it never connects (#2015);
+//! - read `$XDG_RUNTIME_DIR/pulse`, whose owner and mode libpulse checks, and sets, by opening
+//!   it before it tries the socket inside; denied, it never connects (#2015). A directory
+//!   missing at start is not granted, so the overlay warns and has no sound server until its
+//!   next start;
 //! - write beneath the cache, `$XDG_CACHE_HOME`, which the unit sets to its `CacheDirectory`
 //!   (fontconfig's cache), and beneath `$XDG_RUNTIME_DIR/dconf`, whose shared-memory flag
 //!   dconf's client opens for writing to learn of a change. Each is granted only when it passes
@@ -66,6 +68,10 @@ pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     match dirs::private_dir(&dirs.runtime, "dconf") {
         Ok(dconf) => write.push(dconf),
         Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
+    }
+    let pulse = dirs.runtime.join("pulse");
+    if !pulse.is_dir() {
+        tracing::warn!(path = %pulse.display(), "libpulse's runtime directory is missing and not granted; the volume and microphone keys stay off until the next start");
     }
     Grants::new(write, var)
 }
