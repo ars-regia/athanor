@@ -71,7 +71,8 @@ pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     }
     let pulse = dirs.runtime.join("pulse");
     if !pulse.is_dir() {
-        tracing::warn!(path = %pulse.display(), "libpulse's runtime directory is missing and not granted; the volume and microphone keys stay off until the next start");
+        let error = dirs::not_granted(&pulse, std::io::ErrorKind::NotFound.into());
+        tracing::warn!(%error, "libpulse's runtime directory is missing; the volume and microphone keys stay off until the next start");
     }
     Grants::new(write, var)
 }
