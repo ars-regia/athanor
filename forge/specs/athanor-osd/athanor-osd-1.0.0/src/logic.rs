@@ -39,6 +39,16 @@ pub const SETTLE_WAIT: Duration = Duration::from_millis(500);
 /// More calls than this within [`RATE_WINDOW`] from one sender are dropped (OD4).
 pub const RATE_LIMIT: u32 = 30;
 pub const RATE_WINDOW: Duration = Duration::from_secs(1);
+/// The first wait before logind is asked again for the power key's inhibitor (M10).
+pub const POWER_KEY_RETRY: Duration = Duration::from_secs(1);
+/// The longest wait between two asks for it.
+pub const POWER_KEY_RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// The wait after `delay` before logind is asked for the inhibitor again: doubled, at most
+/// [`POWER_KEY_RETRY_MAX`], so the power key is never left to logind for the session.
+pub fn next_retry(delay: Duration) -> Duration {
+    delay.saturating_mul(2).min(POWER_KEY_RETRY_MAX)
+}
 
 /// The screen's backlight moves by this share of its maximum, never less than one raw step
 /// (OD6).
@@ -70,10 +80,6 @@ pub enum Key {
     PlayPause,
     Next,
     Previous,
-    /// The dialogs of OD18, which the program opens beside the core (`crate::dialog`).
-    AskLogOut,
-    AskRestart,
-    AskPowerOff,
     /// Monitor identification (OD19), which the surfaces carry out (`crate::identify`).
     IdentifyOutputs,
     DismissOutputIdentifiers,
@@ -405,11 +411,7 @@ impl Core {
             Key::ToggleAirplane => return self.airplane(now),
             Key::ToggleTouchpad => return self.touchpad_key(),
             Key::PlayPause | Key::Next | Key::Previous => return self.media_key(key, now),
-            Key::AskLogOut
-            | Key::AskRestart
-            | Key::AskPowerOff
-            | Key::IdentifyOutputs
-            | Key::DismissOutputIdentifiers => return Vec::new(),
+            Key::IdentifyOutputs | Key::DismissOutputIdentifiers => return Vec::new(),
             _ => {}
         }
         if matches!(
@@ -492,9 +494,6 @@ impl Core {
             | Key::PlayPause
             | Key::Next
             | Key::Previous
-            | Key::AskLogOut
-            | Key::AskRestart
-            | Key::AskPowerOff
             | Key::IdentifyOutputs
             | Key::DismissOutputIdentifiers => return Vec::new(),
         };
@@ -1301,6 +1300,17 @@ mod tests {
             Admit::Yes,
             "a new window"
         );
+    }
+
+    /// The power key's inhibitor is asked again after 1 s, then each wait doubles up to a
+    /// minute and stays there (M10).
+    #[test]
+    fn the_inhibitor_is_asked_again_from_a_second_doubling_to_a_minute() {
+        let waits: Vec<u64> = std::iter::successors(Some(POWER_KEY_RETRY), |d| Some(next_retry(*d)))
+            .take(9)
+            .map(|d| d.as_secs())
+            .collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
     }
 
     #[test]

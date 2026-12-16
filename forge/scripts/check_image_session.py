@@ -8,8 +8,10 @@ system/check-image-session.sh runs it inside a built image (IMAGE_ROOT defaults 
 The locker is athanor-lock since LP18 step 3 (doc_lock_and_prompts.md): a guard user unit the
 session target wants, enabled by its user preset, which unlocks through athanor-unlockd's socket,
 enabled by a system preset, and its PAM stacks; the compositor grants the session lock to its
-unit alone, and nothing supervises a locker any more (doc_session.md, SN9). ADR-0115 ships
-cosmic-osd as the polkit agent on polkit 127's socket-activated helper; athanor-idle,
+unit alone, and nothing supervises a locker any more (doc_session.md, SN9). Since LP18 step 5 the
+polkit agent is athanor-polkit-agent on polkit's socket-activated helper, a guard user unit the
+session target wants, and athanor-osd, which holds the power key and draws the end-of-session
+dialogs, is another (doc_osd.md OD17 step 5); athanor-idle,
 the idle trigger since SD22's I4, is a user unit the session target wants, and the only activation
 of org.freedesktop.ScreenSaver; athanor-a11y, which starts Orca from its key, is another, and
 Orca's unit carries Athanor's drop-in (doc_accessibility.md AX3, AX4). Each line below is a way the image has lost one of them without a
@@ -48,7 +50,8 @@ BINARIES = (
     "usr/bin/athanor-lock",
     "usr/libexec/athanor-unlockd",
     "usr/bin/athanor-idle",
-    "usr/bin/cosmic-osd",
+    "usr/bin/athanor-polkit-agent",
+    "usr/bin/athanor-osd",
     "usr/bin/athanor-a11y",
 )
 COMPOSITOR = "usr/bin/athanor-sulphur"
@@ -88,8 +91,9 @@ SYSTEM_UNITS = (
     "run/systemd/system",
     "etc/systemd/system",
 )
-AGENT = "cosmic-osd.service"
+AGENT = "athanor-polkit-agent.service"
 AGENT_UNIT = f"{USER_UNITS[0]}/{AGENT}"
+OSD = "athanor-osd.service"
 IDLE = "athanor-idle.service"
 IDLE_BUS_NAME = "org.freedesktop.ScreenSaver"
 # doc_accessibility.md AX3 and AX4: the watcher that starts Orca from its key, and Orca's drop-in.
@@ -547,13 +551,11 @@ def problems(root):
     found = [f"/{b} is missing" for b in BINARIES if not (root / b).is_file()]
     found += lock_problems(root)
     found += user_unit_problems(root, AGENT, "the agent")
+    found += session_wants_problems(root, AGENT, "no polkit prompt is shown")
+    found += user_unit_problems(root, OSD, "the on-screen display")
+    found += session_wants_problems(root, OSD, "the power key powers off without asking")
     found += idle_problems(root)
     found += a11y_problems(root)
-    target = root / SESSION_TARGET
-    if not target.is_file() or "cosmic-osd.service" not in settings(
-        target, "Wants", "Unit"
-    ):
-        found.append(f"/{SESSION_TARGET} does not want cosmic-osd.service")
     helper = root / HELPER
     if not helper.is_file():
         found.append(f"/{HELPER} is missing")

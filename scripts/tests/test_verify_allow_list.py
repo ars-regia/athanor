@@ -812,15 +812,13 @@ class AllowList(unittest.TestCase):
         self.assertIn("/usr/bin/athanor-greeter-ui", out[0])
         self.assertIn("installed by no spec", out[0])
 
-    def test_the_upstream_clients_are_osd_and_randr(self):
+    def test_the_upstream_client_is_randr(self):
         # doc_session.md revision 4, SN12; cosmic-randr, doc_own_stack.md OS4. cosmic-greeter's
-        # locker left at LP18 step 3 (doc_lock_and_prompts.md).
+        # locker left at LP18 step 3 (doc_lock_and_prompts.md), cosmic-osd at doc_osd.md OD17
+        # step 5; the fixtures below still use its name as an upstream client's.
         self.assertEqual(
             verify.UPSTREAM,
-            {
-                "/usr/bin/cosmic-osd": "cosmic-osd.service",
-                "/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service",
-            },
+            {"/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"},
         )
 
     def test_an_upstream_client_the_image_no_longer_installs_fails(self):

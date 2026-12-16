@@ -1,5 +1,6 @@
 //! What the bar's popovers hold the pages of athanor-controls with (doc_bar.md, BR3): the theme
-//! and the look of a page, and the wake that follows a page's model.
+//! and the look of a page. The bar polls an open page's [`Module::changed`](super::Module::changed),
+//! as each page follows its model itself.
 
 use athanor_apps::sal::Icons;
 use athanor_controls::sal::widgets::Look;
@@ -7,7 +8,7 @@ use athanor_controls::sal::Turn;
 use athanor_sal::{Image, Rgba, TextStyle, Theme};
 use athanor_style::sal;
 
-use super::{Reply, Wake, Wakeup, ICON};
+use super::{Reply, ICON};
 
 /// The room between a page's radio rows, for the GTK popover's 30 px apart (measured on the
 /// goldens of bar-battery at scale 1).
@@ -76,19 +77,6 @@ pub fn after_turn(turn: Turn, resized: impl FnOnce() -> bool, stay: impl FnOnce(
     match stay() {
         Reply::Stay if reopening => Reply::Reopen,
         reply => reply,
-    }
-}
-
-/// What follows a page's model for the bar: each state wakes the bar, so that an open popover
-/// shows it.
-pub fn waker<T>(wake: &Wake) -> impl Fn(&T) + 'static {
-    let wake = wake.clone();
-    move |_| {
-        let wake = wake.clone();
-        // ponytail: the page applies the same state in its own follower, woken by the same send
-        // at GLib's default priority; an idle source runs after it. A follower of the page's
-        // model that called the bar back would need athanor-controls to take a callback.
-        glib::idle_add_local_once(move || wake(Wakeup::Changed));
     }
 }
 

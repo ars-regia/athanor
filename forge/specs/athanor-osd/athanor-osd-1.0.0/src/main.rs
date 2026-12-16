@@ -7,14 +7,19 @@
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
 //! (OD18). It numbers the outputs on `IdentifyOutputs` and when the set of enabled outputs
-//! changes (OD19). Started as `cosmic-osd`, a name nothing installs before OD17's retirement step,
-//! it is a one-shot client of its own interface instead (OD3, [`link`]).
+//! changes (OD19). Started as `cosmic-osd`, the link its package installs at OD17's retirement
+//! step, it is a one-shot client of its own interface instead (OD3, [`link`]). It holds logind's
+//! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
+//! key opens its dialog (M10), and in
+//! cosmic-comp's session it rebinds that compositor's system actions to its methods once per
+//! user, before Landlock (OD3, [`rebind`]).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
 //! main context in it. The core hands what to show to the main thread over a channel, which a
-//! task of GLib's context drains into the surfaces' queue. Both of the overlay's channels are
-//! bounded: the bus drops a key the core's queue cannot hold (`bus::KEYS`), and the core waits
+//! task of GLib's context drains into the surfaces' queue. The overlay's channels are
+//! bounded: the bus drops a key the core's queue cannot hold (`bus::KEYS`), and refuses a
+//! dialog's call past `bus::ASKS`, and the core waits
 //! for room in the surfaces' channel ([`VIEWS`]), so a stalled main thread holds the keys at
 //! the bus rather than a growing queue.
 
@@ -28,19 +33,21 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use athanor_osd::dialog::{Answer, Ask};
-use athanor_osd::logic::{Compositor, Core, Effect, Key};
-use athanor_osd::{bus, confine, i18n, link};
+use athanor_osd::dialog::Answer;
+use athanor_osd::logic::{self, Compositor, Core, Effect, Key};
+use athanor_osd::{bus, confine, i18n, link, rebind};
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
 use athanor_services::audio::{self, AudioCommand, AudioState};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
+use athanor_services::logind;
 use athanor_services::media::{self, MediaCommand, MediaState};
 use athanor_services::network::{self, NetworkCommand, NetworkState};
 use athanor_services::runtime::Buses;
 use athanor_sulphur_client::glib_loop::GlibSource;
+use athanor_sulphur_client::shortcuts::{self, Binding};
 use athanor_sulphur_client::Client;
-use athanor_unit::dirs::Dirs;
+use athanor_unit::dirs::{self as unit_dirs, Dirs};
 use athanor_unit::{journal, sandbox};
 use tokio::sync::{mpsc, watch};
 use wayland_client::Connection;
@@ -71,6 +78,17 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut grants = confine::overlay(&dirs, |name| env::var_os(name));
+    // cosmic-comp's session: the user manager has no ATHANOR_OWN_COMPOSITOR there.
+    if env::var_os("ATHANOR_OWN_COMPOSITOR").is_none() {
+        rebind_cosmic();
+        // The touchpad key writes cosmic-comp's override there (OD2, OD12); the unit's
+        // ConfigurationDirectory= makes the directory.
+        match athanor_sulphur_client::touchpad_override_dir().map(|dir| unit_dirs::own_dir(&dir)) {
+            Some(Ok(dir)) => grants.write.push(dir),
+            Some(Err(error)) => tracing::warn!(%error, "cosmic-comp's touchpad override is not granted; the touchpad key shows nothing"),
+            None => tracing::warn!("no configuration home; the touchpad key shows nothing"),
+        }
+    }
     let backlights = confine::backlights(Path::new(BACKLIGHT_ROOT), Path::new(LEDS_ROOT));
     if backlights.screen.is_none() {
         tracing::info!("no screen backlight; the brightness keys show nothing");
@@ -113,9 +131,12 @@ fn main() -> ExitCode {
             PathBuf::from(BACKLIGHT_ROOT),
             PathBuf::from(LEDS_ROOT),
         );
+        // Beside the bus, which is served at once: a slow logind delays no call (M10).
+        handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
+        let (asks, ask_rx) = mpsc::channel(bus::ASKS);
         // Held for the life of the service: dropping them releases the name.
-        let _connections = match bus::serve(keys).await {
+        let _connections = match bus::serve(keys, asks).await {
             Ok(connections) => connections,
             Err(error) => {
                 let error = format!("cannot serve {} on the session bus: {error}", bus::NAME);
@@ -142,7 +163,7 @@ fn main() -> ExitCode {
         };
         drive(
             Core::new(AMPLIFY),
-            key_rx,
+            (key_rx, ask_rx),
             from_surface,
             models,
             session,
@@ -208,6 +229,28 @@ struct Models {
     media_commands: mpsc::UnboundedSender<MediaCommand>,
 }
 
+/// OD3's rebinding in cosmic-comp's session, once per user and action: the markers live in the
+/// unit's state directory. A failure is logged and that action is tried again at the next start;
+/// its key keeps the command it had.
+fn rebind_cosmic() {
+    let state = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+    let Some(state) = state else {
+        tracing::warn!("no state directory; cosmic-comp's keys are not rebound");
+        return;
+    };
+    for (action, bound) in rebind::rebind_each(&state.join("athanor/osd/keys-bound"), shortcuts::set_system_action_once) {
+        match bound {
+            Ok(None) => tracing::debug!(action, "the action was rebound once already"),
+            Ok(Some(Binding::UserChoice)) => tracing::info!(action, "the action keeps the user's command; its key shows no overlay"),
+            Ok(Some(found)) => tracing::info!(action, ?found, "the action calls {}", bus::NAME),
+            Err(error) => tracing::warn!(action, %error, "the action is not rebound; the next start tries again"),
+        }
+    }
+}
+
 /// Started as `cosmic-osd` (OD3): the call of `os.athanor.Osd1` the arguments name, then the
 /// exit; a refused argument exits with status 2 and one line on standard error.
 fn client(args: impl Iterator<Item = String>) -> ExitCode {
@@ -255,13 +298,26 @@ struct FromSurface {
     answers: mpsc::Receiver<Answer>,
 }
 
-/// The dialog a method opens (OD18), or `None` for a method of the core.
-fn asked(method: Key) -> Option<Ask> {
-    match method {
-        Key::AskLogOut => Some(Ask::LogOut),
-        Key::AskRestart => Some(Ask::Restart),
-        Key::AskPowerOff => Some(Ask::PowerOff),
-        _ => None,
+/// Holds logind's `handle-power-key` inhibitor for the life of the service (M10), so the power
+/// key opens the dialog. Each failure is logged and logind is asked again, after a wait that
+/// starts at a second and doubles to a minute: the program keeps serving meanwhile, since an
+/// exit would only restart it toward its start limit.
+async fn hold_power_key(buses: Buses) {
+    let mut delay = logic::POWER_KEY_RETRY;
+    loop {
+        match logind::hold_power_key(&buses).await {
+            Ok(held) => {
+                tracing::info!("the power key's inhibitor is held");
+                // Closing the descriptor gives the power key back to logind.
+                let _held = held;
+                std::future::pending::<()>().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, retry_in = ?delay, "logind gave no handle-power-key inhibitor; the power key may power off without the dialog until it does");
+                tokio::time::sleep(delay).await;
+                delay = logic::next_retry(delay);
+            }
+        }
     }
 }
 
@@ -272,7 +328,7 @@ fn asked(method: Key) -> Option<Ask> {
 /// without the media model.
 async fn drive(
     mut core: Core,
-    mut keys: mpsc::Receiver<Key>,
+    (mut keys, mut asks): (mpsc::Receiver<Key>, mpsc::Receiver<bus::Asked>),
     from_surface: FromSurface,
     models: Models,
     mut session: Session,
@@ -312,18 +368,27 @@ async fn drive(
                     to_surfaces = Some(Input::Identify(false));
                     Vec::new()
                 }
-                Some(key) => match asked(key) {
-                    Some(ask) => {
-                        to_surfaces = session.ask(ask).await;
-                        Vec::new()
-                    }
-                    None => {
-                        let seen = state.borrow().clone();
-                        core.key(key, &seen, Instant::now())
-                    }
-                },
+                Some(key) => {
+                    let seen = state.borrow().clone();
+                    core.key(key, &seen, Instant::now())
+                }
                 None => {
                     tracing::error!("the bus stopped; the overlay takes no more keys");
+                    return;
+                }
+            },
+            asked = asks.recv() => match asked {
+                Some((ask, reply)) => {
+                    let opened = session.ask(ask).await;
+                    let answer = opened.as_ref().map(|_| ()).map_err(Clone::clone);
+                    to_surfaces = opened.ok();
+                    if reply.send(answer).is_err() {
+                        tracing::info!(?ask, "the dialog's caller left before its answer");
+                    }
+                    Vec::new()
+                }
+                None => {
+                    tracing::error!("the bus stopped; the overlay opens no more dialogs");
                     return;
                 }
             },
@@ -420,9 +485,7 @@ async fn drive(
                     }
                 }
                 Effect::ToggleTouchpadOverride => {
-                    // Landlock and the unit's ProtectHome= grant no write beneath
-                    // ~/.config/cosmic, so this fails and is logged until OD17 step 5, the
-                    // retirement step, grants cosmic-comp's override file (OD12).
+                    // Landlock grants the override's directory in cosmic-comp's session only.
                     // The read, the write and its fsync run on Tokio's blocking pool, not on
                     // the thread that serves the keys.
                     let toggled = tokio::task::spawn_blocking(

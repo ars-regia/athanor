@@ -50,7 +50,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 
-# Installed and not enabled until cosmic-osd's retirement adds its user preset (LP11; LP18 step
-# 5; doc_osd.md, OD17 step 5).
+# Enabled by its user preset since cosmic-osd's retirement (LP11; LP18 step 5; doc_osd.md, OD17
+# step 5).
 [Install]
 WantedBy=athanor-session.target

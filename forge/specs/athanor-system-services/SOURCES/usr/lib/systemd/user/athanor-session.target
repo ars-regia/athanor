@@ -21,4 +21,4 @@ Before=xdg-desktop-autostart.target
 Requires=athanor-desktop.service
 After=athanor-desktop.service
 Wants=athanor-skel-sync.service
-Wants=cosmic-settings-daemon.service cosmic-osd.service
+Wants=cosmic-settings-daemon.service

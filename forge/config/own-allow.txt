@@ -12,7 +12,6 @@ rpm cosmic-comp #1292
 rpm cosmic-greeter #1292
 rpm cosmic-icon-theme #1292
 rpm cosmic-launcher #1292
-rpm cosmic-osd #1292
 rpm cosmic-randr #1292
 rpm cosmic-settings #1292
 rpm cosmic-settings-daemon #1292

@@ -64,9 +64,12 @@ UNLOCKD_SOCKET_UNIT = "usr/lib/systemd/system/athanor-unlockd.socket"
 UNLOCKD_UNIT = "usr/lib/systemd/system/athanor-unlockd@.service"
 LOCK_PAM = ("usr/lib/pam.d/athanor-lock", "usr/lib/pam.d/athanor-lock-fingerprint")
 ALLOW_LIST = "usr/share/athanor/sulphur/privileged-clients"
-AGENT_UNIT = "usr/lib/systemd/user/cosmic-osd.service"
-AGENT_LIB_DROPINS = "usr/lib/systemd/user/cosmic-osd.service.d"
-AGENT_ETC_DROPINS = "etc/systemd/user/cosmic-osd.service.d"
+AGENT_UNIT = "usr/lib/systemd/user/athanor-polkit-agent.service"
+AGENT_LIB_DROPINS = "usr/lib/systemd/user/athanor-polkit-agent.service.d"
+AGENT_ETC_DROPINS = "etc/systemd/user/athanor-polkit-agent.service.d"
+AGENT_SOURCES = SOURCES / "athanor-polkit-agent/athanor-polkit-agent-1.0.0/data"
+OSD_UNIT = "usr/lib/systemd/user/athanor-osd.service"
+OSD_SOURCES = SOURCES / "athanor-osd/athanor-osd-1.0.0/data"
 SESSION_TARGET = "usr/lib/systemd/user/athanor-session.target"
 HELPER = "usr/lib/polkit-1/polkit-agent-helper-1"
 HELPER_SOCKET_UNIT = "usr/lib/systemd/system/polkit-agent-helper.socket"
@@ -129,7 +132,8 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-lock",
             "usr/libexec/athanor-unlockd",
             "usr/bin/athanor-idle",
-            "usr/bin/cosmic-osd",
+            "usr/bin/athanor-polkit-agent",
+            "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
         ):
             self.write(b, "")
@@ -152,7 +156,12 @@ class ImageSession(unittest.TestCase):
         for pam in LOCK_PAM:
             self.write(pam, (UNLOCKD_SOURCES / "pam.d" / pam.rsplit("/", 1)[1]).read_text())
         self.write(ALLOW_LIST, ALLOW_LIST_SOURCE.read_text())
-        self.write(AGENT_UNIT, (USER_UNIT_SOURCES / "cosmic-osd.service").read_text())
+        # The retirement of cosmic-osd (LP18 step 5, doc_osd.md OD17 step 5): the agent and the
+        # on-screen display enabled by their user presets.
+        self.write(AGENT_UNIT, (AGENT_SOURCES / "athanor-polkit-agent.service").read_text())
+        self.enable("athanor-polkit-agent.service", IDLE_WANTS)
+        self.write(OSD_UNIT, (OSD_SOURCES / "athanor-osd.service").read_text())
+        self.enable("athanor-osd.service", IDLE_WANTS)
         self.write(
             SESSION_TARGET, (USER_UNIT_SOURCES / "athanor-session.target").read_text()
         )
@@ -222,7 +231,8 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-lock",
             "usr/libexec/athanor-unlockd",
             "usr/bin/athanor-idle",
-            "usr/bin/cosmic-osd",
+            "usr/bin/athanor-polkit-agent",
+            "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
         ):
             with self.subTest(binary=binary):
@@ -240,9 +250,13 @@ class ImageSession(unittest.TestCase):
         self.write(f"{AGENT_ETC_DROPINS}/50-x.conf", "[Unit]\nNoNewPrivileges=no\n")
         self.assertEqual(mod.problems(self.root), [])
 
-    def test_a_session_target_that_wants_the_agent_outside_unit_fails(self):
-        self.write(SESSION_TARGET, "[Install]\nWants=cosmic-osd.service\n")
-        self.assertProblem("does not want cosmic-osd.service")
+    def test_an_osd_the_session_does_not_want_fails(self):
+        (self.root / IDLE_WANTS / "athanor-osd.service").unlink()
+        self.assertProblem("athanor-osd.service is not wanted by athanor-session.target")
+
+    def test_an_osd_without_no_new_privileges_fails(self):
+        self.edit(OSD_UNIT, "NoNewPrivileges=yes", "NoNewPrivileges=no")
+        self.assertProblem("NoNewPrivileges=true")
 
     def test_the_lock_enabled_without_the_helper_socket_fails(self):
         # One of the two enabled is a session that locks and can never unlock (R1).
@@ -454,15 +468,15 @@ class ImageSession(unittest.TestCase):
         self.assertProblem("org.freedesktop.ScreenSaver is activated by no file")
 
     def test_a_screensaver_activation_that_starts_another_unit_fails(self):
-        self.edit(SCREENSAVER, "SystemdService=athanor-idle.service", "SystemdService=cosmic-osd.service")
+        self.edit(SCREENSAVER, "SystemdService=athanor-idle.service", "SystemdService=athanor-osd.service")
         self.assertProblem("does not start athanor-idle.service")
 
     def test_a_missing_agent_unit_fails(self):
         (self.root / AGENT_UNIT).unlink()
-        self.assertProblem("/usr/lib/systemd/user/cosmic-osd.service is missing")
+        self.assertProblem("/usr/lib/systemd/user/athanor-polkit-agent.service is missing")
 
     def test_an_agent_without_no_new_privileges_fails(self):
-        self.edit(AGENT_UNIT, "NoNewPrivileges=true", "NoNewPrivileges=false")
+        self.edit(AGENT_UNIT, "NoNewPrivileges=yes", "NoNewPrivileges=false")
         self.assertProblem("NoNewPrivileges=true")
 
     def test_a_drop_in_that_lifts_no_new_privileges_fails(self):
@@ -502,17 +516,17 @@ class ImageSession(unittest.TestCase):
             f"{AGENT_ETC_DROPINS}/50-x.conf",
             "[Service]\nExecStart=\nExecStart=/usr/bin/true\n",
         )
-        self.assertProblem("etc/systemd/user/cosmic-osd.service.d/50-x.conf overrides")
+        self.assertProblem("etc/systemd/user/athanor-polkit-agent.service.d/50-x.conf overrides")
 
     def test_a_masked_agent_fails(self):
-        mask = self.root / "etc/systemd/user/cosmic-osd.service"
+        mask = self.root / "etc/systemd/user/athanor-polkit-agent.service"
         mask.parent.mkdir(parents=True, exist_ok=True)
         mask.symlink_to("/dev/null")
         self.assertProblem("masks or replaces")
 
     def test_a_session_that_does_not_want_the_agent_fails(self):
-        self.edit(SESSION_TARGET, " cosmic-osd.service", "")
-        self.assertProblem("does not want cosmic-osd.service")
+        (self.root / IDLE_WANTS / "athanor-polkit-agent.service").unlink()
+        self.assertProblem("athanor-polkit-agent.service is not wanted by athanor-session.target")
 
     def test_a_missing_helper_fails(self):
         (self.root / HELPER).unlink()
@@ -1080,9 +1094,9 @@ class ImageSession(unittest.TestCase):
     def test_a_replaced_agent_unit_fails_in_every_user_directory(self):
         for d in USER_DIRS[1:]:
             with self.subTest(dir=d):
-                self.write(f"{d}/cosmic-osd.service", "[Service]\n")
+                self.write(f"{d}/athanor-polkit-agent.service", "[Service]\n")
                 self.assertProblem("masks or replaces")
-                (self.root / d / "cosmic-osd.service").unlink()
+                (self.root / d / "athanor-polkit-agent.service").unlink()
 
     def test_a_masked_agent_in_a_run_or_local_directory_fails(self):
         for d in (
@@ -1092,9 +1106,9 @@ class ImageSession(unittest.TestCase):
         ):
             with self.subTest(dir=d):
                 (self.root / d).mkdir(parents=True, exist_ok=True)
-                (self.root / d / "cosmic-osd.service").symlink_to("/dev/null")
+                (self.root / d / "athanor-polkit-agent.service").symlink_to("/dev/null")
                 self.assertProblem("masks or replaces")
-                (self.root / d / "cosmic-osd.service").unlink()
+                (self.root / d / "athanor-polkit-agent.service").unlink()
 
     def test_a_hiding_protect_home_makes_the_runtime_directory_unusable(self):
         for value in ("yes", "y", "true", "t", "tmpfs", "on", "1"):
