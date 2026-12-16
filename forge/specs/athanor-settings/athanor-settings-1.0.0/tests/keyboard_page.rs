@@ -495,6 +495,35 @@ fn shortcuts_are_reassigned_and_removed_through_the_client() {
     assert!(matches!(back.origin, Origin::Default));
 }
 
+/// The window splits its width between the sidebar and the page in equal halves, so the page,
+/// with two layouts and the user's shortcuts, fits half of a 1280-pixel output: the window then
+/// fits a 1920-pixel output at scale 1.5.
+#[test]
+fn the_page_fits_half_of_a_1280_pixel_output() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    keyboard::write(&XkbLayouts {
+        layouts: ["us", "de"]
+            .into_iter()
+            .map(|layout| keyboard::Layout {
+                layout: layout.into(),
+                variant: String::new(),
+            })
+            .collect(),
+        ..XkbLayouts::default()
+    })
+    .expect("the record");
+    seed_bindings(
+        &config,
+        &std::fs::read_to_string(FIXTURE).expect("the fixture"),
+    );
+    let mut page = Keyboard::new(None);
+    let mut ui = window.draw(&mut page);
+    assert_eq!(layout_removes(&ui).len(), 2);
+    let (width, _) = ui.layout();
+    assert!(width <= 640.0, "the page is {width} pixels wide");
+}
+
 /// A write draws the page anew, and the focus stays on the control that made it, which keeps
 /// the view on its row and the refusal shown there; a page the window left and shows again
 /// takes no focus.

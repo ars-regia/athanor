@@ -156,6 +156,18 @@ impl Keyboard {
         group
     }
 
+    /// Where a row's controls go: the row itself for one, a column at its end for two, one
+    /// under the other. A row's cells are as wide as its widest, so two controls beside the title
+    /// would make the page wider than half of a 1280-pixel output, and the window wider than it
+    /// at scale 1.5.
+    fn controls_cell(ui: &mut Ui, frame: WidgetId, two: bool) -> WidgetId {
+        if two {
+            row::column(ui, frame)
+        } else {
+            frame
+        }
+    }
+
     /// A line of the page's own, in the note's ink.
     fn note_line(ctx: &Ctx, ui: &mut Ui, parent: WidgetId, text: String) {
         let label = ui.add(parent, Kind::Label(text));
@@ -223,10 +235,11 @@ impl Keyboard {
             let title = tr("Layout {}").replacen("{}", &at.saturating_add(1).to_string(), 1);
             let note = self.note(Slot::Layouts, String::new());
             let frame = row::row_frame(ui, group, ctx.look, &title, Some(&note));
-            let drop = ui.drop_down(frame, &title, &texts, chosen.unwrap_or_default());
+            let controls = Self::controls_cell(ui, frame, many);
+            let drop = ui.drop_down(controls, &title, &texts, chosen.unwrap_or_default());
             self.controls.push((drop, Control::Layout(at)));
             if many {
-                let remove = ui.add(frame, Kind::Button(tr("Remove")));
+                let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_description(remove, Some(&title));
                 self.controls.push((remove, Control::RemoveLayout(at)));
             }
@@ -389,16 +402,18 @@ impl Keyboard {
                 ui.add(frame, Kind::Label(listed.keys().to_owned()));
                 continue;
             }
+            let removable = check_remove(&self.bindings, &identity(listed)).is_ok();
+            let controls = Self::controls_cell(ui, frame, removable);
             let capture = ui.shortcut_capture(
-                frame,
+                controls,
                 listed.keys(),
                 &tr("Press the new shortcut"),
                 Some(shortcut_of(listed.keys())),
             );
             ui.set_description(capture, Some(&title));
             self.controls.push((capture, Control::Capture(at)));
-            if check_remove(&self.bindings, &identity(listed)).is_ok() {
-                let remove = ui.add(frame, Kind::Button(tr("Remove")));
+            if removable {
+                let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_description(remove, Some(&title));
                 self.controls.push((remove, Control::RemoveShortcut(at)));
             }
@@ -621,7 +636,11 @@ impl Page for Keyboard {
             // refusal is the note under the row's title.
             ui.layout();
             ui.set_focus(Some(id));
-            if let Some(row) = ui.widget(id).parent {
+            let mut row = ui.widget(id).parent;
+            while let Some(at) = row.filter(|&at| !matches!(ui.widget(at).kind, Kind::Row)) {
+                row = ui.widget(at).parent;
+            }
+            if let Some(row) = row {
                 ui.reveal(row);
             }
         }
