@@ -180,6 +180,12 @@ impl GrabSerial {
         self.key = self.pressed_key;
     }
 
+    /// Whether a button's press, and no key, is the input under way: a menu it opens shows no
+    /// ring on its focus, as a click shows none (AX8's `:focus-visible`, #2008).
+    pub fn by_pointer(&self) -> bool {
+        self.key.is_none() && self.press.is_some()
+    }
+
     /// The serial to grab with, while an input is under way.
     pub fn serial(&self) -> Option<u32> {
         self.key.or(self.press)
@@ -367,6 +373,23 @@ mod tests {
         };
         assert!(!tooltip.dismissed_by(Dismiss::Escape));
         assert!(!tooltip.dismissed_by(Dismiss::Press(1)));
+    }
+
+    /// A press under way opens a menu by the pointer; a key, during a press too, or no input,
+    /// as an assistive technology's action, does not (#2008).
+    #[test]
+    fn a_menu_is_opened_by_the_pointer_only_during_a_press_and_no_key() {
+        let mut grab = GrabSerial::default();
+        assert!(!grab.by_pointer(), "no input");
+        grab.pressed(1);
+        assert!(grab.by_pointer(), "a press");
+        grab.key(Some(2));
+        assert!(!grab.by_pointer(), "a key during the press");
+        grab.key(None);
+        grab.released();
+        assert!(!grab.by_pointer(), "the press ended");
+        grab.key(Some(3));
+        assert!(!grab.by_pointer(), "a key");
     }
 
     #[test]

@@ -493,6 +493,7 @@ fn new_app(
         output: OutputState::new(globals, qh),
         shm,
         keyboard_focus: None,
+        entering: None,
         window_focus: None,
         pointer: None,
         // Optional: without it, the pointer keeps the compositor's cursor.
@@ -1429,6 +1430,13 @@ impl Shell {
         }
         let open = OpenPopup::opened(parent, anchor, id, &mut from.ui, &mut ui, menu);
         from.dirty = true;
+        // A menu a click opens shows no ring on its focus, one a key opens does (AX8's
+        // `:focus-visible`, #2008).
+        if menu && self.grab.by_pointer() {
+            if let Some(focus) = ui.focus() {
+                ui.focus_quietly(focus);
+            }
+        }
         // A tooltip takes no pointer: it never stands between the pointer and its widget.
         let input = (!menu).then(Vec::new);
         match self.adopt(ui, Shown::Popup(popup), fractional, input, (false, false)) {
@@ -2715,6 +2723,9 @@ struct App {
     shm: Shm,
     /// The surface that has the keyboard.
     keyboard_focus: Option<SurfaceId>,
+    /// The surface the keyboard entered, until the modifiers that follow the enter tell whether
+    /// a key moved it there ([`navigates`]).
+    entering: Option<SurfaceId>,
     /// The surface whose accessibility adapter is the focused window.
     window_focus: Option<SurfaceId>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -2844,8 +2855,13 @@ impl App {
         let chosen = items.iter().find(|&&(item, _)| menu.is_active(item)).map(|&(item, _)| item);
         match self.shell.show_popup(id, widget, None, menu, Side::Bottom, true) {
             Ok(surface) => {
+                // Opened by a click, the menu shows no ring on its chosen item (AX8).
+                let quiet = self.shell.grab.by_pointer();
                 if let Some(ui) = self.shell.ui_mut(surface) {
-                    ui.set_focus(chosen);
+                    match chosen {
+                        Some(item) if quiet => ui.focus_quietly(item),
+                        _ => ui.set_focus(chosen),
+                    }
                 }
                 let items = items.into_iter().map(|(item, index)| (item, Choice::Item(index)));
                 self.own_menu = Some((surface, items.collect()));
@@ -3348,6 +3364,20 @@ impl App {
         true
     }
 
+    /// A key shows the ring (AX8's `:focus-visible`) on the surface `id` it goes to, and on the
+    /// surface an open menu there was opened from, where the focus goes back when it closes: a
+    /// menu a click opened shows no ring on its button, and the keys that work it show it there
+    /// too (#2008).
+    fn key_shows_ring(&mut self, id: SurfaceId) {
+        let opener = self.shell.popup.filter(|open| open.surface == id).map(|open| open.parent);
+        for s in std::iter::once(id).chain(opener) {
+            if let Some(surface) = self.shell.get_mut(s) {
+                surface.ui.quiet_focus = None;
+                surface.dirty = true;
+            }
+        }
+    }
+
     /// A key held down: as pressed again, with the serial of its press, which the repeat does
     /// not carry, except the keys that act once per press.
     fn repeat(&mut self, event: KeyEvent) {
@@ -3438,9 +3468,7 @@ impl App {
             {
                 self.hide_tooltip();
                 // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
-                if let Some(ui) = self.shell.ui_mut(id) {
-                    ui.quiet_focus = None;
-                }
+                self.key_shows_ring(id);
                 self.changed(id, None);
                 if let Some(ref mut k) = key {
                     forget(k);
@@ -3458,6 +3486,9 @@ impl App {
                 .popup
                 .is_some_and(|p| p.dismissed_by(Dismiss::Escape))
         {
+            if let Some(open) = self.shell.popup {
+                self.key_shows_ring(open.surface);
+            }
             self.close_popup();
             return;
         }
@@ -3470,9 +3501,7 @@ impl App {
             return;
         };
         // A key shows the ring, the application's hook's too (AX8's `:focus-visible`).
-        if let Some(ui) = self.shell.ui_mut(id) {
-            ui.quiet_focus = None;
-        }
+        self.key_shows_ring(id);
         if let Some(ref mut k) = key {
             let arrow = k.control_arrow();
             if self.shell.get_mut(id).is_some()
@@ -3911,12 +3940,14 @@ impl KeyboardHandler for App {
         wl: &wl_surface::WlSurface,
         _: u32,
         _: &[u32],
-        held: &[Keysym],
+        _: &[Keysym],
     ) {
         let entered = self.shell.find(wl).map(|surface| surface.id);
         self.keyboard_focus = entered;
+        // What the keyboard enters with comes in the modifiers that follow (`update_modifiers`).
+        self.entering = entered;
         if let Some(ui) = entered.and_then(|id| self.shell.ui_mut(id)) {
-            enter_focus(ui, !held.is_empty());
+            enter_focus(ui, false);
         }
         self.keyboard_moved(wl, true);
     }
@@ -3932,6 +3963,9 @@ impl KeyboardHandler for App {
         // A closed popup's leave, which may come after its keyboard was handed back, leaves the
         // focus where it is.
         let left = self.shell.find(wl).map(|surface| surface.id);
+        if self.entering == left {
+            self.entering = None;
+        }
         self.keyboard_focus = keyboard_after_leave(self.keyboard_focus, left);
         self.keyboard_moved(wl, false);
     }
@@ -3992,6 +4026,13 @@ impl KeyboardHandler for App {
         }
         if let Some(id) = self.keyboard_focus {
             let state = self.shell.layouts.split([raw.depressed, raw.latched, raw.locked]);
+            // The first modifiers after the keyboard's enter tell what it entered with.
+            if self.entering.take() == Some(id) {
+                if let Some(surface) = self.shell.get_mut(id) {
+                    enter_focus(&mut surface.ui, navigates(&state));
+                    surface.dirty = true;
+                }
+            }
             self.application.modifiers(&mut self.shell, id, state);
             self.draw_dirty();
         }
@@ -4248,9 +4289,9 @@ fn once_per_press(keysym: Keysym, ctrl: bool, in_field: bool, in_area: bool) -> 
 /// Forgets the settling of a motion of `id` that a new one replaces, so that the application
 /// is not told of it during the new one, and queues `id` once if the new motion `ended` at once.
 /// Focuses the first control of a surface the keyboard enters (AX7), as GTK's at map. Entered
-/// by a key, as Ctrl+Alt+Tab with its keys still held, it shows the ring at once, as a bar or
-/// dock that holds the keyboard does; entered with no key held, as at map, the ring waits for
-/// the first key (AX8's `:focus-visible`).
+/// by a key, as Ctrl+Alt+Tab with its keys still held ([`navigates`]), it shows the ring at
+/// once, as a bar or dock that holds the keyboard does; entered with no key held, as at map,
+/// the ring waits for the first key (AX8's `:focus-visible`).
 fn enter_focus(ui: &mut Ui, by_key: bool) {
     if let Some(first) = focus::on_enter(ui) {
         ui.focus_quietly(first);
@@ -4258,6 +4299,19 @@ fn enter_focus(ui: &mut Ui, by_key: bool) {
     if by_key {
         ui.quiet_focus = None;
     }
+}
+
+/// Whether the modifiers the keyboard enters a surface with say a key moved it there: Control
+/// and Mod1 held, by whichever keys give them (Meta too, under xkb's `altwin:meta_alt`), as
+/// Sulphur reads its binding of Ctrl+Alt+Tab, its one default that sends the keyboard to a
+/// surface (AX7); it keeps the Tab and forwards the modifiers. Any other key held was pressed on
+/// the surface the keyboard left, as the Escape that closed the launcher over the bar, or the
+/// Super of Super+A that closed the library, and moved nothing here (#2008). A focus cycle the
+/// user binds to another chord, Super+Tab say, reaches the surface as Super+A leaves it: the
+/// client cannot tell them apart, and the ring waits for the first key there.
+fn navigates(state: &ModifierState) -> bool {
+    let held = [state.depressed, state.latched, state.locked];
+    held.iter().any(|m| m.ctrl) && held.iter().any(|m| m.alt)
 }
 
 fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
@@ -4529,6 +4583,93 @@ mod tests {
         let first = ui.add(Ui::ROOT, Kind::Button("Workspaces".into()));
         ui.layout();
         enter_focus(&mut ui, true);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), None));
+    }
+
+    /// A click focuses a bar's control without its ring, the one the keyboard's ring was on
+    /// too, and the first key afterwards shows it; a field shows its ring however it took the
+    /// focus (AX8's `:focus-visible`, #2008).
+    #[test]
+    fn a_click_focuses_without_the_ring_until_a_key() {
+        let mut ui = Ui::new("Bar", Theme::default(), false);
+        let first = ui.add(Ui::ROOT, Kind::Button("Applications".into()));
+        let clock = ui.add(Ui::ROOT, Kind::Button("Clock".into()));
+        let field = ui.field(Ui::ROOT, "Search", "");
+        ui.layout();
+        let at = |ui: &Ui, id: WidgetId| {
+            let r = ui.widget(id).rect;
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        let (x, y) = at(&ui, first);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), Some(first)));
+        ui.press_key(Some(Key::Tab), None);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(clock), None));
+        let (x, y) = at(&ui, clock);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(clock), Some(clock)));
+        let (x, y) = at(&ui, field);
+        ui.pointer_press(x, y, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), None));
+    }
+
+    /// A field the keyboard's enter focused without its ring, as the launcher's at map, shows
+    /// it at a click (AX8, #2008).
+    #[test]
+    fn a_click_on_a_field_focused_quietly_shows_its_ring() {
+        let mut ui = Ui::new("Launcher", Theme::default(), false);
+        let field = ui.field(Ui::ROOT, "Search", "");
+        ui.layout();
+        enter_focus(&mut ui, false);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), Some(field)));
+        let r = ui.widget(field).rect;
+        ui.pointer_press(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(field), None));
+    }
+
+    /// Ctrl+Alt+Tab reaches the surface it moves to with Control and Mod1 held, and not the Tab
+    /// the compositor took: the ring shows at once, the two locked or latched by sticky keys too.
+    /// The Escape that closed the launcher over the bar after a click on it, which holds no
+    /// modifier, the Super of Super+A that closed the library, and Alt alone, of Alt+F4, were
+    /// pressed there, and show none (#2008).
+    #[test]
+    fn only_ctrl_and_alt_held_show_the_ring_at_the_keyboards_enter() {
+        let mods = |ctrl, alt, logo| KeyModifiers {
+            ctrl,
+            alt,
+            logo,
+            ..KeyModifiers::default()
+        };
+        let held = |ctrl, alt, logo| ModifierState {
+            depressed: mods(ctrl, alt, logo),
+            ..ModifierState::default()
+        };
+        assert!(navigates(&held(true, true, false)));
+        assert!(navigates(&held(true, true, true)));
+        let sticky = ModifierState {
+            latched: mods(true, false, false),
+            locked: mods(false, true, false),
+            ..ModifierState::default()
+        };
+        assert!(navigates(&sticky), "latched Control, locked Mod1");
+        for (ctrl, alt, logo) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (true, false, false),
+            (false, true, true),
+            (true, false, true),
+        ] {
+            assert!(!navigates(&held(ctrl, alt, logo)), "{ctrl} {alt} {logo}");
+        }
+        let mut ui = Ui::new("Bar", Theme::default(), false);
+        let first = ui.add(Ui::ROOT, Kind::Button("Applications".into()));
+        ui.layout();
+        let r = ui.widget(first).rect;
+        ui.pointer_press(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
+        enter_focus(&mut ui, navigates(&held(false, false, false)));
+        assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), Some(first)));
+        enter_focus(&mut ui, navigates(&held(true, true, false)));
         assert_eq!((ui.focus(), ui.quiet_focus), (Some(first), None));
     }
 
@@ -5774,8 +5915,8 @@ mod tests {
     }
 
     /// A compositor on `server` that offers `globals`, each an interface and its version,
-    /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away once the
-    /// client has asked for it, answers each xdg-activation token request with `token-<n>`,
+    /// answers each wl_display.sync, gives a bound wl_seat a keyboard and takes it away at the
+    /// first wl_display.sync after the client asked for it, answers each xdg-activation token request with `token-<n>`,
     /// `n` counting from 0, and returns the requests it read once the client closed the
     /// connection: closing it any earlier would fail a flush the client still makes.
     pub(super) fn compositor(
@@ -5795,6 +5936,10 @@ mod tests {
             let mut requests = Vec::new();
             let mut registry = 0;
             let mut seat = 0;
+            // A key on the keyboard asked for, and the seat's loss of it, sent before the next
+            // sync's done: sent at once, they could reach the client in the read that brings
+            // the done of the roundtrip during which it asked, which dispatches them too.
+            let mut keyboard_out: Vec<u8> = Vec::new();
             let mut activation = 0;
             let mut tokens = Vec::new();
             let mut answered = 0;
@@ -5827,7 +5972,8 @@ mod tests {
                     // write: the client may close once it reads done, and a second write
                     // would then find no reader.
                     (1, 0) => {
-                        let mut done = message(new_id, 0, &0u32.to_ne_bytes());
+                        let mut done = std::mem::take(&mut keyboard_out);
+                        done.extend(message(new_id, 0, &0u32.to_ne_bytes()));
                         done.extend(message(1, 1, &new_id.to_ne_bytes()));
                         server.write_all(&done)?;
                     }
@@ -5845,15 +5991,14 @@ mod tests {
                         server.write_all(&message(seat, 0, &KEYBOARD.to_ne_bytes()))?;
                     }
                     // wl_seat.get_keyboard: a press of KEY on the new keyboard (wl_keyboard.key),
-                    // then a seat that has lost its keyboard, in one write.
+                    // then a seat that has lost its keyboard, before the next sync's done.
                     (object, 1) if seat != 0 && object == seat => {
                         let key: Vec<u8> = [1u32, 0, KEY, 1]
                             .iter()
                             .flat_map(|w| w.to_ne_bytes())
                             .collect();
-                        let mut out = message(new_id, 3, &key);
-                        out.extend(message(seat, 0, &0u32.to_ne_bytes()));
-                        server.write_all(&out)?;
+                        keyboard_out.extend(message(new_id, 3, &key));
+                        keyboard_out.extend(message(seat, 0, &0u32.to_ne_bytes()));
                     }
                     // wl_registry.bind of xdg_activation_v1: its id, the last word.
                     (object, 0)
@@ -6553,6 +6698,68 @@ mod tests {
         };
         let typed = format!("key {:?}", Key::Text("á".into()));
         assert_eq!(handed((false, false, true, false), acute)?, [typed], "AltGr");
+        Ok(())
+    }
+
+    /// A menu a click opened from a bar's button, which shows no ring on either, takes the
+    /// keys: one of them, Escape that closes the menu included, shows the ring on the button the
+    /// focus goes back to, not on the menu alone (AX8's `:focus-visible`, #2008).
+    #[test]
+    fn a_key_in_a_menu_shows_the_ring_on_its_button_too() -> Result<(), Error> {
+        for (keysym, raw_code) in [(Keysym::Down, 108), (Keysym::Escape, 1)] {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let mut app = new_app(
+                Box::new(Idle),
+                &conn,
+                &globals,
+                &qh,
+                event_loop.handle(),
+                false,
+                actions,
+            )?;
+            let mut bar = Ui::new("Bar", Theme::default(), false);
+            let button = bar.add(Ui::ROOT, Kind::Button("Applications".into()));
+            bar.set_has_popup(button, true);
+            bar.focus_quietly(button);
+            let id = app.shell.open_window(bar, "bar")?;
+            app.keyboard_focus = Some(id);
+            let mut menu = Ui::new("Applications", Theme::default(), false);
+            let list = menu.add(Ui::ROOT, Kind::Menu);
+            menu.add(list, Kind::MenuItem("Files".into()));
+            menu.add(list, Kind::MenuItem("Terminal".into()));
+            // The click on the button opens the menu while its press is under way.
+            app.shell.grab.pressed(7);
+            let popup = app.shell.show_popup(id, button, None, menu, Side::Bottom, true)?;
+            app.shell.grab.released();
+            let quiet = |app: &App, s: SurfaceId| app.shell.ui(s).map(|ui| ui.quiet_focus.is_some());
+            assert_eq!(quiet(&app, id), Some(true), "the click left the button's ring hidden");
+            assert_eq!(quiet(&app, popup), Some(true), "and opened the menu without its ring");
+            let event = KeyEvent {
+                time: 0,
+                raw_code,
+                keysym,
+                utf8: None,
+            };
+            app.key(event, false);
+            assert_eq!(quiet(&app, id), Some(false), "{keysym:?} shows the button's ring");
+            if keysym == Keysym::Escape {
+                assert!(app.shell.popup.is_none(), "Escape closed the menu");
+            } else {
+                assert_eq!(quiet(&app, popup), Some(false), "and the menu's");
+            }
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
+        }
         Ok(())
     }
 
