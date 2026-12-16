@@ -1023,24 +1023,10 @@ impl State {
             return Ok(());
         }
         tracing::info!(?left, "what no output drives is turned off");
-        let unknown = |error: std::io::Error| format!("a property could not be found: {error}");
         let mut request = AtomicModeReq::new();
-        for &crtc in &left.crtcs {
-            let (active, _) = property_of(device, crtc, c"ACTIVE").map_err(unknown)?;
-            let (mode, _) = property_of(device, crtc, c"MODE_ID").map_err(unknown)?;
-            request.add_property(crtc, active, property::Value::Boolean(false));
-            request.add_property(crtc, mode, property::Value::Unknown(0));
-        }
-        for &handle in &left.connectors {
-            let (crtc, _) = property_of(device, handle, c"CRTC_ID").map_err(unknown)?;
-            request.add_property(handle, crtc, property::Value::CRTC(None));
-        }
-        for &plane in &left.planes {
-            let (crtc, _) = property_of(device, plane, c"CRTC_ID").map_err(unknown)?;
-            let (fb, _) = property_of(device, plane, c"FB_ID").map_err(unknown)?;
-            request.add_property(plane, crtc, property::Value::CRTC(None));
-            request.add_property(plane, fb, property::Value::Framebuffer(None));
-        }
+        add_turn_off(device, &mut request, &left.crtcs, &CRTC_OFF)?;
+        add_turn_off(device, &mut request, &left.connectors, &CONNECTOR_OFF)?;
+        add_turn_off(device, &mut request, &left.planes, &PLANE_OFF)?;
         device
             .atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request)
             .map_err(|error| format!("what no output drives could not be turned off: {error}"))
@@ -2000,6 +1986,37 @@ fn bound_crtc(
     Ok(from_u32(raw))
 }
 
+/// The properties, by name, that turn off a leftover (`State::turn_off_leftovers`), as Smithay's
+/// reset does: a CRTC inactive with no mode, a connector on no CRTC, a plane on no CRTC with no
+/// framebuffer.
+type Off<const N: usize> = [(&'static std::ffi::CStr, property::Value<'static>); N];
+const CRTC_OFF: Off<2> = [
+    (c"ACTIVE", property::Value::Boolean(false)),
+    (c"MODE_ID", property::Value::Unknown(0)),
+];
+const CONNECTOR_OFF: Off<1> = [(c"CRTC_ID", property::Value::CRTC(None))];
+const PLANE_OFF: Off<2> = [
+    (c"CRTC_ID", property::Value::CRTC(None)),
+    (c"FB_ID", property::Value::Framebuffer(None)),
+];
+
+/// Adds to `request` the properties `off` of each of `objects`.
+fn add_turn_off<T: ResourceHandle>(
+    device: &impl ControlDevice,
+    request: &mut AtomicModeReq,
+    objects: &[T],
+    off: &[(&'static std::ffi::CStr, property::Value<'static>)],
+) -> Result<(), String> {
+    for &object in objects {
+        for &(name, value) in off {
+            let (property, _) = property_of(device, object, name)
+                .map_err(|error| format!("a property could not be found: {error}"))?;
+            request.add_property(object, property, value);
+        }
+    }
+    Ok(())
+}
+
 /// What the greeter may have left lit that no output drives (`State::turn_off_leftovers`).
 #[derive(Debug, Default, PartialEq)]
 struct Leftover {
@@ -2715,8 +2732,9 @@ pub(crate) mod tests {
     use super::{
         first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown, output_of,
         pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover, LockFrames,
-        NotSetUp, Role, Timing, Wake,
+        NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
+    use smithay::reexports::drm::control::property::Value;
     use smithay::backend::drm::compositor::{FrameError, RenderFrameError};
     use smithay::backend::drm::output::DrmOutputManagerError;
     use smithay::backend::drm::DrmError;
@@ -3056,6 +3074,55 @@ pub(crate) mod tests {
                 connectors: vec![hdmi],
                 planes: vec![overlay, dark_primary, dark_cursor],
             }
+        );
+    }
+
+    /// A plane its output could use on a driven CRTC but attached to a lit CRTC no output
+    /// drives is turned off with that CRTC: what it is attached to decides, not what could use
+    /// it.
+    #[test]
+    fn a_plane_is_judged_by_the_crtc_it_is_attached_to() {
+        let (driven_crtc, dark_crtc): (crtc::Handle, crtc::Handle) = (object(1), object(2));
+        let shared: plane::Handle = object(10);
+        let driven = HashMap::from([(driven_crtc, HashSet::from([shared]))]);
+        let left = leftover(&[driven_crtc, dark_crtc], &driven, &[], &[(shared, dark_crtc)]);
+        assert_eq!(
+            left,
+            Leftover {
+                crtcs: vec![dark_crtc],
+                connectors: vec![],
+                planes: vec![shared],
+            }
+        );
+    }
+
+    /// A lit CRTC no output drives, with no connector and no plane left on it, is turned off
+    /// alone.
+    #[test]
+    fn a_bare_lit_crtc_is_turned_off() {
+        let crtc: crtc::Handle = object(3);
+        let left = leftover(&[crtc], &HashMap::new(), &[], &[]);
+        assert_eq!(
+            left,
+            Leftover {
+                crtcs: vec![crtc],
+                ..Leftover::default()
+            }
+        );
+    }
+
+    /// The commit that turns off a leftover sets a CRTC inactive with no mode, and takes a
+    /// connector and a plane off any CRTC, a plane off any framebuffer too.
+    #[test]
+    fn a_leftover_is_turned_off_as_smithay_resets_it() {
+        assert_eq!(
+            CRTC_OFF,
+            [(c"ACTIVE", Value::Boolean(false)), (c"MODE_ID", Value::Unknown(0))]
+        );
+        assert_eq!(CONNECTOR_OFF, [(c"CRTC_ID", Value::CRTC(None))]);
+        assert_eq!(
+            PLANE_OFF,
+            [(c"CRTC_ID", Value::CRTC(None)), (c"FB_ID", Value::Framebuffer(None))]
         );
     }
 
