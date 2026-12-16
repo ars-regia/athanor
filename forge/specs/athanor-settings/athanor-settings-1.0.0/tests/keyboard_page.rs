@@ -780,6 +780,10 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
     window.dirty.take();
 
     page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
+    // A second click before localed answers is not a second call.
+    page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
+    let waiting = window.draw(&mut page);
+    assert!(has_label(&waiting, |text| text == "Waiting for the system"));
     pump(|| !fake.calls.borrow().is_empty());
     let ui = until(&window, &mut page, |ui| has_label(ui, |text| text == "Sent to the system"));
     assert_eq!(
@@ -795,6 +799,20 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
         "SetX11Keyboard(layout, model, variant, options, convert, interactive)"
     );
     assert!(has_label(&ui, |text| text == "Sent to the system"));
+
+    // Layouts changed after the call are not what localed was sent: the row is as before it.
+    let sent = keyboard::read().expect("the record");
+    keyboard::write(&XkbLayouts {
+        layouts: sent.layouts[..1].to_vec(),
+        ..sent.clone()
+    })
+    .expect("one layout");
+    let ui = window.draw(&mut page);
+    assert!(!has_label(&ui, |text| text == "Sent to the system"), "{:?}", labels(&ui));
+    assert!(has_label(&ui, |text| text == "Use these layouts and options when you sign in"));
+    keyboard::write(&sent).expect("the layouts sent");
+    let ui = window.draw(&mut page);
+    assert!(has_label(&ui, |text| text == "Sent to the system"), "the sent keymap again");
 
     // A refusal is shown on the row and changes nothing else.
     fake.deny.set(true);

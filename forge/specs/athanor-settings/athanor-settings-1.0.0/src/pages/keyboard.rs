@@ -70,13 +70,26 @@ enum Slot {
     Shortcut(usize),
 }
 
-/// What localed answered the last call.
+/// The keymap localed is given: the layouts, the variants and the options, each joined as it
+/// takes them.
+type Keymap = (String, String, String);
+
+fn keymap_of(xkb: &XkbLayouts) -> Keymap {
+    let join =
+        |part: fn(&Layout) -> &str| xkb.layouts.iter().map(part).collect::<Vec<_>>().join(",");
+    (join(|l| &l.layout), join(|l| &l.variant), xkb.options.clone())
+}
+
+/// What localed answered the last call, for the keymap it was given: an answer is shown only
+/// while the record still holds that keymap, so a change of the layouts or the options after it
+/// shows the row as before any call.
 #[derive(Clone, Debug, PartialEq)]
 enum Sent {
     Idle,
     Waiting,
-    Done,
-    Refused(String),
+    Done(Keymap),
+    /// The keymap sent, `None` when the record could not be read to send one.
+    Refused(Option<Keymap>, String),
 }
 
 /// A layout or a variant `evdev.xml` offers: the codes the record holds and the words.
@@ -357,13 +370,16 @@ impl Keyboard {
     }
 
     /// The row that gives the login screen these layouts.
-    fn system(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId) {
+    fn system(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId, xkb: &XkbLayouts) {
         let group = Self::group(ctx, ui, body, &tr("Login screen"));
+        let held = keymap_of(xkb);
         let note = match &*self.sent.borrow() {
-            Sent::Idle => tr("Use these layouts and options when you sign in"),
             Sent::Waiting => tr("Waiting for the system"),
-            Sent::Done => tr("Sent to the system"),
-            Sent::Refused(error) => tr("Not saved: {}").replacen("{}", error, 1),
+            Sent::Done(sent) if *sent == held => tr("Sent to the system"),
+            Sent::Refused(sent, error) if sent.as_ref().is_none_or(|sent| *sent == held) => {
+                tr("Not saved: {}").replacen("{}", error, 1)
+            }
+            _ => tr("Use these layouts and options when you sign in"),
         };
         let id = row::button(
             ui,
@@ -457,17 +473,18 @@ impl Keyboard {
 
     /// Gives localed the layouts, variants and options the record holds.
     fn call_localed(&mut self, ctx: &Ctx) {
-        let xkb = match keyboard::read() {
-            Ok(xkb) => xkb,
+        // One call at a time: a click while localed has not answered is not a second call.
+        if *self.sent.borrow() == Sent::Waiting {
+            return;
+        }
+        let keymap = match keyboard::read() {
+            Ok(xkb) => keymap_of(&xkb),
             Err(error) => {
-                *self.sent.borrow_mut() = Sent::Refused(error.to_string());
+                *self.sent.borrow_mut() = Sent::Refused(None, error.to_string());
                 ctx.dirty.notify();
                 return;
             }
         };
-        let join =
-            |part: fn(&Layout) -> &str| xkb.layouts.iter().map(part).collect::<Vec<_>>().join(",");
-        let keymap = (join(|l| &l.layout), join(|l| &l.variant), xkb.options.clone());
         *self.sent.borrow_mut() = Sent::Waiting;
         ctx.dirty.notify();
         let (sent, dirty) = (self.sent.clone(), ctx.dirty.clone());
@@ -478,7 +495,7 @@ impl Keyboard {
                 gio::Cancellable::NONE,
                 move |bus| match bus {
                     Ok(bus) => set_x11_keyboard(&bus, keymap, sent, dirty),
-                    Err(error) => answered(&sent, &dirty, Err(error)),
+                    Err(error) => answered(&sent, &dirty, keymap, Err(error)),
                 },
             ),
         }
@@ -574,7 +591,7 @@ impl Keyboard {
 /// A model that cannot be read sends nothing, and is shown as the refusal.
 fn set_x11_keyboard(
     bus: &gio::DBusConnection,
-    keymap: (String, String, String),
+    keymap: Keymap,
     sent: Rc<RefCell<Sent>>,
     dirty: Notifier,
 ) {
@@ -601,9 +618,9 @@ fn set_x11_keyboard(
                     })
             });
             match model {
-                Err(error) => answered(&sent, &dirty, Err(error)),
+                Err(error) => answered(&sent, &dirty, keymap, Err(error)),
                 Ok(model) => {
-                    let (layout, variant, options) = keymap;
+                    let (layout, variant, options) = keymap.clone();
                     set.call(
                         name,
                         LOCALED_PATH,
@@ -614,7 +631,7 @@ fn set_x11_keyboard(
                         gio::DBusCallFlags::NONE,
                         -1,
                         gio::Cancellable::NONE,
-                        move |reply| answered(&sent, &dirty, reply.map(|_| ())),
+                        move |reply| answered(&sent, &dirty, keymap, reply.map(|_| ())),
                     );
                 }
             }
@@ -622,15 +639,20 @@ fn set_x11_keyboard(
     );
 }
 
-/// Records localed's answer and asks for a draw.
-fn answered(sent: &RefCell<Sent>, dirty: &Notifier, reply: Result<(), glib::Error>) {
+/// Records localed's answer to `keymap` and asks for a draw.
+fn answered(
+    sent: &RefCell<Sent>,
+    dirty: &Notifier,
+    keymap: Keymap,
+    reply: Result<(), glib::Error>,
+) {
     *sent.borrow_mut() = match reply {
-        Ok(()) => Sent::Done,
+        Ok(()) => Sent::Done(keymap),
         Err(mut error) => {
             tracing::error!(%error, "localed refused the system keyboard");
             // The reason alone, without GDBus's "GDBus.Error:<name>: " in front of it.
             gio::DBusError::strip_remote_error(&mut error);
-            Sent::Refused(error.message().to_owned())
+            Sent::Refused(Some(keymap), error.message().to_owned())
         }
     };
     dirty.notify();
@@ -652,7 +674,7 @@ impl Page for Keyboard {
                 self.layouts(ctx, ui, body, &xkb);
                 self.typing(ctx, ui, body, &xkb);
                 if !xkb.layouts.is_empty() {
-                    self.system(ctx, ui, body);
+                    self.system(ctx, ui, body, &xkb);
                 }
             }
             Err(error) => {
