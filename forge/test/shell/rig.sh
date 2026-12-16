@@ -45,7 +45,7 @@
 #   rig.sh shield-e2e       athanor-bar's trust shield against trust_state.py's files and a fake os.athanor.Update1: seal, sheet, Restart to update, Go back, refusals, hostile strings
 #   rig.sh tray-e2e         athanor-bar as the tray host of athanor-shelld (run build-shelld first): items, dbusmenu menu, activation, the refused List, the watcher's restart, memory;
 #                           RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the bar as its unit (run build-compositor first)
-#   rig.sh bar-idle         athanor-bar at rest on two outputs of athanor-sulphur commits at most once a second (#1765; run build-compositor first)
+#   rig.sh bar-idle         athanor-bar and athanor-dock on two outputs of athanor-sulphur, at rest and with a window retitled once a second: the bar commits at most once a clock tick, the dock not at all, and both name the window's button with its title (#1765, #2034; run build-compositor and build-dock first)
 #   rig.sh compositor-e2e   the compositor client against cosmic-comp, and against sway without the COSMIC globals
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit, and checks that a client run as athanor-lock's line keeps the session lock only when it turns non-dumpable after connecting (D42; run build-compositor first)
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
@@ -1500,16 +1500,32 @@ tray-e2e)
     ;;
 bar-idle)
     # #1765: a bar that redraws at every frame callback commits about 60 times a second and
-    # keeps a CPU busy all day. athanor-sulphur counts each client's commits (bar_idle.py).
+    # keeps a CPU busy all day; #2034: a window's new title rebuilt and redrew the bar and the
+    # dock. athanor-sulphur counts each client's commits (bar_idle.py).
     require athanor-sulphur build-compositor
+    require athanor-dock build-dock
     stage_greeter_icons
-    seed_bar "$out/seed-bar-idle" float top visible light
-    RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 \
-        RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-bar-idle RIG_DATA_OVERLAY="$bar_overlay" \
-        RIG_HOLD="python3 /repo/forge/test/shell/bar_idle.py" \
-        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 bar-idle -- \
-        bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
-                 && exec python3 /repo/forge/test/shell/bar_session.py --unit"
+    # Float shows the running entries in the dock, not in the bar, which no change of the
+    # windows draws again; the bar preset shows them in the bar, with no dock. The button of
+    # the client that shows them must follow the title (bar_idle.py's clients). Both presets
+    # run; either failing fails the case.
+    failed=()
+    for preset in float bar; do
+        named=athanor-dock
+        if [ "$preset" = bar ]; then named=athanor-bar; fi
+        seed_bar "$out/seed-bar-idle-$preset" "$preset" top visible light
+        RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 \
+            RIG_SETTLE=8 RIG_CONFIG_SEED="/out/seed-bar-idle-$preset" RIG_DATA_OVERLAY="$bar_overlay" \
+            RIG_HOLD="python3 /repo/forge/test/shell/bar_idle.py $named" \
+            dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "bar-idle-$preset" -- \
+            bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
+                     && exec python3 /repo/forge/test/shell/bar_session.py --unit --window --beside athanor-dock" \
+            || failed+=("$preset")
+    done
+    if [ "${#failed[@]}" -gt 0 ]; then
+        echo "rig.sh bar-idle: FAIL under the preset(s) ${failed[*]}" >&2
+        exit 1
+    fi
     ;;
 compositor-e2e)
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then

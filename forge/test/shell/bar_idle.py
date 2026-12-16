@@ -1,11 +1,22 @@
 #!/usr/bin/python3
-"""bar_idle.py - the bar at rest draws nothing between its sources' changes (#1765).
+"""bar_idle.py <client>... - the bar and the dock draw nothing between their sources' changes
+(#1765, #2034).
 
 Runs as scene.sh's RIG_HOLD under athanor-sulphur, whose log holds a report of every client's
-commits each REPORT_EVERY seconds (`headless.rs`, "frame times"). It waits for the second
-report after its start, whose whole window falls in the hold, and fails if any surface
-committed more than once per second there: the clock, which ticks once a second, is the
-bar's fastest source. A bar that commits at every frame callback shows about 60 a second.
+commits each REPORT_EVERY seconds (`headless.rs`, "frame times"), beside the test window of
+bar_session.py --window and the dock. Two reports are judged, each the second after its phase
+began, so that its whole window falls in the phase:
+
+- at rest (#1765): a bar that commits at every frame callback shows about 60 a second;
+- with the test window retitled once a second (#2034): the title reaches only a button's
+  accessible name and tooltip, so it draws nothing. The window's own surface must commit
+  in that report, or the stimulus did not run.
+
+Each fails if a surface of athanor-bar committed more than once in the report, or one of
+athanor-dock at all: the clock shows the minute, the bar's fastest source, and a report's
+10 s hold at most one of its ticks; the dock shows no time. The bar's processor time over the
+retitles is printed. Last, the test window's button must be named with the last title in the
+accessibility tree of each <client> named, the ones that show running entries (AT-SPI).
 """
 
 import os
@@ -15,14 +26,21 @@ import sys
 import time
 from pathlib import Path
 
+from atspi_check import collect, find_application
+
 # headless.rs, REPORT_EVERY.
 REPORT_SECONDS = 10
-# One commit per clock tick.
-LIMIT = REPORT_SECONDS
+# The commits a surface of each client may make in one report.
+LIMITS = {"athanor-bar": 1, "athanor-dock": 0}
+# The test window commits once per retitle; half of them proves the stimulus ran.
+STIMULUS_MIN = REPORT_SECONDS // 2
+WINDOW = "cc_window.py 1"
+TITLE_FILE = Path("/tmp/cc-window-1.title")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 REPORT = "frame times: outputs drawn"
 COMMITS = "frame times: a client's commits"
 FRAMES = re.compile(r"\bframes=(\d+)")
+PID = re.compile(r"\bpid=Some\((\d+)\)")
 
 
 def reports(text):
@@ -37,48 +55,162 @@ def reports(text):
     return found
 
 
-def busy(report):
-    """The lines of `report` whose surface committed more than LIMIT times."""
-    return [line for line in report if int(FRAMES.search(line).group(1)) > LIMIT]
+def frames(line):
+    return int(FRAMES.search(line).group(1))
 
 
-def main():
-    log = Path("/out") / f"{os.environ['RIG_TAG']}-compositor.log"
+def of(report, pid):
+    """The lines of `report` for the surfaces of the client `pid`."""
+    return [
+        line for line in report if (m := PID.search(line)) and int(m.group(1)) == pid
+    ]
+
+
+def busy(report, limits):
+    """The lines of `report` whose surface committed more than its client's limit; `limits`
+    maps a pid to it."""
+    return [
+        line
+        for pid, limit in limits.items()
+        for line in of(report, pid)
+        if frames(line) > limit
+    ]
+
+
+def pid_of(*pattern):
+    """The pid pgrep finds for `pattern`, or None for none."""
+    found = subprocess.run(
+        ["pgrep", *pattern], capture_output=True, text=True
+    ).stdout.split()
+    return int(found[0]) if found else None
+
+
+def cpu_ticks(pid):
+    """The processor time of `pid` so far, in clock ticks: utime and stime of /proc/<pid>/stat."""
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return int(fields[11]) + int(fields[12])
+
+
+def retitle(number):
+    """Gives the test window the title `retitle-<number>`, which it reads at SIGUSR1."""
+    title = f"retitle-{number}"
+    TITLE_FILE.write_text(title, encoding="utf-8")
+    subprocess.run(["pkill", "-USR1", "-f", WINDOW], check=True)
+    return title
+
+
+def judged(log, tick=lambda: None):
+    """The second report from now, whose whole window falls after this call, calling `tick`
+    once a second while it waits; None past the deadline."""
     start = len(reports(log.read_text(errors="replace")))
-    # The second report from here covers a window that began after the hold did.
     deadline = time.monotonic() + 2 * REPORT_SECONDS + 5
     while len(reports(log.read_text(errors="replace"))) < start + 2:
         if time.monotonic() > deadline:
-            print(
-                f"bar_idle: no two reports in {2 * REPORT_SECONDS + 5} s; see {log}",
-                file=sys.stderr,
-            )
-            return 1
+            return None
+        tick()
         time.sleep(1)
     # The report's lines follow its first one at once.
     time.sleep(1)
-    seen = reports(log.read_text(errors="replace"))
+    return reports(log.read_text(errors="replace"))[start + 1]
+
+
+def named(app_name, suffix, seconds=10):
+    """Whether a node of `app_name`'s accessibility tree has a name ending with `suffix`
+    within `seconds`."""
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    app = find_application(Atspi, app_name)
+    if app is None:
+        print(
+            f"bar_idle: no application named {app_name!r} on the accessibility bus",
+            file=sys.stderr,
+        )
+        return False
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if collect(app, lambda node: (node.get_name() or "").endswith(suffix)):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def judge(phase, report, limits):
+    """Prints `report`'s lines; false when a surface committed past its limit there."""
+    for line in report:
+        print(f"[{phase}] {line}")
+    over = busy(report, limits)
+    for line in over:
+        print(f"bar_idle: {phase}: over the limit: {line}", file=sys.stderr)
+    return not over
+
+
+def main():
+    if not set(sys.argv[1:]) <= set(LIMITS):
+        print(__doc__, file=sys.stderr)
+        return 2
+    log = Path("/out") / f"{os.environ['RIG_TAG']}-compositor.log"
+    pids = {name: pid_of("-x", name) for name in LIMITS}
+    window_pid = pid_of("-f", WINDOW)
+    missing = [name for name, pid in pids.items() if pid is None]
+    if missing or window_pid is None:
+        print(f"bar_idle: not running: {missing or WINDOW}", file=sys.stderr)
+        return 1
+    limits = {pid: LIMITS[name] for name, pid in pids.items()}
+    late = f"bar_idle: no two reports in {2 * REPORT_SECONDS + 5} s; see {log}"
+
+    rest = judged(log)
+    if rest is None:
+        print(late, file=sys.stderr)
+        return 1
     # The bar's first frames prove that the log names commits as this script reads them.
-    if not any(seen):
+    if not any(reports(log.read_text(errors="replace"))):
         print(f"bar_idle: no client's commits in the log; see {log}", file=sys.stderr)
         return 1
-    if subprocess.run(
-        ["pgrep", "-x", "athanor-bar"], stdout=subprocess.DEVNULL
-    ).returncode:
-        print("bar_idle: athanor-bar is not running", file=sys.stderr)
+    ok = judge("at rest", rest, limits)
+
+    titles = []
+
+    def tick():
+        titles.append(retitle(len(titles) + 1))
+
+    bar = pids["athanor-bar"]
+    before, started = cpu_ticks(bar), time.monotonic()
+    report = judged(log, tick)
+    used, seconds = cpu_ticks(bar) - before, time.monotonic() - started
+    if report is None:
+        print(late, file=sys.stderr)
         return 1
-    window = seen[start + 1]
-    for line in window:
-        print(line)
-    over = busy(window)
-    if over:
+    percent = 100 * used / os.sysconf("SC_CLK_TCK") / seconds
+    print(
+        f"bar_idle: athanor-bar used {percent:.2f}% of a processor over {seconds:.1f} s of retitles"
+    )
+    if not any(frames(line) >= STIMULUS_MIN for line in of(report, window_pid)):
         print(
-            f"bar_idle: a surface committed more than {LIMIT} times in {REPORT_SECONDS} s at rest",
+            "bar_idle: the test window did not commit its retitles; the stimulus did not run",
             file=sys.stderr,
         )
         return 1
+    ok &= judge("retitled once a second", report, limits)
+
+    # entries.rs, entry_label: "<app>: <title>" for an entry with one titled window.
+    suffix = f": {titles[-1]}"
+    for app_name in sys.argv[1:]:
+        if named(app_name, suffix):
+            print(f"bar_idle: {app_name} names the window's button with its last title")
+        else:
+            print(
+                f"bar_idle: no node of {app_name} is named '...{suffix}' after the retitles",
+                file=sys.stderr,
+            )
+            ok = False
+    if not ok:
+        return 1
     print(
-        f"bar_idle: at rest, no surface committed more than {LIMIT} times in {REPORT_SECONDS} s"
+        f"bar_idle: in {REPORT_SECONDS} s, at rest and retitled, no surface of the bar committed "
+        f"more than {LIMITS['athanor-bar']} time, nor one of the dock at all"
     )
     return 0
 
