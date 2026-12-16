@@ -817,16 +817,13 @@ capture_control_center() { # capture_control_center <surface>
     done < <(python3 -B "$rig/cases.py" "$1")
 }
 
-# The seed of a Settings case: the keyboard record, so the Accessibility page shows a known
-# repeat (doc_settings.md SE18) and the Keyboard page two layouts (SE15), and a binding of the
-# user's, which the Keyboard page lists first; set after atspi_variant, which writes the seed's
-# appearance.
+# The seed of a Settings case, the configuration tree settings-seed/: the keyboard record, so the
+# Accessibility page shows a known repeat (doc_settings.md SE18) and the Keyboard page two layouts
+# (SE15), and a binding of the user's, which the Keyboard page lists first; set after
+# atspi_variant, which writes the seed's appearance. A tree copied whole, so that only the
+# compositor client's code names the preference store (ADR-0150).
 seed_settings() { # seed_settings <dir>
-    mkdir -p "$1/cosmic/com.system76.CosmicComp/v1" "$1/athanor/sulphur"
-    printf '(rules: "", model: "pc105", layout: "us,de", variant: ",", options: None, repeat_delay: 600, repeat_rate: 25)' \
-        > "$1/cosmic/com.system76.CosmicComp/v1/xkb_config"
-    printf 'schema = 1\n\n[[binding]]\nkeys = "Super+t"\naction = "spawn"\ncommand = "foot"\n' \
-        > "$1/athanor/sulphur/bindings.toml"
+    cp -R "$rig/settings-seed/." "$1/"
 }
 
 # doc_settings.md SE18 and SE25: Settings on a page, opened by Show as the bar and the shell open
