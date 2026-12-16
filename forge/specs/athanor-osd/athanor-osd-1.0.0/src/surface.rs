@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use athanor_osd::dialog::{Answer, DialogView};
 use athanor_osd::i18n::{self, tr, tr_with};
-use athanor_osd::identify::{Change, Identify};
+use athanor_osd::identify::{Change, Identify, Modes};
 use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
@@ -144,6 +144,10 @@ pub struct Osd {
     /// The outputs whose number surface was closed or refused: none opens there again until
     /// the output leaves and comes back, as for the overlay's own surface.
     refused: HashSet<String>,
+    /// The display mode of the same outputs (OD14, F-osd-07), and the keys' core it goes to
+    /// as a notice: only with the compositor client, as the layout and the touchpad.
+    modes: Modes,
+    core: Option<Sender<Compositor>>,
 }
 
 impl Osd {
@@ -210,6 +214,7 @@ impl Osd {
         }
         Osd {
             inputs,
+            core: client.is_some().then_some(compositor),
             client,
             appearance,
             icons: IconTheme::system(ICON_THEME),
@@ -223,6 +228,7 @@ impl Osd {
             identify: Identify::default(),
             numbers: HashMap::new(),
             refused: HashSet::new(),
+            modes: Modes::default(),
         }
     }
 
@@ -291,13 +297,21 @@ impl Osd {
     }
 
     /// The outputs' numbers: the calls, the settled changes of the enabled outputs and the
-    /// timeout (OD19).
+    /// timeout (OD19); and a settled change of their display mode, sent to the keys' core to
+    /// show as a notice (OD14, F-osd-07).
     fn identify_turn(&mut self, shell: &mut Shell, calls: Vec<bool>) {
         let now = Instant::now();
-        let before = self.identify.deadline();
+        let before = [self.identify.deadline(), self.modes.deadline()];
         let outputs: Vec<String> = shell
             .outputs()
             .filter_map(|output| output.name.clone())
+            .collect();
+        let placed = shell
+            .outputs()
+            .filter_map(|output| {
+                let at = output.logical_position.unwrap_or(output.location);
+                output.name.clone().map(|name| (name, at))
+            })
             .collect();
         self.refused.retain(|output| outputs.contains(output));
         for output in &outputs {
@@ -334,10 +348,17 @@ impl Osd {
         for change in changes {
             self.identify(shell, change);
         }
-        if let Some(at) = self.identify.deadline().filter(|at| Some(*at) != before) {
-            // ponytail: a timer per new deadline, never removed; a stale one only turns the
-            // loop once more.
-            glib::timeout_add_local_once(at.saturating_duration_since(now), || {});
+        self.modes.outputs(placed, now);
+        if let Some((core, mode)) = self.core.as_ref().zip(self.modes.tick(now)) {
+            forward(core, Compositor::DisplayMode(mode));
+        }
+        let after = [self.identify.deadline(), self.modes.deadline()];
+        for (at, before) in after.into_iter().zip(before) {
+            if let Some(at) = at.filter(|at| Some(*at) != before) {
+                // ponytail: a timer per new deadline, never removed; a stale one only turns
+                // the loop once more.
+                glib::timeout_add_local_once(at.saturating_duration_since(now), || {});
+            }
         }
     }
 
