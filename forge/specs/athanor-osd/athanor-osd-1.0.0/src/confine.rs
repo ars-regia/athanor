@@ -1,8 +1,9 @@
 //! The overlay's Landlock (doc_osd.md OD12), applied at start while the process has one
 //! thread, before the audio model's thread, the Tokio runtime and any GIO object. Steps 1 to 3
 //! grant what volume, the microphone and the two backlights use; the network and media models
-//! of step 3 need only the buses. Nothing of the COSMIC files is granted, cosmic-comp's
-//! touchpad override included, nor i2c-dev:
+//! of step 3 need only the buses. Of the COSMIC files only the directory of cosmic-comp's
+//! touchpad override is granted, in that compositor's session alone, by the program's start
+//! (OD12, OD17 step 5); i2c-dev is not:
 //!
 //! - read beneath `/usr` and `/etc`: the libraries, the icon themes and fonts of the image,
 //!   fontconfig's configuration, the GSettings schemas, dconf's profile, libpulse's
@@ -13,6 +14,10 @@
 //! - read the user's fonts, icon themes and fontconfig configuration, the dconf database
 //!   GSettings reads for the appearance and the reduced-motion preference (T1), the schema
 //!   directories GLib reads besides `/usr`, and libpulse's `~/.config/pulse` (its cookie);
+//! - read `$XDG_RUNTIME_DIR/pulse`, whose owner and mode libpulse checks, and sets, by opening
+//!   it before it tries the socket inside; denied, it never connects (#2015). A directory
+//!   missing at start is not granted, so the overlay warns and has no sound server until its
+//!   next start;
 //! - write beneath the cache, `$XDG_CACHE_HOME`, which the unit sets to its `CacheDirectory`
 //!   (fontconfig's cache), and beneath `$XDG_RUNTIME_DIR/dconf`, whose shared-memory flag
 //!   dconf's client opens for writing to learn of a change. Each is granted only when it passes
@@ -23,7 +28,7 @@
 //! process, and it would expose the environment of every process of the user.
 //!
 //! Connecting to the Wayland socket, the session bus and the sound server's socket is not a
-//! filesystem access Landlock mediates, so none of the three is granted.
+//! filesystem access Landlock mediates, so none of the three sockets is granted.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -63,6 +68,11 @@ pub fn overlay(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     match dirs::private_dir(&dirs.runtime, "dconf") {
         Ok(dconf) => write.push(dconf),
         Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
+    }
+    let pulse = dirs.runtime.join("pulse");
+    if !pulse.is_dir() {
+        let error = dirs::not_granted(&pulse, std::io::ErrorKind::NotFound.into());
+        tracing::warn!(%error, "libpulse's runtime directory is missing; the volume and microphone keys stay off until the next start");
     }
     Grants::new(write, var)
 }
@@ -132,6 +142,9 @@ impl Grants {
         if let Some(home) = &home {
             read.extend([".fonts", ".icons"].map(|d| home.join(d)));
         }
+        if let Some(runtime) = absolute(&var, "XDG_RUNTIME_DIR") {
+            read.push(runtime.join("pulse"));
+        }
         read.extend(list(&var, "GSETTINGS_SCHEMA_DIR"));
         for dir in data.iter().chain(&data_dirs) {
             read.extend(["fonts", "icons", "glib-2.0/schemas"].map(|d| dir.join(d)));
@@ -169,6 +182,7 @@ mod tests {
             Vec::new(),
             env(&[
                 ("HOME", "/home/u"),
+                ("XDG_RUNTIME_DIR", "/run/user/1000"),
                 ("GSETTINGS_SCHEMA_DIR", "/opt/schemas:relative"),
                 ("XDG_DATA_DIRS", "/usr/share:/var/lib/flatpak/exports/share"),
             ]),
@@ -184,6 +198,7 @@ mod tests {
                 "/home/u/.config/pulse",
                 "/home/u/.fonts",
                 "/home/u/.icons",
+                "/run/user/1000/pulse",
                 "/opt/schemas",
                 "/home/u/.local/share/fonts",
                 "/home/u/.local/share/icons",

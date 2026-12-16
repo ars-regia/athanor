@@ -3,7 +3,7 @@ Description=Athanor control center
 Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_control_center.md
 # Not enabled by the preset (doc_control_center.md, CC2): the session bus starts it through
 # os.athanor.ControlCenter1, which the bar's button and Super+C call.
-After=graphical-session.target athanor-desktop.service athanor-lock.service
+After=graphical-session.target athanor-desktop.service athanor-lock.service athanor-polkit-agent.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
 # The panel counts its own failures (doc_shell.md, SH8); this is only the outer backstop.

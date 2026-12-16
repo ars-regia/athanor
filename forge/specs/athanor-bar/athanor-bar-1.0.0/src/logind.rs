@@ -1,7 +1,10 @@
 //! The calls the power menu makes. Manager calls go to logind on the system bus and allow
 //! interactive authorisation, so polkit can ask. Logging out stops `graphical-session.target`
-//! on the user's systemd, which ends the session and returns to the greeter. Every call has a
-//! timeout: a logind that does not answer leaves the bar running and the action unoffered.
+//! on the user's systemd, which ends the session and returns to the greeter. Log out, restart and
+//! shut down are first asked of athanor-osd, whose dialog then makes the call (doc_osd.md OD18).
+//! Every call has a timeout: a logind that does not answer leaves the bar running and the action
+//! unoffered; an athanor-osd that does not answer may still open its dialog, so the menu does
+//! not ask in its place ([`Asked::Unknown`]).
 
 use crate::power::{self, Action};
 use gio::prelude::*;
@@ -38,6 +41,74 @@ async fn call(
             TIMEOUT_MS,
         )
         .await
+}
+
+const OSD: &str = "os.athanor.Osd1";
+const OSD_PATH: &str = "/os/athanor/Osd1";
+
+/// Opens athanor-osd's dialog for `action`, which asks and then acts (doc_osd.md OD18); the
+/// bus starts athanor-osd when it is down. A refusal, as when its unit is past its start limit
+/// (OD13) or the session is locked (OD18), leaves the asking to the menu; see [`Asked`].
+pub async fn ask_osd(action: Action) -> Asked {
+    let Some(method) = action.osd_method() else {
+        tracing::error!(
+            action = action.id(),
+            "athanor-osd does not ask for this action"
+        );
+        return Asked::Refused;
+    };
+    let answer = call(gio::BusType::Session, OSD, OSD_PATH, OSD, method, None)
+        .await
+        .map(|_| ());
+    let asked = asked(&answer);
+    if let Err(error) = &answer {
+        match asked {
+            Asked::Refused => {
+                tracing::warn!(%error, action = action.id(), "athanor-osd refused the dialog; the menu asks itself");
+            }
+            _ => {
+                tracing::warn!(%error, action = action.id(), "athanor-osd did not answer; its dialog may still open, so the menu does not ask");
+            }
+        }
+    }
+    asked
+}
+
+/// What became of a call that asks athanor-osd for its dialog (doc_bar.md BR3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The dialog is open.
+    Opened,
+    /// athanor-osd refused the call, or the bus could not start it (doc_osd.md OD4, OD13,
+    /// OD18): the dialog is not coming, and the menu asks itself.
+    Refused,
+    /// No answer, or an error that does not say the call was refused: the dialog may still
+    /// open, so the menu closes without asking, lest the person be asked twice.
+    Unknown,
+}
+
+/// The errors by which athanor-osd, or the bus for it, says that the dialog is not coming.
+const REFUSALS: [&str; 4] = [
+    "org.freedesktop.DBus.Error.Failed",
+    "org.freedesktop.DBus.Error.LimitsExceeded",
+    "org.freedesktop.DBus.Error.ServiceUnknown",
+    "org.freedesktop.DBus.Error.NameHasNoOwner",
+];
+/// The prefix of the bus's errors for a service it could not start.
+const SPAWN_ERRORS: &str = "org.freedesktop.DBus.Error.Spawn.";
+
+/// Reads `answer`: only a named refusal is [`Asked::Refused`]; a timeout, `NoReply` or a lost
+/// connection is [`Asked::Unknown`].
+pub fn asked(answer: &Result<(), glib::Error>) -> Asked {
+    let Err(error) = answer else {
+        return Asked::Opened;
+    };
+    match gio::DBusError::remote_error(error) {
+        Some(name) if REFUSALS.contains(&name.as_str()) || name.starts_with(SPAWN_ERRORS) => {
+            Asked::Refused
+        }
+        _ => Asked::Unknown,
+    }
 }
 
 /// Whether logind offers `action`. An error or a malformed answer means it is not.
@@ -108,4 +179,40 @@ pub async fn run(action: Action) -> Result<(), glib::Error> {
         }
     };
     reply.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a refusal that athanor-osd or the bus names brings the menu's own confirmation; a
+    /// silence leaves the dialog to come (doc_bar.md BR3).
+    #[test]
+    fn only_a_named_refusal_brings_the_menus_confirmation() {
+        assert_eq!(asked(&Ok(())), Asked::Opened);
+        for name in [
+            "org.freedesktop.DBus.Error.Failed",
+            "org.freedesktop.DBus.Error.LimitsExceeded",
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "org.freedesktop.DBus.Error.NameHasNoOwner",
+            "org.freedesktop.DBus.Error.Spawn.ChildExited",
+            "org.freedesktop.DBus.Error.Spawn.FailedToSetup",
+        ] {
+            let refused = gio::DBusError::new_for_dbus_error(name, "refused");
+            assert_eq!(asked(&Err(refused)), Asked::Refused, "{name}");
+        }
+        for name in [
+            "org.freedesktop.DBus.Error.NoReply",
+            "org.freedesktop.DBus.Error.Timeout",
+            "org.freedesktop.DBus.Error.Disconnected",
+            "os.athanor.Unknown",
+        ] {
+            let silent = gio::DBusError::new_for_dbus_error(name, "no answer");
+            assert_eq!(asked(&Err(silent)), Asked::Unknown, "{name}");
+        }
+        let timed_out = glib::Error::new(gio::IOErrorEnum::TimedOut, "timed out");
+        assert_eq!(asked(&Err(timed_out)), Asked::Unknown);
+        let closed = glib::Error::new(gio::IOErrorEnum::Closed, "closed");
+        assert_eq!(asked(&Err(closed)), Asked::Unknown);
+    }
 }

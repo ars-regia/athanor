@@ -333,14 +333,14 @@ polkit_grants_agent() {
 }
 # polkitd logs a grant and an agent's registration at info, and the image runs it at notice:
 # the stage raises the level in a /run drop-in, so the grants it counts are in the journal. The
-# restart drops the agent, so cosmic-osd is restarted, and its registration, an info line,
+# restart drops the agent, so athanor-polkit-agent is restarted, and its registration, an info line,
 # proves the level took. polkit_log_restore takes the drop-in back; a reboot would too.
 ACC_POLKIT_DROPIN=/run/systemd/system/polkit.service.d/50-acceptance-log-info.conf
 polkit_restart_agent() {
   local since
   since=$(now_guest)
   guest_ssh "sudo systemctl daemon-reload && sudo systemctl restart polkit.service" || return 1
-  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart cosmic-osd.service || return 1
+  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart athanor-polkit-agent.service || return 1
   for _ in $(seq 30); do
     polkit_grants_agent "$since" && return 0
     sleep 1
@@ -355,7 +355,7 @@ polkit_log_info() {
   [[ $exec == *--log-level=notice* ]] || die "FAIL  polkitd is not started at --log-level=notice: $exec"
   printf '[Service]\nExecStart=\n%s\n' "${exec/--log-level=notice/--log-level=info}" |
     guest_ssh "sudo mkdir -p ${ACC_POLKIT_DROPIN%/*} && sudo tee $ACC_POLKIT_DROPIN > /dev/null"
-  polkit_restart_agent || die "FAIL  cosmic-osd did not register with polkitd at --log-level=info in 30 s"
+  polkit_restart_agent || die "FAIL  athanor-polkit-agent did not register with polkitd at --log-level=info in 30 s"
 }
 polkit_log_restore() {
   local rc=0
@@ -367,7 +367,7 @@ polkit_log_restore() {
   esac
   guest_ssh sudo rm -f "$ACC_POLKIT_DROPIN" || return 1
   guest_ssh "sudo systemctl daemon-reload && sudo systemctl restart polkit.service" || return 1
-  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart cosmic-osd.service
+  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart athanor-polkit-agent.service
 }
 # The shape of the line polkitd logs for a granted prompt, matched by both forms above.
 POLKIT_SAMPLE='Operator of unix-session:c2 successfully authenticated as unix-user:x to gain ONE-SHOT authorization for action os.athanor.update.apply-multi-session for system-bus-name::1.55 [dbus-send] (owned by unix-user:x)'

@@ -1,0 +1,3 @@
+# doc_lock_and_prompts.md, LP11 and LP18 step 5: the session's polkit agent starts with every
+# user's session, in the change that retires cosmic-osd (doc_osd.md OD17 step 5).
+enable athanor-polkit-agent.service

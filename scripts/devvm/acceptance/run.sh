@@ -199,7 +199,8 @@ stage_sessions() { # item 2, the other-session rule of UT6 (ADR-0103 D22, #433);
   # The refusal: the agent goes away, polkitd cancels the pending check and the service gets
   # an answer other than a grant. (Stopping the dbus-send would leave the check pending.)
   since_agent=$(now_guest)
-  guest_ssh pkill -x cosmic-osd
+  # By its full path: the process name is cut to 15 characters.
+  guest_ssh pkill -x -f /usr/bin/athanor-polkit-agent
   call_says Apply os.athanor.Update1.Error.NotAuthorized 30 || die "FAIL  2: the refused prompt did not end as NotAuthorized: $(guest_ssh cat "$(call_out Apply)")"
   deployment_locked || die "FAIL  2: the deployment was unlocked after the prompt was refused"
   [[ $(marker) == v1 ]] || die "FAIL  2: the guest rebooted after the prompt was refused"
@@ -207,14 +208,14 @@ stage_sessions() { # item 2, the other-session rule of UT6 (ADR-0103 D22, #433);
   echo "EVIDENCE  second count: second-count.sh logged: $(tr '\n' ';' <<< "$log")"
   echo "EVIDENCE  second count: polkit-agent-helper@ lines: $(journal_since "$since" 'polkit-agent-helper@*' | head -n 3 | tr '\n' ';')"
   pass "2: and it stays locked, with no reboot, when the prompt is refused"
-  # SIGTERM is a clean exit, which the unit does not restart: bring the agent back.
-  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart cosmic-osd.service
+  # The guard unit restarts the agent (Restart=always); the restart makes sure it is back.
+  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart athanor-polkit-agent.service
   for _ in $(seq 30); do
     polkit_grants_agent "$since_agent" && break
     sleep 1
   done
-  polkit_grants_agent "$since_agent" || die "FAIL  cosmic-osd did not register as the polkit agent again in 30 s"
-  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" is-active --quiet cosmic-osd.service || die "FAIL  cosmic-osd is not active"
+  polkit_grants_agent "$since_agent" || die "FAIL  athanor-polkit-agent did not register as the polkit agent again in 30 s"
+  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" is-active --quiet athanor-polkit-agent.service || die "FAIL  athanor-polkit-agent is not active"
   for m in /usr/bin/bootc /run/acc-bootc-real; do
     guest_ssh "findmnt -n $m; test \$? -eq 1" || die "FAIL  $m is still a mount point: the wrapper of second-count.sh was not removed"
   done

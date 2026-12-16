@@ -377,7 +377,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP11"
-purpose = "The polkit authentication agent, written in Sal, and its guard user unit; installed and not enabled until cosmic-osd's retirement (LP18 step 5)"
+purpose = "The polkit authentication agent, written in Sal, and its guard user unit, enabled by its user preset since cosmic-osd's retirement (LP18 step 5)"
 
 [[component]]
 path = "forge/specs/athanor-recovery"

@@ -15,11 +15,11 @@
 # The idle daemon (doc_session_daemons.md, SD22 step 1): the output power manager for the blank
 # and the overlay layer for its fade.
 /usr/bin/athanor-idle athanor-idle.service zwlr_output_power_manager_v1 zwlr_layer_shell_v1
+# cosmic-greeter's locker and its line left at LP18 step 3 (doc_lock_and_prompts.md);
+# athanor-lock's line below alone is granted the session lock.
+# cosmic-osd's line left at doc_osd.md OD17 step 5, its client name now athanor-osd's.
 # An upstream client no spec of the tree installs and no crate of the tree builds
-# (doc_session.md, SN12): the polkit agent. cosmic-greeter's locker and its line left at
-# LP18 step 3 (doc_lock_and_prompts.md); athanor-lock's line below alone is granted the
-# session lock.
-/usr/bin/cosmic-osd cosmic-osd.service zwlr_layer_shell_v1
+# (doc_session.md, SN12):
 # Settings waits at start-up on cosmic-randr, which waits for this global (#880); the launcher
 # starts Settings and each of its pages in a unit of its own. The line leaves with cosmic-settings.
 /usr/bin/cosmic-randr app-athanor-com.system76.CosmicSettings*@.service zwlr_output_manager_v1
@@ -40,7 +40,7 @@
 # lock's request (LP14).
 /usr/bin/athanor-lock athanor-lock.service ext_session_lock_manager_v1 athanor_keyboard_group_manager_v1 keyboard-group-set
 # The polkit authentication agent (doc_lock_and_prompts.md, LP11; D35): its dialog on the
-# overlay layer, a trusted prompt; installed and not enabled until cosmic-osd's retirement.
+# overlay layer, a trusted prompt.
 /usr/bin/athanor-polkit-agent athanor-polkit-agent.service zwlr_layer_shell_v1 trusted-prompt
 # The word keyboard-group-set grants no global either: a client granted
 # athanor_keyboard_group_manager_v1 switches the layout group with it, and without it only

@@ -971,11 +971,11 @@ mod tests {
     /// the dock lists windows, the launcher lists and captures them, the library and the control
     /// center only draw on the overlay layer; athanor-idle blanks the outputs and draws its fade
     /// (doc_session_daemons.md, SD22). Then the upstream client of doc_session.md revision 4,
-    /// SN12, which no crate of the tree builds: cosmic-osd; then the
+    /// SN12, which no crate of the tree builds: cosmic-randr; then the
     /// window switcher, which lists and activates windows (doc_overview.md, OV26); the overview,
     /// which also captures them and controls and captures the workspaces (OV31, OV32); last the
     /// lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 14] = [
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 13] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1047,7 +1047,6 @@ mod tests {
             "athanor-idle.service",
             &["zwlr_output_power_manager_v1", "zwlr_layer_shell_v1"],
         ),
-        ("cosmic-osd", "cosmic-osd.service", &["zwlr_layer_shell_v1"]),
         (
             "cosmic-randr",
             "app-athanor-com.system76.CosmicSettings*@.service",
