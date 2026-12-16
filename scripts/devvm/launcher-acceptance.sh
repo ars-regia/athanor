@@ -464,8 +464,10 @@ require_patched_compositor() {
     fail "the guest's cosmic-comp is not Athanor's patched build (release $release, sha256 $sha): deploy it, or pass its sha256 in COSMIC_COMP_SHA256"
 }
 
-# The two defects of cosmic-comp 1.8.0 that Athanor's patch fixes (the launcher keeps its layer
-# surfaces mapped and only switches keyboard_interactivity between None and Exclusive).
+# The two defects of cosmic-comp 1.8.0 that Athanor's patch fixes (keyboard focus that does not
+# follow keyboard_interactivity on a mapped layer surface). The launcher now opens its surface at
+# each Show and closes it at the hide (LA5 amended 2026-12-15), so the checks guard the new
+# surface's focus at show and the window's focus after the hide.
 stage_focus() {
     local a=/tmp/athanor-launcher-acceptance-focus
     [[ $(unit is-active) == active ]] || fresh_start
@@ -485,7 +487,7 @@ stage_focus() {
     wait_until 10 has_row "8, Calculation" ||
         fail "compositor defect: with the last window closed, the shown launcher got no keys (cosmic-comp without the layer-surface focus patch): rows '$(rows | section 1 | tr '\n' '|')'"
     close_launcher || fail "the launcher does not close"
-    # Check 2: Escape must give the keyboard back to the window, not leave it on the hidden surface.
+    # Check 2: Escape must give the keyboard back to the window, not leave it on the closed surface.
     start_term acceptance-focus $a
     sleep 3
     open_launcher
@@ -970,7 +972,6 @@ stage_memory() {
 }
 
 HEAD2=/sys/class/drm/card1-Virtual-2/status
-SECOND_OUTPUT=Virtual-2
 
 # The second virtio head: status on or off, then a change uevent, which cosmic-comp needs
 # to see the output come or go (the forced status alone raises none).
@@ -980,19 +981,22 @@ second_head() { # second_head on|off|detect
 launcher_pss() { in_session "awk '/^Pss:/ { print \$2 }' /proc/$(unit show -p MainPID --value)/smaps_rollup"; }
 # The compositor lists exactly N outputs: a removal has been processed.
 outputs_are() { [[ $(in_session "wayland-info | grep -c \"interface: 'wl_output'\"") == "$1" ]]; }
-# The connector the launcher last showed on since $1, from its "shown" line.
-shown_on() { launcher_journal "$1" | sed -n 's/^.*: shown ms=[0-9]* output="\{0,1\}\([^" ]*\).*/\1/p' | tail -n 1; }
-shown_on_is() { [[ $(shown_on "$1") == "$2" ]]; }
+# The screen position "X Y" of the launcher's shown surface, which spans the output the
+# compositor put it on: the origin differs from one output to the next.
+shown_at() { in_session python3 - < "$HERE/launcher_origin.py"; }
+shown_at_is() { [[ $(shown_at) == "$1" ]]; }
+shown_elsewhere_than() { local at; at=$(shown_at); [[ -n $at && $at != "$1" ]]; }
 same_process() { [[ $(unit show -p MainPID --value) == "$1" ]]; }
 
-# An output that comes and goes: the launcher keeps its process, shows on the output of the
-# activated window, and loses the surface of an output that leaves, shown or hidden: the
-# toolkit's driver destroys it when the output goes (output_destroyed). The GTK launcher
-# kept an empty window instead, because cosmic-comp 1.8.0 closed the connection of a client
-# that destroyed a departed output's layer surface; the unchanged MainPID after each removal
-# is what shows that the compositor no longer does.
+# An output that comes and goes: the launcher keeps its process, shows on the compositor's
+# active output (it names none, LA5 amended 2026-12-15), and loses the surface of an output
+# that leaves while it is shown: the toolkit's driver destroys it when the output goes. While
+# hidden there is no surface. The GTK launcher kept an empty window instead, because
+# cosmic-comp 1.8.0 closed the connection of a client that destroyed a departed output's layer
+# surface; the unchanged MainPID after each removal is what shows that the compositor no
+# longer does. The origin of the shown surface stands for its output (shown_at).
 stage_hotplug() {
-    local pid restarts a=/tmp/athanor-launcher-acceptance-window-a pss0 pss1 pss2 pss3 since cycle
+    local pid restarts a=/tmp/athanor-launcher-acceptance-window-a pss0 pss1 pss2 pss3 since cycle first_at
     guest_ssh "test -e $HEAD2" || fail "one head: start the dev VM with GPU_OUTPUTS=2 (devvm.env)"
     fresh_start
     pid=$(unit show -p MainPID --value)
@@ -1007,12 +1011,12 @@ stage_hotplug() {
     # is in the baseline.
     since=$(now)
     open_launcher
-    wait_until 5 eval "[[ -n \$(shown_on $since) ]]" || fail "the shown line names no output: $(launcher_journal "$since" | tail -n 3)"
-    [[ $(shown_on "$since") != "$SECOND_OUTPUT" ]] || fail "the launcher showed on $SECOND_OUTPUT before that output was connected"
+    wait_until 5 eval "[[ -n \$(shown_at) ]]" || fail "the shown launcher has no surface position: $(launcher_journal "$since" | tail -n 3)"
+    first_at=$(shown_at)
     close_launcher || fail "the launcher does not close"
     sleep 5
     pss0=$(launcher_pss)
-    # Two cycles with the launcher hidden: the hidden surface of the output that leaves goes.
+    # Two cycles with the launcher hidden: it has no surface, so nothing is left behind.
     for cycle in 1 2; do
         second_head on
         wait_until 20 outputs_are 2 || fail "cycle $cycle: the compositor does not list the second output"
@@ -1033,10 +1037,9 @@ stage_hotplug() {
     guest_ssh "sudo python3 - 3000" < "$HERE/pointer_move.py"
     start_term acceptance-hotplug-second /tmp/athanor-launcher-acceptance-window-b
     sleep 3
-    since=$(now)
     open_launcher
-    wait_until 5 shown_on_is "$since" "$SECOND_OUTPUT" ||
-        fail "with the window on the second output, the launcher showed on '$(shown_on "$since")', want $SECOND_OUTPUT"
+    wait_until 5 shown_elsewhere_than "$first_at" ||
+        fail "with the pointer and the window on the second output, the launcher showed at '$(shown_at)', the first output's origin '$first_at'"
     [[ $(surfaces) == 1 ]] || fail "with the window on the second output: $(surfaces) launcher surfaces show the panel, want 1"
     "$HERE/screenshot.sh" "$SHOTS/hotplug-second-output.png" > /dev/null
     second_head off
@@ -1044,11 +1047,10 @@ stage_hotplug() {
     wait_until 20 hidden || fail "the launcher is still shown after its output left: $(surfaces) surfaces"
     sleep 2
     same_process "$pid" || fail "MainPID changed from $pid when the shown launcher's output left"
-    # Super shows it again, on the output that is left.
-    since=$(now)
+    # Super opens a new surface, on the output that is left.
     open_launcher
-    wait_until 5 eval "[[ -n \$(shown_on $since) && \$(shown_on $since) != $SECOND_OUTPUT ]]" ||
-        fail "after its output left, the launcher showed on '$(shown_on "$since")'"
+    wait_until 5 shown_at_is "$first_at" ||
+        fail "after its output left, the launcher showed at '$(shown_at)', want '$first_at'"
     close_launcher || fail "the launcher does not close"
     sleep 5
     pss2=$(launcher_pss)
