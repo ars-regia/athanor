@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use athanor_controls::sal::Turn;
 use athanor_sal::{Event, KeyModifiers, Kind, Shortcut, Ui, WidgetId};
 use athanor_settings_core::shortcuts::{
     bindings_from, check_new, check_remove, holder_name, identity, Binding, Combo, Refusal,
@@ -117,6 +118,9 @@ pub struct Keyboard {
     controls: Vec<(WidgetId, Control)>,
     /// The last write refused, shown on its row until the next write succeeds.
     error: Option<(Slot, String)>,
+    /// The control that held the focus at the window's last turn. A write draws the page anew,
+    /// which focuses it again, so the focus and the view stay on its row, the refusal included.
+    focused: Option<Control>,
 }
 
 impl Keyboard {
@@ -133,6 +137,7 @@ impl Keyboard {
             bindings: Vec::new(),
             controls: Vec::new(),
             error: None,
+            focused: None,
         }
     }
 
@@ -607,6 +612,29 @@ impl Page for Keyboard {
             }
         }
         self.shortcuts(ctx, ui, body);
+        let kept = self
+            .focused
+            .take()
+            .and_then(|kept| self.controls.iter().find(|&&(_, control)| control == kept));
+        if let Some(&(id, _)) = kept {
+            // Placed first, so that the focus scrolls it into view.
+            ui.layout();
+            ui.set_focus(Some(id));
+        }
+    }
+
+    fn turn(&mut self, _ctx: &Ctx, ui: &mut Ui) -> Turn {
+        self.focused = ui.focus().and_then(|focus| {
+            self.controls
+                .iter()
+                .find(|&&(id, _)| id == focus)
+                .map(|&(_, control)| control)
+        });
+        Turn::Unchanged
+    }
+
+    fn leave(&mut self) {
+        self.focused = None;
     }
 
     fn event(&mut self, ctx: &Ctx, ui: &mut Ui, event: &Event) {

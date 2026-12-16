@@ -15,7 +15,9 @@ use athanor_settings::info::Info;
 use athanor_settings::pages::keyboard::Keyboard;
 use athanor_settings::pages::{Ctx, Notifier, Page};
 use athanor_settings_core::registry::Registry;
-use athanor_settings_core::shortcuts::{bindings_from, check_new, check_remove, Combo, Refusal};
+use athanor_settings_core::shortcuts::{
+    bindings_from, check_new, check_remove, holder_name, Combo, Refusal,
+};
 use athanor_style::appearance::Appearance;
 use athanor_sulphur_client::keyboard::{self, XkbLayouts};
 use athanor_sulphur_client::shortcuts::{self, Origin};
@@ -491,6 +493,61 @@ fn shortcuts_are_reassigned_and_removed_through_the_client() {
     let back = on("Super+q").expect("the default returns");
     assert_eq!(back.action(), "close");
     assert!(matches!(back.origin, Origin::Default));
+}
+
+/// A write draws the page anew, and the focus stays on the control that made it, which keeps
+/// the view on its row and the refusal shown there; a page the window left and shows again
+/// takes no focus.
+#[test]
+fn a_page_drawn_anew_keeps_the_focus_on_the_control_used() {
+    let (_serial, config) = session();
+    let window = Window::new();
+    seed_bindings(
+        &config,
+        &std::fs::read_to_string(FIXTURE).expect("the fixture"),
+    );
+    let store = Store::at(config.join(store::RELATIVE));
+    let mut page = Keyboard::new(None);
+    let mut ui = Ui::new("Settings", window.look.theme.clone(), false);
+    let column = ui.add(Ui::ROOT, Kind::Column);
+    let draw = |page: &mut Keyboard, ui: &mut Ui| {
+        ui.remove_children(column);
+        page.draw(&window.ctx(), ui, column);
+        ui.layout();
+    };
+    let capture = |ui: &Ui| {
+        ui.focus()
+            .filter(|&focus| matches!(ui.widget(focus).kind, Kind::Shortcut(_)))
+            .and_then(|focus| ui.description(focus).map(str::to_owned))
+    };
+    draw(&mut page, &mut ui);
+    let listing = shortcuts::list(&store).expect("lists").bindings;
+    let at = listing
+        .iter()
+        .position(|listed| listed.keys() == "Super+t")
+        .expect("Super+t is listed");
+    let name = Some(holder_name(&listing[at]));
+    let used = widgets(&ui)
+        .into_iter()
+        .find(|&id| {
+            matches!(ui.widget(id).kind, Kind::Shortcut(_))
+                && ui.description(id) == name.as_deref()
+        })
+        .expect("Super+t's capture");
+    ui.set_focus(Some(used));
+    assert_eq!(capture(&ui), name);
+
+    page.turn(&window.ctx(), &mut ui);
+    page.assign(&window.ctx(), at, &super_("space", |_| {}));
+    assert!(window.dirty.take(), "the refusal draws the page again");
+    draw(&mut page, &mut ui);
+    assert_eq!(capture(&ui), name);
+    assert!(has_label(&ui, |text| text.contains("is used by")));
+
+    page.turn(&window.ctx(), &mut ui);
+    page.leave();
+    draw(&mut page, &mut ui);
+    assert_eq!(capture(&ui), None, "a page shown again takes no focus");
 }
 
 #[test]

@@ -261,6 +261,7 @@ impl Settings {
     /// Shows `target` and writes it as the current target (SE5), once its page has drawn: a
     /// page that aborts while it draws is not reopened at every restart.
     fn navigate(&mut self, ui: &mut Ui, target: Target) {
+        self.on_page(|page, _| page.leave());
         self.current = target;
         self.draw_page(ui);
         if let Some(dir) = &self.state_dir {

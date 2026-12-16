@@ -84,6 +84,9 @@ pub trait Page {
     fn turn(&mut self, _ctx: &Ctx, _ui: &mut Ui) -> Turn {
         Turn::Unchanged
     }
+    /// The window leaves the page, for another or for the same one shown again: what the page
+    /// keeps for its next draw of the same view goes.
+    fn leave(&mut self) {}
 }
 
 /// A page of this build: its id in the registry (SE4) and how it is made.
