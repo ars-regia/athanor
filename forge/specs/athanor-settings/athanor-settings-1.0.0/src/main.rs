@@ -442,4 +442,61 @@ mod tests {
         assert!(keyboard_grant(Some(dir)).is_empty(), "a link is not granted");
         fs::remove_dir_all(&home).expect("remove the test home");
     }
+
+    /// SE6's grant against the client's own writer, with Landlock as `main` applies it: a layout
+    /// write replaces `xkb_config`, and nothing else beneath the `cosmic` directory is written.
+    /// The only test of this binary that sets `XDG_CONFIG_HOME`, which the writer reads.
+    #[test]
+    fn a_confined_layout_write_succeeds_and_nothing_beside_it() {
+        use athanor_sulphur_client::keyboard::{Layout, XkbLayouts};
+
+        let home = env::temp_dir().join(format!(
+            "athanor-settings-confined-keyboard-{}",
+            std::process::id()
+        ));
+        let _stale = fs::remove_dir_all(&home);
+        let config = home.join("config");
+        env::set_var("XDG_CONFIG_HOME", &config);
+        let dir = keyboard::dir().expect("a configuration home");
+        assert!(dir.starts_with(config.join("cosmic")), "{dir:?}");
+        fs::create_dir_all(&dir).expect("the keyboard directory");
+        let component = dir.parent().expect("the component").to_owned();
+        let cosmic = config.join("cosmic");
+        std::thread::spawn(move || {
+            let replace = keyboard_grant(keyboard::dir());
+            assert_eq!(replace.len(), 1, "the directory is granted");
+            sandbox::restrict_writes_and_replace(&[], &[], &replace)
+                .expect("Landlock must be enforced, not skipped");
+            let layouts = |names: &[&str]| XkbLayouts {
+                layouts: names
+                    .iter()
+                    .map(|name| Layout {
+                        layout: (*name).to_owned(),
+                        variant: String::new(),
+                    })
+                    .collect(),
+                ..XkbLayouts::default()
+            };
+            keyboard::write(&layouts(&["us"])).expect("the first write creates the record");
+            keyboard::write(&layouts(&["us", "de"])).expect("the next replaces it");
+            assert_eq!(
+                keyboard::read().expect("read").layouts,
+                layouts(&["us", "de"]).layouts
+            );
+            let denied = |result: io::Result<()>, what: &str| {
+                assert_eq!(
+                    result.expect_err(what).kind(),
+                    io::ErrorKind::PermissionDenied,
+                    "{what}"
+                );
+            };
+            denied(fs::write(cosmic.join("file"), b"x"), "beside the component");
+            denied(fs::write(component.join("file"), b"x"), "in the component");
+            denied(fs::create_dir(component.join("v2")), "another version");
+            denied(fs::create_dir(dir.join("sub")), "beneath the directory");
+        })
+        .join()
+        .expect("the confined thread");
+        fs::remove_dir_all(&home).expect("remove the test home");
+    }
 }

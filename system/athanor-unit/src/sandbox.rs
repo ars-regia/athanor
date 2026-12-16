@@ -236,7 +236,7 @@ mod tests {
             "athanor-unit-landlock-replace-{}",
             std::process::id()
         ));
-        let (replace, sibling) = (base.join("replace"), base.join("sibling"));
+        let (replace, sibling, parent) = (base.join("replace"), base.join("sibling"), base.join("new"));
         for dir in [&replace, &sibling] {
             std::fs::create_dir_all(dir).expect("mkdir");
             std::fs::write(dir.join("file"), b"old").expect("write");
@@ -283,7 +283,7 @@ mod tests {
                 "nothing renamed in from another directory",
             );
             denied(std::fs::write(sibling.join("new"), b"x"), "no write beside it");
-            denied(std::fs::write(base.join("new"), b"x"), "no write in its parent");
+            denied(std::fs::write(parent, b"x"), "no write in its parent");
         })
         .join()
         .expect("sandboxed thread");
