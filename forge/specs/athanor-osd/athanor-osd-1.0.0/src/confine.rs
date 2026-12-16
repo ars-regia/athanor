@@ -14,6 +14,8 @@
 //! - read the user's fonts, icon themes and fontconfig configuration, the dconf database
 //!   GSettings reads for the appearance and the reduced-motion preference (T1), the schema
 //!   directories GLib reads besides `/usr`, and libpulse's `~/.config/pulse` (its cookie);
+//! - read `$XDG_RUNTIME_DIR/pulse`, whose owner and mode libpulse checks by opening it before
+//!   it tries the socket inside; denied, it never connects (#2015);
 //! - write beneath the cache, `$XDG_CACHE_HOME`, which the unit sets to its `CacheDirectory`
 //!   (fontconfig's cache), and beneath `$XDG_RUNTIME_DIR/dconf`, whose shared-memory flag
 //!   dconf's client opens for writing to learn of a change. Each is granted only when it passes
@@ -24,7 +26,7 @@
 //! process, and it would expose the environment of every process of the user.
 //!
 //! Connecting to the Wayland socket, the session bus and the sound server's socket is not a
-//! filesystem access Landlock mediates, so none of the three is granted.
+//! filesystem access Landlock mediates, so none of the three sockets is granted.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -133,6 +135,9 @@ impl Grants {
         if let Some(home) = &home {
             read.extend([".fonts", ".icons"].map(|d| home.join(d)));
         }
+        if let Some(runtime) = absolute(&var, "XDG_RUNTIME_DIR") {
+            read.push(runtime.join("pulse"));
+        }
         read.extend(list(&var, "GSETTINGS_SCHEMA_DIR"));
         for dir in data.iter().chain(&data_dirs) {
             read.extend(["fonts", "icons", "glib-2.0/schemas"].map(|d| dir.join(d)));
@@ -170,6 +175,7 @@ mod tests {
             Vec::new(),
             env(&[
                 ("HOME", "/home/u"),
+                ("XDG_RUNTIME_DIR", "/run/user/1000"),
                 ("GSETTINGS_SCHEMA_DIR", "/opt/schemas:relative"),
                 ("XDG_DATA_DIRS", "/usr/share:/var/lib/flatpak/exports/share"),
             ]),
@@ -185,6 +191,7 @@ mod tests {
                 "/home/u/.config/pulse",
                 "/home/u/.fonts",
                 "/home/u/.icons",
+                "/run/user/1000/pulse",
                 "/opt/schemas",
                 "/home/u/.local/share/fonts",
                 "/home/u/.local/share/icons",
