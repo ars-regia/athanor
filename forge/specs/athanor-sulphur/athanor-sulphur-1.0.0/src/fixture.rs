@@ -3162,7 +3162,7 @@ impl Local {
                 .dispatch(Some(Duration::from_millis(5)), &mut run.state)
                 .expect("dispatch");
             // As `main`'s loop does after every dispatch.
-            run.state.refresh_idle_inhibit();
+            crate::after_dispatch(&mut run.state);
         }
     }
 

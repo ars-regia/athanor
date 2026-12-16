@@ -54,7 +54,7 @@ fn pump(
         run.event_loop
             .dispatch(Some(Duration::from_millis(5)), &mut run.state)
             .expect("dispatch");
-        run.state.refresh_idle_inhibit();
+        crate::after_dispatch(&mut run.state);
     }
 }
 
