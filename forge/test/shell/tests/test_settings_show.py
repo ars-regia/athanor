@@ -36,3 +36,37 @@ class ParseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Node:
+    """An accessible of a fake tree: a role, a name and children."""
+
+    def __init__(self, role, name, *kids):
+        self.role, self.name, self.kids = role, name, kids
+
+    def get_role_name(self):
+        return self.role
+
+    def get_name(self):
+        return self.name
+
+    def get_child_count(self):
+        return len(self.kids)
+
+    def get_child_at_index(self, index):
+        return self.kids[index]
+
+
+class RefusalTest(unittest.TestCase):
+    def test_the_refusal_is_found_in_every_catalog_of_the_cases(self):
+        for text in (
+            "Super+j is used by Focus down",
+            "Super+j wird von Focus down verwendet",
+            "‮Super+j is used by Focus down‬",
+        ):
+            page = Node("frame", "Settings", Node("button", "Super+j"), Node("label", text))
+            self.assertEqual(settings_show.named(page, settings_show.REFUSAL).name, text)
+
+    def test_the_binding_s_own_keys_are_no_refusal(self):
+        page = Node("frame", "Settings", Node("button", "Super+j"), Node("label", "Focus down"))
+        self.assertIsNone(settings_show.named(page, settings_show.REFUSAL))

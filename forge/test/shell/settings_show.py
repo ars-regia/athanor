@@ -28,7 +28,9 @@ PATH = "/os/athanor/Settings1"
 DRAW = 3.0
 # The first shortcut of the Keyboard page, the user's, named by its keys while it does not record.
 CAPTURE = ("button", "Super+t")
-REFUSAL = "Super+j is used by"
+# The refusal of Super+J on its row: every catalog, en, the rig's de and the pseudo-RTL one, puts the
+# keys first and translates the rest, so the keys and the space after them name it in all three.
+REFUSAL = "Super+j "
 STEPS = ("recording", "refused")
 TIMEOUT = 10
 
@@ -77,12 +79,12 @@ def show(page):
 
 def named(node, wanted):
     """The first descendant of `node` whose role and name are `wanted`, or whose name starts with
-    the string `wanted`."""
+    the string `wanted`, past the RIGHT-TO-LEFT OVERRIDE of the pseudo-RTL catalog."""
     from atspi_check import children
 
     for child in children(node):
         role_name = (child.get_role_name(), child.get_name())
-        if role_name == wanted or (isinstance(wanted, str) and role_name[1].startswith(wanted)):
+        if role_name == wanted or (isinstance(wanted, str) and role_name[1].lstrip("\u202e").startswith(wanted)):
             return child
         if (found := named(child, wanted)) is not None:
             return found
