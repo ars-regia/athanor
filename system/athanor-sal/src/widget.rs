@@ -3550,6 +3550,16 @@ impl Ui {
                     dragging: false,
                 });
                 self.set_focus(id.or(self.focus));
+                // A click shows no ring, on the control the keyboard's was on too; a field's
+                // shows however it took the focus, one the keyboard's enter focused quietly
+                // included (AX8's `:focus-visible`, #2008).
+                let field = |id: &WidgetId| {
+                    let kind = self.widgets.get(*id).map(|w| &w.kind);
+                    matches!(kind, Some(Kind::Field(_) | Kind::TextArea(_)))
+                };
+                if let Some(id) = id.filter(|id| self.focus == Some(*id)) {
+                    self.quiet_focus = (!field(&id)).then_some(id);
+                }
                 if id.is_none() && self.outside_children(x, y) {
                     return Some(Event::PressedOutside);
                 }

@@ -177,6 +177,45 @@ mod tests {
         layouts
     }
 
+    /// #2008: the keyboard's enter reads Mod1, not the Alt keys: Ctrl with Meta, which xkb's
+    /// `altwin:meta_alt` puts in Mod1, is Ctrl+Alt+Tab's chord and shows the ring at once; Meta
+    /// alone, or Ctrl with Super, is not.
+    #[test]
+    fn ctrl_with_meta_in_mod1_is_the_focus_cycles_chord() {
+        let text = r#"xkb_keymap {
+    xkb_keycodes "test" { minimum = 8; maximum = 255; <LCTL> = 37; <RWIN> = 134; <LWIN> = 133; };
+    xkb_types "test" {
+        type "ONE_LEVEL" { modifiers = none; level_name[Level1] = "Any"; };
+    };
+    xkb_compat "test" {
+        interpret Any+AnyOf(all) { action = SetMods(modifiers = modMapMods, clearLocks); };
+    };
+    xkb_symbols "test" {
+        key <LCTL> { [ Control_L ] };
+        key <RWIN> { [ Super_R ] };
+        key <LWIN> { [ Meta_L ] };
+        modifier_map Control { <LCTL> };
+        modifier_map Mod1 { <LWIN> };
+        modifier_map Mod4 { <RWIN> };
+    };
+};"#;
+        let mut layouts = Layouts::default();
+        layouts.keymap(text);
+        let Some(keymap) = layouts.keymap.as_ref() else {
+            panic!("the keymap compiles");
+        };
+        let held = |keys: &[u32]| {
+            let mut state = xkb::State::new(keymap);
+            for &key in keys {
+                state.update_key(xkb::Keycode::new(key), xkb::KeyDirection::Down);
+            }
+            layouts.split([state.serialize_mods(xkb::STATE_MODS_DEPRESSED), 0, 0])
+        };
+        assert!(super::super::navigates(&held(&[37, 133])), "Ctrl and Meta");
+        assert!(!super::super::navigates(&held(&[133])), "Meta alone");
+        assert!(!super::super::navigates(&held(&[37, 134])), "Ctrl and Super");
+    }
+
     /// #1504: a shortcut names its key by the first layout that gives it a Latin character,
     /// whichever layout is active: with Russian active after US, the key that types `ф` is `a`;
     /// with Russian first, the US layout after it names it; a key no layout gives one for has

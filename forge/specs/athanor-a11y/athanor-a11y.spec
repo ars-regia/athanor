@@ -14,8 +14,9 @@ Requires:       orca gsettings-desktop-schemas dconf
 %description
 Starts and stops Orca as org.gnome.desktop.a11y.applications screen-reader-enabled says
 (doc_accessibility.md, AX3): athanor-a11y watch runs as a user unit of the session, enabled for
-every user by a user preset, and athanor-a11y toggle screen-reader flips the key. Orca's own
-unit gets a drop-in that confines it without giving it a user namespace (AX4).
+every user by a user preset, and athanor-a11y toggle screen-reader flips the key, except that it
+leaves the key on while Orca's start job is pending. Orca's own unit gets a drop-in that
+confines it without giving it a user namespace (AX4).
 
 %prep
 

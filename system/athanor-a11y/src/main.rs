@@ -5,10 +5,14 @@
 //! changes, and calls the user manager from a Tokio thread of its own.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use athanor_a11y::cli::{self, Command};
 use athanor_a11y::{toggle, watch};
 use athanor_unit::journal;
+
+/// How long the toggle waits for the user manager's jobs before it flips the key without them.
+const JOBS: Duration = Duration::from_secs(1);
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
@@ -33,9 +37,16 @@ fn main() -> ExitCode {
         }
     };
     match command {
-        Command::ToggleScreenReader => match toggle::flip(&settings) {
-            Ok(on) => {
+        Command::ToggleScreenReader => match toggle::flip(&settings, orca_starting) {
+            Ok(Some(on)) => {
                 tracing::info!(on, "the screen reader's key flipped");
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                tracing::info!(
+                    unit = watch::ORCA,
+                    "the screen reader is still starting: the toggle is ignored"
+                );
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -44,6 +55,25 @@ fn main() -> ExitCode {
             }
         },
         Command::Watch => run_watch(&settings),
+    }
+}
+
+/// Whether the user manager on the session bus holds a start job of Orca, within `JOBS`
+/// (`toggle::starting_within`). Without a runtime to ask it in, the key flips.
+fn orca_starting() -> bool {
+    let jobs = async {
+        let session = zbus::Connection::session().await?;
+        watch::jobs(&session).await
+    };
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(toggle::starting_within(jobs, JOBS)),
+        Err(error) => {
+            tracing::warn!(%error, "no Tokio runtime to read the jobs in; the key flips");
+            false
+        }
     }
 }
 

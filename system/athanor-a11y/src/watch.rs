@@ -15,6 +15,17 @@ pub const ORCA: &str = "orca.service";
 /// A start replaces a pending stop and a stop a pending start, so the last change wins.
 const MODE: &str = "replace";
 
+/// A job of the user manager as `ListJobs` lists it: its id, unit, type and state, and the
+/// paths of the job and the unit.
+pub type Job = (
+    u32,
+    String,
+    String,
+    String,
+    OwnedObjectPath,
+    OwnedObjectPath,
+);
+
 #[zbus::proxy(
     interface = "org.freedesktop.systemd1.Manager",
     default_service = "org.freedesktop.systemd1",
@@ -23,6 +34,17 @@ const MODE: &str = "replace";
 trait Manager {
     fn start_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
     fn stop_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
+    fn list_jobs(&self) -> zbus::Result<Vec<Job>>;
+}
+
+/// The jobs the user manager on `connection` holds now.
+pub async fn jobs(connection: &zbus::Connection) -> zbus::Result<Vec<Job>> {
+    ManagerProxy::builder(connection)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?
+        .list_jobs()
+        .await
 }
 
 /// The key on `settings` now and at every change, which `settings`' main context reports.
@@ -103,9 +125,9 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use tokio::sync::Semaphore;
 
@@ -197,11 +219,13 @@ mod tests {
     }
 
     /// The user manager's two calls, each recorded as it arrives. A start waits for a permit
-    /// of `starting` when there is one; every call is refused when `refuse` is set.
+    /// of `starting` when there is one, and `ListJobs` lists its start job while it waits;
+    /// every call is refused when `refuse` is set.
     struct FakeManager {
         calls: Calls,
         starting: Option<Arc<Semaphore>>,
         refuse: bool,
+        pending: AtomicBool,
     }
 
     impl FakeManager {
@@ -225,9 +249,20 @@ mod tests {
         async fn start_unit(&self, name: String, mode: String) -> Result<OwnedObjectPath, Refusal> {
             self.record("StartUnit", name, mode);
             if let Some(starting) = &self.starting {
+                self.pending.store(true, Ordering::SeqCst);
                 starting.acquire().await.expect("open").forget();
+                self.pending.store(false, Ordering::SeqCst);
             }
             self.answer()
+        }
+
+        async fn list_jobs(&self) -> Vec<Job> {
+            let path =
+                OwnedObjectPath::try_from("/org/freedesktop/systemd1/job/1").expect("a path");
+            let unit = OwnedObjectPath::try_from("/org/freedesktop/systemd1/unit/orca_2eservice")
+                .expect("a path");
+            let start = (1, ORCA.into(), "start".into(), "running".into(), path, unit);
+            Vec::from_iter(self.pending.load(Ordering::SeqCst).then_some(start))
         }
 
         async fn stop_unit(&self, name: String, mode: String) -> Result<OwnedObjectPath, Refusal> {
@@ -260,6 +295,16 @@ mod tests {
         }
     }
 
+    /// A user manager that never answers `ListJobs`.
+    struct SilentManager;
+
+    #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+    impl SilentManager {
+        async fn list_jobs(&self) -> Vec<Job> {
+            std::future::pending().await
+        }
+    }
+
     /// A bus with the fake user manager on it and a client connection.
     struct Session {
         bus: Bus,
@@ -274,6 +319,7 @@ mod tests {
             calls: calls.clone(),
             starting,
             refuse,
+            pending: AtomicBool::new(false),
         };
         serve(manager, calls).await
     }
@@ -314,6 +360,11 @@ mod tests {
     /// Sets the key and lets the main context report the change.
     fn set(key: &gio::Settings, on: bool) {
         key.set_boolean(KEY, on).expect("writable");
+        report();
+    }
+
+    /// Lets the main context report the changes of the key made so far.
+    fn report() {
         let context = glib::MainContext::ref_thread_default();
         while context.iteration(false) {}
     }
@@ -398,6 +449,48 @@ mod tests {
                 names(&calls(&session.calls, 2).await),
                 ["StartUnit", "StopUnit"],
                 "the changes made while a call runs end in one call for the last state"
+            );
+        });
+    }
+
+    #[test]
+    fn a_toggle_while_orca_starts_queues_no_stop() {
+        run(|| async {
+            let starting = Arc::new(Semaphore::new(0));
+            let session = session(Some(starting.clone()), false).await;
+            let key = testing::key(false);
+            let _watch = watching(&session, &key);
+            calls(&session.calls, 1).await;
+            set(&key, true);
+            calls(&session.calls, 2).await;
+            // Orca's start job is pending: the second press is ignored.
+            let pending = crate::toggle::starting(&jobs(&session.client).await.expect("the jobs"));
+            assert_eq!(
+                crate::toggle::flip(&key, || pending).expect("no write"),
+                None
+            );
+            report();
+            assert!(key.boolean(KEY));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(
+                names(&calls(&session.calls, 2).await),
+                ["StopUnit", "StartUnit"],
+                "a toggle during the start job queued a stop"
+            );
+            // Once the start has completed, the toggle stops Orca.
+            starting.add_permits(1);
+            while crate::toggle::starting(&jobs(&session.client).await.expect("the jobs")) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let pending = crate::toggle::starting(&jobs(&session.client).await.expect("the jobs"));
+            assert_eq!(
+                crate::toggle::flip(&key, || pending).expect("written"),
+                Some(false)
+            );
+            report();
+            assert_eq!(
+                names(&calls(&session.calls, 3).await),
+                ["StopUnit", "StartUnit", "StopUnit"]
             );
         });
     }
@@ -493,6 +586,60 @@ mod tests {
                 .await
                 .expect_err("a reply of the wrong type");
             assert!(!lost(&odd), "{odd}");
+        });
+    }
+
+    #[test]
+    fn a_manager_that_never_lists_its_jobs_lets_the_toggle_flip_after_the_limit() {
+        run(|| async {
+            let session = serve(SilentManager, Calls::default()).await;
+            let limit = Duration::from_millis(200);
+            let asked = Instant::now();
+            let starting = crate::toggle::starting_within(jobs(&session.client), limit).await;
+            let took = asked.elapsed();
+            assert!(!starting, "a silent user manager held the toggle back");
+            assert!(took >= limit, "answered in {took:?}, before the limit");
+            assert!(
+                took < limit * 5,
+                "answered in {took:?}, long after the limit"
+            );
+        });
+    }
+
+    #[test]
+    fn a_manager_that_refuses_to_list_its_jobs_lets_the_toggle_flip() {
+        run(|| async {
+            // OddManager has no ListJobs: the call fails with UnknownMethod.
+            let session = serve(
+                OddManager {
+                    calls: Calls::default(),
+                },
+                Calls::default(),
+            )
+            .await;
+            let limit = Duration::from_secs(5);
+            let asked = Instant::now();
+            let starting = crate::toggle::starting_within(jobs(&session.client), limit).await;
+            let took = asked.elapsed();
+            assert!(!starting, "a failing user manager held the toggle back");
+            assert!(
+                took < limit,
+                "a failure took {took:?}, as long as the limit"
+            );
+        });
+    }
+
+    #[test]
+    fn a_listed_start_job_of_orca_holds_the_toggle_back() {
+        run(|| async {
+            let starting = Arc::new(Semaphore::new(0));
+            let session = session(Some(starting.clone()), false).await;
+            let client = ManagerProxy::new(&session.client).await.expect("a proxy");
+            let start = tokio::spawn(async move { client.start_unit(ORCA, MODE).await });
+            calls(&session.calls, 1).await;
+            assert!(crate::toggle::starting_within(jobs(&session.client), WAIT).await);
+            starting.add_permits(1);
+            start.await.expect("the start task").expect("started");
         });
     }
 
