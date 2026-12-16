@@ -411,6 +411,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
    - `athanor-ime.service` and its sandbox.
    - The environment of LN11.
    - `athanor-ibus` and the bar's engine display.
+   - *Amended on 2026-12-15 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-15):* the lock's run with an input method, moved here from `doc_lock_and_prompts.md` section 5 item 11 and LP17: on Sulphur, with ibus holding its keyboard grab as LN11 configures it, the session locks with `athanor-lock`; a known string typed at the lock reaches the lock's field and unlocks, and ibus receives no key from the lock until after unlock. It runs in CI with LP17's test input-method client and on the reference laptop with ibus.
    - The Chromium override in Software.
 6. **The font case and the rest of the rig cases of LN17,** then the acceptance of section 5 signed by the maintainer.
 
