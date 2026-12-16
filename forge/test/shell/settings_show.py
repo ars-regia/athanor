@@ -91,6 +91,19 @@ def named(node, wanted):
     return None
 
 
+def shown(app, wanted):
+    """Whether `named(app, wanted)` finds a node. The refusal draws the page anew: a node that
+    vanished during the walk is a tree in change, not shown yet, and the next poll walks it again."""
+    from atspi_check import vanished
+
+    try:
+        return named(app, wanted) is not None
+    except Exception as err:
+        if not vanished(err):
+            raise
+        return False
+
+
 def drive(step):
     """Takes the open page to `step`; returns why it failed, or None."""
     import gi
@@ -115,7 +128,7 @@ def drive(step):
         typed = subprocess.run([*wtype(), "-M", "logo", "-k", "j", "-m", "logo"], check=False)
         if typed.returncode != 0:
             return "wtype failed on Super+J"
-        if not pump(GLib, TIMEOUT, lambda: named(app, REFUSAL) is not None):
+        if not pump(GLib, TIMEOUT, lambda: shown(app, REFUSAL)):
             return f"no {REFUSAL!r} on the page after Super+J"
     time.sleep(DRAW / 3)
     return None
