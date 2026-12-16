@@ -10,12 +10,9 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 athanor-unit = { path = "../athanor-unit" }
 gio = { workspace = true }
 glib = { workspace = true }
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing = { workspace = true }
 zbus = { workspace = true }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
 
 [lints]
 workspace = true
