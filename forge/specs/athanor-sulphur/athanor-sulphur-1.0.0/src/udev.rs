@@ -53,8 +53,8 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, RegistrationToken};
 use smithay::reexports::drm::control::atomic::AtomicModeReq;
 use smithay::reexports::drm::control::{
-    connector, crtc, plane, property, AtomicCommitFlags, Device as ControlDevice, ModeTypeFlags,
-    ResourceHandle,
+    connector, crtc, from_u32, plane, property, AtomicCommitFlags, Device as ControlDevice,
+    ModeTypeFlags, ResourceHandle,
 };
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::input::event::gesture::{
@@ -995,11 +995,8 @@ impl State {
         }
         let mut bound = Vec::new();
         for &handle in resources.connectors() {
-            let info = device.get_connector(handle, false).map_err(read)?;
-            if let Some(encoder) = info.current_encoder() {
-                if let Some(crtc) = device.get_encoder(encoder).map_err(read)?.crtc() {
-                    bound.push((handle, crtc));
-                }
+            if let Some(crtc) = bound_crtc(device, handle).map_err(read)? {
+                bound.push((handle, crtc));
             }
         }
         let mut attached = Vec::new();
@@ -1875,8 +1872,7 @@ fn stays_lit(shown: Option<Timing>, active: bool, bound: bool, wanted: Timing) -
 }
 
 /// `stays_lit` for the monitor of `connector` on `crtc` in `mode`, read before its first commit.
-/// The answer is only logged: a CRTC, a property or an encoder that cannot be read counts as
-/// dark.
+/// The answer is only logged: a CRTC or a property that cannot be read counts as dark.
 fn lit_in(
     device: &impl ControlDevice,
     connector: &connector::Info,
@@ -1885,10 +1881,7 @@ fn lit_in(
 ) -> bool {
     let shown = device.get_crtc(crtc).ok().and_then(|info| info.mode());
     let active = property_of(device, crtc, c"ACTIVE").is_ok_and(|(_, raw)| raw == 1);
-    let encoder = connector
-        .current_encoder()
-        .and_then(|encoder| device.get_encoder(encoder).ok());
-    let bound = encoder.and_then(|encoder| encoder.crtc()) == Some(crtc);
+    let bound = bound_crtc(device, connector.handle()).is_ok_and(|bound| bound == Some(crtc));
     stays_lit(shown.as_ref().map(timing), active, bound, timing(mode))
 }
 
@@ -1913,6 +1906,20 @@ fn property_of<T: ResourceHandle>(
     Err(unreadable.unwrap_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, format!("no property {name:?}"))
     }))
+}
+
+/// The CRTC `connector` is bound to, `None` when unbound, read from its `CRTC_ID` property as
+/// Smithay's atomic surface reads it, so a connector bound with no encoder counts. An atomic
+/// property: a legacy device has none.
+fn bound_crtc(
+    device: &impl ControlDevice,
+    connector: connector::Handle,
+) -> std::io::Result<Option<crtc::Handle>> {
+    let (_, raw) = property_of(device, connector, c"CRTC_ID")?;
+    let raw = u32::try_from(raw).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "a CRTC_ID beyond an object id")
+    })?;
+    Ok(from_u32(raw))
 }
 
 /// What the greeter may have left lit that no output drives (`State::turn_off_leftovers`).
