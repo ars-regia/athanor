@@ -18,8 +18,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
-    Align, Application, Error, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions,
-    Priority, Rgba, Shell, Side, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId, Wrap,
+    Align, Application, Error, Event, FieldAidNames, IconTheme, Image, Key, KeyModifiers, Kind,
+    LayerOptions, Priority, Rgba, Shell, Side, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId,
+    Wrap,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
@@ -69,7 +70,7 @@ fn initial_variant() -> Variant {
         .unwrap_or(Variant::Light)
 }
 
-/// Calmo's colours for `variant`, with the factory accent: the greeter reads no user setting.
+/// Calmo's colours for `variant`, the factory accent or high contrast's own: no user setting.
 fn palette(variant: Variant) -> sal::Palette {
     sal::palette(&Appearance {
         dark: variant.is_dark(),
@@ -527,6 +528,13 @@ impl Greeter {
         let rtl = crate::i18n::is_rtl();
         let mut ui = Ui::new("Athanor", theme(self.variant), rtl);
         (ui.min_width, ui.min_height) = self.size;
+        // The trusted field's aids name themselves in the greeter's language, as the lock's do.
+        ui.set_field_aid_names(FieldAidNames {
+            show: tr("Show Text"),
+            hide: tr("Hide Text"),
+            caps_lock: tr("Caps Lock is on"),
+            show_item: tr("Show Text"),
+        });
         let mut inks: [Vec<WidgetId>; 4] = Default::default();
         let [secondary, bad, accent, clock_ink] = &mut inks;
 

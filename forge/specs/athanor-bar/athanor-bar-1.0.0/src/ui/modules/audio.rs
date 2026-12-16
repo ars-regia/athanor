@@ -18,16 +18,15 @@ struct Audio {
     drawn: Option<&'static str>,
 }
 
-pub fn new(start: &Start) -> Option<Box<dyn Module>> {
+pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
     let Some(services) = bridge::services() else {
         tracing::warn!("no runtime for the models; the audio module is hidden");
         return None;
     };
-    // The page first: its follower of each model is woken before the bar's.
-    let page = Page::new(&services);
-    bridge::follow(services.audio.0.clone(), controls::waker(start.wake));
-    bridge::follow(services.media.0.clone(), controls::waker(start.wake));
-    Some(Box::new(Audio { page, drawn: None }))
+    Some(Box::new(Audio {
+        page: Page::new(&services),
+        drawn: None,
+    }))
 }
 
 /// The icon of the device in use; `None` while there is none.
@@ -71,6 +70,10 @@ impl Module for Audio {
     fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         self.page.event(ui, &event);
         Reply::Stay
+    }
+
+    fn changed(&self) -> bool {
+        self.page.changed()
     }
 
     fn closed(&mut self) {

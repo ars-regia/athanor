@@ -9,11 +9,22 @@ PartOf=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
+# SN4: a guard reports ready only once it can do its work. The lock sends READY=1 once logind has
+# found its session, it holds the sleep inhibitor and the compositor offers it the session lock
+# (src/screen.rs), and the shell's surfaces start after it.
+Type=notify
+# A lock that never gets ready ends its start here, which holds the surfaces after it 15 s at
+# most; past the 10 s ceiling of Sulphur's origin check, which admits the lock while it starts.
+TimeoutStartSec=15s
 ExecStart=/usr/bin/athanor-lock
 # LP15: the lock draws with vello_cpu only. Sal's renderer switches would make this build, which
 # has no gpu feature, refuse to start, so a value set in the user manager's environment never
 # reaches it.
 UnsetEnvironment=ATHANOR_SAL_RENDERER ATHANOR_TOOLKIT_RENDERER
+# A catalog file named in the user manager's environment would put a same-uid process's text on
+# the screen that takes the password (#1845). Without it the lock reads its catalog under
+# /usr/share/locale (athanor-i18n's Catalog::for_category).
+UnsetEnvironment=ATHANOR_I18N_CATALOG
 # SN6: the RESTART_RESET=1 a guard sends after 60 s of healthy running reaches the manager.
 NotifyAccess=main
 Restart=always
@@ -21,8 +32,9 @@ RestartSec=100ms
 RestartSteps=5
 RestartMaxDelaySec=30s
 Slice=session.slice
-# MemoryMax= is set at spike L5's measurement plus 15% (LP15, ADR-0068), with LP18 step 2's
-# VM test.
+# LP15, ADR-0068: spike L5's highest memory.peak, 139.0 MiB over two runs on two 3840x2160
+# outputs in the shell rig (rig.sh lock-memory, 2026-12-14), plus 15%, rounded up to the MiB.
+MemoryMax=160M
 
 # D43 (#1558): no line that makes the user manager create a user namespace. Under a per-user
 # manager ProtectSystem=, ProtectHome=, the Private*= and the ProtectKernel*= and
@@ -44,6 +56,6 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 
-# Installed and not enabled until LP18 step 3, the switch, adds its user preset.
+# Enabled for every user by its user preset, 80-athanor-lock.preset (LP18 step 3).
 [Install]
 WantedBy=athanor-session.target

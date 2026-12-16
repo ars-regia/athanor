@@ -1,11 +1,17 @@
 //! Athanor's style crate, Calmo's identity for the surfaces: `appearance`, `variant`,
-//! `variant_keys`, `dock` and `sal`. Without the `gsettings` feature `appearance` keeps its
-//! types and colour rules but reads, follows and writes no store, `variant_keys` is absent, and
-//! the crate links no GIO.
+//! `variant_keys`, `dock` and `sal`. Without the `dconf` feature `appearance` keeps its types
+//! and colour rules but reads, follows and writes no store, and `dconf` and `variant_keys` are
+//! absent. The crate links no GIO either way (#1877).
 
 pub mod appearance;
+#[cfg(feature = "dconf")]
+pub mod dconf;
+#[cfg(feature = "dconf")]
+mod gvariant;
+#[cfg(feature = "dconf")]
+mod gvdb;
 pub mod variant;
-#[cfg(feature = "gsettings")]
+#[cfg(feature = "dconf")]
 pub mod variant_keys;
 
 /// The dock's measures in pixels, from `calmo/tokens.toml`.
@@ -59,13 +65,15 @@ pub mod sal {
         }
 
         #[test]
-        fn high_contrast_keeps_the_checked_accent() {
+        fn high_contrast_keeps_its_own_checked_accent() {
+            // The palette's `acc` is the high-contrast variant's own, not a preset (#1911).
             let appearance = Appearance {
                 high_contrast: true,
                 accent: Accent::Yellow,
                 ..Appearance::default()
             };
             assert_eq!(palette(&appearance), LIGHT_HC);
+            assert_ne!(LIGHT_HC.acc, LIGHT.acc);
         }
 
         #[test]

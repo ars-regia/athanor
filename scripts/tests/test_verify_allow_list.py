@@ -812,15 +812,13 @@ class AllowList(unittest.TestCase):
         self.assertIn("/usr/bin/athanor-greeter-ui", out[0])
         self.assertIn("installed by no spec", out[0])
 
-    def test_the_upstream_clients_are_the_locker_osd_and_randr(self):
-        # doc_session.md revision 4, SN12 and SN15; cosmic-randr, doc_own_stack.md OS4.
+    def test_the_upstream_client_is_randr(self):
+        # doc_session.md revision 4, SN12; cosmic-randr, doc_own_stack.md OS4. cosmic-greeter's
+        # locker left at LP18 step 3 (doc_lock_and_prompts.md), cosmic-osd at doc_osd.md OD17
+        # step 5; the fixtures below still use its name as an upstream client's.
         self.assertEqual(
             verify.UPSTREAM,
-            {
-                "/usr/bin/cosmic-greeter": "cosmic-greeter-locker.scope",
-                "/usr/bin/cosmic-osd": "cosmic-osd.service",
-                "/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service",
-            },
+            {"/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"},
         )
 
     def test_an_upstream_client_the_image_no_longer_installs_fails(self):
@@ -870,37 +868,6 @@ class AllowList(unittest.TestCase):
         out = self.problems(OSD)
         self.assertEqual(len(out), 1, out)
         self.assertIn("needs one line, for cosmic-osd.service", out[0])
-
-    def test_an_upstream_scope_the_supervisor_does_not_start_fails(self):
-        self.package("athanor-bar", files={"src/main.rs": "fn main() {}\n"})
-        self.lines("/usr/bin/cosmic-idle cosmic-idle.scope zwlr_layer_shell_v1\n")
-        idle = {"/usr/bin/cosmic-idle": "cosmic-idle.scope"}
-        out = self.problems(idle)
-        self.assertEqual(len(out), 1, out)
-        self.assertIn("starts no cosmic-idle.scope", out[0])
-        self.write(verify.SESSION_COMPONENTS, "systemd-run --user --scope --unit=cosmic-idle.scope cosmic-idle\n")
-        self.assertEqual(self.problems(idle), [])
-
-    def test_an_upstream_scope_the_supervisor_only_mentions_fails(self):
-        self.package("athanor-bar", files={"src/main.rs": "fn main() {}\n"})
-        self.lines("/usr/bin/cosmic-idle cosmic-idle.scope zwlr_layer_shell_v1\n")
-        idle = {"/usr/bin/cosmic-idle": "cosmic-idle.scope"}
-        start = "systemd-run --user --scope --unit=cosmic-idle.scope cosmic-idle"
-        for text in (
-            f"# {start}\n",
-            start.replace("scope cosmic", "scope.bak cosmic") + "\n",
-            "echo " + start + "\n",
-            "systemd-run --user --scope cosmic-idle --unit=cosmic-idle.scope\n",
-            "systemd-run\n--unit=cosmic-idle.scope\n",
-        ):
-            self.write(verify.SESSION_COMPONENTS, text)
-            out = self.problems(idle)
-            self.assertEqual(len(out), 1, (text, out))
-            self.assertIn("starts no cosmic-idle.scope", out[0])
-        self.write(verify.SESSION_COMPONENTS, f"    {start} &\n")
-        self.assertEqual(self.problems(idle), [])
-        self.write(verify.SESSION_COMPONENTS, f"{start}\n")
-        self.assertEqual(self.problems(idle), [])
 
     def test_an_upstream_client_a_spec_installs_fails(self):
         self.package("athanor-bar", files={"src/main.rs": "fn main() {}\n"})

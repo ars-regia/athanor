@@ -26,6 +26,8 @@ pub mod compositor;
 pub mod layout;
 #[cfg(feature = "shelld")]
 pub mod shelld;
+#[cfg(feature = "style")]
+pub mod style;
 #[cfg(feature = "sulphur")]
 pub mod sulphur;
 #[cfg(feature = "update")]

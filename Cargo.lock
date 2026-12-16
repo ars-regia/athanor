@@ -515,6 +515,7 @@ dependencies = [
  "athanor-bar",
  "athanor-layout",
  "athanor-shelld",
+ "athanor-style",
  "athanor-sulphur",
  "athanor-sulphur-client",
  "athanor-trust-state",
@@ -758,6 +759,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "athanor-resolver"
+version = "1.0.0"
+dependencies = [
+ "athanor-bus-api",
+ "athanor-unit",
+ "futures-util",
+ "nix 0.32.0",
+ "tokio",
+ "tracing",
+ "zbus 6.2.1",
+]
+
+[[package]]
 name = "athanor-sal"
 version = "0.1.0"
 dependencies = [
@@ -877,8 +891,11 @@ dependencies = [
 name = "athanor-style"
 version = "1.0.0"
 dependencies = [
- "gio",
+ "calloop",
+ "nix 0.32.0",
+ "tokio",
  "tracing",
+ "zbus 6.2.1",
 ]
 
 [[package]]

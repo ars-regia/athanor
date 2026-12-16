@@ -2481,7 +2481,7 @@ fn task8_super_escape_takes_the_keyboard_back_and_asks_for_the_lock() {
     );
     assert_eq!(
         run.state.fired.last(),
-        Some(&crate::bindings::Action::Run(&crate::session_calls::LOG_OUT))
+        Some(&crate::bindings::Action::Call(&crate::session_calls::LOG_OUT))
     );
     assert_eq!(
         run.state.lock_requests,
@@ -3607,6 +3607,110 @@ fn dragging_a_window_reaches_the_second_output() {
         run.state.active_workspace(&second),
         "dropped on the second output's active workspace"
     );
+    run.stop();
+}
+
+/// The middle of the bottom edge of `output`, where the dock sits: a press there is on the
+/// dock, or on no surface, never on a window.
+fn bottom_of(run: &Running, output: &smithay::output::Output) -> Point<f64, Logical> {
+    let shown = run.state.space.output_geometry(output).expect("placed");
+    (shown.loc + Point::from((shown.size.w / 2, shown.size.h - 2))).to_f64()
+}
+
+/// Whether `window` is on `output`: on its active workspace and inside it.
+fn opened_on(
+    run: &Running,
+    window: &smithay::desktop::Window,
+    output: &smithay::output::Output,
+) -> bool {
+    let shown = run.state.space.output_geometry(output).expect("placed");
+    let geometry = run.state.space.element_geometry(window).expect("shown");
+    run.state.workspace_of(window) == run.state.active_workspace(output)
+        && shown.overlaps(geometry)
+}
+
+/// A press on the second output, as on its dock, makes it the active output: the next window
+/// opens there, on its active workspace, and a layer surface opened without an output goes
+/// there too (maintainer decision, 2026-12-15).
+#[test]
+fn new_window_opens_on_the_output_last_clicked() {
+    let mut run = Running::start(None);
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
+    let at = bottom_of(&run, &second);
+    press(&mut run, at);
+    release(&mut run);
+    // The pointer moving away without a press changes nothing.
+    let away = bottom_of(&run, &first);
+    run.state.pointer_to(away, InputTime::now());
+    assert_eq!(run.state.active_output(), Some(second.clone()), "the output pressed last");
+    let mut app = Local::connect(&mut run, None);
+    let opened = app.another(&mut run, "opened");
+    let window = app.server_window(&run, &opened.surface);
+    assert!(opened_on(&run, &window, &second), "the window opens on the second output");
+    run.stop();
+}
+
+/// The user activating a window on the first output through the dock or the switcher makes the
+/// first output active again, after a press on the second. The client neither moves it by
+/// mapping a window nor by activating its window on the first output with a token.
+#[test]
+fn keyboard_focus_moves_the_active_output() {
+    let mut run = Running::start(None);
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
+    let mut dock = Dock::connect(&mut run);
+    let mut app = Local::connect(&mut run, None);
+    let on_first = app.another(&mut run, "on the first");
+    let window = app.server_window(&run, &on_first.surface);
+    assert!(opened_on(&run, &window, &first), "nothing pressed yet: the first output");
+    let handle = dock.local.handle(&mut run, "on the first");
+    let at = bottom_of(&run, &second);
+    press(&mut run, at);
+    release(&mut run);
+    let other = app.another(&mut run, "mapped by the client");
+    let mapped = app.server_window(&run, &other.surface);
+    assert!(opened_on(&run, &mapped, &second), "on the output pressed last");
+
+    // A click on its window on the second output gives the client a token, which it spends on
+    // its window on the first.
+    let inside = run.state.space.element_geometry(&mapped).expect("shown");
+    press(&mut run, (inside.loc + Point::from((10, 10))).to_f64());
+    release(&mut run);
+    let (serial, to) = run.state.grab_serials.button.clone().expect("a press");
+    assert_eq!(Some(to), app.id, "the press went to the client");
+    let token = run.activation_token(&mut app, serial.into());
+    let activation: xdg_activation_v1::XdgActivationV1 = app.bind(1);
+    activation.activate(token, &on_first.surface);
+    app.roundtrip(&mut run);
+    assert_eq!(keyboard_focus(&run), Some(surface_of(&window)), "the client activated it");
+    assert_eq!(run.state.active_output(), Some(second.clone()), "the client moves nothing");
+
+    let at = bottom_of(&run, &second);
+    press(&mut run, at);
+    release(&mut run);
+    dock.actions.activate(&handle, &dock.seat);
+    dock.local.roundtrip(&mut run);
+    assert_eq!(run.state.active_output(), Some(first.clone()), "the activated window's output");
+    let next = app.another(&mut run, "next");
+    let next = app.server_window(&run, &next.surface);
+    assert!(opened_on(&run, &next, &first), "the next window opens there");
+    run.stop();
+}
+
+/// The output pressed last that leaves stops being the active output: the next window opens
+/// where the others are.
+#[test]
+fn a_last_output_that_left_falls_back() {
+    let mut run = Running::start(None);
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
+    let at = bottom_of(&run, &second);
+    press(&mut run, at);
+    release(&mut run);
+    run.state.remove_output(&second);
+    assert_eq!(run.state.active_output(), Some(first.clone()), "the output left");
+    let mut app = Local::connect(&mut run, None);
+    let opened = app.another(&mut run, "opened");
+    let window = app.server_window(&run, &opened.surface);
+    assert!(opened_on(&run, &window, &first), "the window opens on the first output");
     run.stop();
 }
 
@@ -11514,9 +11618,8 @@ fn decision_28_keys_reach_the_client_and_do_nothing() {
     run.stop();
 }
 
-/// The keys whose target is not built stay unbound (D12, OD15): Super+N (no
-/// `ToggleNotifications`), Super+Alt+A (no entry point of the bar's accessibility menu), and the
-/// keyboard-light, WLAN and RFKill keys (no `os.athanor.Osd1`).
+/// The keys whose target is not built stay unbound (D12): Super+N (no `ToggleNotifications`)
+/// and Super+Alt+A (no entry point of the bar's accessibility menu).
 #[test]
 fn the_unbuilt_targets_do_nothing() {
     let mut run = Running::start(None);
@@ -11524,11 +11627,6 @@ fn the_unbuilt_targets_do_nothing() {
     for (codes, what) in [
         (&[KEY_LEFTMETA, KEY_N][..], "Super+N"),
         (&[KEY_LEFTMETA, KEY_LEFTALT, KEY_A], "Super+Alt+A"),
-        (&[KEY_KBDILLUMTOGGLE], "XF86KbdLightOnOff"),
-        (&[KEY_KBDILLUMDOWN], "XF86KbdBrightnessDown"),
-        (&[KEY_KBDILLUMUP], "XF86KbdBrightnessUp"),
-        (&[KEY_WLAN], "XF86WLAN"),
-        (&[KEY_RFKILL], "XF86RFKill"),
     ] {
         reaches(&mut window, &mut run, codes, what);
     }
@@ -12930,6 +13028,21 @@ fn super_alone_shows_the_launcher() {
     run.stop();
 }
 
+/// A user's command for the launcher runs from Super alone, in place of the launcher
+/// (decision 38).
+#[test]
+fn super_alone_runs_the_users_launcher_command() {
+    use crate::bindings::Action;
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    let text = "schema = 1\n[system_actions]\nlauncher = \"my-launcher\"\n";
+    run.state.user_bindings = crate::user_bindings::parse(text).expect("read").0;
+    sent_to(&mut window, &mut run, &[KEY_LEFTMETA]);
+    assert_eq!(run.state.fired, [Action::Spawn(0)]);
+    assert_eq!(run.state.user_bindings.command(0), Some("my-launcher"));
+    run.stop();
+}
+
 /// Super with another key, with a click, or followed by Ctrl shows nothing on its release (D4).
 #[test]
 fn super_with_a_key_or_a_click_shows_nothing() {
@@ -12958,18 +13071,18 @@ fn super_with_a_key_or_a_click_shows_nothing() {
     run.stop();
 }
 
-/// Super+A shows the launcher until `athanor-library` exists; the client sees no A (AX11).
+/// Super+A shows the application library (LA12 stage 1); the client sees no A (AX11).
 #[test]
-fn super_a_shows_the_launcher() {
+fn super_a_shows_the_library() {
     use crate::bindings::Action;
-    use crate::session_calls::LAUNCHER;
+    use crate::session_calls::LIBRARY;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     acts(
         &mut window,
         &mut run,
         &[KEY_LEFTMETA, KEY_A],
-        Some(Action::Call(&LAUNCHER)),
+        Some(Action::Call(&LIBRARY)),
         "Super+A",
     );
     run.stop();
@@ -13077,11 +13190,10 @@ fn a_call_carries_the_current_lock_epoch() {
     run.stop();
 }
 
-/// The media keys run their commands as transient units of the user manager (D6): mute,
-/// microphone mute, play and pause, next and previous, each with the table's vector; locked,
-/// only mute acts, and the others reach the lock surface.
+/// The media keys call `os.athanor.Osd1` (doc_osd.md OD3): mute, microphone mute, play and
+/// pause, next and previous; locked, only mute acts, and the others reach the lock surface.
 #[test]
-fn the_media_keys_run_their_commands() {
+fn the_media_keys_call_the_osd() {
     use crate::bindings::Action;
     use crate::session_calls::{MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, PREVIOUS};
     let mut run = Running::start(None);
@@ -13093,21 +13205,15 @@ fn the_media_keys_run_their_commands() {
         (KEY_NEXTSONG, &NEXT, "XF86AudioNext"),
         (KEY_PREVIOUSSONG, &PREVIOUS, "XF86AudioPrev"),
     ];
-    for (code, command, what) in keys {
-        acts(
-            &mut window,
-            &mut run,
-            &[code],
-            Some(Action::Run(command)),
-            what,
-        );
+    for (code, call, what) in keys {
+        acts(&mut window, &mut run, &[code], Some(Action::Call(call)), what);
     }
     let (mut locker, _lock) = lock_session(&mut run);
     acts(
         &mut locker,
         &mut run,
         &[KEY_MUTE],
-        Some(Action::Run(&MUTE)),
+        Some(Action::Call(&MUTE)),
         "locked, XF86AudioMute",
     );
     for (code, _, what) in &keys[1..] {
@@ -13116,10 +13222,10 @@ fn the_media_keys_run_their_commands() {
     run.stop();
 }
 
-/// Super+Shift+Escape and `XF86PowerOff` run cosmic-osd's log-out and power dialogs (D6);
-/// neither acts while locked.
+/// Super+Shift+Escape and `XF86PowerOff` open athanor-osd's log-out and shut-down dialogs
+/// (doc_osd.md OD3, OD18); neither acts while locked.
 #[test]
-fn the_session_keys_run_their_commands() {
+fn the_session_keys_ask_the_osd() {
     use crate::bindings::Action;
     use crate::session_calls::{LOG_OUT, POWER_OFF};
     let mut run = Running::start(None);
@@ -13129,14 +13235,14 @@ fn the_session_keys_run_their_commands() {
         &mut window,
         &mut run,
         &log_out,
-        Some(Action::Run(&LOG_OUT)),
+        Some(Action::Call(&LOG_OUT)),
         "Super+Shift+Escape",
     );
     acts(
         &mut window,
         &mut run,
         &[KEY_POWER],
-        Some(Action::Run(&POWER_OFF)),
+        Some(Action::Call(&POWER_OFF)),
         "XF86PowerOff",
     );
     let (mut locker, _lock) = lock_session(&mut run);
@@ -13181,12 +13287,12 @@ fn the_touchpad_key_toggles_the_touchpads() {
     run.stop();
 }
 
-/// The volume and brightness keys call cosmic-settings-daemon as cosmic-comp's session does
-/// (D13, decision 29), unlocked and locked (section 1).
+/// The volume and brightness keys call `os.athanor.Osd1` (doc_osd.md OD3), unlocked and locked
+/// (section 1).
 #[test]
-fn the_volume_and_brightness_keys_call_their_daemon() {
-    use crate::bindings::cosmic::{BRIGHTNESS_DOWN, BRIGHTNESS_UP, VOLUME_DOWN, VOLUME_UP};
+fn the_volume_and_brightness_keys_call_the_osd() {
     use crate::bindings::Action;
+    use crate::session_calls::{BRIGHTNESS_DOWN, BRIGHTNESS_UP, VOLUME_DOWN, VOLUME_UP};
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
     let keys = [
@@ -13218,6 +13324,48 @@ fn the_volume_and_brightness_keys_call_their_daemon() {
             what,
         );
     }
+    run.stop();
+}
+
+/// The new rows of doc_osd.md OD3, one test each (OS13): the keyboard-light keys and the
+/// airplane keys call `os.athanor.Osd1`; none acts while locked, where each reaches the lock
+/// surface.
+#[test]
+fn the_keyboard_brightness_up_key_calls_the_osd() {
+    use crate::session_calls::KEYBOARD_BRIGHTNESS_UP;
+    osd_row(KEY_KBDILLUMUP, &KEYBOARD_BRIGHTNESS_UP, "XF86KbdBrightnessUp");
+}
+
+#[test]
+fn the_keyboard_brightness_down_key_calls_the_osd() {
+    use crate::session_calls::KEYBOARD_BRIGHTNESS_DOWN;
+    osd_row(KEY_KBDILLUMDOWN, &KEYBOARD_BRIGHTNESS_DOWN, "XF86KbdBrightnessDown");
+}
+
+#[test]
+fn the_keyboard_light_key_calls_the_osd() {
+    use crate::session_calls::CYCLE_KEYBOARD_BRIGHTNESS;
+    osd_row(KEY_KBDILLUMTOGGLE, &CYCLE_KEYBOARD_BRIGHTNESS, "XF86KbdLightOnOff");
+}
+
+#[test]
+fn the_wlan_key_calls_the_osd() {
+    osd_row(KEY_WLAN, &crate::session_calls::AIRPLANE, "XF86WLAN");
+}
+
+#[test]
+fn the_rfkill_key_calls_the_osd() {
+    osd_row(KEY_RFKILL, &crate::session_calls::AIRPLANE, "XF86RFKill");
+}
+
+/// `code` calls `call` unlocked and reaches the lock surface locked.
+fn osd_row(code: u32, call: &'static crate::session_calls::Call, what: &str) {
+    use crate::bindings::Action;
+    let mut run = Running::start(None);
+    let (mut window, _) = focused_window(&mut run);
+    acts(&mut window, &mut run, &[code], Some(Action::Call(call)), what);
+    let (mut locker, _lock) = lock_session(&mut run);
+    reaches(&mut locker, &mut run, &[code], what);
     run.stop();
 }
 

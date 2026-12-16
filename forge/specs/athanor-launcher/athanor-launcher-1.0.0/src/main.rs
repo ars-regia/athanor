@@ -12,6 +12,7 @@ use std::path::Path;
 
 use athanor_layout::loader;
 use athanor_sal::driver;
+use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::shortcuts::{self, Binding};
 use athanor_sulphur_client::Client;
@@ -155,7 +156,9 @@ fn main() -> glib::ExitCode {
         given_up,
         show: env::var("ATHANOR_LAUNCHER_SHOW").ok(),
     };
-    match driver::run_with(ui::Launcher::new(options, client), glib) {
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    match driver::run_with_both(ui::Launcher::new(options, client), glib, watch) {
         Ok(()) => glib::ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "the launcher stopped");

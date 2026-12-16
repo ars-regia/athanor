@@ -17,6 +17,7 @@ tab
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 A button button
 tab
@@ -47,6 +48,7 @@ tab
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 Option one check box checked
 tab
@@ -72,6 +74,7 @@ tab
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 A slider horizontal slider 50 50 percent.
 tab
@@ -89,6 +92,7 @@ tab
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 Replace the rows button
 tab
@@ -108,6 +112,7 @@ tab
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 Notes text
 The caret starts here.
@@ -122,6 +127,7 @@ tab
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 Enable the button off switch
 tab
@@ -133,6 +139,7 @@ space
 Dialogs toggle button not pressed
 tab
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 tab
 Previous Month button
@@ -143,6 +150,22 @@ Previous Year button
 tab
 Next Year button
 tab
+Alarm grouping
+Hours spin button
+07
+tab
+Minutes spin button
+30
+tab
+Reminder grouping
+Hours spin button
+7
+tab
+Minutes spin button
+45
+tab
+PM button
+tab
 Screen reader off.
 Screen reader on.
 A dialog A dialog holds its window until it is closed.
@@ -151,6 +174,7 @@ space
 Gallery
 Dialogs toggle button pressed
 Menus toggle button not pressed
+Displays toggle button not pressed
 tab
 Open a dialog button
 tab
@@ -162,4 +186,19 @@ New window
 space
 Open a menu collapsed button
 opens popup
+Screen reader off.
+Screen reader on.
+Gallery
+Displays toggle button pressed
+space
+tab
+Arrangement grouping
+1 button
+Left of 2, centred; Above 3, left edges aligned
+tab
+2 button
+Right of 1, centred
+tab
+3 button
+Below 1, left edges aligned
 Screen reader off.

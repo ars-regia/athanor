@@ -29,17 +29,19 @@ impl Session {
     }
 
     /// Opens `ask`, or replaces the open dialog's kind in place. Dropped, with one journal
-    /// line, while the session is locked, and when logind cannot tell whether it is.
-    pub async fn ask(&mut self, ask: Ask) -> Option<Input> {
+    /// line, while the session is locked, and when logind cannot tell whether it is (M25); the
+    /// error says which, for the caller's reply, and logind's own error stays in the journal
+    /// (OD4: the reply reveals no more than the screen).
+    pub async fn ask(&mut self, ask: Ask) -> Result<Input, String> {
         match logind::locked(&self.buses).await {
             Ok(false) => {}
             Ok(true) => {
                 tracing::info!(?ask, "the session is locked; the call is dropped");
-                return None;
+                return Err("the session is locked".into());
             }
             Err(error) => {
                 tracing::warn!(%error, ?ask, "the lock state is unknown; the call is dropped");
-                return None;
+                return Err("the session's lock state is unknown".into());
             }
         }
         let mut facts = Facts::default();
@@ -60,7 +62,7 @@ impl Session {
         let announce = dialog.announcement(now, true);
         let view = dialog.view(now);
         self.dialog = Some(dialog);
-        Some(Input::Dialog(Some(view), announce))
+        Ok(Input::Dialog(Some(view), announce))
     }
 
     /// The countdown's second: the view again, the last call's announcement, or at zero the

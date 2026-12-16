@@ -3,8 +3,11 @@
 //! answers through `athanor_dock_overlap_v1` (doc_own_stack.md decision 35). The keyboard on
 //! the dock shows it too, while it holds it: Ctrl+Alt+Tab (AX7) can reach a hidden dock, and
 //! where the focus is shows. Its open menu keeps it shown, as the keyboard does, since the
-//! compositor moves the keyboard to the menu. Nothing else moves it: no timer, no pointer at the
-//! edge, no drag holds it. While the session is locked the compositor sends nothing, so the dock keeps its
+//! compositor moves the keyboard to the menu. The pointer shows it too (maintainer decision,
+//! 2026-12-15): a hidden dock keeps a strip of `autohide::STRIP_PX` on its edge, the pointer
+//! resting there `autohide::REVEAL_DELAY` reveals it, and it stays revealed while the pointer is
+//! on it and `autohide::HIDE_DELAY` after it leaves, through [`crate::autohide::AutoHide`]. No
+//! drag holds it. While the session is locked the compositor sends nothing, so the dock keeps its
 //! state, and it takes the answer sent at unlock. A dock that starts in `auto-hide` and one switched to it while running
 //! both start from [`Intellihide::default`], drawn until the first answer (doc_shell_standard.md
 //! ST6).
@@ -21,13 +24,14 @@ pub struct Intellihide {
     overlapped: bool,
     keyboard: bool,
     menu: bool,
+    revealed: bool,
 }
 
 impl Intellihide {
-    /// Whether the dock is drawn: while no window covers it, or while it holds the keyboard or
-    /// its menu is open.
+    /// Whether the dock is drawn: while no window covers it, or while it holds the keyboard, its
+    /// menu is open or the pointer revealed it.
     pub fn shown(self) -> bool {
-        !self.overlapped || self.keyboard || self.menu
+        !self.overlapped || self.keyboard || self.menu || self.revealed
     }
 
     /// The compositor's answer, `overlapped`; whether the dock is shown or hidden anew, and so
@@ -45,6 +49,12 @@ impl Intellihide {
     /// opened from the keyboard takes it: the dock hears the keyboard leave as the menu opens.
     pub fn menu(&mut self, open: bool) -> bool {
         self.set(|state| state.menu = open)
+    }
+
+    /// The pointer revealed the dock from its strip (`true`, `AutoHide::shown`) or the delay
+    /// after it left ran out; whether it is shown or hidden anew.
+    pub fn revealed(&mut self, revealed: bool) -> bool {
+        self.set(|state| state.revealed = revealed)
     }
 
     fn set(&mut self, change: impl FnOnce(&mut Self)) -> bool {
@@ -92,6 +102,29 @@ mod tests {
 
     // doc_shell_standard.md ST6, intellihide's scenarios. The fades' times, within 0.3 s, are
     // the toolkit dock's tests (`toolkit/dock.rs`).
+
+    #[test]
+    fn the_pointer_resting_on_the_strip_shows_the_dock() {
+        use crate::autohide::{AutoHide, Event, Timer, HIDE_DELAY, REVEAL_DELAY};
+        let (mut hide, mut reveal) = (Intellihide::default(), AutoHide::default());
+        assert!(hide.answer(true), "a window covers it: hidden");
+        assert_eq!(reveal.feed(Event::PointerIn), Timer::Start(REVEAL_DELAY));
+        assert!(!hide.revealed(reveal.shown()), "a pass over the strip shows nothing");
+        reveal.feed(Event::Timer);
+        assert!(hide.revealed(reveal.shown()) && hide.shown(), "after the rest it shows");
+        assert_eq!(reveal.feed(Event::PointerOut), Timer::Start(HIDE_DELAY));
+        assert!(!hide.revealed(reveal.shown()), "it stays for the delay after the pointer left");
+        reveal.feed(Event::Timer);
+        assert!(hide.revealed(reveal.shown()) && !hide.shown(), "then it hides, still covered");
+
+        // Back on it before the delay runs out, it stays.
+        reveal.feed(Event::PointerIn);
+        reveal.feed(Event::Timer);
+        hide.revealed(reveal.shown());
+        reveal.feed(Event::PointerOut);
+        assert_eq!(reveal.feed(Event::PointerIn), Timer::Cancel);
+        assert!(!hide.revealed(reveal.shown()) && hide.shown(), "kept while the pointer is on it");
+    }
 
     #[test]
     fn with_no_window_over_it_the_dock_stays_drawn() {

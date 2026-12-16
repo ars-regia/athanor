@@ -84,6 +84,27 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         // GTK's calendar reaches AT-SPI as an unnamed panel, which AccessKit's Group is; a
         // GenericContainer would leave no node at all (accesskit_consumer, filters.rs).
         Kind::Calendar(_) => Node::new(Role::Group),
+        // A group named by its label, as the GTK twin's horizontal box with the group role.
+        Kind::TimeEntry(entry) => {
+            let mut node = Node::new(Role::Group);
+            node.set_label(entry.label.as_str());
+            node.set_orientation(Orientation::Horizontal);
+            node
+        }
+        // GTK's SpinButton: its value, its range and the actions that step or set it.
+        Kind::TimeField(field) => {
+            let mut node = Node::new(Role::SpinButton);
+            node.set_label(field.name.as_str());
+            node.set_numeric_value(f64::from(field.value));
+            node.set_min_numeric_value(f64::from(field.min));
+            node.set_max_numeric_value(f64::from(field.max));
+            node.set_numeric_value_step(1.0);
+            node.set_orientation(Orientation::Horizontal);
+            for action in [Action::Increment, Action::Decrement, Action::SetValue] {
+                node.add_action(action);
+            }
+            node
+        }
         Kind::Alert(name) => {
             // A column as a group is, and says so as GTK's vertical box does.
             let mut node = Node::new(Role::Alert);
@@ -102,6 +123,20 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         Kind::Label(text) => {
             let mut node = Node::new(Role::Label);
             node.set_value(text.as_str());
+            node
+        }
+        // A panel named for assistive technologies, of buttons that the arrows move: a list
+        // box's or a radio group's arrows would change the selection (doc_settings.md SL7).
+        Kind::Arrangement(arrangement) => {
+            let mut node = Node::new(Role::Group);
+            node.set_label(arrangement.name.as_str());
+            node
+        }
+        // Named by its label, described by where it lies against the others.
+        Kind::Output(label) => {
+            let mut node = Node::new(Role::Button);
+            node.set_label(label.as_str());
+            node.add_action(Action::Click);
             node
         }
         // GTK's day and weekday labels; a day takes the focus, so it is named by its number too.
@@ -167,6 +202,12 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         }
         // AccessKit's splitter is AT-SPI's separator.
         Kind::Separator => Node::new(Role::Splitter),
+        // A swatch only decorates: its tile names it.
+        Kind::Swatch { .. } => {
+            let mut node = Node::new(Role::Image);
+            node.set_hidden();
+            node
+        }
         // An image or a picture without a description only decorates: its node is hidden, so
         // assistive technologies skip it.
         Kind::Image { description, .. } | Kind::Picture { description, .. } => {
@@ -403,7 +444,7 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
     let shown = widget.children.iter().filter(|&&c| ui.shown(c));
     let mut children: Vec<NodeId> = shown.map(|&c| node_id(c)).collect();
     children.extend((0..shown_labels(ui, id).len()).map(|n| text_run_id(id, n)));
-    if let Kind::Label(_) = &widget.kind {
+    if let Kind::Label(_) | Kind::TimeField(_) = &widget.kind {
         children.push(text_run_id(id, 0));
     }
     if let Kind::Field(field) | Kind::TextArea(field) = &widget.kind {
@@ -428,7 +469,8 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
 /// EditableText interfaces read: AccessKit offers them only for a text input or a label with
 /// runs. A line that ends in a newline holds it. A label's text is one run, so that it offers
 /// the Text interface as GTK's labels do: Orca reads a focused list row's labels through it,
-/// past the one its name repeats (`_generate_descendants`, Orca 49).
+/// past the one its name repeats (`_generate_descendants`, Orca 49). A time field's text is
+/// one run too, as GTK's SpinButton offers it: Orca speaks it, "07", over the value.
 fn text_runs(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
     let run = |n: usize, line: &str| {
         let mut run = Node::new(Role::TextRun);
@@ -442,6 +484,7 @@ fn text_runs(ui: &Ui, id: WidgetId, scale: f64) -> Vec<(NodeId, Node)> {
     };
     match &ui.widget(id).kind {
         Kind::Label(text) => vec![run(0, text.as_str())],
+        Kind::TimeField(field) => vec![run(0, field.text.as_str())],
         Kind::Field(field) | Kind::TextArea(field) => {
             let text = field.text();
             let lines = field.line_ranges().into_iter().enumerate();
@@ -751,9 +794,11 @@ impl Ui {
                 self.set_focus(Some(list_stop(self, id).unwrap_or(id)));
                 None
             }
-            (Action::Increment, _) => self.step_value(id, 1),
-            (Action::Decrement, _) => self.step_value(id, -1),
-            (Action::SetValue, Some(ActionData::NumericValue(value))) => self.set_value(id, *value),
+            (Action::Increment, _) => self.step_value(id, 1).or_else(|| self.step_time(id, 1)),
+            (Action::Decrement, _) => self.step_value(id, -1).or_else(|| self.step_time(id, -1)),
+            (Action::SetValue, Some(ActionData::NumericValue(value))) => self
+                .set_value(id, *value)
+                .or_else(|| self.set_time_value(id, *value)),
             (Action::SetValue, Some(ActionData::Value(_))) if self.is_trusted_field(id) => None,
             (Action::SetValue, Some(ActionData::Value(value))) => self.set_field_text(id, value),
             _ => None,
@@ -1290,6 +1335,119 @@ mod tests {
         let text = request(Action::SetValue, Some(ActionData::Value("3".into())));
         assert_eq!(ui.do_action(&text), None);
         assert_eq!(ui.value(id), Some(10.0));
+    }
+
+    /// A time entry (doc_settings.md SL6) reaches AT-SPI as the GTK twin's: a panel named by its
+    /// label, two spin buttons with their values and ranges, and on 12 hours a push button that
+    /// says AM or PM; an assistive technology steps and sets a field.
+    #[test]
+    fn a_time_entry_reads_as_spin_buttons_and_obeys_assistive_technologies() {
+        use accesskit::ActionHandler;
+        use accesskit_atspi_common::{
+            Adapter, AdapterCallback, AppContext, Event as AtspiEvent, FullNodeId, InterfaceSet,
+            PlatformNode, Role as AtspiRole, WindowBounds,
+        };
+        struct NoCallback;
+        impl AdapterCallback for NoCallback {
+            fn register_interfaces(&self, _: &Adapter, _: FullNodeId, _: InterfaceSet) {}
+            fn unregister_interfaces(&self, _: &Adapter, _: FullNodeId, _: InterfaceSet) {}
+            fn emit_event(&self, _: &Adapter, _: AtspiEvent) {}
+        }
+        struct NoActions;
+        impl ActionHandler for NoActions {
+            fn do_action(&mut self, _: ActionRequest) {}
+        }
+        fn find(node: &PlatformNode, name: &str) -> Option<PlatformNode> {
+            if node.name().ok()? == name {
+                return Some(node.clone());
+            }
+            (0..node.child_count().ok()?).find_map(|i| {
+                let child = node.relative(node.child_at_index(usize::try_from(i).ok()?).ok()??);
+                find(&child, name)
+            })
+        }
+        // Role, value, minimum and maximum of the node named `name`, as AT-SPI reads them.
+        let read = |ui: &Ui, name: &str| {
+            let adapter = Adapter::new(
+                &AppContext::new(None),
+                NoCallback,
+                tree_update(ui, 1.0),
+                true,
+                WindowBounds::default(),
+                NoActions,
+            );
+            let root = adapter.platform_node(adapter.root_id());
+            let node = find(&root, name).expect("the node reaches AT-SPI");
+            let role = node.role().expect("a role");
+            let range = (role == AtspiRole::SpinButton).then(|| {
+                let value = |v: accesskit_atspi_common::Result<f64>| v.expect("a value");
+                (
+                    value(node.current_value()),
+                    value(node.minimum_value()),
+                    value(node.maximum_value()),
+                )
+            });
+            (role, range)
+        };
+        let text = crate::TimeText {
+            label: "Start".into(),
+            hours: "Hours".into(),
+            minutes: "Minutes".into(),
+            am: "AM".into(),
+            pm: "PM".into(),
+        };
+        // The text of the node named `name`, which Orca speaks for a spin button over its value.
+        let shown = |ui: &Ui, name: &str| {
+            let adapter = Adapter::new(
+                &AppContext::new(None),
+                NoCallback,
+                tree_update(ui, 1.0),
+                true,
+                WindowBounds::default(),
+                NoActions,
+            );
+            let root = adapter.platform_node(adapter.root_id());
+            let node = find(&root, name).expect("the node reaches AT-SPI");
+            node.text(0, -1).expect("the Text interface")
+        };
+        let mut ui = Ui::new("Schedule", Theme::default(), false);
+        let id = ui.time_entry(Ui::ROOT, &text, true, crate::Time { hour: 19, minute: 59 });
+        ui.layout();
+        assert_eq!(read(&ui, "Start"), (AtspiRole::Panel, None));
+        assert_eq!(read(&ui, "Hours"), (AtspiRole::SpinButton, Some((7.0, 1.0, 12.0))));
+        assert_eq!(read(&ui, "Minutes"), (AtspiRole::SpinButton, Some((59.0, 0.0, 59.0))));
+        assert_eq!(read(&ui, "PM").0, AtspiRole::Button);
+        assert_eq!(shown(&ui, "Hours"), "7");
+        assert_eq!(missing(&ui, &tree_update(&ui, 1.0)), Vec::<WidgetId>::new());
+        ui.set_twelve_hour(id, false);
+        ui.set_time(id, crate::Time { hour: 7, minute: 5 });
+        ui.layout();
+        assert_eq!(read(&ui, "Hours"), (AtspiRole::SpinButton, Some((7.0, 0.0, 23.0))));
+        assert_eq!((shown(&ui, "Hours"), shown(&ui, "Minutes")), ("07".into(), "05".into()));
+        ui.set_time(id, crate::Time { hour: 19, minute: 59 });
+        ui.layout();
+
+        // The hours, the colon, the minutes, then AM/PM.
+        let minutes = ui.widget(id).children[2];
+        assert!(matches!(ui.widget(minutes).kind, Kind::TimeField(_)));
+        let request = |action, data| ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: node_id(minutes),
+            data,
+        };
+        let changed = Some(Event::Changed(id));
+        assert_eq!(ui.do_action(&request(Action::Increment, None)), changed);
+        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 0 }), "wraps, no carry");
+        assert_eq!(ui.do_action(&request(Action::Decrement, None)), changed);
+        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 59 }));
+        let set = |v| request(Action::SetValue, Some(ActionData::NumericValue(v)));
+        assert_eq!(ui.do_action(&set(30.0)), changed);
+        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 30 }));
+        for refused in [60.0, -1.0, 2.5, f64::NAN] {
+            assert_eq!(ui.do_action(&set(refused)), None, "{refused}");
+        }
+        assert_eq!(ui.time(id), Some(crate::Time { hour: 19, minute: 30 }));
     }
 
     #[test]

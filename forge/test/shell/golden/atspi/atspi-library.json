@@ -186,7 +186,7 @@
   "depth": 4,
   "role": "list item",
   "name": "CC Window",
-  "description": "",
+  "description": "Installed by you",
   "states": [
    "enabled",
    "focusable",
@@ -201,6 +201,19 @@
   "depth": 5,
   "role": "label",
   "name": "CC Window",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Installed by you",
   "description": "",
   "states": [
    "enabled",
@@ -229,6 +242,47 @@
   "depth": 5,
   "role": "label",
   "name": "COSMIC Settings",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "list item",
+  "name": "Flatpak Window",
+  "description": "Flatpak",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Flatpak Window",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Flatpak",
   "description": "",
   "states": [
    "enabled",

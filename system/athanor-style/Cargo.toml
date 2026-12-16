@@ -7,22 +7,38 @@ description = "Calmo, the Athanor visual identity: the appearance preferences an
 authors = ["Athanor Architect <architect@athanor.os>"]
 
 [features]
-# The appearance read from GSettings, followed and written there (`appearance::Appearance::read`,
-# `watch`, `apply`), through GIO. Without it the crate links neither GIO nor GLib: the palettes,
-# the variants and the dock's measures alone, for the greeter, which reads no user setting.
-gsettings = ["dep:gio", "dep:tracing"]
+# The appearance read from dconf, followed there and written through dconf's service
+# (`appearance::Appearance::read`, `watch`, `Watch`, `apply`, `variant_keys`), without GIO
+# (#1877). Without it the crate reads no user setting: the palettes, the variants and the dock's
+# measures alone, for the greeter, Sal and the compositor client.
+default = ["dconf"]
+dconf = ["dep:calloop", "dep:nix", "dep:tokio", "dep:tracing", "dep:zbus"]
 
 [dependencies]
-gio = { workspace = true, optional = true }
+calloop = { workspace = true, optional = true }
+# getuid, for dconf's mandatory profile; inotify, for the watch.
+nix = { workspace = true, optional = true, features = ["inotify", "user"] }
 tracing = { workspace = true, optional = true }
+# The write's deadline, on zbus's own runtime, which has tokio's timers.
+tokio = { workspace = true, optional = true, features = ["time"] }
+# The write through dconf's service, on zbus's own runtime (`zbus::block_on`).
+zbus = { workspace = true, optional = true }
 
 [[test]]
 name = "apply"
-required-features = ["gsettings"]
+required-features = ["dconf"]
 
 [[test]]
 name = "variant_keys"
-required-features = ["gsettings"]
+required-features = ["dconf"]
+
+[[test]]
+name = "watch"
+required-features = ["dconf"]
+
+[[test]]
+name = "write_timeout"
+required-features = ["dconf"]
 
 [lints]
 workspace = true

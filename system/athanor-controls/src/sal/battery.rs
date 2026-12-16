@@ -183,6 +183,12 @@ impl Page {
         page
     }
 
+    /// Whether the model changed since the page last showed it: the surface calls
+    /// [`Page::turn`] then.
+    pub fn changed(&self) -> bool {
+        (self.service.states.get(), self.service.failures.get()) != self.seen
+    }
+
     /// Shows what changed since the last call: a new state, and a failure as the note under
     /// the page.
     pub fn turn(&mut self, ui: &mut Ui) -> Turn {
@@ -338,9 +344,12 @@ mod tests {
         let (mut page, _) = page();
         let mut ui = Ui::new("Battery", Theme::default(), false);
         page.build(&mut ui, Ui::ROOT, &Look::plain());
+        assert!(!page.changed());
         assert_eq!(page.turn(&mut ui), Turn::Unchanged, "nothing new");
         publish(&page, laptop());
+        assert!(page.changed(), "the bar polls this at each turn (#2009)");
         assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(!page.changed());
         let Some(ids) = &page.ids else {
             unreachable!("built");
         };

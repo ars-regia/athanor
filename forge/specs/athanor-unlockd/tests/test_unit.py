@@ -62,6 +62,8 @@ SHIPPED = {
     "/usr/lib/systemd/system/athanor-unlockd@.service": "%{sources}/usr/lib/systemd/system/athanor-unlockd@.service",
     "/usr/lib/pam.d/athanor-lock": "%{sources}/usr/lib/pam.d/athanor-lock",
     "/usr/lib/pam.d/athanor-lock-fingerprint": "%{sources}/usr/lib/pam.d/athanor-lock-fingerprint",
+    "/usr/lib/systemd/system-preset/80-athanor-unlockd.preset":
+        "%{sources}/usr/lib/systemd/system-preset/80-athanor-unlockd.preset",
 }
 
 

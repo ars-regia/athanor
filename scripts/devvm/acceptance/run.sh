@@ -19,6 +19,8 @@ if [[ ${1:-} == --ci ]]; then
 fi
 # shellcheck source-path=SCRIPTDIR
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source-path=SCRIPTDIR/.. source=a11y-bus.sh
+source "$ACC_HERE/../a11y-bus.sh"
 
 if [[ -n $ACC_CI ]]; then
   # A hosted runner: the self-hosted runner's guard does not apply.
@@ -80,7 +82,7 @@ stage_metered() { # UT12; doc_shell.md section 7, item 4: on a metered network t
   guest_ssh sudo systemctl stop athanor-update-check.timer
   ACC_METERED_DEV=$(default_device)
   [[ -n $ACC_METERED_DEV ]] || die "FAIL  UT12: the guest has no default route"
-  trap metered_cleanup EXIT
+  trap 'metered_cleanup; a11y_back' EXIT
   guest_ssh sudo nmcli device modify "$ACC_METERED_DEV" connection.metered yes > /dev/null
   metered=$(nm_metered)
   [[ $metered == 'u 1' ]] || die "FAIL  UT12: NetworkManager reads Metered '$metered' after the mark, expected 'u 1'"
@@ -94,7 +96,7 @@ stage_metered() { # UT12; doc_shell.md section 7, item 4: on a metered network t
   [[ $(guest_ssh sudo bootc status --format json | jq -c .status.staged) == null ]] || die "FAIL  UT12: a deployment was staged on a metered network"
   pass "UT12: and nothing is downloaded"
   metered_cleanup
-  trap - EXIT
+  trap a11y_back EXIT
   metered=$(nm_metered)
   [[ $metered == 'u 4' ]] || die "FAIL  UT12: NetworkManager reads Metered '$metered' after the cleanup, expected 'u 4' (guessed no)"
   reboot_guest
@@ -139,7 +141,7 @@ stage_sessions() { # item 2, the other-session rule of UT6 (ADR-0103 D22, #433);
   [[ $(state .update) == downloaded ]] || check_now
   expect_until "2: a downloaded update to ask about" .update downloaded 20
   polkit_pattern_selfcheck
-  trap sessions_cleanup EXIT
+  trap 'sessions_cleanup; a11y_back' EXIT
   polkit_log_info
   untunnel
   # A run killed before its trap ran leaves the user behind: take it away first.
@@ -197,7 +199,8 @@ stage_sessions() { # item 2, the other-session rule of UT6 (ADR-0103 D22, #433);
   # The refusal: the agent goes away, polkitd cancels the pending check and the service gets
   # an answer other than a grant. (Stopping the dbus-send would leave the check pending.)
   since_agent=$(now_guest)
-  guest_ssh pkill -x cosmic-osd
+  # By its full path: the process name is cut to 15 characters.
+  guest_ssh pkill -x -f /usr/bin/athanor-polkit-agent
   call_says Apply os.athanor.Update1.Error.NotAuthorized 30 || die "FAIL  2: the refused prompt did not end as NotAuthorized: $(guest_ssh cat "$(call_out Apply)")"
   deployment_locked || die "FAIL  2: the deployment was unlocked after the prompt was refused"
   [[ $(marker) == v1 ]] || die "FAIL  2: the guest rebooted after the prompt was refused"
@@ -205,20 +208,20 @@ stage_sessions() { # item 2, the other-session rule of UT6 (ADR-0103 D22, #433);
   echo "EVIDENCE  second count: second-count.sh logged: $(tr '\n' ';' <<< "$log")"
   echo "EVIDENCE  second count: polkit-agent-helper@ lines: $(journal_since "$since" 'polkit-agent-helper@*' | head -n 3 | tr '\n' ';')"
   pass "2: and it stays locked, with no reboot, when the prompt is refused"
-  # SIGTERM is a clean exit, which the unit does not restart: bring the agent back.
-  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart cosmic-osd.service
+  # The guard unit restarts the agent (Restart=always); the restart makes sure it is back.
+  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart athanor-polkit-agent.service
   for _ in $(seq 30); do
     polkit_grants_agent "$since_agent" && break
     sleep 1
   done
-  polkit_grants_agent "$since_agent" || die "FAIL  cosmic-osd did not register as the polkit agent again in 30 s"
-  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" is-active --quiet cosmic-osd.service || die "FAIL  cosmic-osd is not active"
+  polkit_grants_agent "$since_agent" || die "FAIL  athanor-polkit-agent did not register as the polkit agent again in 30 s"
+  guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" is-active --quiet athanor-polkit-agent.service || die "FAIL  athanor-polkit-agent is not active"
   for m in /usr/bin/bootc /run/acc-bootc-real; do
     guest_ssh "findmnt -n $m; test \$? -eq 1" || die "FAIL  $m is still a mount point: the wrapper of second-count.sh was not removed"
   done
 
   sessions_cleanup || die "FAIL  the cleanup of the sessions stage"
-  trap - EXIT
+  trap a11y_back EXIT
   [[ $(state .update) == downloaded ]] || die "FAIL  2: the update is no longer downloaded"
 }
 
@@ -406,7 +409,7 @@ stage_console() { # recovery items 1 and 5
     sleep 5
   done
   [[ $health == active ]] || die "FAIL  recovery 1: greenboot did not pass this boot before the stage (state $health)"
-  trap console_cleanup EXIT
+  trap 'console_cleanup; a11y_back' EXIT
   printf '[Service]\nExecStart=\nExecStart=/usr/bin/false\nRestart=on-failure\nRestartSec=2s\n' |
     guest_ssh "sudo mkdir -p ${dropin%/*} && sudo tee $dropin > /dev/null"
   guest_ssh "sudo systemctl daemon-reload && sudo systemctl --no-block restart greetd.service"
@@ -423,7 +426,7 @@ stage_console() { # recovery items 1 and 5
     "The desktop did not start." "Il desktop non si è avviato." "sudo athanor-update go-back" "journalctl -b -u greetd"
   ! grep -qF "failed its health check" <<< "$text" || die "FAIL  recovery 1: a boot that passed its health check says it failed it"
   # The drop-in is in /run, so the reboot takes it back; the plain banner must come back too.
-  trap - EXIT
+  trap a11y_back EXIT
   reboot_guest
   guest_ssh test ! -e /run/athanor-recovery || die "FAIL  recovery 5: /run/athanor-recovery exists after the reboot"
   text=$(issue_text) || die "FAIL  agetty --show-issue failed in the guest"
@@ -502,13 +505,13 @@ stage_greenboot() { # recovery item 7
 meter_on() {
   ACC_METERED_DEV=$(default_device)
   [[ -n $ACC_METERED_DEV ]] || die "FAIL  UT12: the guest has no default route"
-  trap metered_cleanup EXIT
+  trap 'metered_cleanup; a11y_back' EXIT
   guest_ssh sudo nmcli device modify "$ACC_METERED_DEV" connection.metered yes > /dev/null
   [[ $(nm_metered) == 'u 1' ]] || die "FAIL  UT12: NetworkManager reads Metered '$(nm_metered)' after the mark, expected 'u 1'"
 }
 meter_off() {
   metered_cleanup
-  trap - EXIT
+  trap a11y_back EXIT
   [[ $(nm_metered) == 'u 4' ]] || die "FAIL  UT12: NetworkManager reads Metered '$(nm_metered)' after the cleanup, expected 'u 4' (guessed no)"
 }
 
@@ -552,27 +555,12 @@ clock_restore() {
 SHIELD_HEADERS='System image verified|Not verified yet|Update refused'
 # The bar's accessibility tree (athanor-sal's AccessKit) exists only while the accessibility bus
 # says it is enabled, and from at-spi2-core 2.61 nothing turns it on without a screen reader
-# (doc_accessibility.md). The probe reads that tree, so the run turns the bus on, as
-# launcher-acceptance.sh does, marks it, and turns it off again at its end (#1312). A reboot
+# (doc_accessibility.md). The probe reads that tree, so the run turns the bus on with a11y_on
+# (a11y-bus.sh, as the dock and launcher scripts do) and puts it back at its end (#1312). A reboot
 # starts the session with the bus off again, so every probe checks it. The stages own the EXIT
-# trap, so a run that dies after a probe leaves the bus on and the mark kept: the next run that
-# reaches its end turns it off, and reset.sh starts the guest afresh.
-A11Y_MARK=$ACC_STATE/a11y-enabled
-a11y_bus() { # a11y_bus get | a11y_bus set true|false
-  # shellcheck disable=SC2016 # expanded by the guest's shell
-  guest_ssh "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; busctl --user $1-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled${2:+ b $2}"
-}
-require_a11y() {
-  [[ $(a11y_bus get) == "b true" ]] && return
-  touch "$A11Y_MARK"
-  a11y_bus set true || die "FAIL  the accessibility bus cannot be enabled"
-}
-release_a11y() {
-  if [[ -e $A11Y_MARK ]]; then
-    a11y_bus set false || die "FAIL  the accessibility bus cannot be turned off again"
-    rm "$A11Y_MARK"
-  fi
-}
+# trap, so each of them ends it with a11y_back: a run that dies puts the bus back too.
+require_a11y() { a11y_on || die "FAIL  the accessibility bus cannot be enabled"; }
+a11y_back() { a11y_restore || echo "FAIL  the accessibility bus is not back to what the run found" >&2; }
 shield_sheet() {
   require_a11y
   guest_ssh sudo systemctl --user --machine="$GUEST_USER@.host" restart athanor-bar.service
@@ -750,11 +738,11 @@ stage_postpone() { # item 17
   expect_error "17: and Postpone() after it is published is refused" "$(call_active Postpone)" os.athanor.Update1.Error.AlreadyPostponed
   expect "17: with first_notice_at unmoved" .postpone.first_notice_at "$first"
   # The seven days pass: the shutdown that would apply unlocks the deployment (Task 7).
-  trap 'clock_restore || echo "FAIL  the guest clock was not restored" >&2' EXIT
+  trap 'clock_restore || echo "FAIL  the guest clock was not restored" >&2; a11y_back' EXIT
   clock_ahead
   power_cycle
   clock_restore
-  trap - EXIT
+  trap a11y_back EXIT
   [[ $(marker) == vsec4 ]] || die "FAIL  17: the shutdown after seven days booted $(marker), expected vsec4"
   pass "17: after seven days the shutdown boots the newer digest"
   quiesce_checks
@@ -916,7 +904,7 @@ stage_featurehold() { # item 20
   d7=$(image_digest vsec7)
   d9=$(image_digest v9)
   quiesce_checks
-  trap 'featurehold_cleanup' EXIT
+  trap 'featurehold_cleanup; a11y_back' EXIT
   point_stable vsec6
   check_now
   expect "20: a security digest is unlocked" .update will-apply-at-next-shutdown
@@ -987,7 +975,7 @@ stage_featurehold() { # item 20
   clock_ahead
   power_cycle
   clock_restore
-  trap - EXIT
+  trap a11y_back EXIT
   [[ $(marker) == vsec7 ]] || die "FAIL  20: the shutdown after seven days booted $(marker), expected vsec7"
   quiesce_checks
   expect_applied "20: the security digest is applied" "$d7"
@@ -1117,6 +1105,24 @@ session_probes() { # session_probes PREFIX SESSION|SESSION_HELD
   type_keys "$GUEST_USER" @enter
   probe "$2" "$1"
   probe SETTINGS "$1"
+}
+# The lock stage of the ISO acceptance (doc_lock_and_prompts.md LP18 step 3), on the candidate:
+# the lock, a wrong password and, after the 2 s hold, the password, typed on the guest's
+# keyboard. A candidate without the lock's preset answers lock-absent to the first probe, and
+# one whose preset left the lock disabled lock-failed;
+# each later step runs only once the one before it passed, and the verdict names what is
+# missing. No screendump here: these stages do not reach QEMU's monitor.
+lock_probes() { # lock_probes PREFIX
+  probe LOCK "$1"
+  if grep -q "^$1lock-locked " "$PHASES"; then
+    type_keys wrong @enter
+    probe LOCK_WRONG "$1"
+  fi
+  if grep -q "^$1lock-wrong-ok " "$PHASES"; then
+    sleep 3
+    type_keys "$GUEST_USER" @enter
+    probe LOCK_UNLOCK "$1"
+  fi
 }
 
 # The seeds of ci_stage_seed, all still there.
@@ -1256,6 +1262,7 @@ ci_stage_check() { # UD18 5
   [[ $sum == "$(< "$ACC_STATE/shipped-sum")" ]] || die "FAIL  UD18 5: the candidate changed the shipped probe file: the merge is not tested"
   seeds_kept "UD18 5"
   session_probes upgraded- SESSION
+  lock_probes upgraded-
 }
 
 ci_stage_goback() { # UD18 6
@@ -1287,6 +1294,7 @@ else
   [[ $start == install ]] || wait_ssh
   prefix=stage_
 fi
+trap a11y_back EXIT
 run=''
 for stage in "${STAGES[@]}"; do
   [[ $stage == "$start" ]] && run=1
@@ -1294,4 +1302,4 @@ for stage in "${STAGES[@]}"; do
   echo "== $stage"
   "$prefix${stage//-/_}"
 done
-release_a11y
+a11y_restore || die "FAIL  the accessibility bus cannot be put back"

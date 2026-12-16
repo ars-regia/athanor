@@ -9,8 +9,9 @@
 
 use athanor_sal::driver::Role;
 use athanor_sal::{
-    driver, Application, CalendarText, Date, Event, IconTheme, Kind, Rgba, Shell, Side, SurfaceId,
-    Theme, Ui, WidgetId, WindowButton, Wrap,
+    driver, Application, ArrangementText, CalendarText, Date, Event, IconTheme, Image, Kind,
+    OutputRect, Rgba, Shell, Side, SurfaceId, Theme, Time, TimeText, Ui, WidgetId, WindowButton,
+    Wrap,
 };
 use std::num::NonZeroU32;
 use std::process::ExitCode;
@@ -21,8 +22,9 @@ const STRINGS: &str = include_str!("../strings.tsv");
 /// The languages of `strings.tsv`, in the order of its columns.
 const LANGUAGES: [&str; 2] = ["en", "it"];
 /// The pages, in the order of the page toggles; the first is shown unless `--page` names another.
-const PAGES: [&str; 9] = [
+const PAGES: [&str; 10] = [
     "buttons", "choices", "values", "lists", "text", "states", "calendar", "dialogs", "menus",
+    "outputs",
 ];
 /// The page that opens a dialog, with its dialog open at the start.
 const DIALOGS: usize = 7;
@@ -117,6 +119,16 @@ fn tr(lang: usize, key: &str) -> Result<&'static str, String> {
 /// The tiles of the lists page's grid.
 const TILES: u32 = 6;
 
+/// The side of a swatch and of a thumbnail's square, in logical pixels.
+const SWATCH: f32 = 32.0;
+
+/// A 16 by 9 thumbnail: a sky over a field, as the GTK twin draws.
+fn thumbnail() -> Vec<u8> {
+    (0..16 * 9)
+        .flat_map(|n| if n / 16 < 5 { [0x62, 0xa0, 0xea, 255] } else { [0x26, 0xa2, 0x69, 255] })
+        .collect()
+}
+
 fn fill_rows(ui: &mut Ui, list: WidgetId, lang: usize, first: u32) -> Result<(), String> {
     let (row, rows, detail) = (tr(lang, "row")?, tr(lang, "rows")?, tr(lang, "row.detail")?);
     for n in first + 1..=first + ROWS {
@@ -169,6 +181,14 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             for n in 1..=TILES {
                 ui.grid_tile(grid, &format!("{tile} {n}"), None, 0.0);
             }
+            // A swatch and a thumbnail among them (doc_settings.md SL8), the second selected,
+            // as GTK fills the selected tile in the accent.
+            ui.grid_swatch(grid, t("swatch")?, Rgba::rgb(0x35, 0x84, 0xe4), SWATCH);
+            let red = ui.grid_swatch(grid, t("swatch.other")?, Rgba::rgb(0xe0, 0x1b, 0x24), SWATCH);
+            let picture = Image::from_rgba8(16, 9, thumbnail()).map_err(|e| e.to_string())?;
+            ui.grid_picture(grid, t("picture")?, picture, SWATCH);
+            ui.grid_mark(grid);
+            ui.select_row(red);
             let scroll = ui.scroll(group, 200.0);
             let list = ui.list(scroll, t("list")?);
             fill_rows(ui, list, lang, 0)?;
@@ -207,12 +227,61 @@ fn page(ui: &mut Ui, group: WidgetId, name: &str, lang: usize) -> Result<Vec<Wid
             let arrow = |name| icons.image(name, 16, 2).map_err(|error| format!("{name}: {error}"));
             let arrows = [arrow("pan-start-symbolic")?, arrow("pan-end-symbolic")?];
             ui.calendar(group, &text, &arrows, first, today());
+            // Two time entries (doc_settings.md SL6), on 24 hours and on 12.
+            for (key, twelve, hour, minute) in [("time.24", false, 7, 30), ("time.12", true, 19, 45)] {
+                let text = TimeText {
+                    label: t(key)?.into(),
+                    hours: t("time.hours")?.into(),
+                    minutes: t("time.minutes")?.into(),
+                    am: t("time.am")?.into(),
+                    pm: t("time.pm")?.into(),
+                };
+                ui.time_entry(group, &text, twelve, Time { hour, minute });
+            }
         }
         "dialogs" => return Ok(vec![ui.add(group, Kind::Button(t("dialog.open")?.into()))]),
         "menus" => {
             let button = ui.add(group, Kind::Button(t("menu.open")?.into()));
             ui.set_has_popup(button, true);
             return Ok(vec![button]);
+        }
+        "outputs" => {
+            let text = ArrangementText {
+                sides: [
+                    t("arrangement.left")?.into(),
+                    t("arrangement.right")?.into(),
+                    t("arrangement.above")?.into(),
+                    t("arrangement.below")?.into(),
+                ],
+                beside: [
+                    t("arrangement.tops")?.into(),
+                    t("arrangement.centred")?.into(),
+                    t("arrangement.bottoms")?.into(),
+                ],
+                stacked: [
+                    t("arrangement.lefts")?.into(),
+                    t("arrangement.centred")?.into(),
+                    t("arrangement.rights")?.into(),
+                ],
+                join: t("arrangement.join")?.into(),
+                refused: t("arrangement.refused")?.into(),
+            };
+            // A 1440p output, a 1080p one centred on its right and another below it, at their
+            // left edges, as the GTK twin places its buttons.
+            let output = |label: &str, x, y, width, height| OutputRect {
+                label: label.into(),
+                x,
+                y,
+                width,
+                height,
+            };
+            let outputs = [
+                output("1", 0, 0, 2560, 1440),
+                output("2", 2560, 180, 1920, 1080),
+                output("3", 0, 1440, 1920, 1080),
+            ];
+            ui.output_arrangement(group, t("arrangement")?, &outputs, &text)
+                .ok_or("the arrangement was refused")?;
         }
         _ => return Err(format!("no page {name:?}")),
     }
@@ -527,6 +596,32 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn the_outputs_page_describes_each_output_and_selecting_one_keeps_the_page(
+    ) -> Result<(), String> {
+        let options = Options::parse(["--page", "outputs"].map(String::from).into_iter())?;
+        let (mut ui, mut gallery) = build(&options)?;
+        let group = gallery.pages[options.page].1;
+        let arrangement = ui.widget(group).children[1];
+        let outputs = ui.widget(arrangement).children.clone();
+        let described: Vec<Option<&str>> = outputs.iter().map(|&o| ui.description(o)).collect();
+        assert_eq!(
+            described,
+            [
+                Some("Left of 2, centred; Above 3, left edges aligned"),
+                Some("Right of 1, centred"),
+                Some("Below 1, left edges aligned"),
+            ]
+        );
+        let event = ui
+            .activate(outputs[1])
+            .ok_or("the output does not select")?;
+        assert_eq!(event, Event::Selected(outputs[1]));
+        on_event(&mut ui, &mut gallery, event);
+        assert!(ui.is_visible(group));
+        Ok(())
+    }
 
     #[test]
     fn a_selection_inside_a_page_keeps_the_page() -> Result<(), String> {

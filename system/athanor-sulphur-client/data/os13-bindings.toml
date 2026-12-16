@@ -15,6 +15,9 @@ protected = [
     "Super+minus",
     "Super+Alt+a",
 ]
+# The system actions with a default that no row binds: the launcher, which Super pressed and
+# released alone shows (D4). A user's binding of one acts without a command of the user's.
+keyless_systems = ["launcher"]
 
 [[binding]]
 keys = "Super+Escape"
@@ -63,7 +66,7 @@ action = "control_center"
 [[binding]]
 keys = "Super+a"
 action = "system"
-system = "launcher"
+system = "app_library"
 
 [[binding]]
 keys = "XF86AudioMute"
@@ -129,6 +132,28 @@ system = "brightness_up"
 keys = "XF86MonBrightnessDown"
 action = "system"
 system = "brightness_down"
+
+[[binding]]
+keys = "XF86KbdBrightnessUp"
+action = "system"
+system = "keyboard_brightness_up"
+
+[[binding]]
+keys = "XF86KbdBrightnessDown"
+action = "system"
+system = "keyboard_brightness_down"
+
+[[binding]]
+keys = "XF86KbdLightOnOff"
+action = "cycle_keyboard_brightness"
+
+[[binding]]
+keys = "XF86WLAN"
+action = "toggle_airplane"
+
+[[binding]]
+keys = "XF86RFKill"
+action = "toggle_airplane"
 
 [[binding]]
 keys = "Super+Alt+s"
@@ -404,9 +429,11 @@ keys = "Super+minus"
 action = "zoom_out"
 
 # Athanor's own one-time writes into COSMIC's files (the launcher's and the control center's,
-# ADR-0150 point 6): the defaults above in COSMIC's form, which the import does not import.
+# ADR-0150 point 6), and COSMIC's stock commands for the launcher and the application library,
+# which Super alone and Super+A replace (LA12): the defaults above in COSMIC's form, which the
+# import does not import. Each system action lists the commands that are not the user's.
 [cosmic]
-system_actions = { launcher = "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show" }
+system_actions = { app_library = ["cosmic-app-library"], launcher = ["gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show", "cosmic-launcher"] }
 
 [[cosmic.binding]]
 keys = "Super+c"

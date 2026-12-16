@@ -300,6 +300,31 @@
   "value": ""
  },
  {
+  "depth": 5,
+  "role": "toggle button",
+  "name": "Schermi",
+  "description": "",
+  "states": [
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 6,
+  "role": "label",
+  "name": "Schermi",
+  "description": "",
+  "states": [
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
   "depth": 3,
   "role": "grouping",
   "name": "",
@@ -512,6 +537,49 @@
   "name": "Riquadro 6",
   "description": "",
   "states": [
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "list item",
+  "name": "Blu",
+  "description": "",
+  "states": [
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "list item",
+  "name": "Rosso",
+  "description": "",
+  "states": [
+   "focusable",
+   "selectable",
+   "selected",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "list item",
+  "name": "Sfondo",
+  "description": "",
+  "states": [
+   "focusable",
+   "selectable",
    "sensitive",
    "showing",
    "visible"

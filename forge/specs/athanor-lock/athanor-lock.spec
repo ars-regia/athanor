@@ -7,14 +7,15 @@ Summary:        The Athanor session lock
 License:        GPL-3.0-or-later
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel gettext
+# The lock unlocks only through the PAM helper's socket (LP8), which its preset enables (D30).
+Requires:       athanor-unlockd
 
 %description
 The session lock of doc_lock_and_prompts.md (LP2), written in Athanor's own toolkit, Sal, and
-run as a guard of the session that restarts without limit (LP10). This release is LP18 step 2
-in progress: the program confines itself, locks the session on logind's Lock and before sleep,
-shows the time and the date on every output and the password field on the first, and unlocks
-through athanor-unlockd or on logind's Unlock. The unit is installed and not enabled; LP18
-step 3 adds its preset.
+run as a guard of the session that restarts without limit (LP10). The program confines itself,
+locks the session on logind's Lock and before sleep, shows the time and the date on every
+output and the password field on the first, and unlocks through athanor-unlockd or on logind's
+Unlock. Its user preset enables the unit for every user's session (LP18 step 3).
 
 %prep
 
@@ -33,6 +34,8 @@ done < forge/specs/athanor-lock/athanor-lock-1.0.0/po/LINGUAS
 install -D -m 0755 target/release/athanor-lock %{buildroot}/usr/bin/athanor-lock
 install -D -m 0644 forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service \
     %{buildroot}/usr/lib/systemd/user/athanor-lock.service
+install -D -m 0644 forge/specs/athanor-lock/athanor-lock-1.0.0/data/80-athanor-lock.preset \
+    %{buildroot}/usr/lib/systemd/user-preset/80-athanor-lock.preset
 
 mkdir -p %{buildroot}/usr/share/locale
 cp -a locale-build/. %{buildroot}/usr/share/locale/
@@ -41,6 +44,7 @@ cp -a locale-build/. %{buildroot}/usr/share/locale/
 %files -f athanor-lock.lang
 /usr/bin/athanor-lock
 /usr/lib/systemd/user/athanor-lock.service
+/usr/lib/systemd/user-preset/80-athanor-lock.preset
 
 %changelog
 * Thu Nov 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1

@@ -1,9 +1,10 @@
 """greeter_probe.py: run as root in the guest by greeter-acceptance.sh, beside keyboard_type.py
-(`sudo python3 greeter_probe.py COMMAND [ARG...]`), to drive and read athanor-greeter-ui.
+(`sudo python3 greeter_probe.py COMMAND [ARG...]`), to drive and read the Sal greeter.
 
 Keys go through a throwaway uinput keyboard (keyboard_type.py's key tables), opened as root
 before the probe drops to the greetd user; the greeter is read over AT-SPI on greetd's session
-bus, as that user, the way a screen reader at the greeter would read it. Prints JSON, or one
+bus, as that user, the way a screen reader at the greeter would read it; the caller turns
+org.a11y.Status IsEnabled on there first (a11y-bus.sh) and puts it back. Prints JSON, or one
 number per line for `attempts`; exits 1 with a reason on stderr when what it waited for did
 not appear.
 
@@ -29,7 +30,8 @@ import struct
 import sys
 import time
 
-APP = "os.athanor.Greeter"
+# accesskit_unix names the AT-SPI application after the executable, as the rig's goldens show.
+APP = "athanor-greeter-ui"
 OTHER = "Other user"
 FAILED = "Sign-in failed"
 # How long a screen takes to change after a key.
@@ -102,7 +104,7 @@ class Greeter:
         desktop = self.Atspi.get_desktop(0)
         for index in range(desktop.get_child_count()):
             app = desktop.get_child_at_index(index)
-            if app is not None and app.get_name() in (APP, "athanor-greeter-ui"):
+            if app is not None and app.get_name() == APP:
                 return app
         return None
 

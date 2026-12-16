@@ -1,9 +1,10 @@
-//! The launcher's surfaces (LA5), drawn with Athanor's own toolkit: one layer surface per
-//! output, kept for the output's life. Hidden, it is a 1×1 background surface that takes no
-//! input and no keyboard and is out of the accessibility tree; at each Show the surface of the
-//! focused output becomes an overlay over the whole output, with the panel of the query, the
-//! rows and the preview. GLib's callbacks only queue a change, which `turn` applies with the
-//! shell in hand.
+//! The launcher's surface (LA5, amended on 2026-12-15), drawn with Athanor's own toolkit: no
+//! surface exists while it is hidden. At each Show it opens one overlay layer surface over the
+//! whole output, naming no output, so that the compositor puts it on its active one, with the
+//! panel of the query, the rows and the preview; a hide closes it. The panel is laid out for
+//! the largest output until the compositor configures the surface, and its scale is the
+//! largest of the outputs, as the library's. GLib's callbacks only queue a change, which `turn`
+//! applies with the shell in hand.
 
 mod actions;
 mod look;
@@ -161,8 +162,6 @@ pub struct Launcher {
     look: Look,
     rtl: bool,
     icons: Icons,
-    /// The surfaces, in the order their outputs were announced, with their outputs.
-    outs: Vec<(SurfaceId, OutputInfo)>,
     /// The surface the launcher is shown on.
     shown: Option<SurfaceId>,
     panel: Option<Panel>,
@@ -210,12 +209,10 @@ fn scale(output: &OutputInfo) -> u16 {
     u16::try_from(output.scale_factor.clamp(1, 16)).unwrap_or(1)
 }
 
-/// The hidden surface: a 1×1 background surface without input or keyboard.
-fn hidden() -> LayerOptions {
-    let mut options = LayerOptions::new(Layer::Background);
-    options.namespace = NAMESPACE.to_owned();
-    options.input_region = Some(Vec::new());
-    options
+/// The largest scale of an output: the surface's output is the compositor's choice, and an
+/// application is not told of it.
+fn largest_scale(shell: &Shell) -> u16 {
+    shell.outputs().map(scale).max().unwrap_or(1)
 }
 
 /// The shown surface: an overlay over the whole output that takes the keyboard.
@@ -225,13 +222,6 @@ fn shown() -> LayerOptions {
     options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
     options.keyboard = KeyboardInteractivity::Exclusive;
     options
-}
-
-fn empty(look: &Look, rtl: bool) -> Ui {
-    let mut ui = Ui::new("", look.panel.clone(), rtl);
-    ui.min_width = 1.0;
-    ui.min_height = 1.0;
-    ui
 }
 
 /// The panel's widgets on a surface `size` large, the panel `height` tall at the top margin
@@ -387,7 +377,6 @@ impl Launcher {
             icons: Icons::new(ICON_THEME, look.panel.text),
             look,
             rtl: is_rtl(),
-            outs: Vec::new(),
             shown: None,
             panel: None,
             menu: None,
@@ -408,14 +397,6 @@ impl Launcher {
         }
     }
 
-    /// The output `surface` is on.
-    fn output_of(&self, surface: SurfaceId) -> Option<&OutputInfo> {
-        self.outs
-            .iter()
-            .find(|(id, _)| *id == surface)
-            .map(|(_, output)| output)
-    }
-
     fn toggle(&mut self, shell: &mut Shell) {
         if self.shown.is_some() {
             self.hide(shell);
@@ -431,23 +412,11 @@ impl Launcher {
             .as_ref()
             .map(|client| client.windows())
             .unwrap_or_default();
-        let connectors: Vec<Option<String>> = self
-            .outs
-            .iter()
-            .map(|(_, output)| output.name.clone())
-            .collect();
-        let activated = windows
-            .iter()
-            .find(|window| window.state.activated)
-            .map(|window| window.outputs.as_slice());
-        let Some((surface, output)) = self
-            .outs
-            .get(place::focused_output(activated, &connectors))
-            .cloned()
-        else {
-            tracing::error!("no output to show the launcher on");
-            return;
-        };
+        // The largest output, until the compositor configures the surface.
+        let guess = shell
+            .outputs()
+            .map(logical_size)
+            .fold((1.0, 1.0), |a, b| if b.0 * b.1 > a.0 * a.1 { b } else { a });
         self.windows = windows.iter().map(|window| window.id).collect();
         self.engine.set_windows(
             windows
@@ -472,20 +441,22 @@ impl Launcher {
             self.engine
                 .set_providers(providers::discover(&providers::dirs()));
         }
-        self.preview.set_scale(f64::from(scale(&output)));
-        self.shown = Some(surface);
+        self.preview.set_scale(f64::from(largest_scale(shell)));
         // The query kept from the last Show is selected, so typing replaces it.
         let text = self.memory.shown(asked).unwrap_or_default();
-        self.build(shell, surface, &text, whole(&text), logical_size(&output));
-        if let Err(err) = shell.set_layer(surface, &shown()) {
-            tracing::error!(error = %err, "cannot show the launcher's surface");
-        }
-        // The surface stays open while hidden: the frame that shows it is timed, as GTK's
-        // first frame-clock tick after present.
+        // `build` replaces this bare surface's content at once.
+        let ui = Ui::new("", self.look.panel.clone(), self.rtl);
+        let surface = match shell.open_layer(ui, shown(), None) {
+            Ok(surface) => surface,
+            Err(err) => {
+                tracing::error!(error = %err, "cannot show the launcher's surface");
+                return;
+            }
+        };
+        self.shown = Some(surface);
+        self.build(shell, surface, &text, whole(&text), guess);
+        // The frame that shows it is timed, as GTK's first frame-clock tick after present.
         shell.report_next_frame(surface);
-        if let Err(err) = shell.set_accessible(surface, true) {
-            tracing::error!(error = %err, "the launcher's surface is not in the accessibility tree");
-        }
         if !text.is_empty() {
             self.engine.query(&text);
         }
@@ -503,13 +474,9 @@ impl Launcher {
         range: (usize, usize),
         size: (f32, f32),
     ) {
-        let Some(output) = self.output_of(surface) else {
-            return;
-        };
-        let (height, scale) = (
-            place::panel_height(logical_size(output).1 as i32) as f32,
-            scale(output),
-        );
+        // The surface's height stands for the output's: the bar's exclusive zone is all
+        // that sets them apart, and the panel is at most `place::MAX_HEIGHT` tall.
+        let (height, scale) = (place::panel_height(size.1 as i32) as f32, largest_scale(shell));
         let selected = self.selected_id(shell);
         // The menu is a popup of a row about to be replaced.
         self.close_menu(shell);
@@ -550,15 +517,7 @@ impl Launcher {
             .unwrap_or_default();
         self.memory.hidden(&text, Instant::now());
         self.forget_shown(shell);
-        if let Some(ui) = shell.ui_mut(surface) {
-            *ui = empty(&self.look, self.rtl);
-        }
-        if let Err(err) = shell.set_layer(surface, &hidden()) {
-            tracing::error!(error = %err, "cannot hide the launcher's surface");
-        }
-        if let Err(err) = shell.set_accessible(surface, false) {
-            tracing::error!(error = %err, "the hidden launcher stays in the accessibility tree");
-        }
+        shell.close(surface);
     }
 
     /// Everything a hide undoes but the surface itself: the menu, the query (an empty query
@@ -591,9 +550,7 @@ impl Launcher {
         let (Some(surface), Some(panel)) = (self.shown, self.panel) else {
             return;
         };
-        let Some(scale) = self.output_of(surface).map(scale) else {
-            return;
-        };
+        let scale = largest_scale(shell);
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };
@@ -676,9 +633,7 @@ impl Launcher {
         let (Some(surface), Some(panel)) = (self.shown, self.panel) else {
             return;
         };
-        let Some(scale) = self.output_of(surface).map(scale) else {
-            return;
-        };
+        let scale = largest_scale(shell);
         if let Some(ui) = shell.ui_mut(surface) {
             preview::draw(ui, panel.pane, card, &mut self.icons, scale);
             ui.layout();
@@ -712,7 +667,7 @@ impl Launcher {
     fn apply(&mut self, shell: &mut Shell, change: Change) {
         match change {
             Change::Toggle => {
-                if self.waiting.toggle(!self.outs.is_empty()) {
+                if self.waiting.toggle(shell.outputs().next().is_some()) {
                     self.toggle(shell);
                 }
             }
@@ -739,22 +694,9 @@ impl Launcher {
 }
 
 impl Application for Launcher {
-    /// Every output keeps a hidden surface for its life.
+    /// No surface per output: the surface opens at Show (LA5, amended on 2026-12-15).
     fn output(&mut self, _output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
-        Some((empty(&self.look, self.rtl), hidden()))
-    }
-
-    fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
-        match self.outs.iter_mut().find(|(id, _)| *id == surface) {
-            Some((_, known)) => *known = output.clone(),
-            None => {
-                self.outs.push((surface, output.clone()));
-                // A hidden surface is out of the tree, as a hidden GTK window.
-                if let Err(err) = shell.set_accessible(surface, false) {
-                    tracing::warn!(error = %err, "the hidden launcher stays in the accessibility tree");
-                }
-            }
-        }
+        None
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
@@ -883,7 +825,6 @@ impl Application for Launcher {
             shell.fail("the compositor client's connection closed".into());
             return;
         }
-        self.outs.retain(|(id, _)| shell.ui(*id).is_some());
         if self.shown.is_some_and(|id| shell.ui(id).is_none()) {
             self.forget_shown(shell);
         }
@@ -893,7 +834,8 @@ impl Application for Launcher {
             self.menu = None;
             self.focus_query(shell);
         }
-        match opening(&mut self.waiting, &mut self.start_query, !self.outs.is_empty()) {
+        let has_output = shell.outputs().next().is_some();
+        match opening(&mut self.waiting, &mut self.start_query, has_output) {
             Some(Opening::Show) => self.show(shell),
             Some(Opening::Query(query)) => {
                 self.show(shell);
@@ -920,14 +862,12 @@ impl Application for Launcher {
         self.follow_size(shell);
     }
 
-    /// §5 item 1: from the Show call to the panel's first frame, with the output it is on.
+    /// §5 item 1: from the Show call to the panel's first frame.
     fn drawn(&mut self, _shell: &mut Shell, surface: SurfaceId) {
         if self.shown == Some(surface) {
             if let Some(asked) = self.asked.take() {
-                let output = self.output_of(surface).and_then(|output| output.name.as_deref());
                 tracing::info!(
                     ms = u64::try_from(asked.elapsed().as_millis()).unwrap_or(u64::MAX),
-                    output = output.unwrap_or(""),
                     "shown"
                 );
             }
@@ -935,7 +875,6 @@ impl Application for Launcher {
     }
 
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
-        self.outs.retain(|(id, _)| *id != surface);
         if self.shown == Some(surface) {
             self.forget_shown(shell);
         }

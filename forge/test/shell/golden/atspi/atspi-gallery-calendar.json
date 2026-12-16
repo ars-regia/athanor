@@ -1172,6 +1172,141 @@
   "value": ""
  },
  {
+  "depth": 4,
+  "role": "grouping",
+  "name": "Alarm",
+  "description": "",
+  "states": [
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "spin button",
+  "name": "Hours",
+  "description": "",
+  "states": [
+   "editable",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "7.0"
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": ":",
+  "description": "",
+  "states": [
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "spin button",
+  "name": "Minutes",
+  "description": "",
+  "states": [
+   "editable",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "30.0"
+ },
+ {
+  "depth": 4,
+  "role": "grouping",
+  "name": "Reminder",
+  "description": "",
+  "states": [
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "spin button",
+  "name": "Hours",
+  "description": "",
+  "states": [
+   "editable",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "7.0"
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": ":",
+  "description": "",
+  "states": [
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "spin button",
+  "name": "Minutes",
+  "description": "",
+  "states": [
+   "editable",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "45.0"
+ },
+ {
+  "depth": 5,
+  "role": "button",
+  "name": "PM",
+  "description": "",
+  "states": [
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 6,
+  "role": "label",
+  "name": "PM",
+  "description": "",
+  "states": [
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
   "depth": 2,
   "role": "grouping",
   "name": "",

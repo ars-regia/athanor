@@ -49,9 +49,11 @@ class CasesTest(unittest.TestCase):
         self.assertEqual(set(walks), set(cases.GALLERY_PAGES))
         pages = list(cases.GALLERY_PAGES)
         for i, page in enumerate(pages):
-            self.assertEqual(
-                walks[page], len(pages) - 1 - i + cases.GALLERY_PAGES[page]
-            )
+            after = 0 if page in cases.GALLERY_WALKS_FROM_A_CONTROL else len(pages) - 1 - i
+            self.assertEqual(walks[page], after + cases.GALLERY_PAGES[page])
+        # The menus page's walk starts on its menu's button, past the page row, wherever the
+        # page stands in it.
+        self.assertEqual(walks["menus"], cases.GALLERY_PAGES["menus"])
 
     def test_the_two_galleries_list_the_same_pages_and_every_string_has_both_languages(self):
         gallery = Path(__file__).resolve().parents[4] / "system/athanor-sal/gallery"

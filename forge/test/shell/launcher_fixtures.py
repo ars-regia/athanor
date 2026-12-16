@@ -1,7 +1,10 @@
 #!/usr/bin/python3
-"""launcher_fixtures.py [--frozen] [--hostile] [--group] - what athanor-launcher and
+"""launcher_fixtures.py [--frozen] [--hostile] [--group] [--flatpak] - what athanor-launcher and
 athanor-library find in the rig, written before they start: the CC Window desktop entry the
-surface cases search for, with --group the library's group "Work" holding it, with
+surface cases search for, with --group the library's group "Work" holding it, with --flatpak
+an entry where the system Flatpak installation exports its applications, which the library
+labels Flatpak (shell-features.md, F-launcher-33; the scene's XDG_DATA_DIRS must list
+/var/lib/flatpak/exports/share), with
 --frozen a search provider that never answers (Review Focus 2), with --hostile a desktop
 entry whose name carries a right-to-left override and markup (Review Focus 3). It returns
 once the fixtures are in place; the frozen provider keeps running in its own session."""
@@ -17,12 +20,12 @@ FROZEN = "/repo/system/athanor-search/tests/frozen_provider.py"
 HOSTILE_NAME = "\u202egnp.exe <b>bold</b>"
 
 
-def entry(desktop_id, name, comment=""):
-    applications = DATA / "applications"
+def entry(desktop_id, name, comment="", data=DATA, extra=""):
+    applications = data / "applications"
     applications.mkdir(parents=True, exist_ok=True)
     (applications / desktop_id).write_text(
         "[Desktop Entry]\nType=Application\n"
-        f"Name={name}\nComment={comment}\nExec=python3 /repo/forge/test/shell/cc_window.py 1\n",
+        f"Name={name}\nComment={comment}\nExec=python3 /repo/forge/test/shell/cc_window.py 1\n{extra}",
         encoding="utf-8",
     )
 
@@ -38,6 +41,14 @@ def main():
     entry("org.athanor.CcWindow1.desktop", "CC Window", "A window of the shell rig")
     if "--hostile" in sys.argv:
         entry("org.athanor.Hostile.desktop", HOSTILE_NAME, HOSTILE_NAME)
+    if "--flatpak" in sys.argv:
+        # The rig runs as root in a throwaway container.
+        entry(
+            "org.athanor.FlatpakWindow1.desktop",
+            "Flatpak Window",
+            data=Path("/var/lib/flatpak/exports/share"),
+            extra="X-Flatpak=org.athanor.FlatpakWindow1\n",
+        )
     if "--group" in sys.argv:
         library = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor" / "library"
         library.mkdir(parents=True, exist_ok=True)

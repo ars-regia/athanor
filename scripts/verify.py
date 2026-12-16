@@ -3306,11 +3306,9 @@ OUTSIDE_THE_LIST = {"/usr/bin/athanor-greeter-ui"}
 # forge/specs installs them and no crate of the tree builds them, so neither the executable nor
 # its interfaces can be derived here; their interfaces come from SN12's derivation run. Each
 # must keep one line, for the unit it runs in, and a spec that comes to install one ends its
-# exemption with a failure. A scope is the one the supervisor of SESSION_COMPONENTS starts it in.
-UPSTREAM = {"/usr/bin/cosmic-greeter": "cosmic-greeter-locker.scope",
-            "/usr/bin/cosmic-osd": "cosmic-osd.service",
-            "/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"}
-SESSION_COMPONENTS = "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor/session-components"
+# exemption with a failure. cosmic-greeter's locker left at LP18 step 3 (doc_lock_and_prompts.md),
+# cosmic-osd at doc_osd.md OD17 step 5.
+UPSTREAM = {"/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.service"}
 PACKAGES_JSON = "forge/config/packages.json"
 # Settings keeps the main socket for this client's sake, and no longer than it stays upstream.
 SETTINGS_CLIENT = "/usr/bin/cosmic-randr"
@@ -3797,7 +3795,6 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
     for executable in lines:
         if executable not in installed and executable not in upstream:
             problems.append(f"{ALLOW_LIST}: {executable} is installed by no spec under forge/specs")
-    components = read(root / SESSION_COMPONENTS) if (root / SESSION_COMPONENTS).is_file() else ""
     packages = json.loads(read(root / PACKAGES_JSON)) if (root / PACKAGES_JSON).is_file() else {}
     image = {name for key, names in packages.items() if key.startswith("upstream_") for name in names}
     launch = root / CLIENT_CRATE / "src/launch.rs"
@@ -3811,10 +3808,6 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
         elif [line[0] for line in lines[executable]] != [unit]:
             problems.append(f"{ALLOW_LIST}: {executable} is upstream and needs one line, for {unit}, "
                             "the unit it runs in")
-        started = rf"^[ \t]*systemd-run(?:[ \t]+-\S*)*[ \t]+--unit={re.escape(unit)}(?:[ \t]|$)"
-        if unit.endswith(".scope") and not re.search(started, components, re.MULTILINE):
-            problems.append(f"{executable}: {SESSION_COMPONENTS} starts no {unit}, the scope its line "
-                            "names: the grant would reach nothing")
         if Path(executable).name not in image:
             problems.append(f"{executable} is upstream and {PACKAGES_JSON} no longer installs it: "
                             f"remove its line and its entry in UPSTREAM (doc_settings.md SE23)")
@@ -4519,9 +4512,6 @@ COSMIC_ALLOWED = (
     # sessions share one state, until cosmic-comp's session leaves the greeter
     # (doc_own_stack.md decision 28, doc_accessibility.md AX10).
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/screen_filter.rs",
-    # Its volume and brightness keys call cosmic-settings-daemon until athanor-osd
-    # takes them (doc_own_stack.md decision 29).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/bindings/cosmic.rs",
 )
 BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")
 COSMIC_APPLICATION_ID = re.compile(r"com\.system76\.\w+\.desktop\b|app-athanor-com\.system76\.\w+(?:\*@|@[\w-]+)\.service\b")
@@ -5747,9 +5737,9 @@ SESSION_UNITS = {
     "athanor-library.service": ("surface", True, "activated"),
     "athanor-control-center.service": ("surface", True, "activated"),
     "athanor-settings.service": ("surface", True, "activated"),
-    # Started by nothing until its bus service file comes with doc_osd.md's retirement step
-    # (OD15, OD17 step 5).
-    "athanor-osd.service": ("surface", True, "activated"),
+    # Started with the session, where it holds the power key's inhibitor (doc_osd.md OD1, OD15,
+    # M10), and D-Bus-activated as well when it is down (OD3).
+    "athanor-osd.service": ("surface", True, "preset"),
     # D-Bus-activated; nothing calls it until OV28 step 4 binds Alt+Tab (doc_overview.md OV20).
     "athanor-switcher.service": ("surface", True, "activated"),
     # D-Bus-activated; nothing calls it until the bar, the dock and the keys reach it, and a
@@ -5764,7 +5754,6 @@ SESSION_UNITS = {
     "xdg-desktop-portal-athanor.service": ("helper", True, "activated"),
     "athanor-desktop.service": ("step", False, "target"),
     "athanor-skel-sync.service": ("step", False, "target"),
-    "cosmic-osd.service": ("cosmic", True, "target"),
     "cosmic-settings-daemon.service": ("cosmic", True, "target"),
     # The own compositor (SN15): athanor-sulphur-session starts it and waits on it, and its
     # ExecStartPost= starts athanor-session.target, so it precedes the gate, which probes it.
@@ -5779,6 +5768,8 @@ SESSION_TARGET = "athanor-session.target"
 NOT_SESSION_UNITS = {
     "athanor-launcher-rates.service": "the launcher's exchange-rate job, started by its timer",
     "athanor-state-migrate.service": "the move of a linked state directory out of the configuration directory, under basic.target of the user manager and before every unit of a session (doc_session.md, SN3, #1380)",
+    "athanor-flatpak-update-user.service": "the daily update of the user's Flatpak installation, started by its timer (doc_software.md, SW15, #1646)",
+    "athanor-flatpak-update-user.timer": "the timer of that update, under timers.target, enabled by a user preset",
     "athanor-launcher-rates.timer": "the launcher's exchange-rate timer, under timers.target",
     "athanor-wallpaper-decode.socket": "the wallpaper decoder's static socket, wanted by athanor-wallpaper.service (doc_session_daemons.md, SD17)",
     "athanor-wallpaper-decode@.service": "the wallpaper decoder, one instance per connection to its socket",
@@ -5825,12 +5816,7 @@ SESSION_EXEMPT = {
     ("athanor-skel-sync.service", f"no PartOf=graphical-session.target {SN3_CITE}"):
         "SN13 step 1 does not list it",
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("cosmic-osd.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("athanor-lock.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
-        "installed and not enabled until its preset at the switch (doc_lock_and_prompts.md, LP18 step 3)",
-    ("athanor-polkit-agent.service", f"started eagerly, so WantedBy={SESSION_TARGET} and enabled by a user preset {SN3_CITE}"):
-        "installed and not enabled until its preset in cosmic-osd's retirement (doc_lock_and_prompts.md, LP11 and LP18 step 5)",
     ("athanor-launcher.service", ACTIVATED_INSTALL):
         "enabled by hand until the switch (doc_launcher.md, LA12)",
     ("athanor-library.service", ACTIVATED_INSTALL):
@@ -6230,7 +6216,6 @@ FOREIGN_PROGRAMS = {
     ("athanor-launcher-rates.service", "mkdir"): "an ExecStartPre= that creates qalculate's directory",
     ("athanor-launcher-rates.service", "qalc"): "Qalculate's command line refreshes the currency rates and accepts no connection",
     ("athanor-skel-sync.service", "bash"): "a script that copies /etc/skel once and accepts no connection",
-    ("cosmic-osd.service", "cosmic-osd"): "upstream COSMIC's program; no code of this repository runs in it",
     ("cosmic-settings-daemon.service", "cosmic-settings-daemon"): "upstream COSMIC's program; no code of this repository runs in it",
     ("athanor-settings.service", "mkdir"): "an ExecStartPre= that creates the wallpaper copies' directory of SE6",
 }
@@ -6340,7 +6325,8 @@ SEPARATED_USER_UNITS = ("athanor-lock.service", "athanor-polkit-agent.service")
 # ProtectProc=, ProcSubset= and PrivateBPF=, created one, IPCNamespacePath= and
 # UserNamespacePath= kept the unit from running, and JoinsNamespaceOf= joins another unit's
 # namespaces. Those three kept the host's, and are left out as no separated unit sets them.
-# WantedBy= acts only when the unit is enabled.
+# WantedBy= acts only when the unit is enabled. TimeoutStartSec= was measured the same way on
+# systemd 262 on 2026-12-14 (#1592, LP18 step 3) and kept the host's.
 SEPARATED_UNIT_KEYS = {
     "Unit": frozenset({
         "Description", "Documentation", "After", "Before", "Wants", "Requires", "Requisite",
@@ -6348,7 +6334,7 @@ SEPARATED_UNIT_KEYS = {
     }),
     "Service": frozenset({
         "ExecStart", "Type", "Environment", "UnsetEnvironment", "NotifyAccess", "Restart",
-        "RestartSec", "RestartSteps", "RestartMaxDelaySec", "Slice", "MemoryMax", "UMask",
+        "RestartSec", "RestartSteps", "RestartMaxDelaySec", "TimeoutStartSec", "Slice", "MemoryMax", "UMask",
         "KeyringMode", "RemoveIPC", "NoNewPrivileges", "SystemCallArchitectures",
         "SystemCallFilter", "SystemCallErrorNumber", "RestrictAddressFamilies", "LockPersonality",
         "RestrictRealtime", "RestrictSUIDSGID", "RestrictNamespaces", "MemoryDenyWriteExecute",
@@ -7582,11 +7568,7 @@ CITATION_LINES_KEPT = {
         "an environment.d list",
     "forge/specs/athanor-system-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset":
         "a preset list",
-    "forge/specs/athanor-system-config/SOURCES/usr/lib/tmpfiles.d/10-athanor-greetd.conf":
-        "a tmpfiles.d list",
     "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor-greeter-client":
-        "a script whose cited lines are top-level statements, outside any function",
-    "forge/specs/athanor-system-config/SOURCES/usr/libexec/athanor/session-components":
         "a script whose cited lines are top-level statements, outside any function",
     "forge/specs/athanor-system-config/athanor-system-config.spec":
         "an RPM spec file",
@@ -7596,12 +7578,8 @@ CITATION_LINES_KEPT = {
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-skel-sync.service":
         "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-osd.service":
-        "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-settings-daemon.service":
         "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-system-services/athanor-system-services.spec":
-        "an RPM spec file",
     "forge/specs/athanor-update/SOURCES/usr/lib/systemd/user/athanor-update-notify.service":
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-xdg-desktop-portal-athanor/xdg-desktop-portal-athanor-1.0.0/athanor.portal":

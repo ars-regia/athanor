@@ -127,6 +127,27 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertIn("as 'Search entry cc window'", lines[0])
 
+    def test_a_spin_button_and_its_value_may_be_heard_as_one_utterance(self):
+        # Orca says a GTK spin button's value after its line; Sal's in the same utterance.
+        reference = ["Hours spin button", "07", "Ore controllo di selezione", "7"]
+        transcript = ["Hours spin button 07", "Ore controllo di selezione 7"]
+        lines, failures = compare.compare(reference, transcript)
+        self.assertEqual(failures, [])
+        self.assertIn("as 'Hours spin button 07'", lines[0])
+        self.assertIn("as 'Hours spin button 07'", lines[1])
+
+    def test_a_spin_button_joined_to_a_wrong_value_or_in_the_wrong_order_fails(self):
+        missing = ["'Hours spin button': missing", "'07': missing"]
+        reference = ["Hours spin button", "07"]
+        self.assertEqual(compare.compare(reference, ["Hours spin button 08"])[1], missing)
+        self.assertEqual(compare.compare(reference, ["07 Hours spin button"])[1], missing)
+
+    def test_only_a_spin_button_joins_its_value(self):
+        self.assertEqual(
+            compare.compare(["Hours button", "07"], ["Hours button 07"])[1],
+            ["'Hours button': missing", "'07': missing"],
+        )
+
     def test_a_field_is_not_joined_to_a_query_the_recipe_does_not_type(self):
         self.assertEqual(
             compare.compare(["Search text", "cc terminal"], ["Search entry cc terminal"])[1],
@@ -370,10 +391,10 @@ class HiddenTest(unittest.TestCase):
                 reference = (GOLDEN / f"orca-{surface}{'-it' if lang == 'it' else ''}.txt").read_text().splitlines()
                 exempt = gr.exemptions(preset, dock, lang)
                 spoken = [u for u in reference if u not in {f"{name} {compare.BUTTON[lang]}" for name in exempt}]
-                self.assertEqual(len(compare.compare(reference, spoken)[1]), 2, (surface, lang))
+                self.assertEqual(len(compare.compare(reference, spoken)[1]), 1, (surface, lang))
                 lines, failures = compare.compare(reference, spoken, exempt, lang)
                 self.assertEqual(failures, [], (surface, lang))
-                self.assertEqual(sum(" hidden; decision 28 hides " in line for line in lines), 2)
+                self.assertEqual(sum(" hidden; decision 28 hides " in line for line in lines), 1)
 
     def test_the_bar_walk_under_the_own_compositor_speaks_the_tiling_button(self):
         # athanor-sulphur serves athanor_workspace_tiling_v1, so the bar shows its tiling
@@ -405,25 +426,16 @@ class HiddenTest(unittest.TestCase):
                 self.assertFalse(hidden & set(reference))
 
     def test_an_exemption_for_a_spoken_or_absent_button_fails(self):
-        # The dock's walk under cosmic-comp, which speaks both buttons decision 28 hides.
-        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines() + [
-            "Workspaces button",
-            "Applications button",
-        ]
+        # The dock's walk under cosmic-comp, which speaks the button decision 28 hides.
+        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines() + ["Workspaces button"]
         exempt = gr.exemptions(None, "visible", "en")
         self.assertEqual(
             compare.compare(reference, reference, exempt)[1],
-            [
-                "'Workspaces button': spoken, but exempt: decision 28 hides the dock's workspaces button (#835)",
-                "'Applications button': spoken, but exempt: decision 28 hides the dock's application library button (#836)",
-            ],
+            ["'Workspaces button': spoken, but exempt: decision 28 hides the dock's workspaces button (#835)"],
         )
         self.assertEqual(
             compare.compare(REFERENCE, REFERENCE, exempt)[1],
-            [
-                "exemption 'Applications button' names no utterance of the reference",
-                "exemption 'Workspaces button' names no utterance of the reference",
-            ],
+            ["exemption 'Workspaces button' names no utterance of the reference"],
         )
 
 

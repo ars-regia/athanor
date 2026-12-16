@@ -5,7 +5,9 @@
 //! logind's `Lock` and before sleep, reading the user's variant again at each lock (LP14), and
 //! unlocks it through `athanor-unlockd` or on logind's `Unlock` (`athanor_lock::screen`). It ends
 //! non-zero on logind's fatal events, so the unit's restart brings it back, and locks again at
-//! start while the session's `LockedHint` is set (LP10).
+//! start while the session's `LockedHint` is set (LP10). It tells systemd it is ready once it can
+//! lock: its session found, the sleep inhibitor held and the session lock offered
+//! (`Screen::report`; doc_session.md, SN4).
 
 use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver};
@@ -148,6 +150,10 @@ impl Compositor for Sal<'_> {
         if let Some(kept) = self.1 {
             kept.set(group);
         }
+    }
+
+    fn offers_session_lock(&self) -> bool {
+        self.0.offers("ext_session_lock_manager_v1")
     }
 }
 

@@ -4,8 +4,8 @@
 Also athanor-usbguard-internal, which admits the USB devices connected at the first boot, once
 (ADR-0103 D12, DK21), run here against a fake sysfs tree.
 
-evaluate() models the rules of the shipped policy: the file RuleFile names (the one line
-tmpfiles.d/10-athanor-greetd.conf seeds into /etc/usbguard/rules.conf), then the *.conf files of
+evaluate() models the rules of the shipped policy: the file RuleFile names (rules.conf, which
+system/Containerfile installs into the image's /etc/usbguard, #1948), then the *.conf files of
 RuleFolder in name order (the baseline), assuming usbguard-daemon reads them in that order. The first
 rule whose with-interface condition matches decides; a device no rule matches meets
 ImplicitPolicyTarget. Only the forms these files use are understood (all-of, one-of, equals over
@@ -24,18 +24,14 @@ import unittest
 from pathlib import Path
 
 SOURCES = Path(__file__).resolve().parents[1] / "SOURCES/etc/usbguard"
-TMPFILES = Path(__file__).resolve().parents[1] / "SOURCES/usr/lib/tmpfiles.d/10-athanor-greetd.conf"
 LIBEXEC = Path(__file__).resolve().parents[1] / "SOURCES/usr/libexec/athanor-usbguard-internal"
 UNIT = Path(__file__).resolve().parents[1] / "SOURCES/usr/lib/systemd/system/athanor-usbguard-internal.service"
 RULE = re.compile(r"^(allow|reject|block) with-interface (all-of|one-of|equals) \{ ([0-9a-f:* ]+) \}$")
 
 
 def seeded_rules_conf():
-    """The lines tmpfiles.d writes into /etc/usbguard/rules.conf (the `f` line's argument)."""
-    for line in TMPFILES.read_text().splitlines():
-        if line.startswith("f /etc/usbguard/rules.conf"):
-            return [line.split(" - ", 1)[1]]
-    raise AssertionError("tmpfiles.d does not seed rules.conf")
+    """The lines of the rules.conf system/Containerfile installs into /etc/usbguard."""
+    return (SOURCES / "rules.conf").read_text().splitlines()
 
 
 def rules():

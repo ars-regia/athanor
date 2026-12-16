@@ -13,11 +13,13 @@
 //! or the screen reader, a binding by key code or with no key, a key name xkbcommon does not
 //! know, and an action the compositor does not carry out. A file refused whole changes nothing.
 
-use crate::bindings::{cosmic, on, protected, Action, Trigger, ALT, CTRL, DEFAULTS, SHIFT, SUPER};
+use crate::bindings::{on, protected, Action, Trigger, ALT, CTRL, DEFAULTS, SHIFT, SUPER};
 use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
-    CONTROL_CENTER, LAUNCHER, LOG_OUT, MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS,
-    SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    AIRPLANE, BRIGHTNESS_DOWN, BRIGHTNESS_UP, CONTROL_CENTER, CYCLE_KEYBOARD_BRIGHTNESS,
+    KEYBOARD_BRIGHTNESS_DOWN, KEYBOARD_BRIGHTNESS_UP, LAUNCHER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE,
+    NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
+    VOLUME_DOWN, VOLUME_UP,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -36,6 +38,7 @@ const RELATIVE: &str = "athanor/sulphur/bindings.toml";
 pub(crate) struct UserBindings {
     table: Vec<(Trigger, Action)>,
     commands: Vec<String>,
+    super_alone: Action,
 }
 
 impl Default for UserBindings {
@@ -43,6 +46,7 @@ impl Default for UserBindings {
         UserBindings {
             table: DEFAULTS.to_vec(),
             commands: Vec::new(),
+            super_alone: Action::Call(&LAUNCHER),
         }
     }
 }
@@ -50,6 +54,12 @@ impl Default for UserBindings {
 impl UserBindings {
     pub(crate) fn table(&self) -> &[(Trigger, Action)] {
         &self.table
+    }
+
+    /// What Super pressed and released alone does (D4): the launcher, or the user's command for
+    /// the `launcher` system action (decision 38).
+    pub(crate) fn super_alone(&self) -> Action {
+        self.super_alone
     }
 
     /// The command line of `Action::Spawn(n)`.
@@ -61,33 +71,36 @@ impl UserBindings {
 /// COSMIC's system actions and the default action each names; one with none acts only with a
 /// command of the user's.
 const SYSTEMS: &[(&str, Option<Action>)] = &[
-    ("app_library", None),
-    (
-        "brightness_down",
-        Some(Action::Call(&cosmic::BRIGHTNESS_DOWN)),
-    ),
-    ("brightness_up", Some(Action::Call(&cosmic::BRIGHTNESS_UP))),
+    ("app_library", Some(Action::Call(&LIBRARY))),
+    ("brightness_down", Some(Action::Call(&BRIGHTNESS_DOWN))),
+    ("brightness_up", Some(Action::Call(&BRIGHTNESS_UP))),
     ("display_toggle", None),
     ("home_folder", None),
     ("input_source_switch", Some(Action::NextGroup)),
-    ("keyboard_brightness_down", None),
-    ("keyboard_brightness_up", None),
+    (
+        "keyboard_brightness_down",
+        Some(Action::Call(&KEYBOARD_BRIGHTNESS_DOWN)),
+    ),
+    (
+        "keyboard_brightness_up",
+        Some(Action::Call(&KEYBOARD_BRIGHTNESS_UP)),
+    ),
     ("launcher", Some(Action::Call(&LAUNCHER))),
     ("lock_screen", Some(Action::Lock)),
-    ("log_out", Some(Action::Run(&LOG_OUT))),
-    ("mute", Some(Action::Run(&MUTE))),
-    ("mute_mic", Some(Action::Run(&MIC_MUTE))),
-    ("play_pause", Some(Action::Run(&PLAY_PAUSE))),
-    ("play_next", Some(Action::Run(&NEXT))),
-    ("play_prev", Some(Action::Run(&PREVIOUS))),
-    ("power_off", Some(Action::Run(&POWER_OFF))),
+    ("log_out", Some(Action::Call(&LOG_OUT))),
+    ("mute", Some(Action::Call(&MUTE))),
+    ("mute_mic", Some(Action::Call(&MIC_MUTE))),
+    ("play_pause", Some(Action::Call(&PLAY_PAUSE))),
+    ("play_next", Some(Action::Call(&NEXT))),
+    ("play_prev", Some(Action::Call(&PREVIOUS))),
+    ("power_off", Some(Action::Call(&POWER_OFF))),
     ("screen_reader", Some(Action::Run(&SCREEN_READER))),
     ("screenshot", None),
     ("suspend", None),
     ("terminal", None),
     ("touchpad_toggle", Some(Action::TouchpadToggle)),
-    ("volume_lower", Some(Action::Call(&cosmic::VOLUME_DOWN))),
-    ("volume_raise", Some(Action::Call(&cosmic::VOLUME_UP))),
+    ("volume_lower", Some(Action::Call(&VOLUME_DOWN))),
+    ("volume_raise", Some(Action::Call(&VOLUME_UP))),
     ("web_browser", None),
     ("window_switcher", Some(Action::Call(&SWITCHER_NEXT))),
     (
@@ -213,6 +226,8 @@ fn row(
         "reveal" => Action::Reveal,
         "focus_cycle" => Action::FocusCycle,
         "control_center" => Action::Call(&CONTROL_CENTER),
+        "cycle_keyboard_brightness" => Action::Call(&CYCLE_KEYBOARD_BRIGHTNESS),
+        "toggle_airplane" => Action::Call(&AIRPLANE),
         "spawn" => {
             let line = table
                 .get("command")
@@ -301,7 +316,16 @@ pub(crate) fn parse(text: &str) -> Result<(UserBindings, Vec<String>), String> {
         .filter(|(trigger, _)| !disabled.contains(trigger))
         .map(|(trigger, action)| (*trigger, replacing(action).unwrap_or(*action)));
     let table = user.into_iter().chain(defaults).collect();
-    Ok((UserBindings { table, commands }, skipped))
+    let launcher = Action::Call(&LAUNCHER);
+    let super_alone = replacing(&launcher).unwrap_or(launcher);
+    Ok((
+        UserBindings {
+            table,
+            commands,
+            super_alone,
+        },
+        skipped,
+    ))
 }
 
 /// Reads the file at start and after each change of it. Without a path or a watch the defaults
@@ -386,6 +410,7 @@ mod tests {
             assert!(listed.contains(trigger), "{trigger:?} {action:?} is not listed");
         }
         copy.remove("protected");
+        copy.remove("keyless_systems");
         copy.remove("cosmic");
         let (bindings, skipped) = parse(&toml::to_string(&copy).expect("text")).expect("read");
         let ours = DEFAULTS.iter().filter(|(_, action)| !kept(action)).copied();
@@ -431,6 +456,18 @@ mod tests {
             panic!("terminal")
         };
         assert_eq!(bindings.command(n), Some("foot"));
+    }
+
+    /// Super alone shows the launcher, or runs the user's command for it, which no key binds.
+    #[test]
+    fn super_alone_takes_the_users_launcher_command() {
+        assert_eq!(read("").super_alone(), Action::Call(&LAUNCHER));
+        let bindings = read("[system_actions]\nlauncher = \"my-launcher\"\n");
+        let Action::Spawn(n) = bindings.super_alone() else {
+            panic!("{:?}", bindings.super_alone())
+        };
+        assert_eq!(bindings.command(n), Some("my-launcher"));
+        assert_eq!(bindings.table().len(), DEFAULTS.len(), "and binds no key");
     }
 
     /// A protected key, an imported terminal switch included, and the lock's command are
@@ -499,9 +536,9 @@ mod tests {
         assert_eq!(action(&read, SUPER | ALT, Keysym::t), Some(Action::Reveal));
     }
 
-    /// The system actions with a default action are those the client's copy binds by default:
-    /// the client's reader lists a user's `system` binding with neither a default nor a command
-    /// by that copy (`shortcuts::list`).
+    /// The system actions with a default action are those the client's copy binds by default,
+    /// on a row or keyless (the launcher, on Super alone): the client's reader lists a user's
+    /// `system` binding with neither a default nor a command by that copy (`shortcuts::list`).
     #[test]
     fn the_systems_with_a_default_are_those_the_defaults_bind() {
         let copy: Table = toml::from_str(OS13).expect("toml");
@@ -510,6 +547,13 @@ mod tests {
             .expect("bindings")
             .iter()
             .filter_map(|binding| binding.get("system").and_then(Value::as_str))
+            .chain(
+                copy["keyless_systems"]
+                    .as_array()
+                    .expect("keyless systems")
+                    .iter()
+                    .filter_map(Value::as_str),
+            )
             .collect();
         bound.sort_unstable();
         bound.dedup();

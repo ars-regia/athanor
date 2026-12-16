@@ -9,16 +9,17 @@ mod icons;
 mod look;
 
 use std::cell::RefCell;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
 use athanor_library::groups::{self, Group};
-use athanor_library::view::{self, App, View};
+use athanor_library::view::{self, App, Origin, View};
 use athanor_sal::driver::{
     Anchor, Application, KeyboardInteractivity, Layer, LayerOptions, OutputInfo, Shell, SurfaceId,
 };
-use athanor_sal::{Event, Key, KeyModifiers, Priority, Ui, WidgetId, FALLBACK_ICON};
+use athanor_sal::{Event, Key, KeyModifiers, Kind, Priority, Ui, WidgetId, Wrap, FALLBACK_ICON};
 use athanor_search::apps::Catalog;
 use athanor_search::usage::Usage;
 use athanor_style::appearance::{self, Appearance};
@@ -41,6 +42,11 @@ const EDGE: f32 = 48.0;
 const ICON_THEME: &str = "Adwaita";
 /// A tile's icon (`size.icon.library` of the tokens).
 const TILE_ICON: f32 = size::icon::LIBRARY;
+/// The most characters of the caption's size a tile's origin asks room for, about the width of
+/// the name's twelve, and the lines it wraps to before an ellipsis: a longer translation, as
+/// German's, wraps under the name instead of widening every cell of the grid.
+const ORIGIN_CHARS: u32 = 14;
+const ORIGIN_LINES: u32 = 2;
 /// The prefix of the settings pages' entries, which the grid leaves to the launcher.
 const SETTINGS_PREFIX: &str = athanor_sulphur_client::SETTINGS_PAGE_PREFIX;
 
@@ -133,7 +139,9 @@ fn read_apps() -> Vec<App> {
         .apps
         .into_iter()
         .map(|entry| {
-            let categories = gio_unix::DesktopAppInfo::new(&entry.id)
+            let info = gio_unix::DesktopAppInfo::new(&entry.id);
+            let categories = info
+                .as_ref()
                 .and_then(|info| info.categories())
                 .map(|list| {
                     list.split(';')
@@ -142,9 +150,29 @@ fn read_apps() -> Vec<App> {
                         .collect()
                 })
                 .unwrap_or_default();
-            App { entry, categories }
+            let origin = Origin::of(
+                info.as_ref().and_then(|info| info.filename()).as_deref(),
+                info.as_ref()
+                    .and_then(|info| info.string("X-Flatpak"))
+                    .as_deref(),
+                &gio::glib::user_data_dir(),
+            );
+            App {
+                entry,
+                categories,
+                origin,
+            }
         })
         .collect()
+}
+
+/// What a tile says of where its application comes from: nothing for the system image.
+fn origin_label(origin: Origin) -> Option<String> {
+    match origin {
+        Origin::Image => None,
+        Origin::Flatpak => Some(tr("Flatpak")),
+        Origin::Local => Some(tr("Installed by you")),
+    }
 }
 
 fn read_groups(file: Option<&PathBuf>) -> Vec<Group> {
@@ -457,10 +485,20 @@ impl Library {
             .iter()
             .zip(images)
             .map(|(&i, image)| {
-                (
-                    ui.grid_tile(panel.grid, &self.apps[i].entry.name, image, TILE_ICON),
-                    i,
-                )
+                let app = &self.apps[i];
+                let tile = ui.grid_tile(panel.grid, &app.entry.name, image, TILE_ICON);
+                if let Some(origin) = origin_label(app.origin) {
+                    // Under the name, and read after it (F-launcher-33).
+                    let note = ui.add(tile, Kind::Label(origin.clone()));
+                    ui.set_text_style(note, self.look.caption.clone());
+                    ui.set_ink(note, Some(self.look.secondary));
+                    let mut wrap = Wrap::default();
+                    wrap.max_width_chars = NonZeroU32::new(ORIGIN_CHARS);
+                    wrap.lines = NonZeroU32::new(ORIGIN_LINES);
+                    ui.set_wrap(note, Some(wrap));
+                    ui.set_description(tile, Some(&origin));
+                }
+                (tile, i)
             })
             .collect();
         ui.layout();

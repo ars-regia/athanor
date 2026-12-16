@@ -325,7 +325,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP2"
-purpose = "The session lock, written in Sal, and its guard user unit; installed and not enabled until LP18 step 3"
+purpose = "The session lock, written in Sal, and its guard user unit, enabled by its user preset since LP18 step 3"
 
 [[component]]
 path = "forge/specs/athanor-matugen"
@@ -377,7 +377,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP11"
-purpose = "The polkit authentication agent, written in Sal, and its guard user unit; installed and not enabled until cosmic-osd's retirement (LP18 step 5)"
+purpose = "The polkit authentication agent, written in Sal, and its guard user unit, enabled by its user preset since cosmic-osd's retirement (LP18 step 5)"
 
 [[component]]
 path = "forge/specs/athanor-recovery"
@@ -468,7 +468,16 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP8"
-purpose = "The session lock's PAM helper, one root process per connection, its socket and sandbox, and the lock's two PAM stacks"
+purpose = "The session lock's PAM helper, one root process per connection, its socket, enabled by its system preset since LP18 step 3, and sandbox, and the lock's two PAM stacks"
+
+[[component]]
+path = "forge/specs/athanor-resolver"
+kind = "rpm spec"
+area = "platform"
+status = "specified"
+spec = "doc_settings.md"
+item = "SE9"
+purpose = "Applies the computer's resolver choice as a systemd-resolved drop-in, under polkit"
 
 [[component]]
 path = "forge/specs/athanor-update"

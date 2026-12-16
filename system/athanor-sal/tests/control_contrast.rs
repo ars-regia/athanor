@@ -1,4 +1,4 @@
-//! A switch and a check box hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
+//! A switch, a check box and an output of an arrangement hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
 //! Calmo's four variants and with every accent preset in the light and dark ones (#1890, #1909,
 //! maintainer decision, 2026-12-11: a switch is a control, not a text). The colours are the ones
 //! Sal draws them in, `Theme::switch_colours` and `Theme::check_colours`, on the themes the
@@ -13,6 +13,8 @@ use athanor_style::sal::{self, Palette};
 /// text (`docs/architecture/doc_visual_language.md#vl11`,
 /// `system/athanor-style/calmo/contrast.py#THRESHOLD`).
 const LEAST: f64 = 3.0;
+/// WCAG 2.2's least contrast for text (1.4.3), which a label is.
+const TEXT: f64 = 4.5;
 
 fn ratio(a: [u8; 4], b: [u8; 4]) -> f64 {
     let rgb = |[red, green, blue, _]: [u8; 4]| Rgb { red, green, blue };
@@ -189,6 +191,110 @@ fn every_state_of_a_check_box_holds_three_to_one_on_every_ground() {
             if measured < LEAST {
                 wrong.push(format!("{name} {cell}: {measured:.2} under {LEAST}"));
             }
+        }
+    }
+    eprintln!("{table}");
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}
+
+#[test]
+fn every_output_of_an_arrangement_and_its_ring_hold_three_to_one_on_every_ground() {
+    // As a check box's grounds: the shell's themes on `surf` and `surf2`, under Settings'
+    // window and lists where the Displays page draws the arrangement, with the focus ring in
+    // `acc_fg` as the shell's surfaces set it; and Sal's default theme, which the gallery draws
+    // with, its ring in its own focus colour (doc_settings.md SL7). The label is text, held at
+    // 4.5:1 (1.4.3) selected or not: Calmo's on-accent ink on its accent stands at 4.36:1 in
+    // Dark, so the selected output is not filled in the accent.
+    let mut cases = Vec::new();
+    for (name, appearance) in appearances() {
+        let p = sal::palette(&appearance);
+        let mut themes = themes(&p);
+        for theme in &mut themes {
+            theme.focus = Rgba(p.acc_fg);
+        }
+        cases.push((name, themes, vec![p.surf, p.surf2]));
+    }
+    let t = Theme::default();
+    let defaults = vec![t.background.0, t.island.0, t.view.0];
+    cases.push(("Sal default".to_owned(), vec![t], defaults));
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for (name, themes, grounds) in &cases {
+        let on_ground = |c: Rgba| least(grounds.iter().map(|&g| ratio(c.0, g)));
+        let state = |selected| themes.iter().map(move |t| t.output_colours(selected));
+        let cells = [
+            ("outline on the ground", LEAST, least(state(false).map(|c| on_ground(c.outline)))),
+            (
+                "outline selected on the ground",
+                LEAST,
+                least(state(true).map(|c| on_ground(c.outline))),
+            ),
+            ("label on the fill", TEXT, least(state(false).map(|c| ratio(c.label.0, c.fill.0)))),
+            (
+                "label selected on the fill",
+                TEXT,
+                least(state(true).map(|c| ratio(c.label.0, c.fill.0))),
+            ),
+            ("focus ring on the ground", LEAST, least(themes.iter().map(|t| on_ground(t.focus)))),
+        ];
+        for (cell, floor, measured) in cells {
+            table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
+            if measured < floor {
+                wrong.push(format!("{name} {cell}: {measured:.2} under {floor}"));
+            }
+        }
+    }
+    eprintln!("{table}");
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}
+
+/// `ink` mixed into `base` by `part`, as Sal's renderer tints a tile (`src/render.rs#mix`).
+fn tinted(base: Rgba, ink: Rgba, part: f32) -> [u8; 4] {
+    let channel = |b: u8, i: u8| (f32::from(b) * (1.0 - part) + f32::from(i) * part).round() as u8;
+    [
+        channel(base.0[0], ink.0[0]),
+        channel(base.0[1], ink.0[1]),
+        channel(base.0[2], ink.0[2]),
+        255,
+    ]
+}
+
+#[test]
+fn every_selection_mark_of_a_grid_holds_three_to_one_on_every_ground() {
+    // The ring of a selected tile is drawn in the text colour (doc_settings.md SL8), on the
+    // tile's own fill: the view's sheet, tinted with the accent when selected (0.15, SELECTED in
+    // `src/render.rs`) and toward the text under the pointer (0.05, HOVER). A swatch's own colour
+    // is asked nothing: its name is announced, not drawn.
+    let mut cases = Vec::new();
+    for (name, appearance) in appearances() {
+        let p = sal::palette(&appearance);
+        // The tile sits on the list's sheet, `view`: the surfaces Settings' lists and the
+        // bar's pages are drawn on.
+        let mut themes = themes(&p);
+        let mut on_sheets = Vec::new();
+        for sheet in [p.surf, p.surf2] {
+            for theme in &themes {
+                let mut theme = theme.clone();
+                theme.view = Rgba(sheet);
+                on_sheets.push(theme);
+            }
+        }
+        themes.clear();
+        cases.push((name, on_sheets));
+    }
+    cases.push(("Sal default".to_owned(), vec![Theme::default()]));
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for (name, themes) in &cases {
+        let grounds = |t: &Theme| {
+            let selected = tinted(t.view, t.accent, 0.15);
+            let hovered = tinted(Rgba(selected), t.text, 0.05);
+            [t.view.0, selected, hovered]
+        };
+        let measured = least(themes.iter().flat_map(|t| grounds(t).map(|g| ratio(t.text.0, g))));
+        table.push_str(&format!("{name}\tring on the tile\t{measured:.2}\n"));
+        if measured < LEAST {
+            wrong.push(format!("{name}: {measured:.2} under {LEAST}"));
         }
     }
     eprintln!("{table}");

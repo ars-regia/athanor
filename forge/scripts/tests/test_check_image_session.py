@@ -23,14 +23,17 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 SOURCES = ROOT / "forge/specs"
-SUPERVISOR_SOURCE = (
-    SOURCES / "athanor-system-config/SOURCES/usr/libexec/athanor/session-components"
-)
 COMPOSITOR_SESSION_SOURCE = (
     SOURCES
     / "athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
 )
 LAUNCHER_SOURCE = SOURCES / "athanor-system-config/SOURCES/usr/bin/athanor-desktop"
+SESSION_SOURCE = SOURCES / "athanor-system-config/SOURCES/usr/bin/athanor-session"
+LOCK_SOURCES = SOURCES / "athanor-lock/athanor-lock-1.0.0/data"
+UNLOCKD_SOURCES = SOURCES / "athanor-unlockd/SOURCES/usr/lib"
+ALLOW_LIST_SOURCE = (
+    SOURCES / "athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients"
+)
 USER_UNIT_SOURCES = SOURCES / "athanor-system-services/SOURCES/usr/lib/systemd/user"
 IDLE_SOURCES = SOURCES / "athanor-idle/athanor-idle-1.0.0/data"
 IDLE_UNIT = "usr/lib/systemd/user/athanor-idle.service"
@@ -52,11 +55,21 @@ PORTAL_SOURCES = (
 )
 
 LAUNCHER = "usr/bin/athanor-desktop"
+SESSION = "usr/bin/athanor-session"
 SUPERVISOR = "usr/libexec/athanor/session-components"
 COMPOSITOR_SESSION = "usr/bin/athanor-sulphur-session"
-AGENT_UNIT = "usr/lib/systemd/user/cosmic-osd.service"
-AGENT_LIB_DROPINS = "usr/lib/systemd/user/cosmic-osd.service.d"
-AGENT_ETC_DROPINS = "etc/systemd/user/cosmic-osd.service.d"
+LOCK_UNIT = "usr/lib/systemd/user/athanor-lock.service"
+LOCK_ETC_DROPINS = "etc/systemd/user/athanor-lock.service.d"
+UNLOCKD_SOCKET_UNIT = "usr/lib/systemd/system/athanor-unlockd.socket"
+UNLOCKD_UNIT = "usr/lib/systemd/system/athanor-unlockd@.service"
+LOCK_PAM = ("usr/lib/pam.d/athanor-lock", "usr/lib/pam.d/athanor-lock-fingerprint")
+ALLOW_LIST = "usr/share/athanor/sulphur/privileged-clients"
+AGENT_UNIT = "usr/lib/systemd/user/athanor-polkit-agent.service"
+AGENT_LIB_DROPINS = "usr/lib/systemd/user/athanor-polkit-agent.service.d"
+AGENT_ETC_DROPINS = "etc/systemd/user/athanor-polkit-agent.service.d"
+AGENT_SOURCES = SOURCES / "athanor-polkit-agent/athanor-polkit-agent-1.0.0/data"
+OSD_UNIT = "usr/lib/systemd/user/athanor-osd.service"
+OSD_SOURCES = SOURCES / "athanor-osd/athanor-osd-1.0.0/data"
 SESSION_TARGET = "usr/lib/systemd/user/athanor-session.target"
 HELPER = "usr/lib/polkit-1/polkit-agent-helper-1"
 HELPER_SOCKET_UNIT = "usr/lib/systemd/system/polkit-agent-helper.socket"
@@ -116,17 +129,39 @@ class ImageSession(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name)
         for b in (
-            "usr/bin/cosmic-greeter",
+            "usr/bin/athanor-lock",
+            "usr/libexec/athanor-unlockd",
             "usr/bin/athanor-idle",
-            "usr/bin/cosmic-osd",
+            "usr/bin/athanor-polkit-agent",
+            "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
         ):
             self.write(b, "")
         self.write(LAUNCHER, LAUNCHER_SOURCE.read_text())
-        self.write(SUPERVISOR, SUPERVISOR_SOURCE.read_text())
+        self.write(SESSION, SESSION_SOURCE.read_text())
         self.write(COMPOSITOR_SESSION, COMPOSITOR_SESSION_SOURCE.read_text())
-        self.write("usr/lib/pam.d/cosmic-greeter", "auth substack system-auth\n")
-        self.write(AGENT_UNIT, (USER_UNIT_SOURCES / "cosmic-osd.service").read_text())
+        # The switched image (LP18 step 3): the lock's unit enabled by its user preset, the
+        # helper's socket by its system preset, the PAM stacks and the allow-list.
+        self.write(LOCK_UNIT, (LOCK_SOURCES / "athanor-lock.service").read_text())
+        self.enable("athanor-lock.service", IDLE_WANTS)
+        self.write(
+            UNLOCKD_SOCKET_UNIT,
+            (UNLOCKD_SOURCES / "systemd/system/athanor-unlockd.socket").read_text(),
+        )
+        self.write(
+            UNLOCKD_UNIT,
+            (UNLOCKD_SOURCES / "systemd/system/athanor-unlockd@.service").read_text(),
+        )
+        self.enable("athanor-unlockd.socket", SOCKETS_WANTS)
+        for pam in LOCK_PAM:
+            self.write(pam, (UNLOCKD_SOURCES / "pam.d" / pam.rsplit("/", 1)[1]).read_text())
+        self.write(ALLOW_LIST, ALLOW_LIST_SOURCE.read_text())
+        # The retirement of cosmic-osd (LP18 step 5, doc_osd.md OD17 step 5): the agent and the
+        # on-screen display enabled by their user presets.
+        self.write(AGENT_UNIT, (AGENT_SOURCES / "athanor-polkit-agent.service").read_text())
+        self.enable("athanor-polkit-agent.service", IDLE_WANTS)
+        self.write(OSD_UNIT, (OSD_SOURCES / "athanor-osd.service").read_text())
+        self.enable("athanor-osd.service", IDLE_WANTS)
         self.write(
             SESSION_TARGET, (USER_UNIT_SOURCES / "athanor-session.target").read_text()
         )
@@ -193,9 +228,11 @@ class ImageSession(unittest.TestCase):
 
     def test_each_missing_binary_fails(self):
         for binary in (
-            "usr/bin/cosmic-greeter",
+            "usr/bin/athanor-lock",
+            "usr/libexec/athanor-unlockd",
             "usr/bin/athanor-idle",
-            "usr/bin/cosmic-osd",
+            "usr/bin/athanor-polkit-agent",
+            "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
         ):
             with self.subTest(binary=binary):
@@ -213,72 +250,127 @@ class ImageSession(unittest.TestCase):
         self.write(f"{AGENT_ETC_DROPINS}/50-x.conf", "[Unit]\nNoNewPrivileges=no\n")
         self.assertEqual(mod.problems(self.root), [])
 
-    def test_a_session_target_that_wants_the_agent_outside_unit_fails(self):
-        self.write(SESSION_TARGET, "[Install]\nWants=cosmic-osd.service\n")
-        self.assertProblem("does not want cosmic-osd.service")
+    def test_an_osd_the_session_does_not_want_fails(self):
+        (self.root / IDLE_WANTS / "athanor-osd.service").unlink()
+        self.assertProblem("athanor-osd.service is not wanted by athanor-session.target")
 
-    def test_a_missing_launcher_fails(self):
-        (self.root / LAUNCHER).unlink()
-        self.assertProblem("/usr/bin/athanor-desktop is missing")
+    def test_an_osd_without_no_new_privileges_fails(self):
+        self.edit(OSD_UNIT, "NoNewPrivileges=yes", "NoNewPrivileges=no")
+        self.assertProblem("NoNewPrivileges=true")
 
-    def test_a_launcher_that_does_not_start_the_supervisor_fails(self):
-        self.edit(LAUNCHER, 'session_components "$$" &\n', "")
-        self.assertProblem('session_components "$$" &')
+    def test_the_lock_enabled_without_the_helper_socket_fails(self):
+        # One of the two enabled is a session that locks and can never unlock (R1).
+        (self.root / SOCKETS_WANTS / "athanor-unlockd.socket").unlink()
+        self.assertProblem("athanor-unlockd.socket is not enabled")
 
-    def test_a_launcher_that_does_not_source_the_supervisor_fails(self):
-        self.edit(LAUNCHER, ". /usr/libexec/athanor/session-components\n", "")
-        self.assertProblem(". /usr/libexec/athanor/session-components")
+    def test_the_helper_socket_enabled_without_the_lock_fails(self):
+        (self.root / IDLE_WANTS / "athanor-lock.service").unlink()
+        self.assertProblem("athanor-lock.service is not wanted by athanor-session.target")
 
-    def test_a_missing_supervisor_fails(self):
-        (self.root / SUPERVISOR).unlink()
-        self.assertProblem("/usr/libexec/athanor/session-components is missing")
+    def test_a_masked_unlockd_socket_fails(self):
+        self.write("etc/systemd/system/athanor-unlockd.socket", "")
+        self.assertProblem("athanor-unlockd.socket is not enabled")
 
-    def test_a_supervisor_without_the_locker_scope_fails(self):
-        self.edit(
-            SUPERVISOR, "--unit=cosmic-greeter-locker.scope", "--unit=other.scope"
-        )
-        self.assertProblem("cosmic-greeter-locker.scope")
+    def test_an_enabled_unlockd_socket_without_its_unit_file_fails(self):
+        (self.root / UNLOCKD_SOCKET_UNIT).unlink()
+        self.assertProblem("athanor-unlockd.socket is enabled but its unit file is missing")
 
-    def test_a_commented_launcher_line_fails(self):
-        self.edit(
-            LAUNCHER,
-            'session_components "$$" &',
-            '# session_components "$$" &',
-        )
-        self.assertProblem('session_components "$$" &')
+    def test_a_missing_helper_template_fails(self):
+        (self.root / UNLOCKD_UNIT).unlink()
+        self.assertProblem("/usr/lib/systemd/system/athanor-unlockd@.service is missing")
 
-    def test_a_commented_supervisor_line_fails(self):
-        self.edit(
-            SUPERVISOR,
-            "systemd-run --user --scope --collect --property=TimeoutStopSec=5s --unit=cosmic-greeter-locker.scope cosmic-greeter &",
-            "# systemd-run --user --scope --collect --property=TimeoutStopSec=5s --unit=cosmic-greeter-locker.scope cosmic-greeter &",
-        )
-        self.assertProblem("cosmic-greeter-locker.scope")
+    def test_a_missing_lock_unit_fails(self):
+        (self.root / LOCK_UNIT).unlink()
+        self.assertProblem("/usr/lib/systemd/user/athanor-lock.service is missing")
 
-    def test_a_compositor_session_that_does_not_start_the_supervisor_fails(self):
-        self.edit(COMPOSITOR_SESSION, 'session_components "$$" target < /dev/null &\n', "")
-        self.assertProblem('session_components "$$" target < /dev/null &')
+    def test_a_masked_lock_fails(self):
+        mask = self.root / "etc/systemd/user/athanor-lock.service"
+        mask.symlink_to("/dev/null")
+        self.assertProblem("masks or replaces the lock's unit")
 
-    def test_an_image_without_the_compositor_passes(self):
-        (self.root / COMPOSITOR_SESSION).unlink()
+    def test_a_lock_wants_link_masked_in_etc_fails(self):
+        (self.root / IDLE_WANTS / "athanor-lock.service").unlink()
+        (self.root / IDLE_WANTS / "athanor-lock.service").symlink_to("/dev/null")
+        self.assertProblem("athanor-lock.service is not wanted by athanor-session.target")
+
+    def test_each_missing_pam_stack_of_the_lock_fails(self):
+        for pam in LOCK_PAM:
+            with self.subTest(pam=pam):
+                text = (self.root / pam).read_text()
+                (self.root / pam).unlink()
+                self.assertProblem(f"/{pam} is missing")
+                self.write(pam, text)
+
+    def test_a_drop_in_that_sets_the_lock_environment_fails(self):
+        for line in (
+            "Environment=ATHANOR_I18N_CATALOG=/tmp/x.mo",
+            "Environment=OTHER=1",
+            "EnvironmentFile=/tmp/env",
+            "PassEnvironment=ATHANOR_I18N_CATALOG",
+            "UnsetEnvironment=",
+            "UnsetEnvironment=OTHER",
+            "# ATHANOR_I18N_CATALOG",
+        ):
+            with self.subTest(line=line):
+                self.write(f"{LOCK_ETC_DROPINS}/50-x.conf", f"[Service]\n{line}\n")
+                self.assertProblem("sets or unsets the lock's environment")
+
+    def test_a_drop_in_for_every_service_or_the_prefix_that_sets_the_environment_fails(self):
+        """systemd applies service.d/ and athanor-.service.d/ to the lock as to its own drop-ins."""
+        for directory in (
+            "etc/systemd/user/service.d",
+            "usr/lib/systemd/user/service.d",
+            "etc/systemd/user/athanor-.service.d",
+        ):
+            for line in ("Environment=ATHANOR_I18N_CATALOG=/tmp/x.mo", "UnsetEnvironment="):
+                with self.subTest(directory=directory, line=line):
+                    self.write(f"{directory}/50-x.conf", f"[Service]\n{line}\n")
+                    self.assertProblem("sets or unsets the lock's environment")
+                    (self.root / directory / "50-x.conf").unlink()
+
+    def test_a_drop_in_for_every_service_without_the_environment_passes(self):
+        """systemd's own service.d/10-timeout-abort.conf sets no environment."""
+        self.write("usr/lib/systemd/user/service.d/10-timeout-abort.conf", "[Service]\nTimeoutStopFailureMode=abort\n")
         self.assertEqual(mod.problems(self.root), [])
 
-    def test_an_image_with_the_compositor_but_no_session_script_fails(self):
-        self.write("usr/bin/athanor-sulphur", "")
-        (self.root / COMPOSITOR_SESSION).unlink()
-        self.assertProblem("/usr/bin/athanor-sulphur-session is missing")
-
-    def test_a_commented_restart_wrapper_fails(self):
-        self.edit(
-            SUPERVISOR,
-            'session_component "$anchor" cosmic-greeter \\',
-            '# session_component "$anchor" cosmic-greeter \\',
+    def test_a_drop_in_that_replaces_the_lock_fails(self):
+        self.write(
+            f"{LOCK_ETC_DROPINS}/50-x.conf",
+            "[Service]\nExecStart=\nExecStart=/usr/bin/true\n",
         )
-        self.assertProblem('session_component "$anchor" cosmic-greeter')
+        self.assertProblem("overrides the lock's ExecStart")
 
-    def test_a_missing_locker_pam_service_fails(self):
-        (self.root / "usr/lib/pam.d/cosmic-greeter").unlink()
-        self.assertProblem("PAM service cosmic-greeter is missing")
+    def test_a_second_grant_of_the_session_lock_fails(self):
+        for line in (
+            "/usr/bin/cosmic-greeter cosmic-greeter-locker.scope ext_session_lock_manager_v1",
+            "/usr/bin/athanor-lock other.service ext_session_lock_manager_v1",
+            "/usr/bin/athanor-bar athanor-bar.service zwlr_layer_shell_v1 ext_session_lock_manager_v1",
+        ):
+            with self.subTest(line=line):
+                self.write(ALLOW_LIST, ALLOW_LIST_SOURCE.read_text() + line + "\n")
+                self.assertProblem(f"grants ext_session_lock_manager_v1 to {' '.join(line.split()[:2])}")
+
+    def test_an_allow_list_without_the_lock_fails(self):
+        self.edit(ALLOW_LIST, "athanor-lock.service ext_session_lock_manager_v1", "athanor-lock.service")
+        self.assertProblem("does not grant /usr/bin/athanor-lock athanor-lock.service")
+
+    def test_a_compositor_without_its_allow_list_fails(self):
+        (self.root / ALLOW_LIST).unlink()
+        self.assertEqual(mod.problems(self.root), [])
+        self.write("usr/bin/athanor-sulphur", "")
+        self.assertProblem("privileged-clients is missing")
+
+    def test_the_old_supervisor_fails(self):
+        self.write(SUPERVISOR, "session_components() { :; }\n")
+        self.assertProblem("/usr/libexec/athanor/session-components is back")
+
+    def test_a_session_script_that_names_the_old_supervisor_fails(self):
+        for script in (LAUNCHER, SESSION, COMPOSITOR_SESSION):
+            with self.subTest(script=script):
+                text = (self.root / script).read_text()
+                self.write(script, text + ". /usr/libexec/athanor/session-components\n")
+                self.assertProblem(f"/{script} names")
+                self.write(script, text)
 
     def test_an_idle_daemon_the_session_does_not_want_fails(self):
         (self.root / IDLE_WANTS / "athanor-idle.service").unlink()
@@ -376,15 +468,15 @@ class ImageSession(unittest.TestCase):
         self.assertProblem("org.freedesktop.ScreenSaver is activated by no file")
 
     def test_a_screensaver_activation_that_starts_another_unit_fails(self):
-        self.edit(SCREENSAVER, "SystemdService=athanor-idle.service", "SystemdService=cosmic-osd.service")
+        self.edit(SCREENSAVER, "SystemdService=athanor-idle.service", "SystemdService=athanor-osd.service")
         self.assertProblem("does not start athanor-idle.service")
 
     def test_a_missing_agent_unit_fails(self):
         (self.root / AGENT_UNIT).unlink()
-        self.assertProblem("/usr/lib/systemd/user/cosmic-osd.service is missing")
+        self.assertProblem("/usr/lib/systemd/user/athanor-polkit-agent.service is missing")
 
     def test_an_agent_without_no_new_privileges_fails(self):
-        self.edit(AGENT_UNIT, "NoNewPrivileges=true", "NoNewPrivileges=false")
+        self.edit(AGENT_UNIT, "NoNewPrivileges=yes", "NoNewPrivileges=false")
         self.assertProblem("NoNewPrivileges=true")
 
     def test_a_drop_in_that_lifts_no_new_privileges_fails(self):
@@ -424,17 +516,17 @@ class ImageSession(unittest.TestCase):
             f"{AGENT_ETC_DROPINS}/50-x.conf",
             "[Service]\nExecStart=\nExecStart=/usr/bin/true\n",
         )
-        self.assertProblem("etc/systemd/user/cosmic-osd.service.d/50-x.conf overrides")
+        self.assertProblem("etc/systemd/user/athanor-polkit-agent.service.d/50-x.conf overrides")
 
     def test_a_masked_agent_fails(self):
-        mask = self.root / "etc/systemd/user/cosmic-osd.service"
+        mask = self.root / "etc/systemd/user/athanor-polkit-agent.service"
         mask.parent.mkdir(parents=True, exist_ok=True)
         mask.symlink_to("/dev/null")
         self.assertProblem("masks or replaces")
 
     def test_a_session_that_does_not_want_the_agent_fails(self):
-        self.edit(SESSION_TARGET, " cosmic-osd.service", "")
-        self.assertProblem("does not want cosmic-osd.service")
+        (self.root / IDLE_WANTS / "athanor-polkit-agent.service").unlink()
+        self.assertProblem("athanor-polkit-agent.service is not wanted by athanor-session.target")
 
     def test_a_missing_helper_fails(self):
         (self.root / HELPER).unlink()
@@ -1002,9 +1094,9 @@ class ImageSession(unittest.TestCase):
     def test_a_replaced_agent_unit_fails_in_every_user_directory(self):
         for d in USER_DIRS[1:]:
             with self.subTest(dir=d):
-                self.write(f"{d}/cosmic-osd.service", "[Service]\n")
+                self.write(f"{d}/athanor-polkit-agent.service", "[Service]\n")
                 self.assertProblem("masks or replaces")
-                (self.root / d / "cosmic-osd.service").unlink()
+                (self.root / d / "athanor-polkit-agent.service").unlink()
 
     def test_a_masked_agent_in_a_run_or_local_directory_fails(self):
         for d in (
@@ -1014,9 +1106,9 @@ class ImageSession(unittest.TestCase):
         ):
             with self.subTest(dir=d):
                 (self.root / d).mkdir(parents=True, exist_ok=True)
-                (self.root / d / "cosmic-osd.service").symlink_to("/dev/null")
+                (self.root / d / "athanor-polkit-agent.service").symlink_to("/dev/null")
                 self.assertProblem("masks or replaces")
-                (self.root / d / "cosmic-osd.service").unlink()
+                (self.root / d / "athanor-polkit-agent.service").unlink()
 
     def test_a_hiding_protect_home_makes_the_runtime_directory_unusable(self):
         for value in ("yes", "y", "true", "t", "tmpfs", "on", "1"):
@@ -1221,6 +1313,7 @@ class SchemaMainTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(mod, "problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_problems", return_value=[]),
             mock.patch.object(mod, "schema_problems", return_value=[]) as schemas,
             mock.patch.object(mod, "font_cache_problems", return_value=[]) as fonts,
         ):
@@ -1234,6 +1327,85 @@ class SchemaMainTest(unittest.TestCase):
             schemas.return_value = []
             fonts.return_value = ["no cache"]
             self.assertEqual(mod.main(["x"]), 1)
+
+    def test_the_usbguard_files_are_checked_for_every_root(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(mod, "problems", return_value=[]),
+            mock.patch.object(mod, "usbguard_problems", return_value=["differs"]) as usbguard,
+        ):
+            self.assertEqual(mod.main(["x", tmp]), 1)
+            usbguard.assert_called_once_with(pathlib.Path(tmp))
+
+
+class UsbguardConfigTest(unittest.TestCase):
+    """The image's /etc/usbguard/usbguard-daemon.conf and rules.conf are Athanor's (#1948): the
+    usbguard RPM ships both in /etc, and nothing at boot replaces a file that exists."""
+
+    FILES = ("usbguard-daemon.conf", "rules.conf")
+    TEXTS = ("ImplicitPolicyTarget=block\n", "allow with-interface equals { 09:*:* }\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sources = pathlib.Path(tmp.name, "sources")
+        self.root = pathlib.Path(tmp.name, "root")
+        self.etc = self.root / "etc/usbguard"
+        self.sources.mkdir()
+        self.etc.mkdir(parents=True)
+        for name, text in zip(self.FILES, self.TEXTS):
+            (self.sources / name).write_text(text)
+            self.install(name)
+        self.owner = (os.getuid(), os.getgid())
+
+    def install(self, name):
+        (self.etc / name).write_text((self.sources / name).read_text())
+        (self.etc / name).chmod(0o600)
+
+    def found(self, owner=None):
+        return mod.usbguard_problems(self.root, self.sources, owner or self.owner)
+
+    def assertNamed(self, found, name, text):
+        self.assertTrue(any(f"/etc/usbguard/{name}" in p and text in p for p in found), found)
+
+    def test_the_sources_are_athanor_system_config(self):
+        self.assertEqual(
+            mod.USBGUARD_SOURCES,
+            ROOT / "forge/specs/athanor-system-config/SOURCES/etc/usbguard",
+        )
+        for name in self.FILES:
+            self.assertTrue((mod.USBGUARD_SOURCES / name).is_file(), name)
+
+    def test_athanor_files_pass(self):
+        self.assertEqual(self.found(), [])
+
+    def test_a_daemon_configuration_that_differs(self):
+        (self.etc / "usbguard-daemon.conf").write_text("ImplicitPolicyTarget=allow\n")
+        self.assertNamed(self.found(), "usbguard-daemon.conf", "differs")
+
+    def test_a_rules_conf_that_differs(self):
+        (self.etc / "rules.conf").write_text("")
+        self.assertNamed(self.found(), "rules.conf", "differs")
+
+    def test_a_missing_file(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                (self.etc / name).unlink()
+                self.assertNamed(self.found(), name, "missing")
+                self.install(name)
+
+    def test_a_mode_other_than_0600(self):
+        for name in self.FILES:
+            with self.subTest(name):
+                (self.etc / name).chmod(0o644)
+                self.assertNamed(self.found(), name, "0644")
+                self.install(name)
+
+    def test_an_owner_other_than_root(self):
+        for owner in ((self.owner[0] + 1, self.owner[1]), (self.owner[0], self.owner[1] + 1)):
+            found = self.found(owner)
+            for name in self.FILES:
+                self.assertNamed(found, name, "owned by")
 
 
 class FontCacheTest(unittest.TestCase):

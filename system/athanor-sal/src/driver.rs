@@ -7,6 +7,7 @@
 
 mod clipboard;
 mod dialog;
+mod foreign;
 mod layout;
 mod modifiers;
 
@@ -21,7 +22,7 @@ use crate::popup::{
     focused_window, keyboard_after_closed, keyboard_after_leave, Dismiss, GrabSerial, OpenPopup, Tooltip,
     TOOLTIP_PADDING,
 };
-use crate::render::{layout, render, Error};
+use crate::render::{layout, Error};
 use crate::theme::Theme;
 use crate::widget::{Event, Key, Kind, PointerButton, Rect, Ui, WidgetId, WindowButton};
 use dialog::CloseRequest;
@@ -58,7 +59,7 @@ use smithay_client_toolkit::{
     delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
-    registry::{ProvidesRegistryState, RegistryState},
+    registry::{ProvidesRegistryState, RegistryState, SimpleGlobal},
     registry_handlers,
     session_lock::{
         SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
@@ -83,12 +84,13 @@ use smithay_client_toolkit::{
         },
         WaylandSurface,
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wayland_client::{
+    backend::WaylandError,
     globals::registry_queue_init,
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface},
     Connection, Proxy, QueueHandle,
@@ -379,6 +381,17 @@ pub trait Application {
     /// application was never given.
     fn activation_token(&mut self, _shell: &mut Shell, _request: u64, _token: String) {}
 
+    /// The handle of the window [`Shell::export_window`] exported for the request numbered
+    /// `request`, once the compositor gives it: another client parents its own window to this
+    /// one with it, as a portal's dialog takes `wayland:<handle>` for its parent window. It is
+    /// valid until the window closes.
+    fn exported(&mut self, _shell: &mut Shell, _request: u64, _handle: String) {}
+
+    /// The compositor ended the parent of the dialog `surface` of [`Shell::open_foreign_dialog`]
+    /// (`zxdg_imported_v2.destroyed`): the other client's window closed, or its handle was
+    /// revoked. The dialog stays open, without a parent.
+    fn unparented(&mut self, _shell: &mut Shell, _surface: SurfaceId) {}
+
     /// [`Shell::keyboard_layout`] changed: the compositor switched the layout group, or sent a
     /// keymap that names the active group otherwise.
     fn layout_changed(&mut self, _shell: &mut Shell) {}
@@ -428,7 +441,7 @@ fn new_app(
         #[cfg(feature = "gpu")]
         gpu,
         qh: qh.clone(),
-        pool: SlotPool::new(4096, &shm)?,
+        shm: SimpleGlobal::from_bound(shm.wl_shm().clone()),
         compositor: CompositorState::bind(globals, qh)?,
         // Each is required only by the surfaces of its role, and refused when one is opened.
         xdg_shell: XdgShell::bind(globals, qh).ok(),
@@ -458,6 +471,9 @@ fn new_app(
         session_lock: None,
         lock_asked: Vec::new(),
         dialogs: dialog::Dialogs::bind(globals, qh),
+        foreign: foreign::Foreign::bind(globals, qh),
+        handles: Vec::new(),
+        next_export: 0,
         solids: solid::Solids::bind(globals, qh),
         blocking: Vec::new(),
         // Optional: without it, an application this one starts gets no token.
@@ -510,12 +526,36 @@ pub fn run_with<S>(application: impl Application + 'static, source: S) -> Result
 where
     S: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
 {
+    run_on(application, |handle| insert(handle, source))
+}
+
+/// Runs `application` as [`run_with`] does, with two sources in the event loop, each inserted
+/// on its own: GLib's main context and `athanor-style`'s appearance watch, say.
+pub fn run_with_both<S, T>(
+    application: impl Application + 'static,
+    first: S,
+    second: T,
+) -> Result<(), Error>
+where
+    S: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
+    T: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
+{
     run_on(application, |handle| {
-        handle
-            .insert_source(source, |_, _, _| {})
-            .map(drop)
-            .map_err(|e| e.error.to_string().into())
+        insert(handle, first)?;
+        insert(handle, second)
     })
+}
+
+/// Inserts `source`, whose events need no callback: the application reads what it left in
+/// [`Application::turn`].
+fn insert<D, S>(handle: &LoopHandle<'static, D>, source: S) -> Result<(), Error>
+where
+    S: EventSource<Event = (), Metadata = (), Ret = ()> + 'static,
+{
+    handle
+        .insert_source(source, |_, _, _| {})
+        .map(drop)
+        .map_err(|e| e.error.to_string().into())
 }
 
 fn run_on(
@@ -531,7 +571,7 @@ fn run_on(
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
-    let mut event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+    let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
     WaylandSource::new(conn.clone(), queue)
         .insert(event_loop.handle())
         .map_err(|e| e.error.to_string())?;
@@ -576,8 +616,20 @@ fn run_on(
     for (ui, role) in app.application.start() {
         app.shell.open(ui, role, None)?;
     }
+    run_turns(app, event_loop, &conn)
+}
+
+/// The run's turns on `event_loop`, until the application or an error ends it.
+fn run_turns(
+    mut app: App,
+    mut event_loop: EventLoop<'static, App>,
+    conn: &Connection,
+) -> Result<(), Error> {
     while !app.shell.exit {
-        dispatch(&mut event_loop, &conn, wait(!app.shell.settled.is_empty()), &mut app)?;
+        // A handle a turn asked for again is answered at once, not after the next event.
+        let pending = !app.shell.settled.is_empty() || !app.shell.handles.is_empty();
+        dispatch(&mut event_loop, conn, wait(pending), SESSION_STOP_GRACE, &mut app)?;
+        app.deliver_handles();
         app.application.turn(&mut app.shell);
         // A lock asked for in this turn has its surfaces before anything is drawn.
         app.open_lock_surfaces();
@@ -688,7 +740,7 @@ pub struct Shell {
     #[cfg(feature = "gpu")]
     gpu: bool,
     qh: QueueHandle<App>,
-    pool: SlotPool,
+    shm: SimpleGlobal<wl_shm::WlShm, 1>,
     compositor: CompositorState,
     xdg_shell: Option<XdgShell>,
     layer_shell: Option<LayerShell>,
@@ -732,6 +784,12 @@ pub struct Shell {
     lock_asked: Vec<wl_output::WlOutput>,
     /// The modal dialogs open, each on its window.
     dialogs: dialog::Dialogs,
+    /// xdg-foreign's exporter and importer, each when the compositor offers it.
+    foreign: foreign::Foreign,
+    /// The handles [`Application::exported`] is handed at the start of the next turn, each with
+    /// its request's number, and the number of the next request.
+    handles: Vec<(u64, String)>,
+    next_export: u64,
     /// The solid layer surfaces open ([`Shell::open_solid_layer`]).
     solids: solid::Solids,
     /// The windows a dialog opened on since the driver last ended the pointer's press and hover
@@ -1536,11 +1594,14 @@ impl Shell {
             drawn: false,
             report: false,
             frame_pending: false,
+            frames: Frames::default(),
             redraw: false,
             dirty: false,
             motion: None,
             app_id: String::new(),
             modal: None,
+            export: None,
+            import: None,
         });
         if input_region.is_some() {
             self.set_input_region(id, input_region.as_deref())?;
@@ -1585,7 +1646,7 @@ impl Shell {
         for surface in &mut self.surfaces {
             if surface.dirty {
                 let (first, was_pending) = (!surface.drawn, surface.frame_pending);
-                surface.draw(&mut self.pool, &self.qh)?;
+                surface.draw(&self.shm, &self.qh)?;
                 let after = (surface.drawn, surface.frame_pending);
                 if reported(first, surface.report, was_pending, after) {
                     surface.report = false;
@@ -1595,6 +1656,16 @@ impl Shell {
         }
         Ok(())
     }
+}
+
+/// The pointer moved to (`x`, `y`) on `ui`: the event it raises, and whether the surface must
+/// be drawn again, for an event, the hovered widget changing, a field's selection or a dragged
+/// output following the pointer.
+fn moved(ui: &mut Ui, x: f32, y: f32) -> (Option<Event>, bool) {
+    let (before, selecting) = (ui.hovered(), ui.selecting());
+    let event = ui.pointer_motion(x, y);
+    let redraw = event.is_some() || ui.hovered() != before || selecting || ui.dragging_output();
+    (event, redraw)
 }
 
 /// The height a drop-down's menu may take, in logical pixels: that of `output`, the output of
@@ -1647,24 +1718,43 @@ fn each_open<T, S: Copy>(
     }
 }
 
-/// One turn of `event_loop`, then an error if the compositor ended `conn`, so that the process
-/// exits and its unit's `Restart=` applies (#1129). calloop-wayland-source returns an end of file,
-/// but only logs a protocol error, and the dead socket then wakes the loop at every turn with
-/// nothing to dispatch. The error names the protocol error's code and object, and its message
-/// where the backend keeps one: libwayland's keeps none. Every caller of [`run`] logs it before
-/// it exits.
+/// One turn of `event_loop`, then, if the compositor ended `conn`, an error, after `grace` when it
+/// closed the socket, so that the process exits and its unit's `Restart=` applies (#1129).
+/// calloop-wayland-source returns an end of file, but only logs a protocol error, and the dead
+/// socket then wakes the loop at every turn with nothing to dispatch. The error names the protocol error's code and object, and its
+/// message where the backend keeps one: libwayland's keeps none. Every caller of [`run`] logs it
+/// before it exits.
 fn dispatch<D>(
     event_loop: &mut EventLoop<'static, D>,
     conn: &Connection,
     timeout: Option<Duration>,
+    grace: Duration,
     data: &mut D,
 ) -> Result<(), Error> {
     let turn = event_loop.dispatch(timeout, data);
     if let Some(error) = conn.backend().last_error() {
+        // A compositor gone ends the session, whose stop sends this client systemd's SIGTERM, a
+        // clean stop, once the units ordered after it have stopped. A protocol error leaves the
+        // compositor running, and the client exits at once, for its unit to restart it.
+        if matches!(error, WaylandError::Io(_)) {
+            std::thread::sleep(grace);
+        }
         return Err(format!("the compositor ended the Wayland connection: {error}").into());
     }
     Ok(turn?)
 }
+
+/// How long a client outlives a compositor that closed its connection (#2020). The session stops
+/// with the compositor, and systemd's SIGTERM reaches the client within this time once the units
+/// ordered after it, the applications that may still save their work (doc_session.md SN4, SN5),
+/// have stopped. A compositor that is gone without the session stopping sends none, and the
+/// client's unit fails at the end of it. Two limits, each for a case no session reaches in its
+/// ordinary course. A guard whose compositor goes before it is ready, which only a session's end
+/// brings, is ended first by its unit's shorter start timeout: athanor-lock's is 15 s, a failure
+/// as before. A compositor that stays and closes a client's socket without a protocol error, which
+/// no code of Sulphur's does, restarts that client only at the end of the grace: the lock's screen
+/// stays dark and locked for that time.
+const SESSION_STOP_GRACE: Duration = Duration::from_secs(30);
 
 /// How long the loop waits for an event: not at all while a surface is queued `pending` for the
 /// next turn, which no event is coming to wake, and until one arrives otherwise.
@@ -2014,6 +2104,8 @@ struct Surface {
     /// A frame is committed and its callback has not come: the next one waits for it, so that
     /// drawing never runs ahead of the compositor, which throttles a covered surface.
     frame_pending: bool,
+    /// The wl_shm buffers vello_cpu draws into, which go with the surface; none for vello_gpu.
+    frames: Frames,
     /// The state changed while a frame was pending: the callback draws it.
     redraw: bool,
     /// The widgets changed since the last draw.
@@ -2024,6 +2116,11 @@ struct Surface {
     app_id: String,
     /// A dialog's `xdg_dialog_v1`, when the compositor offers the global.
     modal: Option<dialog::XdgDialogV1>,
+    /// A window's export, once [`Shell::export_window`] asked for one.
+    export: Option<foreign::Export>,
+    /// The parent a dialog of [`Shell::open_foreign_dialog`] imported, until the compositor
+    /// ends it.
+    import: Option<foreign::ZxdgImportedV2>,
 }
 
 impl Drop for Surface {
@@ -2034,6 +2131,12 @@ impl Drop for Surface {
         // Before the toplevel, which the fields drop after this.
         if let Some(modal) = self.modal.take() {
             modal.destroy();
+        }
+        if let Some(export) = self.export.take() {
+            export.exported.destroy();
+        }
+        if let Some(import) = self.import.take() {
+            import.destroy();
         }
         // Before the wl_surface, which the fields drop after this.
         if let Some((scale, viewport)) = self.fractional.take() {
@@ -2061,7 +2164,11 @@ impl Surface {
         leave(&mut a11y, &initial, &mut self.ui, scale, self.window_focused);
     }
 
-    fn draw(&mut self, pool: &mut SlotPool, qh: &QueueHandle<App>) -> Result<(), Error> {
+    fn draw(
+        &mut self,
+        shm: &SimpleGlobal<wl_shm::WlShm, 1>,
+        qh: &QueueHandle<App>,
+    ) -> Result<(), Error> {
         self.dirty = false;
         self.ui.configured = filled(&self.ui, self.fill);
         let min = (self.ui.min_width, self.ui.min_height);
@@ -2077,6 +2184,14 @@ impl Surface {
             self.redraw = true;
             return Ok(());
         }
+        let size = layout(&mut self.ui, self.scale)?;
+        if !self.frames.ready(size) {
+            // The compositor holds both buffers of this size: the release of either wakes
+            // the loop, which draws the surface, still dirty, then (LP15: no third buffer).
+            self.publish_tree();
+            self.dirty = true;
+            return Ok(());
+        }
         self.redraw = false;
         self.frame_pending = true;
         let surface = self.wl_surface().clone();
@@ -2084,7 +2199,6 @@ impl Surface {
         surface.frame(qh, FrameCallbackData(surface.clone()));
         #[cfg(feature = "gpu")]
         if self.gpu.is_some() {
-            layout(&mut self.ui, self.scale)?;
             self.place();
             // Presenting commits the surface, with the state placed here.
             if let Some(gpu) = &mut self.gpu {
@@ -2098,7 +2212,6 @@ impl Surface {
             self.publish_tree();
             return Ok(());
         }
-        let pixmap = render(&mut self.ui, self.scale)?;
         // ext-session-lock-v1 ends the client that commits another size than the configured one.
         if matches!(self.shown, Shown::Lock(_)) && logical_size(&self.ui) != self.size {
             return Err(format!(
@@ -2108,20 +2221,12 @@ impl Surface {
             )
             .into());
         }
-        let (w, h) = (i32::from(pixmap.width()), i32::from(pixmap.height()));
-        let (buffer, canvas) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
-        // vello_cpu writes premultiplied RGBA bytes; ARGB8888 is BGRA in memory.
-        for (dst, src) in canvas
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(pixmap.data_as_u8_slice().as_chunks::<4>().0)
-        {
-            *dst = [src[2], src[1], src[0], src[3]];
-        }
-        self.place();
+        let (w, h) = (i32::from(size.0), i32::from(size.1));
+        let (buffer, canvas) = self.frames.free(shm, w, h)?;
+        frames::paint(&mut self.ui, self.scale, size, canvas)?;
         surface.damage_buffer(0, 0, w, h);
         buffer.attach_to(&surface)?;
+        self.place();
         surface.commit();
         self.drawn = true;
         self.publish_tree();
@@ -3105,11 +3210,9 @@ impl App {
         let Some(surface) = self.shell.get_mut(id) else {
             return;
         };
-        let (before, selecting) = (surface.ui.hovered(), surface.ui.selecting());
-        let event = surface.ui.pointer_motion(x, y);
-        let hovered = surface.ui.hovered();
-        let target = hovered.filter(|&w| surface.ui.tooltip(w).is_some());
-        if event.is_some() || hovered != before || selecting {
+        let (event, redraw) = moved(&mut surface.ui, x, y);
+        let target = surface.ui.hovered().filter(|&w| surface.ui.tooltip(w).is_some());
+        if redraw {
             self.changed(id, event);
         }
         self.point_tooltip(target.map(|w| (id, w)));
@@ -4164,13 +4267,135 @@ fn requeue(settled: &mut Vec<SurfaceId>, id: SurfaceId, ended: bool) {
     }
 }
 
+mod frames;
 mod globals;
 mod solid;
+
+use frames::Frames;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::widget::Priority;
+
+    use smithay_client_toolkit::reexports::calloop::{
+        self,
+        ping::{make_ping, PingError, PingSource},
+    };
+
+    /// A ping that records each dispatch, as a source of `run_with_both` would act on one.
+    struct Counted {
+        ping: PingSource,
+        dispatched: std::rc::Rc<std::cell::Cell<u32>>,
+    }
+
+    impl EventSource for Counted {
+        type Event = ();
+        type Metadata = ();
+        type Ret = ();
+        type Error = PingError;
+
+        fn process_events<F>(
+            &mut self,
+            readiness: calloop::Readiness,
+            token: calloop::Token,
+            _: F,
+        ) -> Result<calloop::PostAction, Self::Error>
+        where
+            F: FnMut((), &mut ()),
+        {
+            let dispatched = &self.dispatched;
+            self.ping.process_events(readiness, token, |(), &mut ()| {
+                dispatched.set(dispatched.get() + 1);
+            })
+        }
+
+        fn register(
+            &mut self,
+            poll: &mut calloop::Poll,
+            factory: &mut calloop::TokenFactory,
+        ) -> calloop::Result<()> {
+            self.ping.register(poll, factory)
+        }
+
+        fn reregister(
+            &mut self,
+            poll: &mut calloop::Poll,
+            factory: &mut calloop::TokenFactory,
+        ) -> calloop::Result<()> {
+            self.ping.reregister(poll, factory)
+        }
+
+        fn unregister(
+            &mut self,
+            poll: &mut calloop::Poll,
+        ) -> calloop::Result<()> {
+            self.ping.unregister(poll)
+        }
+    }
+
+    /// The two sources of `run_with_both` each reach the loop on their own: a wake-up of either
+    /// dispatches it, and the other is left alone.
+    #[test]
+    fn both_sources_are_dispatched_each_on_its_own() {
+        let mut event_loop: EventLoop<'static, ()> = EventLoop::try_new().expect("a loop");
+        let mut pings = Vec::new();
+        let mut counts = Vec::new();
+        for _ in 0..2 {
+            let (ping, source) = make_ping().expect("a ping");
+            let dispatched = std::rc::Rc::new(std::cell::Cell::new(0));
+            insert(
+                &event_loop.handle(),
+                Counted {
+                    ping: source,
+                    dispatched: dispatched.clone(),
+                },
+            )
+            .expect("inserted");
+            pings.push(ping);
+            counts.push(dispatched);
+        }
+        let turn = |event_loop: &mut EventLoop<'static, ()>| {
+            event_loop
+                .dispatch(Some(std::time::Duration::from_millis(100)), &mut ())
+                .expect("a turn");
+        };
+        pings[1].ping();
+        turn(&mut event_loop);
+        assert_eq!((counts[0].get(), counts[1].get()), (0, 1), "the second alone");
+        pings[0].ping();
+        turn(&mut event_loop);
+        assert_eq!((counts[0].get(), counts[1].get()), (1, 1), "then the first alone");
+    }
+
+    /// A motion during a drag of an output draws the surface again, so that the output follows
+    /// the pointer on screen; the drag raises no event until the release (doc_settings.md SL7).
+    #[test]
+    fn a_motion_during_an_output_drag_redraws() {
+        use crate::{ArrangementText, OutputRect, PointerButton};
+        let mut ui = Ui::new("Displays", Theme::default(), false);
+        let outputs = [("1", 0), ("2", 1920)].map(|(label, x)| OutputRect {
+            label: label.to_owned(),
+            x,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        });
+        let Some(id) =
+            ui.output_arrangement(Ui::ROOT, "Arrangement", &outputs, &ArrangementText::default())
+        else {
+            panic!("the arrangement was refused");
+        };
+        ui.layout();
+        let Some(&output) = ui.widget(id).children.get(1) else {
+            panic!("no second output");
+        };
+        let r = ui.widget(output).rect;
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        assert_eq!(ui.pointer_press(x, y, PointerButton::Primary), None);
+        assert_eq!(moved(&mut ui, x - 30.0, y + 10.0), (None, true), "past the threshold");
+        assert_eq!(moved(&mut ui, x - 40.0, y + 10.0), (None, true), "and on");
+    }
 
     /// An output withdrawn gives its info once, for one `output_left`, and the others stay.
     #[test]
@@ -5195,10 +5420,16 @@ mod tests {
         Ok((event_loop, conn, registry, server))
     }
 
-    /// The error of the first of a hundred turns of the loop that fails, if one does.
-    fn first_error(event_loop: &mut EventLoop<'static, Client>, conn: &Connection) -> Option<String> {
+    /// The error of the first of a hundred turns of the loop that fails, if one does, each turn
+    /// with `grace` after a closed connection.
+    fn first_error(
+        event_loop: &mut EventLoop<'static, Client>,
+        conn: &Connection,
+        grace: Duration,
+    ) -> Option<String> {
         (0..100).find_map(|_| {
-            let turn = dispatch(event_loop, conn, Some(Duration::from_millis(10)), &mut Client);
+            let timeout = Some(Duration::from_millis(10));
+            let turn = dispatch(event_loop, conn, timeout, grace, &mut Client);
             turn.err().map(|error| error.to_string())
         })
     }
@@ -5217,7 +5448,11 @@ mod tests {
         message.extend_from_slice(text);
         server.write_all(&message)?;
         drop(server);
-        let error = first_error(&mut event_loop, &conn);
+        // #2020: a protocol error leaves the compositor running, so the client does not wait for
+        // a session's stop; with a minute's grace, a wait would show.
+        let started = Instant::now();
+        let error = first_error(&mut event_loop, &conn, Duration::from_secs(60));
+        assert!(started.elapsed() < Duration::from_secs(30), "waited {:?}", started.elapsed());
         let ended = "the compositor ended the Wayland connection: \
                      Protocol error 3 on object wl_registry@2";
         // The Rust backend keeps the message; libwayland's does not. Which one runs is not Sal's
@@ -5235,12 +5470,33 @@ mod tests {
     fn the_loop_ends_when_the_compositor_closes_the_connection() -> Result<(), Error> {
         let (mut event_loop, conn, _registry, server) = on_socket_pair()?;
         drop(server);
-        let error = first_error(&mut event_loop, &conn);
+        let error = first_error(&mut event_loop, &conn, Duration::ZERO);
         assert!(
             error.as_deref().is_some_and(|e| e.starts_with("the compositor ended the Wayland")),
             "{error:?}"
         );
         Ok(())
+    }
+
+    /// #2020: a closed connection fails the turn only after the grace, in which systemd's
+    /// SIGTERM ends a client at a session's stop; an open connection's turn succeeds.
+    #[test]
+    fn a_closed_connection_fails_only_after_the_grace() -> Result<(), Error> {
+        let grace = Duration::from_millis(300);
+        let timeout = Some(Duration::from_millis(10));
+        let (mut event_loop, conn, _registry, server) = on_socket_pair()?;
+        dispatch(&mut event_loop, &conn, timeout, grace, &mut Client)?;
+        drop(server);
+        for _ in 0..100 {
+            let started = Instant::now();
+            if let Err(error) = dispatch(&mut event_loop, &conn, timeout, grace, &mut Client) {
+                assert!(started.elapsed() >= grace, "failed after {:?}", started.elapsed());
+                let error = error.to_string();
+                assert!(error.starts_with("the compositor ended the Wayland"), "{error}");
+                return Ok(());
+            }
+        }
+        Err("the closed connection never failed a turn".into())
     }
 
     use std::num::NonZeroU32;
@@ -5484,16 +5740,16 @@ mod tests {
     use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 
     /// A request a client sent: its object, its opcode and its arguments, as on the wire.
-    type Request = (u32, u16, Vec<u8>);
+    pub(super) type Request = (u32, u16, Vec<u8>);
 
     /// The word at `at` of a message's arguments.
-    fn word(args: &[u8], at: usize) -> Option<u32> {
+    pub(super) fn word(args: &[u8], at: usize) -> Option<u32> {
         let bytes = args.get(at..at.checked_add(4)?)?;
         Some(u32::from_ne_bytes(bytes.try_into().ok()?))
     }
 
     /// `text` as a Wayland string argument: its length with the NUL, then its bytes, padded.
-    fn string(text: &str) -> Vec<u8> {
+    pub(super) fn string(text: &str) -> Vec<u8> {
         let mut out = (text.len() as u32 + 1).to_ne_bytes().to_vec();
         out.extend_from_slice(text.as_bytes());
         out.resize((out.len() + 1).next_multiple_of(4), 0);
@@ -5501,7 +5757,7 @@ mod tests {
     }
 
     /// A message to `object`, as the compositor sends one.
-    fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
+    pub(super) fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
         let mut out = object.to_ne_bytes().to_vec();
         let size = 8 + args.len() as u32;
         out.extend_from_slice(&((size << 16) | u32::from(opcode)).to_ne_bytes());
@@ -5522,7 +5778,7 @@ mod tests {
     /// client has asked for it, answers each xdg-activation token request with `token-<n>`,
     /// `n` counting from 0, and returns the requests it read once the client closed the
     /// connection: closing it any earlier would fail a flush the client still makes.
-    fn compositor(
+    pub(super) fn compositor(
         server: UnixStream,
         globals: &'static [(&'static str, u32)],
     ) -> std::thread::JoinHandle<std::io::Result<Vec<Request>>> {
@@ -5542,6 +5798,7 @@ mod tests {
             let mut activation = 0;
             let mut tokens = Vec::new();
             let mut answered = 0;
+            let (mut exporter, mut importer, mut exports) = (0, 0, 0);
             loop {
                 let mut header = [0; 8];
                 match server.read_exact(&mut header) {
@@ -5605,6 +5862,33 @@ mod tests {
                     {
                         let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
                         activation = id.unwrap_or(0);
+                    }
+                    // wl_registry.bind of zxdg_exporter_v2 or zxdg_importer_v2: its id, the last
+                    // word.
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..25) == Some(b"zxdg_exporter_v2\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        exporter = id.unwrap_or(0);
+                    }
+                    (object, 0)
+                        if object == registry
+                            && args.get(8..25) == Some(b"zxdg_importer_v2\0") =>
+                    {
+                        let id = args.len().checked_sub(4).and_then(|at| word(&args, at));
+                        importer = id.unwrap_or(0);
+                    }
+                    // zxdg_exporter_v2.export_toplevel: zxdg_exported_v2.handle, `handle-<n>`.
+                    (object, 1) if exporter != 0 && object == exporter => {
+                        let handle = string(&format!("handle-{exports}"));
+                        exports += 1;
+                        server.write_all(&message(new_id, 0, &handle))?;
+                    }
+                    // zxdg_importer_v2.import_toplevel: no toplevel has the handle, so the
+                    // import ends at once (zxdg_imported_v2.destroyed).
+                    (object, 1) if importer != 0 && object == importer => {
+                        server.write_all(&message(new_id, 0, &[]))?;
                     }
                     // xdg_activation_v1.get_activation_token: a token request, answered at its
                     // commit.
@@ -5749,7 +6033,8 @@ mod tests {
         assert_eq!(shm.version(), 1, "the highest the compositor offers");
         let mut formats = Formats::default();
         for _ in 0..100 {
-            dispatch(&mut event_loop, &conn, Some(Duration::from_millis(10)), &mut Client)?;
+            let timeout = Some(Duration::from_millis(10));
+            dispatch(&mut event_loop, &conn, timeout, Duration::ZERO, &mut Client)?;
             queue.dispatch_pending(&mut formats)?;
             if !formats.0.is_empty() {
                 break;
@@ -5769,6 +6054,8 @@ mod tests {
         let (event_loop, conn, registry, thread) = driver_on(&[("wl_shm", 1)])?;
         let queue = conn.new_event_queue::<Formats>();
         let qh = queue.handle();
+        assert!(globals::offers(&registry, "wl_shm"));
+        assert!(!globals::offers(&registry, "wl_seat"));
         let seat = globals::bind::<wl_seat::WlSeat, _, _>(&registry, &qh, 1..=1, ());
         assert!(matches!(seat, Err(BindError::NotPresent)), "{seat:?}");
         let above = globals::bind::<wl_shm::WlShm, _, _>(&registry, &qh, 2..=2, ());
@@ -5992,6 +6279,146 @@ mod tests {
             queue.roundtrip(app)?;
             Ok(())
         })?;
+        Ok(())
+    }
+
+    /// What the token of a [`Shell::with_activation_token`] asked: the requests sent on its
+    /// xdg_activation_token_v1, each an opcode and its arguments, with the ids of the seat and
+    /// of the window's wl_surface.
+    struct Asked {
+        token: Vec<(u16, Vec<u8>)>,
+        seat: u32,
+        surface: u32,
+    }
+
+    /// Opens a window on a [`compositor`] with a seat and xdg_activation_v1, has the driver
+    /// handle a click at `SERIAL` on it when `press` says so, closes the window first when
+    /// `close` says so, then asks [`Shell::with_activation_token`] for a token.
+    fn asked_after(press: bool, close: bool) -> Result<Asked, Error> {
+        const SERIAL: u32 = 42;
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("xdg_wm_base", 1),
+            ("wl_seat", 7),
+            ("xdg_activation_v1", 1),
+        ];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        // The seat, then its keyboard's key and its loss: input before the window's click.
+        queue.roundtrip(&mut app)?;
+        queue.roundtrip(&mut app)?;
+        let mut ui = Ui::new("Tokens", Theme::default(), false);
+        ui.add(Ui::ROOT, Kind::Button("Start".into()));
+        let id = app.shell.open_window(ui, "tokens")?;
+        let surface = app
+            .shell
+            .surfaces
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.wl_surface().id().protocol_id())
+            .ok_or("the window is open")?;
+        let seat = app
+            .shell
+            .seat
+            .as_ref()
+            .map(|seat| seat.id().protocol_id())
+            .ok_or("the seat is bound")?;
+        if press {
+            app.pointer_pressed(id, (1.0, 1.0), BTN_LEFT, SERIAL);
+            app.shell.grab.released();
+            assert_eq!(app.shell.last_input(), Some((id, SERIAL)), "the click");
+        }
+        if close {
+            app.shell.close(id);
+            assert_eq!(
+                app.shell.last_input(),
+                None,
+                "nothing once its surface closed"
+            );
+        }
+        app.shell.with_activation_token(|_| {});
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        let requests = thread
+            .join()
+            .map_err(|_| "the compositor's thread panicked")??;
+        // wl_registry.bind of xdg_activation_v1, its id the last word, then its
+        // get_activation_token, the token's id the first.
+        let activation = requests
+            .iter()
+            .find(|(_, opcode, args)| {
+                *opcode == 0 && args.get(8..26) == Some(b"xdg_activation_v1\0")
+            })
+            .and_then(|(_, _, args)| word(args, args.len().checked_sub(4)?))
+            .ok_or("xdg_activation_v1 not bound")?;
+        let token = requests
+            .iter()
+            .find(|(object, opcode, _)| *object == activation && *opcode == 1)
+            .and_then(|(_, _, args)| word(args, 0))
+            .ok_or("no token asked for")?;
+        let token = requests
+            .into_iter()
+            .filter(|(object, _, _)| *object == token)
+            .map(|(_, opcode, args)| (opcode, args))
+            .collect();
+        Ok(Asked {
+            token,
+            seat,
+            surface,
+        })
+    }
+
+    /// #1878: the token a launch asks for after a click names the click's serial with the seat,
+    /// and the surface clicked, before its commit: what the compositor grants a token on.
+    #[test]
+    fn a_token_asked_after_a_click_names_its_serial_seat_and_surface() -> Result<(), Error> {
+        let asked = asked_after(true, false)?;
+        let serial: Vec<u8> = [42, asked.seat]
+            .iter()
+            .flat_map(|w| w.to_ne_bytes())
+            .collect();
+        assert_eq!(
+            asked.token,
+            [
+                (0, serial),
+                (2, asked.surface.to_ne_bytes().to_vec()),
+                (3, Vec::new())
+            ],
+            "set_serial, set_surface, then commit"
+        );
+        Ok(())
+    }
+
+    /// #1878: before any click the token names no serial and no surface, and is still asked
+    /// for: the compositor then grants nothing, and the launch goes on.
+    #[test]
+    fn a_token_asked_before_any_click_names_neither_serial_nor_surface() -> Result<(), Error> {
+        assert_eq!(asked_after(false, false)?.token, [(3, Vec::new())]);
+        Ok(())
+    }
+
+    /// #1878: once the clicked surface has closed, the token names neither the click nor the
+    /// surface, so a menu's row asks for its token before the menu closes.
+    #[test]
+    fn a_token_asked_after_the_clicked_surface_closed_names_neither() -> Result<(), Error> {
+        assert_eq!(asked_after(true, true)?.token, [(3, Vec::new())]);
         Ok(())
     }
 

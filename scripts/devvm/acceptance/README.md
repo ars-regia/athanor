@@ -54,7 +54,7 @@ the stage opens none between arming a call and its first check. The run's regist
 wrapper over `bootc` that holds `bootc upgrade --from-downloaded` at the unlock while it takes a
 block inhibitor and opens a session of the other user (the stage's own inhibitor is dropped only
 after `nsenter` shows the update service the wrapper, and no harness login is open meanwhile); the prompt is then refused by stopping
-the agent (`cosmic-osd`), which ends the call as `NotAuthorized`; the agent is then restarted. Not driven: the greeter's fast
+the agent (`athanor-polkit-agent`), which ends the call as `NotAuthorized`; the agent is then restarted. Not driven: the greeter's fast
 user switch (a session of another uid stands in), a text console (SSH stands in), a prompt that
 times out (the agent's removal stands in), and a grant of the second prompt, which restarts the guest.
 

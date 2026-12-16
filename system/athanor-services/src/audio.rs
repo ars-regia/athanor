@@ -194,6 +194,22 @@ impl Shared {
         });
     }
 
+    /// Starts a refresh's four calls; false while one runs, which then runs once more at its
+    /// end.
+    fn begin(&self) -> bool {
+        let mut gathering = locked(&self.gathering);
+        if gathering.active {
+            gathering.stale = true;
+            return false;
+        }
+        *gathering = Gathering {
+            active: true,
+            remaining: 4,
+            ..Gathering::default()
+        };
+        true
+    }
+
     /// One of the four calls ended; the last one publishes.
     fn finished_one(&self) {
         let mut gathering = locked(&self.gathering);
@@ -245,17 +261,8 @@ fn device(name: &str, description: Option<&str>, volume: &ChannelVolumes, muted:
 /// coalesce into one more. The defaults come through the special names, whose callbacks end
 /// with `ListResult::Error` when there is none. Call it on a ready context, under the lock.
 fn refresh(shared: &Arc<Shared>, context: &Context) {
-    {
-        let mut gathering = locked(&shared.gathering);
-        if gathering.active {
-            gathering.stale = true;
-            return;
-        }
-        *gathering = Gathering {
-            active: true,
-            remaining: 4,
-            ..Gathering::default()
-        };
+    if !shared.begin() {
+        return;
     }
     let introspect = context.introspect();
     let at = shared.clone();
@@ -613,6 +620,46 @@ mod tests {
         let secs: Vec<u64> = (0..8).map(|n| backoff(n).as_secs()).collect();
         assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30, 30]);
         assert_eq!(backoff(u32::MAX), Duration::from_secs(30), "no overflow");
+    }
+
+    /// A new default sink announced while a refresh runs, its calls already past the
+    /// default, is read by the refresh the first one's end asks for (#2009).
+    #[test]
+    fn a_default_sink_changed_during_a_refresh_ends_on_the_new_sink() {
+        let (state, rx) = watch::channel(AudioState::default());
+        let (events, inbox) = events::channel();
+        let shared = Shared {
+            state,
+            gathering: Mutex::new(Gathering::default()),
+            volumes: Mutex::new(HashMap::new()),
+            events,
+        };
+        let sinks = || {
+            let sink = |name| device(name, None, &ChannelVolumes::default(), false);
+            vec![sink("speakers"), sink("headphones")]
+        };
+        // The first refresh: the default sink, then the server's event, then the other calls.
+        assert!(shared.begin());
+        locked(&shared.gathering).default_output = Some("speakers".into());
+        shared.finished_one();
+        assert!(!shared.begin(), "the event during the refresh is held");
+        locked(&shared.gathering).outputs = sinks();
+        for _ in 0..3 {
+            shared.finished_one();
+        }
+        assert_eq!(rx.borrow().default_output.as_deref(), Some("speakers"));
+        // Its end asks for one more, which reads the new default.
+        assert!(matches!(inbox.try_recv(), Ok(Event::Changed)));
+        assert!(shared.begin());
+        locked(&shared.gathering).default_output = Some("headphones".into());
+        locked(&shared.gathering).outputs = sinks();
+        for _ in 0..4 {
+            shared.finished_one();
+        }
+        assert!(inbox.try_recv().is_err(), "nothing else was held");
+        let state = rx.borrow();
+        assert_eq!(state.default_output.as_deref(), Some("headphones"));
+        assert_eq!(chosen(&state.outputs, state.default_output.as_deref()), Some(1));
     }
 
     /// With no server to reach, the model settles on the empty state, refuses what it is

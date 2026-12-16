@@ -266,13 +266,13 @@ impl State {
             // The focus may have been sent the lock with a key forwarded meanwhile.
             keyboard.advertise_modifier_state(self);
         }
-        // Super alone, released: the launcher, after the release has reached the client, which
-        // saw Super pressed (D4). Not while locked (`State::fire`), nor when an inhibitor became
-        // active while Super was held (decision 30).
+        // Super alone, released: the launcher, or the user's command for it (decision 38), after
+        // the release has reached the client, which saw Super pressed (D4). Not while locked
+        // (`State::fire`), nor when an inhibitor became active while Super was held (decision 30).
         if key_state == KeyState::Released && self.super_tap == Some(code) {
             self.super_tap = None;
             if !self.shortcuts_inhibited() {
-                self.fire(bindings::Action::Call(&crate::session_calls::LAUNCHER));
+                self.fire(self.user_bindings.super_alone());
             }
         }
     }
@@ -312,6 +312,9 @@ impl State {
             return;
         };
         self.a11y.set_pointing(true);
+        if button_state == ButtonState::Pressed {
+            self.last_output = self.output_nearest(pointer.current_location()).cloned();
+        }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
             self.click_focus(pointer.current_location());
         }

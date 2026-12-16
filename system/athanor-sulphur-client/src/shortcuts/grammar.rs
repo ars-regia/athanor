@@ -1,7 +1,7 @@
 //! The grammar of `bindings.toml` (`doc_own_stack.md` decision 38): the form of a binding's
 //! keys, the actions it names with their argument, and COSMIC 1.11's `custom` and
 //! `system_actions` read into it for the import. The actions are COSMIC's, in snake case
-//! (cosmic-settings-daemon `config/src/shortcuts/action.rs` at `epoch-1.11.0`), and the three
+//! (cosmic-settings-daemon `config/src/shortcuts/action.rs` at `epoch-1.11.0`), and the five
 //! of the compositor's own defaults that COSMIC has no action for. Only the form is checked
 //! here: the compositor resolves a key's name with xkbcommon, which the client does not link.
 
@@ -111,10 +111,13 @@ pub(super) const ACTIONS: &[(&str, Argument)] = &[
     ("workspace", Argument::Workspace),
     ("zoom_in", Argument::None),
     ("zoom_out", Argument::None),
-    // The compositor's own (OS13): the reveal key, the focus cycle, the control center.
+    // The compositor's own (OS13): the reveal key, the focus cycle, the control center, and the
+    // keyboard-light and airplane keys of doc_osd.md OD3.
     ("reveal", Argument::None),
     ("focus_cycle", Argument::None),
     ("control_center", Argument::None),
+    ("cycle_keyboard_brightness", Argument::None),
+    ("toggle_airplane", Argument::None),
 ];
 
 /// Who checks: a writer, which refuses what is not in the file's form, or a reader, which takes

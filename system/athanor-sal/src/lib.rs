@@ -32,7 +32,7 @@ mod wrap;
 pub use accelerator::{Accelerator, AcceleratorId, AcceleratorKey, AcceleratorScope};
 pub use align::Align;
 pub use driver::{
-    run_with, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side, SurfaceId,
+    run_with, run_with_both, Application, KeyModifiers, LayerOptions, ModifierState, Shell, Side, SurfaceId,
 };
 pub use drop_down::DropDown;
 pub use icon::{IconTheme, Image, Symbolic, FALLBACK_ICON, MAX_IMAGE_SIDE};
@@ -47,12 +47,13 @@ pub use shortcut::{Shortcut, ShortcutCapture};
 pub use text::TextStyle;
 #[doc(hidden)]
 pub use text::glyph_runs;
-pub use theme::{Backdrop, CheckColours, Rgba, SwitchColours, Theme, TitleBarStyle};
+pub use theme::{Backdrop, CheckColours, OutputColours, Rgba, SwitchColours, Theme, TitleBarStyle};
 pub use tile::Tile;
 pub use wrap::Wrap;
 pub use widget::{
-    Calendar, CalendarText, Cell, Date, Event, FieldAidNames, Key, Kind, Level, Mark, PointerButton, Priority,
-    is_invisible_format, Rect, RootRole, Slider, Ui, Widget, WidgetId, WindowButton,
+    Arrangement, ArrangementText, Calendar, CalendarText, Cell, Date, Event, FieldAidNames, Key, Kind, Level, Mark, OutputRect, PointerButton, Priority,
+    is_invisible_format, Rect, RootRole, Slider, Time, TimeEntry, TimeField, TimeText, Ui, Widget,
+    WidgetId, WindowButton,
 };
 
 #[cfg(test)]

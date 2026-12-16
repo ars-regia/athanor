@@ -60,6 +60,15 @@ wall clock that also stamps the lock's trace; the times and their 95th percentil
 /out/<tag>-timing.txt. Before each Lock it writes a key the lock never reads, so each read finds a
 database dconf has just changed; with RIG_LOCK_TIMING_CHANGE=1 it alternates the variant instead,
 so a build that reads the variant restyles at each lock.
+
+With RIG_LOCK_MEMORY=<n> (`rig.sh lock-memory`, spike L5 of LP15) the headless scene runs n cycles of
+Lock and Unlock in each of the four variants and reads, at rest and with every lock surface up, the
+lock's PSS from /proc/<pid>/smaps_rollup and the memory.current of its cgroup, then the cgroup's
+memory.peak and memory.stat: what `MemoryMax=` caps. The lock is not dumpable (D42), so its
+smaps_rollup is refused to a reader without CAP_SYS_PTRACE; `rig.sh lock-memory` grants that
+capability to its container alone, and enables the memory controller for the lock's cgroup. PSS is
+compared with LP15's budgets (80 MB at rest, 120 MB locked); everything goes to
+/out/<tag>-memory.json.
 """
 
 import contextlib
@@ -141,6 +150,15 @@ STAMP = re.compile(r"^\[\s*(\d+)\.(\d{3})\]")
 WRAP = 2**32
 TIMING = int(os.environ.get("RIG_LOCK_TIMING", "0"))
 TIMING_CHANGE = os.environ.get("RIG_LOCK_TIMING_CHANGE") == "1"
+MEMORY = int(os.environ.get("RIG_LOCK_MEMORY", "0"))
+# LP15's budgets of PSS in bytes, its MB being 10^6 bytes: resident with no surface, and locked
+# on two outputs.
+BUDGET_REST = 80 * 10**6
+BUDGET_LOCKED = 120 * 10**6
+# The lock's cgroup in the rig (in-unit.sh): what the unit's MemoryMax= caps.
+CGROUP = Path("/sys/fs/cgroup/athanor-lock.service")
+# The lock's unit in the tree, whose MemoryMax= the measured memory.peak must stay under.
+UNIT = Path("/repo/forge/specs/athanor-lock/athanor-lock-1.0.0/data/athanor-lock.service")
 # A key of the session's schemas the lock never reads.
 UNREAD = ("org.gnome.desktop.interface", "cursor-size")
 # The two keys of each variant, as Settings writes them (athanor-style's variant_keys).
@@ -568,6 +586,138 @@ def timing(logind, trace):
     )
 
 
+def charged_mb(name):
+    """A byte count of the lock's cgroup in MiB, memory.current or memory.peak, or None, with the
+    reason noted, where the rig's cgroup tree gives the lock's cgroup no memory controller."""
+    try:
+        return int((CGROUP / name).read_text()) / 2**20
+    except (OSError, ValueError) as error:
+        note(f"no {name} in the lock's cgroup: {error}")
+        return None
+
+
+def pss_mb(pid):
+    """The lock's PSS in MiB, from /proc/<pid>/smaps_rollup (readable only with CAP_SYS_PTRACE,
+    as the lock is not dumpable: D42)."""
+    try:
+        rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
+    except OSError as error:
+        fail(f"no PSS for the lock: {error}")
+    for line in rollup.splitlines():
+        if line.startswith("Pss:"):
+            return int(line.split()[1]) / 1024
+    fail(f"/proc/{pid}/smaps_rollup has no Pss line")
+
+
+def sample(pid):
+    """The lock's memory now, in MiB: its PSS and its cgroup's charge."""
+    return {"pss": pss_mb(pid), "charge": charged_mb("memory.current")}
+
+
+def memory_max():
+    """The MemoryMax= of the lock's unit in the tree, in bytes (systemd's K, M and G are powers
+    of 1024)."""
+    # Every MemoryMax= line counts: systemd applies the last, whatever its form.
+    lines = re.findall(r"^MemoryMax=.*$", UNIT.read_text(), re.MULTILINE)
+    if len(lines) != 1:
+        fail(f"{UNIT} has {len(lines)} MemoryMax= lines, not one")
+    found = re.fullmatch(r"MemoryMax=(\d+)([KMG]?)", lines[0])
+    if found is None:
+        fail(f"{UNIT}: {lines[0]!r} is not MemoryMax=<n>[K|M|G]")
+    number, suffix = found.groups()
+    return int(number) * 1024 ** " KMG".index(suffix or " ")
+
+
+def most(samples, key):
+    values = [entry[key] for entry in samples if entry[key] is not None]
+    return f"{max(values):.1f} MiB" if values else "none"
+
+
+def memory(logind, trace, lock):
+    """MEMORY cycles of Lock and Unlock in each variant, the lock's PSS and cgroup charge read at
+    rest and locked. It fails when PSS or memory.peak is missing, when PSS is over one of LP15's
+    budgets, or when memory.peak is over the unit's MemoryMax=."""
+    limit = memory_max()
+    rest = [sample(lock.pid)]
+    locked = {}
+    cycle = 0
+    for variant in VARIANT_KEYS:
+        set_variant(variant)
+        locked[variant] = []
+        for _ in range(MEMORY):
+            logind.lock()
+            until(f"cycle {cycle}: no locked", lambda: locks(trace) == cycle + 1)
+            until(f"cycle {cycle}: not one lock surface on each output", lambda: len(live(trace)) == OUTPUTS)
+            # The first frames are drawn and their buffers attached before the read.
+            time.sleep(1)
+            locked[variant].append(sample(lock.pid))
+            logind.unlock()
+            until(
+                f"cycle {cycle}: logind's Unlock did not unlock",
+                lambda: unlocks(trace) == cycle + 1 and not live(trace) and not logind.hint,
+            )
+            time.sleep(0.5)
+            rest.append(sample(lock.pid))
+            cycle += 1
+    peak = charged_mb("memory.peak")
+    stat = None
+    if peak is not None:
+        stat = dict(
+            (key, int(value) / 2**20)
+            for key, value in (line.split() for line in (CGROUP / "memory.stat").read_text().splitlines())
+            if key in ("anon", "shmem", "file", "kernel")
+        )
+    rest_pss = max(entry["pss"] for entry in rest)
+    locked_pss = max(entry["pss"] for values in locked.values() for entry in values)
+    note(
+        f"at rest: PSS {rest[0]['pss']:.1f} MiB at start, at most {rest_pss:.1f} MiB after the unlocks;"
+        f" memory.current at most {most(rest, 'charge')}"
+    )
+    for variant, values in locked.items():
+        note(
+            f"locked, {variant}: PSS at most {most(values, 'pss')}, memory.current at most"
+            f" {most(values, 'charge')} over {len(values)} cycles"
+        )
+    note(
+        f"PSS against LP15's budgets: {rest_pss * 2**20 / 10**6:.1f} MB at rest of {BUDGET_REST // 10**6} MB,"
+        f" {locked_pss * 2**20 / 10**6:.1f} MB locked of {BUDGET_LOCKED // 10**6} MB"
+    )
+    problems = []
+    if peak is None:
+        problems.append("the lock's cgroup has no memory.peak")
+    else:
+        note(f"memory.peak of the lock's cgroup: {peak:.1f} MiB; memory.stat at the end, MiB: {stat}")
+        note(f"the unit's MemoryMax=: {limit / 2**20:.1f} MiB")
+        if peak * 2**20 > limit:
+            problems.append(f"memory.peak {peak:.1f} MiB is over the unit's MemoryMax= of {limit / 2**20:.1f} MiB")
+    for what, value, budget in (
+        ("at rest", rest_pss, BUDGET_REST),
+        (f"locked on {OUTPUTS} outputs", locked_pss, BUDGET_LOCKED),
+    ):
+        if value * 2**20 > budget:
+            problems.append(f"over LP15's budget: PSS {value * 2**20 / 10**6:.1f} MB {what}, budget {budget // 10**6} MB")
+    tag = os.environ.get("RIG_TAG", "lock-e2e")
+    Path(f"/out/{tag}-memory.json").write_text(
+        json.dumps(
+            {
+                "outputs": OUTPUTS,
+                "scale": os.environ.get("RIG_SCALE"),
+                "rest_mib": rest,
+                "locked_mib": locked,
+                "peak_mib": peak,
+                "stat_mib": stat,
+                "memory_max_mib": limit / 2**20,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    for problem in problems:
+        note(problem)
+    if problems:
+        fail("; ".join(problems))
+
+
 def surfaces_on_every_output(lock, trace, step):
     until(
         f"{step}: not one lock surface on each of {OUTPUTS} outputs",
@@ -937,6 +1087,8 @@ def main():
         note("the lock started: the sleep inhibitor, and no lock")
         if TIMING:
             return timing(logind, first)
+        if MEMORY:
+            return memory(logind, first, lock)
 
         logind.lock()
         until("logind's Lock did not set LockedHint", lambda: logind.hint)
