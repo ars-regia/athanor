@@ -16,7 +16,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use athanor_layout::atomic::{replace, sync_dir};
-use athanor_style::appearance::{Accent, Appearance};
+use athanor_style::appearance::{Accent, Appearance, Rgb};
+use athanor_style::sal;
 
 use crate::cosmic_config;
 use crate::store::{Error, Locked, Store};
@@ -142,7 +143,8 @@ const fn divider(dark: bool, high_contrast: bool) -> &'static str {
 }
 
 /// Writes `appearance.toml`: the mode, the accent, the width, the corners and the divider of
-/// Calmo's theme for `appearance`'s mode and contrast. `window_hint` is removed, since Calmo's
+/// Calmo's theme for `appearance`'s mode and contrast, the accent in high contrast being the
+/// variant's own, as the toolkit draws it (#1957). `window_hint` is removed, since Calmo's
 /// themes set none. A key the file holds that this does not name is kept.
 pub fn write_store(store: &Store, appearance: &Appearance) -> Result<(), Error> {
     store.update(FILE, |_, table| {
@@ -151,13 +153,21 @@ pub fn write_store(store: &Store, appearance: &Appearance) -> Result<(), Error> 
     })
 }
 
+/// The outline's accent for `appearance`: the preset outside high contrast, and in high
+/// contrast the variant's own line accent, `acc_fg` of its palette, which draws no preset
+/// (`doc_visual_language.md` VL11, #1957).
+fn accent(appearance: &Appearance) -> String {
+    if !appearance.high_contrast {
+        return appearance.accent.rgb().hex();
+    }
+    let [red, green, blue, _] = sal::palette(appearance).acc_fg;
+    Rgb { red, green, blue }.hex()
+}
+
 /// The keys of [`FILE`] for `appearance`.
 fn fill(table: &mut Table, appearance: &Appearance) {
     table.insert("is_dark".to_owned(), Value::Boolean(appearance.dark));
-    table.insert(
-        "accent".to_owned(),
-        Value::String(appearance.accent.rgb().hex()),
-    );
+    table.insert("accent".to_owned(), Value::String(accent(appearance)));
     table.remove("window_hint");
     table.insert("active_hint".to_owned(), Value::Integer(WIDTH));
     table.insert(
@@ -514,8 +524,15 @@ mod tests {
                     let what = format!("{mode} {contrast} {accent:?}");
                     assert_eq!(file["is_dark"].as_bool(), Some(dark), "{what}");
                     let built = hex_after(&theme["accent"], "base:");
-                    assert_eq!(file["accent"].as_str(), Some(&built[..7]), "{what}");
                     assert_eq!(&built[7..], "ff", "{what}: an opaque accent");
+                    // In high contrast the outline takes the variant's own accent, which
+                    // draws no preset, where COSMIC's built theme keeps the preset (#1957).
+                    let expected = match (high_contrast, dark) {
+                        (false, _) => &built[..7],
+                        (true, false) => "#77358d",
+                        (true, true) => "#e1b1f1",
+                    };
+                    assert_eq!(file["accent"].as_str(), Some(expected), "{what}");
                     let divider = hex_after(&theme["background"], "\n    divider:");
                     assert_eq!(file["divider"].as_str(), Some(divider.as_str()), "{what}");
                     assert_eq!(theme["window_hint"], "None", "{what}");
