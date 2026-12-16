@@ -392,14 +392,12 @@ impl Ui {
     }
 
     /// The wheel over a calendar at the point changes its month, down to the next one, and
-    /// focuses its day, as GTK's; `None` when no calendar is there.
+    /// focuses its day, as GTK's; `None` when no calendar is there, or a scroll's viewport hides
+    /// the point of it, as [`Ui::hit`] finds.
     pub(super) fn calendar_wheel(&mut self, x: f32, y: f32, dy: i32) -> Option<Option<Event>> {
-        let id = self.ids().find(|&id| {
-            self.calendar_state(id).is_some()
-                && self.widgets[id].rect.contains(x, y)
-                && self.is_visible(id)
-                && self.is_sensitive(id)
-        })?;
+        let id = self
+            .ids()
+            .find(|&id| self.calendar_state(id).is_some() && self.points_at(id, x, y))?;
         if self.focus.and_then(|f| self.calendar_of(f)) != Some(id) {
             let stop = self.calendar_stop(id);
             self.set_focus(stop);
@@ -667,6 +665,22 @@ mod tests {
         assert_eq!(ui.calendar_of(ui.focus().unwrap_or(Ui::ROOT)), Some(id));
         ui.pointer_wheel(x, y, 0, -240);
         assert_eq!(selected(&ui, id), date(2026, 9, 18));
+    }
+
+    #[test]
+    fn the_wheel_leaves_a_calendar_scrolled_out_of_view() {
+        let mut ui = Ui::new("Calendar", Theme::default(), false);
+        let scroll = ui.scroll(Ui::ROOT, 40.0);
+        let today = date(2026, 9, 18);
+        let id = ui.calendar(scroll, &text(), &[image(), image()], 0, today);
+        ui.add(Ui::ROOT, Kind::Button("After".into()));
+        ui.layout();
+        let (view, r) = (ui.widget(scroll).rect, ui.widget(id).rect);
+        let (x, y) = (r.x + r.w / 2.0, view.bottom() + 1.0);
+        assert!(r.contains(x, y), "the calendar runs on under the viewport");
+        ui.pointer_wheel(x, y, 0, 120);
+        assert_eq!(selected(&ui, id), today);
+        assert_ne!(ui.calendar_of(ui.focus().unwrap_or(Ui::ROOT)), Some(id));
     }
 
     #[test]
