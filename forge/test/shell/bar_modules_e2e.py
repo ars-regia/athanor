@@ -604,8 +604,29 @@ def audio(ctx):
         found = labelled(app, Atspi, "toggle button", name)
         return found[0] if found else None
 
-    def default_sink():
-        return fx.pactl("get-default-sink").strip()
+    # Not a fix of #2019: each new pulse client opens PipeWire's metadata bind window, which drops
+    # real changes for the clients already bound (pipewire#5612), so polling with fresh clients
+    # during a switch would make the scene flaky and could hide other failures. One long-lived
+    # client reports the server's changes, and the default is read once after each.
+    events = Path("/out") / f"{os.environ['RIG_TAG']}-pactl-subscribe.log"
+    with events.open("w", encoding="utf-8") as log:
+        ctx.spawned.append(subprocess.Popen(["pactl", "subscribe"], stdout=log, stderr=subprocess.STDOUT))
+
+    def server_changes():
+        return events.read_text(encoding="utf-8").count("Event 'change' on server")
+
+    def becomes_default(name, seen, seconds=5):
+        """Whether the default sink reads `name`, asked once for each server change after the
+        first `seen`, within `seconds`."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            changes = server_changes()
+            if changes > seen:
+                seen = changes
+                if fx.pactl("get-default-sink").strip() == name:
+                    return True
+            time.sleep(0.1)
+        return False
 
     check("the audio module shows", wait_for(lambda: buttons(app, Atspi, "Sound"), 15))
     check("the popover shows the output volume", open_popover(app, Atspi, "Sound", lambda: slider("Output volume")))
@@ -613,8 +634,9 @@ def audio(ctx):
     check("the input slider shows the microphone's 55 %", near("Input volume", 55))
     check("the device in use is marked", bool(buttons(app, Atspi, "Speakers, in use")))
 
+    seen = server_changes()
     press(app, Atspi, "Headphones")
-    check("choosing Headphones makes it the default sink", wait_for(lambda: default_sink() == "headphones", 5))
+    check("choosing Headphones makes it the default sink", becomes_default("headphones", seen))
     check("and the slider follows it to 70 %", wait_for(lambda: near("Output volume", 70), 5))
 
     switch("Mute output").do_action(0)
