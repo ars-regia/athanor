@@ -91,38 +91,60 @@ def named(node, wanted):
     return None
 
 
-def shown(app, wanted):
-    """Whether `named(app, wanted)` finds a node. The refusal draws the page anew: a node that
-    vanished during the walk is a tree in change, not shown yet, and the next poll walks it again."""
+def found(app, wanted):
+    """`named(app, wanted)`, or None while the tree changes under the walk: Settings draws a page
+    anew when a write or an answer of its services arrives, and a node of the old tree vanishes.
+    The next poll walks the new tree."""
     from atspi_check import vanished
 
     try:
-        return named(app, wanted) is not None
+        return named(app, wanted)
     except Exception as err:
         if not vanished(err):
             raise
-        return False
+        return None
+
+
+def shown(app, wanted):
+    """Whether `found(app, wanted)` finds a node."""
+    return found(app, wanted) is not None
 
 
 def drive(step):
-    """Takes the open page to `step`; returns why it failed, or None."""
+    """Takes the open page to `step`; returns why it failed, or None. Every node is looked up
+    again at each step: a page drawn anew in between holds new ones, and keeps the focus on the
+    capture's counterpart."""
     import gi
 
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
 
-    from atspi_check import find_application
-    from toolkit_space_check import focus, pump
+    from atspi_check import find_application, vanished
+    from toolkit_space_check import pump
     from orca_walk import wtype
 
     app = find_application(Atspi, "athanor-settings")
     if app is None:
         return "no athanor-settings on the accessibility bus"
-    pump(GLib, TIMEOUT, lambda: named(app, CAPTURE) is not None)
-    capture = named(app, CAPTURE)
-    if capture is None or not focus(Atspi, GLib, capture):
-        return f"{CAPTURE[1]!r} is missing or took no focus"
-    capture.do_action(0)
+
+    def focused():
+        capture = found(app, CAPTURE)
+        try:
+            return capture is not None and capture.get_state_set().contains(Atspi.StateType.FOCUSED)
+        except Exception as err:
+            if not vanished(err):
+                raise
+            return False
+
+    if not pump(GLib, TIMEOUT, lambda: shown(app, CAPTURE)):
+        return f"{CAPTURE[1]!r} is missing"
+    found(app, CAPTURE).get_component_iface().grab_focus()
+    if not pump(GLib, TIMEOUT, focused):
+        return f"{CAPTURE[1]!r} took no focus"
+    found(app, CAPTURE).do_action(0)
+    # Recording, the capture is named by its prompt, no longer by its keys.
+    if not pump(GLib, TIMEOUT, lambda: not shown(app, CAPTURE)):
+        return f"{CAPTURE[1]!r} does not record"
     time.sleep(DRAW / 3)
     if step == "refused":
         typed = subprocess.run([*wtype(), "-M", "logo", "-k", "j", "-m", "logo"], check=False)
