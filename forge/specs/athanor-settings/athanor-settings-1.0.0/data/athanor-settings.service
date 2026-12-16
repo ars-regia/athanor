@@ -50,7 +50,8 @@ ConfigurationDirectory=athanor
 ExecStartPre=-+/usr/bin/mkdir -p %h/.local/share/backgrounds
 ReadWritePaths=-%h/.local/share/backgrounds
 # The directory of the keyboard record Sulphur reads (SE6, SE15), and nothing else of
-# ~/.config/cosmic; Landlock then grants it only the replacing of a file (main.rs). Settings
+# ~/.config/cosmic; Landlock then grants beneath it only the rights that replacing a file
+# takes (main.rs). Settings
 # does not make it, athanor-osd.service's ConfigurationDirectory= does: "-" leaves a missing one
 # out, and the Keyboard page's writes then fail.
 ReadWritePaths=-%h/.config/cosmic/com.system76.CosmicComp/v1

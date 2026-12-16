@@ -66,11 +66,14 @@ pub fn restrict_writes(
     restrict_writes_and_replace(write, write_file, &[])
 }
 
-/// `restrict_writes`, and beneath each directory `replace` holds open only what replacing a file
+/// `restrict_writes`, and beneath each directory `replace` the three rights that replacing a file
 /// by a rename within it takes (`athanor_layout::atomic::write_atomically`): creating a regular
 /// file, writing it, and removing a file, which the rename over the old copy and the cleanup of a
-/// failed temporary need. No directory, link, device, socket or pipe is made there, no file is
-/// truncated, and nothing is linked or renamed in from another directory.
+/// failed temporary need. Landlock grants them to the whole hierarchy beneath the directory, so
+/// in a subdirectory that already exists files are created, written and removed as in the
+/// directory itself, and a hard link within one directory or an unnamed file (`O_TMPFILE`) is
+/// made. Making a directory is not granted, so no subdirectory appears after the grant; nor is
+/// making a symbolic link, truncating a file, or renaming one in from outside the grant.
 pub fn restrict_writes_and_replace(
     write: &[Checked],
     write_file: &[CheckedNode],
@@ -229,18 +232,21 @@ mod tests {
     }
 
     #[test]
-    fn a_replace_grant_takes_a_rename_over_a_file_and_nothing_else() {
+    fn a_replace_grant_covers_the_files_beneath_and_makes_no_directory() {
         use std::os::unix::fs::OpenOptionsExt;
 
         let base = std::env::temp_dir().join(format!(
             "athanor-unit-landlock-replace-{}",
             std::process::id()
         ));
-        let (replace, sibling, parent) = (base.join("replace"), base.join("sibling"), base.join("new"));
+        let (replace, sibling, parent) =
+            (base.join("replace"), base.join("sibling"), base.join("new"));
         for dir in [&replace, &sibling] {
             std::fs::create_dir_all(dir).expect("mkdir");
             std::fs::write(dir.join("file"), b"old").expect("write");
         }
+        let existing = replace.join("existing");
+        std::fs::create_dir(&existing).expect("a subdirectory before the grant");
         let denied = |result: std::io::Result<()>, what: &str| {
             assert_eq!(
                 result.expect_err(what).kind(),
@@ -265,7 +271,19 @@ mod tests {
             assert_eq!(std::fs::read(replace.join("file")).expect("read"), b"new");
             std::fs::write(replace.join("gone"), b"x").expect("created");
             std::fs::remove_file(replace.join("gone")).expect("a file is removed");
+            // The grant is hierarchical: a subdirectory made before it is covered too.
+            std::fs::write(existing.join("file"), b"x").expect("created in a subdirectory");
+            std::fs::remove_file(existing.join("file")).expect("removed in a subdirectory");
+            std::fs::hard_link(replace.join("file"), replace.join("hard"))
+                .expect("a hard link within the directory");
+            std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(nix::libc::O_TMPFILE)
+                .mode(0o600)
+                .open(&replace)
+                .expect("an unnamed file");
             denied(std::fs::create_dir(replace.join("sub")), "no directory");
+            denied(std::fs::create_dir(existing.join("sub")), "no directory in a subdirectory");
             denied(
                 std::os::unix::fs::symlink("/etc", replace.join("link")),
                 "no link",
@@ -282,7 +300,10 @@ mod tests {
                 std::fs::rename(sibling.join("file"), replace.join("moved")),
                 "nothing renamed in from another directory",
             );
-            denied(std::fs::write(sibling.join("new"), b"x"), "no write beside it");
+            denied(
+                std::fs::write(sibling.join("new"), b"x"),
+                "no write beside it",
+            );
             denied(std::fs::write(parent, b"x"), "no write in its parent");
         })
         .join()

@@ -141,7 +141,8 @@ fn create_se6_dirs(paths: &[PathBuf]) {
 
 /// The directory of the user's `xkb_config` (`keyboard::dir`), checked, for SE6's grant of the
 /// file Sulphur reads there: `keyboard::write` replaces it by a rename in that directory, so it
-/// is granted that and nothing wider (`sandbox::restrict_writes_and_replace`). It is never
+/// is granted the rights that takes beneath it (`sandbox::restrict_writes_and_replace`), and
+/// nothing beside it. It is never
 /// created here: one that is missing or fails the check is not granted, with a warning, and the
 /// Keyboard page's writes fail until a start that finds it (`athanor-osd.service` makes it).
 fn keyboard_grant(dir: Option<PathBuf>) -> Vec<Checked> {
@@ -444,19 +445,47 @@ mod tests {
     }
 
     /// SE6's grant against the client's own writer, with Landlock as `main` applies it: a layout
-    /// write replaces `xkb_config`, and nothing else beneath the `cosmic` directory is written.
-    /// The only test of this binary that sets `XDG_CONFIG_HOME`, which the writer reads.
+    /// write replaces `xkb_config`; no file is written beside its directory or in the component
+    /// above it, and no directory is made there or in it. The writer reads `XDG_CONFIG_HOME`, so
+    /// the confined part runs in a process of its own that is given one, and no test here changes
+    /// the environment the others read.
     #[test]
-    fn a_confined_layout_write_succeeds_and_nothing_beside_it() {
-        use athanor_sulphur_client::keyboard::{Layout, XkbLayouts};
-
+    fn a_confined_layout_write_succeeds_and_no_directory_or_file_beside_it() {
         let home = env::temp_dir().join(format!(
             "athanor-settings-confined-keyboard-{}",
             std::process::id()
         ));
         let _stale = fs::remove_dir_all(&home);
-        let config = home.join("config");
-        env::set_var("XDG_CONFIG_HOME", &config);
+        let output = std::process::Command::new(env::current_exe().expect("test binary"))
+            .args(["--exact", "tests::confined_keyboard_child", "--ignored"])
+            .args(["--nocapture", "--test-threads", "1"])
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env(CONFINED_CHILD, "1")
+            .output()
+            .expect("the confined child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::remove_dir_all(&home).expect("remove the test home");
+    }
+
+    /// Set for the process `a_confined_layout_write_succeeds_and_no_directory_or_file_beside_it`
+    /// starts.
+    const CONFINED_CHILD: &str = "ATHANOR_SETTINGS_CONFINED_CHILD";
+
+    /// The confined part of the test above, in the process it starts.
+    #[test]
+    #[ignore = "run by a_confined_layout_write_succeeds_and_no_directory_or_file_beside_it"]
+    fn confined_keyboard_child() {
+        use athanor_sulphur_client::keyboard::{Layout, XkbLayouts};
+
+        if env::var_os(CONFINED_CHILD).is_none() {
+            return;
+        }
+        let config = PathBuf::from(env::var_os("XDG_CONFIG_HOME").expect("set by the parent"));
         let dir = keyboard::dir().expect("a configuration home");
         assert!(dir.starts_with(config.join("cosmic")), "{dir:?}");
         fs::create_dir_all(&dir).expect("the keyboard directory");
@@ -490,13 +519,12 @@ mod tests {
                     "{what}"
                 );
             };
-            denied(fs::write(cosmic.join("file"), b"x"), "beside the component");
-            denied(fs::write(component.join("file"), b"x"), "in the component");
-            denied(fs::create_dir(component.join("v2")), "another version");
-            denied(fs::create_dir(dir.join("sub")), "beneath the directory");
+            denied(fs::write(cosmic.join("file"), b"x"), "a file beside the component");
+            denied(fs::write(component.join("file"), b"x"), "a file in the component");
+            denied(fs::create_dir(component.join("v2")), "a directory beside the granted one");
+            denied(fs::create_dir(dir.join("sub")), "a directory in the granted one");
         })
         .join()
         .expect("the confined thread");
-        fs::remove_dir_all(&home).expect("remove the test home");
     }
 }
