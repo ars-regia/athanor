@@ -21,9 +21,13 @@ use crate::Error;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement, RenderFrameError};
+use smithay::backend::drm::compositor::{
+    FrameError, FrameFlags, PrimaryPlaneElement, RenderFrameError,
+};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
-use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
+use smithay::backend::drm::output::{
+    DrmOutput, DrmOutputManager, DrmOutputManagerError, DrmOutputRenderElements,
+};
 use smithay::backend::drm::{
     DrmAccessError, DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventMetadata, DrmEventTime,
     DrmNode, NodeType, Planes, VrrSupport,
@@ -121,8 +125,9 @@ pub struct Drm {
     heads: Heads,
     scanner: DrmScanner,
     outputs: HashMap<crtc::Handle, Head>,
-    /// The monitors that could not be set up, with the modes and the CRTC they failed with.
-    failed: HashMap<connector::Handle, (connector::Info, crtc::Handle)>,
+    /// The monitors that could not be set up, with the modes and the CRTC they failed with, and
+    /// whether the GPU refused them (`NotSetUp`).
+    failed: HashMap<connector::Handle, ((connector::Info, crtc::Handle), bool)>,
     /// The EDID faults already warned of, per connector, so a rescan logs them at debug.
     edid_faults: HashSet<(connector::Handle, EdidFault)>,
     /// The overlay planes are left alone on NVIDIA's driver, as anvil does.
@@ -539,12 +544,14 @@ pub fn start(
 
     let device_id = node.dev_id();
     state.scan(device_id);
-    // A monitor that could not be set up on the state the greeter left, or a leftover that
-    // cannot be turned off, has the state reset, as every start did before #2007, and the
-    // monitors that failed set up again.
-    let failed = matches!(&state.backend, Backend::Drm(drm) if !drm.failed.is_empty());
-    let left = if failed {
-        Err("a monitor could not be set up on it".to_string())
+    // A monitor the GPU refused on the state the greeter left (`reset_may_fix`), or a leftover
+    // that cannot be turned off, has the state reset, as every start did before #2007, and the
+    // monitors that failed set up again. A monitor no reset helps, as one with no mode, leaves
+    // the panel the greeter lit as it is.
+    let refused = matches!(&state.backend, Backend::Drm(drm)
+        if drm.failed.values().any(|&(_, refused)| refused));
+    let left = if refused {
+        Err("the GPU refused a monitor on it".to_string())
     } else {
         state.turn_off_leftovers()
     };
@@ -1165,7 +1172,7 @@ impl State {
             return;
         }
         let failed_with = (connector.clone(), crtc);
-        if drm.failed.get(&connector.handle()) == Some(&failed_with) {
+        if drm.failed.get(&connector.handle()).map(|(tried, _)| tried) == Some(&failed_with) {
             tracing::debug!(connector = ?connector.handle(), "a monitor that failed is not tried again as it was");
             return;
         }
@@ -1180,12 +1187,12 @@ impl State {
                     drm.failed.remove(&connector.handle());
                 }
             }
-            Err(error) => {
+            Err(NotSetUp { error, refused }) => {
                 // Tried again when its modes or its CRTC change (`retry_dark_monitors`); at start,
                 // the compositor ends if no monitor could be set up (`start`).
                 tracing::error!(%error, output = name, "a monitor could not be set up");
                 if let Backend::Drm(drm) = &mut self.backend {
-                    drm.failed.insert(connector.handle(), failed_with);
+                    drm.failed.insert(connector.handle(), (failed_with, refused));
                 }
             }
         }
@@ -1199,7 +1206,7 @@ impl State {
         connector: &connector::Info,
         crtc: crtc::Handle,
         name: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotSetUp> {
         let Backend::Drm(drm) = &mut self.backend else {
             return Ok(());
         };
@@ -1237,7 +1244,7 @@ impl State {
         crtc: crtc::Handle,
         output: &Output,
         mode: smithay::reexports::drm::control::Mode,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotSetUp> {
         let Backend::Drm(drm) = &mut self.backend else {
             return Err("not the DRM backend".into());
         };
@@ -1255,7 +1262,10 @@ impl State {
                 renderer,
                 &DrmOutputRenderElements::default(),
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| NotSetUp {
+                refused: reset_may_fix(&error),
+                error: error.to_string(),
+            })?;
         let support =
             drm_output.with_compositor(|compositor| compositor.vrr_supported(connector.handle()));
         set_can_sync(
@@ -1327,7 +1337,8 @@ impl State {
                     .scanner
                     .crtc_for_connector(&handle)
                     .ok_or("no CRTC is left to drive the monitor")?;
-                self.drive(&connector, crtc, output, offered(*mode)?)?;
+                self.drive(&connector, crtc, output, offered(*mode)?)
+                    .map_err(|failure| failure.error)?;
                 if *sync {
                     if let Err(error) = self.use_adaptive_sync(output, handle, true) {
                         self.undrive(output);
@@ -1832,6 +1843,60 @@ impl FailureLog {
             tracing::info!(output = output.name(), "frames are drawn again");
         }
     }
+}
+
+/// A monitor that could not be set up: why, and whether the GPU or KMS refused it
+/// (`reset_may_fix`), which a reset of the state the greeter left may change (#2007).
+struct NotSetUp {
+    error: String,
+    refused: bool,
+}
+
+impl From<String> for NotSetUp {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            refused: false,
+        }
+    }
+}
+
+impl From<&str> for NotSetUp {
+    fn from(error: &str) -> Self {
+        error.to_string().into()
+    }
+}
+
+/// Whether a reset of the GPU's state may let a monitor that could not be set up be set up: KMS
+/// refused its commit, an atomic test or an ioctl, which the CRTCs, connectors and planes the
+/// greeter left may cause. A mode, a format or a plane the monitor or the GPU lacks, a CRTC
+/// already driven, or a paused session stay as they are after a reset.
+fn reset_may_fix<A, B, F, R>(error: &DrmOutputManagerError<A, B, F, R>) -> bool
+where
+    A: std::error::Error + Send + Sync + 'static,
+    B: std::error::Error + Send + Sync + 'static,
+    F: std::error::Error + Send + Sync + 'static,
+    R: std::error::Error + Send + Sync + 'static,
+{
+    let drm = match error {
+        DrmOutputManagerError::Drm(error)
+        | DrmOutputManagerError::Frame(FrameError::DrmError(error))
+        | DrmOutputManagerError::RenderFrame(RenderFrameError::PrepareFrame(
+            FrameError::DrmError(error),
+        )) => error,
+        _ => return false,
+    };
+    match drm {
+        DrmError::TestFailed(_) => true,
+        DrmError::Access(DrmAccessError { source, .. }) => kernel_refused(source),
+        _ => false,
+    }
+}
+
+/// Whether an ioctl's error is a refusal of the kernel, not the lost master of a paused session
+/// (`draw_failed`).
+fn kernel_refused(source: &std::io::Error) -> bool {
+    source.kind() != std::io::ErrorKind::PermissionDenied
 }
 
 /// The planes an output on `crtc` may use: all of the CRTC's, but the overlays on NVIDIA's
@@ -2648,9 +2713,13 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        first_fault, identity_of, kept_mode, leftover, lock_shown, output_of, pacing, stays_lit,
-        EdidFault, FailureLog, Frames, Leftover, LockFrames, Role, Timing, Wake,
+        first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown, output_of,
+        pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover, LockFrames,
+        NotSetUp, Role, Timing, Wake,
     };
+    use smithay::backend::drm::compositor::{FrameError, RenderFrameError};
+    use smithay::backend::drm::output::DrmOutputManagerError;
+    use smithay::backend::drm::DrmError;
     use smithay::reexports::drm::control::{connector, crtc, from_u32, plane, RawResourceHandle};
     use std::collections::{HashMap, HashSet};
     use std::time::{Duration, Instant};
@@ -2988,6 +3057,31 @@ pub(crate) mod tests {
                 planes: vec![overlay, dark_primary, dark_cursor],
             }
         );
+    }
+
+    /// KMS's refusal of a monitor, an atomic test or a refused ioctl, has the state reset at
+    /// start; a monitor with no mode, a format the plane lacks, a CRTC already driven or a paused
+    /// session does not, so a monitor no reset helps leaves the lit panel alone (#2007).
+    #[test]
+    fn only_a_refusal_of_kms_resets_the_state() {
+        type Failure =
+            DrmOutputManagerError<std::io::Error, std::io::Error, std::io::Error, std::io::Error>;
+        let crtc: crtc::Handle = object(1);
+        let tested = || DrmError::TestFailed(crtc);
+        assert!(reset_may_fix(&Failure::Drm(tested())), "an atomic test");
+        assert!(reset_may_fix(&Failure::Frame(FrameError::DrmError(tested()))));
+        assert!(reset_may_fix(&Failure::RenderFrame(
+            RenderFrameError::PrepareFrame(FrameError::DrmError(tested()))
+        )));
+        assert!(kernel_refused(&std::io::ErrorKind::InvalidInput.into()), "a refused commit");
+        assert!(
+            !kernel_refused(&std::io::ErrorKind::PermissionDenied.into()),
+            "a paused session"
+        );
+        assert!(!reset_may_fix(&Failure::Drm(DrmError::DeviceInactive)));
+        assert!(!reset_may_fix(&Failure::DuplicateCrtc(crtc)));
+        assert!(!reset_may_fix(&Failure::Frame(FrameError::NoSupportedPlaneFormat)));
+        assert!(!NotSetUp::from("the monitor has no mode").refused);
     }
 
     /// A connector whose `non-desktop` mark cannot be read is neither offered for lease nor set
