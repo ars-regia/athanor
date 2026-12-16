@@ -1020,7 +1020,7 @@ stage_hotplug() {
     # loads (the panel, the icons, the renderer) is a cost per process, not per unplug, so it
     # is in the baseline.
     since=$(now)
-    first_width=$(output_width "$FIRST_OUTPUT")
+    first_width=$(output_width "$FIRST_OUTPUT") || fail "the width of $FIRST_OUTPUT cannot be read"
     [[ $first_width =~ ^[0-9]+$ ]] || fail "the compositor names no output $FIRST_OUTPUT: width '$first_width'"
     open_launcher
     wait_until 5 shown_width_is "$first_width" ||
@@ -1042,7 +1042,7 @@ stage_hotplug() {
     # The third cycle, with the launcher shown on the output that leaves.
     second_head on
     wait_until 20 outputs_are 2 || fail "the compositor does not list the second output"
-    second_width=$(output_width "$SECOND_OUTPUT")
+    second_width=$(output_width "$SECOND_OUTPUT") || fail "the width of $SECOND_OUTPUT cannot be read"
     [[ $second_width =~ ^[0-9]+$ && $second_width != "$first_width" ]] ||
         fail "$FIRST_OUTPUT is $first_width wide and $SECOND_OUTPUT '$second_width': the width cannot tell them apart"
     # Then the second output made the active one. Sulphur's active output is the one last
@@ -1052,8 +1052,9 @@ stage_hotplug() {
     # output; 2 % and 50 % of its width and height) makes the first output the active one, so
     # that the pointer alone cannot carry the launcher across. Then the pointer is moved across
     # (a uinput relative mouse) and clicks there.
-    guest_ssh "sudo python3 - 2 50 100 100" < "$HERE/pointer_click.py" > /dev/null
-    guest_ssh "sudo python3 - 3000" < "$HERE/pointer_move.py"
+    guest_ssh "sudo python3 - 2 50 100 100" < "$HERE/pointer_click.py" > /dev/null ||
+        fail "the press on $FIRST_OUTPUT failed"
+    guest_ssh "sudo python3 - 3000" < "$HERE/pointer_move.py" || fail "the move and click on $SECOND_OUTPUT failed"
     start_term acceptance-hotplug-second /tmp/athanor-launcher-acceptance-window-b
     sleep 3
     open_launcher
