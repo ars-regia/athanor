@@ -467,48 +467,20 @@ impl Keyboard {
         };
         let join =
             |part: fn(&Layout) -> &str| xkb.layouts.iter().map(part).collect::<Vec<_>>().join(",");
-        // The model is left as it is.
-        let params = (
-            join(|l| &l.layout),
-            "",
-            join(|l| &l.variant),
-            xkb.options.clone(),
-            true,
-            true,
-        )
-            .to_variant();
+        let keymap = (join(|l| &l.layout), join(|l| &l.variant), xkb.options.clone());
         *self.sent.borrow_mut() = Sent::Waiting;
         ctx.dirty.notify();
         let (sent, dirty) = (self.sent.clone(), ctx.dirty.clone());
-        let call = move |bus: &gio::DBusConnection| {
-            let (sent, dirty) = (sent.clone(), dirty.clone());
-            bus.call(
-                // A peer-to-peer connection, a test's, has no names to call.
-                bus.unique_name().map(|_| LOCALED),
-                LOCALED_PATH,
-                LOCALED,
-                "SetX11Keyboard",
-                Some(&params),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-                move |reply| answered(&sent, &dirty, reply.map(|_| ())),
-            );
-        };
         match &self.bus {
-            Some(bus) => call(bus),
-            None => {
-                let (sent, dirty) = (self.sent.clone(), ctx.dirty.clone());
-                gio::bus_get(
-                    gio::BusType::System,
-                    gio::Cancellable::NONE,
-                    move |bus| match bus {
-                        Ok(bus) => call(&bus),
-                        Err(error) => answered(&sent, &dirty, Err(error)),
-                    },
-                );
-            }
+            Some(bus) => set_x11_keyboard(bus, keymap, sent, dirty),
+            None => gio::bus_get(
+                gio::BusType::System,
+                gio::Cancellable::NONE,
+                move |bus| match bus {
+                    Ok(bus) => set_x11_keyboard(&bus, keymap, sent, dirty),
+                    Err(error) => answered(&sent, &dirty, Err(error)),
+                },
+            ),
         }
     }
 
@@ -594,6 +566,60 @@ impl Keyboard {
         }
         ctx.dirty.notify();
     }
+}
+
+/// Gives localed `keymap`, the layouts, variants and options joined as it takes them, with the
+/// model it holds: `SetX11Keyboard` replaces the whole keymap, and an empty model would clear it
+/// (systemd's `x11_context_empty_to_null`, then `x11_context_copy`), so `X11Model` is read first.
+/// A model that cannot be read sends nothing, and is shown as the refusal.
+fn set_x11_keyboard(
+    bus: &gio::DBusConnection,
+    keymap: (String, String, String),
+    sent: Rc<RefCell<Sent>>,
+    dirty: Notifier,
+) {
+    // A peer-to-peer connection, a test's, has no names to call.
+    let name = bus.unique_name().map(|_| LOCALED);
+    let set = bus.clone();
+    bus.call(
+        name,
+        LOCALED_PATH,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(LOCALED, "X11Model").to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+        move |reply| {
+            let model = reply.and_then(|reply| {
+                reply
+                    .get::<(glib::Variant,)>()
+                    .and_then(|(model,)| model.str().map(str::to_owned))
+                    .ok_or_else(|| {
+                        glib::Error::new(gio::IOErrorEnum::InvalidData, "X11Model is not a string")
+                    })
+            });
+            match model {
+                Err(error) => answered(&sent, &dirty, Err(error)),
+                Ok(model) => {
+                    let (layout, variant, options) = keymap;
+                    set.call(
+                        name,
+                        LOCALED_PATH,
+                        LOCALED,
+                        "SetX11Keyboard",
+                        Some(&(layout, model, variant, options, true, true).to_variant()),
+                        None,
+                        gio::DBusCallFlags::NONE,
+                        -1,
+                        gio::Cancellable::NONE,
+                        move |reply| answered(&sent, &dirty, reply.map(|_| ())),
+                    );
+                }
+            }
+        },
+    );
 }
 
 /// Records localed's answer and asks for a draw.

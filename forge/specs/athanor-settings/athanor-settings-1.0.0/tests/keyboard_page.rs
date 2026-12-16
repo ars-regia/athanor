@@ -633,8 +633,11 @@ fn absent_rows_have_no_node_and_an_unreadable_file_leaves_one_note() {
 /// What `SetX11Keyboard` was called with: layout, model, variant, options, convert, interactive.
 type Call = (String, String, String, String, bool, bool);
 
-/// A fake `org.freedesktop.locale1` on a peer-to-peer connection: what `SetX11Keyboard` was
-/// called with, and whether it answers `AccessDenied`.
+/// The model the fake localed holds, which the page must send back unchanged.
+const MODEL: &str = "pc105";
+
+/// A fake `org.freedesktop.locale1` on a peer-to-peer connection, holding `MODEL` as its
+/// `X11Model`: what `SetX11Keyboard` was called with, and whether it answers `AccessDenied`.
 struct FakeLocaled {
     calls: Rc<RefCell<Vec<Call>>>,
     deny: Rc<Cell<bool>>,
@@ -648,7 +651,7 @@ const LOCALED_XML: &str = r#"<node><interface name="org.freedesktop.locale1">
 <arg type="s" name="layout" direction="in"/><arg type="s" name="model" direction="in"/>
 <arg type="s" name="variant" direction="in"/><arg type="s" name="options" direction="in"/>
 <arg type="b" name="convert" direction="in"/><arg type="b" name="interactive" direction="in"/>
-</method></interface></node>"#;
+</method><property name="X11Model" type="s" access="read"/></interface></node>"#;
 
 fn fake_localed(dir: &Path) -> FakeLocaled {
     let address = format!("unix:path={}", dir.join("locale1.sock").display());
@@ -694,6 +697,10 @@ fn fake_localed(dir: &Path) -> FakeLocaled {
                     } else {
                         invocation.return_value(None);
                     }
+                })
+                .property(|_, _, _, _, name| {
+                    assert_eq!(name, "X11Model");
+                    glib::variant::ToVariant::to_variant(MODEL)
                 })
                 .build()
                 .expect("registered");
@@ -779,7 +786,7 @@ fn localed_is_called_once_per_click_with_the_layouts_the_page_holds() {
         *fake.calls.borrow(),
         [(
             "us,de".to_owned(),
-            String::new(),
+            MODEL.to_owned(),
             "intl,".to_owned(),
             "compose:ralt".to_owned(),
             true,
