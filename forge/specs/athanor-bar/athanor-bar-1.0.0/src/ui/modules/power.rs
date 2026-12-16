@@ -155,7 +155,8 @@ impl Calls {
 
     /// The menu closed: a call still out answers to no later opening.
     fn closed(&mut self) {
-        self.opening += 1;
+        // Wrapping: 2^64 closings never come, and the count only has to differ from a call's.
+        self.opening = self.opening.wrapping_add(1);
         self.answer = None;
     }
 }
