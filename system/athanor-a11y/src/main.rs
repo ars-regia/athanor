@@ -58,29 +58,20 @@ fn main() -> ExitCode {
     }
 }
 
-/// Whether the user manager holds a start job of Orca. A query that fails or takes longer than
-/// `JOBS` is logged and counts as none, so the key still turns the reader off.
+/// Whether the user manager on the session bus holds a start job of Orca, within `JOBS`
+/// (`toggle::starting_within`). Without a runtime to ask it in, the key flips.
 fn orca_starting() -> bool {
-    let listed = tokio::runtime::Builder::new_current_thread()
+    let jobs = async {
+        let session = zbus::Connection::session().await?;
+        watch::jobs(&session).await
+    };
+    match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| format!("no Tokio runtime: {error}"))
-        .and_then(|runtime| {
-            runtime.block_on(async {
-                let jobs = async {
-                    let session = zbus::Connection::session().await?;
-                    watch::jobs(&session).await
-                };
-                match tokio::time::timeout(JOBS, jobs).await {
-                    Ok(listed) => listed.map_err(|error| error.to_string()),
-                    Err(_) => Err(format!("no answer within {JOBS:?}")),
-                }
-            })
-        });
-    match listed {
-        Ok(jobs) => toggle::starting(&jobs),
+    {
+        Ok(runtime) => runtime.block_on(toggle::starting_within(jobs, JOBS)),
         Err(error) => {
-            tracing::warn!(%error, "the user manager's jobs cannot be read; the key flips");
+            tracing::warn!(%error, "no Tokio runtime to read the jobs in; the key flips");
             false
         }
     }

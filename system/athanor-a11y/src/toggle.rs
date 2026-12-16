@@ -3,6 +3,9 @@
 //! writes nothing on `org.a11y.Status`, which has no screen-reader property from at-spi2-core
 //! 2.61.
 
+use std::future::Future;
+use std::time::Duration;
+
 use gio::prelude::*;
 
 use crate::watch::{Job, ORCA};
@@ -32,6 +35,26 @@ pub fn flip(
 pub fn starting(jobs: &[Job]) -> bool {
     jobs.iter()
         .any(|(_, unit, kind, ..)| unit == ORCA && kind == "start")
+}
+
+/// Whether the user manager's jobs, as `jobs` reads them, hold a start job of Orca. A query
+/// that fails or does not answer within `limit` is logged and counts as none, so the key still
+/// turns the reader off.
+pub async fn starting_within(
+    jobs: impl Future<Output = zbus::Result<Vec<Job>>>,
+    limit: Duration,
+) -> bool {
+    let listed = match tokio::time::timeout(limit, jobs).await {
+        Ok(listed) => listed.map_err(|error| error.to_string()),
+        Err(_) => Err(format!("no answer within {limit:?}")),
+    };
+    match listed {
+        Ok(jobs) => starting(&jobs),
+        Err(error) => {
+            tracing::warn!(%error, "the user manager's jobs cannot be read; the key flips");
+            false
+        }
+    }
 }
 
 #[cfg(test)]

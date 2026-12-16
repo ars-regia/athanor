@@ -127,7 +127,7 @@ mod tests {
     use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use tokio::sync::Semaphore;
 
@@ -292,6 +292,16 @@ mod tests {
                 .expect("the calls")
                 .push(("StopUnit".into(), name, mode));
             1
+        }
+    }
+
+    /// A user manager that never answers `ListJobs`.
+    struct SilentManager;
+
+    #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+    impl SilentManager {
+        async fn list_jobs(&self) -> Vec<Job> {
+            std::future::pending().await
         }
     }
 
@@ -576,6 +586,60 @@ mod tests {
                 .await
                 .expect_err("a reply of the wrong type");
             assert!(!lost(&odd), "{odd}");
+        });
+    }
+
+    #[test]
+    fn a_manager_that_never_lists_its_jobs_lets_the_toggle_flip_after_the_limit() {
+        run(|| async {
+            let session = serve(SilentManager, Calls::default()).await;
+            let limit = Duration::from_millis(200);
+            let asked = Instant::now();
+            let starting = crate::toggle::starting_within(jobs(&session.client), limit).await;
+            let took = asked.elapsed();
+            assert!(!starting, "a silent user manager held the toggle back");
+            assert!(took >= limit, "answered in {took:?}, before the limit");
+            assert!(
+                took < limit * 5,
+                "answered in {took:?}, long after the limit"
+            );
+        });
+    }
+
+    #[test]
+    fn a_manager_that_refuses_to_list_its_jobs_lets_the_toggle_flip() {
+        run(|| async {
+            // OddManager has no ListJobs: the call fails with UnknownMethod.
+            let session = serve(
+                OddManager {
+                    calls: Calls::default(),
+                },
+                Calls::default(),
+            )
+            .await;
+            let limit = Duration::from_secs(5);
+            let asked = Instant::now();
+            let starting = crate::toggle::starting_within(jobs(&session.client), limit).await;
+            let took = asked.elapsed();
+            assert!(!starting, "a failing user manager held the toggle back");
+            assert!(
+                took < limit,
+                "a failure took {took:?}, as long as the limit"
+            );
+        });
+    }
+
+    #[test]
+    fn a_listed_start_job_of_orca_holds_the_toggle_back() {
+        run(|| async {
+            let starting = Arc::new(Semaphore::new(0));
+            let session = session(Some(starting.clone()), false).await;
+            let client = ManagerProxy::new(&session.client).await.expect("a proxy");
+            let start = tokio::spawn(async move { client.start_unit(ORCA, MODE).await });
+            calls(&session.calls, 1).await;
+            assert!(crate::toggle::starting_within(jobs(&session.client), WAIT).await);
+            starting.add_permits(1);
+            start.await.expect("the start task").expect("started");
         });
     }
 
