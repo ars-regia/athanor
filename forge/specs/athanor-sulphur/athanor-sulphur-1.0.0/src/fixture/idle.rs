@@ -54,7 +54,7 @@ fn pump(
         run.event_loop
             .dispatch(Some(Duration::from_millis(5)), &mut run.state)
             .expect("dispatch");
-        run.state.refresh_idle_inhibit();
+        crate::after_dispatch(&mut run.state);
     }
 }
 
@@ -167,6 +167,70 @@ fn the_overlay_without_a_fade_is_opaque_at_once_and_takes_no_input() {
     idle.remove_overlay();
     settle(&mut run, &mut idle, &mut seen);
     assert_ne!(middle(&mut run), BLACK);
+    run.stop();
+}
+
+/// With no draw to flush the clients, as on the DRM backend at rest, `idled` leaves the
+/// compositor within an iteration of its timeout, flushed by the event loop's own callback
+/// (#2003, #2005).
+#[test]
+fn idled_arrives_at_its_timeout_with_no_draw() {
+    let mut run = Running::start(None);
+    let mut idle = daemon(&mut run);
+    let mut seen = Vec::new();
+    headless(&mut run).still = true;
+    idle.set_timeout(Which::Blank, Some(Duration::from_millis(100)));
+    let started = Instant::now();
+    let bound = Duration::from_millis(300);
+    // The daemon sends nothing more while it waits, and nothing draws.
+    pump(
+        &mut run,
+        &mut idle,
+        &mut seen,
+        "idled or the bound",
+        |_, seen, _| !seen.is_empty() || started.elapsed() >= bound,
+    );
+    let after = started.elapsed();
+    assert_eq!(
+        seen,
+        [Notice::Idled(Which::Blank)],
+        "idled within {bound:?}, waited {after:?}"
+    );
+    run.stop();
+}
+
+/// With no draw to flush the clients, an inhibitor shown while the user is idle sends `resumed`
+/// in the iteration that dispatches it.
+#[test]
+fn resumed_arrives_in_the_iteration_an_inhibitor_shows_with_no_draw() {
+    let mut run = Running::start(None);
+    let mut player = Local::connect(&mut run, None);
+    let _toplevel = player.toplevel(&mut run);
+    let surface = player.window.as_ref().expect("the window").0.clone();
+    let inhibitors: zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1 = player.bind(1);
+    let mut idle = daemon(&mut run);
+    let mut seen = Vec::new();
+    idle.set_timeout(Which::Blank, Some(Duration::from_millis(100)));
+    pump(&mut run, &mut idle, &mut seen, "idled", |_, seen, _| {
+        seen == [Notice::Idled(Which::Blank)]
+    });
+    headless(&mut run).still = true;
+    let _inhibitor = inhibitors.create_inhibitor(&surface, &player.queue.handle(), ());
+    player.connection.flush().expect("flush");
+    // The iteration that dispatches the request ends with the loop's callback, which shows the
+    // inhibitor; the daemon then reads once before this returns.
+    pump(
+        &mut run,
+        &mut idle,
+        &mut seen,
+        "the inhibitor is dispatched",
+        |_, _, state| !state.inhibitors.is_empty(),
+    );
+    assert_eq!(
+        seen,
+        [Notice::Idled(Which::Blank), Notice::Resumed(Which::Blank)],
+        "resumed in the iteration that showed the inhibitor"
+    );
     run.stop();
 }
 

@@ -237,13 +237,24 @@ pub fn run() -> Result<(), Error> {
     tracing::info!(?socket, ?x11, ?options, "listening");
     ready::announce(&socket, x11)?;
     ready::watchdog(&event_loop.handle())?;
-    let ran = event_loop.run(None, &mut state, State::refresh_idle_inhibit);
+    let ran = event_loop.run(None, &mut state, after_dispatch);
     // From here a second SIGTERM or SIGINT takes the default action: see `shutdown::watch`.
     event_loop.handle().remove(signals);
     ran?;
     match state.fatal.take() {
         Some(reason) => Err(reason.into()),
         None => Ok(()),
+    }
+}
+
+/// Ends every iteration of the event loop: the inhibition follows what the iteration changed,
+/// then every client is flushed. Events sent from a timer, as `idled` from Smithay's idle
+/// notification and the `resumed` an inhibition sends, are only queued, and on the DRM backend
+/// nothing else flushes them while no client writes and nothing draws (#2003, #2005).
+fn after_dispatch(state: &mut State) {
+    state.refresh_idle_inhibit();
+    if let Err(error) = state.display_handle.flush_clients() {
+        tracing::warn!(%error, "the clients could not be flushed");
     }
 }
 
