@@ -684,4 +684,22 @@ mod tests {
         let made = content("app", "", "s", "b", &actions.0, Hints::default(), -1);
         assert_eq!(made.actions.len(), MAX_ACTIONS);
     }
+
+    /// NC4: a sender's identity is kept until its name leaves the bus, then forgotten.
+    #[test]
+    fn a_sender_that_left_the_bus_is_forgotten() {
+        let dir = std::env::temp_dir().join(format!("athanor-shelld-forget-{}", std::process::id()));
+        let state: Shared = Arc::new(Mutex::new(State::new(
+            Store::default(),
+            Dnd::load(dir.join("state"), Timestamp::now()),
+            Rules::load(dir.join("config")),
+        )));
+        lock(&state)
+            .known
+            .keep(":1.7", Identity::App("org.example.App".into()));
+        lock(&state).known.keep(":1.8", Identity::System);
+        forget_sender(&state, ":1.7");
+        assert_eq!(lock(&state).known.get(":1.7"), None);
+        assert_eq!(lock(&state).known.get(":1.8"), Some(Identity::System));
+    }
 }

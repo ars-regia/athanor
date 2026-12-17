@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use athanor_shelld::server::{NOTIFICATIONS_NAME, NOTIFICATIONS_PATH, PRIVATE_PATH};
 use athanor_shelld::wire::WireNotification;
-use common::{Bus, APP, BAR};
+use common::{Bus, APP, BAR, NO_UNIT};
+use futures_util::StreamExt;
 use zbus::{Connection, Proxy, Variant};
 
 async fn proxy(conn: &Connection, path: &'static str, interface: &'static str) -> Proxy<'static> {
@@ -180,4 +181,59 @@ async fn a_rules_directory_removed_and_made_again_is_watched_again() {
     std::fs::create_dir_all(&apps).expect("again");
     applies("allowed=true\n", true).await;
     applies("allowed=false\n", false).await;
+}
+
+/// allowed=false: `Notify` returns an id and the bar hears nothing of it (NC5).
+#[tokio::test]
+async fn a_notification_not_allowed_is_never_announced() {
+    let bus = Bus::start("rules-not-announced");
+    let config = bus.config_dir();
+    std::fs::create_dir_all(config.join("apps")).expect("config dir");
+    std::fs::write(config.join("apps/foo.conf"), "allowed=false\n").expect("rule");
+    let daemon = bus.daemon(BAR).await;
+    let bar = bus.client().await;
+    let private = proxy(&bar, PRIVATE_PATH, "os.athanor.Notifications1").await;
+    private
+        .call::<_, _, (bool, Vec<WireNotification>)>("List", &())
+        .await
+        .expect("List");
+    let mut added = private.receive_signal("Added").await.expect("subscribe");
+    daemon.place_in(APP).await;
+    let refused = notify(&public(&bus.client().await).await, "refused").await;
+    assert_ne!(refused, 0, "an id all the same");
+    // Another application's, after it: the first Added the bar hears.
+    daemon.place_in("app-athanor-baz@1.service").await;
+    let allowed = notify(&public(&bus.client().await).await, "allowed").await;
+    let first: WireNotification = tokio::time::timeout(Duration::from_secs(5), added.next())
+        .await
+        .expect("Added in time")
+        .expect("Added")
+        .body()
+        .deserialize()
+        .expect("wire");
+    assert_eq!(first.id, allowed, "nothing was announced before it");
+}
+
+/// NC4: a sender's identity is asked once for its name and kept; a lookup that failed is not
+/// kept, so the next call asks again; another name is asked anew.
+#[tokio::test]
+async fn an_identity_is_kept_for_its_name_and_a_failed_one_is_not() {
+    let bus = Bus::start("rules-known");
+    let daemon = bus.daemon(NO_UNIT).await;
+    let public = public(&bus.client().await).await;
+    let start = daemon.asked().await;
+    notify(&public, "a").await;
+    notify(&public, "b").await;
+    assert_eq!(daemon.asked().await, start + 2, "a failed lookup is not kept");
+    daemon.place_in(APP).await;
+    notify(&public, "c").await;
+    notify(&public, "d").await;
+    assert_eq!(daemon.asked().await, start + 3, "a proven identity is kept");
+    let other = public_of(&bus).await;
+    notify(&other, "e").await;
+    assert_eq!(daemon.asked().await, start + 4, "another name is asked");
+}
+
+async fn public_of(bus: &Bus) -> Proxy<'static> {
+    public(&bus.client().await).await
 }

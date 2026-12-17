@@ -142,6 +142,17 @@ impl Daemon {
             .expect("the user's systemd");
         manager.get_mut().await.unit = unit.into();
     }
+
+    /// How many times the user's systemd was asked which unit a pidfd is in.
+    pub async fn asked(&self) -> u32 {
+        let manager = self._systemd[0]
+            .object_server()
+            .interface::<_, FakeManager>("/org/freedesktop/systemd1")
+            .await
+            .expect("the user's systemd");
+        let asked = manager.get().await.asked;
+        asked
+    }
 }
 
 impl Drop for Bus {
@@ -155,17 +166,29 @@ impl Drop for Bus {
 
 const UNIT_PATH: &str = "/org/freedesktop/systemd1/unit/x";
 
-/// A systemd's manager that places every pidfd in `unit`.
+/// A systemd's manager that places every pidfd in `unit`, or answers an error while `unit` is
+/// [`NO_UNIT`], and counts the questions.
 struct FakeManager {
     unit: String,
+    asked: u32,
 }
+
+/// The unit of a manager that answers every question with an error.
+pub const NO_UNIT: &str = "";
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
 impl FakeManager {
     #[zbus(name = "GetUnitByPIDFD")]
-    fn get_unit_by_pidfd(&self, _pidfd: Fd<'_>) -> (OwnedObjectPath, String, Vec<u8>) {
+    fn get_unit_by_pidfd(
+        &mut self,
+        _pidfd: Fd<'_>,
+    ) -> zbus::fdo::Result<(OwnedObjectPath, String, Vec<u8>)> {
+        self.asked = self.asked.saturating_add(1);
+        if self.unit == NO_UNIT {
+            return Err(zbus::fdo::Error::Failed("no unit".into()));
+        }
         let path = OwnedObjectPath::try_from(UNIT_PATH).expect("path");
-        (path, self.unit.clone(), Vec::new())
+        Ok((path, self.unit.clone(), Vec::new()))
     }
 }
 
@@ -211,7 +234,10 @@ impl FakeUnit {
 async fn fake_systemd(bus: &Bus, unit: &str, pid: u32) -> Connection {
     let c = bus.client().await;
     let server = c.object_server();
-    let manager = FakeManager { unit: unit.into() };
+    let manager = FakeManager {
+        unit: unit.into(),
+        asked: 0,
+    };
     server
         .at("/org/freedesktop/systemd1", manager)
         .await
