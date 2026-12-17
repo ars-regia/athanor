@@ -1,6 +1,7 @@
 //! The events of NC6 that make do not disturb evaluated again, heard on a private stand-in for
 //! the system bus: logind's `PrepareForSleep(false)` on resume and timedated's change of
-//! `Timezone`. What an evaluation then decides is the state machine's, tested in `dnd`.
+//! `Timezone`; and the driver that evaluates again when the schedule changes on disk. What an
+//! evaluation decides is the state machine's, tested in `dnd`.
 
 mod common;
 
@@ -8,10 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use athanor_shelld::clock;
-use common::Bus;
+use athanor_shelld::server::{NOTIFICATIONS_NAME, PRIVATE_PATH};
+use athanor_shelld::wire::WireNotification;
+use common::{Bus, BAR};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::Notify;
 use zbus::object_server::SignalEmitter;
-use zbus::Connection;
+use zbus::{Connection, Proxy};
 
 struct FakeLogind;
 
@@ -91,4 +96,46 @@ async fn resume_and_a_new_time_zone_each_ask_for_an_evaluation() {
         .expect("PropertiesChanged");
     assert!(woken(&wake).await, "a new time zone");
     task.abort();
+}
+
+/// A schedule written while the daemon runs, around the local time now, turns do not disturb on
+/// within a second: the change wakes the driver, which evaluates again.
+#[tokio::test]
+async fn a_schedule_written_while_running_is_in_effect_within_a_second() {
+    let bus = Bus::start("clock-driver");
+    let _daemon = bus.daemon(BAR).await;
+    let private = Proxy::new(
+        &bus.client().await,
+        NOTIFICATIONS_NAME,
+        PRIVATE_PATH,
+        "os.athanor.Notifications1",
+    )
+    .await
+    .expect("proxy");
+    let dnd = || async {
+        private
+            .call::<_, _, (bool, Vec<WireNotification>)>("List", &())
+            .await
+            .expect("List")
+            .0
+    };
+    assert!(!dnd().await);
+    let now = Timestamp::now().to_zoned_datetime(TimeZone::system());
+    let at = |minutes: i64| {
+        let time = now
+            .checked_add(SignedDuration::from_mins(minutes))
+            .expect("a time")
+            .time();
+        format!("{:02}:{:02}", time.hour(), time.minute())
+    };
+    std::fs::write(
+        bus.config_dir().join("notifications.conf"),
+        format!("dnd_schedule=true\ndnd_from={}\ndnd_to={}\n", at(-1), at(2)),
+    )
+    .expect("write");
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while !dnd().await {
+        assert!(std::time::Instant::now() < deadline, "not in effect within a second");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

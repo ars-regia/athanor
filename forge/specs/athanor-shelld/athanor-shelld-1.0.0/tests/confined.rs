@@ -1,7 +1,8 @@
 //! The daemon's Landlock (BR1, NC3) under the grants of `athanor_shelld::confine`: nothing under
 //! `/proc` is read, not even this process's environment, a write beneath the configuration
-//! directory succeeds, a write outside the state and configuration directories is refused, and
-//! the bar is still admitted, through the bus and systemd alone (issue #1047). A configuration
+//! directory and the do-not-disturb state's beneath the state directory succeed, a write outside
+//! the state and configuration directories is refused, and the bar is still admitted, through
+//! the bus and systemd alone (issue #1047). A configuration
 //! directory reached through a link the user could have put there is refused before anything is
 //! confined.
 //!
@@ -93,6 +94,15 @@ fn child() {
             .await
             .expect("the bar is admitted without /proc");
         assert!(listed.is_empty());
+        // The do-not-disturb state, written by a temporary file and a rename, then removed.
+        let switch = bus.dir.join("state/do-not-disturb");
+        for on in [true, false] {
+            proxy
+                .call::<_, _, ()>("SetDoNotDisturb", &(on,))
+                .await
+                .expect("a write beneath the state directory");
+            assert_eq!(switch.is_file(), on);
+        }
     });
     eprintln!("{RAN}");
 }
