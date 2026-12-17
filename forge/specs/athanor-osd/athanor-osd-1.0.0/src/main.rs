@@ -7,7 +7,7 @@
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
 //! (OD18). It numbers the outputs on `IdentifyOutputs` and when the set of enabled outputs
-//! changes (OD19). Started as `cosmic-osd`, the link its package installs at OD17's retirement
+//! changes (OD19), and shows the display mode those outputs settle into (OD14). Started as `cosmic-osd`, the link its package installs at OD17's retirement
 //! step, it is a one-shot client of its own interface instead (OD3, [`link`]). It holds logind's
 //! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
 //! key opens its dialog (M10), and in
@@ -441,7 +441,9 @@ async fn drive(
             event = compositor.recv(), if client => match event {
                 Some(event) => core.compositor(event, Instant::now()),
                 None => {
-                    tracing::info!("no compositor client; the layout and the touchpad show nothing");
+                    tracing::info!(
+                        "no compositor client; the layout, the touchpad and the display mode show nothing"
+                    );
                     client = false;
                     Vec::new()
                 }

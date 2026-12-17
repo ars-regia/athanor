@@ -59,6 +59,8 @@ mod tests {
         for refused in [
             &[][..],
             &["enter-bios"],
+            // cosmic-osd's display toggle: lost in cosmic-comp's session (OD14).
+            &["display"],
             &["confirm-headphones", "--device", "42"],
             &["identify-displays", "extra"],
             &["--help"],

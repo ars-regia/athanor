@@ -68,101 +68,117 @@ msgstr "Spegnimento tra {seconds} secondi"
 msgid "{who}: {why}"
 msgstr "{who}: {why}"
 
-#: src/identify.rs:40
+#: src/identify.rs:41
 #, rust-format
 msgid "Displays: {list}"
 msgstr "Schermi: {list}"
 
-#: src/logic.rs:158
+#: src/logic.rs:170
 msgid "Muted"
 msgstr "Audio disattivato"
 
-#: src/logic.rs:159
+#: src/logic.rs:171
 #, rust-format
 msgid "Volume {percent} percent"
 msgstr "Volume {percent} per cento"
 
-#: src/logic.rs:160
+#: src/logic.rs:172
 msgid "Microphone muted"
 msgstr "Microfono disattivato"
 
-#: src/logic.rs:161
+#: src/logic.rs:173
 #, rust-format
 msgid "Microphone {percent} percent"
 msgstr "Microfono {percent} per cento"
 
-#: src/logic.rs:162
+#: src/logic.rs:174
 #, rust-format
 msgid "Brightness {percent} percent"
 msgstr "Luminosità {percent} per cento"
 
-#: src/logic.rs:164
+#: src/logic.rs:176
 #, rust-format
 msgid "Keyboard brightness {percent} percent"
 msgstr "Luminosità della tastiera {percent} per cento"
 
-#: src/logic.rs:603
+#: src/logic.rs:608
 #, rust-format
 msgid "Pause {player}"
 msgstr "Pausa su {player}"
 
-#: src/logic.rs:608
+#: src/logic.rs:613
 #, rust-format
 msgid "Play {player}"
 msgstr "Riproduci su {player}"
 
-#: src/logic.rs:613
+#: src/logic.rs:618
 #, rust-format
 msgid "Next track in {player}"
 msgstr "Brano successivo su {player}"
 
-#: src/logic.rs:618
+#: src/logic.rs:623
 #, rust-format
 msgid "Previous track in {player}"
 msgstr "Brano precedente su {player}"
 
-#: src/logic.rs:691
+#: src/logic.rs:696
 #, rust-format
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/logic.rs:708
+#: src/logic.rs:713
 msgid "Touchpad on"
 msgstr "Touchpad attivo"
 
-#: src/logic.rs:710
+#: src/logic.rs:715
 msgid "Touchpad off"
 msgstr "Touchpad disattivato"
 
-#: src/logic.rs:958
+#: src/logic.rs:961
+msgid "Built-in display only"
+msgstr "Solo schermo integrato"
+
+#: src/logic.rs:962
+msgid "External display only"
+msgstr "Solo schermo esterno"
+
+#: src/logic.rs:963
+msgid "Displays mirrored"
+msgstr "Schermi duplicati"
+
+#: src/logic.rs:964
+msgid "Displays extended"
+msgstr "Schermi estesi"
+
+#: src/logic.rs:979
 msgid "Airplane mode on, by the hardware switch"
 msgstr "Modalità aereo attiva, dall'interruttore hardware"
 
-#: src/logic.rs:960
+#: src/logic.rs:981
 msgid "Airplane mode on"
 msgstr "Modalità aereo attiva"
 
-#: src/logic.rs:961
+#: src/logic.rs:982
 msgid "Airplane mode off"
 msgstr "Modalità aereo disattivata"
 
-#: src/surface.rs:418
+#: src/surface.rs:460
 msgid "Volume"
 msgstr "Volume"
 
-#: src/surface.rs:419
+#: src/surface.rs:461
 msgid "Microphone"
 msgstr "Microfono"
 
-#: src/surface.rs:420
+#: src/surface.rs:462
 msgid "Brightness"
 msgstr "Luminosità"
 
-#: src/surface.rs:421
+#: src/surface.rs:463
 msgid "Keyboard brightness"
 msgstr "Luminosità della tastiera"
 
-#: src/surface.rs:953
+#: src/surface.rs:1004
 #, rust-format
 msgid "Display {number}"
 msgstr "Schermo {number}"

@@ -21,12 +21,16 @@ use crate::Error;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement, RenderFrameError};
+use smithay::backend::drm::compositor::{
+    FrameError, FrameFlags, PrimaryPlaneElement, RenderFrameError,
+};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
-use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
+use smithay::backend::drm::output::{
+    DrmOutput, DrmOutputManager, DrmOutputManagerError, DrmOutputRenderElements,
+};
 use smithay::backend::drm::{
     DrmAccessError, DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventMetadata, DrmEventTime,
-    DrmNode, NodeType, VrrSupport,
+    DrmNode, NodeType, Planes, VrrSupport,
 };
 use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{
@@ -51,8 +55,10 @@ use smithay::input::keyboard::LedState;
 use smithay::output::{Mode, Output};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, RegistrationToken};
+use smithay::reexports::drm::control::atomic::AtomicModeReq;
 use smithay::reexports::drm::control::{
-    connector, crtc, property, Device as ControlDevice, ModeTypeFlags,
+    connector, crtc, from_u32, plane, property, AtomicCommitFlags, Device as ControlDevice,
+    ModeTypeFlags, ResourceHandle,
 };
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::input::event::gesture::{
@@ -119,8 +125,9 @@ pub struct Drm {
     heads: Heads,
     scanner: DrmScanner,
     outputs: HashMap<crtc::Handle, Head>,
-    /// The monitors that could not be set up, with the modes and the CRTC they failed with.
-    failed: HashMap<connector::Handle, (connector::Info, crtc::Handle)>,
+    /// The monitors that could not be set up, with the modes and the CRTC they failed with, and
+    /// whether the GPU refused them (`NotSetUp`).
+    failed: HashMap<connector::Handle, ((connector::Info, crtc::Handle), bool)>,
     /// The EDID faults already warned of, per connector, so a rescan logs them at debug.
     edid_faults: HashSet<(connector::Handle, EdidFault)>,
     /// The overlay planes are left alone on NVIDIA's driver, as anvil does.
@@ -424,7 +431,15 @@ pub fn start(
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
     )?;
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
-    let (device, drm_events) = DrmDevice::new(fd.clone(), true)?;
+    // Not reset: a reset turns off the monitors the greeter left lit, and an eDP panel then
+    // takes more than a second to power off, wait out its power cycle and come back, a black
+    // flash at every sign-in (#2007). The first commit of each output keeps its mode, and what
+    // no output drives is turned off once they are set up (`turn_off_leftovers`). Legacy KMS
+    // has no commit that turns the rest off at once, and is reset as before.
+    let (mut device, drm_events) = DrmDevice::new(fd.clone(), false)?;
+    if !device.is_atomic() {
+        device.reset_state()?;
+    }
     let gbm = GbmDevice::new(fd.clone())?;
     let nvidia = device.get_driver().is_ok_and(|driver| {
         let name = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase().contains("nvidia");
@@ -529,6 +544,21 @@ pub fn start(
 
     let device_id = node.dev_id();
     state.scan(device_id);
+    // A monitor the GPU refused on the state the greeter left (`reset_may_fix`), or a leftover
+    // that cannot be turned off, has the state reset, as every start did before #2007, and the
+    // monitors that failed set up again. A monitor no reset helps, as one with no mode, leaves
+    // the panel the greeter lit as it is.
+    let refused = matches!(&state.backend, Backend::Drm(drm)
+        if drm.failed.values().any(|&(_, refused)| refused));
+    let left = if refused {
+        Err("the GPU refused a monitor on it".to_string())
+    } else {
+        state.turn_off_leftovers()
+    };
+    if let Err(error) = left {
+        tracing::warn!(%error, "the state the GPU was left in is reset");
+        state.reset_and_set_up()?;
+    }
     // A monitor plugged in later is set up then; one plugged in that cannot be set up would
     // leave a compositor that shows nothing.
     if let Backend::Drm(drm) = &state.backend {
@@ -949,6 +979,71 @@ impl State {
         }
     }
 
+    /// Turns off, once the monitors are set up at start, every CRTC, connector and plane that no
+    /// output drives: the device is not reset (#2007), so what the greeter left lit would stay
+    /// on screen. One blocking commit, and none when nothing is left, as on a laptop whose only
+    /// panel the greeter lit.
+    fn turn_off_leftovers(&mut self) -> Result<(), String> {
+        let Backend::Drm(drm) = &self.backend else {
+            return Ok(());
+        };
+        let device = drm.heads.device();
+        // Legacy KMS was reset when the device was opened.
+        if !device.is_atomic() {
+            return Ok(());
+        }
+        let read = |error: std::io::Error| format!("the GPU's state could not be read: {error}");
+        let resources = device.resource_handles().map_err(read)?;
+        let mut lit = Vec::new();
+        for &crtc in resources.crtcs() {
+            if device.get_crtc(crtc).map_err(read)?.mode().is_some() {
+                lit.push(crtc);
+            }
+        }
+        let mut bound = Vec::new();
+        for &handle in resources.connectors() {
+            if let Some(crtc) = bound_crtc(device, handle).map_err(read)? {
+                bound.push((handle, crtc));
+            }
+        }
+        let mut attached = Vec::new();
+        for plane in device.plane_handles().map_err(read)? {
+            if let Some(crtc) = device.get_plane(plane).map_err(read)?.crtc() {
+                attached.push((plane, crtc));
+            }
+        }
+        let mut driven = HashMap::new();
+        for &crtc in drm.outputs.keys() {
+            let planes = output_planes(device, crtc, drm.nvidia)?;
+            let used = planes.primary.iter().chain(&planes.cursor).chain(&planes.overlay);
+            driven.insert(crtc, used.map(|info| info.handle).collect());
+        }
+        let left = leftover(&lit, &driven, &bound, &attached);
+        if left == Leftover::default() {
+            return Ok(());
+        }
+        tracing::info!(?left, "what no output drives is turned off");
+        let mut request = AtomicModeReq::new();
+        add_turn_off(device, &mut request, &left.crtcs, &CRTC_OFF)?;
+        add_turn_off(device, &mut request, &left.connectors, &CONNECTOR_OFF)?;
+        add_turn_off(device, &mut request, &left.planes, &PLANE_OFF)?;
+        device
+            .atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request)
+            .map_err(|error| format!("what no output drives could not be turned off: {error}"))
+    }
+
+    /// Resets the GPU's state, as every start did before #2007, and sets up again the monitors
+    /// that could not be set up on the state it had. The outputs already driven light again with
+    /// their next frame, which sets their mode.
+    fn reset_and_set_up(&mut self) -> Result<(), Error> {
+        if let Backend::Drm(drm) = &mut self.backend {
+            drm.heads.device_mut().reset_state()?;
+            drm.failed.clear();
+        }
+        self.retry_dark_monitors();
+        Ok(())
+    }
+
     /// The modes of the monitor on `connector`, driven by `crtc`, changed: set up when it has no
     /// output; else its output keeps the mode it shows while the monitor still offers it, and
     /// goes to the preferred mode when it does not (`kept_mode`), keeping its place. The new
@@ -1063,7 +1158,7 @@ impl State {
             return;
         }
         let failed_with = (connector.clone(), crtc);
-        if drm.failed.get(&connector.handle()) == Some(&failed_with) {
+        if drm.failed.get(&connector.handle()).map(|(tried, _)| tried) == Some(&failed_with) {
             tracing::debug!(connector = ?connector.handle(), "a monitor that failed is not tried again as it was");
             return;
         }
@@ -1078,12 +1173,12 @@ impl State {
                     drm.failed.remove(&connector.handle());
                 }
             }
-            Err(error) => {
+            Err(NotSetUp { error, refused }) => {
                 // Tried again when its modes or its CRTC change (`retry_dark_monitors`); at start,
                 // the compositor ends if no monitor could be set up (`start`).
                 tracing::error!(%error, output = name, "a monitor could not be set up");
                 if let Backend::Drm(drm) = &mut self.backend {
-                    drm.failed.insert(connector.handle(), failed_with);
+                    drm.failed.insert(connector.handle(), (failed_with, refused));
                 }
             }
         }
@@ -1097,7 +1192,7 @@ impl State {
         connector: &connector::Info,
         crtc: crtc::Handle,
         name: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotSetUp> {
         let Backend::Drm(drm) = &mut self.backend else {
             return Ok(());
         };
@@ -1114,12 +1209,14 @@ impl State {
             .user_data()
             .insert_if_missing(|| DrmConnector(connector.handle()));
         offer_modes(&output, connector);
+        let kept_lit = lit_in(drm.heads.device(), connector.handle(), crtc, &mode);
         self.drive(connector, crtc, &output, mode)?;
         crate::state::publish_output(&self.display_handle, &output);
         tracing::info!(
             output = name,
             size = ?wl_mode.size,
             refresh_mhz = wl_mode.refresh,
+            kept_lit = %kept_lit.map_or("unknown", |lit| if lit { "true" } else { "false" }),
             "a monitor was plugged in"
         );
         self.map_output(&output);
@@ -1133,18 +1230,11 @@ impl State {
         crtc: crtc::Handle,
         output: &Output,
         mode: smithay::reexports::drm::control::Mode,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotSetUp> {
         let Backend::Drm(drm) = &mut self.backend else {
             return Err("not the DRM backend".into());
         };
-        let mut planes = drm
-            .heads
-            .device()
-            .planes(&crtc)
-            .map_err(|error| format!("the planes of the CRTC could not be read: {error}"))?;
-        if drm.nvidia {
-            planes.overlay.clear();
-        }
+        let planes = output_planes(drm.heads.device(), crtc, drm.nvidia)?;
         let renderer = gles(&mut drm.gpus, &drm.render_node).map_err(|error| error.to_string())?;
         let drm_output = drm
             .heads
@@ -1158,7 +1248,10 @@ impl State {
                 renderer,
                 &DrmOutputRenderElements::default(),
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| NotSetUp {
+                refused: reset_may_fix(&error),
+                error: error.to_string(),
+            })?;
         let support =
             drm_output.with_compositor(|compositor| compositor.vrr_supported(connector.handle()));
         set_can_sync(
@@ -1230,7 +1323,8 @@ impl State {
                     .scanner
                     .crtc_for_connector(&handle)
                     .ok_or("no CRTC is left to drive the monitor")?;
-                self.drive(&connector, crtc, output, offered(*mode)?)?;
+                self.drive(&connector, crtc, output, offered(*mode)?)
+                    .map_err(|failure| failure.error)?;
                 if *sync {
                     if let Err(error) = self.use_adaptive_sync(output, handle, true) {
                         self.undrive(output);
@@ -1734,6 +1828,233 @@ impl FailureLog {
         if self.worked() {
             tracing::info!(output = output.name(), "frames are drawn again");
         }
+    }
+}
+
+/// A monitor that could not be set up: why, and whether the GPU or KMS refused it
+/// (`reset_may_fix`), which a reset of the state the greeter left may change (#2007).
+struct NotSetUp {
+    error: String,
+    refused: bool,
+}
+
+impl From<String> for NotSetUp {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            refused: false,
+        }
+    }
+}
+
+impl From<&str> for NotSetUp {
+    fn from(error: &str) -> Self {
+        error.to_string().into()
+    }
+}
+
+/// Whether a reset of the GPU's state may let a monitor that could not be set up be set up: KMS
+/// refused its commit, an atomic test or an ioctl, which the CRTCs, connectors and planes the
+/// greeter left may cause. A mode, a format or a plane the monitor or the GPU lacks, a CRTC
+/// already driven, or a paused session stay as they are after a reset.
+fn reset_may_fix<A, B, F, R>(error: &DrmOutputManagerError<A, B, F, R>) -> bool
+where
+    A: std::error::Error + Send + Sync + 'static,
+    B: std::error::Error + Send + Sync + 'static,
+    F: std::error::Error + Send + Sync + 'static,
+    R: std::error::Error + Send + Sync + 'static,
+{
+    let drm = match error {
+        DrmOutputManagerError::Drm(error)
+        | DrmOutputManagerError::Frame(FrameError::DrmError(error))
+        | DrmOutputManagerError::RenderFrame(RenderFrameError::PrepareFrame(
+            FrameError::DrmError(error),
+        )) => error,
+        _ => return false,
+    };
+    match drm {
+        DrmError::TestFailed(_) => true,
+        DrmError::Access(DrmAccessError { source, .. }) => kernel_refused(source),
+        _ => false,
+    }
+}
+
+/// Whether an ioctl's error is a refusal of the kernel, not the lost master of a paused session
+/// (`draw_failed`).
+fn kernel_refused(source: &std::io::Error) -> bool {
+    source.kind() != std::io::ErrorKind::PermissionDenied
+}
+
+/// The planes an output on `crtc` may use: all of the CRTC's, but the overlays on NVIDIA's
+/// driver.
+fn output_planes(device: &DrmDevice, crtc: crtc::Handle, nvidia: bool) -> Result<Planes, String> {
+    let mut planes = device
+        .planes(&crtc)
+        .map_err(|error| format!("the planes of the CRTC could not be read: {error}"))?;
+    if nvidia {
+        planes.overlay.clear();
+    }
+    Ok(planes)
+}
+
+/// The timings of a mode, which the kernel compares to tell whether a commit sets a new mode:
+/// the clock, the size, the horizontal and vertical sync and totals, the skew, the scan and the
+/// flags; not the name or the type.
+type Timing = (u32, (u16, u16), (u16, u16, u16), (u16, u16, u16), u16, u16, u32);
+
+fn timing(mode: &smithay::reexports::drm::control::Mode) -> Timing {
+    (
+        mode.clock(),
+        mode.size(),
+        mode.hsync(),
+        mode.vsync(),
+        mode.hskew(),
+        mode.vscan(),
+        mode.flags().bits(),
+    )
+}
+
+/// Whether the first commit of a monitor set up in `wanted` keeps its panel lit (#2007): its
+/// CRTC is active, the monitor is bound to it, and it shows those timings. The kernel then sets
+/// no mode, and an eDP panel is neither switched off nor waited on. In any other case the
+/// commit sets the mode.
+fn stays_lit(shown: Option<Timing>, active: bool, bound: bool, wanted: Timing) -> bool {
+    active && bound && shown == Some(wanted)
+}
+
+/// `stays_lit` for the monitor of `connector` on `crtc` in `mode`, read before its first commit;
+/// `None`, with a warning, when the CRTC or a property cannot be read. A legacy device was reset
+/// when it was opened, so nothing on it is lit. The answer is only logged.
+fn lit_in(
+    device: &DrmDevice,
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    mode: &smithay::reexports::drm::control::Mode,
+) -> Option<bool> {
+    if !device.is_atomic() {
+        return Some(false);
+    }
+    let read = || -> std::io::Result<bool> {
+        let shown = device.get_crtc(crtc)?.mode();
+        let (_, active) = property_of(device, crtc, c"ACTIVE")?;
+        let bound = bound_crtc(device, connector)? == Some(crtc);
+        Ok(stays_lit(shown.as_ref().map(timing), active == 1, bound, timing(mode)))
+    };
+    match read() {
+        Ok(lit) => Some(lit),
+        Err(error) => {
+            tracing::warn!(%error, ?connector, "whether a monitor stays lit could not be read");
+            None
+        }
+    }
+}
+
+/// The property `name` of the DRM object `object`: its handle and its raw value. A property
+/// that cannot be described is skipped; when none is `name`, the last such error is the
+/// failure, else `NotFound`.
+fn property_of<T: ResourceHandle>(
+    device: &impl ControlDevice,
+    object: T,
+    name: &std::ffi::CStr,
+) -> std::io::Result<(property::Handle, u64)> {
+    let set = device.get_properties(object)?;
+    let (handles, values) = set.as_props_and_values();
+    let mut unreadable = None;
+    for (handle, raw) in handles.iter().zip(values) {
+        match device.get_property(*handle) {
+            Ok(info) if info.name() == name => return Ok((*handle, *raw)),
+            Ok(_) => {}
+            Err(error) => unreadable = Some(error),
+        }
+    }
+    Err(unreadable.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, format!("no property {name:?}"))
+    }))
+}
+
+/// The CRTC `connector` is bound to, `None` when unbound, read from its `CRTC_ID` property as
+/// Smithay's atomic surface reads it, so a connector bound with no encoder counts. An atomic
+/// property: a legacy device has none.
+fn bound_crtc(
+    device: &impl ControlDevice,
+    connector: connector::Handle,
+) -> std::io::Result<Option<crtc::Handle>> {
+    let (_, raw) = property_of(device, connector, c"CRTC_ID")?;
+    let raw = u32::try_from(raw).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "a CRTC_ID beyond an object id")
+    })?;
+    Ok(from_u32(raw))
+}
+
+/// The properties, by name, that turn off a leftover (`State::turn_off_leftovers`), as Smithay's
+/// reset does: a CRTC inactive with no mode, a connector on no CRTC, a plane on no CRTC with no
+/// framebuffer.
+type Off<const N: usize> = [(&'static std::ffi::CStr, property::Value<'static>); N];
+const CRTC_OFF: Off<2> = [
+    (c"ACTIVE", property::Value::Boolean(false)),
+    (c"MODE_ID", property::Value::Unknown(0)),
+];
+const CONNECTOR_OFF: Off<1> = [(c"CRTC_ID", property::Value::CRTC(None))];
+const PLANE_OFF: Off<2> = [
+    (c"CRTC_ID", property::Value::CRTC(None)),
+    (c"FB_ID", property::Value::Framebuffer(None)),
+];
+
+/// Adds to `request` the properties `off` of each of `objects`.
+fn add_turn_off<T: ResourceHandle>(
+    device: &impl ControlDevice,
+    request: &mut AtomicModeReq,
+    objects: &[T],
+    off: &[(&'static std::ffi::CStr, property::Value<'static>)],
+) -> Result<(), String> {
+    for &object in objects {
+        for &(name, value) in off {
+            let (property, _) = property_of(device, object, name)
+                .map_err(|error| format!("a property could not be found: {error}"))?;
+            request.add_property(object, property, value);
+        }
+    }
+    Ok(())
+}
+
+/// What the greeter may have left lit that no output drives (`State::turn_off_leftovers`).
+#[derive(Debug, Default, PartialEq)]
+struct Leftover {
+    crtcs: Vec<crtc::Handle>,
+    connectors: Vec<connector::Handle>,
+    planes: Vec<plane::Handle>,
+}
+
+/// Of the CRTCs `lit` (those with a mode), the ones no output drives; the connectors `bound` to
+/// one of them; and the planes `attached` to a CRTC that are not among those its output uses,
+/// so every plane on a CRTC turned off, and on a driven one the planes its output leaves alone
+/// (the overlays on NVIDIA's driver). The kernel refuses a CRTC turned off that still has a
+/// connector or a plane.
+fn leftover(
+    lit: &[crtc::Handle],
+    driven: &HashMap<crtc::Handle, HashSet<plane::Handle>>,
+    bound: &[(connector::Handle, crtc::Handle)],
+    attached: &[(plane::Handle, crtc::Handle)],
+) -> Leftover {
+    let crtcs: Vec<crtc::Handle> = lit
+        .iter()
+        .copied()
+        .filter(|crtc| !driven.contains_key(crtc))
+        .collect();
+    let connectors = bound
+        .iter()
+        .filter(|(_, crtc)| crtcs.contains(crtc))
+        .map(|&(handle, _)| handle)
+        .collect();
+    let planes = attached
+        .iter()
+        .filter(|(plane, crtc)| driven.get(crtc).is_none_or(|used| !used.contains(plane)))
+        .map(|&(plane, _)| plane)
+        .collect();
+    Leftover {
+        crtcs,
+        connectors,
+        planes,
     }
 }
 
@@ -2409,9 +2730,16 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        first_fault, identity_of, kept_mode, lock_shown, output_of, pacing, EdidFault, FailureLog,
-        Frames, LockFrames, Role, Wake,
+        first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown, output_of,
+        pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover, LockFrames,
+        NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
+    use smithay::reexports::drm::control::property::Value;
+    use smithay::backend::drm::compositor::{FrameError, RenderFrameError};
+    use smithay::backend::drm::output::DrmOutputManagerError;
+    use smithay::backend::drm::DrmError;
+    use smithay::reexports::drm::control::{connector, crtc, from_u32, plane, RawResourceHandle};
+    use std::collections::{HashMap, HashSet};
     use std::time::{Duration, Instant};
 
     /// A base block for "DEL", product 0xA0B3, serial 1, with a name descriptor and a correct
@@ -2680,6 +3008,147 @@ pub(crate) mod tests {
             mode(1920)
         );
         assert_eq!(kept_mode(&offered, None, mode(1920)), mode(1920));
+    }
+
+    /// A 1920x1080 mode at 60 Hz, and the same size at 48 Hz, which only the clock tells apart.
+    const PANEL: Timing = (138_700, (1920, 1080), (1968, 2000, 2080), (1083, 1088, 1111), 0, 0, 10);
+    const PANEL_48: Timing = (110_960, (1920, 1080), (1968, 2000, 2080), (1083, 1088, 1111), 0, 0, 10);
+
+    /// A panel the greeter left lit in the mode the monitor is set up in stays lit; another
+    /// mode, a CRTC turned off by the greeter's blanking, no mode, or a CRTC the monitor is not
+    /// bound to has the first commit set the mode.
+    #[test]
+    fn a_panel_stays_lit_only_in_the_mode_it_shows() {
+        assert!(stays_lit(Some(PANEL), true, true, PANEL), "lit in that mode");
+        assert!(!stays_lit(Some(PANEL_48), true, true, PANEL), "lit in another mode");
+        assert!(!stays_lit(Some(PANEL), false, true, PANEL), "blanked");
+        assert!(!stays_lit(None, false, true, PANEL), "no mode");
+        assert!(!stays_lit(Some(PANEL), true, false, PANEL), "bound to another CRTC");
+    }
+
+    fn object<T: From<RawResourceHandle>>(raw: u32) -> T {
+        from_u32(raw).expect("a handle is not zero")
+    }
+
+    /// The laptop: the greeter lit the panel on CRTC 1 with its primary plane, and the output
+    /// drives it; nothing is left, and no commit is made.
+    #[test]
+    fn nothing_is_left_when_the_output_drives_what_the_greeter_lit() {
+        let crtc: crtc::Handle = object(1);
+        let (primary, cursor): (plane::Handle, plane::Handle) = (object(10), object(11));
+        let driven = HashMap::from([(crtc, HashSet::from([primary, cursor]))]);
+        let edp: connector::Handle = object(100);
+        let left = leftover(&[crtc], &driven, &[(edp, crtc)], &[(primary, crtc)]);
+        assert_eq!(left, Leftover::default());
+    }
+
+    /// A monitor the greeter lit on CRTC 2 that no output drives is turned off with its
+    /// connector and its planes; the driven CRTC 1 keeps its own, and an overlay its output
+    /// leaves alone, as on NVIDIA's driver, is turned off.
+    #[test]
+    fn what_no_output_drives_is_turned_off() {
+        let (driven_crtc, dark_crtc): (crtc::Handle, crtc::Handle) = (object(1), object(2));
+        let (primary, overlay, dark_primary, dark_cursor): (
+            plane::Handle,
+            plane::Handle,
+            plane::Handle,
+            plane::Handle,
+        ) = (object(10), object(12), object(20), object(21));
+        let driven = HashMap::from([(driven_crtc, HashSet::from([primary]))]);
+        let (edp, hdmi): (connector::Handle, connector::Handle) = (object(100), object(101));
+        let left = leftover(
+            &[driven_crtc, dark_crtc],
+            &driven,
+            &[(edp, driven_crtc), (hdmi, dark_crtc)],
+            &[
+                (primary, driven_crtc),
+                (overlay, driven_crtc),
+                (dark_primary, dark_crtc),
+                (dark_cursor, dark_crtc),
+            ],
+        );
+        assert_eq!(
+            left,
+            Leftover {
+                crtcs: vec![dark_crtc],
+                connectors: vec![hdmi],
+                planes: vec![overlay, dark_primary, dark_cursor],
+            }
+        );
+    }
+
+    /// A plane its output could use on a driven CRTC but attached to a lit CRTC no output
+    /// drives is turned off with that CRTC: what it is attached to decides, not what could use
+    /// it.
+    #[test]
+    fn a_plane_is_judged_by_the_crtc_it_is_attached_to() {
+        let (driven_crtc, dark_crtc): (crtc::Handle, crtc::Handle) = (object(1), object(2));
+        let shared: plane::Handle = object(10);
+        let driven = HashMap::from([(driven_crtc, HashSet::from([shared]))]);
+        let left = leftover(&[driven_crtc, dark_crtc], &driven, &[], &[(shared, dark_crtc)]);
+        assert_eq!(
+            left,
+            Leftover {
+                crtcs: vec![dark_crtc],
+                connectors: vec![],
+                planes: vec![shared],
+            }
+        );
+    }
+
+    /// A lit CRTC no output drives, with no connector and no plane left on it, is turned off
+    /// alone.
+    #[test]
+    fn a_bare_lit_crtc_is_turned_off() {
+        let crtc: crtc::Handle = object(3);
+        let left = leftover(&[crtc], &HashMap::new(), &[], &[]);
+        assert_eq!(
+            left,
+            Leftover {
+                crtcs: vec![crtc],
+                ..Leftover::default()
+            }
+        );
+    }
+
+    /// The commit that turns off a leftover sets a CRTC inactive with no mode, and takes a
+    /// connector and a plane off any CRTC, a plane off any framebuffer too.
+    #[test]
+    fn a_leftover_is_turned_off_as_smithay_resets_it() {
+        assert_eq!(
+            CRTC_OFF,
+            [(c"ACTIVE", Value::Boolean(false)), (c"MODE_ID", Value::Unknown(0))]
+        );
+        assert_eq!(CONNECTOR_OFF, [(c"CRTC_ID", Value::CRTC(None))]);
+        assert_eq!(
+            PLANE_OFF,
+            [(c"CRTC_ID", Value::CRTC(None)), (c"FB_ID", Value::Framebuffer(None))]
+        );
+    }
+
+    /// KMS's refusal of a monitor, an atomic test or a refused ioctl, has the state reset at
+    /// start; a monitor with no mode, a format the plane lacks, a CRTC already driven or a paused
+    /// session does not, so a monitor no reset helps leaves the lit panel alone (#2007).
+    #[test]
+    fn only_a_refusal_of_kms_resets_the_state() {
+        type Failure =
+            DrmOutputManagerError<std::io::Error, std::io::Error, std::io::Error, std::io::Error>;
+        let crtc: crtc::Handle = object(1);
+        let tested = || DrmError::TestFailed(crtc);
+        assert!(reset_may_fix(&Failure::Drm(tested())), "an atomic test");
+        assert!(reset_may_fix(&Failure::Frame(FrameError::DrmError(tested()))));
+        assert!(reset_may_fix(&Failure::RenderFrame(
+            RenderFrameError::PrepareFrame(FrameError::DrmError(tested()))
+        )));
+        assert!(kernel_refused(&std::io::ErrorKind::InvalidInput.into()), "a refused commit");
+        assert!(
+            !kernel_refused(&std::io::ErrorKind::PermissionDenied.into()),
+            "a paused session"
+        );
+        assert!(!reset_may_fix(&Failure::Drm(DrmError::DeviceInactive)));
+        assert!(!reset_may_fix(&Failure::DuplicateCrtc(crtc)));
+        assert!(!reset_may_fix(&Failure::Frame(FrameError::NoSupportedPlaneFormat)));
+        assert!(!NotSetUp::from("the monitor has no mode").refused);
     }
 
     /// A connector whose `non-desktop` mark cannot be read is neither offered for lease nor set
