@@ -36,6 +36,7 @@ LOCALES = {
 # surface settings-<page>, and what each shows. A page joins with one entry here and its goldens;
 # its AT-SPI check is one line of rig.sh's table.
 SETTINGS_PAGES = {
+    "landing": "SE3: the landing page, which Show(\"\") opens; the sidebar's only golden, compared whole (compare.py)",
     "accessibility": "SE18: the Accessibility page",
     "keyboard": "SE15: the Keyboard page, against the seed of seed_settings (two layouts, one binding of the user's)",
     "keyboard-recording": "SE15: the Keyboard page recording a shortcut, which settings_show.py drives",
