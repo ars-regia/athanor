@@ -89,6 +89,21 @@ SURFACES = {
         "variants": ("light", "dark", "hc-light", "hc-dark"),
         "scales": ("1.0", "1.5"),
     },
+    # doc_settings.md SE15 and SE25: Settings on its Keyboard page, against the seed of
+    # seed_settings (two layouts, one binding of the user's), and the two states of its shortcut
+    # capture, which settings_show.py drives: recording, and the refusal of Super+J.
+    "settings-keyboard": {
+        "variants": ("light", "dark", "hc-light", "hc-dark"),
+        "scales": ("1.0", "1.5"),
+    },
+    "settings-keyboard-recording": {
+        "variants": ("light", "dark", "hc-light", "hc-dark"),
+        "scales": ("1.0", "1.5"),
+    },
+    "settings-keyboard-refused": {
+        "variants": ("light", "dark", "hc-light", "hc-dark"),
+        "scales": ("1.0", "1.5"),
+    },
     # doc_settings.md SE16 and SE25: Settings on its Mouse and Touchpad page, with no input.toml,
     # so every row shows the value the compositor applies.
     "settings-mouse": {

@@ -16,6 +16,7 @@ use crate::look::Look;
 
 pub(crate) mod about;
 pub mod accessibility;
+pub mod keyboard;
 pub mod mouse;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
@@ -84,6 +85,9 @@ pub trait Page {
     fn turn(&mut self, _ctx: &Ctx, _ui: &mut Ui) -> Turn {
         Turn::Unchanged
     }
+    /// The window leaves the page, for another or for the same one shown again: what the page
+    /// keeps for its next draw of the same view goes.
+    fn leave(&mut self) {}
 }
 
 /// A page of this build: its id in the registry (SE4) and how it is made.
@@ -97,6 +101,10 @@ pub const PAGES: &[PageDef] = &[
     PageDef {
         id: "accessibility",
         new: accessibility::new,
+    },
+    PageDef {
+        id: "keyboard",
+        new: keyboard::new,
     },
     PageDef {
         id: "mouse",

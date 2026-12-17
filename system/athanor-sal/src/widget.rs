@@ -2134,8 +2134,13 @@ impl Ui {
     }
 
     /// Scrolls every scroll that holds `id`, the innermost first, until `id` is inside its
-    /// viewport, or its top is when it is taller than the viewport.
-    fn reveal(&mut self, id: WidgetId) {
+    /// viewport, or its top is when it is taller than the viewport. An application calls it
+    /// after [`Ui::layout`], to show a widget that takes no focus, such as a row's note.
+    ///
+    /// # Panics
+    ///
+    /// When `id` names no widget of this `Ui`.
+    pub fn reveal(&mut self, id: WidgetId) {
         let mut at = self.widgets[id].parent;
         while let Some(scroll) = at {
             if let Kind::Scroll { .. } = self.widgets[scroll].kind {

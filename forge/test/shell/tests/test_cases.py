@@ -215,6 +215,24 @@ class MinimalIsNotFloatTest(unittest.TestCase):
                     f"{minimal} draws the same pixels as {float_}",
                 )
 
+    def test_the_keyboard_page_has_its_page_and_its_two_states_in_twenty_four_cases_each(self):
+        for surface in (
+            "settings-keyboard",
+            "settings-keyboard-recording",
+            "settings-keyboard-refused",
+        ):
+            with self.subTest(surface):
+                found = cases.surface_cases(surface)
+                self.assertEqual(len(found), 24, "4 variants, 2 scales, en, de and rtl")
+                self.assertEqual(
+                    {c.variant for c in found}, {"light", "dark", "hc-light", "hc-dark"}
+                )
+                for case in found:
+                    self.assertRegex(
+                        case.tag,
+                        rf"^{surface}-(light|dark|hc-light|hc-dark)-(1\.0|1\.5)-(en|de|rtl)$",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

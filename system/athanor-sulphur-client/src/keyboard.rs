@@ -187,6 +187,13 @@ pub fn write(settings: &XkbLayouts) -> Result<(), WriteError> {
     Store::session().write(settings)
 }
 
+/// The directory of the user's `xkb_config`, the only one `write` changes, which a caller
+/// confined with Landlock must be granted to replace a file in (doc_settings.md SE6); `None`
+/// without a configuration home.
+pub fn dir() -> Option<PathBuf> {
+    cosmic_config::user_dir().map(|user| cosmic_config::component(&user, COMPONENT))
+}
+
 /// What the store says of the layouts' names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Names {
@@ -624,6 +631,13 @@ const TEST_EVDEV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_granted_directory_is_the_one_the_writer_changes() {
+        let written = Store::session().changing;
+        assert!(written.is_some(), "the test runs with a HOME");
+        assert_eq!(dir(), written.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_owned));
+    }
 
     const PRETTY: &str = "(\n    rules: \"\",\n    model: \"pc105\",\n    layout: \"us,it\",\n    variant: \"intl,\",\n    options: Some(\"grp:a,b\"),\n    repeat_delay: 600,\n    repeat_rate: 25,\n)";
 

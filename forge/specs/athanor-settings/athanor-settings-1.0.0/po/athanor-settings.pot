@@ -13,7 +13,7 @@ msgstr ""
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
 #: ../../../../system/athanor-controls/src/labels.rs:11
@@ -85,7 +85,7 @@ msgid "Next track"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:390
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:518
 msgid "Pause"
 msgstr ""
 
@@ -93,11 +93,11 @@ msgstr ""
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:518
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:765
+#: ../../../../system/athanor-controls/src/sal/audio.rs:804
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -268,6 +268,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
+#: src/pages/keyboard.rs:679
 msgid "Keyboard"
 msgstr ""
 
@@ -276,7 +277,7 @@ msgid "keyboard;layout;shortcuts;keys;repeat;input method;input source;num lock;
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:136
-#: src/pages/mouse.rs:368
+#: src/pages/mouse.rs:369
 msgid "Mouse and Touchpad"
 msgstr ""
 
@@ -436,6 +437,46 @@ msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:189
 msgid "blank screen;screen off;suspend;sleep;idle;"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:75
+msgid "Switch input source"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:76
+msgid "Control center"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:77
+msgid "Volume down"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:78
+msgid "Volume up"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:79
+msgid "Mute"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:80
+msgid "Mute the microphone"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:81
+msgid "Brightness down"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:82
+msgid "Brightness up"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:83
+msgid "Keyboard brightness down"
+msgstr ""
+
+#: ../../../../system/athanor-settings-core/src/shortcuts.rs:84
+msgid "Keyboard brightness up"
 msgstr ""
 
 #: src/pages/about.rs:37
@@ -599,7 +640,7 @@ msgstr ""
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:193
+#: src/pages/accessibility.rs:193 src/pages/keyboard.rs:342
 msgid "In milliseconds"
 msgstr ""
 
@@ -640,7 +681,7 @@ msgstr ""
 msgid "Cursor size"
 msgstr ""
 
-#: src/pages/accessibility.rs:282
+#: src/pages/accessibility.rs:282 src/pages/keyboard.rs:290
 msgid "Typing"
 msgstr ""
 
@@ -661,7 +702,7 @@ msgstr ""
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:300
+#: src/pages/accessibility.rs:300 src/pages/keyboard.rs:348
 msgid "Repeat delay"
 msgstr ""
 
@@ -670,13 +711,140 @@ msgstr ""
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:302
+#: src/pages/accessibility.rs:302 src/pages/keyboard.rs:368
 msgid "Repeat rate"
 msgstr ""
 
-#: src/pages/mouse.rs:78
+#: src/pages/keyboard.rs:163 src/pages/keyboard.rs:388 src/pages/mouse.rs:78
 #, rust-format
 msgid "Not saved: {}"
+msgstr ""
+
+#: src/pages/keyboard.rs:229
+msgid "Layouts"
+msgstr ""
+
+#: src/pages/keyboard.rs:235
+#, rust-format
+msgid "The layouts cannot be listed: {}"
+msgstr ""
+
+#: src/pages/keyboard.rs:257
+#, rust-format
+msgid "Layout {}"
+msgstr ""
+
+#: src/pages/keyboard.rs:265 src/pages/keyboard.rs:444
+msgid "Remove"
+msgstr ""
+
+#: src/pages/keyboard.rs:272
+msgid "Choose a layout"
+msgstr ""
+
+#: src/pages/keyboard.rs:280
+msgid "Add a layout"
+msgstr ""
+
+#: src/pages/keyboard.rs:299
+msgid "None"
+msgstr ""
+
+#: src/pages/keyboard.rs:300
+msgid "Right Alt"
+msgstr ""
+
+#: src/pages/keyboard.rs:301
+msgid "Menu"
+msgstr ""
+
+#: src/pages/keyboard.rs:302
+msgid "Right Ctrl"
+msgstr ""
+
+#: src/pages/keyboard.rs:303
+msgid "Right Super"
+msgstr ""
+
+#: src/pages/keyboard.rs:304
+msgid "Caps Lock"
+msgstr ""
+
+#: src/pages/keyboard.rs:305
+msgid "Print Screen"
+msgstr ""
+
+#: src/pages/keyboard.rs:325
+msgid "Press it, then two keys, for a character such as é"
+msgstr ""
+
+#: src/pages/keyboard.rs:331
+msgid "Compose key"
+msgstr ""
+
+#: src/pages/keyboard.rs:362
+msgid "Repeats per second"
+msgstr ""
+
+#: src/pages/keyboard.rs:382
+msgid "Login screen"
+msgstr ""
+
+#: src/pages/keyboard.rs:385
+msgid "Waiting for the system"
+msgstr ""
+
+#: src/pages/keyboard.rs:386
+msgid "Sent to the system"
+msgstr ""
+
+#: src/pages/keyboard.rs:390
+msgid "Use these layouts and options when you sign in"
+msgstr ""
+
+#: src/pages/keyboard.rs:396
+msgid "System keyboard"
+msgstr ""
+
+#: src/pages/keyboard.rs:398
+msgid "Apply"
+msgstr ""
+
+#: src/pages/keyboard.rs:404
+msgid "Shortcuts"
+msgstr ""
+
+#: src/pages/keyboard.rs:413
+#, rust-format
+msgid "The shortcuts cannot be read: {}"
+msgstr ""
+
+#: src/pages/keyboard.rs:437
+msgid "Press the new shortcut"
+msgstr ""
+
+#: src/pages/keyboard.rs:534
+msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
+msgstr ""
+
+#: src/pages/keyboard.rs:536
+#, rust-format
+msgid "{} is not a shortcut"
+msgstr ""
+
+#: src/pages/keyboard.rs:538
+#, rust-format
+msgid "{} is used by {}"
+msgstr ""
+
+#: src/pages/keyboard.rs:580
+#, rust-format
+msgid "{} can be reassigned, not removed"
+msgstr ""
+
+#: src/pages/keyboard.rs:694
+#, rust-format
+msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
 #: src/pages/mouse.rs:147
@@ -843,12 +1011,12 @@ msgstr ""
 msgid "Ignore the touchpad while keys are pressed"
 msgstr ""
 
-#: src/pages/mouse.rs:379
+#: src/pages/mouse.rs:380
 #, rust-format
 msgid "The input settings cannot be read: {}"
 msgstr ""
 
-#: src/window.rs:87 src/window.rs:331
+#: src/window.rs:87 src/window.rs:332
 msgid "Settings"
 msgstr ""
 
@@ -860,14 +1028,14 @@ msgstr ""
 msgid "Pages"
 msgstr ""
 
-#: src/window.rs:334 src/window.rs:335
+#: src/window.rs:335 src/window.rs:336
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:341 src/window.rs:342 src/window.rs:346
+#: src/window.rs:342 src/window.rs:343 src/window.rs:347
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:359
+#: src/window.rs:360
 msgid "Groups"
 msgstr ""

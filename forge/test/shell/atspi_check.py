@@ -104,8 +104,12 @@ WALK_TRIES = 5
 
 def vanished(err):
     """Whether `err` is AT-SPI's answer for a node the application destroyed, as a Sal
-    surface does when it builds a popover again: the tree changed under the walk."""
-    return getattr(err, "domain", None) == "atspi_error" and str(getattr(err, "message", "")).startswith("Unknown object")
+    surface does when it builds a popover again: the tree changed under the walk. The answer
+    is "Unknown object ...", or the node's own object path when AccessKit no longer exports it."""
+    message = str(getattr(err, "message", ""))
+    return getattr(err, "domain", None) == "atspi_error" and (
+        message.startswith("Unknown object") or message.startswith("/org/a11y/atspi/accessible/")
+    )
 
 
 def afresh(read):

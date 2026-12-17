@@ -8,6 +8,7 @@ description = "The logic of Athanor's Settings with no toolkit type: the page re
 
 [dependencies]
 athanor-i18n = { path = "../athanor-i18n" }
+athanor-sulphur-client = { path = "../athanor-sulphur-client", default-features = false }
 
 [lints]
 workspace = true

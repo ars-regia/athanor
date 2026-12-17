@@ -726,28 +726,51 @@ fn on_keys(value: &Value, keys: &str, keycode: Option<&Value>) -> bool {
 /// One the grammar refuses, or on a protected key, is refused and nothing is written; every
 /// other binding, and every other key of the file, is kept.
 pub fn bind(store: &Store, binding: &Table) -> Result<(), Error> {
-    store.update(FILE, |path, table| {
-        let refuse = |reason: String| Error::Refused { path: path.to_owned(), reason };
-        let binding = grammar::binding(binding).map_err(refuse)?;
-        let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default().to_owned();
-        if grammar::protected(&keys, &os13().protected) {
-            return Err(refuse(format!("{keys} is a protected key")));
-        }
-        let list = bindings_mut(path, table)?;
-        list.retain(|other| !on_keys(other, &keys, binding.get("keycode")));
-        list.push(Value::Table(binding));
-        Ok(())
-    })
+    store.update(FILE, |path, table| bind_in(path, table, binding))
 }
 
 /// Removes the user's bindings on `keys` without a key code, so that the default applies.
 pub fn unbind(store: &Store, keys: &str) -> Result<(), Error> {
+    store.update(FILE, |path, table| unbind_in(path, table, keys))
+}
+
+/// Moves an action to new keys in one write: `bind` of `binding`, then the old keys `from` freed,
+/// the user's bindings on them removed as `unbind` removes them or, where `from` is a default's
+/// (`default`), disabled by a binding of `from` to `disable`. Either half refused, nothing is
+/// written, so the file never holds the new keys with the old ones still bound.
+pub fn rebind(store: &Store, binding: &Table, from: &str, default: bool) -> Result<(), Error> {
     store.update(FILE, |path, table| {
-        let keys = grammar::keys(keys)
-            .map_err(|reason| Error::Refused { path: path.to_owned(), reason })?;
-        bindings_mut(path, table)?.retain(|other| !on_keys(other, &keys, None));
-        Ok(())
+        bind_in(path, table, binding)?;
+        if default {
+            let mut off = Table::new();
+            off.insert("keys".to_owned(), Value::String(from.to_owned()));
+            off.insert("action".to_owned(), Value::String("disable".to_owned()));
+            bind_in(path, table, &off)
+        } else {
+            unbind_in(path, table, from)
+        }
     })
+}
+
+/// `bind`'s change to the file's table.
+fn bind_in(path: &Path, table: &mut Table, binding: &Table) -> Result<(), Error> {
+    let refuse = |reason: String| Error::Refused { path: path.to_owned(), reason };
+    let binding = grammar::binding(binding).map_err(refuse)?;
+    let keys = binding.get("keys").and_then(Value::as_str).unwrap_or_default().to_owned();
+    if grammar::protected(&keys, &os13().protected) {
+        return Err(refuse(format!("{keys} is a protected key")));
+    }
+    let list = bindings_mut(path, table)?;
+    list.retain(|other| !on_keys(other, &keys, binding.get("keycode")));
+    list.push(Value::Table(binding));
+    Ok(())
+}
+
+/// `unbind`'s change to the file's table.
+fn unbind_in(path: &Path, table: &mut Table, keys: &str) -> Result<(), Error> {
+    let keys = grammar::keys(keys).map_err(|reason| Error::Refused { path: path.to_owned(), reason })?;
+    bindings_mut(path, table)?.retain(|other| !on_keys(other, &keys, None));
+    Ok(())
 }
 
 /// Sets the command line of the system action `system`, a snake-case name of COSMIC's, or
@@ -1442,6 +1465,42 @@ mod store_tests {
         let file = written(&dir);
         assert_eq!(file["binding"].as_array().map(Vec::len), Some(1));
         assert!(file["system_actions"].as_table().is_some_and(Table::is_empty));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// `rebind` moves an action in one write: the user's old binding goes, a default's old keys
+    /// are disabled, and a refused half writes nothing at all.
+    #[test]
+    fn rebind_moves_an_action_in_one_write() {
+        let dir = scratch("bindings-rebind");
+        let seed = "schema = 1\n[[binding]]\nkeys = \"Super+b\"\naction = \"close\"\n";
+        fs::write(dir.join(FILE), seed).expect("seed");
+        let store = Store::at(dir.clone());
+        rebind(&store, &table("keys = \"Super+n\"\naction = \"close\""), "Super+b", false).expect("the user's");
+        let file = written(&dir);
+        let list = file["binding"].as_array().expect("bindings");
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0]["keys"].as_str(), Some("Super+n"));
+
+        rebind(&store, &table("keys = \"Super+m\"\naction = \"close\""), "Super+q", true).expect("a default's");
+        let file = written(&dir);
+        let list = file["binding"].as_array().expect("bindings");
+        let pairs: Vec<(&str, &str)> = list
+            .iter()
+            .map(|b| (b["keys"].as_str().unwrap_or_default(), b["action"].as_str().unwrap_or_default()))
+            .collect();
+        assert_eq!(pairs, [("Super+n", "close"), ("Super+m", "close"), ("Super+q", "disable")]);
+
+        // The second half refused, a protected key's or keys the grammar does not take: the
+        // file keeps its bytes, the new keys included, which are not bound.
+        let before = fs::read(dir.join(FILE)).expect("read");
+        for (from, default) in [("Super+Escape", true), ("Super+", false)] {
+            assert!(
+                rebind(&store, &table("keys = \"Super+j\"\naction = \"close\""), from, default).is_err(),
+                "{from}"
+            );
+            assert_eq!(fs::read(dir.join(FILE)).expect("read"), before, "{from}");
+        }
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
