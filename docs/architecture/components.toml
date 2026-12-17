@@ -152,7 +152,7 @@ area = "shell"
 status = "specified"
 spec = "doc_bar.md"
 item = "BR1"
-purpose = "The Athanor bar; from the change that moves the session's agents to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), it draws the pairing prompts, registers no agent and draws no password field"
+purpose = "The Athanor bar; from the change that moves the session's agents out of it (doc_session_daemons.md SD24, doc_lock_and_prompts.md LP12, proposed 2026-12-17), it draws the pairing prompts, registers no agent and draws no password field"
 
 [[component]]
 path = "forge/specs/athanor-base-config"
@@ -350,7 +350,7 @@ area = "shell"
 status = "specified"
 spec = "doc_osd.md"
 item = "OD17"
-purpose = "The Athanor on-screen display: the volume, microphone, brightness, airplane, touchpad, media and keyboard layout overlay, the end-of-session dialogs and the outputs' numbers on Sal, and, from the change that moves the session's agents to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), the Bluetooth pairing prompt while the bar does not run (OD20)"
+purpose = "The Athanor on-screen display: the volume, microphone, brightness, airplane, touchpad, media and keyboard layout overlay, the end-of-session dialogs and the outputs' numbers on Sal, and, from the change that moves the session's Bluetooth agent to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), the Bluetooth pairing prompt while the bar does not run (OD20)"
 
 [[component]]
 path = "forge/specs/athanor-switcher"
@@ -377,7 +377,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP11"
-purpose = "The polkit authentication agent, written in Sal, and its guard user unit, enabled by its user preset since cosmic-osd's retirement (LP18 step 5); from the change that moves the session's agents to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), also the password prompt of a NetworkManager secret (doc_lock_and_prompts.md LP12)"
+purpose = "The polkit authentication agent, written in Sal, and its guard user unit, enabled by its user preset since cosmic-osd's retirement (LP18 step 5); from the change that moves it out of the bar (doc_lock_and_prompts.md LP12, proposed 2026-12-17), also the session's NetworkManager secret agent and its password prompt"
 
 [[component]]
 path = "forge/specs/athanor-recovery"
@@ -900,7 +900,7 @@ area = "shell"
 status = "specified"
 spec = "doc_session_daemons.md"
 item = "SD14"
-purpose = "The headless session daemon that replaces cosmic-settings-daemon: battery notices from UPower's warning level and the reset of COSMIC's appearance values; from the change that moves them from the bar (SD24, proposed 2026-12-17), the session's NetworkManager secret agent and BlueZ default agent, with the adapter's Pairable"
+purpose = "The headless session daemon that replaces cosmic-settings-daemon: battery notices from UPower's warning level and the reset of COSMIC's appearance values; from the change that moves it from the bar (SD24, proposed 2026-12-17), the session's BlueZ default agent, with the adapter's Pairable"
 
 [[component]]
 path = "system/athanor-trust-state"
