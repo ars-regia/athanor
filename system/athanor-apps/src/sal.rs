@@ -16,7 +16,7 @@ use gio_unix::DesktopAppInfo;
 use crate::entries::{self, app_name, entry_label, State, FALLBACK_ICON};
 use crate::favorites::Store;
 use crate::i18n::{tr, tr_with};
-use crate::model::{self, Open, Primary};
+use crate::model::{self, Entry, Open, Primary};
 
 /// The size of an entry's icon in the bar.
 pub const ENTRY_ICON: u16 = 24;
@@ -116,16 +116,24 @@ pub fn entry_icon(info: Option<&DesktopAppInfo>) -> String {
         .map_or_else(|| FALLBACK_ICON.to_owned(), |icon| icon.to_string())
 }
 
-/// Whether a row drawn from `before` must be drawn again for `now`: an entry changed, or
-/// what its button shows of the desktop entry, its icon or its name, as when the application
-/// of a pinned entry is installed or its desktop entry edited.
-pub fn redraws(before: &[State], now: &[State]) -> bool {
-    let drawn = |states: &[State]| {
+/// Whether a row drawn from `before` must be drawn again for `now`: an entry changed but for
+/// its windows' titles, or what its button shows of the desktop entry, its icon or its name, as
+/// when the application of a pinned entry is installed or its desktop entry edited. A title
+/// reaches only a button's accessible name and tooltip, which [`Row::relabel`] sets in place.
+pub fn redraws<K: Clone + PartialEq>(
+    before: &[(Entry<K>, Option<DesktopAppInfo>)],
+    now: &[(Entry<K>, Option<DesktopAppInfo>)],
+) -> bool {
+    let drawn = |states: &[(Entry<K>, Option<DesktopAppInfo>)]| {
         states
             .iter()
             .map(|(entry, info)| {
+                let mut untitled = entry.clone();
+                for window in &mut untitled.windows {
+                    window.title.clear();
+                }
                 (
-                    entry.clone(),
+                    untitled,
                     entry_icon(info.as_ref()),
                     app_name(entry, info.as_ref()),
                 )
@@ -174,6 +182,39 @@ impl Row {
 
     pub fn states(&self) -> &[State] {
         &self.states
+    }
+
+    /// Takes `states`, for which [`redraws`] keeps this row, as the row's, and sets the
+    /// accessible name and tooltip of each button whose label they change in place, in `ui`,
+    /// the row's widgets, or nowhere for `None`. False, with nothing changed, when such a
+    /// button shows its label, as one whose icon could not be read: the row is drawn again.
+    pub fn relabel(&mut self, states: &[State], ui: Option<&mut Ui>) -> bool {
+        let label =
+            |(entry, info): &State| entry_label(&app_name(entry, info.as_ref()), &entry.windows);
+        let changed: Vec<(WidgetId, String)> = self
+            .buttons
+            .iter()
+            .zip(&self.states)
+            .zip(states)
+            .filter_map(|((button, old), new)| {
+                let new = label(new);
+                (new != label(old)).then_some((*button, new))
+            })
+            .collect();
+        if let Some(ui) = ui {
+            let shown = changed
+                .iter()
+                .any(|(button, _)| matches!(ui.widget(*button).kind, Kind::Button(_)));
+            if shown {
+                return false;
+            }
+            for (button, label) in &changed {
+                ui.set_accessible_name(*button, Some(label));
+                ui.set_tooltip(*button, Some(label));
+            }
+        }
+        self.states = states.to_vec();
+        true
     }
 
     /// The entry whose button is `widget`.
@@ -437,6 +478,106 @@ mod tests {
         let new_icon: Vec<State> = vec![(entry, info("mail-new", "Mail"))];
         assert!(redraws(&installed, &renamed));
         assert!(redraws(&installed, &new_icon));
+    }
+
+    fn window(id: u32, title: &str) -> Open<u32> {
+        Open {
+            id,
+            app_id: "org.example.Term".to_owned(),
+            title: title.to_owned(),
+            activated: false,
+            minimized: false,
+        }
+    }
+
+    fn term(windows: Vec<Open<u32>>) -> Vec<(Entry<u32>, Option<DesktopAppInfo>)> {
+        let entry = Entry {
+            desktop_id: None,
+            app_id: "org.example.Term".to_owned(),
+            pinned: false,
+            windows,
+        };
+        vec![(entry, None)]
+    }
+
+    #[test]
+    fn a_window_s_new_title_alone_does_not_draw_the_row_again() {
+        let before = term(vec![window(1, "~")]);
+        assert!(!redraws(&before, &term(vec![window(1, "vim")])));
+        assert!(
+            !redraws(&before, &term(vec![window(1, "")])),
+            "an empty title changes the label alone"
+        );
+        let mut focused = window(1, "~");
+        focused.activated = true;
+        assert!(
+            redraws(&before, &term(vec![focused])),
+            "the indicator shows"
+        );
+        assert!(
+            redraws(&before, &term(vec![window(1, "~"), window(2, "~")])),
+            "another window"
+        );
+        assert!(
+            redraws(&before, &term(vec![window(2, "~")])),
+            "another window in its place"
+        );
+    }
+
+    /// A row of the one pinned Mail entry, drawn with `image` as its icon.
+    fn mail_row(ui: &mut Ui, image: Option<Image>) -> (Row, WidgetId, Vec<State>) {
+        let entry = model::Entry {
+            desktop_id: Some("org.example.Mail.desktop".to_owned()),
+            app_id: "org.example.Mail".to_owned(),
+            pinned: true,
+            windows: Vec::new(),
+        };
+        let states: Vec<State> = vec![(entry, info("mail-client", "Mail"))];
+        let parent = ui.add(Ui::ROOT, Kind::Column);
+        let mut icons = Icons::new("Adwaita", Rgba([0, 0, 0, 255]));
+        icons
+            .images
+            .insert(("mail-client".to_owned(), ENTRY_ICON, 1), image);
+        let row = Row::build(ui, parent, &states, &mut icons, ENTRY_ICON, 1, Side::Bottom);
+        let button = ui.widget(parent).children[0];
+        (row, button, states)
+    }
+
+    fn renamed(states: &[State], name: &str) -> Vec<State> {
+        vec![(states[0].0.clone(), info("mail-client", name))]
+    }
+
+    #[test]
+    fn a_relabel_sets_the_name_and_the_tooltip_in_place() {
+        let mut ui = Ui::new("Row", athanor_sal::Theme::default(), false);
+        let image = Image::from_rgba8(1, 1, vec![0, 0, 0, 255]).ok();
+        assert!(image.is_some(), "the fixture is an image");
+        let (mut row, button, states) = mail_row(&mut ui, image);
+        assert!(matches!(ui.widget(button).kind, Kind::IconButton { .. }));
+        let post = renamed(&states, "Post");
+        assert!(row.relabel(&post, Some(&mut ui)));
+        assert_eq!(ui.accessible_name(button), Some("Post"));
+        assert_eq!(ui.tooltip(button), Some("Post"));
+        assert_eq!(
+            menu_title(&row.states()[0]),
+            "Post",
+            "the row takes the states"
+        );
+    }
+
+    #[test]
+    fn a_button_that_shows_its_label_is_not_relabelled_in_place() {
+        let mut ui = Ui::new("Row", athanor_sal::Theme::default(), false);
+        let (mut row, button, states) = mail_row(&mut ui, None);
+        assert!(matches!(ui.widget(button).kind, Kind::Button(_)));
+        assert!(!row.relabel(&renamed(&states, "Post"), Some(&mut ui)));
+        assert_eq!(ui.accessible_name(button), None);
+        assert_eq!(ui.tooltip(button), Some("Mail"));
+        assert_eq!(
+            menu_title(&row.states()[0]),
+            "Mail",
+            "the row keeps its states"
+        );
     }
 
     #[test]
