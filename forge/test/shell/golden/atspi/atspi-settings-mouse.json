@@ -1,0 +1,768 @@
+[
+ {
+  "depth": 0,
+  "role": "application",
+  "name": "athanor-settings",
+  "description": "",
+  "states": [],
+  "value": "",
+  "toolkit": "athanor-sal 0.1.0"
+ },
+ {
+  "depth": 1,
+  "role": "frame",
+  "name": "Settings",
+  "description": "",
+  "states": [
+   "active",
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Settings",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Minimize",
+  "description": "Minimize the window",
+  "states": [
+   "enabled",
+   "focusable",
+   "focused",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Close",
+  "description": "Close the window",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "entry",
+  "name": "Search settings",
+  "description": "",
+  "states": [
+   "editable",
+   "enabled",
+   "focusable",
+   "has-popup",
+   "selectable-text",
+   "sensitive",
+   "showing",
+   "single-line",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "list box",
+  "name": "Pages",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "heading",
+  "name": "Device",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Device",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list item",
+  "name": "Mouse and Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "selected",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Mouse and Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list item",
+  "name": "Accessibility",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Accessibility",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "heading",
+  "name": "System",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "System",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list item",
+  "name": "About",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "About",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Mouse and Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "scroll pane",
+  "name": "",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "panel",
+  "name": "Mouse",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Mouse",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Speed",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "slider",
+  "name": "Speed",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "0.0"
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Acceleration",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Adaptive",
+  "description": "Acceleration",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Primary button",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Left",
+  "description": "Primary button",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Natural scrolling",
+  "description": "Content moves the way the wheel turns",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Content moves the way the wheel turns",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Scroll speed",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Default",
+  "description": "Scroll speed",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Middle click",
+  "description": "Press the left and right buttons together for a middle click",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Press the left and right buttons together for a middle click",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "panel",
+  "name": "Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "On",
+  "description": "Touchpad",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Speed",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "slider",
+  "name": "Speed",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "0.0"
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Tap to click",
+  "description": "Tap the touchpad to click",
+  "states": [
+   "enabled",
+   "focusable",
+   "pressed",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Tap the touchpad to click",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Tap and drag",
+  "description": "Tap, then slide to drag",
+  "states": [
+   "enabled",
+   "focusable",
+   "pressed",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Tap, then slide to drag",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Drag lock",
+  "description": "A drag goes on after the finger lifts, until the next tap",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "A drag goes on after the finger lifts, until the next tap",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Tapping with more fingers",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Two fingers right-click, three middle-click",
+  "description": "Tapping with more fingers",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Click method",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "By number of fingers",
+  "description": "Click method",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Natural scrolling",
+  "description": "Content moves the way the fingers move",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Content moves the way the fingers move",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Scroll method",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Two fingers",
+  "description": "Scroll method",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Disable while typing",
+  "description": "Ignore the touchpad while keys are pressed",
+  "states": [
+   "enabled",
+   "focusable",
+   "pressed",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Ignore the touchpad while keys are pressed",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ }
+]

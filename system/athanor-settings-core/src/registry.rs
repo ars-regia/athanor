@@ -133,7 +133,7 @@ impl Registry {
             page("sound", Device, tr("Sound"), tr("sound;audio;volume;speakers;microphone;headset;output;input;alert;")),
             page("power", Device, tr("Power"), tr("power;battery;charge;energy;profile;suspend;sleep;blank;")),
             page("keyboard", Device, tr("Keyboard"), tr("keyboard;layout;shortcuts;keys;repeat;input method;input source;num lock;")),
-            page("mouse", Device, tr("Mouse and Touchpad"), tr("mouse;touchpad;trackpad;pointer;scrolling;tap;click;tablet;touchscreen;")),
+            page("mouse", Device, tr("Mouse and Touchpad"), tr("mouse;touchpad;trackpad;pointer;scrolling;tap;click;")),
             page("appearance", Personalisation, tr("Appearance"), tr("appearance;theme;dark;light;accent;colour;color;contrast;")),
             page("wallpaper", Personalisation, tr("Wallpaper"), tr("wallpaper;background;picture;")),
             page("desktop", Personalisation, tr("Desktop"), tr("desktop;layout;panel;bar;dock;workspaces;windows;tiling;hot corner;")),

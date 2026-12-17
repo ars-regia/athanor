@@ -1,7 +1,9 @@
 //! The writer of `input.toml` (`doc_own_stack.md` decision 38, SE15, SE16): the one module that
 //! writes the file, through the store's lock and atomic write (`store`). A key and its value
 //! are checked against `KEYS`, the list of Sulphur's README that its reader matches; a key or a
-//! table the list does not name, already in the file, is kept (ADR-0150 point 3).
+//! table the list does not name, already in the file, is kept (ADR-0150 point 3). `read` gives
+//! `[mouse]` and `[touchpad]` back as typed values, with the defaults the compositor applies to
+//! a key the file leaves out.
 
 use crate::store::{self, Error, Store};
 use std::path::Path;
@@ -202,6 +204,191 @@ fn device(
     Ok(())
 }
 
+/// A key's value, typed as [`KEYS`] types it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Setting {
+    /// `true` or `false`.
+    Boolean(bool),
+    /// A number within the key's range.
+    Number(f64),
+    /// One of the strings the key accepts.
+    Choice(&'static str),
+}
+
+impl Setting {
+    /// The boolean, if it is one.
+    pub fn as_bool(self) -> Option<bool> {
+        match self {
+            Setting::Boolean(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The number, if it is one.
+    pub fn as_number(self) -> Option<f64> {
+        match self {
+            Setting::Number(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The choice, if it is one.
+    pub fn as_choice(self) -> Option<&'static str> {
+        match self {
+            Setting::Choice(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The value as [`set`] takes it.
+    pub fn to_toml(self) -> Value {
+        match self {
+            Setting::Boolean(value) => Value::Boolean(value),
+            Setting::Number(value) => Value::Float(value),
+            Setting::Choice(value) => Value::String(value.to_owned()),
+        }
+    }
+}
+
+/// What the compositor applies to a mouse for a key `[mouse]` leaves out: libinput's usual
+/// default. libinput turns middle-button emulation on for some devices without a middle button,
+/// which this list cannot know.
+pub const MOUSE_DEFAULTS: &[(&str, Setting)] = &[
+    ("speed", Setting::Number(0.0)),
+    ("acceleration_profile", Setting::Choice("adaptive")),
+    ("left_handed", Setting::Boolean(false)),
+    ("natural_scroll", Setting::Boolean(false)),
+    ("scroll_factor", Setting::Number(1.0)),
+    ("middle_button_emulation", Setting::Boolean(false)),
+];
+
+/// What the compositor applies to a touchpad for a key `[touchpad]` leaves out: the values
+/// cosmic-comp shipped, which Sulphur's README names (click method by finger count, two-finger
+/// scrolling, tap and tap-and-drag on, drag lock off, SE16), and libinput's usual default for
+/// the rest.
+pub const TOUCHPAD_DEFAULTS: &[(&str, Setting)] = &[
+    ("speed", Setting::Number(0.0)),
+    ("natural_scroll", Setting::Boolean(false)),
+    ("state", Setting::Choice("enabled")),
+    ("tap_to_click", Setting::Boolean(true)),
+    ("tap_drag", Setting::Boolean(true)),
+    ("tap_drag_lock", Setting::Boolean(false)),
+    ("tap_button_map", Setting::Choice("left_right_middle")),
+    ("click_method", Setting::Choice("clickfinger")),
+    ("scroll_method", Setting::Choice("two_finger")),
+    ("disable_while_typing", Setting::Boolean(true)),
+];
+
+/// One section of `input.toml` as stored, each key checked against [`KEYS`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stored {
+    values: Vec<(&'static str, Setting)>,
+    defaults: &'static [(&'static str, Setting)],
+    /// The keys of the section that were not read, each with its reason.
+    pub skipped: Vec<String>,
+}
+
+impl Stored {
+    fn empty(defaults: &'static [(&'static str, Setting)]) -> Stored {
+        Stored {
+            values: Vec::new(),
+            defaults,
+            skipped: Vec::new(),
+        }
+    }
+
+    /// The value the file holds for `key`, if it holds an accepted one.
+    pub fn stored(&self, key: &str) -> Option<Setting> {
+        find(&self.values, key)
+    }
+
+    /// The value the compositor applies for `key`: the stored one, else the default.
+    pub fn value(&self, key: &str) -> Option<Setting> {
+        self.stored(key).or_else(|| find(self.defaults, key))
+    }
+}
+
+fn find(values: &[(&'static str, Setting)], key: &str) -> Option<Setting> {
+    values
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| *value)
+}
+
+/// `[mouse]` and `[touchpad]` of `input.toml`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Input {
+    /// `[mouse]`: every mouse.
+    pub mouse: Stored,
+    /// `[touchpad]`: every touchpad.
+    pub touchpad: Stored,
+}
+
+impl Default for Input {
+    /// No file: every key absent, so every default applies.
+    fn default() -> Input {
+        Input {
+            mouse: Stored::empty(MOUSE_DEFAULTS),
+            touchpad: Stored::empty(TOUCHPAD_DEFAULTS),
+        }
+    }
+}
+
+/// Reads `[mouse]` and `[touchpad]` of `input.toml`, without the lock, as Sulphur reads it. A
+/// key the section does not take, or a value the key does not accept, is skipped alone and
+/// named in `skipped`; a file that is not the store's (`store::Error`) is refused whole.
+pub fn read(store: &Store) -> Result<Input, Error> {
+    let mut input = Input::default();
+    let Some(table) = store.read(FILE)? else {
+        return Ok(input);
+    };
+    for (name, bit, stored) in [
+        ("mouse", MOUSE, &mut input.mouse),
+        ("touchpad", TOUCHPAD, &mut input.touchpad),
+    ] {
+        match table.get(name) {
+            None => {}
+            Some(Value::Table(section)) => {
+                for (key, value) in section {
+                    match typed(key, bit, value) {
+                        Ok((key, setting)) => stored.values.push((key, setting)),
+                        Err(why) => stored.skipped.push(format!("{key}: {why}")),
+                    }
+                }
+            }
+            Some(other) => stored
+                .skipped
+                .push(format!("{name}: a {}, not a table", other.type_str())),
+        }
+    }
+    Ok(input)
+}
+
+/// `value` of `key` in the section `bit`, typed, when the section takes the key and the key
+/// accepts the value.
+fn typed(key: &str, bit: u8, value: &Value) -> Result<(&'static str, Setting), String> {
+    let Some(&(name, _, accepts)) = KEYS
+        .iter()
+        .find(|(name, sections, _)| *name == key && sections & bit != 0)
+    else {
+        return Err("not a key of the section".to_owned());
+    };
+    check(accepts, value)?;
+    let setting = match (accepts, value) {
+        (Accepts::Boolean, Value::Boolean(value)) => Setting::Boolean(*value),
+        (Accepts::Number(..), Value::Float(value)) => Setting::Number(*value),
+        (Accepts::Number(..), Value::Integer(value)) => Setting::Number(*value as f64),
+        (Accepts::OneOf(choices), Value::String(text)) => {
+            match choices.iter().find(|choice| **choice == text.as_str()) {
+                Some(choice) => Setting::Choice(choice),
+                None => return Err("not one of the choices".to_owned()),
+            }
+        }
+        _ => return Err("not a value of the section".to_owned()),
+    };
+    Ok((name, setting))
+}
+
 /// Whether `value` is one `accepts` takes.
 pub(crate) fn check(accepts: Accepts, value: &Value) -> Result<(), String> {
     match (accepts, value) {
@@ -332,6 +519,131 @@ pub(crate) mod tests {
             Value::Array(vec![0.into(), 1.into()])
         );
         fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_missing_file_reads_as_every_key_absent() {
+        let dir = scratch("input-read-none");
+        let input = super::read(&Store::at(dir.clone())).expect("read");
+        assert_eq!(input, Input::default());
+        assert_eq!(input.mouse.stored("speed"), None);
+        assert_eq!(input.touchpad.skipped, Vec::<String>::new());
+        assert_eq!(
+            input.touchpad.value("click_method"),
+            Some(Setting::Choice("clickfinger"))
+        );
+        assert_eq!(input.mouse.value("speed"), Some(Setting::Number(0.0)));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn every_key_of_mouse_and_touchpad_reads_back_typed() {
+        let dir = scratch("input-read-all");
+        fs::write(
+            dir.join(FILE),
+            "schema = 1\n[mouse]\nspeed = -0.5\nacceleration_profile = \"flat\"\n\
+             left_handed = true\nnatural_scroll = true\nscroll_factor = 2\n\
+             middle_button_emulation = true\n\
+             [touchpad]\nspeed = 0.25\nnatural_scroll = true\n\
+             state = \"disabled_on_external_mouse\"\ntap_to_click = false\ntap_drag = false\n\
+             tap_drag_lock = true\ntap_button_map = \"left_middle_right\"\n\
+             click_method = \"button_areas\"\nscroll_method = \"edge\"\n\
+             disable_while_typing = false\n",
+        )
+        .expect("seed");
+        let input = super::read(&Store::at(dir.clone())).expect("read");
+        let mouse = [
+            ("speed", Setting::Number(-0.5)),
+            ("acceleration_profile", Setting::Choice("flat")),
+            ("left_handed", Setting::Boolean(true)),
+            ("natural_scroll", Setting::Boolean(true)),
+            ("scroll_factor", Setting::Number(2.0)),
+            ("middle_button_emulation", Setting::Boolean(true)),
+        ];
+        for (key, value) in mouse {
+            assert_eq!(input.mouse.stored(key), Some(value), "mouse {key}");
+        }
+        let touchpad = [
+            ("speed", Setting::Number(0.25)),
+            ("natural_scroll", Setting::Boolean(true)),
+            ("state", Setting::Choice("disabled_on_external_mouse")),
+            ("tap_to_click", Setting::Boolean(false)),
+            ("tap_drag", Setting::Boolean(false)),
+            ("tap_drag_lock", Setting::Boolean(true)),
+            ("tap_button_map", Setting::Choice("left_middle_right")),
+            ("click_method", Setting::Choice("button_areas")),
+            ("scroll_method", Setting::Choice("edge")),
+            ("disable_while_typing", Setting::Boolean(false)),
+        ];
+        for (key, value) in touchpad {
+            assert_eq!(input.touchpad.stored(key), Some(value), "touchpad {key}");
+        }
+        assert!(input.mouse.skipped.is_empty() && input.touchpad.skipped.is_empty());
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_key_out_of_the_list_is_skipped_and_the_rest_still_read() {
+        let dir = scratch("input-read-skip");
+        fs::write(
+            dir.join(FILE),
+            "schema = 1\n[mouse]\nspeed = 3.0\nleft_handed = \"yes\"\nwheel_tilt = 3\n\
+             natural_scroll = true\nstate = \"enabled\"\n\
+             [touchpad]\nclick_method = \"pressure\"\ntap_to_click = false\n",
+        )
+        .expect("seed");
+        let input = super::read(&Store::at(dir.clone())).expect("read");
+        assert_eq!(
+            input.mouse.stored("natural_scroll"),
+            Some(Setting::Boolean(true))
+        );
+        assert_eq!(
+            input.touchpad.stored("tap_to_click"),
+            Some(Setting::Boolean(false))
+        );
+        for key in ["speed", "left_handed", "wheel_tilt", "state"] {
+            assert_eq!(input.mouse.stored(key), None, "{key}");
+            assert!(
+                input.mouse.skipped.iter().any(|why| why.starts_with(key)),
+                "{key}: {:?}",
+                input.mouse.skipped
+            );
+        }
+        assert_eq!(input.mouse.value("speed"), Some(Setting::Number(0.0)));
+        assert_eq!(input.touchpad.stored("click_method"), None);
+        assert_eq!(input.touchpad.skipped.len(), 1);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let dir = scratch("input-read-newer");
+        fs::write(dir.join(FILE), "schema = 2\n[mouse]\nspeed = 0.1\n").expect("seed");
+        let read = super::read(&Store::at(dir.clone()));
+        assert!(matches!(read, Err(Error::Newer { .. })), "{read:?}");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// Every key of `[mouse]` and `[touchpad]` has a default the key accepts, and no other key.
+    #[test]
+    fn the_defaults_are_the_sections_keys() {
+        for (bit, defaults) in [(MOUSE, MOUSE_DEFAULTS), (TOUCHPAD, TOUCHPAD_DEFAULTS)] {
+            let keys: BTreeSet<&str> = KEYS
+                .iter()
+                .filter(|(_, sections, _)| sections & bit != 0)
+                .map(|(key, _, _)| *key)
+                .collect();
+            let defaulted: BTreeSet<&str> = defaults.iter().map(|(key, _)| *key).collect();
+            assert_eq!(keys, defaulted, "section {bit}");
+            for (key, value) in defaults {
+                let accepts = KEYS
+                    .iter()
+                    .find(|(name, _, _)| name == key)
+                    .map(|(_, _, accepts)| *accepts)
+                    .expect("a key");
+                check(accepts, &value.to_toml()).expect(key);
+            }
+        }
     }
 
     /// The README's table of the two files' keys, as (key, where) to the cell of the values.
