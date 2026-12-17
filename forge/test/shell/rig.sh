@@ -50,7 +50,7 @@
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit, and checks that a client run as athanor-lock's line keeps the session lock only when it turns non-dumpable after connecting (D42; run build-compositor first)
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
 #   rig.sh bar-preview      one capture of the bar per factory layout, for the eye
-#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|switcher|control-center|settings-accessibility|settings-mouse|toolkit-chooser|gallery>   every interactive widget has a role and a name
+#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|switcher|control-center|settings-accessibility|settings-keyboard|settings-keyboard-recording|settings-keyboard-refused|settings-mouse|toolkit-chooser|gallery>   every interactive widget has a role and a name
 #   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|dock|launcher|library|switcher|control-center> it   the same in Italian, with the shipped catalog
 #                           (library: RIG_COMPOSITOR=athanor only, after build-library and build-compositor; switcher: nested under athanor-sulphur, after build-switcher, build-compositor and build-compositor-client)
 #                           greeter-sessions: the greeter with the own compositor's session script installed, so with its session menu (doc_session.md SN14)
@@ -84,7 +84,7 @@
 #                           RIG_COMPOSITOR=athanor runs them under athanor-sulphur, the launcher as its unit (run build-compositor first)
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail (RIG_COMPOSITOR=athanor: as launcher-e2e)
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
-#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-accessibility|settings-mouse (run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
+#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-accessibility|settings-keyboard|settings-keyboard-recording|settings-keyboard-refused|settings-mouse (run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   RIG_COMPOSITOR=athanor only: every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
@@ -817,12 +817,13 @@ capture_control_center() { # capture_control_center <surface>
     done < <(python3 -B "$rig/cases.py" "$1")
 }
 
-# The seed of a Settings case: the keyboard record, so the Accessibility page shows a known
-# repeat (doc_settings.md SE18), set after atspi_variant, which writes the seed's appearance.
+# The seed of a Settings case, the configuration tree settings-seed/: the keyboard record, so the
+# Accessibility page shows a known repeat (doc_settings.md SE18) and the Keyboard page two layouts
+# (SE15), and a binding of the user's, which the Keyboard page lists first; set after
+# atspi_variant, which writes the seed's appearance. A tree copied whole, so that only the
+# compositor client's code names the preference store (ADR-0150).
 seed_settings() { # seed_settings <dir>
-    mkdir -p "$1/cosmic/com.system76.CosmicComp/v1"
-    printf '(rules: "", model: "pc105", layout: "us", variant: "", options: None, repeat_delay: 600, repeat_rate: 25)' \
-        > "$1/cosmic/com.system76.CosmicComp/v1/xkb_config"
+    cp -R "$rig/settings-seed/." "$1/"
 }
 
 # doc_settings.md SE18 and SE25: Settings on a page, opened by Show as the bar and the shell open
@@ -830,7 +831,16 @@ seed_settings() { # seed_settings <dir>
 # under athanor-sulphur, run as its unit. Its window is at least 860x560, which a 1280x800 output
 # at 1.5 does not hold: the scenes are 1920x1080.
 capture_settings() { # capture_settings <surface>
-    local page=${1#settings-}
+    # settings-keyboard-recording and -refused are the Keyboard page after a step of settings_show.py.
+    # The step drives the page through AT-SPI, and Sal exports its tree only once a screen reader
+    # sets IsEnabled, as the atspi cases do.
+    local page=${1#settings-} step=() client="exec python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit"
+    case "$page" in
+    keyboard-*)
+        step=(--do "${page#keyboard-}") page=keyboard
+        client="busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true && $client"
+        ;;
+    esac
     in_rig "$(rig_image)" bash -c '
         set -euo pipefail
         mkdir -p /out/locale/settings
@@ -848,9 +858,9 @@ capture_settings() { # capture_settings <surface>
         fi
         RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE="$locale" RIG_SETTLE=4 \
             RIG_CONFIG_SEED="/out/seed-$tag" "${override[@]}" \
-            RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py $page" \
+            RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py $page ${step[*]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
-            python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit
+            bash -c "$client"
         RIG_COMPOSITOR=athanor surface_not_closed surface "$1" "$tag"
     done < <(python3 -B "$rig/cases.py" "$1")
 }
@@ -897,7 +907,7 @@ capture_surface() { # capture_surface <surface>: every case of it, its tags appe
     launcher) capture_launcher ;;
     library) capture_library ;;
     polkit-agent) capture_polkit_agent ;;
-    settings-accessibility | settings-mouse) capture_settings "$1" ;;
+    settings-accessibility | settings-keyboard | settings-keyboard-recording | settings-keyboard-refused | settings-mouse) capture_settings "$1" ;;
 
     lock) capture_lock ;;
     control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) capture_control_center "$1" ;;
@@ -1661,6 +1671,7 @@ atspi)
             [switcher]="athanor-switcher Selettore delle finestre"
             [polkit-agent]="athanor-polkit-agent Autenticazione richiesta"
             [settings-accessibility]="athanor-settings Tasti permanenti"
+            [settings-keyboard]="athanor-settings Tasto Compose"
             [settings-mouse]="athanor-settings Tocca per fare clic"
             [lock]="athanor-lock Sospendi"
             [control-center]="athanor-control-center Centro di controllo")
@@ -1910,24 +1921,29 @@ atspi)
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-polkit-agent${3:+-$3}.json" "/out/atspi-polkit-agent${3:+-$3}.json"
         ;;
-    settings-accessibility | settings-mouse)
+    settings-accessibility | settings-keyboard | settings-keyboard-recording | settings-keyboard-refused | settings-mouse)
         # doc_settings.md SE25: Settings opened on a page by Show (settings_show.py), with at
         # least the page's interactive widgets. Accessibility (SE18, doc_accessibility.md AX2):
-        # 15, the search, ten switches, the text and cursor sizes and the two delays. Mouse and
-        # Touchpad (SE16): 17, the search, six mouse rows and ten touchpad rows. Sal's alone: copy
-        # <out>/atspi-<surface>[-it].json into golden/atspi/ to record it again.
+        # 15, the search, ten switches, the text and cursor sizes and the two delays. Keyboard
+        # (SE15): 158, the search, the layouts, the compose key, the two repeat
+        # sliders, the system keyboard and the shortcuts; its recording and refused states are
+        # English only. Mouse and Touchpad (SE16): 17, the search, six mouse rows and ten touchpad
+        # rows. Sal's alone: copy <out>/atspi-<surface>[-it].json into golden/atspi/ to
+        # record it again.
         export RIG_COMPOSITOR=athanor
         require athanor-settings build-settings
         require athanor-sulphur build-compositor
-        page=${2#settings-}
+        page=${2#settings-} step=()
         case "$page" in
         accessibility) least=15 english="Sticky keys" ;;
+        keyboard) least=158 english="Compose key" ;;
+        keyboard-*) least=158 english="Compose key" step=(--do "${page#keyboard-}") page=keyboard ;;
         mouse) least=17 english="Tap to click" ;;
         esac
         seed_settings "$out/seed-atspi-settings"
         in_rig "$(rig_image)" env "${lang[@]}" RIG_SETTLE=4 RIG_CONFIG_SEED=/out/seed-atspi-settings \
             ATSPI_REQUIRED_NAME="${required:-$english}" ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
-            RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py $page -- python3 /repo/forge/test/shell/atspi_check.py athanor-settings $least" \
+            RIG_HOLD="python3 /repo/forge/test/shell/settings_show.py $page ${step[*]} -- python3 /repo/forge/test/shell/atspi_check.py athanor-settings $least" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 1.0 "atspi-$2" -- \
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --client athanor-settings --unit"
         surface_not_closed atspi "$2" "atspi-$2"

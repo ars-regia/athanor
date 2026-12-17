@@ -1,0 +1,6 @@
+schema = 1
+
+[[binding]]
+keys = "Super+t"
+action = "spawn"
+command = "foot"

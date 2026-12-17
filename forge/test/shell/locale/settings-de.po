@@ -20,6 +20,9 @@ msgstr "Seiten"
 msgid "System"
 msgstr "System"
 
+msgid "Device"
+msgstr "Gerät"
+
 msgid "Accessibility"
 msgstr "Barrierefreiheit"
 
@@ -137,11 +140,134 @@ msgstr "{} ms"
 msgid "{} per second"
 msgstr "{} pro Sekunde"
 
+msgid "Keyboard"
+msgstr "Tastatur"
+
+msgid "Switch input source"
+msgstr "Eingabequelle wechseln"
+
+msgid "Control center"
+msgstr "Kontrollzentrum"
+
+msgid "Volume down"
+msgstr "Leiser"
+
+msgid "Volume up"
+msgstr "Lauter"
+
+msgid "Mute"
+msgstr "Stummschalten"
+
+msgid "Mute the microphone"
+msgstr "Mikrofon stummschalten"
+
+msgid "Brightness down"
+msgstr "Dunkler"
+
+msgid "Brightness up"
+msgstr "Heller"
+
+msgid "Keyboard brightness down"
+msgstr "Tastaturhelligkeit verringern"
+
+msgid "Keyboard brightness up"
+msgstr "Tastaturhelligkeit erhöhen"
+
 msgid "Mouse and Touchpad"
 msgstr "Maus und Touchpad"
 
 msgid "Not saved: {}"
 msgstr "Nicht gespeichert: {}"
+
+msgid "Layouts"
+msgstr "Layouts"
+
+msgid "The layouts cannot be listed: {}"
+msgstr "Die Layouts können nicht aufgelistet werden: {}"
+
+msgid "Layout {}"
+msgstr "Layout {}"
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "Choose a layout"
+msgstr "Layout wählen"
+
+msgid "Add a layout"
+msgstr "Layout hinzufügen"
+
+msgid "None"
+msgstr "Keine"
+
+msgid "Right Alt"
+msgstr "Alt rechts"
+
+msgid "Menu"
+msgstr "Menü"
+
+msgid "Right Ctrl"
+msgstr "Strg rechts"
+
+msgid "Right Super"
+msgstr "Super rechts"
+
+msgid "Caps Lock"
+msgstr "Feststelltaste"
+
+msgid "Print Screen"
+msgstr "Druck"
+
+msgid "Compose key"
+msgstr "Compose-Taste"
+
+msgid "Press it, then two keys, for a character such as é"
+msgstr "Drücken, dann zwei Tasten, für ein Zeichen wie é"
+
+msgid "Repeats per second"
+msgstr "Wiederholungen pro Sekunde"
+
+msgid "Login screen"
+msgstr "Anmeldebildschirm"
+
+msgid "Use these layouts and options when you sign in"
+msgstr "Diese Layouts und Optionen bei der Anmeldung verwenden"
+
+msgid "Waiting for the system"
+msgstr "Warten auf das System"
+
+msgid "Sent to the system"
+msgstr "An das System gesendet"
+
+msgid "Apply"
+msgstr "Anwenden"
+
+msgid "System keyboard"
+msgstr "Systemtastatur"
+
+msgid "Shortcuts"
+msgstr "Tastenkürzel"
+
+msgid "The shortcuts cannot be read: {}"
+msgstr "Die Tastenkürzel können nicht gelesen werden: {}"
+
+msgid "Press the new shortcut"
+msgstr "Neues Tastenkürzel drücken"
+
+msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
+msgstr "Ein Tastenkürzel braucht eine Taste neben Super, Strg, Alt oder Umschalt"
+
+msgid "{} is not a shortcut"
+msgstr "{} ist kein Tastenkürzel"
+
+msgid "{} is used by {}"
+msgstr "{} wird von {} verwendet"
+
+msgid "{} can be reassigned, not removed"
+msgstr "{} kann neu belegt, aber nicht entfernt werden"
+
+msgid "The keyboard settings cannot be read: {}"
+msgstr "Die Tastatureinstellungen können nicht gelesen werden: {}"
 
 msgid "Speed"
 msgstr "Geschwindigkeit"

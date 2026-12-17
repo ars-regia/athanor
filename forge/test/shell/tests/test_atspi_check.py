@@ -306,5 +306,22 @@ class CollectTest(unittest.TestCase):
             check.collect(self.app(check.WALK_TRIES), lambda node: node.get_role_name() == "button")
 
 
+
+class VanishedTest(unittest.TestCase):
+    def test_the_answers_for_a_destroyed_node_are_known(self):
+        self.assertTrue(check.vanished(Vanished()))
+        gone = Vanished()
+        gone.message = "/org/a11y/atspi/accessible/0/618970683725476790993420288"
+        self.assertTrue(check.vanished(gone))
+
+    def test_another_error_is_not(self):
+        other = Vanished()
+        other.message = "The method timed out"
+        self.assertFalse(check.vanished(other))
+        other = Vanished()
+        other.domain = "g-dbus-error-quark"
+        self.assertFalse(check.vanished(other))
+
+
 if __name__ == "__main__":
     unittest.main()

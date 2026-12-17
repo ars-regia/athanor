@@ -261,6 +261,7 @@ impl Settings {
     /// Shows `target` and writes it as the current target (SE5), once its page has drawn: a
     /// page that aborts while it draws is not reopened at every restart.
     fn navigate(&mut self, ui: &mut Ui, target: Target) {
+        self.on_page(|page, _| page.leave());
         self.current = target;
         self.draw_page(ui);
         if let Some(dir) = &self.state_dir {
@@ -666,6 +667,7 @@ mod tests {
                 .map(|(_, t)| *t)
                 .collect::<Vec<_>>(),
             vec![
+                Target::Page("keyboard"),
                 Target::Page("mouse"),
                 Target::Page("accessibility"),
                 Target::Page("about")
@@ -681,13 +683,18 @@ mod tests {
             settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
             vec![Target::Page("accessibility")]
         );
+        settings.fill_nav(&mut ui, "shortcuts");
+        assert_eq!(
+            settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            vec![Target::Page("keyboard")]
+        );
         settings.fill_nav(&mut ui, "touchpad");
         assert_eq!(
             settings.nav_rows.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
             vec![Target::Page("mouse")]
         );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 3);
+        assert_eq!(settings.nav_rows.len(), 4);
     }
 
     #[test]

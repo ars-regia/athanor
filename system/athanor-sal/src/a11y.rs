@@ -155,13 +155,23 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             node.add_action(Action::Click);
             node
         }
-        // A shortcut capture keeps its label while it records: its prompt is announced.
         Kind::Button(label)
         | Kind::IconButton { label, .. }
-        | Kind::LabelledButton { label, .. }
-        | Kind::Shortcut(crate::shortcut::ShortcutCapture { label, .. }) => {
+        | Kind::LabelledButton { label, .. } => {
             let mut node = Node::new(Role::Button);
             node.set_label(label.as_str());
+            node.add_action(Action::Click);
+            node
+        }
+        // A shortcut capture is named by what it shows: its prompt while it records, which it
+        // also announces as it starts, and its label once it stops or is cancelled.
+        Kind::Shortcut(capture) => {
+            let mut node = Node::new(Role::Button);
+            let shown = match capture.recording {
+                Some(_) => &capture.prompt,
+                None => &capture.label,
+            };
+            node.set_label(shown.as_str());
             node.add_action(Action::Click);
             node
         }
