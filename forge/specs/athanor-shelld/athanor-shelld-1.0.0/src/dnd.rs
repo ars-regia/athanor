@@ -8,7 +8,9 @@
 //! The manual state lives in the state directory (NC3), written through a temporary file and a
 //! rename: `do-not-disturb` holding `on` (as before NC6) or `until=<UTC seconds>`, and a held off
 //! as `do-not-disturb-held-off`, one source per line, so that a daemon of before NC6, which reads
-//! any file named `do-not-disturb` as on, never reads a held off as on. Nothing here reads a clock:
+//! any file named `do-not-disturb` as on, never reads a held off as on. The schedule's line also
+//! holds when the window it was held in ends, `schedule until=<UTC seconds>`, so that a hold never
+//! reaches into the next window across a restart or a long suspend. Nothing here reads a clock:
 //! the caller passes the time, in the local time zone.
 
 use std::collections::BTreeSet;
@@ -16,6 +18,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use jiff::civil::Time;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use crate::rules::{Global, Schedule};
@@ -108,6 +111,16 @@ pub enum Refused {
     Io(io::Error),
 }
 
+/// A manual off held against the sources active when it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    /// The sources it is held against.
+    sources: BTreeSet<Source>,
+    /// When the schedule's window it was held in ends; the hold ends then even when a later
+    /// window is active by the time it is evaluated again.
+    ends: Option<Timestamp>,
+}
+
 /// The do-not-disturb state and its files.
 #[derive(Debug)]
 pub struct Dnd {
@@ -115,8 +128,8 @@ pub struct Dnd {
     dir: PathBuf,
     /// The switch.
     manual: Manual,
-    /// The sources a manual off is held against, when one is.
-    held: Option<BTreeSet<Source>>,
+    /// The manual off held, when one is.
+    held: Option<Held>,
     /// What the bar last reported.
     fullscreen: Fullscreen,
     /// Whether the bar reported since the start: until then a held off counts the fullscreen
@@ -134,7 +147,8 @@ impl Dnd {
     /// `until` that does not parse or one more than [`UNTIL_BOUND`] ahead, or a file that cannot
     /// be read, on with no end, with one journal line at warning. Without the switch on, a
     /// `do-not-disturb-held-off` is a held off against the sources it names, an unknown name
-    /// skipped with one journal line. Nothing is in effect until [`Dnd::evaluate`].
+    /// skipped with one journal line; one whose window has ended by `now` is removed. Nothing is
+    /// in effect until [`Dnd::evaluate`].
     #[must_use]
     pub fn load(dir: PathBuf, now: Timestamp) -> Dnd {
         let manual = match read(&dir.join(FILE)) {
@@ -146,7 +160,15 @@ impl Dnd {
             }
         };
         let held = match (manual, read(&dir.join(HELD_FILE))) {
-            (Manual::Off, Ok(Some(text))) => Some(held_of(&text)),
+            (Manual::Off, Ok(Some(text))) => {
+                let held = held_of(&text);
+                if held.ends.is_some_and(|ends| ends <= now) {
+                    remove(&dir.join(HELD_FILE));
+                    None
+                } else {
+                    Some(held)
+                }
+            }
             (Manual::Off, Err(err)) => {
                 tracing::warn!(error = %err, "the held do-not-disturb off cannot be read: not held");
                 None
@@ -225,7 +247,8 @@ impl Dnd {
     /// be evaluated again: the manual `until`, the schedule's next edge, or [`IDLE`] from now.
     ///
     /// An `until` that has passed turns the switch off and removes its file; a held off whose
-    /// sources are no longer the active ones ends, and its file is removed. A removal that fails
+    /// sources are no longer the active ones, or whose window has ended, ends, and its file is
+    /// removed. A removal that fails
     /// is logged: the state in memory changes all the same, and a start removes an expired
     /// `until` again. A change of the unavailable sources is logged, one line each.
     pub fn evaluate(&mut self, global: &Global, now: &ZonedDateTime) -> Timestamp {
@@ -239,11 +262,11 @@ impl Dnd {
             let mut seen = active.clone();
             if !self.reported {
                 seen.remove(&Source::Fullscreen);
-                if held.contains(&Source::Fullscreen) {
+                if held.sources.contains(&Source::Fullscreen) {
                     seen.insert(Source::Fullscreen);
                 }
             }
-            if seen != *held {
+            if seen != held.sources || held.ends.is_some_and(|ends| at >= ends) {
                 self.held = None;
                 remove(&self.dir.join(HELD_FILE));
             }
@@ -255,12 +278,13 @@ impl Dnd {
         };
         self.publish_unavailable(global);
         let until = self.until().filter(|until| *until > at);
+        let ends = self.held.as_ref().and_then(|held| held.ends);
         let edge = global
             .schedule
             .on
-            .then(|| next_edge(&global.schedule, now))
+            .then(|| next_at(&[global.schedule.from, global.schedule.to], now))
             .flatten();
-        [until, edge]
+        [until, ends, edge]
             .into_iter()
             .flatten()
             .min()
@@ -316,15 +340,27 @@ impl Dnd {
             remove(&self.dir.join(HELD_FILE));
             self.held = None;
         } else {
+            let ends = active
+                .contains(&Source::Schedule)
+                .then(|| next_at(&[global.schedule.to], now))
+                .flatten();
             let names: String = active
                 .iter()
-                .map(|source| format!("{}\n", source.name()))
+                .map(|source| match (source, ends) {
+                    (Source::Schedule, Some(ends)) => {
+                        format!("{} until={}\n", source.name(), ends.as_second())
+                    }
+                    _ => format!("{}\n", source.name()),
+                })
                 .collect();
             // The held off first: a failure between the two leaves both files, read as on, the
             // state in memory still.
             athanor_layout::atomic::write_atomically(&self.dir.join(HELD_FILE), &names)?;
             remove_existing(&self.dir.join(FILE))?;
-            self.held = Some(active);
+            self.held = Some(Held {
+                sources: active,
+                ends,
+            });
         }
         self.manual = Manual::Off;
         Ok(())
@@ -386,22 +422,38 @@ fn manual_of(dir: &Path, text: &str, now: Timestamp) -> Manual {
     }
 }
 
-/// The sources the held off's `text` names, one per line.
-fn held_of(text: &str) -> BTreeSet<Source> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .filter_map(|line| {
-            let source = Source::ALL.into_iter().find(|s| s.name() == line);
-            if source.is_none() {
-                tracing::warn!(
-                    line,
-                    "an unknown source in the held do-not-disturb off is skipped"
-                );
+/// The held off `text` records: one source per line, the schedule's with `until=<UTC seconds>`,
+/// when its window ends. An unknown line is skipped with one journal line.
+fn held_of(text: &str) -> Held {
+    let mut held = Held {
+        sources: BTreeSet::new(),
+        ends: None,
+    };
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let (name, until) = match line.split_once(' ') {
+            Some((name, rest)) => (name, Some(rest)),
+            None => (line, None),
+        };
+        let source = Source::ALL.into_iter().find(|s| s.name() == name);
+        let ends = until
+            .and_then(|rest| rest.strip_prefix("until="))
+            .and_then(|seconds| seconds.parse::<i64>().ok())
+            .and_then(|seconds| Timestamp::from_second(seconds).ok());
+        match (source, until, ends) {
+            (Some(source), None, _) => {
+                held.sources.insert(source);
             }
-            source
-        })
-        .collect()
+            (Some(Source::Schedule), Some(_), Some(ends)) => {
+                held.sources.insert(Source::Schedule);
+                held.ends = Some(ends);
+            }
+            _ => tracing::warn!(
+                line,
+                "an unknown line in the held do-not-disturb off is skipped"
+            ),
+        }
+    }
+    held
 }
 
 /// The first [`READ_BYTES`] of `path` as text; `Ok(None)` when it does not exist.
@@ -443,16 +495,16 @@ pub fn in_window(schedule: &Schedule, now: &ZonedDateTime) -> bool {
         || (schedule.days.has(day.previous()) && time < schedule.to)
 }
 
-/// The first instant after `now` at which the local time is the schedule's `from` or `to`,
-/// today or tomorrow. An edge on a day not chosen is returned too: evaluating there changes
-/// nothing.
-fn next_edge(schedule: &Schedule, now: &ZonedDateTime) -> Option<Timestamp> {
+/// The first instant after `now` at which the local time is one of `times`, today or tomorrow:
+/// the schedule's next edge, or with its `to` alone the end of the window `now` is in. An edge
+/// on a day not chosen is returned too: evaluating there changes nothing.
+fn next_at(times: &[Time], now: &ZonedDateTime) -> Option<Timestamp> {
     let today = now.date();
     let at = now.timestamp();
     [Some(today), today.tomorrow().ok()]
         .into_iter()
         .flatten()
-        .flat_map(|date| [schedule.from, schedule.to].map(|time| date.to_datetime(time)))
+        .flat_map(|date| times.iter().map(move |time| date.to_datetime(*time)))
         .filter_map(|local| local.to_zoned_datetime(now.time_zone().clone()).ok())
         .map(|zoned| zoned.timestamp())
         .filter(|edge| *edge > at)
@@ -563,7 +615,7 @@ mod tests {
         assert!(!dnd.on());
         assert_eq!(
             fs::read_to_string(dir.0.join(HELD_FILE)).expect("held"),
-            "schedule\n"
+            format!("schedule until={}\n", at(15, 7, 0, &tz).timestamp().as_second())
         );
         assert!(!dir.0.join(FILE).exists());
         dnd.evaluate(&global, &at(15, 3, 0, &tz));
@@ -573,6 +625,43 @@ mod tests {
         assert!(!dir.0.join(HELD_FILE).exists(), "the hold ended at 07:00");
         dnd.evaluate(&global, &at(15, 22, 0, &tz));
         assert_eq!(dnd.reason(), Some(Reason::Auto(Source::Schedule)));
+    }
+
+    /// A manual off held in Monday night's window ends with that window, even when nothing
+    /// evaluates it before Tuesday night's: across a restart, and across a suspend.
+    #[test]
+    fn a_held_off_never_reaches_into_the_next_window() {
+        let tz = utc();
+        let global = night(EVERY_DAY);
+        let held_at = |name: &str| {
+            let dir = Scratch::new(name);
+            let mut dnd = Dnd::load(dir.0.clone(), at(14, 23, 0, &tz).timestamp());
+            dnd.evaluate(&global, &at(14, 23, 0, &tz));
+            dnd.set(false, &global, &at(14, 23, 0, &tz)).expect("off");
+            assert_eq!(
+                dnd.evaluate(&global, &at(14, 23, 0, &tz)),
+                at(15, 7, 0, &tz).timestamp(),
+                "due again when the window ends"
+            );
+            assert!(!dnd.on());
+            (dir, dnd)
+        };
+        // Shut down at 23:00 on Monday, started at 22:30 on Tuesday.
+        let (dir, _) = held_at("held-restart");
+        let mut started = Dnd::load(dir.0.clone(), at(15, 22, 30, &tz).timestamp());
+        assert!(!dir.0.join(HELD_FILE).exists(), "removed at start");
+        started.evaluate(&global, &at(15, 22, 30, &tz));
+        assert_eq!(started.reason(), Some(Reason::Auto(Source::Schedule)));
+        // Suspended at 23:00 on Monday, resumed at 22:30 on Tuesday.
+        let (dir, mut resumed) = held_at("held-suspend");
+        resumed.evaluate(&global, &at(15, 22, 30, &tz));
+        assert_eq!(resumed.reason(), Some(Reason::Auto(Source::Schedule)));
+        assert!(!dir.0.join(HELD_FILE).exists());
+        // Started within the same night, the hold stays.
+        let (dir, _) = held_at("held-same-night");
+        let mut again = Dnd::load(dir.0.clone(), at(15, 2, 0, &tz).timestamp());
+        again.evaluate(&global, &at(15, 2, 0, &tz));
+        assert!(!again.on());
     }
 
     /// NC6's second example: turned off during a fullscreen video, it stays off until the video
@@ -746,10 +835,13 @@ mod tests {
         assert_eq!(load("garbage").manual, Manual::On(None));
         assert_eq!(load("").manual, Manual::On(None));
         fs::remove_file(dir.0.join(FILE)).expect("rm");
-        fs::write(dir.0.join(HELD_FILE), "fullscreen\nwhat\n").expect("write");
+        fs::write(dir.0.join(HELD_FILE), "fullscreen\nwhat\nschedule until=soon\n").expect("write");
         let held = Dnd::load(dir.0.clone(), now);
         assert_eq!(held.manual, Manual::Off);
-        assert_eq!(held.held, Some(BTreeSet::from([Source::Fullscreen])));
+        assert_eq!(
+            held.held.map(|held| held.sources),
+            Some(BTreeSet::from([Source::Fullscreen]))
+        );
     }
 
     /// NC5 and NC6 together: whichever source turned do not disturb on, it ends a popup the
