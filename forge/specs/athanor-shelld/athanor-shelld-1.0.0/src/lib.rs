@@ -11,7 +11,7 @@ pub mod clock;
 /// directory (NC6).
 pub mod dnd;
 /// A descriptor the runtime waits on, registered with its reactor.
-pub mod fd;
+mod fd;
 /// The hints of `Notify` the daemon reads, decoded without storing the rest.
 pub mod hints;
 /// `app_icon` and `image-path`: an icon name or a local file, never a remote URL.
