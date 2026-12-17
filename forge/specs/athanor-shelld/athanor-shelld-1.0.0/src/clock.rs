@@ -95,8 +95,8 @@ pub fn woke(read: nix::Result<usize>) -> Option<io::Result<Wake>> {
 
 /// Subscribes on `system`, a connection to the system bus, to logind's `PrepareForSleep` and to
 /// timedated's `PropertiesChanged`, then notifies `wake` at each: after a time-zone change the
-/// cached system time zone is dropped first, so the evaluation reads the new one. The task ends
-/// when both streams do.
+/// cached system time zone is dropped first, so the evaluation reads the new one. The task ends,
+/// with one journal line, when both streams do, as when the bus drops the connection.
 ///
 /// # Errors
 ///
@@ -130,7 +130,10 @@ pub async fn watch_system(
                     jiff::tz::reset_system_time_zone_cache();
                     wake.notify_one();
                 }
-                else => return,
+                else => {
+                    tracing::warn!("the subscriptions to logind and timedated ended");
+                    return;
+                }
             }
         }
     }))

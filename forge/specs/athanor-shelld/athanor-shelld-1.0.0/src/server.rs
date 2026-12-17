@@ -151,10 +151,8 @@ fn watch_rules(dir: &std::path::Path, state: Shared) -> Option<tokio::task::Join
 
 /// Evaluates do not disturb at once, then again at each time it names, when the wall clock is
 /// set, when it is asked to ([`State`]'s `wake`, by `SetDoNotDisturb` and a change of the global
-/// settings), on resume and on a new time zone; for as long as the daemon runs. The system bus
-/// at `system_address`, or the system's own, is where resume and the time zone are heard: when
-/// it cannot be reached or subscribed to within [`crate::sender::ASK`], one journal line, it is
-/// not asked again, and the other events still apply.
+/// settings), on resume and on a new time zone ([`hear_system`]); for as long as the daemon
+/// runs.
 /// An alarm that cannot be armed is logged and the driver waits for the next request; one that
 /// cannot be read is logged and not used again.
 fn drive_dnd(
@@ -164,22 +162,11 @@ fn drive_dnd(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let (_, wake) = notifications::evaluate_dnd(&state);
-        // Bounded, so that a system bus that never answers cannot keep the alarm unarmed.
-        let heard = crate::sender::bounded(async {
-            let system = crate::sender::connect(system_address.as_deref())
-                .await
-                .map_err(|err| format!("no system bus: {err}"))?;
-            let task = clock::watch_system(&system, Arc::clone(&wake))
-                .await
-                .map_err(|err| format!("cannot subscribe: {err}"))?;
-            Ok((system, AbortOnDrop(task)))
-        })
-        .await;
-        let _heard = heard
-            .inspect_err(|err| {
-                tracing::warn!(error = %err, "cannot hear resume or a new time zone: do not disturb follows them at its next change");
-            })
-            .ok();
+        // Its own task, so that a system bus that never answers cannot keep the alarm unarmed.
+        let _heard = AbortOnDrop(tokio::spawn(hear_system(
+            system_address,
+            Arc::clone(&wake),
+        )));
         // An alarm that cannot be read is dropped for good, so that a broken one never spins.
         let mut alarm = Some(alarm);
         loop {
@@ -203,6 +190,41 @@ fn drive_dnd(
             }
         }
     })
+}
+
+/// Hears resume and a new time zone on the system bus at `address`, or the system's own
+/// ([`clock::watch_system`]), notifying `wake` at each. Connecting and subscribing share the
+/// bound of [`crate::sender::ASK`]; when that fails at start, one journal line and nothing more.
+/// When the subscriptions end, as when the bus drops the connection, they are made once more,
+/// with an evaluation, since an event may have been missed; when they end again, or cannot be
+/// made, one journal line, and the other events still apply.
+async fn hear_system(address: Option<String>, wake: Arc<tokio::sync::Notify>) {
+    for attempt in 0..2 {
+        let heard = crate::sender::bounded(async {
+            let system = crate::sender::connect(address.as_deref())
+                .await
+                .map_err(|err| format!("no system bus: {err}"))?;
+            let task = clock::watch_system(&system, Arc::clone(&wake))
+                .await
+                .map_err(|err| format!("cannot subscribe: {err}"))?;
+            Ok((system, AbortOnDrop(task)))
+        })
+        .await;
+        let (_system, mut task) = match heard {
+            Ok(heard) => heard,
+            Err(err) => {
+                tracing::warn!(error = %err, "cannot hear resume or a new time zone: do not disturb follows them at its next change");
+                return;
+            }
+        };
+        if attempt > 0 {
+            wake.notify_one();
+        }
+        if (&mut task.0).await.is_err() {
+            return;
+        }
+    }
+    tracing::warn!("logind and timedated are no longer heard: do not disturb follows resume and a new time zone at its next change");
 }
 
 /// [`Alarm::wait`] on `alarm`; never ready without one.
