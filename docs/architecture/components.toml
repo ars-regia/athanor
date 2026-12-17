@@ -152,7 +152,7 @@ area = "shell"
 status = "specified"
 spec = "doc_bar.md"
 item = "BR1"
-purpose = "The Athanor bar; from the change that moves the session's agents to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), it draws their prompts and registers none"
+purpose = "The Athanor bar; from the change that moves the session's agents to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), it draws the pairing prompts, registers no agent and draws no password field"
 
 [[component]]
 path = "forge/specs/athanor-base-config"
@@ -377,7 +377,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP11"
-purpose = "The polkit authentication agent, written in Sal, and its guard user unit, enabled by its user preset since cosmic-osd's retirement (LP18 step 5)"
+purpose = "The polkit authentication agent, written in Sal, and its guard user unit, enabled by its user preset since cosmic-osd's retirement (LP18 step 5); from the change that moves the session's agents to athanor-sessiond (doc_session_daemons.md SD24, proposed 2026-12-17), also the password prompt of a NetworkManager secret (doc_lock_and_prompts.md LP12)"
 
 [[component]]
 path = "forge/specs/athanor-recovery"
