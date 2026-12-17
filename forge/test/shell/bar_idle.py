@@ -15,9 +15,9 @@ began, so that its whole window falls in the phase:
 A report counts, as `frames=`, the intervals between a surface's commits. Each fails if a
 surface of athanor-bar shows more than one interval in the report, or one of athanor-dock
 any: the clock shows the minute, the bar's fastest source, and a report's 10 s hold at most
-one of its ticks; the dock shows no time. A surface that showed no interval in a report is
-dropped from the next with its last commit (`headless.rs`), so its first commit there
-starts no interval: such a surface may commit once more than its limit, never less. The
+one of its ticks; the dock shows no time. A surface with no interval in a report has no
+line there and is forgotten with its last commit (`headless.rs`), so its first commit in the
+next report starts no interval: it may commit once more than its limit, never fewer. The
 bar's processor time over the retitles is printed. Last, a node named with the last title
 must be in the accessibility tree of each <client> named, the ones that show running
 entries (AT-SPI).
