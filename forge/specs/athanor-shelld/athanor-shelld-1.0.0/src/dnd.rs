@@ -139,6 +139,9 @@ pub struct Dnd {
     on: Option<Reason>,
     /// The sources last published as unavailable, with why.
     unavailable: Vec<(Source, &'static str)>,
+    /// The schedule as last evaluated, `None` before the first evaluation: a held off's end is
+    /// computed again when it changes.
+    schedule: Option<Schedule>,
 }
 
 impl Dnd {
@@ -183,6 +186,7 @@ impl Dnd {
             reported: false,
             on: None,
             unavailable: Vec::new(),
+            schedule: None,
         }
     }
 
@@ -251,6 +255,11 @@ impl Dnd {
     /// removed. A removal that fails
     /// is logged: the state in memory changes all the same, and a start removes an expired
     /// `until` again. A change of the unavailable sources is logged, one line each.
+    ///
+    /// A schedule edited since the last evaluation that is still active leaves the set of active
+    /// sources unchanged (NC6): a held off against it stays, its end computed again from the new
+    /// schedule and written to its file. A write that fails is logged; the hold then ends at its
+    /// old end after a restart.
     pub fn evaluate(&mut self, global: &Global, now: &ZonedDateTime) -> Timestamp {
         let at = now.timestamp();
         if matches!(self.manual, Manual::On(Some(until)) if at >= until) {
@@ -258,6 +267,19 @@ impl Dnd {
             remove(&self.dir.join(FILE));
         }
         let active = self.active(global, now);
+        let edited = self.schedule.is_some_and(|last| last != global.schedule);
+        self.schedule = Some(global.schedule);
+        let held = self.held.as_mut().filter(|held| {
+            edited && active.contains(&Source::Schedule) && held.sources.contains(&Source::Schedule)
+        });
+        if let Some(held) = held {
+            held.ends = next_at(&[global.schedule.to], now);
+            if let Err(err) =
+                athanor_layout::atomic::write_atomically(&self.dir.join(HELD_FILE), &held.text())
+            {
+                tracing::warn!(error = %err, "the new end of the held do-not-disturb off cannot be written: after a restart it ends at the old one");
+            }
+        }
         if let Some(held) = &self.held {
             let mut seen = active.clone();
             if !self.reported {
@@ -344,23 +366,15 @@ impl Dnd {
                 .contains(&Source::Schedule)
                 .then(|| next_at(&[global.schedule.to], now))
                 .flatten();
-            let names: String = active
-                .iter()
-                .map(|source| match (source, ends) {
-                    (Source::Schedule, Some(ends)) => {
-                        format!("{} until={}\n", source.name(), ends.as_second())
-                    }
-                    _ => format!("{}\n", source.name()),
-                })
-                .collect();
-            // The held off first: a failure between the two leaves both files, read as on, the
-            // state in memory still.
-            athanor_layout::atomic::write_atomically(&self.dir.join(HELD_FILE), &names)?;
-            remove_existing(&self.dir.join(FILE))?;
-            self.held = Some(Held {
+            let held = Held {
                 sources: active,
                 ends,
-            });
+            };
+            // The held off first: a failure between the two leaves both files, read as on, the
+            // state in memory still.
+            athanor_layout::atomic::write_atomically(&self.dir.join(HELD_FILE), &held.text())?;
+            remove_existing(&self.dir.join(FILE))?;
+            self.held = Some(held);
         }
         self.manual = Manual::Off;
         Ok(())
@@ -419,6 +433,22 @@ fn manual_of(dir: &Path, text: &str, now: Timestamp) -> Manual {
             );
             Manual::On(None)
         }
+    }
+}
+
+impl Held {
+    /// What [`held_of`] reads back: one source per line, the schedule's with
+    /// `until=<UTC seconds>` when it has an end.
+    fn text(&self) -> String {
+        self.sources
+            .iter()
+            .map(|source| match (source, self.ends) {
+                (Source::Schedule, Some(ends)) => {
+                    format!("{} until={}\n", source.name(), ends.as_second())
+                }
+                _ => format!("{}\n", source.name()),
+            })
+            .collect()
     }
 }
 
@@ -624,6 +654,45 @@ mod tests {
         assert!(!dir.0.join(HELD_FILE).exists(), "the hold ended at 07:00");
         dnd.evaluate(&global, &at(15, 22, 0, &tz));
         assert_eq!(dnd.reason(), Some(Reason::Auto(Source::Schedule)));
+    }
+
+    /// NC6: a schedule edited during a hold that keeps the window active leaves the set of active
+    /// sources unchanged, so the hold stays and ends with the new window, on disk as well; an
+    /// edit that ends the window ends the hold.
+    #[test]
+    fn a_schedule_edited_during_a_hold_moves_its_end() {
+        let dir = Scratch::new("held-edited");
+        let tz = utc();
+        let global = night(EVERY_DAY);
+        let mut dnd = Dnd::load(dir.0.clone(), at(14, 23, 0, &tz).timestamp());
+        dnd.evaluate(&global, &at(14, 23, 0, &tz));
+        dnd.set(false, &global, &at(14, 23, 0, &tz)).expect("off");
+        dnd.evaluate(&global, &at(14, 23, 0, &tz));
+        // 22:00 to 09:00 from 23:30: still in the window, now ending at 09:00.
+        let mut later = global;
+        later.schedule.to = Time::constant(9, 0, 0, 0);
+        let next = dnd.evaluate(&later, &at(14, 23, 30, &tz));
+        assert!(!dnd.on(), "the hold stays");
+        assert_eq!(next, at(15, 9, 0, &tz).timestamp());
+        assert_eq!(
+            fs::read_to_string(dir.0.join(HELD_FILE)).expect("held"),
+            format!("schedule until={}\n", at(15, 9, 0, &tz).timestamp().as_second())
+        );
+        dnd.evaluate(&later, &at(15, 8, 0, &tz));
+        assert!(!dnd.on(), "held past the old end");
+        dnd.evaluate(&later, &at(15, 9, 0, &tz));
+        assert!(!dir.0.join(HELD_FILE).exists(), "the hold ended with the new window");
+        // An edit that ends the window ends the hold.
+        let dir = Scratch::new("held-edited-out");
+        let mut dnd = Dnd::load(dir.0.clone(), at(14, 23, 0, &tz).timestamp());
+        dnd.evaluate(&global, &at(14, 23, 0, &tz));
+        dnd.set(false, &global, &at(14, 23, 0, &tz)).expect("off");
+        dnd.evaluate(&global, &at(14, 23, 0, &tz));
+        let mut earlier = global;
+        earlier.schedule.to = Time::constant(23, 15, 0, 0);
+        dnd.evaluate(&earlier, &at(14, 23, 30, &tz));
+        assert!(!dir.0.join(HELD_FILE).exists(), "out of the window: the hold ended");
+        assert!(!dnd.on());
     }
 
     /// A manual off held in Monday night's window ends with that window, even when nothing
