@@ -371,6 +371,15 @@ fn balance(volume: &ChannelVolumes, map: &Map) -> Option<f64> {
         .then(|| (f64::from(volume.get_balance(map)) * 100.0).round())
 }
 
+/// Whether a stream is an application's row: it has a volume the person can set, and it is no
+/// event sound, whose volume is the event-sounds setting and whose short life would rebuild the
+/// pages that list the streams.
+fn listed(proplist: &Proplist, has_volume: bool, volume_writable: bool) -> bool {
+    has_volume
+        && volume_writable
+        && proplist.get_str(properties::MEDIA_ROLE).as_deref() != Some("event")
+}
+
 /// A stream as its application names it. Names come from other processes: they are sanitised.
 fn stream(info: &SinkInputInfo) -> Stream {
     let application = info.proplist.get_str(properties::APPLICATION_NAME);
@@ -479,8 +488,7 @@ fn refresh(shared: &Arc<Shared>, context: &Context) {
     });
     let at = shared.clone();
     introspect.get_sink_input_info_list(move |result| match result {
-        // A stream without a volume, or with one only its client sets, has nothing to show.
-        ListResult::Item(info) if info.has_volume && info.volume_writable => {
+        ListResult::Item(info) if listed(&info.proplist, info.has_volume, info.volume_writable) => {
             let mut gathering = locked(&at.gathering);
             if gathering.streams.len() < MAX_STREAMS {
                 gathering.streams.push(stream(info));
@@ -988,6 +996,24 @@ mod tests {
             "a stream the last refresh did not list"
         );
         assert!(scaled(Some(Levels::default()), 50).is_err(), "no channels");
+    }
+
+    #[test]
+    fn an_event_sound_or_a_stream_without_a_settable_volume_is_not_listed() {
+        let role = |role: Option<&str>| {
+            let mut proplist = Proplist::new().expect("a property list");
+            if let Some(role) = role {
+                proplist
+                    .set_str(properties::MEDIA_ROLE, role)
+                    .expect("a role");
+            }
+            proplist
+        };
+        assert!(listed(&role(None), true, true));
+        assert!(listed(&role(Some("music")), true, true));
+        assert!(!listed(&role(Some("event")), true, true), "an event sound");
+        assert!(!listed(&role(Some("music")), false, true), "no volume");
+        assert!(!listed(&role(Some("music")), true, false), "set only by its client");
     }
 
     #[test]

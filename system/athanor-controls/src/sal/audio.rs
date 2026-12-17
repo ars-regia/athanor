@@ -232,7 +232,8 @@ impl Direction {
 /// One playback stream's widgets: its application's name, a volume slider and a mute switch.
 struct StreamRow {
     index: u32,
-    label: String,
+    /// The application's name, above the slider.
+    name: WidgetId,
     /// None only if athanor-sal refused the slider's range, which is a constant.
     slider: Option<WidgetId>,
     mute: WidgetId,
@@ -258,13 +259,10 @@ impl Streams {
             .streams
             .iter()
             .map(|stream| {
-                let name = &stream.label;
-                ui.add(section, Kind::Label(name.clone()));
-                let volume = tr_with("{application} volume", "application", name);
-                let mute = tr_with("Mute {application}", "application", name);
+                let (volume, mute) = stream_names(&stream.label);
                 StreamRow {
                     index: stream.index,
-                    label: name.clone(),
+                    name: ui.add(section, Kind::Label(stream.label.clone())),
                     slider: ui.slider(section, &volume, 0.0, 100.0, 1.0, 0.0),
                     mute: switch_row(ui, section, &mute, false),
                 }
@@ -273,20 +271,28 @@ impl Streams {
         Streams { section, rows }
     }
 
-    /// Shows each stream's volume and mute in place. Whether the rows must change: a stream
-    /// came, went, moved or took a new name, which the widgets' names carry.
+    /// Shows each stream's name, volume and mute in place. Whether the rows must change: a
+    /// stream came or went. A new name, as a player's next track, keeps the rows, so the bar's
+    /// popover does not open again.
     fn show(&self, ui: &mut Ui, streams: &[Stream]) -> bool {
         ui.set_visible(self.section, !streams.is_empty());
-        let same = |row: &StreamRow, stream: &Stream| {
-            row.index == stream.index && row.label == stream.label
+        let sorted = |indexes: &mut Vec<u32>| {
+            indexes.sort_unstable();
+            std::mem::take(indexes)
         };
-        if self.rows.len() != streams.len()
-            || !self.rows.iter().zip(streams).all(|(row, stream)| same(row, stream))
-        {
+        let shown = sorted(&mut self.rows.iter().map(|row| row.index).collect());
+        if shown != sorted(&mut streams.iter().map(|stream| stream.index).collect()) {
             return true;
         }
-        for (row, stream) in self.rows.iter().zip(streams) {
+        for row in &self.rows {
+            let Some(stream) = streams.iter().find(|stream| stream.index == row.index) else {
+                continue;
+            };
+            let (volume, mute) = stream_names(&stream.label);
+            ui.set_text(row.name, &stream.label);
+            ui.set_text(row.mute, &mute);
             if let Some(slider) = row.slider {
+                ui.set_text(slider, &volume);
                 ui.set_exact_value(slider, stream.percent);
             }
             if ui.is_active(row.mute) != stream.muted {
@@ -311,6 +317,14 @@ impl Streams {
             _ => None,
         })
     }
+}
+
+/// The names of a stream's slider and mute switch, which assistive technologies read.
+fn stream_names(application: &str) -> (String, String) {
+    (
+        tr_with("{application} volume", "application", application),
+        tr_with("Mute {application}", "application", application),
+    )
 }
 
 /// A device row's text: its label, and whether it is the one in use.
@@ -816,6 +830,23 @@ mod tests {
         publish(&page, state.clone());
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert_eq!(slider.and_then(|s| ui.value(s)), Some(40.0));
+
+        // A new name, or the same streams in another order, keeps the rows: the bar's popover
+        // stays open, and the widgets take the new name.
+        state.streams[0].label = "Next track".into();
+        state.streams.reverse();
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        let row = &ids.streams.rows[0];
+        assert_eq!(label(&ui, row.name), "Next track");
+        assert!(matches!(
+            &ui.widget(row.mute).kind,
+            Kind::Switch { label, .. } if label == "Mute Next track"
+        ));
+        state.streams.reverse();
         state.streams.push(stream(11, "Call", 100.0, false));
         publish(&page, state);
         assert_eq!(page.turn(&mut ui), Turn::Rebuild);
