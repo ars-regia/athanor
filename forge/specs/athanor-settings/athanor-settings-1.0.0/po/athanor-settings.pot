@@ -277,7 +277,7 @@ msgid "keyboard;layout;shortcuts;keys;repeat;input method;input source;num lock;
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:136
-#: src/pages/mouse.rs:303
+#: src/pages/mouse.rs:326
 msgid "Mouse and Touchpad"
 msgstr ""
 
@@ -649,7 +649,7 @@ msgid "Seeing"
 msgstr ""
 
 #: src/pages/accessibility.rs:258 src/pages/accessibility.rs:270
-#: src/pages/mouse.rs:185
+#: src/pages/mouse.rs:204
 msgid "Default"
 msgstr ""
 
@@ -847,171 +847,171 @@ msgstr ""
 msgid "Not saved: {}"
 msgstr ""
 
-#: src/pages/mouse.rs:131
+#: src/pages/mouse.rs:148
 msgid "Speed"
 msgstr ""
 
-#: src/pages/mouse.rs:151
+#: src/pages/mouse.rs:168
 msgid "Mouse"
 msgstr ""
 
-#: src/pages/mouse.rs:156
+#: src/pages/mouse.rs:175
 msgid "Acceleration"
 msgstr ""
 
-#: src/pages/mouse.rs:159
+#: src/pages/mouse.rs:176
 msgid "Adaptive"
 msgstr ""
 
-#: src/pages/mouse.rs:159
+#: src/pages/mouse.rs:176
 msgid "Flat"
 msgstr ""
 
-#: src/pages/mouse.rs:164
+#: src/pages/mouse.rs:183
 msgid "Left"
 msgstr ""
 
-#: src/pages/mouse.rs:164
+#: src/pages/mouse.rs:183
 msgid "Right"
 msgstr ""
 
-#: src/pages/mouse.rs:168
+#: src/pages/mouse.rs:187
 msgid "Primary button"
 msgstr ""
 
-#: src/pages/mouse.rs:175 src/pages/mouse.rs:254
+#: src/pages/mouse.rs:194 src/pages/mouse.rs:276
 msgid "Natural scrolling"
 msgstr ""
 
-#: src/pages/mouse.rs:176
+#: src/pages/mouse.rs:195
 msgid "Content moves the way the wheel turns"
 msgstr ""
 
-#: src/pages/mouse.rs:184
+#: src/pages/mouse.rs:203
 msgid "Slow"
 msgstr ""
 
-#: src/pages/mouse.rs:186
+#: src/pages/mouse.rs:205
 msgid "Fast"
 msgstr ""
 
-#: src/pages/mouse.rs:187
+#: src/pages/mouse.rs:206
 msgid "Faster"
 msgstr ""
 
-#: src/pages/mouse.rs:188
+#: src/pages/mouse.rs:207
 msgid "Fastest"
 msgstr ""
 
-#: src/pages/mouse.rs:193
+#: src/pages/mouse.rs:212
 msgid "Scroll speed"
 msgstr ""
 
-#: src/pages/mouse.rs:200
+#: src/pages/mouse.rs:219
 msgid "Middle click"
 msgstr ""
 
-#: src/pages/mouse.rs:201
+#: src/pages/mouse.rs:220
 msgid "Press the left and right buttons together for a middle click"
 msgstr ""
 
-#: src/pages/mouse.rs:207 src/pages/mouse.rs:211
+#: src/pages/mouse.rs:226 src/pages/mouse.rs:232
 msgid "Touchpad"
 msgstr ""
 
-#: src/pages/mouse.rs:214
+#: src/pages/mouse.rs:233
 msgid "Off"
 msgstr ""
 
-#: src/pages/mouse.rs:214
+#: src/pages/mouse.rs:233
 msgid "Off while a mouse is connected"
 msgstr ""
 
-#: src/pages/mouse.rs:214
+#: src/pages/mouse.rs:233
 msgid "On"
 msgstr ""
 
-#: src/pages/mouse.rs:219
+#: src/pages/mouse.rs:239
 msgid "Tap to click"
 msgstr ""
 
-#: src/pages/mouse.rs:220
+#: src/pages/mouse.rs:240
 msgid "Tap the touchpad to click"
 msgstr ""
 
-#: src/pages/mouse.rs:225
+#: src/pages/mouse.rs:245
 msgid "Tap and drag"
 msgstr ""
 
-#: src/pages/mouse.rs:226
+#: src/pages/mouse.rs:246
 msgid "Tap, then slide to drag"
 msgstr ""
 
-#: src/pages/mouse.rs:231
+#: src/pages/mouse.rs:251
 msgid "Drag lock"
 msgstr ""
 
-#: src/pages/mouse.rs:232
+#: src/pages/mouse.rs:252
 msgid "A drag goes on after the finger lifts, until the next tap"
 msgstr ""
 
-#: src/pages/mouse.rs:237
+#: src/pages/mouse.rs:259
 msgid "Tapping with more fingers"
 msgstr ""
 
-#: src/pages/mouse.rs:241
+#: src/pages/mouse.rs:261
 msgid "Two fingers right-click, three middle-click"
 msgstr ""
 
-#: src/pages/mouse.rs:242
+#: src/pages/mouse.rs:262
 msgid "Two fingers middle-click, three right-click"
 msgstr ""
 
-#: src/pages/mouse.rs:247
+#: src/pages/mouse.rs:270
 msgid "Click method"
 msgstr ""
 
-#: src/pages/mouse.rs:250
+#: src/pages/mouse.rs:271
 msgid "By area of the touchpad"
 msgstr ""
 
-#: src/pages/mouse.rs:250
+#: src/pages/mouse.rs:271
 msgid "By number of fingers"
 msgstr ""
 
-#: src/pages/mouse.rs:255
+#: src/pages/mouse.rs:277
 msgid "Content moves the way the fingers move"
 msgstr ""
 
-#: src/pages/mouse.rs:260
+#: src/pages/mouse.rs:284
 msgid "Scroll method"
 msgstr ""
 
-#: src/pages/mouse.rs:264
+#: src/pages/mouse.rs:286
 msgid "Two fingers"
 msgstr ""
 
-#: src/pages/mouse.rs:265
+#: src/pages/mouse.rs:287
 msgid "Edge"
 msgstr ""
 
-#: src/pages/mouse.rs:266
+#: src/pages/mouse.rs:288
 msgid "While a button is held"
 msgstr ""
 
-#: src/pages/mouse.rs:267
+#: src/pages/mouse.rs:289
 msgid "No scrolling"
 msgstr ""
 
-#: src/pages/mouse.rs:272
+#: src/pages/mouse.rs:295
 msgid "Disable while typing"
 msgstr ""
 
-#: src/pages/mouse.rs:273
+#: src/pages/mouse.rs:296
 msgid "Ignore the touchpad while keys are pressed"
 msgstr ""
 
-#: src/pages/mouse.rs:314
+#: src/pages/mouse.rs:337
 #, rust-format
 msgid "The input settings cannot be read: {}"
 msgstr ""

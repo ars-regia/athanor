@@ -52,6 +52,15 @@ impl Control {
     }
 }
 
+/// A drop-down row over the values of a key, with the words shown for them.
+struct ChoiceRow<'a> {
+    section: Section<'static>,
+    key: &'static str,
+    values: &'static [&'static str],
+    title: &'a str,
+    labels: &'a [String],
+}
+
 impl Bind for Control {
     /// A refusal is shown on the row of the key whose write it refused.
     type Slot = (Section<'static>, &'static str);
@@ -88,25 +97,33 @@ impl Mouse {
         self.bound.switch(ui, parent, row, on);
     }
 
-    /// The drop-down row of `row`, a [`Control::Choice`], with `labels` for its values.
+    /// The drop-down row of `choice`, its value chosen as its key is stored.
     fn choice(
         &mut self,
         ctx: &Ctx,
         ui: &mut Ui,
         parent: WidgetId,
         stored: &Stored,
-        row: RowSpec<Control>,
-        labels: &[String],
+        choice: ChoiceRow,
     ) {
-        let Control::Choice(_, key, values) = row.control else {
-            return;
-        };
+        let ChoiceRow {
+            section,
+            key,
+            values,
+            title,
+            labels,
+        } = choice;
         let value = stored.value(key).and_then(Setting::as_choice);
         let at = values
             .iter()
             .position(|each| Some(*each) == value)
             .unwrap_or_default();
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let row = RowSpec {
+            control: Control::Choice(section, key, values),
+            title,
+            note: String::new(),
+        };
         self.bound.drop_down(ui, parent, ctx.look, row, &labels, at);
     }
 
@@ -123,7 +140,7 @@ impl Mouse {
             .and_then(Setting::as_number)
             .unwrap_or_default()
             .clamp(-1.0, 1.0);
-        let note = self.bound.note(&(section, "speed"), String::new());
+        let note = self.bound.note(Control::Speed(section), String::new());
         let added = row::slider(
             ui,
             parent,
@@ -151,12 +168,14 @@ impl Mouse {
         let group = Self::group(ctx, ui, body, &tr("Mouse"));
         let mouse = Section::Mouse;
         self.speed(ctx, ui, group, stored, mouse);
-        let row = RowSpec {
-            control: Control::Choice(mouse, "acceleration_profile", PROFILES),
+        let choice = ChoiceRow {
+            section: mouse,
+            key: "acceleration_profile",
+            values: PROFILES,
             title: &tr("Acceleration"),
-            note: String::new(),
+            labels: &[tr("Adaptive"), tr("Flat")],
         };
-        self.choice(ctx, ui, group, stored, row, &[tr("Adaptive"), tr("Flat")]);
+        self.choice(ctx, ui, group, stored, choice);
         let left_handed = stored
             .value("left_handed")
             .and_then(Setting::as_bool)
@@ -206,13 +225,14 @@ impl Mouse {
     fn touchpad(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId, stored: &Stored) {
         let group = Self::group(ctx, ui, body, &tr("Touchpad"));
         let pad = Section::Touchpad;
-        let row = RowSpec {
-            control: Control::Choice(pad, "state", STATES),
+        let choice = ChoiceRow {
+            section: pad,
+            key: "state",
+            values: STATES,
             title: &tr("Touchpad"),
-            note: String::new(),
+            labels: &[tr("On"), tr("Off"), tr("Off while a mouse is connected")],
         };
-        let labels = [tr("On"), tr("Off"), tr("Off while a mouse is connected")];
-        self.choice(ctx, ui, group, stored, row, &labels);
+        self.choice(ctx, ui, group, stored, choice);
         self.speed(ctx, ui, group, stored, pad);
         let row = RowSpec {
             control: Control::Switch(pad, "tap_to_click"),
@@ -232,41 +252,44 @@ impl Mouse {
             note: tr("A drag goes on after the finger lifts, until the next tap"),
         };
         self.switch(ui, group, stored, row);
-        let row = RowSpec {
-            control: Control::Choice(pad, "tap_button_map", TAP_MAPS),
+        let choice = ChoiceRow {
+            section: pad,
+            key: "tap_button_map",
+            values: TAP_MAPS,
             title: &tr("Tapping with more fingers"),
-            note: String::new(),
+            labels: &[
+                tr("Two fingers right-click, three middle-click"),
+                tr("Two fingers middle-click, three right-click"),
+            ],
         };
-        let labels = [
-            tr("Two fingers right-click, three middle-click"),
-            tr("Two fingers middle-click, three right-click"),
-        ];
-        self.choice(ctx, ui, group, stored, row, &labels);
-        let row = RowSpec {
-            control: Control::Choice(pad, "click_method", CLICK_METHODS),
+        self.choice(ctx, ui, group, stored, choice);
+        let choice = ChoiceRow {
+            section: pad,
+            key: "click_method",
+            values: CLICK_METHODS,
             title: &tr("Click method"),
-            note: String::new(),
+            labels: &[tr("By number of fingers"), tr("By area of the touchpad")],
         };
-        let labels = [tr("By number of fingers"), tr("By area of the touchpad")];
-        self.choice(ctx, ui, group, stored, row, &labels);
+        self.choice(ctx, ui, group, stored, choice);
         let row = RowSpec {
             control: Control::Switch(pad, "natural_scroll"),
             title: &tr("Natural scrolling"),
             note: tr("Content moves the way the fingers move"),
         };
         self.switch(ui, group, stored, row);
-        let row = RowSpec {
-            control: Control::Choice(pad, "scroll_method", SCROLL_METHODS),
+        let choice = ChoiceRow {
+            section: pad,
+            key: "scroll_method",
+            values: SCROLL_METHODS,
             title: &tr("Scroll method"),
-            note: String::new(),
+            labels: &[
+                tr("Two fingers"),
+                tr("Edge"),
+                tr("While a button is held"),
+                tr("No scrolling"),
+            ],
         };
-        let labels = [
-            tr("Two fingers"),
-            tr("Edge"),
-            tr("While a button is held"),
-            tr("No scrolling"),
-        ];
-        self.choice(ctx, ui, group, stored, row, &labels);
+        self.choice(ctx, ui, group, stored, choice);
         let row = RowSpec {
             control: Control::Switch(pad, "disable_while_typing"),
             title: &tr("Disable while typing"),
@@ -345,13 +368,13 @@ impl Page for Mouse {
         };
         match written {
             Ok(()) => {
-                if self.bound.saved_at(&(section, key)) {
+                if self.bound.saved_at(control) {
                     ctx.dirty.notify();
                 }
             }
             Err(error) => {
                 tracing::error!(%error, key, "cannot write an input setting");
-                self.bound.refuse((section, key), error);
+                self.bound.refuse(control, error);
                 // Drawn again from the store, so the control shows what holds, with the error.
                 ctx.dirty.notify();
             }

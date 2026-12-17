@@ -158,9 +158,12 @@ impl<C: Bind> Bound<C> {
             .map(|&(id, _)| id)
     }
 
-    /// Records the refusal of a write, to show on `slot`'s row in place of any earlier one.
-    pub fn refuse(&mut self, slot: C::Slot, error: String) {
-        self.error = Some((slot, error));
+    /// Records the refusal of `control`'s write, to show on its row in place of any earlier
+    /// one. A control with no row keeps none: its page shows the refusal its own way.
+    pub fn refuse(&mut self, control: C, error: String) {
+        if let Some(slot) = control.slot() {
+            self.error = Some((slot, error));
+        }
     }
 
     /// A write succeeded: the refusal goes, whatever its row. Whether there was one.
@@ -168,39 +171,32 @@ impl<C: Bind> Bound<C> {
         self.error.take().is_some()
     }
 
-    /// A write of `slot` succeeded: the refusal goes if it is on that row. Whether it went.
-    pub fn saved_at(&mut self, slot: &C::Slot) -> bool {
-        let on = self.error.as_ref().is_some_and(|(at, _)| at == slot);
+    /// A write of `control` succeeded: the refusal goes if it is on that control's row.
+    /// Whether it went.
+    pub fn saved_at(&mut self, control: C) -> bool {
+        let on = self.error(control).is_some();
         if on {
             self.error = None;
         }
         on
     }
 
-    /// The reason of the refusal shown on `slot`'s row, if one is.
-    pub fn error(&self, slot: &C::Slot) -> Option<&str> {
-        match &self.error {
-            Some((at, error)) if at == slot => Some(error),
+    /// The reason of the refusal shown on `control`'s row, if one is.
+    pub fn error(&self, control: C) -> Option<&str> {
+        match (&self.error, control.slot()) {
+            (Some((at, error)), Some(slot)) if *at == slot => Some(error),
             _ => None,
         }
     }
 
-    /// The note of `slot`'s row: the refusal of its last write, else `note`.
-    pub fn note(&self, slot: &C::Slot, note: String) -> String {
-        self.error(slot).map_or(note, not_saved)
-    }
-
-    /// The note `row` shows: its control's refusal, else its own.
-    fn note_of(&self, row: &RowSpec<C>) -> String {
-        match row.control.slot() {
-            Some(slot) => self.note(&slot, row.note.clone()),
-            None => row.note.clone(),
-        }
+    /// The note of `control`'s row: the refusal of its last write, else `note`.
+    pub fn note(&self, control: C, note: String) -> String {
+        self.error(control).map_or(note, not_saved)
     }
 
     /// Adds a switch row, on when `on`.
     pub fn switch(&mut self, ui: &mut Ui, parent: WidgetId, row: RowSpec<C>, on: bool) {
-        let note = self.note_of(&row);
+        let note = self.note(row.control, row.note);
         let id = row::switch(ui, parent, row.title, Some(&note), on);
         self.push(id, row.control);
     }
@@ -215,7 +211,7 @@ impl<C: Bind> Bound<C> {
         items: &[&str],
         selected: usize,
     ) {
-        let note = self.note_of(&row);
+        let note = self.note(row.control, row.note);
         let id = row::drop_down(ui, parent, look, row.title, Some(&note), items, selected);
         self.push(id, row.control);
     }
@@ -406,14 +402,29 @@ mod tests {
     #[test]
     fn a_refusal_is_the_note_of_its_row_alone() {
         let mut bound = Bound::<Probe>::default();
-        assert_eq!(bound.note(&0, "Plain".to_owned()), "Plain");
-        bound.refuse(0, "read-only".to_owned());
-        assert_eq!(bound.note(&0, "Plain".to_owned()), "Not saved: read-only");
-        assert_eq!(bound.error(&0), Some("read-only"));
-        assert_eq!(bound.note(&1, "Plain".to_owned()), "Plain");
-        assert_eq!(bound.error(&1), None);
-        bound.refuse(1, "full".to_owned());
-        assert_eq!(bound.error(&0), None, "a refusal replaces the one before");
+        let plain = || "Plain".to_owned();
+        assert_eq!(bound.note(Probe::Row(0), plain()), "Plain");
+        bound.refuse(Probe::Row(0), "read-only".to_owned());
+        assert_eq!(bound.note(Probe::Row(0), plain()), "Not saved: read-only");
+        assert_eq!(
+            bound.error(Probe::Row(1)),
+            Some("read-only"),
+            "a row shows the refusal of every control of its slot"
+        );
+        assert_eq!(bound.note(Probe::Row(2), plain()), "Plain");
+        assert_eq!(bound.error(Probe::Silent), None);
+        bound.refuse(Probe::Silent, "unseen".to_owned());
+        assert_eq!(
+            bound.error(Probe::Row(0)),
+            Some("read-only"),
+            "a control with no row keeps no refusal"
+        );
+        bound.refuse(Probe::Row(2), "full".to_owned());
+        assert_eq!(
+            bound.error(Probe::Row(0)),
+            None,
+            "a refusal replaces the one before"
+        );
         assert_eq!(not_saved("full"), "Not saved: full");
     }
 
@@ -430,25 +441,36 @@ mod tests {
         assert_eq!(bound.find(harness.column), None);
         assert_eq!(bound.widget(Probe::Silent), Some(second));
         assert_eq!(bound.widget(Probe::Row(1)), None);
-        bound.refuse(0, "busy".to_owned());
+        bound.refuse(Probe::Row(0), "busy".to_owned());
         bound.clear_controls();
         assert_eq!(bound.find(first), None, "a new draw forgets the controls");
-        assert_eq!(bound.error(&0), Some("busy"), "and keeps the refusal");
+        assert_eq!(
+            bound.error(Probe::Row(0)),
+            Some("busy"),
+            "and keeps the refusal"
+        );
     }
 
     #[test]
     fn a_write_clears_the_refusal_by_the_pages_rule() {
         let mut bound = Bound::<Probe>::default();
-        bound.refuse(0, "busy".to_owned());
-        assert!(!bound.saved_at(&1), "a write of another row leaves it");
-        assert_eq!(bound.error(&0), Some("busy"));
-        assert!(bound.saved_at(&0), "a write of its row clears it");
-        assert_eq!(bound.error(&0), None);
-        assert!(!bound.saved_at(&0));
+        bound.refuse(Probe::Row(0), "busy".to_owned());
+        assert!(
+            !bound.saved_at(Probe::Row(2)),
+            "a write of another row leaves it"
+        );
+        assert!(!bound.saved_at(Probe::Silent));
+        assert_eq!(bound.error(Probe::Row(0)), Some("busy"));
+        assert!(
+            bound.saved_at(Probe::Row(1)),
+            "a write of its row clears it"
+        );
+        assert_eq!(bound.error(Probe::Row(0)), None);
+        assert!(!bound.saved_at(Probe::Row(0)));
 
-        bound.refuse(0, "busy".to_owned());
+        bound.refuse(Probe::Row(0), "busy".to_owned());
         assert!(bound.saved(), "any write clears it");
-        assert_eq!(bound.error(&0), None);
+        assert_eq!(bound.error(Probe::Row(0)), None);
         assert!(!bound.saved());
     }
 
@@ -456,7 +478,7 @@ mod tests {
     fn a_row_shows_its_controls_refusal_and_records_the_control() {
         let mut harness = test_harness::Harness::new();
         let mut bound = Bound::<Probe>::default();
-        bound.refuse(0, "busy".to_owned());
+        bound.refuse(Probe::Row(0), "busy".to_owned());
         let (look, ui, column) = (&harness.look, &mut harness.ui, harness.column);
         let spec = |control, title| RowSpec {
             control,
