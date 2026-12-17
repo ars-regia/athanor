@@ -65,12 +65,14 @@ async fn woken(wake: &Notify) -> bool {
 #[tokio::test]
 async fn resume_and_a_new_time_zone_each_ask_for_an_evaluation() {
     let bus = Bus::start("clock");
-    let services = system_services(&bus).await;
     let wake = Arc::new(Notify::new());
     let watcher = bus.client().await;
+    // Subscribed before either service owns its name: timedated starts on demand, after the
+    // daemon.
     let task = clock::watch_system(&watcher, Arc::clone(&wake))
         .await
         .expect("subscribed");
+    let services = system_services(&bus).await;
 
     let logind = services
         .object_server()
