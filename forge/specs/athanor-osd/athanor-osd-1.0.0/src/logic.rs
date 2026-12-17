@@ -1042,6 +1042,8 @@ mod tests {
             label: name.into(),
             percent,
             muted,
+            balance: Some(0.0),
+            card: None,
         }
     }
 

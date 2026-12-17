@@ -172,6 +172,8 @@ fn sink(name: &str, percent: f64) -> Sink {
         label: name.to_owned(),
         percent,
         muted: false,
+        balance: Some(0.0),
+        card: None,
     }
 }
 

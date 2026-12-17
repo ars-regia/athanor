@@ -1,5 +1,6 @@
-//! The sound server (doc_bar.md, BR3; doc_control_center.md, CC3): output and input volumes,
-//! mutes and the default devices, as the audio module shows them. `pipewire-pulse` serves the
+//! The sound server (doc_bar.md, BR3; doc_control_center.md, CC3; doc_settings.md, SE10): output
+//! and input volumes, mutes, balances and the default devices, the playback streams of the
+//! applications and the profiles of the cards, as the audio pages show them. `pipewire-pulse` serves the
 //! PulseAudio protocol; libpulse's threaded main loop runs it on a thread of its own, so no
 //! call on the sound server ever waits on a Tokio worker or on the thread that draws.
 //!
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use athanor_unit::text::{line, NAME_CHARS};
 use libpulse_binding::callbacks::ListResult;
+use libpulse_binding::channelmap::Map;
+use libpulse_binding::context::introspect::{CardInfo, SinkInputInfo};
 use libpulse_binding::context::subscribe::{Facility, InterestMaskSet};
 use libpulse_binding::context::{Context, FlagSet, State};
 use libpulse_binding::mainloop::threaded::Mainloop;
@@ -30,6 +33,12 @@ pub const NORMAL: u32 = 0x10000;
 /// (doc_control_center.md CC5, doc_osd.md OD6). A slider that stops at 100 % clamps itself.
 pub const MAX_PERCENT: f64 = 150.0;
 pub const MAX_DEVICES: usize = 16;
+/// The most playback streams the model lists; the cards are as many as [`MAX_DEVICES`].
+pub const MAX_STREAMS: usize = 32;
+/// The most profiles the model lists for one card.
+pub const MAX_PROFILES: usize = 64;
+/// The introspection calls of one refresh: the two defaults, sinks, sources, streams and cards.
+const CALLS: u8 = 6;
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(30);
 
@@ -82,6 +91,47 @@ pub struct Device {
     pub label: String,
     pub percent: f64,
     pub muted: bool,
+    /// From -100, all to the left, to 100, all to the right; none for a device without a left
+    /// and a right channel, such as a mono one.
+    pub balance: Option<f64>,
+    /// The [`Card::index`] of the device's card, among [`AudioState::cards`]; none for a device
+    /// without one, such as a null sink.
+    pub card: Option<u32>,
+}
+
+/// One application's playback stream.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stream {
+    /// The sound server's index, to address it.
+    pub index: u32,
+    /// The application's name, else the stream's.
+    pub label: String,
+    /// The stream's volume, in percent of the server's 100 %.
+    pub percent: f64,
+    /// Whether the stream is muted.
+    pub muted: bool,
+}
+
+/// One profile a card offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    /// The sound server's name, to address it.
+    pub name: String,
+    /// The description, else the name.
+    pub label: String,
+}
+
+/// A sound card, and the profiles it offers now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    /// The sound server's index, which [`Device::card`] names.
+    pub index: u32,
+    /// The sound server's name, to address it.
+    pub name: String,
+    /// The profiles available now, and the active one whether or not it is.
+    pub profiles: Vec<Profile>,
+    /// The name of the active profile.
+    pub active: Option<String>,
 }
 
 /// The device the module controls: the default one, else the first.
@@ -98,6 +148,10 @@ pub struct AudioState {
     pub inputs: Vec<Device>,
     pub default_output: Option<String>,
     pub default_input: Option<String>,
+    /// The applications' playback streams whose volume can be set.
+    pub streams: Vec<Stream>,
+    /// The sound cards.
+    pub cards: Vec<Card>,
     /// Counts the commands the sound server refused or could not take: the state is published
     /// again after each, so a reader that sees this change knows its last action did not
     /// complete. Beyond the plan's fields, so the bar keeps its "action did not complete" note.
@@ -125,6 +179,37 @@ pub enum AudioCommand {
         sink: bool,
         name: String,
     },
+    /// A playback stream's volume, as [`AudioCommand::Volume`] sets a device's.
+    StreamVolume {
+        /// The stream's [`Stream::index`].
+        index: u32,
+        /// From 0 to [`MAX_PERCENT`].
+        percent: u32,
+    },
+    /// A playback stream's mute.
+    StreamMute {
+        /// The stream's [`Stream::index`].
+        index: u32,
+        /// Whether the stream is muted.
+        on: bool,
+    },
+    /// A device's balance; the loudest channel keeps its volume. Refused for a device without
+    /// one.
+    Balance {
+        /// An output device, else an input one.
+        sink: bool,
+        /// The device's [`Device::name`].
+        name: String,
+        /// From -100, all to the left, to 100, all to the right.
+        percent: i32,
+    },
+    /// A card's profile; anything but one [`Card::profiles`] lists is refused.
+    Profile {
+        /// The card's [`Card::name`].
+        card: String,
+        /// The profile's [`Profile::name`].
+        profile: String,
+    },
 }
 
 /// The wait before reconnection number `attempt`, counted from 0: one second, doubling to
@@ -140,12 +225,23 @@ enum Event {
     Command(AudioCommand),
     /// The context's state changed.
     Context,
-    /// A sink, a source or the server changed, or a refresh was asked for while one ran.
+    /// A sink, a source, a stream, a card or the server changed, or a refresh was asked for
+    /// while one ran.
     Changed,
     Quit,
 }
 
-/// What the four introspection calls of one refresh gather.
+/// What a volume belongs to: a device, by direction and name, or a stream, by index.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Target {
+    Device(bool, String),
+    Stream(u32),
+}
+
+/// A volume and the channel map it is read with.
+type Levels = (ChannelVolumes, Map);
+
+/// What the introspection calls of one refresh gather.
 #[derive(Default)]
 struct Gathering {
     active: bool,
@@ -156,14 +252,16 @@ struct Gathering {
     inputs: Vec<Device>,
     default_output: Option<String>,
     default_input: Option<String>,
-    volumes: HashMap<(bool, String), ChannelVolumes>,
+    streams: Vec<Stream>,
+    cards: Vec<Card>,
+    volumes: HashMap<Target, Levels>,
 }
 
 struct Shared {
     state: watch::Sender<AudioState>,
     gathering: Mutex<Gathering>,
-    /// The volumes of the last refresh, to scale for a command.
-    volumes: Mutex<HashMap<(bool, String), ChannelVolumes>>,
+    /// The volumes of the last refresh, to scale or balance for a command.
+    volumes: Mutex<HashMap<Target, Levels>>,
     events: events::Sender<Event>,
 }
 
@@ -194,8 +292,7 @@ impl Shared {
         });
     }
 
-    /// Starts a refresh's four calls; false while one runs, which then runs once more at its
-    /// end.
+    /// Starts a refresh's calls; false while one runs, which then runs once more at its end.
     fn begin(&self) -> bool {
         let mut gathering = locked(&self.gathering);
         if gathering.active {
@@ -204,13 +301,13 @@ impl Shared {
         }
         *gathering = Gathering {
             active: true,
-            remaining: 4,
+            remaining: CALLS,
             ..Gathering::default()
         };
         true
     }
 
-    /// One of the four calls ended; the last one publishes.
+    /// One of the calls ended; the last one publishes.
     fn finished_one(&self) {
         let mut gathering = locked(&self.gathering);
         gathering.remaining = gathering.remaining.saturating_sub(1);
@@ -226,6 +323,8 @@ impl Shared {
                 inputs: done.inputs,
                 default_output: done.default_output,
                 default_input: done.default_input,
+                streams: done.streams,
+                cards: done.cards,
                 refused: state.refused,
                 settled: true,
             };
@@ -248,17 +347,70 @@ impl Shared {
     }
 }
 
-fn device(name: &str, description: Option<&str>, volume: &ChannelVolumes, muted: bool) -> Device {
+fn device(
+    name: &str,
+    description: Option<&str>,
+    (volume, map): &Levels,
+    muted: bool,
+    card: Option<u32>,
+) -> Device {
     Device {
         name: name.to_owned(),
         label: device_label(description, name),
         percent: percent(volume.max().0),
         muted,
+        balance: balance(volume, map),
+        card,
     }
 }
 
-/// Reads the default sink and source, the sinks and the sources; events during a refresh
-/// coalesce into one more. The defaults come through the special names, whose callbacks end
+/// The balance of `volume` from -100, all to the left, to 100, all to the right; none for a
+/// map without a left and a right channel.
+fn balance(volume: &ChannelVolumes, map: &Map) -> Option<f64> {
+    map.can_balance()
+        .then(|| (f64::from(volume.get_balance(map)) * 100.0).round())
+}
+
+/// A stream as its application names it. Names come from other processes: they are sanitised.
+fn stream(info: &SinkInputInfo) -> Stream {
+    let application = info.proplist.get_str(properties::APPLICATION_NAME);
+    Stream {
+        index: info.index,
+        label: device_label(application.as_deref(), info.name.as_deref().unwrap_or("")),
+        percent: percent(info.volume.max().0),
+        muted: info.mute,
+    }
+}
+
+/// A card with a name, and the profiles it offers now.
+fn card(info: &CardInfo) -> Option<Card> {
+    let name = info.name.as_deref()?;
+    let active = info
+        .active_profile
+        .as_ref()
+        .and_then(|profile| profile.name.as_deref());
+    let profiles = info
+        .profiles
+        .iter()
+        .filter_map(|profile| {
+            let name = profile.name.as_deref()?;
+            (profile.available || active == Some(name)).then(|| Profile {
+                name: name.to_owned(),
+                label: device_label(profile.description.as_deref(), name),
+            })
+        })
+        .take(MAX_PROFILES)
+        .collect();
+    Some(Card {
+        index: info.index,
+        name: name.to_owned(),
+        profiles,
+        active: active.map(str::to_owned),
+    })
+}
+
+/// Reads the default sink and source, the sinks, the sources, the streams and the cards; events
+/// during a refresh coalesce into one more. The defaults come through the special names, whose callbacks end
 /// with `ListResult::Error` when there is none. Call it on a ready context, under the lock.
 fn refresh(shared: &Arc<Shared>, context: &Context) {
     if !shared.begin() {
@@ -285,15 +437,17 @@ fn refresh(shared: &Arc<Shared>, context: &Context) {
             if let Some(name) = info.name.as_deref() {
                 let mut gathering = locked(&at.gathering);
                 if gathering.outputs.len() < MAX_DEVICES {
+                    let levels = (info.volume, info.channel_map);
                     gathering.outputs.push(device(
                         name,
                         info.description.as_deref(),
-                        &info.volume,
+                        &levels,
                         info.mute,
+                        info.card,
                     ));
                     gathering
                         .volumes
-                        .insert((true, name.to_owned()), info.volume);
+                        .insert(Target::Device(true, name.to_owned()), levels);
                 }
             }
         }
@@ -306,21 +460,103 @@ fn refresh(shared: &Arc<Shared>, context: &Context) {
             if let Some(name) = info.name.as_deref() {
                 let mut gathering = locked(&at.gathering);
                 if gathering.inputs.len() < MAX_DEVICES {
+                    let levels = (info.volume, info.channel_map);
                     gathering.inputs.push(device(
                         name,
                         info.description.as_deref(),
-                        &info.volume,
+                        &levels,
                         info.mute,
+                        info.card,
                     ));
                     gathering
                         .volumes
-                        .insert((false, name.to_owned()), info.volume);
+                        .insert(Target::Device(false, name.to_owned()), levels);
                 }
             }
         }
         ListResult::Item(_) => {}
         ListResult::End | ListResult::Error => at.finished_one(),
     });
+    let at = shared.clone();
+    introspect.get_sink_input_info_list(move |result| match result {
+        // A stream without a volume, or with one only its client sets, has nothing to show.
+        ListResult::Item(info) if info.has_volume && info.volume_writable => {
+            let mut gathering = locked(&at.gathering);
+            if gathering.streams.len() < MAX_STREAMS {
+                gathering.streams.push(stream(info));
+                gathering
+                    .volumes
+                    .insert(Target::Stream(info.index), (info.volume, info.channel_map));
+            }
+        }
+        ListResult::Item(_) => {}
+        ListResult::End | ListResult::Error => at.finished_one(),
+    });
+    let at = shared.clone();
+    introspect.get_card_info_list(move |result| match result {
+        ListResult::Item(info) => {
+            let mut gathering = locked(&at.gathering);
+            if gathering.cards.len() < MAX_DEVICES {
+                gathering.cards.extend(card(info));
+            }
+        }
+        ListResult::End | ListResult::Error => at.finished_one(),
+    });
+}
+
+/// `known` scaled so that its loudest channel is at `percent`, the balance kept; else why not.
+fn scaled(known: Option<Levels>, percent: u32) -> Result<ChannelVolumes, &'static str> {
+    // An invalid volume would make libpulse return a null operation.
+    let Some((mut volume, _)) = known.filter(|(volume, _)| volume.is_valid()) else {
+        return Err("a volume for a device or a stream that is not known");
+    };
+    volume
+        .scale(Volume(raw(f64::from(percent))))
+        .ok_or("a volume libpulse cannot scale")?;
+    Ok(volume)
+}
+
+/// `known` with the balance `percent`, from -100 to 100; else why not.
+fn balanced(known: Option<Levels>, percent: i32) -> Result<ChannelVolumes, &'static str> {
+    let Some((mut volume, map)) =
+        known.filter(|(volume, map)| volume.is_valid() && map.can_balance())
+    else {
+        return Err("a balance for a device that has none");
+    };
+    // Clamped to a hundred, so the cast is exact.
+    let balance = percent.clamp(-100, 100) as f32 / 100.0;
+    volume
+        .set_balance(&map, balance)
+        .ok_or("a balance libpulse cannot set")?;
+    Ok(volume)
+}
+
+/// Whether the card `card` offers `profile`: only names the server gave reach libpulse, which
+/// aborts on one it cannot pass on.
+fn offers(state: &AudioState, card: &str, profile: &str) -> bool {
+    state.cards.iter().any(|known| {
+        known.name == card && known.profiles.iter().any(|offered| offered.name == profile)
+    })
+}
+
+fn set_device_volume(
+    shared: &Arc<Shared>,
+    context: &Context,
+    (sink, name): (bool, &str),
+    volume: Result<ChannelVolumes, &'static str>,
+    what: &'static str,
+) {
+    let volume = match volume {
+        Ok(volume) => volume,
+        Err(why) => return shared.refuse(why),
+    };
+    let mut introspect = context.introspect();
+    let done = Some(shared.completion(what));
+    if sink {
+        introspect.set_sink_volume_by_name(name, &volume, done);
+    } else {
+        introspect.set_source_volume_by_name(name, &volume, done);
+    }
 }
 
 /// Carries out `command` on a ready context, under the lock. A refusal is counted, either now
@@ -332,22 +568,47 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
             name,
             percent,
         } => {
-            let known = locked(&shared.volumes).get(&(sink, name.clone())).copied();
-            // `scale` keeps the balance between channels; an invalid volume would make libpulse
-            // return a null operation.
-            let Some(mut volume) = known.filter(ChannelVolumes::is_valid) else {
-                return shared.refuse("a volume for a device that is not known");
-            };
-            if volume.scale(Volume(raw(f64::from(percent)))).is_none() {
-                return shared.refuse("a volume libpulse cannot scale");
+            let known = locked(&shared.volumes)
+                .get(&Target::Device(sink, name.clone()))
+                .copied();
+            let volume = scaled(known, percent);
+            set_device_volume(shared, context, (sink, &name), volume, "volume");
+        }
+        AudioCommand::Balance {
+            sink,
+            name,
+            percent,
+        } => {
+            let known = locked(&shared.volumes)
+                .get(&Target::Device(sink, name.clone()))
+                .copied();
+            let volume = balanced(known, percent);
+            set_device_volume(shared, context, (sink, &name), volume, "balance");
+        }
+        AudioCommand::StreamVolume { index, percent } => {
+            let known = locked(&shared.volumes).get(&Target::Stream(index)).copied();
+            match scaled(known, percent) {
+                Ok(volume) => {
+                    let done = Some(shared.completion("stream volume"));
+                    context
+                        .introspect()
+                        .set_sink_input_volume(index, &volume, done);
+                }
+                Err(why) => shared.refuse(why),
             }
-            let mut introspect = context.introspect();
-            let done = Some(shared.completion("volume"));
-            if sink {
-                introspect.set_sink_volume_by_name(&name, &volume, done);
-            } else {
-                introspect.set_source_volume_by_name(&name, &volume, done);
+        }
+        AudioCommand::StreamMute { index, on } => {
+            let done = Some(shared.completion("stream mute"));
+            context.introspect().set_sink_input_mute(index, on, done);
+        }
+        AudioCommand::Profile { card, profile } => {
+            if !offers(&shared.state.borrow(), &card, &profile) {
+                return shared.refuse("a profile the card does not offer");
             }
+            let done = Some(shared.completion("card profile"));
+            context
+                .introspect()
+                .set_card_profile_by_name(&card, &profile, done);
         }
         AudioCommand::Mute { sink, name, on } => {
             let mut introspect = context.introspect();
@@ -412,7 +673,11 @@ fn session(inbox: &events::Receiver<Event>, shared: &Arc<Shared>) -> Outcome {
                     // No autospawn, and the session starts the server: nothing here
                     // waits on its answer.
                     context.subscribe(
-                        InterestMaskSet::SINK | InterestMaskSet::SOURCE | InterestMaskSet::SERVER,
+                        InterestMaskSet::SINK
+                            | InterestMaskSet::SOURCE
+                            | InterestMaskSet::SINK_INPUT
+                            | InterestMaskSet::CARD
+                            | InterestMaskSet::SERVER,
                         |_| {},
                     );
                     refresh(shared, &context);
@@ -473,7 +738,13 @@ fn connect(mainloop: &Mainloop, shared: &Arc<Shared>) -> Option<Context> {
     context.set_subscribe_callback(Some(Box::new(move |facility, _, _| {
         if matches!(
             facility,
-            Some(Facility::Sink | Facility::Source | Facility::Server)
+            Some(
+                Facility::Sink
+                    | Facility::Source
+                    | Facility::SinkInput
+                    | Facility::Card
+                    | Facility::Server
+            )
         ) {
             events.send(Event::Changed).ok();
         }
@@ -603,6 +874,8 @@ mod tests {
             label: name.into(),
             percent: 0.0,
             muted: false,
+            balance: None,
+            card: None,
         };
         let devices = [device("a"), device("b")];
         assert_eq!(chosen(&devices, Some("b")), Some(1));
@@ -635,7 +908,7 @@ mod tests {
             events,
         };
         let sinks = || {
-            let sink = |name| device(name, None, &ChannelVolumes::default(), false);
+            let sink = |name| device(name, None, &Levels::default(), false, None);
             vec![sink("speakers"), sink("headphones")]
         };
         // The first refresh: the default sink, then the server's event, then the other calls.
@@ -644,7 +917,7 @@ mod tests {
         shared.finished_one();
         assert!(!shared.begin(), "the event during the refresh is held");
         locked(&shared.gathering).outputs = sinks();
-        for _ in 0..3 {
+        for _ in 1..CALLS {
             shared.finished_one();
         }
         assert_eq!(rx.borrow().default_output.as_deref(), Some("speakers"));
@@ -653,13 +926,133 @@ mod tests {
         assert!(shared.begin());
         locked(&shared.gathering).default_output = Some("headphones".into());
         locked(&shared.gathering).outputs = sinks();
-        for _ in 0..4 {
+        for _ in 0..CALLS {
             shared.finished_one();
         }
         assert!(inbox.try_recv().is_err(), "nothing else was held");
         let state = rx.borrow();
         assert_eq!(state.default_output.as_deref(), Some("headphones"));
         assert_eq!(chosen(&state.outputs, state.default_output.as_deref()), Some(1));
+    }
+
+    fn stereo(left: u32, right: u32) -> Levels {
+        let mut volume = ChannelVolumes::default();
+        volume.set_len(2);
+        volume
+            .get_mut()
+            .copy_from_slice(&[Volume(left), Volume(right)]);
+        let mut map = Map::default();
+        map.init_stereo();
+        (volume, map)
+    }
+
+    fn mono(level: u32) -> Levels {
+        let mut volume = ChannelVolumes::default();
+        volume.set(1, Volume(level));
+        let mut map = Map::default();
+        map.init_mono();
+        (volume, map)
+    }
+
+    fn raws(volume: &ChannelVolumes) -> Vec<u32> {
+        volume.get().iter().map(|volume| volume.0).collect()
+    }
+
+    #[test]
+    fn a_balance_is_read_and_set_only_where_there_is_a_left_and_a_right() {
+        let centred = stereo(NORMAL / 2, NORMAL / 2);
+        assert_eq!(balance(&centred.0, &centred.1), Some(0.0));
+        let right = stereo(0, NORMAL);
+        assert_eq!(balance(&right.0, &right.1), Some(100.0));
+        let (volume, map) = mono(NORMAL);
+        assert_eq!(balance(&volume, &map), None, "a mono device has none");
+
+        let half_left = balanced(Some(centred), -50).expect("stereo balances");
+        assert_eq!(raws(&half_left), [NORMAL / 2, NORMAL / 4]);
+        assert_eq!(balance(&half_left, &centred.1), Some(-50.0));
+        let beyond = balanced(Some(centred), 400).expect("clamped");
+        assert_eq!(raws(&beyond), [0, NORMAL / 2]);
+        assert!(balanced(Some(mono(NORMAL)), 30).is_err());
+        assert!(
+            balanced(None, 30).is_err(),
+            "a device the last refresh did not list"
+        );
+    }
+
+    #[test]
+    fn a_volume_is_scaled_on_its_loudest_channel_and_keeps_the_balance() {
+        let scaled_to = scaled(Some(stereo(NORMAL, NORMAL / 2)), 50).expect("scales");
+        assert_eq!(raws(&scaled_to), [NORMAL / 2, NORMAL / 4]);
+        assert!(
+            scaled(None, 50).is_err(),
+            "a stream the last refresh did not list"
+        );
+        assert!(scaled(Some(Levels::default()), 50).is_err(), "no channels");
+    }
+
+    #[test]
+    fn a_profile_is_set_only_if_the_card_offers_it() {
+        let profile = |name: &str| Profile {
+            name: name.into(),
+            label: name.into(),
+        };
+        let state = AudioState {
+            cards: vec![Card {
+                index: 3,
+                name: "alsa_card.pci".into(),
+                profiles: vec![profile("output:analog-stereo"), profile("off")],
+                active: Some("output:analog-stereo".into()),
+            }],
+            ..AudioState::default()
+        };
+        assert!(offers(&state, "alsa_card.pci", "off"));
+        assert!(!offers(&state, "alsa_card.pci", "output:hdmi-stereo"));
+        assert!(!offers(&state, "alsa_card.usb", "off"));
+        assert!(
+            !offers(&state, "alsa_card.pci", "off\0"),
+            "only the server's names"
+        );
+    }
+
+    /// The streams and the cards gathered by a refresh are published with the devices.
+    #[test]
+    fn a_refresh_publishes_the_streams_and_the_cards() {
+        let (state, rx) = watch::channel(AudioState::default());
+        let (events, _inbox) = events::channel();
+        let shared = Shared {
+            state,
+            gathering: Mutex::new(Gathering::default()),
+            volumes: Mutex::new(HashMap::new()),
+            events,
+        };
+        assert!(shared.begin());
+        let music = Stream {
+            index: 7,
+            label: "Music".into(),
+            percent: 60.0,
+            muted: false,
+        };
+        let card = Card {
+            index: 3,
+            name: "alsa_card.pci".into(),
+            profiles: Vec::new(),
+            active: None,
+        };
+        {
+            let mut gathering = locked(&shared.gathering);
+            gathering.streams.push(music.clone());
+            gathering.cards.push(card.clone());
+            gathering
+                .volumes
+                .insert(Target::Stream(7), stereo(NORMAL, NORMAL));
+        }
+        for _ in 0..CALLS {
+            shared.finished_one();
+        }
+        let state = rx.borrow();
+        assert_eq!(state.streams, [music]);
+        assert_eq!(state.cards, [card]);
+        assert!(locked(&shared.volumes).contains_key(&Target::Stream(7)));
     }
 
     /// With no server to reach, the model settles on the empty state, refuses what it is
@@ -700,5 +1093,34 @@ mod tests {
         .expect("model alive")
         .clone();
         assert!(refused.outputs.is_empty() && refused.inputs.is_empty());
+        // The new commands are refused alike.
+        for (command, count) in [
+            AudioCommand::StreamVolume {
+                index: 7,
+                percent: 50,
+            },
+            AudioCommand::StreamMute { index: 7, on: true },
+            AudioCommand::Balance {
+                sink: true,
+                name: "x".into(),
+                percent: -20,
+            },
+            AudioCommand::Profile {
+                card: "x".into(),
+                profile: "off".into(),
+            },
+        ]
+        .into_iter()
+        .zip(2..)
+        {
+            commands.send(command).expect("send");
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                states.wait_for(|state| state.refused == count),
+            )
+            .await
+            .expect("refused")
+            .expect("model alive");
+        }
     }
 }

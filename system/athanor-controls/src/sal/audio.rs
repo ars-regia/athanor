@@ -570,6 +570,8 @@ mod tests {
             label: name.to_uppercase(),
             percent,
             muted,
+            balance: Some(0.0),
+            card: None,
         }
     }
 
@@ -579,8 +581,8 @@ mod tests {
             inputs: vec![device("mic", 55.0, false)],
             default_output: Some("headset".into()),
             default_input: None,
-            refused: 0,
             settled: true,
+            ..AudioState::default()
         }
     }
 
