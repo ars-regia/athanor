@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use athanor_unit::app_id;
 use athanor_unit::bus_caller::{self, Questions, Service};
 
-use crate::rules::Group;
+use crate::rules::{AppId, Group};
 
 /// The members of the group "System": today only the session daemon, unit and executable
 /// both checked (NC4, LP13).
@@ -38,7 +38,8 @@ impl Identity {
     pub fn group(&self) -> Group {
         match self {
             Identity::Unproven => Group::Other,
-            Identity::App(id) => Group::App(id.clone()),
+            // The id was read by `app_id::from_unit`, which validates it.
+            Identity::App(id) => AppId::parse(id).map_or(Group::Other, Group::App),
             Identity::System => Group::System,
         }
     }

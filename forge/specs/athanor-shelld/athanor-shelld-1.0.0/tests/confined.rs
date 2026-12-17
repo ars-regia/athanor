@@ -70,7 +70,7 @@ fn child() {
     let error = fs::write(bus.dir.join("outside"), "x").expect_err("outside the state directory");
     assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
     // The daemon's own writer: a temporary file, a rename and the directory's fsync, in `apps/`.
-    let app = Group::App("org.example.App".into());
+    let app = Group::parse("org.example.App").expect("an application id");
     rules::set_rule(&granted, &app, "popups", "false")
         .expect("a write beneath the configuration directory");
     assert!(app.path(&granted).is_file());

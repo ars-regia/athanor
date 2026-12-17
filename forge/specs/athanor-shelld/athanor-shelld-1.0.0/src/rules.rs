@@ -36,11 +36,30 @@ pub const APPS: &str = "apps";
 /// The longest timeout in seconds a file may give.
 pub const MAX_TIMEOUT_S: u32 = 120;
 
+/// An application id [`app_id::is_valid`] accepts: made only by [`AppId::parse`], so that no
+/// rule file's path is built from an id that could leave `apps/`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AppId(String);
+
+impl AppId {
+    /// `id`, when [`app_id::is_valid`] accepts it.
+    #[must_use]
+    pub fn parse(id: &str) -> Option<AppId> {
+        app_id::is_valid(id).then(|| AppId(id.to_owned()))
+    }
+
+    /// The id.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Whose rule file: an application, or one of the two groups.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
-    /// A proven application, by its id ([`app_id::is_valid`]).
-    App(String),
+    /// A proven application, by its id.
+    App(AppId),
     /// "Other applications": every sender without a proven identity.
     Other,
     /// "System": Athanor's own session services (NC4).
@@ -55,8 +74,7 @@ impl Group {
         match name {
             ":other" => Some(Group::Other),
             ":system" => Some(Group::System),
-            id if app_id::is_valid(id) => Some(Group::App(id.to_owned())),
-            _ => None,
+            id => AppId::parse(id).map(Group::App),
         }
     }
 
@@ -64,7 +82,7 @@ impl Group {
     #[must_use]
     pub fn path(&self, dir: &Path) -> PathBuf {
         match self {
-            Group::App(id) => dir.join(APPS).join(format!("{id}.conf")),
+            Group::App(id) => dir.join(APPS).join(format!("{}.conf", id.as_str())),
             Group::Other => dir.join(OTHER),
             Group::System => dir.join(SYSTEM),
         }
@@ -318,10 +336,8 @@ impl Lines {
 ///
 /// A file past [`MAX_BYTES`], one that is not UTF-8, or any error reading it.
 fn read_text(path: &Path) -> io::Result<Option<String>> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
+    let Some(file) = open_regular(path)? else {
+        return Ok(None);
     };
     let mut bytes = Vec::new();
     // One byte past the bound tells a file at the bound from a larger one.
@@ -337,6 +353,33 @@ fn read_text(path: &Path) -> io::Result<Option<String>> {
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))
+}
+
+/// `path` opened for reading, `None` when it does not exist. A link is not followed and a FIFO
+/// does not block the open: anything but a regular file is refused.
+///
+/// # Errors
+///
+/// A link, a file that is not regular, or any error opening it.
+pub(crate) fn open_regular(path: &Path) -> io::Result<Option<fs::File>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK;
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits())
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(Some(file))
 }
 
 /// The lines of `path` as the daemon applies them: a file that is missing is empty, and one
@@ -795,7 +838,7 @@ impl Watch {
 fn changed(in_apps: bool, name: &str) -> Option<Changed> {
     let stem = name.strip_suffix(".conf")?;
     match (in_apps, name) {
-        (true, _) => app_id::is_valid(stem).then(|| Changed::Group(Group::App(stem.to_owned()))),
+        (true, _) => AppId::parse(stem).map(|id| Changed::Group(Group::App(id))),
         (false, GLOBAL) => Some(Changed::Global),
         (false, OTHER) => Some(Changed::Group(Group::Other)),
         (false, SYSTEM) => Some(Changed::Group(Group::System)),
@@ -832,7 +875,7 @@ mod tests {
     }
 
     fn app(id: &str) -> Group {
-        Group::App(id.into())
+        Group::parse(id).expect("an application id")
     }
 
     #[test]
@@ -923,6 +966,24 @@ mod tests {
         );
         assert!(global.fullscreen && global.screen_sharing);
         assert_eq!(Rule::default().timeout_s, None);
+    }
+
+    #[test]
+    fn a_link_or_a_fifo_is_refused_without_blocking() {
+        let dir = Scratch::new("not-regular");
+        let target = dir.0.join("target.conf");
+        fs::write(&target, "popups=false\n").expect("write");
+        std::os::unix::fs::symlink(&target, dir.0.join(OTHER)).expect("link");
+        nix::unistd::mkfifo(
+            &dir.0.join(SYSTEM),
+            nix::sys::stat::Mode::from_bits_truncate(0o600),
+        )
+        .expect("fifo");
+        assert!(read_text(&dir.0.join(OTHER)).is_err(), "a link");
+        assert!(read_text(&dir.0.join(SYSTEM)).is_err(), "a FIFO, at once");
+        assert!(read_text(&target).expect("a regular file").is_some());
+        let mut rules = Rules::load(dir.0.clone());
+        assert!(rules.rule(&Group::Other).popups, "the link's rule is not applied");
     }
 
     #[test]

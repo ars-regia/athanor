@@ -456,12 +456,11 @@ fn held_of(text: &str) -> Held {
     held
 }
 
-/// The first [`READ_BYTES`] of `path` as text; `Ok(None)` when it does not exist.
+/// The first [`READ_BYTES`] of `path` as text; `Ok(None)` when it does not exist. As for the
+/// rules, a link or anything but a regular file is refused (`crate::rules::open_regular`).
 fn read(path: &Path) -> io::Result<Option<String>> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
+    let Some(file) = crate::rules::open_regular(path)? else {
+        return Ok(None);
     };
     let mut text = String::new();
     file.take(READ_BYTES).read_to_string(&mut text)?;

@@ -22,6 +22,9 @@ use athanor_unit::{crash_loop, journal, notify, sandbox};
 /// process still exits with success.
 fn main() -> ExitCode {
     athanor_unit::panic::install();
+    // Every file the daemon makes is the user's alone, also when started outside its unit,
+    // whose `UMask=0077` says the same (doc_notification_center.md NC5).
+    nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o077));
     journal::init();
     let Some(Dirs {
         state: state_dir,
