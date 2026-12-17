@@ -12,13 +12,15 @@ began, so that its whole window falls in the phase:
   accessible name and tooltip, so it draws nothing. The window's own surface must commit
   in that report, or the stimulus did not run.
 
-Each fails if a surface of athanor-bar shows more than one commit in the report, or one of
-athanor-dock any: the clock shows the minute, the bar's fastest source, and a report's
-10 s hold at most one of its ticks; the dock shows no time. A surface idle in the report
-before is dropped from it with its last commit (`headless.rs`), so its first commit after
-is not counted: the limits are one looser for such a surface, never tighter. The bar's processor time over the
-retitles is printed. Last, the test window's button must be named with the last title in the
-accessibility tree of each <client> named, the ones that show running entries (AT-SPI).
+A report counts, as `frames=`, the intervals between a surface's commits. Each fails if a
+surface of athanor-bar shows more than one interval in the report, or one of athanor-dock
+any: the clock shows the minute, the bar's fastest source, and a report's 10 s hold at most
+one of its ticks; the dock shows no time. A surface that showed no interval in a report is
+dropped from the next with its last commit (`headless.rs`), so its first commit there
+starts no interval: such a surface may commit once more than its limit, never less. The
+bar's processor time over the retitles is printed. Last, a node named with the last title
+must be in the accessibility tree of each <client> named, the ones that show running
+entries (AT-SPI).
 """
 
 import os
@@ -32,7 +34,7 @@ from atspi_check import collect, find_application
 
 # headless.rs, REPORT_EVERY.
 REPORT_SECONDS = 10
-# The commits a surface of each client may show in one report (one looser after an idle one).
+# The `frames=`, intervals between commits, a surface of each client may show in one report.
 LIMITS = {"athanor-bar": 1, "athanor-dock": 0}
 # The test window commits once per retitle; half of them proves the stimulus ran.
 STIMULUS_MIN = REPORT_SECONDS // 2
@@ -69,7 +71,7 @@ def of(report, pid):
 
 
 def busy(report, limits):
-    """The lines of `report` whose surface showed more commits than its client's limit; `limits`
+    """The lines of `report` whose surface's `frames=` exceeds its client's limit; `limits`
     maps a pid to it."""
     return [
         line
@@ -143,7 +145,7 @@ def named(app_name, suffix, seconds=10):
 
 
 def judge(phase, report, limits):
-    """Prints `report`'s lines; false when a surface showed more commits than its limit there."""
+    """Prints `report`'s lines; false when a surface's `frames=` exceeds its limit there."""
     for line in report:
         print(f"[{phase}] {line}")
     over = busy(report, limits)
@@ -176,7 +178,7 @@ def main():
     if rest is None:
         print(late, file=sys.stderr)
         return 1
-    # A commit line from any client proves that the log names commits as this script reads them.
+    # A commit line from any client proves that the log marks commits as this script finds them.
     if not any(reports(log.read_text(errors="replace"))):
         print(f"bar_idle: no client's commits in the log; see {log}", file=sys.stderr)
         return 1
@@ -196,7 +198,7 @@ def main():
         return 1
     percent = 100 * used / os.sysconf("SC_CLK_TCK") / seconds
     print(
-        f"bar_idle: athanor-bar used {percent:.2f}% of a processor over {seconds:.1f} s of retitles"
+        f"bar_idle: athanor-bar used {percent:.2f}% of a processor over {seconds:.1f} s spanning the retitles"
     )
     if not any(frames(line) >= STIMULUS_MIN for line in of(report, window_pid)):
         print(
@@ -210,7 +212,7 @@ def main():
     suffix = f": {titles[-1]}"
     for app_name in sys.argv[1:]:
         if named(app_name, suffix):
-            print(f"bar_idle: {app_name} names the window's button with its last title")
+            print(f"bar_idle: {app_name} names a node with the window's last title")
         else:
             print(
                 f"bar_idle: no node of {app_name} is named '...{suffix}' after the retitles",
@@ -221,7 +223,7 @@ def main():
         return 1
     print(
         f"bar_idle: in {REPORT_SECONDS} s, at rest and retitled, no surface of the bar showed "
-        f"more than {LIMITS['athanor-bar']} commit, nor one of the dock any"
+        f"more than {LIMITS['athanor-bar']} interval between commits, nor one of the dock any"
     )
     return 0
 

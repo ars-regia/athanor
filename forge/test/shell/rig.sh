@@ -45,7 +45,7 @@
 #   rig.sh shield-e2e       athanor-bar's trust shield against trust_state.py's files and a fake os.athanor.Update1: seal, sheet, Restart to update, Go back, refusals, hostile strings
 #   rig.sh tray-e2e         athanor-bar as the tray host of athanor-shelld (run build-shelld first): items, dbusmenu menu, activation, the refused List, the watcher's restart, memory;
 #                           RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the bar as its unit (run build-compositor first)
-#   rig.sh bar-idle         athanor-bar and athanor-dock on two outputs of athanor-sulphur, at rest and with a window retitled once a second: the bar commits at most once a clock tick, the dock not at all, and both name the window's button with its title (#1765, #2034; run build-compositor and build-dock first)
+#   rig.sh bar-idle         athanor-bar and athanor-dock on two outputs of athanor-sulphur, at rest and with a window retitled once a second: in each report the bar shows at most one interval between commits, the dock none, and both name a node with the window's title (#1765, #2034; run build-compositor and build-dock first)
 #   rig.sh compositor-e2e   the compositor client against cosmic-comp, and against sway without the COSMIC globals
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit, and checks that a client run as athanor-lock's line keeps the session lock only when it turns non-dumpable after connecting (D42; run build-compositor first)
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
