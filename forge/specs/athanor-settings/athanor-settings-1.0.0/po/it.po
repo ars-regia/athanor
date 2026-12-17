@@ -43,53 +43,67 @@ msgstr "Prestazioni"
 msgid "Balanced"
 msgstr "Bilanciato"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Mute output"
 msgstr "Silenzia l'uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output"
 msgstr "Uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output volume"
 msgstr "Volume di uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input"
 msgstr "Ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input volume"
 msgstr "Volume di ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:234
+#: ../../../../system/athanor-controls/src/sal/audio.rs:255
+msgid "Applications"
+msgstr "Applicazioni"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:263
+#, rust-format
+msgid "{application} volume"
+msgstr "Volume di {application}"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:264
+#, rust-format
+msgid "Mute {application}"
+msgstr "Silenzia {application}"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:319
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:393
 msgid "Next track"
 msgstr "Brano successivo"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
-#: ../../../../system/athanor-controls/src/sal/audio.rs:518
+#: ../../../../system/athanor-controls/src/sal/audio.rs:393
+#: ../../../../system/athanor-controls/src/sal/audio.rs:639
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:393
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:518
+#: ../../../../system/athanor-controls/src/sal/audio.rs:639
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:804
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1031
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108

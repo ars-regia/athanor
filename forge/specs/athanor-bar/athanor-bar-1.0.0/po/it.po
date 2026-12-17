@@ -9,8 +9,8 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:249
-#: ../../../../system/athanor-apps/src/entries.rs:251
+#: ../../../../system/athanor-apps/src/entries.rs:250
+#: ../../../../system/athanor-apps/src/entries.rs:252
 #: src/ui/modules/notifications.rs:663
 msgid "Unknown application"
 msgstr "Applicazione sconosciuta"
@@ -26,7 +26,7 @@ msgid "{app} ({count} windows)"
 msgstr "{app} ({count} finestre)"
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:307
+#: ../../../../system/athanor-apps/src/entries.rs:308
 msgid "Untitled window"
 msgstr "Finestra senza titolo"
 
@@ -35,6 +35,7 @@ msgid "Launcher"
 msgstr "Avvio applicazioni"
 
 #: ../../../../system/athanor-apps/src/entries.rs:145
+#: ../../../../system/athanor-controls/src/sal/audio.rs:255
 msgid "Applications"
 msgstr "Applicazioni"
 
@@ -42,35 +43,35 @@ msgstr "Applicazioni"
 msgid "Workspaces"
 msgstr "Spazi di lavoro"
 
-#: ../../../../system/athanor-apps/src/entries.rs:196
+#: ../../../../system/athanor-apps/src/entries.rs:197
 #, rust-format
 msgid "{name} could not start"
 msgstr "Impossibile avviare {name}"
 
-#: ../../../../system/athanor-apps/src/entries.rs:197
+#: ../../../../system/athanor-apps/src/entries.rs:198
 msgid "The reason is in the system journal."
 msgstr "Il motivo è nel registro di sistema."
 
-#: ../../../../system/athanor-apps/src/sal.rs:163
+#: ../../../../system/athanor-apps/src/sal.rs:172
 msgid "Running"
 msgstr "In esecuzione"
 
-#: ../../../../system/athanor-apps/src/sal.rs:306
+#: ../../../../system/athanor-apps/src/sal.rs:358
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Riduci a icona {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:317
+#: ../../../../system/athanor-apps/src/sal.rs:369
 #: src/ui/modules/notifications.rs:899
 #, rust-format
 msgid "Close {title}"
 msgstr "Chiudi {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:334
+#: ../../../../system/athanor-apps/src/sal.rs:386
 msgid "Open"
 msgstr "Apri"
 
-#: ../../../../system/athanor-apps/src/sal.rs:336
+#: ../../../../system/athanor-apps/src/sal.rs:388
 msgid "New Window"
 msgstr "Nuova finestra"
 
@@ -109,53 +110,63 @@ msgstr "Prestazioni"
 msgid "Balanced"
 msgstr "Bilanciato"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Mute output"
 msgstr "Silenzia l'uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output"
 msgstr "Uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output volume"
 msgstr "Volume di uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input"
 msgstr "Ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input volume"
 msgstr "Volume di ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:234
+#: ../../../../system/athanor-controls/src/sal/audio.rs:263
+#, rust-format
+msgid "{application} volume"
+msgstr "Volume di {application}"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:264
+#, rust-format
+msgid "Mute {application}"
+msgstr "Silenzia {application}"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:319
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:393
 msgid "Next track"
 msgstr "Brano successivo"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:393
+#: ../../../../system/athanor-controls/src/sal/audio.rs:639
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:393
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:639
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:765
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1031
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -189,7 +200,7 @@ msgstr "Dispositivi vicini"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
 #: ../../../../system/athanor-controls/src/sal/network.rs:430
-#: src/ui/modules/power.rs:108 src/ui/modules/shield.rs:715
+#: src/ui/modules/power.rs:110 src/ui/modules/shield.rs:715
 msgid "Cancel"
 msgstr "Annulla"
 
@@ -296,19 +307,19 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/ui/bar.rs:459
+#: src/ui/bar.rs:461
 msgid "Control center"
 msgstr "Centro di controllo"
 
-#: src/ui/bar.rs:498 src/ui/bar.rs:1109
+#: src/ui/bar.rs:500 src/ui/bar.rs:1120
 msgid "Bar"
 msgstr "Barra"
 
-#: src/ui/bar.rs:1049
+#: src/ui/bar.rs:1059
 msgid "Unpin from Bar"
 msgstr "Rimuovi dalla barra"
 
-#: src/ui/bar.rs:1051
+#: src/ui/bar.rs:1061
 msgid "Pin to Bar"
 msgstr "Aggiungi alla barra"
 
@@ -416,7 +427,7 @@ msgstr "Attivare {aid}?"
 msgid "No modifier held"
 msgstr "Nessun modificatore attivo"
 
-#: src/ui/modules/audio.rs:44 src/ui/modules/audio.rs:60
+#: src/ui/modules/audio.rs:43 src/ui/modules/audio.rs:59
 msgid "Sound"
 msgstr "Audio"
 
@@ -480,56 +491,56 @@ msgstr "Non disturbare"
 msgid "Notifications, {count} waiting"
 msgstr "Notifiche, {count} in attesa"
 
-#: src/ui/modules/power.rs:46
+#: src/ui/modules/power.rs:48
 msgid "Lock"
 msgstr "Blocca"
 
-#: src/ui/modules/power.rs:46
+#: src/ui/modules/power.rs:48
 msgid "Lock the screen?"
 msgstr "Bloccare lo schermo?"
 
-#: src/ui/modules/power.rs:47
+#: src/ui/modules/power.rs:49
 msgid "Log Out"
 msgstr "Termina sessione"
 
-#: src/ui/modules/power.rs:47
+#: src/ui/modules/power.rs:49
 msgid "Log out now?"
 msgstr "Terminare la sessione ora?"
 
-#: src/ui/modules/power.rs:48
+#: src/ui/modules/power.rs:50
 msgid "Suspend"
 msgstr "Sospendi"
 
-#: src/ui/modules/power.rs:48
+#: src/ui/modules/power.rs:50
 msgid "Suspend now?"
 msgstr "Sospendere ora?"
 
-#: src/ui/modules/power.rs:49
+#: src/ui/modules/power.rs:51
 msgid "Restart"
 msgstr "Riavvia"
 
-#: src/ui/modules/power.rs:49
+#: src/ui/modules/power.rs:51
 msgid "Restart now?"
 msgstr "Riavviare ora?"
 
-#: src/ui/modules/power.rs:50
+#: src/ui/modules/power.rs:52
 msgid "Shut Down"
 msgstr "Spegni"
 
-#: src/ui/modules/power.rs:50
+#: src/ui/modules/power.rs:52
 msgid "Shut down now?"
 msgstr "Spegnere ora?"
 
-#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:529
+#: src/ui/modules/power.rs:53 src/ui/modules/shield.rs:529
 msgid "Restart and install the update now?"
 msgstr "Riavviare e installare l'aggiornamento adesso?"
 
-#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:529
+#: src/ui/modules/power.rs:53 src/ui/modules/shield.rs:529
 #: src/ui/modules/shield.rs:695
 msgid "Restart to update"
 msgstr "Riavvia per aggiornare"
 
-#: src/ui/modules/power.rs:85 src/ui/modules/power.rs:169
+#: src/ui/modules/power.rs:87 src/ui/modules/power.rs:214
 msgid "Power"
 msgstr "Alimentazione"
 
