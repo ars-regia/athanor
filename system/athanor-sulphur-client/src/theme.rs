@@ -178,8 +178,9 @@ fn fill(table: &mut Table, appearance: &Appearance) {
     table.insert("divider".to_owned(), Value::String(divider.to_owned()));
 }
 
-/// Writes [`FILE`] for `appearance` under the store's lock that the import holds: the one
-/// other place the file is written, once, when it is absent. The caller checked that.
+/// Writes [`FILE`] for `appearance` under the store's lock that the import holds, once, when
+/// it is absent: with the bar's [`refresh`], the places the file is written outside an apply.
+/// The caller checked that.
 /// `active_hint` is a width the outline always had; the user's own is not imported (ADR-0150
 /// point 6, question 6).
 pub(crate) fn write_imported(
@@ -190,6 +191,38 @@ pub(crate) fn write_imported(
         fill(table, appearance);
         Ok(())
     })
+}
+
+/// The bar's refresh at the start of the session: [`refresh_store`] on [`store`].
+pub fn refresh(choice: impl FnOnce() -> Appearance) -> Result<bool, Error> {
+    refresh_store(&store()?, choice)
+}
+
+/// Rewrites [`FILE`] when what this image derives from the appearance `choice` returns differs
+/// from what it holds, so that a changed derivation reaches a choice that did not change
+/// (#2025). True when it wrote. `choice` is called with the file's lock held: an apply writes
+/// the choice before it takes the lock, so a choice read here is never older than the file.
+/// An absent file is left to the import and the factory; a file the store refuses is left as
+/// it is and its error returned.
+pub fn refresh_store(
+    store: &Store,
+    choice: impl FnOnce() -> Appearance,
+) -> Result<bool, Error> {
+    let held = store.lock()?;
+    let Some(current) = held.read(FILE)? else {
+        return Ok(false);
+    };
+    let appearance = &choice();
+    let mut derived = current.clone();
+    fill(&mut derived, appearance);
+    if derived == current {
+        return Ok(false);
+    }
+    held.update(FILE, |_, table| {
+        fill(table, appearance);
+        Ok(())
+    })?;
+    Ok(true)
 }
 
 /// The compositor's half of the apply function: `appearance.toml` of the store, then COSMIC's
@@ -597,6 +630,100 @@ mod tests {
         assert_eq!(after["extra"].as_integer(), Some(5));
         assert_eq!(after["more"]["key"].as_bool(), Some(true));
         assert!(!after.contains_key("window_hint"), "Calmo sets none");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// Dark high contrast, the choice of #2025's example.
+    fn dark_high() -> Appearance {
+        Appearance {
+            dark: true,
+            high_contrast: true,
+            ..Appearance::default()
+        }
+    }
+
+    /// A file an older derivation wrote for the same choice is rewritten at the refresh, with
+    /// the keys the writer does not name kept.
+    #[test]
+    fn a_file_of_an_older_derivation_is_refreshed_and_unknown_keys_are_kept() {
+        let dir = cosmic_dir("refresh-stale");
+        fs::write(
+            dir.join(FILE),
+            "schema = 1\nis_dark = true\naccent = \"#000001\"\nactive_hint = 3\n\
+             radius_s = [8.0, 8.0, 8.0, 8.0]\ndivider = \"#000002ff\"\nextra = 5\n\
+             [more]\nkey = true\n",
+        )
+        .expect("seed");
+        let store = Store::at(dir.clone());
+        assert!(refresh_store(&store, dark_high).expect("refresh"), "a rewrite");
+        let after = store.lock().expect("lock").read(FILE).expect("read").expect("a file");
+        let mut expected = after.clone();
+        fill(&mut expected, &dark_high());
+        assert_eq!(after, expected, "what this image derives");
+        assert_ne!(after["divider"].as_str(), Some("#000002ff"));
+        assert_eq!(after["extra"].as_integer(), Some(5));
+        assert_eq!(after["more"]["key"].as_bool(), Some(true));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A file that already holds what this image derives is not rewritten: same inode, since
+    /// a write replaces the file by a rename.
+    #[test]
+    fn a_current_file_is_not_rewritten() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = cosmic_dir("refresh-current");
+        let store = Store::at(dir.clone());
+        write_store(&store, &dark_high()).expect("write");
+        let before = fs::metadata(dir.join(FILE)).expect("metadata");
+        assert!(!refresh_store(&store, dark_high).expect("refresh"), "no rewrite");
+        let after = fs::metadata(dir.join(FILE)).expect("metadata");
+        assert_eq!(before.ino(), after.ino());
+        assert_eq!(before.mtime_nsec(), after.mtime_nsec());
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A file the store refuses, of a newer schema or a link, is left as it is and the error
+    /// returned; an absent file is not created.
+    #[test]
+    fn a_refused_or_absent_file_is_left_as_it_is() {
+        let dir = cosmic_dir("refresh-refused");
+        let store = Store::at(dir.clone());
+        fs::write(dir.join(FILE), "schema = 2\n").expect("seed");
+        assert!(matches!(
+            refresh_store(&store, dark_high),
+            Err(Error::Newer { .. })
+        ));
+        assert_eq!(fs::read_to_string(dir.join(FILE)).expect("read"), "schema = 2\n");
+        fs::remove_file(dir.join(FILE)).expect("rm");
+        fs::write(dir.join("target.toml"), "schema = 1\n").expect("target");
+        std::os::unix::fs::symlink("target.toml", dir.join(FILE)).expect("link");
+        assert!(matches!(
+            refresh_store(&store, dark_high),
+            Err(Error::Link { .. })
+        ));
+        assert!(fs::symlink_metadata(dir.join(FILE)).expect("link").is_symlink());
+        fs::remove_file(dir.join(FILE)).expect("rm");
+        assert!(!refresh_store(&store, dark_high).expect("refresh"), "nothing to refresh");
+        assert!(!dir.join(FILE).exists(), "the import and the factory own an absent file");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// The choice is read with the file's lock held, so that an apply between the read and
+    /// the write cannot be overwritten with an older choice.
+    #[test]
+    fn the_choice_is_read_under_the_lock() {
+        let dir = cosmic_dir("refresh-locked");
+        let store = Store::at(dir.clone());
+        write_store(&store, &Appearance::default()).expect("write");
+        let mut held = false;
+        let wrote = refresh_store(&store, || {
+            let other = fs::File::open(dir.join(".lock")).expect("open the lock");
+            held = matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock));
+            dark_high()
+        })
+        .expect("refresh");
+        assert!(held, "the lock is held while the choice is read");
+        assert!(wrote, "the choice read under the lock is written");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 

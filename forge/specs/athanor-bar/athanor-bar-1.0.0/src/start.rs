@@ -14,6 +14,7 @@ use athanor_layout::placement::Output;
 use athanor_layout::user::write_target;
 use athanor_services::battery::BACKLIGHT_ROOT;
 use athanor_services::Runtime;
+use athanor_style::appearance::Appearance;
 use athanor_sulphur_client::theme;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{crash_loop, dirs, journal, sandbox};
@@ -180,6 +181,15 @@ pub fn prepare() -> Prepared {
     if let Err(err) = confined {
         tracing::error!(error = %err, "cannot confine the bar with Landlock; refusing to run unconfined");
         return Prepared::Exit(false);
+    }
+    // `appearance.toml` holds what this image derives from the person's choice, so that a
+    // derivation an upgrade changed reaches a choice that did not (#2025). The choice is read
+    // under the file's lock. A refused file is logged and the bar runs; the compositor keeps
+    // the outline it read.
+    match theme::refresh(Appearance::read) {
+        Ok(true) => tracing::info!("appearance.toml refreshed from the appearance"),
+        Ok(false) => {}
+        Err(err) => tracing::warn!(error = %err, "cannot refresh appearance.toml"),
     }
     // After the confinement, which needs a single thread, and before the interface: the
     // models of athanor-services decode the services' replies here, off the interface thread.
