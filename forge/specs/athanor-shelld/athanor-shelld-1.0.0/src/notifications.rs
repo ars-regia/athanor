@@ -694,9 +694,8 @@ mod tests {
             Dnd::load(dir.join("state"), Timestamp::now()),
             Rules::load(dir.join("config")),
         )));
-        lock(&state)
-            .known
-            .keep(":1.7", Identity::App("org.example.App".into()));
+        let app = crate::rules::AppId::parse("org.example.App").expect("id");
+        lock(&state).known.keep(":1.7", Identity::App(app));
         lock(&state).known.keep(":1.8", Identity::System);
         forget_sender(&state, ":1.7");
         assert_eq!(lock(&state).known.get(":1.7"), None);

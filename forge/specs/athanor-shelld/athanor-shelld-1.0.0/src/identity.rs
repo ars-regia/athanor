@@ -26,8 +26,8 @@ pub const KNOWN: usize = 512;
 pub enum Identity {
     /// Not proven: "Other applications", named by its `app_name`.
     Unproven,
-    /// A proven application id.
-    App(String),
+    /// A proven application id, one that names a rule file.
+    App(AppId),
     /// The group "System".
     System,
 }
@@ -38,8 +38,7 @@ impl Identity {
     pub fn group(&self) -> Group {
         match self {
             Identity::Unproven => Group::Other,
-            // The id was read by `app_id::from_unit`, which validates it.
-            Identity::App(id) => AppId::parse(id).map_or(Group::Other, Group::App),
+            Identity::App(id) => Group::App(id.clone()),
             Identity::System => Group::System,
         }
     }
@@ -64,7 +63,9 @@ pub async fn identify(questions: &impl Questions, peer: &str) -> Result<Identity
         bus_caller::admit(questions, peer, SESSIOND).await?;
         return Ok(Identity::System);
     }
-    Ok(app_id::from_unit(&unit).map_or(Identity::Unproven, Identity::App))
+    Ok(app_id::from_unit(&unit)
+        .and_then(|id| AppId::parse(&id))
+        .map_or(Identity::Unproven, Identity::App))
 }
 
 /// The identities answered so far, by the sender's unique bus name, each kept until that name
@@ -196,7 +197,7 @@ mod tests {
         let fake = Fake::new("app-flatpak-org.example.App-1234.scope", "/usr/bin/x");
         assert_eq!(
             now(identify(&fake, PEER)),
-            Ok(Identity::App("org.example.App".into()))
+            Ok(Identity::App(AppId::parse("org.example.App").expect("id")))
         );
         let other = Fake::new("athanor-bar.service", "/usr/bin/athanor-bar");
         assert_eq!(now(identify(&other, PEER)), Ok(Identity::Unproven));
@@ -243,6 +244,8 @@ mod tests {
         assert!(!Identity::Unproven.proven());
         assert_eq!(Identity::Unproven.group(), Group::Other);
         assert_eq!(Identity::System.group(), Group::System);
-        assert!(Identity::App("a".into()).proven());
+        let app = AppId::parse("a").expect("id");
+        assert!(Identity::App(app.clone()).proven());
+        assert_eq!(Identity::App(app.clone()).group(), Group::App(app));
     }
 }
