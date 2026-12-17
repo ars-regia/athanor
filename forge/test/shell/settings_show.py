@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """settings_show.py <page> [--do <step>] [-- <command>...] - opens Settings on a page, as scene.sh's
-RIG_HOLD, beside a Settings started by bar_session.py --client athanor-settings --unit.
+RIG_HOLD, beside a Settings started by bar_session.py --client athanor-settings --unit. The page
+`landing` is the landing page, which Show("") opens: scene.sh splits RIG_HOLD into words, so an
+empty argument cannot reach this script.
 
 It waits for READY=1, which Settings sends once it owns os.athanor.Settings1, calls
 Show(page, {}) as the bar and the shell do (doc_settings.md SE4), and waits while the window
@@ -31,6 +33,7 @@ CAPTURE = ("button", "Super+t")
 # keys first and translates the rest, so the keys and the space after them name it in all three.
 REFUSAL = "Super+j "
 STEPS = ("recording", "refused")
+LANDING = "landing"
 TIMEOUT = 10
 
 
@@ -49,6 +52,11 @@ def parse(argv):
     if rest[0] != "--" or len(rest) == 1:
         return None
     return page, step, rest[1:]
+
+
+def target(page):
+    """What Show is called with to open `page`."""
+    return "" if page == LANDING else page
 
 
 def wait_for(ready, seconds):
@@ -164,7 +172,7 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     page, step, command = parsed
-    error = show(page) or (drive(step) if step else None)
+    error = show(target(page)) or (drive(step) if step else None)
     if error:
         print(f"FAIL {error}", file=sys.stderr)
         return 1

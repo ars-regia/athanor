@@ -33,6 +33,10 @@ class ParseTest(unittest.TestCase):
             with self.subTest(argv):
                 self.assertIsNone(settings_show.parse(argv))
 
+    def test_the_landing_page_is_shown_with_an_empty_target(self):
+        self.assertEqual(settings_show.target("landing"), "")
+        self.assertEqual(settings_show.target("mouse"), "mouse")
+
 
 if __name__ == "__main__":
     unittest.main()

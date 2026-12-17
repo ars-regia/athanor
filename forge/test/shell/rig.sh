@@ -50,7 +50,7 @@
 #                           RIG_COMPOSITOR=athanor runs it against athanor-sulphur, the probe as its unit, and checks that a client run as athanor-lock's line keeps the session lock only when it turns non-dumpable after connecting (D42; run build-compositor first)
 #   rig.sh greeter-preview  one capture of the greeter per variant, for the eye
 #   rig.sh bar-preview      one capture of the bar per factory layout, for the eye
-#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|switcher|control-center|settings-accessibility|settings-keyboard|settings-keyboard-recording|settings-keyboard-refused|settings-mouse|toolkit-chooser|gallery>   every interactive widget has a role and a name
+#   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|bar-modules|dock|launcher|library|switcher|control-center|settings-<page>|toolkit-chooser|gallery>   every interactive widget has a role and a name
 #   rig.sh atspi <greeter|greeter-sessions|chooser|bar|bar-<popover>|dock|launcher|library|switcher|control-center> it   the same in Italian, with the shipped catalog
 #                           (library: RIG_COMPOSITOR=athanor only, after build-library and build-compositor; switcher: nested under athanor-sulphur, after build-switcher, build-compositor and build-compositor-client)
 #                           greeter-sessions: the greeter with the own compositor's session script installed, so with its session menu (doc_session.md SN14)
@@ -84,7 +84,7 @@
 #                           RIG_COMPOSITOR=athanor runs them under athanor-sulphur, the launcher as its unit (run build-compositor first)
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail (RIG_COMPOSITOR=athanor: as launcher-e2e)
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
-#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-accessibility|settings-keyboard|settings-keyboard-recording|settings-keyboard-refused|settings-mouse (run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
+#   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-<page> (a page of cases.py's SETTINGS_PAGES; run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   RIG_COMPOSITOR=athanor only: every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
@@ -907,7 +907,7 @@ capture_surface() { # capture_surface <surface>: every case of it, its tags appe
     launcher) capture_launcher ;;
     library) capture_library ;;
     polkit-agent) capture_polkit_agent ;;
-    settings-accessibility | settings-keyboard | settings-keyboard-recording | settings-keyboard-refused | settings-mouse) capture_settings "$1" ;;
+    settings-*) python3 -B "$rig/cases.py" "$1" > /dev/null && capture_settings "$1" ;; # a page cases.py names
 
     lock) capture_lock ;;
     control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) capture_control_center "$1" ;;
@@ -1921,25 +1921,30 @@ atspi)
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-polkit-agent${3:+-$3}.json" "/out/atspi-polkit-agent${3:+-$3}.json"
         ;;
-    settings-accessibility | settings-keyboard | settings-keyboard-recording | settings-keyboard-refused | settings-mouse)
+    settings-*)
         # doc_settings.md SE25: Settings opened on a page by Show (settings_show.py), with at
-        # least the page's interactive widgets. Accessibility (SE18, doc_accessibility.md AX2):
-        # 15, the search, ten switches, the text and cursor sizes and the two delays. Keyboard
-        # (SE15): 158, the search, the layouts, the compose key, the two repeat
-        # sliders, the system keyboard and the shortcuts; its recording and refused states are
-        # English only. Mouse and Touchpad (SE16): 17, the search, six mouse rows and ten touchpad
-        # rows. Sal's alone: copy <out>/atspi-<surface>[-it].json into golden/atspi/ to
+        # least the page's interactive widgets and a name its tree holds in English, from the
+        # table below; a page without a line has no AT-SPI check. Accessibility (SE18,
+        # doc_accessibility.md AX2): 15, the search, ten switches, the text and cursor sizes and
+        # the two delays. Keyboard (SE15): 158, the search, the layouts, the compose key, the two
+        # repeat sliders, the system keyboard and the shortcuts; its recording and refused states
+        # are English only. Mouse and Touchpad (SE16): 17, the search, six mouse rows and ten
+        # touchpad rows. Sal's alone: copy <out>/atspi-<surface>[-it].json into golden/atspi/ to
         # record it again.
+        declare -A settings_atspi=([accessibility]="15 Sticky keys" [keyboard]="158 Compose key"
+            [mouse]="17 Tap to click")
+        page=${2#settings-} step=()
+        case "$page" in
+        keyboard-recording | keyboard-refused) step=(--do "${page#keyboard-}") page=keyboard ;;
+        esac
+        if [ -z "$page" ] || [ -z "${settings_atspi[$page]:-}" ]; then
+            echo "rig.sh atspi: no AT-SPI check for '$2'; usage: rig.sh atspi settings-<page>, a page of settings_atspi, or keyboard-recording or keyboard-refused" >&2
+            exit 2
+        fi
+        read -r least english <<< "${settings_atspi[$page]}"
         export RIG_COMPOSITOR=athanor
         require athanor-settings build-settings
         require athanor-sulphur build-compositor
-        page=${2#settings-} step=()
-        case "$page" in
-        accessibility) least=15 english="Sticky keys" ;;
-        keyboard) least=158 english="Compose key" ;;
-        keyboard-*) least=158 english="Compose key" step=(--do "${page#keyboard-}") page=keyboard ;;
-        mouse) least=17 english="Tap to click" ;;
-        esac
         seed_settings "$out/seed-atspi-settings"
         in_rig "$(rig_image)" env "${lang[@]}" RIG_SETTLE=4 RIG_CONFIG_SEED=/out/seed-atspi-settings \
             ATSPI_REQUIRED_NAME="${required:-$english}" ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
@@ -2664,6 +2669,10 @@ surface | update-goldens)
         done
         echo "review every image above before committing; say in the commit why they changed"
     else
+        # compare.py's own tests need ImageMagick 7, which only the rig image has: here they run,
+        # in CI too (shell-surfaces.yml), and a missing magick fails them instead of skipping.
+        in_rig "$(rig_image)" env ATHANOR_REQUIRE_MAGICK=1 \
+            python3 -B -m unittest discover -s /repo/forge/test/shell/tests -p test_compare.py
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
             "/repo/forge/test/shell/golden/$surface" /out "${tags[@]}"
         # LP14, amended 2026-12-12: the variant read again at each lock, on `surface lock` alone.
