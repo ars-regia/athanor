@@ -138,3 +138,46 @@ async fn a_query_bus_that_never_answers_still_gets_notify_an_id_in_time() {
         started.elapsed()
     );
 }
+
+/// A rules' directory removed while the daemon runs is made again and watched again, by the
+/// daemon or by hand, and a hand edit in it still applies.
+#[tokio::test]
+async fn a_rules_directory_removed_and_made_again_is_watched_again() {
+    let bus = Bus::start("rules-rewatch");
+    let config = bus.config_dir();
+    let apps = config.join("apps");
+    std::fs::create_dir_all(&apps).expect("config dir");
+    let _daemon = bus.daemon(APP).await;
+    let public = public(&bus.client().await).await;
+    assert!(held(&public, notify(&public, "before").await).await);
+    // Removed: the daemon makes it again.
+    std::fs::remove_dir_all(&config).expect("remove");
+    let removed = Instant::now();
+    while !apps.is_dir() {
+        assert!(removed.elapsed() < Duration::from_secs(1), "not made again");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let applies = |rule: &'static str, held_after: bool| {
+        let (public, apps) = (&public, &apps);
+        async move {
+            let edited = Instant::now();
+            loop {
+                std::fs::write(apps.join("foo.conf"), rule).expect("hand edit");
+                if held(public, notify(public, "after").await).await == held_after {
+                    return;
+                }
+                assert!(
+                    edited.elapsed() < Duration::from_secs(1),
+                    "{rule:?} did not apply within a second"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    applies("allowed=false\n", false).await;
+    // Removed and made again by hand, as a restore from a backup would.
+    std::fs::remove_dir_all(&config).expect("remove");
+    std::fs::create_dir_all(&apps).expect("again");
+    applies("allowed=true\n", true).await;
+    applies("allowed=false\n", false).await;
+}

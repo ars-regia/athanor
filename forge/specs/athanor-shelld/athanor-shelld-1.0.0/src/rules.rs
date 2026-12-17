@@ -664,64 +664,127 @@ pub enum Changed {
 
 /// The inotify watch of the configuration directory and of its `apps/`.
 pub struct Watch {
+    /// The configuration directory.
+    dir: PathBuf,
     /// The inotify instance, read when the runtime finds it readable.
     inotify: AsyncFd<Owned<Inotify>>,
-    /// The watch of `apps/`, `None` when it could not be made.
+    /// The watch of the directory itself, `None` while it could not be made.
+    top: Option<WatchDescriptor>,
+    /// The watch of `apps/`, `None` while it could not be made.
     apps: Option<WatchDescriptor>,
 }
 
+/// What each watch reports: a file written, moved in or out, created or removed, and the watched
+/// directory itself moved away. Removing it ends its watch with `IN_IGNORED`, which inotify sends
+/// whatever the mask.
+const WATCH_FLAGS: AddWatchFlags = AddWatchFlags::IN_CLOSE_WRITE
+    .union(AddWatchFlags::IN_MOVED_TO)
+    .union(AddWatchFlags::IN_MOVED_FROM)
+    .union(AddWatchFlags::IN_DELETE)
+    .union(AddWatchFlags::IN_CREATE)
+    .union(AddWatchFlags::IN_MOVE_SELF);
+
 impl Watch {
-    /// Watches `dir` and `dir/apps`, creating them when missing; a failure to create or watch
-    /// `apps/` is logged, and its files then apply after a restart only.
+    /// Watches `dir` and `dir/apps`, creating them when missing ([`Watch::rewatch`]).
     ///
     /// # Errors
     ///
     /// When inotify cannot be set up or `dir` cannot be watched.
     pub fn new(dir: &Path) -> io::Result<Watch> {
-        let apps_dir = dir.join(APPS);
-        let created = fs::create_dir_all(&apps_dir);
         let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-        let flags = AddWatchFlags::IN_CLOSE_WRITE
-            | AddWatchFlags::IN_MOVED_TO
-            | AddWatchFlags::IN_MOVED_FROM
-            | AddWatchFlags::IN_DELETE
-            | AddWatchFlags::IN_CREATE;
-        inotify.add_watch(dir, flags)?;
-        let apps = created
-            .and_then(|()| Ok(inotify.add_watch(&apps_dir, flags)?))
-            .inspect_err(|err| {
-                tracing::warn!(dir = %apps_dir.display(), error = %err, "cannot watch the applications' rules: a hand edit applies after a restart");
-            })
-            .ok();
-        Ok(Watch {
+        let mut watch = Watch {
+            dir: dir.to_path_buf(),
             inotify: fd::register(inotify)?,
-            apps,
-        })
+            top: None,
+            apps: None,
+        };
+        watch.rewatch();
+        if watch.top.is_none() {
+            return Err(io::Error::other(format!("cannot watch {}", dir.display())));
+        }
+        Ok(watch)
     }
 
-    /// The next files that changed, once inotify reports any.
+    /// Creates the directory and `apps/` when missing and watches both, each failure logged: a
+    /// directory that cannot be watched is watched again when it next changes, and until then a
+    /// hand edit in it applies after a restart.
+    fn rewatch(&mut self) {
+        let apps = self.dir.join(APPS);
+        if let Err(err) = fs::create_dir_all(&apps) {
+            tracing::warn!(dir = %apps.display(), error = %err, "cannot create the rules' directory");
+        }
+        let inotify = self.inotify.get_ref().get();
+        self.top = inotify
+            .add_watch(&self.dir, WATCH_FLAGS)
+            .inspect_err(|err| {
+                tracing::warn!(dir = %self.dir.display(), error = %err, "cannot watch the notification rules: a hand edit applies after a restart");
+            })
+            .ok();
+        self.apps = inotify
+            .add_watch(&apps, WATCH_FLAGS)
+            .inspect_err(|err| {
+                tracing::warn!(dir = %apps.display(), error = %err, "cannot watch the applications' rules: a hand edit applies after a restart");
+            })
+            .ok();
+    }
+
+    /// The next files that changed, once inotify reports any. When the directory or `apps/` is
+    /// removed, moved away or made again, both are watched again, with one journal line, and
+    /// every rule is read again ([`Changed::All`]).
     ///
     /// # Errors
     ///
     /// When the inotify descriptor cannot be read.
-    pub async fn changed(&self) -> io::Result<Vec<Changed>> {
+    pub async fn changed(&mut self) -> io::Result<Vec<Changed>> {
         loop {
             let mut ready = self.inotify.readable().await?;
-            match self.inotify.get_ref().get().read_events() {
-                Ok(events) => {
-                    return Ok(events
-                        .iter()
-                        .filter_map(|event| {
-                            if event.mask.contains(AddWatchFlags::IN_Q_OVERFLOW) {
-                                return Some(Changed::All);
-                            }
-                            let name = event.name.as_ref()?.to_str()?;
-                            changed(Some(event.wd) == self.apps, name)
-                        })
-                        .collect())
+            let events = match self.inotify.get_ref().get().read_events() {
+                Ok(events) => events,
+                Err(nix::errno::Errno::EAGAIN) => {
+                    ready.clear_ready();
+                    continue;
                 }
-                Err(nix::errno::Errno::EAGAIN) => ready.clear_ready(),
                 Err(err) => return Err(err.into()),
+            };
+            drop(ready);
+            let mut again = false;
+            let mut changes = Vec::new();
+            for event in &events {
+                let watched = Some(event.wd) == self.top || Some(event.wd) == self.apps;
+                let name = event.name.as_ref().and_then(|name| name.to_str());
+                if event.mask.contains(AddWatchFlags::IN_Q_OVERFLOW) {
+                    changes.push(Changed::All);
+                } else if watched && event.mask.contains(AddWatchFlags::IN_MOVE_SELF) {
+                    // Moved away: the watch follows the old directory. Ending it sends
+                    // `IN_IGNORED`, on which the path is watched again.
+                    if let Err(err) = self.inotify.get_ref().get().rm_watch(event.wd) {
+                        tracing::warn!(error = %err, "cannot end the watch of a moved rules' directory");
+                        again = true;
+                    }
+                } else if (watched && event.mask.contains(AddWatchFlags::IN_IGNORED))
+                    || (Some(event.wd) == self.top
+                        && self.apps.is_none()
+                        && name == Some(APPS)
+                        && event.mask.contains(AddWatchFlags::IN_ISDIR)
+                        && event
+                            .mask
+                            .intersects(AddWatchFlags::IN_CREATE | AddWatchFlags::IN_MOVED_TO))
+                {
+                    // Removed, or `apps/` made after a watch of it failed.
+                    again = true;
+                } else if let Some(change) =
+                    name.and_then(|name| changed(Some(event.wd) == self.apps, name))
+                {
+                    changes.push(change);
+                }
+            }
+            if again {
+                tracing::warn!(dir = %self.dir.display(), "the rules' directory changed under its watch: watching it again and reading every rule again");
+                self.rewatch();
+                changes.push(Changed::All);
+            }
+            if !changes.is_empty() {
+                return Ok(changes);
             }
         }
     }

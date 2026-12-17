@@ -125,7 +125,7 @@ pub async fn start(
 /// with one journal line, when the directory cannot be watched. A failed read of the watch ends
 /// it with one journal line: the rules then stay as last read.
 fn watch_rules(dir: &std::path::Path, state: Shared) -> Option<tokio::task::JoinHandle<()>> {
-    let watch = match Watch::new(dir) {
+    let mut watch = match Watch::new(dir) {
         Ok(watch) => watch,
         Err(err) => {
             tracing::warn!(dir = %dir.display(), error = %err, "cannot watch the notification rules: a hand edit applies after a restart");
