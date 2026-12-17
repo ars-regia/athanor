@@ -1,12 +1,17 @@
 //! Who may call `os.athanor.Notifications1` (doc_bar.md BR1): the main process of
 //! athanor-bar.service, as `athanor_unit::bus_caller::admit` checks it, asked of the bus and of
-//! systemd and never read from `/proc` (issue #1047). Every question goes on connections that
-//! serve nothing, subscribe to nothing and own no name, so a handler can await them (#1035).
+//! systemd and never read from `/proc` (issue #1047). The same questions prove the identity of
+//! a notification's sender (doc_notification_center.md NC4, [`crate::identity`]). Every question
+//! goes on connections that serve nothing, subscribe to nothing and own no name, so a handler can
+//! await them (#1035).
 
+use std::future::Future;
 use std::time::Duration;
 
 use athanor_unit::bus_caller::{self, OnBus, Service};
 use tokio::sync::Mutex;
+
+use crate::identity::{self, Identity};
 use zbus::fdo::DBusProxy;
 use zbus::proxy::CacheProperties;
 use zbus::Connection;
@@ -17,8 +22,9 @@ pub const BAR: Service<'static> = Service {
     exec: "/usr/bin/athanor-bar",
 };
 
-/// Bound on the whole admission, every question to the bus and to both systemds included.
-const ASK: Duration = Duration::from_secs(2);
+/// Bound on a whole admission or identity lookup, every question to the bus and to both systemds
+/// included.
+pub const ASK: Duration = Duration::from_secs(2);
 
 /// A connection to the system bus that serves nothing: at `address` if given, else at the
 /// fixed socket, never at an address from the environment.
@@ -30,7 +36,8 @@ async fn connect(address: Option<&str>) -> zbus::Result<Connection> {
 }
 
 /// Admits a caller of `os.athanor.Notifications1` only when it is the main process of [`BAR`],
-/// asking the session bus, the user's systemd and the system's systemd.
+/// and proves a sender's identity, asking the session bus, the user's systemd and the system's
+/// systemd.
 pub struct BarUnit {
     /// The session bus's own interface, on the query connection, with no property cache.
     bus: DBusProxy<'static>,
@@ -80,28 +87,63 @@ impl BarUnit {
     /// refused it. The whole admission, a reconnection to the system bus included, is bound
     /// by `ASK`.
     pub async fn admit(&self, peer: &str) -> Result<(), String> {
-        let admission = async {
-            let system = {
-                let mut slot = self.system.lock().await;
-                if slot.as_ref().is_none_or(Connection::is_closed) {
-                    let system = connect(self.address.as_deref()).await.map_err(|err| {
-                        format!("no system bus to verify the user's systemd: {err}")
-                    })?;
-                    *slot = Some(system);
-                }
-                slot.clone()
-                    .ok_or("no system bus to verify the user's systemd")?
-            };
-            let questions = OnBus {
-                bus: &self.bus,
-                session: &self.session,
-                system: &system,
-            };
-            bus_caller::admit(&questions, peer, BAR).await
-        };
-        match tokio::time::timeout(ASK, admission).await {
-            Ok(answer) => answer,
-            Err(_) => Err("the bus or systemd did not answer in time".into()),
+        bounded(async {
+            let system = self.system().await?;
+            bus_caller::admit(&self.questions(&system), peer, BAR).await
+        })
+        .await
+    }
+
+    /// `peer`'s identity (NC4, [`identity::identify`]), bound by `ASK` as an admission is; an
+    /// error leaves the sender unproven, and its caller does not keep it.
+    pub async fn identity(&self, peer: &str) -> Result<Identity, String> {
+        bounded(async {
+            let system = self.system().await?;
+            identity::identify(&self.questions(&system), peer).await
+        })
+        .await
+    }
+
+    /// The system bus connection, built again when it is missing or closed.
+    async fn system(&self) -> Result<Connection, String> {
+        let mut slot = self.system.lock().await;
+        if slot.as_ref().is_none_or(Connection::is_closed) {
+            let system = connect(self.address.as_deref())
+                .await
+                .map_err(|err| format!("no system bus to verify the user's systemd: {err}"))?;
+            *slot = Some(system);
         }
+        slot.clone()
+            .ok_or_else(|| "no system bus to verify the user's systemd".into())
+    }
+
+    /// The questions, asked on the query connection and on `system`.
+    fn questions<'a>(&'a self, system: &'a Connection) -> OnBus<'a> {
+        OnBus {
+            bus: &self.bus,
+            session: &self.session,
+            system,
+        }
+    }
+}
+
+/// `question`'s answer within `ASK`, else an error that says the bus or systemd did not answer.
+pub async fn bounded<T>(question: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    match tokio::time::timeout(ASK, question).await {
+        Ok(answer) => answer,
+        Err(_) => Err("the bus or systemd did not answer in time".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_question_that_never_answers_ends_within_the_bound() {
+        let started = std::time::Instant::now();
+        let answer = bounded(std::future::pending::<Result<(), String>>()).await;
+        assert!(answer.is_err_and(|e| e.contains("did not answer in time")));
+        assert!(started.elapsed() < ASK + Duration::from_secs(1));
     }
 }

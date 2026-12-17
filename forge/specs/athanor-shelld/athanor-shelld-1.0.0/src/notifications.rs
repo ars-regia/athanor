@@ -1,6 +1,7 @@
 //! The two notification interfaces (doc_bar.md BR1, BR4): the specification's, open to
 //! every application, and the bar's, which answers athanor-bar.service only. Both live on
-//! one connection and share one store.
+//! one connection and share one store. Each notification follows its sender's rule
+//! (doc_notification_center.md NC5), chosen by the sender's proven identity (NC4).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -19,6 +20,8 @@ use zbus::{Signature, Type};
 use crate::dnd;
 use crate::hints::Hints;
 use crate::icon;
+use crate::identity::{Identity, Known};
+use crate::rules::{self, Changed, Rules};
 use crate::sender::{BarUnit, BAR};
 use crate::server::{NOTIFICATIONS_PATH, PRIVATE_PATH};
 use crate::store::{self, Content, Reason, Store, Urgency, Visual};
@@ -46,6 +49,10 @@ pub struct State {
     started: Instant,
     /// Where `SetDoNotDisturb` writes the switch ([`crate::dnd::save`]).
     state_dir: PathBuf,
+    /// The rules and settings of NC5.
+    pub rules: Rules,
+    /// The senders' identities answered so far (NC4).
+    known: Known,
     /// The unique name of the last caller `List` admitted (BR1): the bar's own connection,
     /// which the private interface's signals are unicast to. `None` — no bar has listed yet —
     /// means they go nowhere: this content is never for a wider audience than that.
@@ -53,12 +60,14 @@ pub struct State {
 }
 
 impl State {
-    /// A state over `store`, whose clock starts now, with no bar destination yet.
-    pub fn new(store: Store, state_dir: PathBuf) -> State {
+    /// A state over `store` and `rules`, whose clock starts now, with no bar destination yet.
+    pub fn new(store: Store, state_dir: PathBuf, rules: Rules) -> State {
         State {
             store,
             started: Instant::now(),
             state_dir,
+            rules,
+            known: Known::default(),
             bar_destination: None,
         }
     }
@@ -77,6 +86,16 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
     state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Forgets the identity of `name`, which left the bus (NC4).
+pub fn forget_sender(state: &Shared, name: &str) {
+    lock(state).known.forget(name);
+}
+
+/// Reads again what `changed` names, after a change on disk (NC5).
+pub fn rules_changed(state: &Shared, changed: &Changed) {
+    lock(state).rules.forget(changed);
 }
 
 /// The arguments of `Notify`, made safe (BR4). The picture is, in the specification's order:
@@ -128,7 +147,9 @@ pub fn content(
         resident: hints.resident,
         desktop_entry: hints.desktop_entry,
         visual,
-        timeout_ms: store::timeout_ms(expire_timeout, urgency),
+        timeout_ms: store::timeout_ms(expire_timeout, urgency, store::DEFAULT_TIMEOUT_MS),
+        popups: true,
+        bypass_dnd: false,
     }
 }
 
@@ -228,6 +249,29 @@ async fn emit_closed(conn: &Connection, state: &Shared, id: u32, reason: Reason)
 pub struct Notifications {
     /// The state it shares with [`Private`].
     pub state: Shared,
+    /// Proves a sender's identity, on the query connections (NC4).
+    pub callers: Arc<BarUnit>,
+}
+
+impl Notifications {
+    /// The identity of `sender`: the one kept for its name, else asked and kept. A lookup that
+    /// fails or times out leaves it unproven for this notification, with one journal line, and
+    /// is not kept, so the next notification asks again.
+    async fn identity_of(&self, sender: &str) -> Identity {
+        if let Some(known) = lock(&self.state).known.get(sender) {
+            return known;
+        }
+        match self.callers.identity(sender).await {
+            Ok(identity) => {
+                lock(&self.state).known.keep(sender, identity.clone());
+                identity
+            }
+            Err(why) => {
+                tracing::warn!(%sender, "the sender's identity is not proven: {why}");
+                Identity::Unproven
+            }
+        }
+    }
 }
 
 #[interface(name = "org.freedesktop.Notifications")]
@@ -249,7 +293,9 @@ impl Notifications {
 
     /// Holds the notification and returns its id: `replaces_id` when that notification is
     /// still held, which it replaces, else a new id. Notifications pushed out by the capacity
-    /// close with reason 1.
+    /// close with reason 1. Its sender's rule decides its popup and its time
+    /// ([`rules::decide`]); a rule that does not allow it holds and announces nothing, and a new
+    /// id is still returned.
     #[allow(clippy::too_many_arguments)] // the specification's signature
     async fn notify(
         &self,
@@ -261,9 +307,10 @@ impl Notifications {
         actions: Actions<'_>,
         hints: Hints,
         expire_timeout: i32,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> u32 {
-        let content = content(
+        let mut content = content(
             app_name,
             app_icon,
             summary,
@@ -272,8 +319,27 @@ impl Notifications {
             hints,
             expire_timeout,
         );
+        let identity = match header.sender() {
+            Some(sender) => self.identity_of(sender.as_str()).await,
+            None => Identity::Unproven,
+        };
         let (outcome, wire) = {
             let mut state = lock(&self.state);
+            let rule = state.rules.rule(&identity.group());
+            let global = state.rules.global();
+            let decision = rules::decide(
+                identity.proven(),
+                rule,
+                &global,
+                content.urgency,
+                expire_timeout,
+            );
+            if !decision.allowed {
+                return state.store.give_id();
+            }
+            content.timeout_ms = decision.timeout_ms;
+            content.popups = decision.popups;
+            content.bypass_dnd = decision.bypass_dnd;
             let now = state.now_ms();
             let outcome = state.store.notify(content, replaces_id, now);
             let wire = WireNotification::new(&outcome.notification, now, state.store.dnd());
@@ -344,7 +410,7 @@ pub struct Private {
     /// The state it shares with [`Notifications`].
     pub state: Shared,
     /// Asks on the query connections, never on the one this object is served on (issue #1035).
-    pub bar: BarUnit,
+    pub bar: Arc<BarUnit>,
 }
 
 impl Private {

@@ -98,14 +98,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(serve(state_dir))
+    runtime.block_on(serve(state_dir, config_dir))
 }
 
 /// Serves both names on the session bus, reports ready to systemd, starts the watchdog on the
 /// serving connection, then waits for ever. Returns `ExitCode::FAILURE` only when the daemon
 /// cannot start (`server::start`, a name already owned included) or cannot report ready; the
 /// system bus address is the fixed one (`system_address: None`).
-async fn serve(state_dir: PathBuf) -> ExitCode {
+async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
     let builder = zbus::connection::Builder::session();
     let query = zbus::connection::Builder::session();
     let connection = match server::start(
@@ -113,6 +113,7 @@ async fn serve(state_dir: PathBuf) -> ExitCode {
         query,
         Config {
             state_dir,
+            config_dir,
             system_address: None,
         },
     )

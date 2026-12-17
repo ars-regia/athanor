@@ -81,6 +81,10 @@ pub struct Content {
     pub visual: Visual,
     /// How long the popup shows; 0 until the user closes it.
     pub timeout_ms: u32,
+    /// The rule's `popups` (doc_notification_center.md NC5): `false` lists it with no popup.
+    pub popups: bool,
+    /// The popup shows under do not disturb: a proven sender's `bypass_dnd` (NC4, NC5).
+    pub bypass_dnd: bool,
 }
 
 /// A held notification.
@@ -152,6 +156,12 @@ impl Store {
         }
     }
 
+    /// A new id for a notification that is not held, one its sender's rule does not allow (NC5):
+    /// `Notify` still returns an id.
+    pub fn give_id(&mut self) -> u32 {
+        self.next_id()
+    }
+
     /// Removes and returns notification `id`; `None` when it is not held.
     pub fn close(&mut self, id: u32) -> Option<Notification> {
         self.remove(id)
@@ -198,27 +208,31 @@ impl Store {
 }
 
 /// The popup's time: 0 (until closed) for a critical notification and for an expire timeout
-/// of 0; 5 s when the application asks for none (-1, or any other negative value); its own
-/// time otherwise.
+/// of 0; `default_ms` when the application asks for none (-1, or any other negative value); its
+/// own time otherwise.
 #[must_use]
-pub fn timeout_ms(expire_timeout: i32, urgency: Urgency) -> u32 {
+pub fn timeout_ms(expire_timeout: i32, urgency: Urgency, default_ms: u32) -> u32 {
     match (urgency, expire_timeout) {
         (Urgency::Critical, _) | (_, 0) => 0,
-        (_, requested) if requested < 0 => DEFAULT_TIMEOUT_MS,
+        (_, requested) if requested < 0 => default_ms,
         (_, requested) => requested.unsigned_abs(),
     }
 }
 
 /// What remains of the popup at `now_ms`: `u32::MAX` while it waits for the user, 0 once it
-/// has ended and the notification lives in the list only. Do not disturb ends every popup
-/// but a critical one's (BR4). The bar owns the pause under the pointer, not this count.
+/// has ended and the notification lives in the list only. A rule with `popups=false` gives no
+/// popup at all, and do not disturb ends every popup but a critical one's (BR4) and one that
+/// bypasses it (NC5). The bar owns the pause under the pointer, not this count.
 #[must_use]
 pub fn popup_ms_left(notification: &Notification, now_ms: u64, dnd: bool) -> u32 {
     let content = &notification.content;
+    if !content.popups {
+        return 0;
+    }
     if content.urgency == Urgency::Critical {
         return u32::MAX;
     }
-    if dnd {
+    if dnd && !content.bypass_dnd {
         return 0;
     }
     if content.timeout_ms == 0 {
@@ -246,6 +260,8 @@ pub(crate) mod tests {
             desktop_entry: None,
             visual: Visual::None,
             timeout_ms,
+            popups: true,
+            bypass_dnd: false,
         }
     }
 
@@ -306,10 +322,11 @@ pub(crate) mod tests {
 
     #[test]
     fn timeouts_follow_the_specification_and_critical_waits() {
-        assert_eq!(timeout_ms(-1, Urgency::Normal), DEFAULT_TIMEOUT_MS);
-        assert_eq!(timeout_ms(0, Urgency::Normal), 0);
-        assert_eq!(timeout_ms(1200, Urgency::Low), 1200);
-        assert_eq!(timeout_ms(1200, Urgency::Critical), 0);
+        assert_eq!(timeout_ms(-1, Urgency::Normal, DEFAULT_TIMEOUT_MS), DEFAULT_TIMEOUT_MS);
+        assert_eq!(timeout_ms(-1, Urgency::Low, 9000), 9000);
+        assert_eq!(timeout_ms(0, Urgency::Normal, DEFAULT_TIMEOUT_MS), 0);
+        assert_eq!(timeout_ms(1200, Urgency::Low, DEFAULT_TIMEOUT_MS), 1200);
+        assert_eq!(timeout_ms(1200, Urgency::Critical, DEFAULT_TIMEOUT_MS), 0);
     }
 
     #[test]

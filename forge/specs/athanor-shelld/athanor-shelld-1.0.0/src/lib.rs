@@ -7,14 +7,20 @@
 
 /// The do-not-disturb switch, kept as a file in the state directory.
 pub mod dnd;
+/// A descriptor the runtime waits on, registered with its reactor.
+pub mod fd;
 /// The hints of `Notify` the daemon reads, decoded without storing the rest.
 pub mod hints;
 /// `app_icon` and `image-path`: an icon name or a local file, never a remote URL.
 pub mod icon;
+/// Who sent a notification: the unit systemd names for the sender (NC4).
+pub mod identity;
 /// The `image-data` hint: validated against its length, then scaled down.
 pub mod image;
 /// `org.freedesktop.Notifications` and the bar's `os.athanor.Notifications1`.
 pub mod notifications;
+/// The rules and settings of notifications, their files and the decision they make (NC5).
+pub mod rules;
 /// The admission of callers of `os.athanor.Notifications1`: the bar's unit only.
 pub mod sender;
 /// Builds the connections, serves the objects and requests the names.

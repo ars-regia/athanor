@@ -18,6 +18,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
+use athanor_shelld::rules::{self, Group};
 use athanor_shelld::server::PRIVATE_PATH;
 use athanor_shelld::wire::WireNotification;
 use common::{Bus, BAR};
@@ -51,11 +52,9 @@ fn child() {
         .build()
         .expect("runtime");
     let bus = Bus::start("confined");
-    let _daemon = runtime.block_on(bus.daemon(BAR));
-    // `config` stands for `~/.config`, and `notifications` for the daemon's directory in it.
-    let config = bus.dir.join("config");
-    let granted = config.join("athanor/notifications");
+    let granted = bus.config_dir();
     fs::create_dir_all(&granted).expect("config dir");
+    let _daemon = runtime.block_on(bus.daemon(BAR));
     athanor_shelld::confine(&bus.dir.join("state"), &granted)
         .expect("Landlock must be enforced, not skipped");
 
@@ -69,8 +68,12 @@ fn child() {
     }
     let error = fs::write(bus.dir.join("outside"), "x").expect_err("outside the state directory");
     assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
-    fs::write(granted.join("notifications.conf"), "dnd_schedule=false\n")
+    // The daemon's own writer: a temporary file, a rename and the directory's fsync, in `apps/`.
+    let app = Group::App("org.example.App".into());
+    rules::set_rule(&granted, &app, "popups", "false")
         .expect("a write beneath the configuration directory");
+    assert!(app.path(&granted).is_file());
+    let config = bus.dir.join("config");
     for elsewhere in [config.join("autostart.desktop"), config.join("athanor/other.toml")] {
         let error = fs::write(&elsewhere, "x").expect_err("elsewhere in ~/.config");
         assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{elsewhere:?}: {error}");

@@ -93,6 +93,7 @@ impl Bus {
             query.builder(),
             Config {
                 state_dir,
+                config_dir: self.config_dir(),
                 system_address: address,
             },
         )
@@ -103,6 +104,12 @@ impl Bus {
             _systemd: vec![systemd],
             _system_bus: None,
         }
+    }
+
+    /// The daemon's configuration directory (NC5), beneath the bus directory, where `config`
+    /// stands for `~/.config`.
+    pub fn config_dir(&self) -> PathBuf {
+        self.dir.join("config/athanor/notifications")
     }
 
     /// The address `Bus::start(name)` will listen on, before it does.
@@ -122,6 +129,19 @@ pub struct Daemon {
     _connection: Connection,
     pub _systemd: Vec<Connection>,
     _system_bus: Option<Bus>,
+}
+
+impl Daemon {
+    /// From now on the user's systemd places every pidfd in `unit`. An identity already proven
+    /// for a sender's name stays as it was (NC4); an admission asks again at each call.
+    pub async fn place_in(&self, unit: &str) {
+        let manager = self._systemd[0]
+            .object_server()
+            .interface::<_, FakeManager>("/org/freedesktop/systemd1")
+            .await
+            .expect("the user's systemd");
+        manager.get_mut().await.unit = unit.into();
+    }
 }
 
 impl Drop for Bus {
