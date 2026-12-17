@@ -32,7 +32,7 @@ from atspi_check import collect, find_application
 
 # headless.rs, REPORT_EVERY.
 REPORT_SECONDS = 10
-# The commits a surface of each client may make in one report.
+# The commits a surface of each client may show in one report (one looser after an idle one).
 LIMITS = {"athanor-bar": 1, "athanor-dock": 0}
 # The test window commits once per retitle; half of them proves the stimulus ran.
 STIMULUS_MIN = REPORT_SECONDS // 2
@@ -69,7 +69,7 @@ def of(report, pid):
 
 
 def busy(report, limits):
-    """The lines of `report` whose surface committed more than its client's limit; `limits`
+    """The lines of `report` whose surface showed more commits than its client's limit; `limits`
     maps a pid to it."""
     return [
         line
@@ -220,8 +220,8 @@ def main():
     if not ok:
         return 1
     print(
-        f"bar_idle: in {REPORT_SECONDS} s, at rest and retitled, no surface of the bar committed "
-        f"more than {LIMITS['athanor-bar']} time, nor one of the dock at all"
+        f"bar_idle: in {REPORT_SECONDS} s, at rest and retitled, no surface of the bar showed "
+        f"more than {LIMITS['athanor-bar']} commit, nor one of the dock any"
     )
     return 0
 
