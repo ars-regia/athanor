@@ -38,6 +38,10 @@ RuntimeDirectory=athanor-shelld
 RuntimeDirectoryPreserve=yes
 # The do-not-disturb switch, in $XDG_STATE_HOME/athanor/shelld.
 StateDirectory=athanor
+# The rules and settings of notifications, which the daemon alone writes, each file mode 0600
+# (doc_notification_center.md, NC3 and NC5).
+ConfigurationDirectory=athanor/notifications
+UMask=0077
 
 ProtectSystem=strict
 ProtectHome=read-only

@@ -29,9 +29,11 @@ pub mod wire;
 use std::error::Error;
 use std::path::Path;
 
-/// Landlock (BR1): reads beneath `/usr` and `/etc`, every access beneath `state_dir`, held as
-/// `athanor_unit::dirs::owned_dir` checked it (#1052), nothing else. No `/proc`: a caller's unit comes from the bus and systemd ([`sender`]). The caller
-/// has proved the process single-threaded (`athanor_unit::sandbox::ensure_single_threaded`).
+/// Landlock (BR1, doc_notification_center.md NC3): reads beneath `/usr` and `/etc`, every access
+/// beneath `state_dir` and beneath `config_dir`, each held as `athanor_unit::dirs::owned_dir`
+/// checked it (#1052), nothing else. No `/proc`: a caller's unit comes from the bus and systemd
+/// ([`sender`]). The caller has proved the process single-threaded
+/// (`athanor_unit::sandbox::ensure_single_threaded`).
 ///
 /// The ruleset handles the filesystem rights of Landlock ABI 1 and requires the kernel to
 /// enforce them; rights of later ABIs, such as `truncate(2)` by path (ABI 3), are not
@@ -40,12 +42,16 @@ use std::path::Path;
 ///
 /// # Errors
 ///
-/// When `state_dir` is not a directory owned by this user or by root, is reached through a
-/// link that `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the kernel
-/// cannot create or enforce the ruleset.
-pub fn confine(state_dir: &Path) -> Result<(), Box<dyn Error>> {
+/// When `state_dir` or `config_dir` is not a directory owned by this user or by root, is reached
+/// through a link that `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the
+/// kernel cannot create or enforce the ruleset. Both directories are checked before the ruleset
+/// is built, so a refusal confines nothing.
+pub fn confine(state_dir: &Path, config_dir: &Path) -> Result<(), Box<dyn Error>> {
     athanor_unit::sandbox::restrict(
         &[Path::new("/usr"), Path::new("/etc")],
-        &[athanor_unit::dirs::owned_dir(state_dir)?],
+        &[
+            athanor_unit::dirs::owned_dir(state_dir)?,
+            athanor_unit::dirs::owned_dir(config_dir)?,
+        ],
     )
 }

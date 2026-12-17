@@ -14,16 +14,22 @@ use athanor_unit::{crash_loop, journal, notify, sandbox};
 /// run (`--record-exit`, from `SERVICE_RESULT`) or starts the daemon. A start marks the run as
 /// started in the crash-loop record, which counts a previous run whose end was never recorded
 /// as a failure; once `crash_loop::given_up` holds, it reports ready and exits with success so
-/// that the unit settles instead of restarting. Otherwise it creates the state
-/// directory, checks that the process has one thread, confines it with Landlock, and runs
+/// that the unit settles instead of restarting. Otherwise it creates the state and the
+/// configuration directories, checks that the process has one thread, confines it with Landlock
+/// (a directory reached through a refused link ends the process, NC3), and runs
 /// `serve` on a current-thread runtime. Every failure is logged; each ends the process with
 /// `ExitCode::FAILURE`, except a failure to report ready on the give-up path, after which the
 /// process still exits with success.
 fn main() -> ExitCode {
     athanor_unit::panic::install();
     journal::init();
-    let Some((state_dir, failures)) = dirs() else {
-        tracing::error!("no absolute XDG_STATE_HOME or HOME, or no absolute XDG_RUNTIME_DIR");
+    let Some(Dirs {
+        state: state_dir,
+        config: config_dir,
+        failures,
+    }) = dirs()
+    else {
+        tracing::error!("no absolute XDG_STATE_HOME, XDG_CONFIG_HOME or HOME, or no absolute XDG_RUNTIME_DIR");
         return ExitCode::FAILURE;
     };
     let now = match crash_loop::boottime() {
@@ -68,14 +74,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    if let Err(err) = std::fs::create_dir_all(&state_dir) {
-        tracing::error!(error = %err, dir = %state_dir.display(), "cannot create the state directory");
-        return ExitCode::FAILURE;
+    for dir in [&state_dir, &config_dir] {
+        if let Err(err) = std::fs::create_dir_all(dir) {
+            tracing::error!(error = %err, dir = %dir.display(), "cannot create the daemon's directory");
+            return ExitCode::FAILURE;
+        }
     }
     // Before any thread exists: the runtime below starts none, but zbus and tokio must be
     // confined from their first instruction.
     let confined =
-        sandbox::ensure_single_threaded().and_then(|()| athanor_shelld::confine(&state_dir));
+        sandbox::ensure_single_threaded().and_then(|()| athanor_shelld::confine(&state_dir, &config_dir));
     if let Err(err) = confined {
         tracing::error!(error = %err, "cannot confine the daemon with Landlock");
         return ExitCode::FAILURE;
@@ -133,22 +141,36 @@ fn xdg_absolute(value: Option<OsString>) -> Option<PathBuf> {
     value.map(PathBuf::from).filter(|dir| dir.is_absolute())
 }
 
-/// `$XDG_STATE_HOME/athanor/shelld` for the do-not-disturb switch, and the crash-loop record
-/// in the unit's runtime directory.
-///
-/// The state directory falls back to `$HOME/.local/state` when `XDG_STATE_HOME` is unset,
-/// empty or relative; the record is `failures` in `RUNTIME_DIRECTORY`, else in
-/// `$XDG_RUNTIME_DIR/athanor-shelld`. `None` when no absolute state or runtime directory can be
-/// formed.
-fn dirs() -> Option<(PathBuf, PathBuf)> {
-    let state = xdg_absolute(env::var_os("XDG_STATE_HOME"))
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .filter(|dir| dir.is_absolute())?
-        .join("athanor/shelld");
+/// The daemon's directories, as [`dirs`] forms them.
+struct Dirs {
+    /// `$XDG_STATE_HOME/athanor/shelld`: the do-not-disturb state (NC3, NC6).
+    state: PathBuf,
+    /// `$XDG_CONFIG_HOME/athanor/notifications`: the rules and settings (NC5).
+    config: PathBuf,
+    /// The crash-loop record in the unit's runtime directory.
+    failures: PathBuf,
+}
+
+/// The state and configuration directories fall back to `$HOME/.local/state` and
+/// `$HOME/.config` when `XDG_STATE_HOME` or `XDG_CONFIG_HOME` is unset, empty or relative; the
+/// record is `failures` in `RUNTIME_DIRECTORY`, else in `$XDG_RUNTIME_DIR/athanor-shelld`.
+/// `None` when no absolute state, configuration or runtime directory can be formed.
+fn dirs() -> Option<Dirs> {
+    let home = |xdg: &str, fallback: &str| {
+        xdg_absolute(env::var_os(xdg))
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(fallback)))
+            .filter(|dir| dir.is_absolute())
+    };
+    let state = home("XDG_STATE_HOME", ".local/state")?.join("athanor/shelld");
+    let config = home("XDG_CONFIG_HOME", ".config")?.join("athanor/notifications");
     let runtime = xdg_absolute(env::var_os("RUNTIME_DIRECTORY")).or_else(|| {
         xdg_absolute(env::var_os("XDG_RUNTIME_DIR")).map(|dir| dir.join("athanor-shelld"))
     })?;
-    Some((state, runtime.join("failures")))
+    Some(Dirs {
+        state,
+        config,
+        failures: runtime.join("failures"),
+    })
 }
 
 #[cfg(test)]

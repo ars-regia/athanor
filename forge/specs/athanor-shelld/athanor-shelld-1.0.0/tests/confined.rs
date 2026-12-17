@@ -1,6 +1,9 @@
-//! The daemon's Landlock (BR1) under the grants of `athanor_shelld::confine`: nothing under
-//! `/proc` is read, not even this process's environment, a write outside the state directory is
-//! refused, and the bar is still admitted, through the bus and systemd alone (issue #1047).
+//! The daemon's Landlock (BR1, NC3) under the grants of `athanor_shelld::confine`: nothing under
+//! `/proc` is read, not even this process's environment, a write beneath the configuration
+//! directory succeeds, a write outside the state and configuration directories is refused, and
+//! the bar is still admitted, through the bus and systemd alone (issue #1047). A configuration
+//! directory reached through a link the user could have put there is refused before anything is
+//! confined.
 //!
 //! Landlock binds the thread that applies it, so the test runs itself again as a child and
 //! confines that child's test thread. The buses and the daemon start first, since dbus-daemon
@@ -12,6 +15,7 @@ mod common;
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 use athanor_shelld::server::PRIVATE_PATH;
@@ -48,7 +52,11 @@ fn child() {
         .expect("runtime");
     let bus = Bus::start("confined");
     let _daemon = runtime.block_on(bus.daemon(BAR));
-    athanor_shelld::confine(&bus.dir.join("state"))
+    // `config` stands for `~/.config`, and `notifications` for the daemon's directory in it.
+    let config = bus.dir.join("config");
+    let granted = config.join("athanor/notifications");
+    fs::create_dir_all(&granted).expect("config dir");
+    athanor_shelld::confine(&bus.dir.join("state"), &granted)
         .expect("Landlock must be enforced, not skipped");
 
     // /proc is not granted: nothing of another process, or of this one, is read there. A read
@@ -61,6 +69,12 @@ fn child() {
     }
     let error = fs::write(bus.dir.join("outside"), "x").expect_err("outside the state directory");
     assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+    fs::write(granted.join("notifications.conf"), "dnd_schedule=false\n")
+        .expect("a write beneath the configuration directory");
+    for elsewhere in [config.join("autostart.desktop"), config.join("athanor/other.toml")] {
+        let error = fs::write(&elsewhere, "x").expect_err("elsewhere in ~/.config");
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{elsewhere:?}: {error}");
+    }
 
     runtime.block_on(async {
         let proxy = Proxy::new(
@@ -78,4 +92,26 @@ fn child() {
         assert!(listed.is_empty());
     });
     eprintln!("{RAN}");
+}
+
+/// NC3, as amended for #1941: the configuration directory is held as `owned_dir` checks it, so a
+/// `~/.config` that links into a directory the user writes is refused, the refusal names the
+/// link, and nothing is confined (the daemon then exits, `main`).
+#[test]
+fn a_configuration_directory_through_a_user_s_link_is_refused_and_named() {
+    let dir = env::temp_dir().join(format!("athanor-shelld-config-link-{}", std::process::id()));
+    let (state, real, link) = (dir.join("state"), dir.join("dotfiles"), dir.join("config"));
+    fs::create_dir_all(&state).expect("state");
+    fs::create_dir_all(real.join("athanor/notifications")).expect("real");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    // Run as root (the shell rig), a holder root alone writes has its links followed: writable by
+    // its group, it is no longer root's alone, as a user's own directory never is.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o770)).expect("chmod");
+    let error = athanor_shelld::confine(&state, &link.join("athanor/notifications"))
+        .expect_err("a link in a directory the user writes");
+    let shown = error.to_string();
+    // Test teardown: a directory already gone is fine.
+    fs::remove_dir_all(&dir).ok();
+    assert!(shown.contains("passes through"), "{shown}");
+    assert!(shown.contains(&link.display().to_string()), "{shown}");
 }
