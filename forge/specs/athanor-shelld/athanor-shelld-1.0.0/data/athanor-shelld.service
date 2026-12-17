@@ -38,10 +38,6 @@ RuntimeDirectory=athanor-shelld
 RuntimeDirectoryPreserve=yes
 # The do-not-disturb switch, in $XDG_STATE_HOME/athanor/shelld.
 StateDirectory=athanor
-# The rules and settings of notifications, which the daemon alone writes, each file mode 0600
-# (doc_notification_center.md, NC3 and NC5).
-ConfigurationDirectory=athanor/notifications
-UMask=0077
 
 ProtectSystem=strict
 ProtectHome=read-only
@@ -61,6 +57,8 @@ RestrictAddressFamilies=AF_UNIX
 # The daemon pings the watchdog every 15 s, each time after a roundtrip on its own bus
 # connection, so a loop or a connection that hangs ends it, and Restart= above restarts it (doc_session.md, SN6).
 WatchdogSec=30s
+ConfigurationDirectory=athanor/notifications
+UMask=0077
 
 [Install]
 WantedBy=athanor-session.target
