@@ -5,3 +5,8 @@ disallowed-methods = [
     { path = "std::env::args", reason = "panics on non-UTF-8; use args_os/vars_os" },
     { path = "std::env::vars", reason = "panics on non-UTF-8; use args_os/vars_os" },
 ]
+# A `watch::Ref` holds the channel's read lock: kept across an `.await` on a current-thread
+# runtime, a `send_replace` from another task of that runtime blocks the thread for good (#2038).
+await-holding-invalid-types = [
+    { path = "tokio::sync::watch::Ref", reason = "holds the channel's read lock; copy the value out first" },
+]
