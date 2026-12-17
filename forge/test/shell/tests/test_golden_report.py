@@ -109,9 +109,11 @@ class GoldenReportTest(unittest.TestCase):
         self.assertNotIn("lock-menu", wanted)
         self.assertEqual(
             set(wanted),
-            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "lock-menu", "settings-accessibility", "settings-keyboard", "settings-keyboard-recording", "settings-keyboard-refused", "settings-mouse", "greeter"})
+            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "lock-menu", "greeter"}
+             - {s for s in cases.SURFACES if s.startswith("settings-")})
             | {"layout"},
         )
+        self.assertFalse([s for s in wanted if s.startswith("settings-")])
         found = gr.expected(wanted)
         self.assertEqual(len(found), len({tag for _, tag in found}))
         layout = [tag for surface, tag in found if surface == "layout"]
