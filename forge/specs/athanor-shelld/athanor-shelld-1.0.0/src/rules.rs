@@ -707,7 +707,7 @@ impl Watch {
     pub async fn changed(&self) -> io::Result<Vec<Changed>> {
         loop {
             let mut ready = self.inotify.readable().await?;
-            match self.inotify.get_ref().0.read_events() {
+            match self.inotify.get_ref().get().read_events() {
                 Ok(events) => {
                     return Ok(events
                         .iter()

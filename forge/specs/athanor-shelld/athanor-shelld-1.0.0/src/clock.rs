@@ -58,7 +58,7 @@ impl Alarm {
             }
             _ => TimeSpec::new(0, 1),
         };
-        self.0.get_ref().0.set(
+        self.0.get_ref().get().set(
             Expiration::OneShot(spec),
             TimerSetTimeFlags::TFD_TIMER_ABSTIME | TimerSetTimeFlags::TFD_TIMER_CANCEL_ON_SET,
         )?;
@@ -73,7 +73,7 @@ impl Alarm {
     pub async fn wait(&self) -> io::Result<Wake> {
         loop {
             let mut ready = self.0.readable().await?;
-            match woke(nix::unistd::read(&self.0.get_ref().0, &mut [0u8; 8])) {
+            match woke(nix::unistd::read(self.0.get_ref().get(), &mut [0u8; 8])) {
                 Some(wake) => return wake,
                 None => ready.clear_ready(),
             }
