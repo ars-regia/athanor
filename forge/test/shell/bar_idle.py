@@ -143,7 +143,7 @@ def named(app_name, suffix, seconds=10):
 
 
 def judge(phase, report, limits):
-    """Prints `report`'s lines; false when a surface committed past its limit there."""
+    """Prints `report`'s lines; false when a surface showed more commits than its limit there."""
     for line in report:
         print(f"[{phase}] {line}")
     over = busy(report, limits)
@@ -176,7 +176,7 @@ def main():
     if rest is None:
         print(late, file=sys.stderr)
         return 1
-    # The bar's first frames prove that the log names commits as this script reads them.
+    # A commit line from any client proves that the log names commits as this script reads them.
     if not any(reports(log.read_text(errors="replace"))):
         print(f"bar_idle: no client's commits in the log; see {log}", file=sys.stderr)
         return 1
