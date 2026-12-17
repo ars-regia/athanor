@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -43,10 +44,31 @@ class CompareTest(unittest.TestCase):
 
     def test_the_sidebar_is_the_start_half_below_the_title_bar(self):
         box = (1257, 566, 332, 132)
-        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-en"), (332, 168, 959, 697))
-        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-rtl"), (961, 168, 1588, 697))
+        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-en"), (338, 168, 959, 691))
+        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-rtl"), (961, 168, 1582, 691))
         self.assertEqual(compare.sidebar_rectangle((1886, 849, 18, 116), "settings-mouse-dark-1.5-de"),
-                         (18, 170, 960, 964))
+                         (27, 170, 960, 955))
+
+    def test_the_mask_takes_the_split_settings_draws(self):
+        # compare.py masks half the window because Settings' `frame` puts the sidebar and the page
+        # in one row, a column each, with nothing that sizes either. Any change to its code fails
+        # here, to be read against the mask (SL3's split view gives the sidebar its own width).
+        window = (Path(__file__).resolve().parents[4] / "forge/specs/athanor-settings"
+                  / "athanor-settings-1.0.0/src/window.rs").read_text(encoding="utf-8")
+        frame = window[window.index("\nfn frame("):]
+        frame = frame[: frame.index("\n}\n")]
+        code = [line.strip() for line in frame.splitlines()[2:] if line.strip() and not line.strip().startswith("//")]
+        self.assertEqual(code, [
+            'let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);',
+            "ui.min_width = 860.0;",
+            "ui.min_height = 560.0;",
+            "let body = ui.add(Ui::ROOT, Kind::Row);",
+            "let side = ui.add(body, Kind::Column);",
+            'let search = ui.field(side, &tr("Search settings"), "");',
+            'let nav = ui.list(side, &tr("Pages"));',
+            "let page = ui.add(body, Kind::Column);",
+            "(ui, search, nav, page)",
+        ])
 
     def test_only_settings_pages_but_the_landing_page_are_masked(self):
         self.assertTrue(compare.sidebar_masked(Path("golden/settings-mouse")))
@@ -61,7 +83,10 @@ BACKDROP, WINDOW = "#27292A", "rectangle 50,40 349,239"
 LEFT, RIGHT, MOVED = "rectangle 70,120 89,129", "rectangle 250,120 269,129", "rectangle 60,40 359,239"
 
 
-@unittest.skipUnless(shutil.which("magick"), "compare.py runs ImageMagick 7's magick")
+# Required in the rig, where `rig.sh surface` runs them before every comparison: there a missing
+# magick fails instead of skipping.
+@unittest.skipUnless(shutil.which("magick") or os.environ.get("ATHANOR_REQUIRE_MAGICK") == "1",
+                     "compare.py runs ImageMagick 7's magick")
 class SidebarMaskTest(unittest.TestCase):
     def scene(self, path, *draws):
         args = ["magick", "-size", "400x300", f"xc:{BACKDROP}", "-fill", "white", "-draw", draws[0]]

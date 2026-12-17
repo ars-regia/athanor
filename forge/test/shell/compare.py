@@ -27,6 +27,8 @@ TOLERANCE = 64
 DOCK_TOLERANCE = 16
 # Sal's title bar with its separator, in pixels at scale 1.0: the masked half starts below it.
 TITLE_BAR = 36
+# The window's frame, in pixels at scale 1.0 (4 drawn, 7 at 1.5): kept out of the mask, so it is compared.
+FRAME = 6
 
 
 def tolerance(golden_dir, tag):
@@ -74,15 +76,19 @@ def window_box(image):
 
 
 def sidebar_rectangle(box, tag):
-    """The start half of the window `box` below its title bar, as left, top, right and bottom,
-    inclusive. The sidebar and the page split the window in equal halves (`frame` in
-    athanor-settings' window.rs); right to left, the sidebar is the right one. The tag ends in
+    """The start half of the window `box` below its title bar and inside its frame, as left, top,
+    right and bottom, inclusive; right to left, the sidebar is the right half. The tag ends in
     -<scale>-<language>."""
     width, height, x, y = box
     scale = float(tag.split("-")[-2])
+    frame = round(FRAME * scale)
+    # Equal halves: the split of `frame` in athanor-settings' window.rs (test_compare.py holds it).
     half = width // 2
-    left = x + width - half if tag.endswith("-rtl") else x
-    return left, y + round(TITLE_BAR * scale), left + half - 1, y + height - 1
+    if tag.endswith("-rtl"):
+        left, right = x + width - half, x + width - 1 - frame
+    else:
+        left, right = x + frame, x + half - 1
+    return left, y + round(TITLE_BAR * scale), right, y + height - 1 - frame
 
 
 def mask(image, rectangle, out):

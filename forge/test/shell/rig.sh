@@ -2666,6 +2666,10 @@ surface | update-goldens)
         done
         echo "review every image above before committing; say in the commit why they changed"
     else
+        # compare.py's own tests need ImageMagick 7, which only the rig image has: here they run,
+        # in CI too (shell-surfaces.yml), and a missing magick fails them instead of skipping.
+        in_rig "$(rig_image)" env ATHANOR_REQUIRE_MAGICK=1 \
+            python3 -B -m unittest discover -s /repo/forge/test/shell/tests -p test_compare.py
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
             "/repo/forge/test/shell/golden/$surface" /out "${tags[@]}"
         # LP14, amended 2026-12-12: the variant read again at each lock, on `surface lock` alone.
