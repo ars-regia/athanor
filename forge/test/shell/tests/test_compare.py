@@ -1,4 +1,9 @@
+import contextlib
+import io
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -35,6 +40,72 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(compare.tolerance(Path("golden/bar"), "bar-light"), compare.TOLERANCE)
         self.assertEqual(compare.tolerance(Path("golden/layout"), "layout-float-top-visible-2o-1.0-land"),
                          compare.TOLERANCE)
+
+    def test_the_sidebar_is_the_start_half_below_the_title_bar(self):
+        box = (1257, 566, 332, 132)
+        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-en"), (332, 168, 959, 697))
+        self.assertEqual(compare.sidebar_rectangle(box, "settings-mouse-light-1.0-rtl"), (961, 168, 1588, 697))
+        self.assertEqual(compare.sidebar_rectangle((1886, 849, 18, 116), "settings-mouse-dark-1.5-de"),
+                         (18, 170, 960, 964))
+
+    def test_only_settings_pages_but_the_landing_page_are_masked(self):
+        self.assertTrue(compare.sidebar_masked(Path("golden/settings-mouse")))
+        self.assertTrue(compare.sidebar_masked(Path("golden/settings-keyboard-refused")))
+        self.assertFalse(compare.sidebar_masked(Path("golden/settings-landing")))
+        self.assertFalse(compare.sidebar_masked(Path("golden/control-center")))
+
+
+# A 1.0 scene of 400x300: a 300x200 window at +50+40 on the backdrop, its title bar 36 px tall.
+BACKDROP, WINDOW = "#27292A", "rectangle 50,40 349,239"
+# 200 pixels in each half of the window below its title bar, and the window moved by 10 px.
+LEFT, RIGHT, MOVED = "rectangle 70,120 89,129", "rectangle 250,120 269,129", "rectangle 60,40 359,239"
+
+
+@unittest.skipUnless(shutil.which("magick"), "compare.py runs ImageMagick 7's magick")
+class SidebarMaskTest(unittest.TestCase):
+    def scene(self, path, *draws):
+        args = ["magick", "-size", "400x300", f"xc:{BACKDROP}", "-fill", "white", "-draw", draws[0]]
+        for draw in draws[1:]:
+            args += ["-fill", "red", "-draw", draw]
+        subprocess.run([*args, str(path)], check=True)
+
+    def compare(self, surface, tag, *actual, golden=(WINDOW,)):
+        with tempfile.TemporaryDirectory() as tmp:
+            golden_dir, actual_dir = Path(tmp) / surface, Path(tmp) / "out"
+            golden_dir.mkdir()
+            actual_dir.mkdir()
+            self.scene(golden_dir / f"{tag}.png", *golden)
+            self.scene(actual_dir / f"{tag}.png", *actual)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = compare.main([str(golden_dir), str(actual_dir), tag])
+            return code, out.getvalue()
+
+    def test_a_change_of_the_sidebar_alone_passes(self):
+        code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-en", WINDOW, LEFT)
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 pixel(s) differ", out)
+
+    def test_a_change_of_the_page_fails(self):
+        code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-en", WINDOW, RIGHT)
+        self.assertEqual(code, 1, out)
+        self.assertIn("200 pixel(s) differ", out)
+
+    def test_a_moved_window_fails(self):
+        code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-en", MOVED)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL settings-mouse-light-1.0-en: the window is (300, 200, 60, 40)", out)
+
+    def test_right_to_left_masks_the_right_half(self):
+        code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-rtl", WINDOW, RIGHT)
+        self.assertEqual(code, 0, out)
+        code, out = self.compare("settings-mouse", "settings-mouse-light-1.0-rtl", WINDOW, LEFT)
+        self.assertEqual(code, 1, out)
+
+    def test_the_landing_page_is_compared_whole(self):
+        code, out = self.compare("settings-landing", "settings-landing-light-1.0-en", WINDOW, LEFT)
+        self.assertEqual(code, 1, out)
+
 
 if __name__ == "__main__":
     unittest.main()
