@@ -114,6 +114,8 @@ pub struct Settings {
     nav: WidgetId,
     /// The sidebar's rows and where each leads.
     nav_rows: Vec<(WidgetId, Target)>,
+    /// The pages present when the sidebar was last filled.
+    present: Vec<&'static str>,
     page: WidgetId,
     /// The page's buttons that lead elsewhere.
     page_links: Vec<(WidgetId, Target)>,
@@ -154,6 +156,7 @@ impl Settings {
             search,
             nav,
             nav_rows: Vec::new(),
+            present: Vec::new(),
             page,
             page_links: Vec::new(),
             current: Target::Landing,
@@ -205,6 +208,16 @@ impl Settings {
             .is_some_and(|(_, built)| built.present(&ctx))
     }
 
+    /// The pages listed now, in the registry's order.
+    fn present_pages(&self) -> Vec<&'static str> {
+        self.registry
+            .pages()
+            .iter()
+            .filter(|page| self.listed(page))
+            .map(|page| page.id)
+            .collect()
+    }
+
     fn ctx(&self) -> Ctx<'_> {
         Ctx {
             look: &self.look,
@@ -220,6 +233,7 @@ impl Settings {
     fn fill_nav(&mut self, ui: &mut Ui, query: &str) {
         ui.remove_children(self.nav);
         self.nav_rows.clear();
+        self.present = self.present_pages();
         if query.trim().is_empty() {
             for group in Group::ALL {
                 let pages: Vec<&Page> = self
@@ -269,13 +283,7 @@ impl Settings {
                 tracing::warn!(%error, "cannot write the current target; a restart opens the landing page");
             }
         }
-        let page = target.page();
-        let row = self
-            .nav_rows
-            .iter()
-            .find(|(_, to)| to.page() == page && page.is_some())
-            .map(|(row, _)| *row);
-        match row {
+        match self.current_row() {
             Some(row) => {
                 let _changed = ui.select_row(row);
             }
@@ -285,6 +293,31 @@ impl Settings {
                 self.fill_nav(ui, &query);
             }
         }
+    }
+
+    /// The sidebar's row of the page shown, if it has one.
+    fn current_row(&self) -> Option<WidgetId> {
+        let page = self.current.page()?;
+        self.nav_rows
+            .iter()
+            .find(|(_, to)| to.page() == Some(page))
+            .map(|(row, _)| *row)
+    }
+
+    /// Fills the sidebar again, with the search's query and the shown page's row selected, when
+    /// the pages present changed since it was last filled: a page whose service answers after the
+    /// window opened joins it then (SE3). The page is drawn again too, as the landing page's
+    /// groups list the same pages.
+    fn follow_presence(&mut self, ui: &mut Ui) {
+        if self.present_pages() == self.present {
+            return;
+        }
+        let query = ui.field_text(self.search).unwrap_or_default();
+        self.fill_nav(ui, &query);
+        if let Some(row) = self.current_row() {
+            let _changed = ui.select_row(row);
+        }
+        self.draw_page(ui);
     }
 
     fn draw_page(&mut self, ui: &mut Ui) {
@@ -568,6 +601,7 @@ impl Application for Settings {
                 }
             }
         }
+        self.follow_presence(ui);
     }
 }
 
@@ -575,6 +609,7 @@ impl Application for Settings {
 mod tests {
     use super::*;
     use athanor_style::appearance::Appearance;
+    use std::cell::Cell;
 
     impl Settings {
         /// About as if it had read `hardware`, so that it reads nothing of the host.
@@ -695,6 +730,75 @@ mod tests {
         );
         settings.fill_nav(&mut ui, "");
         assert_eq!(settings.nav_rows.len(), 4);
+    }
+
+    /// A page present while its flag is set, as a page whose service answers late.
+    struct Late(Rc<Cell<bool>>);
+
+    impl pages::Page for Late {
+        fn present(&self, _: &Ctx) -> bool {
+            self.0.get()
+        }
+
+        fn draw(&mut self, _: &Ctx, _: &mut Ui, _: WidgetId) {}
+    }
+
+    fn rows(settings: &Settings) -> Vec<Target> {
+        settings.nav_rows.iter().map(|(_, target)| *target).collect()
+    }
+
+    #[test]
+    fn the_sidebar_follows_a_page_that_appears_or_goes() {
+        let mut settings = settings(Target::Page("about"));
+        let present = Rc::new(Cell::new(false));
+        if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "mouse") {
+            *page = Box::new(Late(present.clone()));
+        }
+        let mut ui = settings.ui.take().expect("not started");
+        let selected = |settings: &Settings, ui: &Ui| {
+            ui.selected(settings.nav)
+                .and_then(|row| settings.nav_rows.iter().find(|(id, _)| *id == row))
+                .map(|(_, target)| *target)
+        };
+
+        settings.follow_presence(&mut ui);
+        assert_eq!(
+            rows(&settings),
+            vec![
+                Target::Page("keyboard"),
+                Target::Page("accessibility"),
+                Target::Page("about")
+            ],
+            "Mouse goes before its service answers"
+        );
+        assert_eq!(selected(&settings, &ui), Some(Target::Page("about")));
+
+        let filled: Vec<WidgetId> = settings.nav_rows.iter().map(|(row, _)| *row).collect();
+        settings.follow_presence(&mut ui);
+        assert_eq!(
+            settings.nav_rows.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
+            filled,
+            "no change, no new rows"
+        );
+
+        present.set(true);
+        settings.follow_presence(&mut ui);
+        assert_eq!(rows(&settings).len(), 4, "Mouse joins once it is present");
+        assert!(rows(&settings).contains(&Target::Page("mouse")));
+        assert_eq!(
+            selected(&settings, &ui),
+            Some(Target::Page("about")),
+            "the shown page stays selected"
+        );
+
+        let _edited = ui.set_field_text(settings.search, "touchpad");
+        settings.fill_nav(&mut ui, "touchpad");
+        present.set(false);
+        settings.follow_presence(&mut ui);
+        assert!(
+            rows(&settings).is_empty(),
+            "the search's hits follow the pages present"
+        );
     }
 
     #[test]
