@@ -4,44 +4,16 @@
 
 mod common;
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use athanor_shelld::server::{NOTIFICATIONS_NAME, NOTIFICATIONS_PATH, PRIVATE_PATH};
+use athanor_shelld::server::{NOTIFICATIONS_NAME, PRIVATE_PATH};
 use athanor_shelld::wire::WireNotification;
-use common::{Bus, APP, BAR, NO_UNIT};
+use common::{applies, held, notify, proxy, public, Bus, APP, BAR, NO_UNIT};
 use futures_util::StreamExt;
-use zbus::{Connection, Proxy, Variant};
+use zbus::fdo::DBusProxy;
+use zbus::names::BusName;
+use zbus::Proxy;
 
-async fn proxy(conn: &Connection, path: &'static str, interface: &'static str) -> Proxy<'static> {
-    Proxy::new(conn, NOTIFICATIONS_NAME, path, interface)
-        .await
-        .expect("proxy")
-}
-
-async fn public(conn: &Connection) -> Proxy<'static> {
-    proxy(conn, NOTIFICATIONS_PATH, "org.freedesktop.Notifications").await
-}
-
-async fn notify(proxy: &Proxy<'_>, summary: &str) -> u32 {
-    let hints: HashMap<&str, Variant<'_>> = HashMap::new();
-    proxy
-        .call(
-            "Notify",
-            &("app", 0u32, "", summary, "", Vec::<&str>::new(), hints, -1i32),
-        )
-        .await
-        .expect("Notify")
-}
-
-/// Whether notification `id` is held: `CloseNotification` closes a held one and refuses any
-/// other.
-async fn held(proxy: &Proxy<'_>, id: u32) -> bool {
-    proxy
-        .call::<_, _, ()>("CloseNotification", &(id,))
-        .await
-        .is_ok()
-}
 
 #[tokio::test]
 async fn a_hand_edited_rule_applies_to_the_next_notify_within_a_second() {
@@ -140,49 +112,80 @@ async fn a_query_bus_that_never_answers_still_gets_notify_an_id_in_time() {
     );
 }
 
-/// A rules' directory removed while the daemon runs is made again and watched again, by the
-/// daemon or by hand, and a hand edit in it still applies.
+/// `apps/` removed while the daemon runs is made again and watched again, by the daemon or by
+/// hand, and a hand edit in it still applies (NC5). Confined, the same holds
+/// (`tests/confined.rs`).
 #[tokio::test]
-async fn a_rules_directory_removed_and_made_again_is_watched_again() {
+async fn an_applications_rules_directory_removed_is_watched_again() {
     let bus = Bus::start("rules-rewatch");
-    let config = bus.config_dir();
-    let apps = config.join("apps");
+    let apps = bus.config_dir().join("apps");
     std::fs::create_dir_all(&apps).expect("config dir");
     let _daemon = bus.daemon(APP).await;
     let public = public(&bus.client().await).await;
     assert!(held(&public, notify(&public, "before").await).await);
     // Removed: the daemon makes it again.
-    std::fs::remove_dir_all(&config).expect("remove");
+    std::fs::remove_dir_all(&apps).expect("remove");
     let removed = Instant::now();
     while !apps.is_dir() {
         assert!(removed.elapsed() < Duration::from_secs(1), "not made again");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let applies = |rule: &'static str, held_after: bool| {
-        let (public, apps) = (&public, &apps);
-        async move {
-            let edited = Instant::now();
-            loop {
-                std::fs::write(apps.join("foo.conf"), rule).expect("hand edit");
-                if held(public, notify(public, "after").await).await == held_after {
-                    return;
-                }
-                assert!(
-                    edited.elapsed() < Duration::from_secs(1),
-                    "{rule:?} did not apply within a second"
-                );
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }
-    };
-    applies("allowed=false\n", false).await;
+    let rule = apps.join("foo.conf");
+    applies(&public, &rule, "allowed=false\n", false).await;
     // Removed and made again by hand, as a restore from a backup would.
-    std::fs::remove_dir_all(&config).expect("remove");
+    std::fs::remove_dir_all(&apps).expect("remove");
     std::fs::create_dir_all(&apps).expect("again");
-    applies("allowed=true\n", true).await;
-    applies("allowed=false\n", false).await;
+    applies(&public, &rule, "allowed=true\n", true).await;
+    applies(&public, &rule, "allowed=false\n", false).await;
 }
 
+/// The rules' directory itself removed while the daemon runs: the Landlock grant (NC3) is bound
+/// to the removed directory, not to its path, so the daemon logs it and ends with a failure,
+/// for systemd to start it again (`Restart=on-failure`) under a fresh grant.
+#[tokio::test]
+async fn the_rules_directory_removed_ends_the_daemon_with_a_failure() {
+    let bus = Bus::start("rules-top-removed");
+    let runtime_dir = bus.dir.join("runtime");
+    std::fs::create_dir_all(&runtime_dir).expect("runtime dir");
+    let log = bus.dir.join("daemon.log");
+    let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_athanor-shelld"))
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+        .env("XDG_CONFIG_HOME", bus.dir.join("config"))
+        .env("XDG_STATE_HOME", bus.dir.join("state"))
+        .env("RUNTIME_DIRECTORY", &runtime_dir)
+        .env_remove("NOTIFY_SOCKET")
+        .env_remove("JOURNAL_STREAM")
+        .stderr(std::fs::File::create(&log).expect("log"))
+        .kill_on_drop(true)
+        .spawn()
+        .expect("daemon");
+    let observer = DBusProxy::new(&bus.client().await).await.expect("proxy");
+    let name = BusName::try_from(NOTIFICATIONS_NAME).expect("name");
+    let started = Instant::now();
+    while !observer.name_has_owner(name.clone()).await.expect("ask") {
+        let shown = std::fs::read_to_string(&log).expect("log");
+        assert!(
+            daemon.try_wait().expect("wait").is_none(),
+            "the daemon ended at start: {shown}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the daemon did not start: {shown}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    std::fs::remove_dir_all(bus.config_dir()).expect("remove");
+    let status = tokio::time::timeout(Duration::from_secs(5), daemon.wait())
+        .await
+        .expect("the daemon ended in time")
+        .expect("wait");
+    let shown = std::fs::read_to_string(&log).expect("log");
+    assert_eq!(status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("the watch of the notification rules ended"),
+        "{shown}"
+    );
+}
 /// allowed=false: `Notify` returns an id and the bar hears nothing of it (NC5).
 #[tokio::test]
 async fn a_notification_not_allowed_is_never_announced() {

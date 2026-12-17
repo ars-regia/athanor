@@ -105,13 +105,14 @@ fn main() -> ExitCode {
 }
 
 /// Serves both names on the session bus, reports ready to systemd, starts the watchdog on the
-/// serving connection, then waits for ever. Returns `ExitCode::FAILURE` only when the daemon
-/// cannot start (`server::start`, a name already owned included) or cannot report ready; the
-/// system bus address is the fixed one (`system_address: None`).
+/// serving connection, then waits until the daemon must stop ([`server::Running::stop`]).
+/// Returns `ExitCode::FAILURE` when the daemon cannot start (`server::start`, a name already
+/// owned included), cannot report ready, or must stop, so that systemd starts it again
+/// (`Restart=on-failure`); the system bus address is the fixed one (`system_address: None`).
 async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
     let builder = zbus::connection::Builder::session();
     let query = zbus::connection::Builder::session();
-    let connection = match server::start(
+    let running = match server::start(
         builder,
         query,
         Config {
@@ -122,7 +123,7 @@ async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
     )
     .await
     {
-        Ok(connection) => connection,
+        Ok(running) => running,
         Err(err) => {
             tracing::error!(error = %err, "cannot serve the notifications and the tray watcher");
             return ExitCode::FAILURE;
@@ -133,9 +134,14 @@ async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
         return ExitCode::FAILURE;
     }
     // On the connection that owns the names, from this runtime's one thread (doc_session.md SN6).
-    athanor_unit::watchdog::spawn(&connection);
+    athanor_unit::watchdog::spawn(&running.connection);
     tracing::info!("serving org.freedesktop.Notifications and org.kde.StatusNotifierWatcher");
-    std::future::pending::<ExitCode>().await
+    match running.stop.await {
+        // Logged where it was decided.
+        Ok(_why) => ExitCode::FAILURE,
+        // Never sent: the watch was not set up, or ended with the runtime.
+        Err(_) => std::future::pending::<ExitCode>().await,
+    }
 }
 
 /// `None` if `value` is unset, empty, or relative: the XDG Base Directory spec says a relative

@@ -3,17 +3,19 @@
 
 #![allow(dead_code)] // each test file uses part of it
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 use std::{env, fs, process};
 
 use athanor_shelld::sender::BAR as BAR_SERVICE;
 use athanor_shelld::server::{self, Config};
 use zbus::connection::Builder;
 use zbus::Connection;
-use zbus::{Fd, OwnedObjectPath};
+use zbus::{Fd, OwnedObjectPath, Proxy, Variant};
 
 pub const BAR: &str = BAR_SERVICE.unit;
 pub const APP: &str = "app-athanor-foo@0123.service";
@@ -88,7 +90,7 @@ impl Bus {
         let systemd = fake_systemd(self, unit, process::id()).await;
         let state_dir = self.dir.join("state");
         fs::create_dir_all(&state_dir).expect("state dir");
-        let connection = server::start(
+        let running = server::start(
             self.builder(),
             query.builder(),
             Config {
@@ -100,7 +102,7 @@ impl Bus {
         .await
         .expect("daemon");
         Daemon {
-            _connection: connection,
+            _connection: running.connection,
             _systemd: vec![systemd],
             _system_bus: None,
         }
@@ -257,4 +259,60 @@ async fn fake_systemd(bus: &Bus, unit: &str, pid: u32) -> Connection {
 fn user_service(bus: &Bus) -> String {
     let uid = fs::metadata(&bus.dir).expect("bus directory").uid();
     format!("user@{uid}.service")
+}
+
+pub async fn proxy(
+    conn: &Connection,
+    path: &'static str,
+    interface: &'static str,
+) -> Proxy<'static> {
+    Proxy::new(conn, server::NOTIFICATIONS_NAME, path, interface)
+        .await
+        .expect("proxy")
+}
+
+pub async fn public(conn: &Connection) -> Proxy<'static> {
+    proxy(
+        conn,
+        server::NOTIFICATIONS_PATH,
+        "org.freedesktop.Notifications",
+    )
+    .await
+}
+
+pub async fn notify(proxy: &Proxy<'_>, summary: &str) -> u32 {
+    let hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    proxy
+        .call(
+            "Notify",
+            &("app", 0u32, "", summary, "", Vec::<&str>::new(), hints, -1i32),
+        )
+        .await
+        .expect("Notify")
+}
+
+/// Whether notification `id` is held: `CloseNotification` closes a held one and refuses any
+/// other.
+pub async fn held(proxy: &Proxy<'_>, id: u32) -> bool {
+    proxy
+        .call::<_, _, ()>("CloseNotification", &(id,))
+        .await
+        .is_ok()
+}
+
+/// Writes `rule` to `file` until a notification from `public` is held or not as `held_after`
+/// says, for at most a second (NC5).
+pub async fn applies(public: &Proxy<'_>, file: &Path, rule: &str, held_after: bool) {
+    let edited = Instant::now();
+    loop {
+        fs::write(file, rule).expect("hand edit");
+        if held(public, notify(public, "after").await).await == held_after {
+            return;
+        }
+        assert!(
+            edited.elapsed() < Duration::from_secs(1),
+            "{rule:?} did not apply within a second"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

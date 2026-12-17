@@ -2,9 +2,9 @@
 //! `/proc` is read, not even this process's environment, a write beneath the configuration
 //! directory and the do-not-disturb state's beneath the state directory succeed, a write outside
 //! the state and configuration directories is refused, and the bar is still admitted, through
-//! the bus and systemd alone (issue #1047). A configuration
-//! directory reached through a link the user could have put there is refused before anything is
-//! confined.
+//! the bus and systemd alone (issue #1047), and `apps/` removed is made and watched again. A
+//! configuration directory reached through a link the user could have put there is refused
+//! before anything is confined.
 //!
 //! Landlock binds the thread that applies it, so the test runs itself again as a child and
 //! confines that child's test thread. The buses and the daemon start first, since dbus-daemon
@@ -18,14 +18,16 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use athanor_shelld::rules::{self, Group};
 use athanor_shelld::server::PRIVATE_PATH;
 use athanor_shelld::wire::WireNotification;
-use common::{Bus, BAR};
+use common::{applies, public, Bus, APP, BAR};
 use zbus::Proxy;
 
 const CHILD: &str = "ATHANOR_SHELLD_CONFINED_CHILD";
+const APPS_CHILD: &str = "ATHANOR_SHELLD_CONFINED_APPS_CHILD";
 const RAN: &str = "the confined child ran";
 
 #[test]
@@ -103,6 +105,57 @@ fn child() {
                 .expect("a write beneath the state directory");
             assert_eq!(switch.is_file(), on);
         }
+    });
+    eprintln!("{RAN}");
+}
+
+/// NC5 under the grants of NC3: `apps/` removed while the daemon runs confined is made again
+/// beneath the granted directory and watched again, by the daemon or by hand, and a hand edit in
+/// it applies. The directory itself removed ends the daemon instead (`tests/rules.rs`).
+#[test]
+fn a_removed_applications_rules_directory_is_watched_again_while_confined() {
+    let mut child = Command::new(env::current_exe().expect("exe"));
+    child.args(["apps_child", "--exact", "--nocapture", "--test-threads=1"]);
+    let out = child.env(APPS_CHILD, "1").output().expect("child");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "child: {}{stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(stderr.contains(RAN), "{stderr}");
+}
+
+/// The confined half of the test above; it does nothing when that test did not start it.
+#[test]
+fn apps_child() {
+    if env::var_os(APPS_CHILD).is_none() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let bus = Bus::start("confined-apps");
+    let granted = bus.config_dir();
+    let apps = granted.join("apps");
+    fs::create_dir_all(&apps).expect("config dir");
+    let _daemon = runtime.block_on(bus.daemon(APP));
+    athanor_shelld::confine(&bus.dir.join("state"), &granted)
+        .expect("Landlock must be enforced, not skipped");
+    runtime.block_on(async {
+        let public = public(&bus.client().await).await;
+        fs::remove_dir_all(&apps).expect("remove apps/ beneath the grant");
+        let removed = Instant::now();
+        while !apps.is_dir() {
+            assert!(removed.elapsed() < Duration::from_secs(1), "not made again");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let rule = apps.join("foo.conf");
+        applies(&public, &rule, "allowed=false\n", false).await;
+        fs::remove_dir_all(&apps).expect("remove");
+        fs::create_dir(&apps).expect("made again by hand");
+        applies(&public, &rule, "allowed=true\n", true).await;
     });
     eprintln!("{RAN}");
 }

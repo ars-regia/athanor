@@ -48,6 +48,16 @@ pub struct Config {
     pub system_address: Option<String>,
 }
 
+/// A started daemon: the serving connection, which must be kept alive, and why it must stop.
+pub struct Running {
+    /// The serving connection.
+    pub connection: Connection,
+    /// Answers, once, when the daemon can no longer serve as it should and must end with a
+    /// failure, for systemd to start it again: the rules' directory was removed or moved away,
+    /// or its watch failed ([`Watch::changed`]).
+    pub stop: tokio::sync::oneshot::Receiver<String>,
+}
+
 /// `query` builds the second connection, the one the watcher asks the bus through (issue #1035).
 ///
 /// Reads the do-not-disturb state and the rules, evaluates do not disturb, builds the query
@@ -57,7 +67,7 @@ pub struct Config {
 /// do-not-disturb driver ([`drive_dnd`]), and requests [`NOTIFICATIONS_NAME`] and
 /// [`WATCHER_NAME`] without queueing; a refused name aborts those tasks, so the connection
 /// closes and releases a name already taken. A watch that cannot be set up is logged: the rules
-/// then apply as read at start. Returns the serving connection, which must be kept alive.
+/// then apply as read at start. A watch that ends later is [`Running::stop`].
 ///
 /// # Errors
 ///
@@ -67,7 +77,7 @@ pub async fn start(
     builder: Builder<'_>,
     query: Builder<'_>,
     config: Config,
-) -> zbus::Result<Connection> {
+) -> zbus::Result<Running> {
     let dnd = Dnd::load(config.state_dir, jiff::Timestamp::now());
     let rules = Rules::load(config.config_dir.clone());
     let state = Arc::new(Mutex::new(State::new(Store::default(), dnd, rules)));
@@ -102,7 +112,8 @@ pub async fn start(
         notifications::forget_sender(&senders, name);
     })
     .await?;
-    let watch = watch_rules(&config.config_dir, state);
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let watch = watch_rules(&config.config_dir, state, stop);
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
         if let Err(err) = conn
             .request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
@@ -118,13 +129,21 @@ pub async fn start(
             return Err(err);
         }
     }
-    Ok(conn)
+    Ok(Running {
+        connection: conn,
+        stop: stopped,
+    })
 }
 
 /// Reads a rule file again once it changes on disk (NC5), for as long as the daemon runs; `None`,
-/// with one journal line, when the directory cannot be watched. A failed read of the watch ends
-/// it with one journal line: the rules then stay as last read.
-fn watch_rules(dir: &std::path::Path, state: Shared) -> Option<tokio::task::JoinHandle<()>> {
+/// with one journal line, when the directory cannot be watched at start. When the watch ends,
+/// the directory removed or moved away or the watch unreadable, one journal line at error and
+/// `stop` answers.
+fn watch_rules(
+    dir: &std::path::Path,
+    state: Shared,
+    stop: tokio::sync::oneshot::Sender<String>,
+) -> Option<tokio::task::JoinHandle<()>> {
     let mut watch = match Watch::new(dir) {
         Ok(watch) => watch,
         Err(err) => {
@@ -141,7 +160,10 @@ fn watch_rules(dir: &std::path::Path, state: Shared) -> Option<tokio::task::Join
                     }
                 }
                 Err(err) => {
-                    tracing::warn!(error = %err, "the watch of the notification rules ended: a hand edit applies after a restart");
+                    let why = format!("the watch of the notification rules ended: {err}");
+                    tracing::error!("{why}: stopping, for systemd to start the daemon again");
+                    // The receiver is gone only when nothing waits on the daemon's end.
+                    stop.send(why).ok();
                     return;
                 }
             }
