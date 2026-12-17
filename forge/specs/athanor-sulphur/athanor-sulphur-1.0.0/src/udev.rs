@@ -1529,8 +1529,8 @@ impl State {
             // place: with no draw to follow, a surface still waiting is drawn for at the throttle.
             self.wake(crtc, FRAME_THROTTLE, Wake::Throttle);
         }
-        // `locked` and the presentation feedback are sent here, and nothing else flushes an idle
-        // seat.
+        // `locked` and the presentation feedback are sent here: flushed now, they leave with this
+        // frame rather than at the end of the event loop's iteration.
         self.flush();
     }
 
