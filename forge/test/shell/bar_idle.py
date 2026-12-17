@@ -12,9 +12,11 @@ began, so that its whole window falls in the phase:
   accessible name and tooltip, so it draws nothing. The window's own surface must commit
   in that report, or the stimulus did not run.
 
-Each fails if a surface of athanor-bar committed more than once in the report, or one of
-athanor-dock at all: the clock shows the minute, the bar's fastest source, and a report's
-10 s hold at most one of its ticks; the dock shows no time. The bar's processor time over the
+Each fails if a surface of athanor-bar shows more than one commit in the report, or one of
+athanor-dock any: the clock shows the minute, the bar's fastest source, and a report's
+10 s hold at most one of its ticks; the dock shows no time. A surface idle in the report
+before is dropped from it with its last commit (`headless.rs`), so its first commit after
+is not counted: the limits are one looser for such a surface, never tighter. The bar's processor time over the
 retitles is printed. Last, the test window's button must be named with the last title in the
 accessibility tree of each <client> named, the ones that show running entries (AT-SPI).
 """
@@ -75,6 +77,9 @@ def busy(report, limits):
         for line in of(report, pid)
         if frames(line) > limit
     ]
+
+
+START_SECONDS = 20
 
 
 def pid_of(*pattern):
@@ -152,8 +157,14 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     log = Path("/out") / f"{os.environ['RIG_TAG']}-compositor.log"
-    pids = {name: pid_of("-x", name) for name in LIMITS}
-    window_pid = pid_of("-f", WINDOW)
+    # The dock and the window start after the bar's READY, and the window needs Python and GTK.
+    deadline = time.monotonic() + START_SECONDS
+    while True:
+        pids = {name: pid_of("-x", name) for name in LIMITS}
+        window_pid = pid_of("-f", WINDOW)
+        if all(pids.values()) and window_pid is not None or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)
     missing = [name for name, pid in pids.items() if pid is None]
     if missing or window_pid is None:
         print(f"bar_idle: not running: {missing or WINDOW}", file=sys.stderr)
