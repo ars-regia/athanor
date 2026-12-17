@@ -32,6 +32,16 @@ LOCALES = {
     "de": ("de_DE.UTF-8", "de.mo"),
     "rtl": ("ar_EG.UTF-8", "rtl.mo"),
 }
+# doc_settings.md SE25: the pages Settings' surfaces open by Show (settings_show.py), each the
+# surface settings-<page>, and what each shows. A page joins with one entry here and its goldens;
+# its AT-SPI check is one line of rig.sh's table.
+SETTINGS_PAGES = {
+    "accessibility": "SE18: the Accessibility page",
+    "keyboard": "SE15: the Keyboard page, against the seed of seed_settings (two layouts, one binding of the user's)",
+    "keyboard-recording": "SE15: the Keyboard page recording a shortcut, which settings_show.py drives",
+    "keyboard-refused": "SE15: the Keyboard page refusing Super+J, another binding's",
+    "mouse": "SE16: the Mouse and Touchpad page, with no input.toml, so every row shows the value the compositor applies",
+}
 SURFACES = {
     "greeter": {"variants": ("light", "dark"), "scales": ("1.0", "1.5")},
     "chooser": {"variants": ("light", "dark"), "scales": ("1.0", "1.5")},
@@ -83,32 +93,14 @@ SURFACES = {
     # doc_lock_and_prompts.md, LP11 and LP18 step 5: the polkit agent's dialog. It takes Sal's
     # own theme, not the user's (LP14), and Sal has no dark theme yet: one variant.
     "polkit-agent": {"variants": ("light",), "scales": ("1.0", "1.5")},
-    # doc_settings.md SE18 and SE25: Settings on its Accessibility page, in the user's four
-    # variants, read from GSettings when the window opens.
-    "settings-accessibility": {
-        "variants": ("light", "dark", "hc-light", "hc-dark"),
-        "scales": ("1.0", "1.5"),
-    },
-    # doc_settings.md SE15 and SE25: Settings on its Keyboard page, against the seed of
-    # seed_settings (two layouts, one binding of the user's), and the two states of its shortcut
-    # capture, which settings_show.py drives: recording, and the refusal of Super+J.
-    "settings-keyboard": {
-        "variants": ("light", "dark", "hc-light", "hc-dark"),
-        "scales": ("1.0", "1.5"),
-    },
-    "settings-keyboard-recording": {
-        "variants": ("light", "dark", "hc-light", "hc-dark"),
-        "scales": ("1.0", "1.5"),
-    },
-    "settings-keyboard-refused": {
-        "variants": ("light", "dark", "hc-light", "hc-dark"),
-        "scales": ("1.0", "1.5"),
-    },
-    # doc_settings.md SE16 and SE25: Settings on its Mouse and Touchpad page, with no input.toml,
-    # so every row shows the value the compositor applies.
-    "settings-mouse": {
-        "variants": ("light", "dark", "hc-light", "hc-dark"),
-        "scales": ("1.0", "1.5"),
+    # doc_settings.md SE25: Settings on each page of SETTINGS_PAGES, in the user's four variants,
+    # read from GSettings when the window opens.
+    **{
+        f"settings-{page}": {
+            "variants": ("light", "dark", "hc-light", "hc-dark"),
+            "scales": ("1.0", "1.5"),
+        }
+        for page in SETTINGS_PAGES
     },
     # doc_lock_and_prompts.md, LP6 and LP14: the lock in the user's four variants, read from
     # GSettings at each lock, over the hearth or, in high contrast, a flat background.
