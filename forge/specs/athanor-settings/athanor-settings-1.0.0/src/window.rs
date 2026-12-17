@@ -306,10 +306,16 @@ impl Settings {
 
     /// Fills the sidebar again, with the search's query and the shown page's row selected, when
     /// the pages present changed since it was last filled: a page whose service answers after the
-    /// window opened joins it then (SE3). The page is drawn again too, as the landing page's
-    /// groups list the same pages.
+    /// window opened joins it then (SE3). The landing page is drawn again, as its groups list the
+    /// same pages; a shown page that went leaves for the landing page.
     fn follow_presence(&mut self, ui: &mut Ui) {
-        if self.present_pages() == self.present {
+        let present = self.present_pages();
+        if present == self.present {
+            return;
+        }
+        if self.current.page().is_some_and(|page| !present.contains(&page)) {
+            // Fills the sidebar too, with no row selected.
+            self.navigate(ui, Target::Landing);
             return;
         }
         let query = ui.field_text(self.search).unwrap_or_default();
@@ -317,7 +323,9 @@ impl Settings {
         if let Some(row) = self.current_row() {
             let _changed = ui.select_row(row);
         }
-        self.draw_page(ui);
+        if self.current == Target::Landing {
+            self.draw_page(ui);
+        }
     }
 
     fn draw_page(&mut self, ui: &mut Ui) {
@@ -799,6 +807,70 @@ mod tests {
             rows(&settings).is_empty(),
             "the search's hits follow the pages present"
         );
+    }
+
+    /// Settings with Mouse replaced by a [`Late`] page present while the returned flag is set.
+    fn with_late_mouse(first: Target, present: bool) -> (Settings, Rc<Cell<bool>>) {
+        let mut settings = settings(first);
+        let flag = Rc::new(Cell::new(present));
+        if let Some((_, page)) = settings.pages.iter_mut().find(|(id, _)| *id == "mouse") {
+            *page = Box::new(Late(flag.clone()));
+        }
+        (settings, flag)
+    }
+
+    #[test]
+    fn a_change_of_presence_redraws_the_landing_page_alone() {
+        let drawn = |settings: &Settings, ui: &Ui| ui.widget(settings.page).children.clone();
+
+        let (mut settings, present) = with_late_mouse(Target::Page("about"), true);
+        let mut ui = settings.ui.take().expect("not started");
+        let before = drawn(&settings, &ui);
+        present.set(false);
+        settings.follow_presence(&mut ui);
+        assert!(!rows(&settings).contains(&Target::Page("mouse")));
+        assert_eq!(drawn(&settings, &ui), before, "About is not drawn again");
+
+        let (mut settings, present) = with_late_mouse(Target::Landing, true);
+        let mut ui = settings.ui.take().expect("not started");
+        let before = drawn(&settings, &ui);
+        present.set(false);
+        settings.follow_presence(&mut ui);
+        assert_ne!(
+            drawn(&settings, &ui),
+            before,
+            "the landing page's groups are drawn again"
+        );
+    }
+
+    #[test]
+    fn a_shown_page_that_goes_leaves_for_the_landing_page() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock after 1970")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-settings-presence-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).expect("a scratch directory");
+        let (mut settings, present) = with_late_mouse(Target::Landing, true);
+        settings.state_dir = Some(dir.clone());
+        let mut ui = settings.ui.take().expect("not started");
+        settings.navigate(&mut ui, Target::Page("mouse"));
+        assert!(ui.selected(settings.nav).is_some(), "Mouse is selected");
+
+        present.set(false);
+        settings.follow_presence(&mut ui);
+        assert_eq!(settings.current, Target::Landing);
+        assert_eq!(ui.selected(settings.nav), None);
+        assert!(!rows(&settings).contains(&Target::Page("mouse")));
+        assert_eq!(
+            window_state::load(&Registry::new(), &dir).expect("readable"),
+            Some(Target::Landing),
+            "a restart reopens the landing page"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
     }
 
     #[test]
