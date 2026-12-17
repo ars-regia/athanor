@@ -17,6 +17,7 @@ use athanor_services::network::NetworkState;
 
 use crate::bus;
 use crate::i18n::{tr, tr_with};
+use crate::identify::Mode;
 
 /// A volume key moves the volume by this much (OD6).
 pub const STEP: f64 = 5.0;
@@ -98,6 +99,9 @@ pub enum Compositor {
     /// The touchpads were turned on (`true`) or off: by athanor-sulphur's switch (K2), or by
     /// the override this program wrote in cosmic-comp's session.
     Touchpad(bool),
+    /// The enabled outputs settled into another display mode (OD14, F-osd-07): read from
+    /// the outputs the surfaces watch, not from the compositor client.
+    DisplayMode(Mode),
 }
 
 /// What a state notice is about (OD9).
@@ -107,6 +111,8 @@ pub enum Topic {
     Touchpad,
     Layout,
     Media,
+    /// The display mode the outputs settled into (OD14, F-osd-07).
+    Display,
 }
 
 /// A state on screen (OD9): an icon and a short label.
@@ -711,6 +717,7 @@ impl Core {
                 };
                 vec![self.notify(notice, now)]
             }
+            Compositor::DisplayMode(mode) => vec![self.notify(display_notice(mode), now)],
         }
     }
 
@@ -945,6 +952,21 @@ impl Core {
             max,
             icon,
         })
+    }
+}
+
+/// The display mode on screen (OD14, F-osd-07), with GNOME's icon for each.
+fn display_notice(mode: Mode) -> Notice {
+    let (icon, text) = match mode {
+        Mode::Internal => ("computer-symbolic", tr("Built-in display only")),
+        Mode::External => ("video-single-display-symbolic", tr("External display only")),
+        Mode::Mirror => ("view-mirror-symbolic", tr("Displays mirrored")),
+        Mode::Extend => ("video-joined-displays-symbolic", tr("Displays extended")),
+    };
+    Notice {
+        topic: Topic::Display,
+        icon,
+        text,
     }
 }
 
@@ -1853,6 +1875,37 @@ mod tests {
         assert_eq!(effects, [Effect::View(View::Announce("Layout 3".into()))]);
         let effects = core.tick(&audio, now + TIMEOUT);
         assert_eq!(effects, [Effect::View(View::Hide)]);
+    }
+
+    #[test]
+    fn a_display_mode_shows_as_a_notice_with_the_timeout_and_one_announcement() {
+        let now = Instant::now();
+        let audio = state(40.0, false);
+        let mut core = Core::new(false);
+        let effects = core.compositor(Compositor::DisplayMode(Mode::Mirror), now);
+        assert_eq!(
+            notice(&effects),
+            Some((
+                Topic::Display,
+                "view-mirror-symbolic",
+                "Displays mirrored".into()
+            ))
+        );
+        let effects = core.tick(&audio, now + ANNOUNCE_AFTER);
+        assert_eq!(
+            effects,
+            [Effect::View(View::Announce("Displays mirrored".into()))]
+        );
+        let effects = core.tick(&audio, now + TIMEOUT);
+        assert_eq!(effects, [Effect::View(View::Hide)]);
+        for (mode, text) in [
+            (Mode::Internal, "Built-in display only"),
+            (Mode::External, "External display only"),
+            (Mode::Extend, "Displays extended"),
+        ] {
+            let effects = core.compositor(Compositor::DisplayMode(mode), now);
+            assert_eq!(notice(&effects).map(|n| n.2), Some(text.into()));
+        }
     }
 
     #[test]

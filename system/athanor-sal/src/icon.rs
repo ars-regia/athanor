@@ -253,17 +253,19 @@ impl Image {
 fn rasterise(svg: &[u8], px: u16, style_sheet: Option<&str>) -> Result<Pixmap, Error> {
     use resvg::{tiny_skia, usvg};
     let options = usvg::Options {
-        // An icon is drawn from its own file alone. usvg's default resolver reads any path an
-        // <image> or a <feImage> names (/dev/zero or a FIFO included) and decodes data: URLs;
-        // icons need neither.
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
         style_sheet: style_sheet.map(str::to_owned),
         ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_data(svg, &options)?;
+    // An icon is drawn from its own file alone. usvg's default resolver reads any path an
+    // <image> or a <feImage> names (/dev/zero or a FIFO included) and decodes data: URLs;
+    // icons need neither.
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = usvg::Tree::from_data(svg, &options, &resolvers)?;
     let size = tree.size();
     let scale = f32::from(px.min(MAX_IMAGE_SIDE)) / size.width().max(size.height());
     let dimension = |side: f32| (side * scale).ceil().max(1.0) as u32;

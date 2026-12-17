@@ -546,10 +546,15 @@ impl Dock {
         let now = entries(&states);
         let changed: Vec<(SurfaceId, bool)> = self
             .outs
-            .iter()
+            .iter_mut()
             .filter(|(_, out)| out.placement.is_some())
-            .filter(|(_, out)| row::redraws(out.row.states(), &states))
-            .map(|(id, out)| (*id, model::same_shape(&entries(out.row.states()), &now)))
+            .filter_map(|(id, out)| {
+                let same = model::same_shape(&entries(out.row.states()), &now);
+                let drawn = row::redraws(out.row.states(), &states)
+                    || (out.row.states() != states.as_slice()
+                        && !out.row.relabel(&states, shell.ui_unseen_mut(*id)));
+                drawn.then_some((*id, same))
+            })
             .collect();
         for (id, same) in changed {
             self.build(shell, id, &states, same);

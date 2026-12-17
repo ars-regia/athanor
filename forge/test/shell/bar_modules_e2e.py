@@ -604,8 +604,36 @@ def audio(ctx):
         found = labelled(app, Atspi, "toggle button", name)
         return found[0] if found else None
 
-    def default_sink():
-        return fx.pactl("get-default-sink").strip()
+    # Not a fix of #2019: each new pulse client opens PipeWire's metadata bind window, which drops
+    # real changes for the clients already bound (pipewire#5612), so polling with fresh clients
+    # during a switch would make the scene flaky and could hide other failures. One long-lived
+    # client reports the server's changes, and the default is read at most once per poll in which
+    # their count rose. Each such read is itself a fresh client, so an unrelated server change
+    # between the baseline and the press can still open the window: a narrow path, not closed here.
+    events = Path("/out") / f"{os.environ['RIG_TAG']}-pactl-subscribe.log"
+    with events.open("w", encoding="utf-8") as log:
+        subscriber = subprocess.Popen(["pactl", "subscribe"], stdout=log, stderr=subprocess.STDOUT)
+        ctx.spawned.append(subscriber)
+
+    def server_changes():
+        return events.read_text(encoding="utf-8").count("Event 'change' on server")
+
+    def becomes_default(name, seen, seconds=5):
+        """Whether the default sink reads `name`, asked at most once per poll in which the server
+        changes counted past `seen`, within `seconds`; and, when not, what was seen."""
+        deadline = time.monotonic() + seconds
+        last = "never read"
+        while time.monotonic() < deadline:
+            changes = server_changes()
+            if changes > seen:
+                seen = changes
+                last = fx.pactl("get-default-sink").strip()
+                if last == name:
+                    return True, ""
+            time.sleep(0.1)
+        state = "running" if subscriber.poll() is None else f"exited with {subscriber.returncode}"
+        tail = events.read_text(encoding="utf-8").splitlines()[-5:]
+        return False, f"server changes {seen}, default last read {last!r}, subscriber {state}, log tail {tail}"
 
     check("the audio module shows", wait_for(lambda: buttons(app, Atspi, "Sound"), 15))
     check("the popover shows the output volume", open_popover(app, Atspi, "Sound", lambda: slider("Output volume")))
@@ -613,8 +641,10 @@ def audio(ctx):
     check("the input slider shows the microphone's 55 %", near("Input volume", 55))
     check("the device in use is marked", bool(buttons(app, Atspi, "Speakers, in use")))
 
+    seen = server_changes()
     press(app, Atspi, "Headphones")
-    check("choosing Headphones makes it the default sink", wait_for(lambda: default_sink() == "headphones", 5))
+    became, why = becomes_default("headphones", seen)
+    check("choosing Headphones makes it the default sink", became, why)
     check("and the slider follows it to 70 %", wait_for(lambda: near("Output volume", 70), 5))
 
     switch("Mute output").do_action(0)

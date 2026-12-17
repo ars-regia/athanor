@@ -1,0 +1,768 @@
+[
+ {
+  "depth": 0,
+  "role": "application",
+  "name": "athanor-settings",
+  "description": "",
+  "states": [],
+  "value": "",
+  "toolkit": "athanor-sal 0.1.0"
+ },
+ {
+  "depth": 1,
+  "role": "frame",
+  "name": "Impostazioni",
+  "description": "",
+  "states": [
+   "active",
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Impostazioni",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Minimize",
+  "description": "Minimize the window",
+  "states": [
+   "enabled",
+   "focusable",
+   "focused",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "button",
+  "name": "Close",
+  "description": "Close the window",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "entry",
+  "name": "Cerca nelle impostazioni",
+  "description": "",
+  "states": [
+   "editable",
+   "enabled",
+   "focusable",
+   "has-popup",
+   "selectable-text",
+   "sensitive",
+   "showing",
+   "single-line",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "list box",
+  "name": "Pagine",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "heading",
+  "name": "Dispositivo",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Dispositivo",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list item",
+  "name": "Mouse e touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "selected",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Mouse e touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list item",
+  "name": "Accessibilità",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Accessibilità",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "heading",
+  "name": "Sistema",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Sistema",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "list item",
+  "name": "Informazioni",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "selectable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Informazioni",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "label",
+  "name": "Mouse e touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 2,
+  "role": "scroll pane",
+  "name": "",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "panel",
+  "name": "Mouse",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Mouse",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Velocità",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "slider",
+  "name": "Velocità",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "0.0"
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Accelerazione",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Adattiva",
+  "description": "Accelerazione",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Pulsante principale",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Sinistro",
+  "description": "Pulsante principale",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Scorrimento naturale",
+  "description": "Il contenuto si sposta nel verso in cui gira la rotella",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Il contenuto si sposta nel verso in cui gira la rotella",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Velocità di scorrimento",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Predefinita",
+  "description": "Velocità di scorrimento",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Clic centrale",
+  "description": "Premi insieme i pulsanti sinistro e destro per un clic centrale",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Premi insieme i pulsanti sinistro e destro per un clic centrale",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 3,
+  "role": "panel",
+  "name": "Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "vertical",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Touchpad",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Attivato",
+  "description": "Touchpad",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Velocità",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "slider",
+  "name": "Velocità",
+  "description": "",
+  "states": [
+   "enabled",
+   "focusable",
+   "horizontal",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": "0.0"
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Tocca per fare clic",
+  "description": "Tocca il touchpad per fare clic",
+  "states": [
+   "enabled",
+   "focusable",
+   "pressed",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Tocca il touchpad per fare clic",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Tocca e trascina",
+  "description": "Tocca, poi scorri per trascinare",
+  "states": [
+   "enabled",
+   "focusable",
+   "pressed",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Tocca, poi scorri per trascinare",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Blocco del trascinamento",
+  "description": "Il trascinamento continua dopo che il dito si alza, fino al tocco successivo",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Il trascinamento continua dopo che il dito si alza, fino al tocco successivo",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Tocco con più dita",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Due dita clic destro, tre clic centrale",
+  "description": "Tocco con più dita",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Metodo di clic",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Per numero di dita",
+  "description": "Metodo di clic",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Scorrimento naturale",
+  "description": "Il contenuto si sposta nel verso delle dita",
+  "states": [
+   "enabled",
+   "focusable",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Il contenuto si sposta nel verso delle dita",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "label",
+  "name": "Metodo di scorrimento",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "combo box",
+  "name": "Due dita",
+  "description": "Metodo di scorrimento",
+  "states": [
+   "enabled",
+   "expandable",
+   "focusable",
+   "has-popup",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 4,
+  "role": "toggle button",
+  "name": "Disattiva durante la digitazione",
+  "description": "Ignora il touchpad mentre si premono tasti",
+  "states": [
+   "enabled",
+   "focusable",
+   "pressed",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ },
+ {
+  "depth": 5,
+  "role": "label",
+  "name": "Ignora il touchpad mentre si premono tasti",
+  "description": "",
+  "states": [
+   "enabled",
+   "sensitive",
+   "showing",
+   "visible"
+  ],
+  "value": ""
+ }
+]

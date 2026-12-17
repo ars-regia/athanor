@@ -376,10 +376,8 @@ impl Ui {
         let id = self.ids().find(|&id| {
             self.widgets
                 .get(id)
-                .is_some_and(|w| matches!(w.kind, Kind::TimeField(_)) && w.rect.contains(x, y))
-                && self.clip(id).is_none_or(|c| c.contains(x, y))
-                && self.is_visible(id)
-                && self.is_sensitive(id)
+                .is_some_and(|w| matches!(w.kind, Kind::TimeField(_)))
+                && self.points_at(id, x, y)
         })?;
         self.set_focus(Some(id));
         Some(match dy.signum() {

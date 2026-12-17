@@ -160,7 +160,7 @@ impl Run {
         {
             return Err(finding(format!("the compositor's loop failed: {error}")));
         }
-        self.state.refresh_idle_inhibit();
+        crate::after_dispatch(&mut self.state);
         if draw {
             self.state.tick(PERIOD);
         }

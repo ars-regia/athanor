@@ -413,8 +413,12 @@ async fn daemon(
         notices: session_query,
         answers,
     };
+    // Every read of `hold` is copied out before an await: a `watch::Ref` kept across one holds
+    // the channel's read lock, and the drain's `send_replace` on this one thread then blocks it
+    // for good (#2038; `await-holding-invalid-types` in clippy.toml).
+    let held = *hold.borrow();
     driver
-        .apply(choose(&prefs.config, battery.on_battery(), *hold.borrow()))
+        .apply(choose(&prefs.config, battery.on_battery(), held))
         .await;
     driver.display.flush()?;
     tracing::info!("athanor-idle is running");
@@ -448,15 +452,17 @@ async fn daemon(
                     read => read?,
                 }
                 for notice in driver.display.dispatch()? {
-                    driver.notice(notice, *hold.borrow()).await;
+                    let held = *hold.borrow();
+                    driver.notice(notice, held).await;
                 }
             }
             () = sleep_until(deadline), if deadline.is_some() => driver.expire().await,
             Some(answer) = answered.recv() => driver.handle(answer),
             _ = &mut ended => return Err("the bus is no longer followed".into()),
         }
+        let held = *hold.borrow();
         driver
-            .apply(choose(&prefs.config, battery.on_battery(), *hold.borrow()))
+            .apply(choose(&prefs.config, battery.on_battery(), held))
             .await;
         driver.display.flush()?;
     }

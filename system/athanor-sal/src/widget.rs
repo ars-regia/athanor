@@ -2171,6 +2171,18 @@ impl Ui {
         clip
     }
 
+    /// Whether the point, in logical pixels, is on widget `id` where it can be seen and acted
+    /// on: inside its rectangle and the viewports of the scrolls that hold it ([`Ui::clip`]),
+    /// shown and sensitive. [`Ui::hit`], the scroll a wheel turns and the widgets that take a
+    /// wheel turn themselves all test the point here, so that none acts on a widget scrolled out
+    /// of view (#1969).
+    fn points_at(&self, id: WidgetId, x: f32, y: f32) -> bool {
+        self.widgets[id].rect.contains(x, y)
+            && self.clip(id).is_none_or(|c| c.contains(x, y))
+            && self.is_visible(id)
+            && self.is_sensitive(id)
+    }
+
     /// The pointer's wheel or touchpad scrolled by `dy` logical pixels, down when positive, at
     /// the point, in logical pixels: the innermost scroll under it follows, within its content.
     /// Returns whether anything moved, and so needs drawing again.
@@ -2194,10 +2206,7 @@ impl Ui {
     pub(crate) fn scroll_under(&self, x: f32, y: f32) -> Option<WidgetId> {
         let under = self.ids().filter(|&id| {
             matches!(self.widgets[id].kind, Kind::Scroll { .. } | Kind::TextArea(_))
-                && self.widgets[id].rect.contains(x, y)
-                && self.clip(id).is_none_or(|c| c.contains(x, y))
-                && self.is_visible(id)
-                && self.is_sensitive(id)
+                && self.points_at(id, x, y)
         });
         // The innermost: the one with the most ancestors.
         let depth = |id: WidgetId| {
@@ -2331,6 +2340,12 @@ impl Ui {
         if let Some(widget) = self.widgets.get_mut(id) {
             widget.name = name.map(str::to_owned);
         }
+    }
+
+    /// The accessible name set on widget `id` with [`Ui::set_accessible_name`], if any; `None`
+    /// also when `id` names no widget of this `Ui`.
+    pub fn accessible_name(&self, id: WidgetId) -> Option<&str> {
+        self.widgets.get(id)?.name.as_deref()
     }
 
     /// Sets the accessible description of widget `id`, which assistive technologies read after
@@ -3462,13 +3477,7 @@ impl Ui {
     /// The focusable widget under the point, in logical pixels; a widget scrolled out of its
     /// scroll's viewport, or insensitive, is not under any.
     pub fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
-        self.ids().find(|&id| {
-            self.widgets[id].is_focusable()
-                && self.widgets[id].rect.contains(x, y)
-                && self.clip(id).is_none_or(|c| c.contains(x, y))
-                && self.is_visible(id)
-                && self.is_sensitive(id)
-        })
+        self.ids().find(|&id| self.widgets[id].is_focusable() && self.points_at(id, x, y))
     }
 
     /// Presses and releases the primary button at the point, in logical pixels, and returns the

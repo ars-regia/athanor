@@ -173,6 +173,9 @@ msgstr "Tastaturhelligkeit verringern"
 msgid "Keyboard brightness up"
 msgstr "Tastaturhelligkeit erhöhen"
 
+msgid "Mouse and Touchpad"
+msgstr "Maus und Touchpad"
+
 msgid "Not saved: {}"
 msgstr "Nicht gespeichert: {}"
 
@@ -265,3 +268,129 @@ msgstr "{} kann neu belegt, aber nicht entfernt werden"
 
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Die Tastatureinstellungen können nicht gelesen werden: {}"
+
+msgid "Speed"
+msgstr "Geschwindigkeit"
+
+msgid "Mouse"
+msgstr "Maus"
+
+msgid "Acceleration"
+msgstr "Beschleunigung"
+
+msgid "Adaptive"
+msgstr "Adaptiv"
+
+msgid "Flat"
+msgstr "Gleichmäßig"
+
+msgid "Left"
+msgstr "Links"
+
+msgid "Right"
+msgstr "Rechts"
+
+msgid "Primary button"
+msgstr "Primäre Taste"
+
+msgid "Natural scrolling"
+msgstr "Natürlicher Bildlauf"
+
+msgid "Content moves the way the wheel turns"
+msgstr "Der Inhalt bewegt sich in Drehrichtung des Rades"
+
+msgid "Slow"
+msgstr "Langsam"
+
+msgid "Fast"
+msgstr "Schnell"
+
+msgid "Faster"
+msgstr "Schneller"
+
+msgid "Fastest"
+msgstr "Am schnellsten"
+
+msgid "Scroll speed"
+msgstr "Bildlaufgeschwindigkeit"
+
+msgid "Middle click"
+msgstr "Mittelklick"
+
+msgid "Press the left and right buttons together for a middle click"
+msgstr "Linke und rechte Taste zusammen drücken für einen Mittelklick"
+
+msgid "Touchpad"
+msgstr "Touchpad"
+
+msgid "Off"
+msgstr "Aus"
+
+msgid "Off while a mouse is connected"
+msgstr "Aus, solange eine Maus angeschlossen ist"
+
+msgid "On"
+msgstr "Ein"
+
+msgid "Tap to click"
+msgstr "Antippen zum Klicken"
+
+msgid "Tap the touchpad to click"
+msgstr "Zum Klicken das Touchpad antippen"
+
+msgid "Tap and drag"
+msgstr "Antippen und ziehen"
+
+msgid "Tap, then slide to drag"
+msgstr "Antippen, dann zum Ziehen gleiten"
+
+msgid "Drag lock"
+msgstr "Ziehsperre"
+
+msgid "A drag goes on after the finger lifts, until the next tap"
+msgstr "Das Ziehen dauert nach dem Anheben des Fingers bis zum nächsten Antippen an"
+
+msgid "Tapping with more fingers"
+msgstr "Antippen mit mehreren Fingern"
+
+msgid "Two fingers right-click, three middle-click"
+msgstr "Zwei Finger Rechtsklick, drei Mittelklick"
+
+msgid "Two fingers middle-click, three right-click"
+msgstr "Zwei Finger Mittelklick, drei Rechtsklick"
+
+msgid "Click method"
+msgstr "Klickmethode"
+
+msgid "By area of the touchpad"
+msgstr "Nach Bereich des Touchpads"
+
+msgid "By number of fingers"
+msgstr "Nach Anzahl der Finger"
+
+msgid "Content moves the way the fingers move"
+msgstr "Der Inhalt bewegt sich mit den Fingern"
+
+msgid "Scroll method"
+msgstr "Bildlaufmethode"
+
+msgid "Two fingers"
+msgstr "Zwei Finger"
+
+msgid "Edge"
+msgstr "Rand"
+
+msgid "While a button is held"
+msgstr "Bei gedrückter Taste"
+
+msgid "No scrolling"
+msgstr "Kein Bildlauf"
+
+msgid "Disable while typing"
+msgstr "Beim Tippen deaktivieren"
+
+msgid "Ignore the touchpad while keys are pressed"
+msgstr "Das Touchpad beim Drücken von Tasten ignorieren"
+
+msgid "The input settings cannot be read: {}"
+msgstr "Die Eingabeeinstellungen können nicht gelesen werden: {}"

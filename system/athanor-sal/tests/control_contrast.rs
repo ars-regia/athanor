@@ -1,8 +1,9 @@
-//! A switch, a check box and an output of an arrangement hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
+//! A switch, a check box, a radio and an output of an arrangement hold WCAG 2.2's 3:1 for a control (1.4.11) in every state, in
 //! Calmo's four variants and with every accent preset in the light and dark ones (#1890, #1909,
-//! maintainer decision, 2026-12-11: a switch is a control, not a text). The colours are the ones
-//! Sal draws them in, `Theme::switch_colours` and `Theme::check_colours`, on the themes the
-//! shell's surfaces build from Calmo's palette, and a check box also on Sal's default theme.
+//! #1927, maintainer decision, 2026-12-11: a switch is a control, not a text). The colours are
+//! the ones Sal draws them in, `Theme::switch_colours`, `Theme::check_colours` and
+//! `Theme::radio_colours`, on the themes the shell's surfaces build from Calmo's palette, and a
+//! check box and a radio also on Sal's default theme.
 
 use athanor_sal::{Rgba, Theme};
 use athanor_style::appearance::{contrast, Accent, Appearance, Rgb};
@@ -190,6 +191,57 @@ fn every_state_of_a_check_box_holds_three_to_one_on_every_ground() {
             table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
             if measured < LEAST {
                 wrong.push(format!("{name} {cell}: {measured:.2} under {LEAST}"));
+            }
+        }
+    }
+    eprintln!("{table}");
+    assert!(wrong.is_empty(), "{}\n{table}", wrong.join("\n"));
+}
+
+#[test]
+fn every_state_of_a_radio_holds_three_to_one_on_every_ground() {
+    // A radio sits in the bar's pages and the control center on `surf`, in the bar's popovers on
+    // `chip`, in the greeter's session menu, and in the gallery on Sal's default theme (#1927):
+    // the shell's themes are measured on a switch's grounds and `chip`. Its ring is held on the
+    // ground around it and on its own disc, the dot on the disc; a high-contrast variant holds
+    // them at 4.5:1, as #1927 asks.
+    let mut cases = Vec::new();
+    for (name, appearance) in appearances() {
+        let p = sal::palette(&appearance);
+        let mut grounds = grounds(&p, appearance.high_contrast);
+        grounds.push(p.chip);
+        let floor = if appearance.high_contrast { TEXT } else { LEAST };
+        cases.push((name, themes(&p), grounds, floor));
+    }
+    let t = Theme::default();
+    let defaults = vec![t.background.0, t.island.0, t.view.0];
+    cases.push(("Sal default".to_owned(), vec![t], defaults, LEAST));
+    let mut table = String::new();
+    let mut wrong = Vec::new();
+    for (name, themes, grounds, floor) in &cases {
+        let on_ground = |c: Rgba| least(grounds.iter().map(|&g| ratio(c.0, g)));
+        let state = |active, hovered| themes.iter().map(move |t| t.radio_colours(active, hovered));
+        let cells = [
+            ("ring off on the ground", least(state(false, false).map(|c| on_ground(c.outline)))),
+            ("ring on on the ground", least(state(true, false).map(|c| on_ground(c.outline)))),
+            (
+                "ring off on the disc",
+                least(state(false, false).map(|c| ratio(c.outline.0, c.fill.0))),
+            ),
+            (
+                "ring off on the disc hovered",
+                least(state(false, true).map(|c| ratio(c.outline.0, c.fill.0))),
+            ),
+            ("dot on the disc", least(state(true, false).map(|c| ratio(c.tick.0, c.fill.0)))),
+            (
+                "dot on the disc hovered",
+                least(state(true, true).map(|c| ratio(c.tick.0, c.fill.0))),
+            ),
+        ];
+        for (cell, measured) in cells {
+            table.push_str(&format!("{name}\t{cell}\t{measured:.2}\n"));
+            if measured < *floor {
+                wrong.push(format!("{name} {cell}: {measured:.2} under {floor}"));
             }
         }
     }

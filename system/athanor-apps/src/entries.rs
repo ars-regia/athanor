@@ -86,7 +86,7 @@ pub fn windows(client: &Client) -> Vec<Open<WindowId>> {
 /// control and bidi characters included (SH12). With no desktop entry to name it, it is
 /// shown only sanitised, never raw; an id that sanitises to nothing falls back like an
 /// empty one.
-pub fn app_name(entry: &Entry<WindowId>, info: Option<&DesktopAppInfo>) -> String {
+pub fn app_name<K>(entry: &Entry<K>, info: Option<&DesktopAppInfo>) -> String {
     match info {
         Some(info) => info.name().to_string(),
         None => {

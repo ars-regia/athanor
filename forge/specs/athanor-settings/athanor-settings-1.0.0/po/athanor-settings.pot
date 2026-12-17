@@ -85,7 +85,7 @@ msgid "Next track"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:390
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:518
 msgid "Pause"
 msgstr ""
 
@@ -93,11 +93,11 @@ msgstr ""
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:518
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:765
+#: ../../../../system/athanor-controls/src/sal/audio.rs:804
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -268,7 +268,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:586
+#: src/pages/keyboard.rs:679
 msgid "Keyboard"
 msgstr ""
 
@@ -277,11 +277,12 @@ msgid "keyboard;layout;shortcuts;keys;repeat;input method;input source;num lock;
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:136
+#: src/pages/mouse.rs:369
 msgid "Mouse and Touchpad"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:136
-msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;tablet;touchscreen;"
+msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
@@ -639,7 +640,7 @@ msgstr ""
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:193 src/pages/keyboard.rs:300
+#: src/pages/accessibility.rs:193 src/pages/keyboard.rs:342
 msgid "In milliseconds"
 msgstr ""
 
@@ -648,6 +649,7 @@ msgid "Seeing"
 msgstr ""
 
 #: src/pages/accessibility.rs:243 src/pages/accessibility.rs:258
+#: src/pages/mouse.rs:213
 msgid "Default"
 msgstr ""
 
@@ -679,7 +681,7 @@ msgstr ""
 msgid "Cursor size"
 msgstr ""
 
-#: src/pages/accessibility.rs:282 src/pages/keyboard.rs:248
+#: src/pages/accessibility.rs:282 src/pages/keyboard.rs:290
 msgid "Typing"
 msgstr ""
 
@@ -700,7 +702,7 @@ msgstr ""
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:300 src/pages/keyboard.rs:306
+#: src/pages/accessibility.rs:300 src/pages/keyboard.rs:348
 msgid "Repeat delay"
 msgstr ""
 
@@ -709,143 +711,312 @@ msgstr ""
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:302 src/pages/keyboard.rs:326
+#: src/pages/accessibility.rs:302 src/pages/keyboard.rs:368
 msgid "Repeat rate"
 msgstr ""
 
-#: src/pages/keyboard.rs:142 src/pages/keyboard.rs:345
+#: src/pages/keyboard.rs:163 src/pages/keyboard.rs:388 src/pages/mouse.rs:78
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:195
+#: src/pages/keyboard.rs:229
 msgid "Layouts"
 msgstr ""
 
-#: src/pages/keyboard.rs:201
+#: src/pages/keyboard.rs:235
 #, rust-format
 msgid "The layouts cannot be listed: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:218
+#: src/pages/keyboard.rs:257
 #, rust-format
 msgid "Layout {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:224 src/pages/keyboard.rs:396
+#: src/pages/keyboard.rs:265 src/pages/keyboard.rs:444
 msgid "Remove"
 msgstr ""
 
-#: src/pages/keyboard.rs:230
+#: src/pages/keyboard.rs:272
 msgid "Choose a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:238
+#: src/pages/keyboard.rs:280
 msgid "Add a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:257
+#: src/pages/keyboard.rs:299
 msgid "None"
 msgstr ""
 
-#: src/pages/keyboard.rs:258
+#: src/pages/keyboard.rs:300
 msgid "Right Alt"
 msgstr ""
 
-#: src/pages/keyboard.rs:259
+#: src/pages/keyboard.rs:301
 msgid "Menu"
 msgstr ""
 
-#: src/pages/keyboard.rs:260
+#: src/pages/keyboard.rs:302
 msgid "Right Ctrl"
 msgstr ""
 
-#: src/pages/keyboard.rs:261
+#: src/pages/keyboard.rs:303
 msgid "Right Super"
 msgstr ""
 
-#: src/pages/keyboard.rs:262
+#: src/pages/keyboard.rs:304
 msgid "Caps Lock"
 msgstr ""
 
-#: src/pages/keyboard.rs:263
+#: src/pages/keyboard.rs:305
 msgid "Print Screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:283
+#: src/pages/keyboard.rs:325
 msgid "Press it, then two keys, for a character such as é"
 msgstr ""
 
-#: src/pages/keyboard.rs:289
+#: src/pages/keyboard.rs:331
 msgid "Compose key"
 msgstr ""
 
-#: src/pages/keyboard.rs:320
+#: src/pages/keyboard.rs:362
 msgid "Repeats per second"
 msgstr ""
 
-#: src/pages/keyboard.rs:340
+#: src/pages/keyboard.rs:382
 msgid "Login screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:342
-msgid "Use these layouts and options when you sign in"
-msgstr ""
-
-#: src/pages/keyboard.rs:343
+#: src/pages/keyboard.rs:385
 msgid "Waiting for the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:344
+#: src/pages/keyboard.rs:386
 msgid "Sent to the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:351
+#: src/pages/keyboard.rs:390
+msgid "Use these layouts and options when you sign in"
+msgstr ""
+
+#: src/pages/keyboard.rs:396
 msgid "System keyboard"
 msgstr ""
 
-#: src/pages/keyboard.rs:353
+#: src/pages/keyboard.rs:398
 msgid "Apply"
 msgstr ""
 
-#: src/pages/keyboard.rs:359
+#: src/pages/keyboard.rs:404
 msgid "Shortcuts"
 msgstr ""
 
-#: src/pages/keyboard.rs:368
+#: src/pages/keyboard.rs:413
 #, rust-format
 msgid "The shortcuts cannot be read: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:390
+#: src/pages/keyboard.rs:437
 msgid "Press the new shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:510
+#: src/pages/keyboard.rs:534
 msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 msgstr ""
 
-#: src/pages/keyboard.rs:512
+#: src/pages/keyboard.rs:536
 #, rust-format
 msgid "{} is not a shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:514
+#: src/pages/keyboard.rs:538
 #, rust-format
 msgid "{} is used by {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:550
+#: src/pages/keyboard.rs:580
 #, rust-format
 msgid "{} can be reassigned, not removed"
 msgstr ""
 
-#: src/pages/keyboard.rs:601
+#: src/pages/keyboard.rs:694
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/window.rs:87 src/window.rs:331
+#: src/pages/mouse.rs:147
+msgid "Speed"
+msgstr ""
+
+#: src/pages/mouse.rs:167
+msgid "Mouse"
+msgstr ""
+
+#: src/pages/mouse.rs:178
+msgid "Acceleration"
+msgstr ""
+
+#: src/pages/mouse.rs:179
+msgid "Adaptive"
+msgstr ""
+
+#: src/pages/mouse.rs:179
+msgid "Flat"
+msgstr ""
+
+#: src/pages/mouse.rs:185
+msgid "Left"
+msgstr ""
+
+#: src/pages/mouse.rs:185
+msgid "Right"
+msgstr ""
+
+#: src/pages/mouse.rs:192
+msgid "Primary button"
+msgstr ""
+
+#: src/pages/mouse.rs:204 src/pages/mouse.rs:314
+msgid "Natural scrolling"
+msgstr ""
+
+#: src/pages/mouse.rs:205
+msgid "Content moves the way the wheel turns"
+msgstr ""
+
+#: src/pages/mouse.rs:212
+msgid "Slow"
+msgstr ""
+
+#: src/pages/mouse.rs:214
+msgid "Fast"
+msgstr ""
+
+#: src/pages/mouse.rs:215
+msgid "Faster"
+msgstr ""
+
+#: src/pages/mouse.rs:216
+msgid "Fastest"
+msgstr ""
+
+#: src/pages/mouse.rs:224
+msgid "Scroll speed"
+msgstr ""
+
+#: src/pages/mouse.rs:236
+msgid "Middle click"
+msgstr ""
+
+#: src/pages/mouse.rs:237
+msgid "Press the left and right buttons together for a middle click"
+msgstr ""
+
+#: src/pages/mouse.rs:242 src/pages/mouse.rs:252
+msgid "Touchpad"
+msgstr ""
+
+#: src/pages/mouse.rs:253
+msgid "Off"
+msgstr ""
+
+#: src/pages/mouse.rs:253
+msgid "Off while a mouse is connected"
+msgstr ""
+
+#: src/pages/mouse.rs:253
+msgid "On"
+msgstr ""
+
+#: src/pages/mouse.rs:262
+msgid "Tap to click"
+msgstr ""
+
+#: src/pages/mouse.rs:263
+msgid "Tap the touchpad to click"
+msgstr ""
+
+#: src/pages/mouse.rs:271
+msgid "Tap and drag"
+msgstr ""
+
+#: src/pages/mouse.rs:272
+msgid "Tap, then slide to drag"
+msgstr ""
+
+#: src/pages/mouse.rs:280
+msgid "Drag lock"
+msgstr ""
+
+#: src/pages/mouse.rs:281
+msgid "A drag goes on after the finger lifts, until the next tap"
+msgstr ""
+
+#: src/pages/mouse.rs:291
+msgid "Tapping with more fingers"
+msgstr ""
+
+#: src/pages/mouse.rs:293
+msgid "Two fingers right-click, three middle-click"
+msgstr ""
+
+#: src/pages/mouse.rs:294
+msgid "Two fingers middle-click, three right-click"
+msgstr ""
+
+#: src/pages/mouse.rs:305
+msgid "Click method"
+msgstr ""
+
+#: src/pages/mouse.rs:306
+msgid "By area of the touchpad"
+msgstr ""
+
+#: src/pages/mouse.rs:306
+msgid "By number of fingers"
+msgstr ""
+
+#: src/pages/mouse.rs:315
+msgid "Content moves the way the fingers move"
+msgstr ""
+
+#: src/pages/mouse.rs:325
+msgid "Scroll method"
+msgstr ""
+
+#: src/pages/mouse.rs:327
+msgid "Two fingers"
+msgstr ""
+
+#: src/pages/mouse.rs:328
+msgid "Edge"
+msgstr ""
+
+#: src/pages/mouse.rs:329
+msgid "While a button is held"
+msgstr ""
+
+#: src/pages/mouse.rs:330
+msgid "No scrolling"
+msgstr ""
+
+#: src/pages/mouse.rs:339
+msgid "Disable while typing"
+msgstr ""
+
+#: src/pages/mouse.rs:340
+msgid "Ignore the touchpad while keys are pressed"
+msgstr ""
+
+#: src/pages/mouse.rs:380
+#, rust-format
+msgid "The input settings cannot be read: {}"
+msgstr ""
+
+#: src/window.rs:87 src/window.rs:332
 msgid "Settings"
 msgstr ""
 
@@ -857,14 +1028,14 @@ msgstr ""
 msgid "Pages"
 msgstr ""
 
-#: src/window.rs:334 src/window.rs:335
+#: src/window.rs:335 src/window.rs:336
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:341 src/window.rs:342 src/window.rs:346
+#: src/window.rs:342 src/window.rs:343 src/window.rs:347
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:359
+#: src/window.rs:360
 msgid "Groups"
 msgstr ""
