@@ -4,9 +4,11 @@
 //! (doc_notification_center.md NC5), chosen by the sender's proven identity (NC4).
 
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
+
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -17,7 +19,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection};
 use zbus::{Signature, Type};
 
-use crate::dnd;
+use crate::dnd::Dnd;
 use crate::hints::Hints;
 use crate::icon;
 use crate::identity::{Identity, Known};
@@ -43,12 +45,14 @@ pub const TOKEN_CHARS: usize = 256;
 
 /// What both notification interfaces share, behind one [`Shared`] lock.
 pub struct State {
-    /// The notifications held and the do-not-disturb switch in memory.
+    /// The notifications held.
     pub store: Store,
+    /// Do not disturb (NC6).
+    pub dnd: Dnd,
+    /// Tells the do-not-disturb driver to evaluate again and re-arm its alarm.
+    pub wake: Arc<tokio::sync::Notify>,
     /// The origin of the store's clock: `now_ms` counts from here.
     started: Instant,
-    /// Where `SetDoNotDisturb` writes the switch ([`crate::dnd::save`]).
-    state_dir: PathBuf,
     /// The rules and settings of NC5.
     pub rules: Rules,
     /// The senders' identities answered so far (NC4).
@@ -60,16 +64,24 @@ pub struct State {
 }
 
 impl State {
-    /// A state over `store` and `rules`, whose clock starts now, with no bar destination yet.
-    pub fn new(store: Store, state_dir: PathBuf, rules: Rules) -> State {
+    /// A state over `store`, `dnd` and `rules`, whose clock starts now, with no bar destination
+    /// yet.
+    pub fn new(store: Store, dnd: Dnd, rules: Rules) -> State {
         State {
             store,
+            dnd,
+            wake: Arc::new(tokio::sync::Notify::new()),
             started: Instant::now(),
-            state_dir,
             rules,
             known: Known::default(),
             bar_destination: None,
         }
+    }
+
+    /// Evaluates do not disturb now, in the system's time zone, and returns when it is due again.
+    pub fn evaluate_dnd(&mut self) -> Timestamp {
+        let global = self.rules.global();
+        self.dnd.evaluate(&global, &local_now())
     }
 
     /// Milliseconds since [`State::new`], on the monotonic clock; saturates at `u64::MAX`.
@@ -93,9 +105,30 @@ pub fn forget_sender(state: &Shared, name: &str) {
     lock(state).known.forget(name);
 }
 
-/// Reads again what `changed` names, after a change on disk (NC5).
+/// Reads again what `changed` names, after a change on disk (NC5); a change of the global
+/// settings has do not disturb evaluated again, since the schedule may have changed.
 pub fn rules_changed(state: &Shared, changed: &Changed) {
-    lock(state).rules.forget(changed);
+    let mut state = lock(state);
+    state.rules.forget(changed);
+    if matches!(changed, Changed::Global | Changed::All) {
+        state.wake.notify_one();
+    }
+}
+
+/// Evaluates do not disturb now ([`State::evaluate_dnd`]), and returns when it is due again with
+/// the handle that asks for an earlier evaluation.
+pub fn evaluate_dnd(state: &Shared) -> (Timestamp, Arc<tokio::sync::Notify>) {
+    let mut state = lock(state);
+    (state.evaluate_dnd(), Arc::clone(&state.wake))
+}
+
+/// The time now in the system's time zone; UTC, with one journal line, when that cannot be read.
+fn local_now() -> ZonedDateTime {
+    let zone = TimeZone::try_system().unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "the system's time zone cannot be read: UTC");
+        TimeZone::UTC
+    });
+    Timestamp::now().to_zoned_datetime(zone)
 }
 
 /// The arguments of `Notify`, made safe (BR4). The picture is, in the specification's order:
@@ -342,7 +375,7 @@ impl Notifications {
             content.bypass_dnd = decision.bypass_dnd;
             let now = state.now_ms();
             let outcome = state.store.notify(content, replaces_id, now);
-            let wire = WireNotification::new(&outcome.notification, now, state.store.dnd());
+            let wire = WireNotification::new(&outcome.notification, now, state.dnd.on());
             (outcome, wire)
         };
         for id in &outcome.evicted {
@@ -446,7 +479,7 @@ impl Private {
         let sender = self.admit(&header).await?;
         let mut state = lock(&self.state);
         state.bar_destination = Some(sender);
-        let (now, dnd) = (state.now_ms(), state.store.dnd());
+        let (now, dnd) = (state.now_ms(), state.dnd.on());
         Ok((
             dnd,
             state
@@ -540,8 +573,10 @@ impl Private {
         Ok(())
     }
 
-    /// Sets the do-not-disturb switch and keeps it across sessions. When it cannot be kept the
-    /// call is `IOError` and the switch is unchanged. No signal is sent.
+    /// Turns the do-not-disturb switch on with no end, or off (NC6), and keeps it across
+    /// sessions; an off while an automatic source is active is held until those sources change.
+    /// When it cannot be kept the call is `IOError` and the state is unchanged. No signal is
+    /// sent.
     async fn set_do_not_disturb(
         &self,
         on: bool,
@@ -549,9 +584,13 @@ impl Private {
     ) -> fdo::Result<()> {
         self.admit(&header).await?;
         let mut state = lock(&self.state);
-        dnd::save(&state.state_dir, on)
+        let global = state.rules.global();
+        state
+            .dnd
+            .set(on, &global, &local_now())
             .map_err(|err| fdo::Error::IOError(format!("cannot keep the switch: {err}")))?;
-        state.store.set_dnd(on);
+        state.evaluate_dnd();
+        state.wake.notify_one();
         Ok(())
     }
 

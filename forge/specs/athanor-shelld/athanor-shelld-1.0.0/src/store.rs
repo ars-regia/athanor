@@ -109,26 +109,16 @@ pub struct Outcome {
     pub evicted: Vec<u32>,
 }
 
-/// The notifications held, in memory only, and the do-not-disturb switch.
+/// The notifications held, in memory only; the first id given is 1.
 #[derive(Debug, Default)]
 pub struct Store {
     /// Oldest first; a replaced notification moves to the back.
     held: VecDeque<Notification>,
     /// The last id given, from which the next is counted.
     last_id: u32,
-    /// The do-not-disturb switch.
-    dnd: bool,
 }
 
 impl Store {
-    /// An empty store with the switch at `dnd`; the first id given is 1.
-    #[must_use]
-    pub fn new(dnd: bool) -> Store {
-        Store {
-            dnd,
-            ..Store::default()
-        }
-    }
 
     /// A replaced notification keeps its id, arrives again (its popup restarts) and becomes
     /// the newest. An unknown `replaces_id` gets a new id, as the specification says. When the
@@ -176,17 +166,6 @@ impl Store {
     /// Every notification held, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Notification> {
         self.held.iter()
-    }
-
-    /// Whether do not disturb is on.
-    #[must_use]
-    pub fn dnd(&self) -> bool {
-        self.dnd
-    }
-
-    /// Sets the switch in memory only; [`crate::dnd::save`] keeps it on disk.
-    pub fn set_dnd(&mut self, on: bool) {
-        self.dnd = on;
     }
 
     /// Removes notification `id` from wherever it is in the queue.
@@ -267,7 +246,7 @@ pub(crate) mod tests {
 
     #[test]
     fn ids_start_at_one_and_a_replace_keeps_the_id_and_moves_it_last() {
-        let mut store = Store::new(false);
+        let mut store = Store::default();
         let first = store
             .notify(content("a", Urgency::Normal, 5000), 0, 0)
             .notification
@@ -288,7 +267,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_hundred_and_first_pushes_out_the_oldest() {
-        let mut store = Store::new(false);
+        let mut store = Store::default();
         for n in 0..CAPACITY {
             assert!(store
                 .notify(content(&n.to_string(), Urgency::Low, 1), 0, 0)
@@ -302,8 +281,10 @@ pub(crate) mod tests {
 
     #[test]
     fn ids_wrap_past_zero_and_skip_ids_still_held() {
-        let mut store = Store::new(false);
-        store.last_id = u32::MAX - 1;
+        let mut store = Store {
+            last_id: u32::MAX - 1,
+            ..Store::default()
+        };
         let held = store
             .notify(content("x", Urgency::Low, 1), 0, 0)
             .notification

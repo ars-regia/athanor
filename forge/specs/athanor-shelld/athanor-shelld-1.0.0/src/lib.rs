@@ -5,7 +5,10 @@
 //! pins the field order. `athanor-fuzz-entries` links it for the decoders of `Notify`'s
 //! arguments.
 
-/// The do-not-disturb switch, kept as a file in the state directory.
+/// What makes do not disturb evaluated again: its alarm, resume and a new time zone (NC6).
+pub mod clock;
+/// Do not disturb: the manual switch, the schedule and the triggers, kept in the state
+/// directory (NC6).
 pub mod dnd;
 /// A descriptor the runtime waits on, registered with its reactor.
 pub mod fd;

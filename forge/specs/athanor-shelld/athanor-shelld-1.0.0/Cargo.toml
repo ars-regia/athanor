@@ -11,8 +11,9 @@ athanor-layout = { path = "../../../../system/athanor-layout" }
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-caller", "watchdog"] }
 futures-util = { workspace = true }
 jiff = { workspace = true }
-# inotify(7) of the rules' directory (NC5); umask(2) and pipe(2) in tests.
-nix = { workspace = true, features = ["fs", "inotify"] }
+# inotify(7) of the rules' directory (NC5), timerfd(2) of do not disturb (NC6); umask(2) and
+# pipe(2) in tests.
+nix = { workspace = true, features = ["fs", "inotify", "time"] }
 serde = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }

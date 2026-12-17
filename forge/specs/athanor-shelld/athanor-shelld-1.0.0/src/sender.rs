@@ -28,7 +28,7 @@ pub const ASK: Duration = Duration::from_secs(2);
 
 /// A connection to the system bus that serves nothing: at `address` if given, else at the
 /// fixed socket, never at an address from the environment.
-async fn connect(address: Option<&str>) -> zbus::Result<Connection> {
+pub(crate) async fn connect(address: Option<&str>) -> zbus::Result<Connection> {
     match address {
         Some(address) => zbus::connection::Builder::address(address).build().await,
         None => bus_caller::system_bus().build().await,

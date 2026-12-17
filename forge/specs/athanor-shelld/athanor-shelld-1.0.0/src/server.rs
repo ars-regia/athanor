@@ -3,9 +3,11 @@
 //! the cosmic-notifications and cosmic-panel that owned them before the switch of stage 2),
 //! the start fails at once instead of waiting in line.
 //!
-//! That one connection serves every object and owns both names. Two more connections serve
+//! That one connection serves every object and owns both names. Three more connections serve
 //! nothing: the query connection to the session bus, which the watcher and the bar's admission
-//! ask, and the admission's connection to the system bus ([`crate::sender`]).
+//! ask, the admission's connection to the system bus ([`crate::sender`]), and the connection to
+//! the system bus on which do not disturb hears of resume and of a new time zone
+//! ([`crate::clock`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -14,7 +16,8 @@ use zbus::connection::Builder;
 use zbus::fdo::RequestNameFlags;
 use zbus::Connection;
 
-use crate::dnd;
+use crate::clock::{self, Alarm, Wake};
+use crate::dnd::Dnd;
 use crate::notifications::{self, Notifications, Private, Shared, State};
 use crate::rules::{Rules, Watch};
 use crate::sender::BarUnit;
@@ -34,45 +37,47 @@ pub const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
 /// What [`start`] needs besides the two connection builders.
 pub struct Config {
-    /// `$XDG_STATE_HOME/athanor/shelld`: the do-not-disturb switch.
+    /// `$XDG_STATE_HOME/athanor/shelld`: the do-not-disturb state (NC6).
     pub state_dir: PathBuf,
     /// `$XDG_CONFIG_HOME/athanor/notifications`: the rules and settings (NC5).
     pub config_dir: PathBuf,
-    /// The address of the system bus the bar's admission asks (BR1); `None` is the system's
-    /// own. Not reachable at start, the private interface refuses every caller until it is.
+    /// The address of the system bus the bar's admission asks (BR1), and where logind and
+    /// timedated are heard (NC6); `None` is the system's own. Not reachable at start, the
+    /// private interface refuses every caller until it is, and do not disturb is evaluated
+    /// again only at its own times and when the clock is set.
     pub system_address: Option<String>,
 }
 
 /// `query` builds the second connection, the one the watcher asks the bus through (issue #1035).
 ///
-/// Reads the do-not-disturb switch and the rules, builds the query connection and the bar's
-/// admission, then builds the serving connection from `builder` with the three objects,
-/// subscribes to name owner changes ([`watcher::follow_owners`]), which also forget a sender's
-/// identity, watches the rules' directory ([`Watch`]), and requests [`NOTIFICATIONS_NAME`] and
-/// [`WATCHER_NAME`] without queueing; a refused name aborts the follower and the watch, so the
-/// connection closes and releases a name already taken. A watch that cannot be set up is logged:
-/// the rules then apply as read at start. Returns the serving connection, which must be kept
-/// alive.
+/// Reads the do-not-disturb state and the rules, evaluates do not disturb, builds the query
+/// connection and the bar's admission, then builds the serving connection from `builder` with
+/// the three objects, subscribes to name owner changes ([`watcher::follow_owners`]), which also
+/// forget a sender's identity, watches the rules' directory ([`Watch`]), starts the
+/// do-not-disturb driver ([`drive_dnd`]), and requests [`NOTIFICATIONS_NAME`] and
+/// [`WATCHER_NAME`] without queueing; a refused name aborts those tasks, so the connection
+/// closes and releases a name already taken. A watch that cannot be set up is logged: the rules
+/// then apply as read at start. Returns the serving connection, which must be kept alive.
 ///
 /// # Errors
 ///
-/// When the switch cannot be read, a connection cannot be built, the subscription fails, or a
-/// name is already owned (`zbus::Error::NameTaken`).
+/// When the do-not-disturb alarm cannot be created, a connection cannot be built, the
+/// subscription fails, or a name is already owned (`zbus::Error::NameTaken`).
 pub async fn start(
     builder: Builder<'_>,
     query: Builder<'_>,
     config: Config,
 ) -> zbus::Result<Connection> {
-    let dnd = dnd::load(&config.state_dir).map_err(|err| {
-        zbus::Error::Failure(format!("cannot read the do-not-disturb switch: {err}"))
-    })?;
+    let dnd = Dnd::load(config.state_dir, jiff::Timestamp::now());
     let rules = Rules::load(config.config_dir.clone());
-    let state = Arc::new(Mutex::new(State::new(
-        Store::new(dnd),
-        config.state_dir,
-        rules,
-    )));
+    let state = Arc::new(Mutex::new(State::new(Store::default(), dnd, rules)));
+    // In effect before the first call, not when the driver first runs.
+    notifications::evaluate_dnd(&state);
+    let alarm = Alarm::new().map_err(|err| {
+        zbus::Error::Failure(format!("cannot create the do-not-disturb alarm: {err}"))
+    })?;
     let query = query.build().await?;
+    let driver = drive_dnd(alarm, config.system_address.clone(), Arc::clone(&state));
     let bar = Arc::new(BarUnit::new(&query, config.system_address).await?);
     let conn = builder
         .serve_at(
@@ -106,6 +111,7 @@ pub async fn start(
             // The task holds a clone of the connection: abort it, so the connection closes
             // and the bus releases any name already taken (#1727).
             follower.abort();
+            driver.abort();
             if let Some(watch) = watch {
                 watch.abort();
             }
@@ -141,4 +147,64 @@ fn watch_rules(dir: &std::path::Path, state: Shared) -> Option<tokio::task::Join
             }
         }
     }))
+}
+
+/// Evaluates do not disturb at once, then again at each time it names, when the wall clock is
+/// set, when it is asked to ([`State`]'s `wake`, by `SetDoNotDisturb` and a change of the global
+/// settings), on resume and on a new time zone; for as long as the daemon runs. The system bus
+/// at `system_address`, or the system's own, is where resume and the time zone are heard: when
+/// it cannot be reached or subscribed to, one journal line, and the other events still apply.
+/// An alarm that cannot be armed is logged and the driver waits for the next request; one that
+/// cannot be read is logged and not used again.
+fn drive_dnd(
+    alarm: Alarm,
+    system_address: Option<String>,
+    state: Shared,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let (_, wake) = notifications::evaluate_dnd(&state);
+        let _system = match crate::sender::connect(system_address.as_deref()).await {
+            Ok(system) => match clock::watch_system(&system, Arc::clone(&wake)).await {
+                Ok(task) => Some((system, task)),
+                Err(err) => {
+                    tracing::warn!(error = %err, "cannot hear resume or a new time zone: do not disturb follows them at its next change");
+                    None
+                }
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "no system bus to hear resume or a new time zone: do not disturb follows them at its next change");
+                None
+            }
+        };
+        // An alarm that cannot be read is dropped for good, so that a broken one never spins.
+        let mut alarm = Some(alarm);
+        loop {
+            let (next, _) = notifications::evaluate_dnd(&state);
+            let armed = alarm.as_ref().is_some_and(|alarm| match alarm.arm(next) {
+                Ok(()) => true,
+                Err(err) => {
+                    tracing::warn!(error = %err, "cannot arm the do-not-disturb alarm");
+                    false
+                }
+            });
+            tokio::select! {
+                woke = wait(alarm.as_ref()), if armed => match woke {
+                    Ok(Wake::Due | Wake::ClockSet) => {}
+                    Err(err) => {
+                        tracing::warn!(error = %err, "cannot read the do-not-disturb alarm: do not disturb follows the clock no more");
+                        alarm = None;
+                    }
+                },
+                () = wake.notified() => {}
+            }
+        }
+    })
+}
+
+/// [`Alarm::wait`] on `alarm`; never ready without one.
+async fn wait(alarm: Option<&Alarm>) -> std::io::Result<Wake> {
+    match alarm {
+        Some(alarm) => alarm.wait().await,
+        None => std::future::pending().await,
+    }
 }

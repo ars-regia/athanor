@@ -137,7 +137,8 @@ impl Days {
     }
 
     /// `mon,tue,…` in any order, at least one, each a name of [`DAY_NAMES`].
-    fn parse(value: &str) -> Option<Days> {
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Days> {
         let mut days = 0u8;
         for name in value.split(',') {
             let day = DAY_NAMES.iter().find(|(known, _)| *known == name.trim())?.1;
