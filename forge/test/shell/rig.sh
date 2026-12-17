@@ -1935,9 +1935,12 @@ atspi)
             [mouse]="17 Tap to click")
         page=${2#settings-} step=()
         case "$page" in
-        keyboard-*) step=(--do "${page#keyboard-}") page=keyboard ;;
+        keyboard-recording | keyboard-refused) step=(--do "${page#keyboard-}") page=keyboard ;;
         esac
-        [ -n "${settings_atspi[$page]:-}" ] || { echo "atspi $2 has no AT-SPI check" >&2; exit 2; }
+        if [ -z "$page" ] || [ -z "${settings_atspi[$page]:-}" ]; then
+            echo "rig.sh atspi: no AT-SPI check for '$2'; usage: rig.sh atspi settings-<page>, a page of settings_atspi, or keyboard-recording or keyboard-refused" >&2
+            exit 2
+        fi
         read -r least english <<< "${settings_atspi[$page]}"
         export RIG_COMPOSITOR=athanor
         require athanor-settings build-settings
