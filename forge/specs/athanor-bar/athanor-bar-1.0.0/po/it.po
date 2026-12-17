@@ -35,7 +35,7 @@ msgid "Launcher"
 msgstr "Avvio applicazioni"
 
 #: ../../../../system/athanor-apps/src/entries.rs:145
-#: ../../../../system/athanor-controls/src/sal/audio.rs:255
+#: ../../../../system/athanor-controls/src/sal/audio.rs:256
 msgid "Applications"
 msgstr "Applicazioni"
 
@@ -134,39 +134,39 @@ msgstr "Volume di ingresso"
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:263
+#: ../../../../system/athanor-controls/src/sal/audio.rs:325
 #, rust-format
 msgid "{application} volume"
 msgstr "Volume di {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:264
+#: ../../../../system/athanor-controls/src/sal/audio.rs:326
 #, rust-format
 msgid "Mute {application}"
 msgstr "Silenzia {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:319
+#: ../../../../system/athanor-controls/src/sal/audio.rs:333
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:393
+#: ../../../../system/athanor-controls/src/sal/audio.rs:407
 msgid "Next track"
 msgstr "Brano successivo"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:393
-#: ../../../../system/athanor-controls/src/sal/audio.rs:639
+#: ../../../../system/athanor-controls/src/sal/audio.rs:407
+#: ../../../../system/athanor-controls/src/sal/audio.rs:653
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:393
+#: ../../../../system/athanor-controls/src/sal/audio.rs:407
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:639
+#: ../../../../system/athanor-controls/src/sal/audio.rs:653
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1031
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1062
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -174,14 +174,33 @@ msgstr "Riproduci"
 msgid "The action did not complete."
 msgstr "L'azione non è stata completata."
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:141
+#: ../../../../system/athanor-controls/src/sal/battery.rs:149
+msgid "Battery health"
+msgstr "Stato della batteria"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:158
 msgid "Power mode"
 msgstr "Modalità di alimentazione"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:158
-#: ../../../../system/athanor-controls/src/sal/battery.rs:163
+#: ../../../../system/athanor-controls/src/sal/battery.rs:175
+#: ../../../../system/athanor-controls/src/sal/battery.rs:180
 msgid "Screen brightness"
 msgstr "Luminosità dello schermo"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:304
+#, rust-format
+msgid "Maximum capacity: {percent}"
+msgstr "Capacità massima: {percent}"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:312
+#, rust-format
+msgid "Charge cycles: {count}"
+msgstr "Cicli di carica: {count}"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:320
+#, rust-format
+msgid "Limit charge to {percent}"
+msgstr "Ricarica fino a {percent}"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749

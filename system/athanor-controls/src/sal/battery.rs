@@ -1,6 +1,8 @@
 //! The battery page drawn with athanor-sal (doc_bar.md, BR3): the charge and the time left from
 //! UPower's display device, the power profile from the power-profiles interface, and the
-//! screen brightness through logind's `SetBrightness`, as the GTK page shows them.
+//! screen brightness through logind's `SetBrightness`, as the GTK page shows them; and the
+//! health and the charge limit of the battery that powers the machine (doc_control_center.md,
+//! CC5), which show only where UPower reports them.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -10,10 +12,10 @@ use athanor_sal::{Event, Kind, TextStyle, Ui, WidgetId};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, Profiles};
 use tokio::sync::mpsc;
 
-use super::widgets::{column, Failure, Look};
+use super::widgets::{column, switch_row, Failure, Look};
 use super::Turn;
 use crate::bridge;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::labels::profile_label;
 pub use crate::labels::{note, percent_text};
 use crate::Services;
@@ -84,6 +86,11 @@ impl Service {
 struct Ids {
     charge: WidgetId,
     note: WidgetId,
+    health_section: WidgetId,
+    capacity: WidgetId,
+    cycles: WidgetId,
+    /// The charge limit's switch.
+    limit: WidgetId,
     profiles_section: WidgetId,
     profiles: Vec<(&'static str, WidgetId)>,
     brightness_section: WidgetId,
@@ -135,6 +142,16 @@ impl Page {
         let note = ui.add(summary, Kind::Label(String::new()));
         look.note(ui, note);
 
+        // Hidden until the model reports the battery that powers the machine: a desktop, and the
+        // bar's fixture, have only the display device.
+        let health_section = column(ui, page);
+        ui.set_visible(health_section, false);
+        let heading = ui.add(health_section, Kind::Label(tr("Battery health")));
+        ui.set_text_style(heading, title());
+        let capacity = ui.add(health_section, Kind::Label(String::new()));
+        let cycles = ui.add(health_section, Kind::Label(String::new()));
+        let limit = switch_row(ui, health_section, "", false);
+
         // The profiles' radio buttons in a group named as the heading above them, so a screen
         // reader says "Power mode" with each; Tab still goes from one to the next (#1237). The
         // column inside spaces them, which a group does not take.
@@ -173,6 +190,10 @@ impl Page {
         self.ids = Some(Ids {
             charge,
             note,
+            health_section,
+            capacity,
+            cycles,
+            limit,
             profiles_section,
             profiles,
             brightness_section,
@@ -239,6 +260,11 @@ impl Page {
                     .send(BatteryCommand::SetProfile(name.to_owned()));
                 true
             }
+            Event::Toggled(id) if id == ids.limit => {
+                self.service
+                    .send(BatteryCommand::SetChargeLimit(ui.is_active(id)));
+                true
+            }
             Event::Changed(id) if Some(id) == ids.brightness => {
                 let backlight = self.service.state.borrow().backlight.clone();
                 if let (Some(backlight), Some(percent)) = (backlight, ui.value(id)) {
@@ -266,6 +292,37 @@ impl Page {
         ui.set_text(ids.note, note.as_deref().unwrap_or(""));
         ui.set_visible(ids.note, note.is_some());
 
+        let capacity = status.health.and_then(|health| health.capacity);
+        let cycles = status.health.and_then(|health| health.cycles);
+        ui.set_visible(
+            ids.health_section,
+            status.health.is_some() || status.charge_limit.is_some(),
+        );
+        ui.set_visible(ids.capacity, capacity.is_some());
+        if let Some(capacity) = capacity {
+            let text = tr_with(
+                "Maximum capacity: {percent}",
+                "percent",
+                &percent_text(capacity),
+            );
+            ui.set_text(ids.capacity, &text);
+        }
+        ui.set_visible(ids.cycles, cycles.is_some());
+        if let Some(cycles) = cycles {
+            let text = tr_with("Charge cycles: {count}", "count", &cycles.to_string());
+            ui.set_text(ids.cycles, &text);
+        }
+        ui.set_visible(ids.limit, status.charge_limit.is_some());
+        if let Some(limit) = status.charge_limit {
+            let end = percent_text(f64::from(limit.end));
+            ui.set_text(
+                ids.limit,
+                &tr_with("Limit charge to {percent}", "percent", &end),
+            );
+            // Set both ways, so a refused change goes back to the state that stands.
+            ui.set_active(ids.limit, limit.enabled);
+        }
+
         ui.set_visible(ids.profiles_section, status.profiles.is_some());
         if let Some(Profiles { offered, active }) = &status.profiles {
             for &(name, radio) in &ids.profiles {
@@ -287,7 +344,7 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use athanor_sal::Theme;
-    use athanor_services::battery::{Backlight, Battery, Charge};
+    use athanor_services::battery::{Backlight, Battery, Charge, ChargeLimit, Health};
 
     use super::*;
 
@@ -435,6 +492,71 @@ mod tests {
         assert!(ui.is_active(page.ids.as_ref().map_or(saver, |ids| ids.profiles[1].1)));
         page.closed(&mut ui);
         assert!(!ui.is_visible(note));
+    }
+
+    #[test]
+    fn the_health_and_the_charge_limit_show_where_upower_reports_them() {
+        let (mut page, mut received) = page();
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &Look::plain());
+        publish(&page, laptop());
+        page.turn(&mut ui);
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        let (section, capacity, cycles, limit) =
+            (ids.health_section, ids.capacity, ids.cycles, ids.limit);
+        assert!(!ui.is_visible(section), "the display device alone");
+
+        let worn = BatteryState {
+            health: Some(Health {
+                capacity: Some(87.5),
+                cycles: Some(120),
+            }),
+            charge_limit: Some(ChargeLimit {
+                enabled: false,
+                start: 75,
+                end: 80,
+            }),
+            ..laptop()
+        };
+        publish(&page, worn.clone());
+        page.turn(&mut ui);
+        assert!(ui.is_visible(section));
+        assert!(
+            matches!(&ui.widget(capacity).kind, Kind::Label(t) if t == "Maximum capacity: 88 %")
+        );
+        assert!(matches!(&ui.widget(cycles).kind, Kind::Label(t) if t == "Charge cycles: 120"));
+        assert!(matches!(
+            &ui.widget(limit).kind,
+            Kind::Switch { label, active: false, .. } if label == "Limit charge to 80 %"
+        ));
+
+        let event = ui.activate(limit).expect("the switch turns on");
+        assert!(page.event(&mut ui, &event));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(BatteryCommand::SetChargeLimit(true))
+        ));
+        // Refused: the switch goes back off with the state that stands.
+        publish(&page, BatteryState { refused: 1, ..worn });
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+
+        // Cycles unknown and no limit: only the capacity shows.
+        publish(
+            &page,
+            BatteryState {
+                health: Some(Health {
+                    capacity: Some(87.5),
+                    cycles: None,
+                }),
+                ..laptop()
+            },
+        );
+        page.turn(&mut ui);
+        assert!(ui.is_visible(section) && ui.is_visible(capacity));
+        assert!(!ui.is_visible(cycles) && !ui.is_visible(limit));
     }
 
     #[test]
