@@ -936,6 +936,16 @@ impl Shell {
         Some(&mut surface.ui)
     }
 
+    /// The widgets of `id`, for a change that assistive technologies alone see, as an
+    /// accessible name or a tooltip: after the event the driver publishes the accessibility
+    /// tree, on the layout of the last frame, and commits no frame. A change that moves or
+    /// shows anything goes through [`Shell::ui_mut`].
+    pub fn ui_unseen_mut(&mut self, id: SurfaceId) -> Option<&mut Ui> {
+        let surface = self.get_mut(id)?;
+        surface.unseen = true;
+        Some(&mut surface.ui)
+    }
+
     /// Sets the part of a layer surface that takes the pointer, in logical pixels; `None` is all
     /// of it. Takes effect with the next frame.
     pub fn set_input_region(&mut self, id: SurfaceId, rects: Option<&[Rect]>) -> Result<(), Error> {
@@ -1605,6 +1615,7 @@ impl Shell {
             frames: Frames::default(),
             redraw: false,
             dirty: false,
+            unseen: false,
             motion: None,
             app_id: String::new(),
             modal: None,
@@ -1649,9 +1660,16 @@ impl Shell {
         }
     }
 
-    /// Draws the surfaces whose widgets changed.
+    /// Draws the surfaces whose widgets changed, and publishes the tree of those whose change
+    /// shows only in it ([`Shell::ui_unseen_mut`]).
     fn draw_dirty(&mut self) -> Result<(), Error> {
         for surface in &mut self.surfaces {
+            if !surface.dirty && std::mem::take(&mut surface.unseen) {
+                // Before the first frame there is no tree yet: that frame publishes it.
+                if surface.drawn {
+                    surface.publish_tree();
+                }
+            }
             if surface.dirty {
                 let (first, was_pending) = (!surface.drawn, surface.frame_pending);
                 surface.draw(&self.shm, &self.qh)?;
@@ -2118,6 +2136,8 @@ struct Surface {
     redraw: bool,
     /// The widgets changed since the last draw.
     dirty: bool,
+    /// The widgets changed only in what the accessibility tree holds since its last publish.
+    unseen: bool,
     /// The motion under way, which each frame callback advances.
     motion: Option<Running>,
     /// A window's application id, which its dialogs take.
@@ -2177,7 +2197,8 @@ impl Surface {
         shm: &SimpleGlobal<wl_shm::WlShm, 1>,
         qh: &QueueHandle<App>,
     ) -> Result<(), Error> {
-        self.dirty = false;
+        // Every way out but an unconfigured surface's publishes the tree; that one has none yet.
+        (self.dirty, self.unseen) = (false, false);
         self.ui.configured = filled(&self.ui, self.fill);
         let min = (self.ui.min_width, self.ui.min_height);
         (self.ui.min_width, self.ui.min_height) = spanned(min, self.span);

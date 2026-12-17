@@ -2328,6 +2328,12 @@ impl Ui {
         }
     }
 
+    /// The accessible name set on widget `id` with [`Ui::set_accessible_name`], if any; `None`
+    /// also when `id` names no widget of this `Ui`.
+    pub fn accessible_name(&self, id: WidgetId) -> Option<&str> {
+        self.widgets.get(id)?.name.as_deref()
+    }
+
     /// Sets the accessible description of widget `id`, which assistive technologies read after
     /// its name; `None` falls back to its tooltip.
     ///

@@ -122,7 +122,9 @@ fn same_act(
 struct Out {
     info: OutputInfo,
     acts: Vec<(WidgetId, Act)>,
-    row: Row,
+    /// The running entries' buttons; `None` where the surface shows none, which no change of
+    /// the entries draws again.
+    row: Option<Row>,
     /// The output's connector, whose active workspace the tiling switch changes.
     connector: Option<String>,
 }
@@ -435,7 +437,7 @@ impl Bar {
                 }
                 // The running line under an active entry, whatever the panel edge, as
                 // `button.bar-button.running.active`.
-                out.row = Row::build(
+                out.row = Some(Row::build(
                     ui,
                     group,
                     states,
@@ -443,7 +445,7 @@ impl Bar {
                     row::ENTRY_ICON,
                     scale,
                     Side::Bottom,
-                );
+                ));
                 true
             }
             Module::ControlCenter => {
@@ -500,7 +502,7 @@ impl Bar {
         let mut out = Out {
             info,
             acts: Vec::new(),
-            row: Row::default(),
+            row: None,
             connector,
         };
         let line = ui.add(Ui::ROOT, athanor_sal::Kind::CenterBox);
@@ -541,7 +543,7 @@ impl Bar {
         // button: a rebuild while the user tabs along the bar would send it back to the start.
         let kept = current.focus().zip(self.outs.get(&id)).and_then(|(focused, old)| {
             same_act(&old.acts, focused, &out.acts)
-                .or_else(|| out.row.same_entry(&old.row, focused))
+                .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
         });
         ui.carry_focus(current, kept);
         *current = ui;
@@ -588,15 +590,21 @@ impl Bar {
         }
     }
 
-    /// Draws again the surfaces whose running entries, or what their buttons show, changed.
+    /// Draws again the surfaces whose running entries, or what their buttons show, changed; on
+    /// the others, sets the buttons' names and tooltips in place, as for a window's new title.
     fn refresh(&mut self, shell: &mut Shell) {
         self.stale = false;
         let states = self.states();
         let changed: Vec<SurfaceId> = self
             .outs
-            .iter()
-            .filter(|(_, out)| row::redraws(out.row.states(), &states))
-            .map(|(id, _)| *id)
+            .iter_mut()
+            .filter_map(|(id, out)| {
+                let buttons = out.row.as_mut()?;
+                let drawn = row::redraws(buttons.states(), &states)
+                    || (buttons.states() != states.as_slice()
+                        && !buttons.relabel(&states, shell.ui_unseen_mut(*id)));
+                drawn.then_some(*id)
+            })
             .collect();
         for id in changed {
             self.build(shell, id, &states);
@@ -1029,7 +1037,7 @@ impl Bar {
         let Some(out) = self.outs.get(&surface) else {
             return;
         };
-        let Some(state) = out.row.entry(button).cloned() else {
+        let Some(state) = out.row.as_ref().and_then(|row| row.entry(button)).cloned() else {
             return;
         };
         let scale = out.info.scale_factor.clamp(1, 16) as u16;
@@ -1085,7 +1093,8 @@ impl Bar {
             }
             Some(Act::ControlCenter) => toggle_control_center(),
             None => {
-                let (Some(client), Some(state)) = (self.client.clone(), out.row.entry(button))
+                let state = out.row.as_ref().and_then(|row| row.entry(button));
+                let (Some(client), Some(state)) = (self.client.clone(), state)
                 else {
                     return;
                 };
@@ -1126,7 +1135,7 @@ impl Application for Bar {
                 Out {
                     info: output.clone(),
                     acts: Vec::new(),
-                    row: Row::default(),
+                    row: None,
                     connector: output.name.clone(),
                 },
             );
