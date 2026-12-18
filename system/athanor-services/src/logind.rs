@@ -106,7 +106,7 @@ pub fn follow_locked(
                 () = tokio::time::sleep(delay) => {}
                 () = tx.closed() => return,
             }
-            delay = (delay * 2).min(FOLLOW_RETRY_MAX);
+            delay = delay.saturating_mul(2).min(FOLLOW_RETRY_MAX);
         }
     });
     rx

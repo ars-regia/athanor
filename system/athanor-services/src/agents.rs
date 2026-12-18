@@ -458,7 +458,9 @@ async fn attach<A: Admit>(
         Err(err) => return Err(err.into()),
     }
     loop {
-        let wait = retry.as_ref().map(|(_, tries)| RETRY * 2u32.pow(tries - 1));
+        let wait = retry
+            .as_ref()
+            .map(|(_, tries)| RETRY.saturating_mul(2u32.saturating_pow(tries.saturating_sub(1))));
         tokio::select! {
             change = owners.next() => {
                 let Some(change) = change else { return Ok(()) };
@@ -486,7 +488,7 @@ async fn attach<A: Admit>(
                 if let Some((owner, tries)) = retry.take() {
                     if !owned(&connection, &*admit, &admitted, &owner).await {
                         if tries < ATTEMPTS {
-                            retry = Some((owner, tries + 1));
+                            retry = Some((owner, tries.saturating_add(1)));
                         } else {
                             tracing::error!(owner, tries, "this surface gave up on the owner of {NAME}; it draws none of its prompts until the name changes hands");
                         }
@@ -507,7 +509,7 @@ async fn owned<A: Admit>(connection: &Connection, admit: &A, admitted: &Admitted
     }
     set_owner(admitted, Some(name.to_owned()));
     let call = connection.call_method(Some(name), PATH, Some(NAME), "AttachPrompt", &());
-    match timeout(ADMIT * 2, call).await {
+    match timeout(ADMIT.saturating_mul(2), call).await {
         Ok(Ok(_)) => {
             tracing::info!(owner = name, "attached to athanor-sessiond's pairing prompts");
             true

@@ -230,7 +230,7 @@ where
         }
         tracing::error!(%why, retry_in = ?wait, "the session's Bluetooth agent stopped; it starts again, and the daemon serves its other roles meanwhile");
         tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(RESTART_MAX);
+        wait = wait.saturating_mul(2).min(RESTART_MAX);
     }
 }
 
