@@ -1,0 +1,26 @@
+# #2059, doc_session_daemons.md SD24: the session's BlueZ agent has one owner, athanor-sessiond,
+# through the Bluetooth model of athanor-services, and no other process registers an agent or
+# writes the adapter's `Pairable`. BlueZ routes a pairing to the default agent and keeps the
+# last `RequestDefaultAgent`, so a second registration silently takes the prompts from the
+# person's trusted surfaces. No verify.py check reads which crate sends the model's commands.
+#
+# The rule reads the text, as a Rust macro's arguments are tokens to semgrep: the model's
+# commands that register an agent, the `Services` helpers that send them, any use of BlueZ's
+# `org.bluez.AgentManager1`, and a write of `Pairable`: a property name followed by its value, as
+# `Properties.Set` and the model's `set_adapter` take it, or a `set_pairable` call. Reading the
+# adapter's `Pairable` goes through the model's `BluetoothState::pairable`, which matches none.
+rules:
+  - id: bluez-agent-outside-sessiond
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A BlueZ agent is registered or the adapter's Pairable written outside athanor-sessiond and
+      athanor-services' Bluetooth model (SD24, #2059): ask athanor-sessiond's
+      os.athanor.Agents1.PairDevice to pair a device, and serve os.athanor.PairingPrompt1
+      through athanor_services::agents::surface to draw its prompts.
+    paths:
+      exclude:
+        - /system/athanor-sessiond/
+        - /system/athanor-services/
+    patterns:
+      - pattern-regex: '\bBluetoothCommand::Register(?:Guest)?Agent\b|\bregister_bluetooth_(?:guest_)?agent\b|"org\.bluez\.AgentManager1"|"Pairable"\s*,|\bset_pairable\s*\('
