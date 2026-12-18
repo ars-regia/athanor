@@ -1490,7 +1490,13 @@ compositor and that the own compositor did not yet offer:
         to its compositor: Xwayland asks its own compositor, the satellite, for the grab, and
         xwayland-satellite 0.8.3 never uses this protocol, so the global would serve no
         client. The compositor's code is written when a release of xwayland-satellite
-        forwards the grab (#1136). The rules:
+        forwards the grab (#1136). *Note of 2026-12-18 (maintainer decision, 2026-12-18;
+        approved by the maintainer with the pull request that records it):* neither
+        xwayland-satellite 0.8.3, which the image ships, nor its upstream `main` of 2026-12-17
+        uses the protocol, and upstream issue 220, still open, records that Xwayland does not
+        support the grab in rootless sessions. #1136 therefore moves after release 1.0, and
+        each new release of xwayland-satellite the image takes is checked for the protocol.
+        The rules:
         - a grab is accepted only from a client of the satellite's socket, for a surface of
           that client. The compositor refuses the request of any other client, confined or
           not, allow-listed or not, although such a client is not offered the global, so that
