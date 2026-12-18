@@ -177,18 +177,19 @@ Status: **revision 3 (2026-11-06), approved by the maintainer with the pull requ
     `to` runs past midnight, and one whose ends are equal runs all day. While the current instant
     is before `until`, the bar shows the opposite: `temperature` where the schedule shows 6500,
     and 6500 where it shows `temperature`; it also recomputes at `until`, and treats an `until`
-    more than a day ahead as none. The bar clamps a value
+    more than 48 hours ahead as none. The bar clamps a value
     outside 2500 to 6500 K and logs it, a second gate after the schema's range, since the
     compositor answers one outside them with `invalid_value`. Sulphur reads none of the keys and
     keeps the temperature in memory only (decision 37).
-  - **The control center's tile and Settings' switch** (maintainer decision, 2026-12-18). The
-    tile shows whether night light is shown now. Pressed, it turns that state over until the
-    schedule's next change, the next `from` or `to`, whichever comes first, and the schedule
-    takes over again from there. From off it first writes `enabled` true. It then writes
-    `until` 0 when the schedule alone, without `until`, already gives the new state, and the
-    instant of that next change otherwise. So a press at 14:00 with the defaults shows night
-    light from then until 06:00, and a second press before 20:00 turns it off again. Settings' Displays switch writes `enabled` alone and clears `until`, and so
-    means "follow the schedule".
+  - **The control center's tile and Settings' switch** (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #136). The tile shows whether night
+    light is shown now. Pressed, it turns that state over and writes `until` alone, never
+    `enabled`: 0 when the schedule alone, without `until`, already gives the new state;
+    otherwise, while `enabled` is true, the schedule's next change, the next `from` or `to`,
+    whichever comes first, or with `from` equal to `to` the next occurrence of `from`; and while
+    `enabled` is false, the next `to`. The schedule takes over again from that instant. So with
+    the defaults a press at 14:00 shows night light until 06:00, whether `enabled` is true or
+    false, and a second press before then turns it off again. Settings' Displays switch writes
+    `enabled` and sets `until` to 0, and so means "follow the schedule".
   - **Who ships it.** `athanor-system-config`, with the other `org.athanor.desktop.*` schemas
     (`athanor-system-config.spec`). A writer that finds no schema ends at once, since GIO aborts
     on an unknown schema, so the schema ships in the package every image installs, not in the
