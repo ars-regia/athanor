@@ -41,6 +41,8 @@ python3 -B forge/scripts/check_shim_link_order.py --without-gtk target/release/a
 install -D -m 0755 target/release/athanor-library %{buildroot}/usr/bin/athanor-library
 install -D -m 0644 forge/specs/athanor-library/athanor-library-1.0.0/data/athanor-library.service \
     %{buildroot}/usr/lib/systemd/user/athanor-library.service
+install -D -m 0644 forge/specs/athanor-library/athanor-library-1.0.0/data/80-athanor-library.preset \
+    %{buildroot}/usr/lib/systemd/user-preset/80-athanor-library.preset
 install -D -m 0644 forge/specs/athanor-library/athanor-library-1.0.0/data/os.athanor.Library1.service \
     %{buildroot}/usr/share/dbus-1/services/os.athanor.Library1.service
 
@@ -52,6 +54,7 @@ rm -rf locale-build
 %files -f athanor-library.lang
 /usr/bin/athanor-library
 /usr/lib/systemd/user/athanor-library.service
+/usr/lib/systemd/user-preset/80-athanor-library.preset
 /usr/share/dbus-1/services/os.athanor.Library1.service
 
 %changelog
