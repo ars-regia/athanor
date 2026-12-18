@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::bindings::Action;
-use crate::greeter::{Greeter, GREETER};
+use crate::greeter_mode::{Greeter, GREETER};
 use std::io::Read;
 
 /// The compositor's own scope in the fixture, the greeter's logind session.

@@ -28,7 +28,7 @@ mod foreign;
 pub mod fuzz;
 mod gestures;
 mod grabs;
-mod greeter;
+mod greeter_mode;
 mod handlers;
 mod headless;
 mod identity;
@@ -266,7 +266,7 @@ pub fn run() -> Result<(), Error> {
         Options::Greeter { .. } => {
             let pid = i32::try_from(std::process::id())?;
             let uid = smithay::reexports::rustix::process::getuid().as_raw();
-            Some(greeter::Greeter::read(&identity::Proc, pid, uid)?)
+            Some(greeter_mode::Greeter::read(&identity::Proc, pid, uid)?)
         }
         _ => None,
     };
@@ -350,7 +350,7 @@ pub fn run() -> Result<(), Error> {
     };
     // The program once the socket listens, with `WAYLAND_DISPLAY` naming it.
     if let Options::Greeter { program } = &options {
-        greeter::start(&mut state, || greeter::command(program, &socket).spawn())?;
+        greeter_mode::start(&mut state, || greeter_mode::command(program, &socket).spawn())?;
     }
     tracing::info!(?socket, ?x11, ?options, "listening");
     if plan.contains(&Part::Ready) {
@@ -367,7 +367,7 @@ pub fn run() -> Result<(), Error> {
         return Err(reason.into());
     }
     match state.greeter.as_mut() {
-        Some(greeter) => greeter::exit(greeter.ended.take()),
+        Some(greeter) => greeter_mode::exit(greeter.ended.take()),
         None => Ok(()),
     }
 }

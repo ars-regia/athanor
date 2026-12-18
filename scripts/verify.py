@@ -3303,7 +3303,7 @@ LAYER_SHELL = "zwlr_layer_shell_v1"
 # line. A line for it, or no spec installing it, ends the exemption with a failure, and so does a
 # greeter mode that admits another executable (GREETER_MODE's constant GREETER).
 OUTSIDE_THE_LIST = {"/usr/bin/athanor-greeter-ui"}
-GREETER_MODE = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/greeter.rs"
+GREETER_MODE = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/greeter_mode.rs"
 # Upstream clients with a line (doc_session.md revision 4, SN12 and SN15): no spec under
 # forge/specs installs them and no crate of the tree builds them, so neither the executable nor
 # its interfaces can be derived here; their interfaces come from SN12's derivation run. Each

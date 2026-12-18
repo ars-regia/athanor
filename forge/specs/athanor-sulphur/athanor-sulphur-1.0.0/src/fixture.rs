@@ -1519,7 +1519,7 @@ impl Process for Fake {
             Ok(BAR_FILE)
         } else if path == Path::new(CONTROL_CENTER.0) {
             Ok(CONTROL_CENTER_FILE)
-        } else if path == Path::new(crate::greeter::GREETER) {
+        } else if path == Path::new(crate::greeter_mode::GREETER) {
             Ok(GREETER_FILE)
         } else {
             Err(std::io::ErrorKind::NotFound.into())

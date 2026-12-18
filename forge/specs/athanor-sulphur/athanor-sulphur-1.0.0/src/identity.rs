@@ -206,7 +206,7 @@ pub struct Peer {
     pub pidfd: OwnedFd,
     pub pid: i32,
     /// The contents of its `/proc/<pid>/cgroup`, which the greeter's mode compares whole with
-    /// the compositor's own (`greeter.rs`).
+    /// the compositor's own (`greeter_mode.rs`).
     pub cgroup: String,
 }
 
@@ -1111,7 +1111,7 @@ mod tests {
 
     /// Crates that draw on the top or overlay layer without a line: the compositor itself, and
     /// the greeter, granted the top layers by the greeter's mode, which has no line
-    /// (doc_own_stack.md OS21 and decision 41; `greeter.rs`).
+    /// (doc_own_stack.md OS21 and decision 41; `greeter_mode.rs`).
     const OUTSIDE_THE_LIST: [&str; 2] = ["athanor-sulphur", "athanor-greeter-ui"];
 
     /// The clients installed outside `/usr/bin`, by crate, with their executable, which must be

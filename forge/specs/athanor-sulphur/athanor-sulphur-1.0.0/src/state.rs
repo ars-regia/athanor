@@ -330,7 +330,7 @@ pub struct State {
     pub x11: Option<crate::xwayland::X11>,
     /// The greeter's mode, when the compositor runs in it (doc_own_stack.md OS21): it admits
     /// its clients (`State::greeter_connect`).
-    pub greeter: Option<crate::greeter::Greeter>,
+    pub greeter: Option<crate::greeter_mode::Greeter>,
 }
 
 /// The serials a popup grab may name, as mutter takes them, each with the client it was sent
