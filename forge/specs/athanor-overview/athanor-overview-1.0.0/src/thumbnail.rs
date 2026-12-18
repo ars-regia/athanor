@@ -72,10 +72,7 @@ pub fn scaled(picture: &Picture, max_width: u32, max_height: u32) -> Option<(u32
                 let pixels = line
                     .get(x0.saturating_mul(4)..x1.saturating_mul(4))
                     .unwrap_or_default();
-                for pixel in pixels.chunks_exact(4) {
-                    let Ok(pixel) = <[u8; 4]>::try_from(pixel) else {
-                        continue;
-                    };
+                for &pixel in pixels.as_chunks::<4>().0 {
                     for (total, value) in sum.iter_mut().zip(rgba(pixel)) {
                         *total = total.saturating_add(u64::from(value));
                     }
