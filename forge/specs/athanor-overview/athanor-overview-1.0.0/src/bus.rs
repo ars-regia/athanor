@@ -214,9 +214,20 @@ pub enum Lock {
     Unwatched,
 }
 
+impl Lock {
+    /// What a new value of `LockedHint` tells the surfaces.
+    pub fn from_hint(locked: bool) -> Lock {
+        if locked {
+            Lock::Locked
+        } else {
+            Lock::Unlocked
+        }
+    }
+}
+
 /// Watches the `LockedHint` of the user's display session on a system-bus connection of its
-/// own, and sends [`Lock::Locked`] or [`Lock::Unlocked`] each time it changes. A watch that cannot be set up, or
-/// that ends, is logged and sends [`Lock::Unwatched`].
+/// own, and sends [`Lock::Locked`] or [`Lock::Unlocked`] each time it changes. A watch that
+/// cannot be set up, or that ends, is logged and sends [`Lock::Unwatched`].
 pub async fn watch_lock(locks: Sender<Lock>) {
     let watched = async {
         let system = Connection::system().await?;
@@ -233,12 +244,11 @@ pub async fn watch_lock(locks: Sender<Lock>) {
         let session = SessionProxy::builder(&system).path(path).build().await?;
         let mut changes = session.receive_locked_hint_changed().await;
         while let Some(change) = changes.next().await {
-            let lock = if change.get().await? {
-                Lock::Locked
-            } else {
-                Lock::Unlocked
-            };
-            if locks.send(lock).await.is_err() {
+            if locks
+                .send(Lock::from_hint(change.get().await?))
+                .await
+                .is_err()
+            {
                 // The surfaces stopped, and the process ends with them.
                 return Ok(());
             }
@@ -280,6 +290,12 @@ mod tests {
 
     fn overview(grant: Result<(), String>) -> Overview {
         queued(CALLS, grant).0
+    }
+
+    #[test]
+    fn the_hint_turning_false_unlocks() {
+        assert_eq!(Lock::from_hint(true), Lock::Locked);
+        assert_eq!(Lock::from_hint(false), Lock::Unlocked);
     }
 
     fn queued(
