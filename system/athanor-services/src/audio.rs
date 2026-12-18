@@ -258,6 +258,9 @@ struct Gathering {
     streams: Vec<Stream>,
     cards: Vec<Card>,
     volumes: HashMap<Target, Levels>,
+    /// It began after the server took a balance or a profile, so it reads what that left and
+    /// is published whatever it finds ([`Shared::answer`]).
+    answered: bool,
 }
 
 struct Shared {
@@ -265,8 +268,8 @@ struct Shared {
     gathering: Mutex<Gathering>,
     /// The volumes of the last refresh, to scale or balance for a command.
     volumes: Mutex<HashMap<Target, Levels>>,
-    /// The server took a balance or a profile: the next refresh is published even when it
-    /// finds nothing changed, so a control the person moved goes back to what stands.
+    /// The server took a balance or a profile: the next refresh to begin is published even when
+    /// it finds nothing changed, so a control the person moved goes back to what stands.
     answered: AtomicBool,
     events: events::Sender<Event>,
 }
@@ -308,6 +311,7 @@ impl Shared {
         *gathering = Gathering {
             active: true,
             remaining: CALLS,
+            answered: self.answered.swap(false, Ordering::Relaxed),
             ..Gathering::default()
         };
         true
@@ -323,8 +327,7 @@ impl Shared {
         let done = std::mem::take(&mut *gathering);
         drop(gathering);
         *locked(&self.volumes) = done.volumes;
-        // A refresh that will run again may have read before the server took the command.
-        let answered = !done.stale && self.answered.swap(false, Ordering::Relaxed);
+        let answered = done.answered;
         self.state.send_if_modified(|state| {
             let next = AudioState {
                 outputs: done.outputs,
@@ -595,9 +598,26 @@ fn set_device_volume(
     }
 }
 
+/// Whether the server's answer to `command` is followed by a refresh published whatever it
+/// finds ([`Shared::answer`]): a balance or a profile can change nothing the server reports.
+fn answers(command: &AudioCommand) -> bool {
+    matches!(
+        command,
+        AudioCommand::Balance { .. } | AudioCommand::Profile { .. }
+    )
+}
+
 /// Carries out `command` on a ready context, under the lock. A refusal is counted, either now
 /// or when the server answers.
 fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
+    let answered = answers(&command);
+    let callback = |what: &'static str| {
+        if answered {
+            shared.answer(what)
+        } else {
+            shared.completion(what)
+        }
+    };
     match command {
         AudioCommand::Volume {
             sink,
@@ -608,7 +628,7 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
                 .get(&Target::Device(sink, name.clone()))
                 .copied();
             let volume = scaled(known, percent);
-            let done = shared.completion("volume");
+            let done = callback("volume");
             set_device_volume(shared, context, (sink, &name), volume, done);
         }
         AudioCommand::Balance {
@@ -620,14 +640,14 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
                 .get(&Target::Device(sink, name.clone()))
                 .copied();
             let volume = balanced(known, percent);
-            let done = shared.answer("balance");
+            let done = callback("balance");
             set_device_volume(shared, context, (sink, &name), volume, done);
         }
         AudioCommand::StreamVolume { index, percent } => {
             let known = locked(&shared.volumes).get(&Target::Stream(index)).copied();
             match scaled(known, percent) {
                 Ok(volume) => {
-                    let done = Some(shared.completion("stream volume"));
+                    let done = Some(callback("stream volume"));
                     context
                         .introspect()
                         .set_sink_input_volume(index, &volume, done);
@@ -636,21 +656,21 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
             }
         }
         AudioCommand::StreamMute { index, on } => {
-            let done = Some(shared.completion("stream mute"));
+            let done = Some(callback("stream mute"));
             context.introspect().set_sink_input_mute(index, on, done);
         }
         AudioCommand::Profile { card, profile } => {
             if !offers(&shared.state.borrow(), &card, &profile) {
                 return shared.refuse("a profile the card does not offer");
             }
-            let done = Some(shared.answer("card profile"));
+            let done = Some(callback("card profile"));
             context
                 .introspect()
                 .set_card_profile_by_name(&card, &profile, done);
         }
         AudioCommand::Mute { sink, name, on } => {
             let mut introspect = context.introspect();
-            let done = Some(shared.completion("mute"));
+            let done = Some(callback("mute"));
             if sink {
                 introspect.set_sink_mute_by_name(&name, on, done);
             } else {
@@ -658,7 +678,7 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
             }
         }
         AudioCommand::Default { sink, name } => {
-            let done = shared.completion("default device");
+            let done = callback("default device");
             if sink {
                 context.set_default_sink(&name, done);
             } else {
@@ -1148,6 +1168,76 @@ mod tests {
         assert!(!rx.has_changed().expect("open"), "once");
         (shared.answer("card profile"))(false);
         assert_eq!(rx.borrow_and_update().refused, 1, "a refusal is counted as before");
+    }
+
+    /// A refresh that began before the server took a balance may have read before it: it is
+    /// not forced, and the one after it is.
+    #[test]
+    fn only_a_refresh_begun_after_an_answer_is_forced() {
+        let (state, mut rx) = watch::channel(AudioState::default());
+        let (events, _inbox) = events::channel();
+        let shared = Arc::new(Shared {
+            state,
+            gathering: Mutex::new(Gathering::default()),
+            volumes: Mutex::new(HashMap::new()),
+            answered: AtomicBool::new(false),
+            events,
+        });
+        let finish = |shared: &Shared| {
+            for _ in 0..CALLS {
+                shared.finished_one();
+            }
+        };
+        assert!(shared.begin());
+        finish(&shared);
+        rx.borrow_and_update();
+        assert!(shared.begin());
+        (shared.answer("balance"))(true);
+        finish(&shared);
+        assert!(!rx.has_changed().expect("open"), "begun before the answer");
+        assert!(shared.begin());
+        finish(&shared);
+        assert!(rx.has_changed().expect("open"), "begun after it");
+    }
+
+    /// Only a balance and a profile are answered with a forced refresh.
+    #[test]
+    fn a_balance_and_a_profile_are_answered() {
+        let name = || "speakers".to_owned();
+        let answered = [
+            AudioCommand::Balance {
+                sink: true,
+                name: name(),
+                percent: -30,
+            },
+            AudioCommand::Profile {
+                card: "pci".into(),
+                profile: "off".into(),
+            },
+        ];
+        let not = [
+            AudioCommand::Volume {
+                sink: true,
+                name: name(),
+                percent: 50,
+            },
+            AudioCommand::Mute {
+                sink: true,
+                name: name(),
+                on: true,
+            },
+            AudioCommand::Default {
+                sink: true,
+                name: name(),
+            },
+            AudioCommand::StreamVolume {
+                index: 7,
+                percent: 50,
+            },
+            AudioCommand::StreamMute { index: 7, on: true },
+        ];
+        assert!(answered.iter().all(answers));
+        assert!(!not.iter().any(answers));
     }
 
     /// With no server to reach, the model settles on the empty state, refuses what it is
