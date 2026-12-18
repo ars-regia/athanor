@@ -535,17 +535,19 @@ impl Page {
             ..TextStyle::default()
         };
         let page = column(ui, parent);
-        let (output, input, streams) = {
+        let (output, input) = {
             let state = self.service.state.borrow();
             (
                 Channel::build(ui, page, Direction::Output, &state, title),
                 Channel::build(ui, page, Direction::Input, &state, title),
-                Streams::build(ui, page, &state, title),
             )
         };
         let media = self
             .media
             .then(|| MediaIds::build(ui, page, icons, look, title));
+        // The streams come last: their number changes with what plays, a screen reader's own
+        // voice included, and before the media row they moved its buttons in the Tab order.
+        let streams = Streams::build(ui, page, &self.service.state.borrow(), title);
         let failure = Failure::new(ui, page, look);
         if std::mem::take(&mut self.unheard) {
             self.noted |= failure.show(ui);
@@ -736,6 +738,29 @@ mod tests {
             Kind::Label(text) | Kind::Button(text) => text,
             _ => "",
         }
+    }
+
+    /// The media row keeps its place in the Tab order whatever plays: a screen reader's own
+    /// voice is a stream too, and the streams come after the row.
+    #[test]
+    fn the_streams_come_after_the_media_row() {
+        let (mut page, _) = page();
+        publish(
+            &page,
+            AudioState {
+                streams: vec![stream(7, "speech-dispatcher-espeak-ng", 100.0, false)],
+                ..speakers_and_headset()
+            },
+        );
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        let column = page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let ids = page.ids.as_ref().expect("built");
+        let media = ids.media.as_ref().expect("built with the media row").column;
+        let children = &ui.widget(column).children;
+        let at = |id| children.iter().position(|&child| child == id);
+        let (media, streams) = (at(media), at(ids.streams.section));
+        assert!(media.is_some() && streams.is_some(), "both in the page");
+        assert!(media < streams, "the media row first");
     }
 
     #[test]
