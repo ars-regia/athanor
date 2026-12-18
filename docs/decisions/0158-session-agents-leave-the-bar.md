@@ -10,8 +10,7 @@ areas: [shell, security, network, release]
 # 0158. The session's agents leave the bar: the trusted prompt hosts the Wi-Fi secret agent and athanor-sessiond the Bluetooth agent, both in 1.0
 
 **Accepted** by the maintainer with the pull request that records it. The maintainer took the
-decisions below on 2026-12-17, in conversation, after the architecture audit of that day (finding
-A2) and the audit of the pull request's first form. Approving this record approves the decisions
+decisions below on 2026-12-17, in conversation. Approving this record approves the decisions
 below.
 
 ## Context
@@ -22,9 +21,8 @@ adapter's `Pairable` (`doc_bar.md` BR3, `doc_control_center.md` CC2). The person
 singleton of the session lives in a process that does not always run. The decision of 2026-12-17
 under #1607 also let Settings pair a Bluetooth device through the bar.
 
-The first form of the change moved both agents to `athanor-sessiond`. Its audit found that a Wi-Fi
-password would then pass through a process that is neither non-dumpable nor a unit kept apart from
-the user, so it would lose the guarantees `doc_lock_and_prompts.md` LP1 gives a password typed in
+A Wi-Fi password that passed through `athanor-sessiond` would cross a process that is neither
+non-dumpable nor a unit kept apart from the user, so it would lose the guarantees `doc_lock_and_prompts.md` LP1 gives a password typed in
 the trusted prompt. `athanor-polkit-agent` has them (D42, D43) and already holds a system-bus
 connection.
 

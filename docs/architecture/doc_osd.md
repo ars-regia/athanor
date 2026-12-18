@@ -300,7 +300,7 @@ Caps Lock and Num Lock (M3) and the other exclusions of OD14; the polkit agent a
 - **How it is reached.** As a client of `athanor-sessiond`'s `os.athanor.Agents1`, which admits it by its unit (SD24). It admits the name's owner in turn, only `athanor-sessiond.service`, before it draws anything (SD24). No method is added to `os.athanor.Osd1`, whose admission takes any peer (OD4), so no process can open the prompt through this program's name.
 - **Surface.** A Sal layer surface on the overlay layer of the active output, with OD18's radius, padding, surface, shadow and motion, mirrored for right-to-left and grown by large text. Unlike the dialogs of OD18 and OD19 it takes no keyboard focus when it appears, so a stray keystroke cannot answer it; how the person reaches it from the keyboard without a pointer comes with its code, as a full amendment (ADR-0074). It is an `alert-dialog` whose name is the question, and its opening is announced at polite priority.
 - **Answer.** Yes and No. No, a dismissal or no answer within `athanor-sessiond`'s time limit pairs nothing. The prompt closes, pairing nothing, when `athanor-sessiond` withdraws it: when the lock starts, when the device leaves or changes its name. While the session is locked nothing is shown (OD7), and `athanor-sessiond` refuses a request (SD24).
-- **No password.** OD12 stands: a network secret of SD24 is asked by `athanor-polkit-agent` (`doc_lock_and_prompts.md` LP12), never here.
+- **No password.** OD12 stands: the network secret is asked by `athanor-polkit-agent` (`doc_lock_and_prompts.md` LP12), never here.
 - **Grants.** None new: the overlay layer of K1's line (OD12) and the session bus it already holds.
 
 ### Failure behaviour
