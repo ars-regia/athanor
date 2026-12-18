@@ -41,8 +41,11 @@ const RESTART_MAX: Duration = Duration::from_secs(60);
 /// The Bluetooth model as the server drives it: its commands, the requests of its agent, and
 /// BlueZ's objects, mirrored apart from the model's state, whose nearby list is bounded.
 pub struct Model {
+    /// The commands to the model, `RegisterAgent` and `Pair` among them.
     pub commands: mpsc::UnboundedSender<BluetoothCommand>,
+    /// What the model's agent asks the person, and the end of each pairing.
     pub requests: mpsc::Receiver<PairingRequest>,
+    /// BlueZ's objects, for the devices a request names.
     pub objects: watch::Receiver<Snapshot>,
 }
 

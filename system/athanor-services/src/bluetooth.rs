@@ -283,6 +283,8 @@ pub enum PairingRequest {
     Display {
         label: String,
         code: String,
+        /// Where the person's answer goes: `None` from the model, given by a surface that draws
+        /// a prompt of `athanor-sessiond`'s.
         reply: Option<oneshot::Sender<PairingReply>>,
     },
     /// BlueZ, or the loss of BlueZ, ended the pairing the page shows: close it.
@@ -292,8 +294,11 @@ pub enum PairingRequest {
     /// cancelled after `Pair` is neither trusted nor connected; one dropped before it ran is
     /// neither paired nor connected.
     Finished {
+        /// The object path of the device.
         device: String,
+        /// BlueZ's `Pair` succeeded.
         paired: bool,
+        /// The device was then trusted and connected.
         connected: bool,
     },
 }

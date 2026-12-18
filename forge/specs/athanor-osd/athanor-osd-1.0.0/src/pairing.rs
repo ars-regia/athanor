@@ -22,6 +22,7 @@ pub struct PairingView {
     pub note: Option<String>,
     /// "Pair"; `None` for a code to type, which only Cancel answers.
     pub confirm: Option<String>,
+    /// "Cancel", which answers no.
     pub cancel: String,
 }
 

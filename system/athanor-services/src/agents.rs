@@ -41,11 +41,17 @@ use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, ObjectPath};
 
+/// The bus name `athanor-sessiond` owns, and its interface.
 pub const NAME: &str = "os.athanor.Agents1";
+/// The object of [`NAME`].
 pub const PATH: &str = "/os/athanor/Agents1";
+/// The interface a pairing surface serves on its own unique name.
 pub const PROMPT: &str = "os.athanor.PairingPrompt1";
+/// The object of [`PROMPT`] on the surface's unique name.
 pub const PROMPT_PATH: &str = "/os/athanor/PairingPrompt1";
+/// The error of `PairDevice` while a request or a pairing is open.
 pub const BUSY: &str = "os.athanor.Agents1.Error.Busy";
+/// The error of `PairDevice` when no pairing surface is attached.
 pub const NO_PROMPT: &str = "os.athanor.Agents1.Error.NoPrompt";
 
 /// How long a prompt waits for the person: inside BlueZ's own 60 s.
@@ -62,18 +68,22 @@ const REQUESTS: usize = 4;
 const RETRY: Duration = Duration::from_millis(500);
 const ATTEMPTS: u32 = 6;
 
+/// The unit admitted as the owner of [`NAME`].
 pub const SESSIOND: Service<'static> = Service {
     unit: "athanor-sessiond.service",
     exec: "/usr/bin/athanor-sessiond",
 };
+/// A unit admitted to call `PairDevice`.
 pub const SETTINGS: Service<'static> = Service {
     unit: "athanor-settings.service",
     exec: "/usr/bin/athanor-settings",
 };
+/// A unit admitted to call `PairDevice` and to attach as a pairing surface.
 pub const BAR: Service<'static> = Service {
     unit: "athanor-bar.service",
     exec: "/usr/bin/athanor-bar",
 };
+/// A unit admitted to attach as a pairing surface.
 pub const OSD: Service<'static> = Service {
     unit: "athanor-osd.service",
     exec: "/usr/bin/athanor-osd",
@@ -83,6 +93,7 @@ pub const OSD: Service<'static> = Service {
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "os.athanor.Agents1.Error")]
 pub enum AgentsError {
+    /// An error of the bus or of zbus itself.
     #[zbus(error)]
     ZBus(zbus::Error),
     /// A request or a pairing is open.
@@ -103,6 +114,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The `kind` argument of `Ask` that names this prompt.
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Pair => "confirm-pair",
@@ -111,6 +123,7 @@ impl Kind {
         }
     }
 
+    /// The prompt `text` names, as [`Kind::as_str`] writes it; `None` for any other text.
     pub fn parse(text: &str) -> Option<Kind> {
         [Kind::Pair, Kind::ConfirmPasskey, Kind::DisplayCode]
             .into_iter()
@@ -145,6 +158,7 @@ impl Reason {
         Reason::DeviceGone,
     ];
 
+    /// The `reason` argument of `Withdraw` that names this reason.
     pub fn as_str(self) -> &'static str {
         match self {
             Reason::Finished => "finished",
@@ -156,6 +170,7 @@ impl Reason {
         }
     }
 
+    /// The reason `text` names, as [`Reason::as_str`] writes it; `None` for any other text.
     pub fn parse(text: &str) -> Option<Reason> {
         Reason::ALL.into_iter().find(|reason| reason.as_str() == text)
     }
@@ -164,7 +179,9 @@ impl Reason {
 /// One prompt, as a surface draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
+    /// `athanor-sessiond`'s id of the prompt, which `Withdraw` names.
     pub id: u32,
+    /// What the prompt asks.
     pub kind: Kind,
     /// The device's name, one line and bounded.
     pub device: String,
