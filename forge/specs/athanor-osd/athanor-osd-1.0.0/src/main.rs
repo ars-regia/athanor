@@ -7,7 +7,8 @@
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
 //! (OD18). It numbers the outputs on `IdentifyOutputs` and when the set of enabled outputs
-//! changes (OD19), and shows the display mode those outputs settle into (OD14). Started as `cosmic-osd`, the link its package installs at OD17's retirement
+//! changes (OD19), and shows the display mode those outputs settle into (OD14). While the bar
+//! does not run it draws the pairing prompts athanor-sessiond asks of it (OD20, [`pairing`]). Started as `cosmic-osd`, the link its package installs at OD17's retirement
 //! step, it is a one-shot client of its own interface instead (OD3, [`link`]). It holds logind's
 //! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
 //! key opens its dialog (M10), and in
@@ -31,19 +32,23 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use athanor_osd::dialog::Answer;
 use athanor_osd::logic::{self, Compositor, Core, Effect, Key};
+use athanor_osd::pairing;
 use athanor_osd::{bus, confine, i18n, link, rebind};
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
+use athanor_services::agents::{self, Units};
 use athanor_services::audio::{self, AudioCommand, AudioState};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::logind;
 use athanor_services::media::{self, MediaCommand, MediaState};
 use athanor_services::network::{self, NetworkCommand, NetworkState};
 use athanor_services::runtime::Buses;
+use athanor_services::Bus;
 use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::shortcuts::{self, Binding};
 use athanor_sulphur_client::Client;
@@ -64,6 +69,8 @@ const VIEWS: usize = 16;
 const COMPOSITOR: usize = 16;
 /// The dialog's answers queued for the core at most: a person answers once a dialog.
 const ANSWERS: usize = 4;
+/// The pairing prompt's answers queued for the relay at most: a person answers once a prompt.
+const PAIRING_ANSWERS: usize = 4;
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
@@ -118,8 +125,16 @@ fn main() -> ExitCode {
     let (views, mut view_rx) = mpsc::channel::<Input>(VIEWS);
     let (compositor, compositor_rx) = mpsc::channel::<Compositor>(COMPOSITOR);
     let (answers, answer_rx) = mpsc::channel::<Answer>(ANSWERS);
+    let (pairing_answers, pairing_answer_rx) = mpsc::channel(PAIRING_ANSWERS);
+    let pairing_views = views.clone();
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();
+        // Beside the keys: a slow athanor-sessiond or systemd delays no key.
+        handle.spawn(pairing_prompts(
+            Buses::new(handle.clone()),
+            pairing_answer_rx,
+            pairing_views,
+        ));
         let (state, commands) = audio::spawn(&handle);
         // The secret agent stays the bar's: the overlay never sends `RegisterAgent`, so no
         // password prompt reaches the dropped receiver.
@@ -206,7 +221,11 @@ fn main() -> ExitCode {
     };
     // The thread's appearance watch, made before any surface calls `appearance::watch`.
     let watch = Watch::new();
-    let result = driver::run_with_both(Osd::new(inputs, client, compositor, answers), glib, watch);
+    let result = driver::run_with_both(
+        Osd::new(inputs, client, compositor, answers, pairing_answers),
+        glib,
+        watch,
+    );
     runtime.shutdown_timeout(Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -214,6 +233,29 @@ fn main() -> ExitCode {
             tracing::error!(%error, "the overlay stopped");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Serves `os.athanor.PairingPrompt1` and attaches to athanor-sessiond's `os.athanor.Agents1`,
+/// admitting its owner as athanor-sessiond.service before anything is drawn (OD20, SD24), and
+/// relays its prompts to the surfaces. A failure leaves the prompt to the bar: athanor-sessiond
+/// refuses a request with no surface attached.
+async fn pairing_prompts(
+    buses: Buses,
+    answers: mpsc::Receiver<(u32, bool)>,
+    views: mpsc::Sender<Input>,
+) {
+    let started = async {
+        let session = buses.connection(Bus::Session).await?;
+        // systemd is asked on a connection that serves nothing (#1035).
+        let query = zbus::Connection::session().await?;
+        let units = Units::new(&query).await?;
+        let handle = tokio::runtime::Handle::current();
+        Ok::<_, zbus::Error>(agents::surface(&handle, session, Arc::new(units)))
+    };
+    match started.await {
+        Ok(requests) => pairing::relay(requests, answers, views, Input::Pairing).await,
+        Err(error) => tracing::error!(%error, "the pairing prompts are not served"),
     }
 }
 

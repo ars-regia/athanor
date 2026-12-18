@@ -1,0 +1,640 @@
+//! The session's Bluetooth agent behind `os.athanor.Agents1` (`doc_session_daemons.md` SD24):
+//! the daemon's Bluetooth model is BlueZ's default agent and owns the adapter's `Pairable`, and
+//! this module serves `PairDevice` and `AttachPrompt` and asks the attached pairing surface,
+//! the bar while it is attached and `athanor-osd` otherwise, for the person's answers through
+//! `os.athanor.PairingPrompt1` (`athanor_services::agents` names both interfaces).
+//!
+//! One request is open at a time. A request of Settings asks `Pair with <name>?` before
+//! anything reaches BlueZ; a request of the bar is the person's yes. On yes the model pairs,
+//! and the six digits BlueZ asks to confirm, or the code to type on the device, are asked of
+//! the surface in turn. No, a dismissal, no answer within the time limit, the lock, the device
+//! leaving or changing its name, or the surface leaving the bus pairs nothing. `Ask` and
+//! `Withdraw` go out on the connection that owns the name, which the surfaces admit; the
+//! admission of a caller asks on a connection of its own (#1035).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use athanor_services::agents::{
+    Admit, AgentsError, Kind, BAR, NAME, OSD, PATH, PROMPT, PROMPT_PATH, SETTINGS,
+};
+use athanor_services::bluetooth::{self, BluetoothCommand, PairingReply, PairingRequest};
+use athanor_services::mirror::Snapshot;
+use futures_util::StreamExt;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::timeout;
+use zbus::fdo::{self, DBusProxy};
+use zbus::message::Header;
+use zbus::{BoxDBusError, Connection, ObjectPath};
+
+/// How long a `Withdraw` waits for the surface.
+const WITHDRAW: Duration = Duration::from_secs(2);
+/// The calls the handlers hand the state machine at most while it is behind.
+const CALLS: usize = 16;
+
+/// The Bluetooth model as the server drives it: its commands, the requests of its agent, and
+/// BlueZ's objects, mirrored apart from the model's state, whose nearby list is bounded.
+pub struct Model {
+    pub commands: mpsc::UnboundedSender<BluetoothCommand>,
+    pub requests: mpsc::Receiver<PairingRequest>,
+    pub objects: watch::Receiver<Snapshot>,
+}
+
+/// Who called `PairDevice`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    /// Its request is asked of the person first.
+    Settings,
+    /// A press in its popover is the person's yes.
+    Bar,
+}
+
+/// Why a `PairDevice` is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+    Locked,
+    NotADevice,
+    Busy,
+    NoPrompt,
+    Ended,
+}
+
+impl Refusal {
+    fn into_error(self) -> BoxDBusError {
+        match self {
+            Refusal::Locked => Box::new(fdo::Error::AccessDenied("the session is locked".into())),
+            Refusal::NotADevice => Box::new(fdo::Error::InvalidArgs(
+                "not an unpaired device of the adapter".into(),
+            )),
+            Refusal::Busy => Box::new(AgentsError::Busy("a pairing or a request is open".into())),
+            Refusal::NoPrompt => Box::new(AgentsError::NoPrompt(
+                "no pairing surface is attached".into(),
+            )),
+            Refusal::Ended => {
+                Box::new(fdo::Error::Failed("the Bluetooth agent has stopped".into()))
+            }
+        }
+    }
+}
+
+/// What a handler hands the state machine.
+enum Call {
+    Pair {
+        caller: Caller,
+        device: String,
+        reply: oneshot::Sender<Result<(), Refusal>>,
+    },
+    Attach {
+        name: String,
+        bar: bool,
+    },
+}
+
+/// `os.athanor.Agents1`.
+struct Agents<A> {
+    admit: Arc<A>,
+    calls: mpsc::Sender<Call>,
+}
+
+fn denied(why: &str) -> BoxDBusError {
+    Box::new(fdo::Error::AccessDenied(why.into()))
+}
+
+#[zbus::interface(name = "os.athanor.Agents1")]
+impl<A: Admit> Agents<A> {
+    async fn pair_device(
+        &self,
+        device: ObjectPath<'_>,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(), BoxDBusError> {
+        let sender = header
+            .sender()
+            .map(ToString::to_string)
+            .ok_or_else(|| denied("no sender"))?;
+        let caller = match self.admit.admit(&sender, &[SETTINGS, BAR]).await {
+            Ok(service) if service.unit == BAR.unit => Caller::Bar,
+            Ok(_) => Caller::Settings,
+            Err(why) => {
+                tracing::warn!(%sender, %why, "PairDevice from a process that is neither Settings nor the bar was refused");
+                return Err(denied("only Settings and the bar may pair a device"));
+            }
+        };
+        let (reply, answer) = oneshot::channel();
+        let call = Call::Pair {
+            caller,
+            device: device.to_string(),
+            reply,
+        };
+        if self.calls.send(call).await.is_err() {
+            return Err(Refusal::Ended.into_error());
+        }
+        match answer.await {
+            Ok(taken) => taken.map_err(Refusal::into_error),
+            Err(_) => Err(Refusal::Ended.into_error()),
+        }
+    }
+
+    async fn attach_prompt(&self, #[zbus(header)] header: Header<'_>) -> Result<(), BoxDBusError> {
+        let sender = header
+            .sender()
+            .map(ToString::to_string)
+            .ok_or_else(|| denied("no sender"))?;
+        let bar = match self.admit.admit(&sender, &[BAR, OSD]).await {
+            Ok(service) => service.unit == BAR.unit,
+            Err(why) => {
+                tracing::warn!(%sender, %why, "a pairing surface that is neither the bar nor athanor-osd was refused");
+                return Err(denied("only the bar and athanor-osd draw pairing prompts"));
+            }
+        };
+        let call = Call::Attach { name: sender, bar };
+        if self.calls.send(call).await.is_err() {
+            return Err(Refusal::Ended.into_error());
+        }
+        Ok(())
+    }
+}
+
+/// A prompt asked of a surface and not answered yet.
+struct Asked {
+    id: u32,
+    surface: String,
+    /// The agent's reply, for the six digits to confirm; `None` for the question to pair and
+    /// a code to type.
+    reply: Option<oneshot::Sender<PairingReply>>,
+}
+
+/// The one request of the session.
+enum Open {
+    Idle,
+    /// Settings asked: the surface asks `Pair with <name>?`, and nothing reached BlueZ.
+    Asking {
+        asked: Asked,
+        device: String,
+        label: String,
+    },
+    /// The model pairs `device`, until it says it finished.
+    Pairing {
+        device: String,
+        label: String,
+        asked: Option<Asked>,
+    },
+}
+
+/// How a surface answered.
+#[derive(Debug)]
+enum Outcome {
+    Yes,
+    No,
+    /// No answer within the time limit.
+    Late,
+    /// The call failed: the surface left, or refused it.
+    Failed(String),
+}
+
+struct Answered {
+    id: u32,
+    surface: String,
+    outcome: Outcome,
+}
+
+/// Serves `os.athanor.Agents1` on `connection` and owns its name, then runs until the model,
+/// the lock's follower or the bus ends, which is an error. `lock` is logind's `LockedHint`,
+/// `None` while unknown, which counts as locked; `answer` is how long the person has.
+pub async fn serve<A: Admit>(
+    handle: &Handle,
+    connection: Connection,
+    admit: Arc<A>,
+    model: Model,
+    lock: watch::Receiver<Option<bool>>,
+    answer: Duration,
+) -> Result<(), String> {
+    let (calls, call_rx) = mpsc::channel(CALLS);
+    // Subscribed before the name is taken, so a surface that leaves at once is seen leaving.
+    let owners = DBusProxy::new(&connection)
+        .await
+        .map_err(|err| err.to_string())?
+        .receive_name_owner_changed()
+        .await
+        .map_err(|err| err.to_string())?;
+    connection
+        .object_server()
+        .at(PATH, Agents { admit, calls })
+        .await
+        .map_err(|err| format!("cannot serve {PATH}: {err}"))?;
+    connection
+        .request_name(NAME)
+        .await
+        .map_err(|err| format!("cannot own {NAME}: {err}"))?;
+    let (answers, answer_rx) = mpsc::unbounded_channel();
+    let mut core = Core {
+        handle: handle.clone(),
+        connection,
+        commands: model.commands,
+        objects: model.objects,
+        lock,
+        bar: None,
+        osd: None,
+        open: Open::Idle,
+        next: 0,
+        answers,
+        answer,
+    };
+    core.run(call_rx, model.requests, answer_rx, owners).await
+}
+
+struct Core {
+    handle: Handle,
+    connection: Connection,
+    commands: mpsc::UnboundedSender<BluetoothCommand>,
+    objects: watch::Receiver<Snapshot>,
+    lock: watch::Receiver<Option<bool>>,
+    /// The attached surfaces, by unique name.
+    bar: Option<String>,
+    osd: Option<String>,
+    open: Open,
+    next: u32,
+    answers: mpsc::UnboundedSender<Answered>,
+    answer: Duration,
+}
+
+impl Core {
+    async fn run(
+        &mut self,
+        mut calls: mpsc::Receiver<Call>,
+        mut requests: mpsc::Receiver<PairingRequest>,
+        mut answers: mpsc::UnboundedReceiver<Answered>,
+        mut owners: fdo::NameOwnerChangedStream,
+    ) -> Result<(), String> {
+        loop {
+            tokio::select! {
+                call = calls.recv() => match call {
+                    Some(Call::Pair { caller, device, reply }) => {
+                        let taken = self.pair(caller, device);
+                        if reply.send(taken).is_err() {
+                            tracing::info!("the caller of PairDevice left before its answer");
+                        }
+                    }
+                    Some(Call::Attach { name, bar }) => self.attach(name, bar),
+                    None => return Err("the interface stopped".into()),
+                },
+                request = requests.recv() => match request {
+                    Some(request) => self.request(request),
+                    None => return Err("the Bluetooth model stopped".into()),
+                },
+                answered = answers.recv() => {
+                    if let Some(answered) = answered {
+                        self.answered(answered);
+                    }
+                }
+                changed = self.lock.changed() => {
+                    changed.map_err(|_| "the lock's follower stopped")?;
+                    if self.locked() {
+                        self.end("the session locked", true);
+                    }
+                }
+                changed = self.objects.changed() => {
+                    changed.map_err(|_| "the mirror of BlueZ stopped")?;
+                    self.device_changed();
+                }
+                change = owners.next() => {
+                    let change = change.ok_or("the bus's name signals ended")?;
+                    match change.args() {
+                        Ok(args) if args.new_owner().is_none() => self.left(args.name().as_str()),
+                        Ok(_) => {}
+                        Err(err) => tracing::warn!(error = %err, "NameOwnerChanged had an unexpected type"),
+                    }
+                }
+            }
+        }
+    }
+
+    fn locked(&self) -> bool {
+        *self.lock.borrow() != Some(false)
+    }
+
+    /// The surface asked now: the bar while it is attached, else `athanor-osd`.
+    fn surface(&self) -> Option<String> {
+        self.bar.clone().or_else(|| self.osd.clone())
+    }
+
+    fn label(&self, device: &str) -> Option<String> {
+        bluetooth::device_label(&self.objects.borrow().objects, device)
+    }
+
+    fn send(&self, command: BluetoothCommand) -> bool {
+        let sent = self.commands.send(command).is_ok();
+        if !sent {
+            tracing::error!("the Bluetooth model stopped; the command is lost");
+        }
+        sent
+    }
+
+    fn pair(&mut self, caller: Caller, device: String) -> Result<(), Refusal> {
+        if self.locked() {
+            tracing::info!(
+                "PairDevice while the session is locked, or its lock is unknown, was refused"
+            );
+            return Err(Refusal::Locked);
+        }
+        if !matches!(self.open, Open::Idle) {
+            return Err(Refusal::Busy);
+        }
+        let label = bluetooth::unpaired_label(&self.objects.borrow().objects, &device)
+            .ok_or(Refusal::NotADevice)?;
+        let surface = self.surface().ok_or(Refusal::NoPrompt)?;
+        match caller {
+            Caller::Bar => {
+                if !self.send(BluetoothCommand::Pair(device.clone())) {
+                    return Err(Refusal::Ended);
+                }
+                tracing::info!("pairing a device pressed in the bar");
+                self.open = Open::Pairing {
+                    device,
+                    label,
+                    asked: None,
+                };
+            }
+            Caller::Settings => {
+                let asked = self.ask(surface, Kind::Pair, &label, "", None);
+                self.open = Open::Asking {
+                    asked,
+                    device,
+                    label,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn attach(&mut self, name: String, bar: bool) {
+        tracing::info!(surface = %name, bar, "a pairing surface attached");
+        if bar {
+            self.bar = Some(name);
+        } else {
+            self.osd = Some(name);
+        }
+    }
+
+    /// Asks `surface` for a prompt, apart from the state machine; the answer comes back
+    /// through `answers`.
+    fn ask(
+        &mut self,
+        surface: String,
+        kind: Kind,
+        label: &str,
+        code: &str,
+        reply: Option<oneshot::Sender<PairingReply>>,
+    ) -> Asked {
+        self.next = self.next.wrapping_add(1);
+        let id = self.next;
+        let connection = self.connection.clone();
+        let answers = self.answers.clone();
+        let (limit, to, body) = (
+            self.answer,
+            surface.clone(),
+            (id, kind.as_str(), label.to_owned(), code.to_owned()),
+        );
+        self.handle.spawn(async move {
+            let call =
+                connection.call_method(Some(to.as_str()), PROMPT_PATH, Some(PROMPT), "Ask", &body);
+            let outcome = match timeout(limit, call).await {
+                Err(_) => Outcome::Late,
+                Ok(Err(err)) => Outcome::Failed(err.to_string()),
+                Ok(Ok(reply)) => match reply.body().deserialize::<bool>() {
+                    Ok(true) => Outcome::Yes,
+                    Ok(false) => Outcome::No,
+                    Err(err) => Outcome::Failed(err.to_string()),
+                },
+            };
+            // The state machine holds the receiver for as long as it runs.
+            answers
+                .send(Answered {
+                    id,
+                    surface: to,
+                    outcome,
+                })
+                .ok();
+        });
+        Asked { id, surface, reply }
+    }
+
+    /// Closes the prompt `asked` on its surface, which pairs nothing; its reply, if any, is
+    /// dropped, which the agent takes as a decline.
+    fn withdraw(&self, asked: Asked) {
+        let connection = self.connection.clone();
+        self.handle.spawn(async move {
+            let body = (asked.id,);
+            let call = connection.call_method(
+                Some(asked.surface.as_str()),
+                PROMPT_PATH,
+                Some(PROMPT),
+                "Withdraw",
+                &body,
+            );
+            match timeout(WITHDRAW, call).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    tracing::warn!(error = %err, "the surface did not close the prompt")
+                }
+                Err(_) => tracing::warn!("the surface did not answer the withdrawal in time"),
+            }
+        });
+    }
+
+    fn answered(&mut self, answered: Answered) {
+        let Answered {
+            id,
+            surface,
+            outcome,
+        } = answered;
+        if let Outcome::Failed(why) = &outcome {
+            tracing::warn!(%surface, %why, "the pairing surface did not answer; it is detached");
+            self.detach(&surface);
+        }
+        match std::mem::replace(&mut self.open, Open::Idle) {
+            Open::Asking {
+                asked,
+                device,
+                label,
+            } if asked.id == id => {
+                let yes = matches!(outcome, Outcome::Yes);
+                tracing::info!(?outcome, "the person answered the question to pair");
+                if matches!(outcome, Outcome::Late) {
+                    self.withdraw(asked);
+                }
+                if yes && self.send(BluetoothCommand::Pair(device.clone())) {
+                    self.open = Open::Pairing {
+                        device,
+                        label,
+                        asked: None,
+                    };
+                }
+            }
+            Open::Pairing {
+                device,
+                label,
+                asked: Some(asked),
+            } if asked.id == id => {
+                let yes = matches!(outcome, Outcome::Yes);
+                tracing::info!(?outcome, "the person answered a pairing's prompt");
+                let code = asked.reply.is_none();
+                let mut asked = asked;
+                if let Some(reply) = asked.reply.take() {
+                    let answer = if yes {
+                        PairingReply::Accept
+                    } else {
+                        PairingReply::Decline
+                    };
+                    // The agent has already stopped waiting when a send fails.
+                    reply.send(answer).ok();
+                }
+                if code && !yes {
+                    self.send(BluetoothCommand::CancelPairing(device.clone()));
+                }
+                if matches!(outcome, Outcome::Late) {
+                    self.withdraw(asked);
+                }
+                self.open = Open::Pairing {
+                    device,
+                    label,
+                    asked: None,
+                };
+            }
+            // An answer to a prompt already closed changes nothing.
+            open => self.open = open,
+        }
+    }
+
+    /// A request of the model's agent, during the pairing this module started: the agent
+    /// answers only the device the model pairs.
+    fn request(&mut self, request: PairingRequest) {
+        match request {
+            PairingRequest::Confirm { code, reply, .. } => {
+                self.prompt(Kind::ConfirmPasskey, &code, Some(reply));
+            }
+            PairingRequest::Display { code, .. } => self.prompt(Kind::DisplayCode, &code, None),
+            PairingRequest::Withdrawn => {
+                if let Open::Pairing { asked, .. } = &mut self.open {
+                    if let Some(asked) = asked.take() {
+                        self.withdraw(asked);
+                    }
+                }
+            }
+            PairingRequest::Finished { device } => {
+                if matches!(&self.open, Open::Pairing { device: open, .. } if *open == device) {
+                    if let Open::Pairing {
+                        asked: Some(asked), ..
+                    } = std::mem::replace(&mut self.open, Open::Idle)
+                    {
+                        self.withdraw(asked);
+                    }
+                    tracing::info!("the pairing ended");
+                }
+            }
+        }
+    }
+
+    /// Asks the surface for a pairing's prompt; with no pairing of this module's open, or no
+    /// surface, the agent's reply is dropped, a decline.
+    fn prompt(&mut self, kind: Kind, code: &str, reply: Option<oneshot::Sender<PairingReply>>) {
+        let surface = self.surface();
+        let Open::Pairing { label, asked, .. } = &mut self.open else {
+            return;
+        };
+        let (label, previous) = (label.clone(), asked.take());
+        if let Some(previous) = previous {
+            self.withdraw(previous);
+        }
+        let Some(surface) = surface else {
+            tracing::warn!("no pairing surface is attached; the pairing's request is declined");
+            return;
+        };
+        let asked = self.ask(surface, kind, &label, code, reply);
+        if let Open::Pairing { asked: slot, .. } = &mut self.open {
+            *slot = Some(asked);
+        }
+    }
+
+    /// BlueZ's objects changed: an open prompt whose device left or changed its name is
+    /// withdrawn.
+    fn device_changed(&mut self) {
+        let (device, label) = match &self.open {
+            Open::Asking { device, label, .. }
+            | Open::Pairing {
+                device,
+                label,
+                asked: Some(_),
+            } => (device.clone(), label.clone()),
+            _ => return,
+        };
+        match self.label(&device) {
+            Some(now) if now == label => {}
+            Some(_) => self.end("the device changed its name", true),
+            None => self.end("the device left", true),
+        }
+    }
+
+    /// A name left the bus: an attached surface is detached, and its open prompt pairs
+    /// nothing.
+    fn left(&mut self, name: &str) {
+        if !self.detach(name) {
+            return;
+        }
+        let asked_there = match &self.open {
+            Open::Asking { asked, .. }
+            | Open::Pairing {
+                asked: Some(asked), ..
+            } => asked.surface == name,
+            _ => false,
+        };
+        if asked_there {
+            self.end("the pairing surface left the bus", false);
+        }
+    }
+
+    fn detach(&mut self, name: &str) -> bool {
+        let mut found = false;
+        for slot in [&mut self.bar, &mut self.osd] {
+            if slot.as_deref() == Some(name) {
+                *slot = None;
+                found = true;
+            }
+        }
+        if found {
+            tracing::info!(surface = name, "a pairing surface detached");
+        }
+        found
+    }
+
+    /// Ends the open request, which pairs nothing: the question is withdrawn, or the pairing's
+    /// prompt declined and the pairing cancelled. A pairing stays open until the model says it
+    /// finished. `tell` withdraws the prompt on its surface, which a surface gone needs not.
+    fn end(&mut self, why: &str, tell: bool) {
+        match std::mem::replace(&mut self.open, Open::Idle) {
+            Open::Idle => {}
+            Open::Asking { asked, .. } => {
+                tracing::info!(why, "the question to pair is withdrawn");
+                if tell {
+                    self.withdraw(asked);
+                }
+            }
+            Open::Pairing {
+                device,
+                label,
+                asked,
+            } => {
+                tracing::info!(why, "the pairing is cancelled");
+                if let (Some(asked), true) = (asked, tell) {
+                    self.withdraw(asked);
+                }
+                self.send(BluetoothCommand::CancelPairing(device.clone()));
+                self.open = Open::Pairing {
+                    device,
+                    label,
+                    asked: None,
+                };
+            }
+        }
+    }
+}

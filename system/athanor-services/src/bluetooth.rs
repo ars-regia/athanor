@@ -4,9 +4,12 @@
 //! [`BluetoothState`]; the shell's surfaces only draw it. Device names come from the radio:
 //! they are sanitised and bounded here.
 //!
-//! The agent answers only the current owner of `org.bluez` (the mirror follows the owner
-//! across a BlueZ restart), and only about the device whose pairing the person started from
-//! the shell: every other request is rejected before anything shows. It never types a code:
+//! The session's one default agent is the model of `athanor-sessiond`, the only process that
+//! sends [`BluetoothCommand::RegisterAgent`] (doc_session_daemons.md SD24); every other model
+//! registers none and never writes `Pairable`. The agent answers only the current owner of
+//! `org.bluez` (the mirror follows the owner across a BlueZ restart), and only about the
+//! device whose pairing the person started from the shell: every other request is rejected
+//! before anything shows. It never types a code:
 //! the capability is DisplayYesNo, so the person compares six digits on both screens. A code
 //! is shown to the person and never logged.
 //!
@@ -207,6 +210,20 @@ pub fn device_label(objects: &Objects, path: &str) -> Option<String> {
     name(props, "Alias").or_else(|| name(props, "Name"))
 }
 
+/// The label of `path` when it is a device of the adapter [`state`] shows, not paired, with a
+/// name; `None` for any other path. Read from the objects themselves, not from a
+/// [`BluetoothState`], whose nearby list is bounded and empty while the adapter does not
+/// discover.
+pub fn unpaired_label(objects: &Objects, path: &str) -> Option<String> {
+    let adapter = objects
+        .iter()
+        .find_map(|(path, interfaces)| interfaces.contains_key(ADAPTER).then_some(path))?;
+    let props = props::lookup(objects, path, DEVICE)?;
+    let ours = props::get_path(props, "Adapter").as_deref() == Some(adapter.as_str());
+    let paired = props::get_bool(props, "Paired").unwrap_or(false);
+    (ours && !paired).then(|| device_label(objects, path))?
+}
+
 /// What the person can ask of BlueZ.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BluetoothCommand {
@@ -217,9 +234,9 @@ pub enum BluetoothCommand {
     /// Registers the model's pairing agent with BlueZ without asking to be the default, for a
     /// second process that pairs devices the person picked in its own surface. BlueZ routes
     /// the pairing of a device to the agent of the process that called `Pair`, so the default
-    /// agent stays the bar's. A model that got this command never writes the adapter's
-    /// `Pairable`: that stays with the process that owns the default agent, and an outgoing
-    /// `Pair` does not need it.
+    /// agent stays `athanor-sessiond`'s. A model that got this command never writes the
+    /// adapter's `Pairable`: that stays with the process that owns the default agent, and an
+    /// outgoing `Pair` does not need it.
     RegisterGuestAgent,
     Power(bool),
     /// Other devices may find this adapter.
@@ -231,8 +248,11 @@ pub enum BluetoothCommand {
     Connect(String),
     Disconnect(String),
     /// Pairs, then trusts and connects. A second `Pair` while one is queued or running is
-    /// dropped.
+    /// dropped. However it ends, the model then sends [`PairingRequest::Finished`].
     Pair(String),
+    /// Ends the pairing of this device that runs now, as BlueZ's `CancelPairing`; nothing
+    /// when no pairing of it runs. Never queued.
+    CancelPairing(String),
     /// Removes the device (BlueZ's `RemoveDevice`).
     Forget(String),
 }
@@ -255,10 +275,18 @@ pub enum PairingRequest {
         code: String,
         reply: oneshot::Sender<PairingReply>,
     },
-    /// A code to type on the other device; nothing to answer.
-    Display { label: String, code: String },
+    /// A code to type on the other device. The model asks for no answer (`reply` is `None`);
+    /// a surface that draws a prompt of `athanor-sessiond`'s gives one, and a decline there
+    /// ends the pairing.
+    Display {
+        label: String,
+        code: String,
+        reply: Option<oneshot::Sender<PairingReply>>,
+    },
     /// BlueZ, or the loss of BlueZ, ended the pairing the page shows: close it.
     Withdrawn,
+    /// The `Pair` of `device` returned, paired or not: the next one may start.
+    Finished { device: String },
 }
 
 /// What the agent and the model share.
@@ -454,7 +482,11 @@ impl Agent {
             .take(MAX_CODE_CHARS)
             .collect();
         if let Some(label) = self.label(&device) {
-            self.show(PairingRequest::Display { label, code })?;
+            self.show(PairingRequest::Display {
+                label,
+                code,
+                reply: None,
+            })?;
         }
         Ok(())
     }
@@ -469,7 +501,11 @@ impl Agent {
         self.require_bluez(&header, "DisplayPasskey")?;
         self.started_here(&device, "DisplayPasskey")?;
         if let (Some(label), Some(code)) = (self.label(&device), passkey_label(passkey)) {
-            self.show(PairingRequest::Display { label, code })?;
+            self.show(PairingRequest::Display {
+                label,
+                code,
+                reply: None,
+            })?;
         }
         Ok(())
     }
@@ -656,13 +692,18 @@ async fn run(
                     if let Some(device) = shared.pairing().filter(|_| paired_now) {
                         let ends_it = match &command {
                             BluetoothCommand::Power(on) => !on,
-                            BluetoothCommand::Disconnect(other) | BluetoothCommand::Forget(other) => *other == device,
+                            BluetoothCommand::Disconnect(other)
+                            | BluetoothCommand::Forget(other)
+                            | BluetoothCommand::CancelPairing(other) => *other == device,
                             _ => false,
                         };
                         if ends_it {
                             cancelled = true;
                             handle.spawn(cancel_pairing(connection.clone(), device));
                         }
+                    }
+                    if matches!(command, BluetoothCommand::CancelPairing(_)) {
+                        continue;
                     }
                     let job = Job::Command(command);
                     let busy = waiting.iter().chain(running.iter().map(|(job, _)| job)).any(Job::is_pair);
@@ -732,10 +773,10 @@ async fn run(
         }
         was_powered = powered;
         // Runs after every wake with nothing queued: at the start, when an adapter appears,
-        // when BlueZ comes back under a new owner (a bar that died during a pairing left it
+        // when BlueZ comes back under a new owner (an owner that died during a pairing left it
         // true), and when registering the agent or another process turned it on.
         // Only a model that was told it owns the default agent keeps the adapter closed: one that
-        // was not told yet, or is a guest, leaves `Pairable` to the bar.
+        // was not told yet, or is a guest, leaves `Pairable` to the agent's owner.
         if running.is_none()
             && waiting.is_empty()
             && registering
@@ -802,9 +843,9 @@ impl Drop for ExitGuard {
     fn drop(&mut self) {
         self.shared.set_pairing(None);
         let connection = self.connection.clone();
-        // A model that registered no agent, or a guest, leaves `Pairable` to the bar.
-        let guest = self.shared.guest.load(Ordering::SeqCst)
-            || !self.shared.owner.load(Ordering::SeqCst);
+        // A model that registered no agent, or a guest, leaves `Pairable` to the agent's owner.
+        let guest =
+            self.shared.guest.load(Ordering::SeqCst) || !self.shared.owner.load(Ordering::SeqCst);
         let adapter = self.adapter.take();
         self.handle.spawn(async move {
             // Nothing to remove when the agent never was served.
@@ -884,8 +925,10 @@ async fn execute(context: Context, job: Job) -> zbus::Result<()> {
 
 async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Result<()> {
     match command {
-        // Taken by the model's loop, which never queues it.
-        BluetoothCommand::RegisterAgent | BluetoothCommand::RegisterGuestAgent => Ok(()),
+        // Taken by the model's loop, which never queues them.
+        BluetoothCommand::RegisterAgent
+        | BluetoothCommand::RegisterGuestAgent
+        | BluetoothCommand::CancelPairing(_) => Ok(()),
         BluetoothCommand::Power(on) => context.set_adapter("Powered", on).await,
         BluetoothCommand::Discoverable(on) => context.set_adapter("Discoverable", on).await,
         BluetoothCommand::Discovery(on) => {
@@ -913,7 +956,18 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
             no_answer(timeout(TIMEOUT, proxy.call_method("RemoveDevice", &(device,))).await)
                 .map(|_| ())
         }
-        BluetoothCommand::Pair(device) => pair(context, &device).await,
+        BluetoothCommand::Pair(device) => {
+            let paired = pair(context, &device).await;
+            // Awaited, so a reader that waits for it never misses it; a send fails only when
+            // no one takes the requests, and then no one waits for it either.
+            context
+                .shared
+                .requests
+                .send(PairingRequest::Finished { device })
+                .await
+                .ok();
+            paired
+        }
     }
 }
 
@@ -968,20 +1022,15 @@ async fn register(connection: &Connection, owner: &str, default: bool) -> zbus::
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use tokio::runtime::Handle;
-    use zbus::message::Header;
     use zbus::{Connection, Proxy};
-    use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
+    use zbus::{ObjectPath, OwnedVariant, Variant};
 
     use super::*;
+    use crate::fake_bluez::{self, Log, SharedLog, ADAPTER_PATH, HEADSET, PHONE};
     use crate::testbus::{self, TestBus};
-
-    const ADAPTER_PATH: &str = "/org/bluez/hci0";
-    const HEADSET: &str = "/org/bluez/hci0/dev_1";
-    const PHONE: &str = "/org/bluez/hci0/dev_2";
 
     fn owned(value: Variant<'_>) -> OwnedVariant {
         value.try_to_owned().expect("owned value")
@@ -1172,214 +1221,10 @@ mod tests {
         );
     }
 
-    /// What the fake BlueZ saw, in order, and where the agent registered.
-    #[derive(Default)]
-    struct Log {
-        /// The unique name and path of the agent that registered, and its capability.
-        registered: Option<(String, String, String)>,
-        calls: Vec<String>,
-        /// The error name, or `ok`, that BlueZ got for each request it made of the agent.
-        agent_results: Vec<String>,
-        /// The adapter starts bondable, and refuses to change `Pairable`.
-        start_pairable: bool,
-        refuse_pairable: bool,
-        /// `Pair` of a device waits for `CancelPairing` instead of asking the agent.
-        hold_pair: bool,
-        cancel: Arc<tokio::sync::Notify>,
-    }
+    type Shared = SharedLog;
 
-    type Shared = Arc<Mutex<Log>>;
-
-    fn note(log: &Shared, line: String) {
-        log.lock().unwrap().calls.push(line);
-    }
-
-    struct FakeAdapter {
-        powered: bool,
-        pairable: bool,
-        discoverable: bool,
-        log: Shared,
-    }
-
-    #[zbus::interface(name = "org.bluez.Adapter1")]
-    impl FakeAdapter {
-        fn start_discovery(&self) {
-            note(&self.log, "StartDiscovery".into());
-        }
-        fn stop_discovery(&self) {
-            note(&self.log, "StopDiscovery".into());
-        }
-        fn remove_device(&self, device: ObjectPath<'_>) {
-            note(&self.log, format!("RemoveDevice {device}"));
-        }
-        #[zbus(property)]
-        fn powered(&self) -> bool {
-            self.powered
-        }
-        #[zbus(property)]
-        fn set_powered(&mut self, on: bool) {
-            self.powered = on;
-        }
-        #[zbus(property)]
-        fn discovering(&self) -> bool {
-            false
-        }
-        #[zbus(property)]
-        fn pairable(&self) -> bool {
-            self.pairable
-        }
-        #[zbus(property)]
-        fn set_pairable(&mut self, on: bool) -> zbus::fdo::Result<()> {
-            note(&self.log, format!("Pairable {on}"));
-            if self.log.lock().unwrap().refuse_pairable {
-                return Err(zbus::fdo::Error::Failed("refused".into()));
-            }
-            self.pairable = on;
-            Ok(())
-        }
-        #[zbus(property)]
-        fn discoverable(&self) -> bool {
-            self.discoverable
-        }
-        #[zbus(property)]
-        fn set_discoverable(&mut self, on: bool) {
-            self.discoverable = on;
-        }
-    }
-
-    struct FakeDevice {
-        path: &'static str,
-        alias: &'static str,
-        paired: bool,
-        connected: bool,
-        trusted: bool,
-        log: Shared,
-    }
-
-    #[zbus::interface(name = "org.bluez.Device1")]
-    impl FakeDevice {
-        fn connect(&self) {
-            note(&self.log, format!("Connect {}", self.path));
-        }
-        fn disconnect(&self) {
-            note(&self.log, format!("Disconnect {}", self.path));
-        }
-        fn cancel_pairing(&self) {
-            note(&self.log, format!("CancelPairing {}", self.path));
-            let cancel = self.log.lock().unwrap().cancel.clone();
-            cancel.notify_one();
-        }
-        /// Asks the agent to confirm 123456, as BlueZ does, and fails when it is refused.
-        async fn pair(&self, #[zbus(connection)] connection: &Connection) -> zbus::fdo::Result<()> {
-            let (registered, hold, cancel) = {
-                let log = self.log.lock().unwrap();
-                (log.registered.clone(), log.hold_pair, log.cancel.clone())
-            };
-            if hold {
-                note(&self.log, format!("Pair started {}", self.path));
-                cancel.notified().await;
-                return Err(zbus::fdo::Error::Failed("canceled".into()));
-            }
-            let Some((agent, path, _)) = registered else {
-                return Err(zbus::fdo::Error::Failed("no agent".into()));
-            };
-            let proxy = Proxy::new(connection, agent, path, AGENT_IFACE).await?;
-            let result = proxy
-                .call_method(
-                    "RequestConfirmation",
-                    &(ObjectPath::try_from(self.path).expect("path"), 123_456u32),
-                )
-                .await;
-            let seen = match &result {
-                Ok(_) => "ok".to_owned(),
-                Err(zbus::Error::MethodError(name, _, _)) => name.to_string(),
-                Err(zbus::Error::FDO(err)) => zbus::DBusError::name(&**err).to_string(),
-                Err(err) => err.to_string(),
-            };
-            self.log.lock().unwrap().agent_results.push(seen);
-            result
-                .map(|_| ())
-                .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))
-        }
-        #[zbus(property)]
-        fn alias(&self) -> String {
-            self.alias.to_owned()
-        }
-        #[zbus(property)]
-        fn paired(&self) -> bool {
-            self.paired
-        }
-        #[zbus(property)]
-        fn connected(&self) -> bool {
-            self.connected
-        }
-        #[zbus(property)]
-        fn trusted(&self) -> bool {
-            self.trusted
-        }
-        #[zbus(property)]
-        fn set_trusted(&mut self, on: bool) {
-            note(&self.log, format!("Trusted {on}"));
-            self.trusted = on;
-        }
-        #[zbus(property)]
-        fn icon(&self) -> String {
-            "audio-headset".to_owned()
-        }
-        #[zbus(property)]
-        fn adapter(&self) -> OwnedObjectPath {
-            OwnedObjectPath::try_from(ADAPTER_PATH).expect("path")
-        }
-    }
-
-    struct FakeAgentManager {
-        log: Shared,
-    }
-
-    #[zbus::interface(name = "org.bluez.AgentManager1")]
-    impl FakeAgentManager {
-        fn register_agent(
-            &self,
-            agent: ObjectPath<'_>,
-            capability: String,
-            #[zbus(header)] header: Header<'_>,
-        ) {
-            let sender = header.sender().map(ToString::to_string).unwrap_or_default();
-            self.log.lock().unwrap().registered = Some((sender, agent.to_string(), capability));
-        }
-        fn request_default_agent(&self, _agent: ObjectPath<'_>) {
-            note(&self.log, "RequestDefaultAgent".into());
-        }
-    }
-
-    /// BlueZ with an adapter, a paired and connected `Headset`, and an unpaired `Phone`.
     async fn serve(bus: &TestBus, log: &Shared) -> Connection {
-        let device = |path, alias, paired| FakeDevice {
-            path,
-            alias,
-            paired,
-            connected: paired,
-            trusted: false,
-            log: log.clone(),
-        };
-        let build = bus
-            .builder()
-            .serve_at("/", zbus::fdo::ObjectManager)
-            .serve_at("/org/bluez", FakeAgentManager { log: log.clone() })
-            .serve_at(
-                ADAPTER_PATH,
-                FakeAdapter {
-                    powered: true,
-                    pairable: log.lock().unwrap().start_pairable,
-                    discoverable: false,
-                    log: log.clone(),
-                },
-            )
-            .serve_at(HEADSET, device(HEADSET, "Headset", true))
-            .serve_at(PHONE, device(PHONE, "Phone", false))
-            .name(BLUEZ)
-            .build();
-        tokio::time::timeout(testbus::WAIT, build)
+        tokio::time::timeout(testbus::WAIT, fake_bluez::serve(bus.builder(), log))
             .await
             .expect("bluez connected in time")
             .expect("bluez")

@@ -4,18 +4,26 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
-use athanor_services::Buses;
+use athanor_services::agents::{self, Request, Units};
+use athanor_services::{Bus, Buses};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::Services;
+
+/// How long `PairDevice` waits for athanor-sessiond to take the request.
+const PAIR_TIMEOUT: Duration = Duration::from_secs(5);
+/// The pairing prompts handed to the main context at most while it is behind.
+const PROMPTS: usize = 4;
 
 /// What `install` keeps until the first page asks for the models, and the models once it did.
 enum Models {
     Absent,
     Installed(Handle, Buses, PathBuf),
-    Started(Services),
+    Started(Handle, Buses, Services),
 }
 
 thread_local! {
@@ -36,13 +44,86 @@ pub fn services() -> Option<Services> {
         let mut models = cell.borrow_mut();
         if let Models::Installed(handle, buses, backlight_root) = &*models {
             let started = Services::start(handle, buses, backlight_root.clone());
-            *models = Models::Started(started);
+            *models = Models::Started(handle.clone(), buses.clone(), started);
         }
         match &*models {
-            Models::Started(services) => Some(services.clone()),
+            Models::Started(_, _, services) => Some(services.clone()),
             _ => None,
         }
     })
+}
+
+/// The runtime and the buses of the models, once started.
+fn runtime() -> Option<(Handle, Buses)> {
+    services()?;
+    MODELS.with(|cell| match &*cell.borrow() {
+        Models::Started(handle, buses, _) => Some((handle.clone(), buses.clone())),
+        _ => None,
+    })
+}
+
+/// Asks athanor-sessiond to pair `device` (`os.athanor.Agents1.PairDevice`,
+/// doc_session_daemons.md SD24), for a press in a pairing page: the press is the person's
+/// yes. The receiver gets whether athanor-sessiond took the request, and the error otherwise;
+/// `None` without the models' runtime.
+pub(crate) fn pair_device(device: String) -> Option<oneshot::Receiver<Result<(), String>>> {
+    let (handle, buses) = runtime()?;
+    let (tx, rx) = oneshot::channel();
+    handle.spawn(async move {
+        let call = async {
+            let connection = buses.connection(Bus::Session).await?;
+            let device = zbus::ObjectPath::try_from(device.as_str())?;
+            connection
+                .call_method(
+                    Some(agents::NAME),
+                    agents::PATH,
+                    Some(agents::NAME),
+                    "PairDevice",
+                    &(device,),
+                )
+                .await
+        };
+        let taken = match tokio::time::timeout(PAIR_TIMEOUT, call).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(_) => Err("athanor-sessiond did not answer in time".to_owned()),
+        };
+        // The page that asked may have gone: then no one waits for the answer.
+        tx.send(taken).ok();
+    });
+    Some(rx)
+}
+
+/// The pairing prompts athanor-sessiond asks of this process, which serves
+/// `os.athanor.PairingPrompt1` on the models' session connection and admits the owner of
+/// `os.athanor.Agents1` as athanor-sessiond.service before it draws anything (SD24). Started
+/// once, by the first pairing page; `None` without the models' runtime.
+pub(crate) fn pairing_prompts() -> Option<mpsc::Receiver<Request>> {
+    let (handle, buses) = runtime()?;
+    let (tx, rx) = mpsc::channel(PROMPTS);
+    let runtime = handle.clone();
+    handle.spawn(async move {
+        let started = async {
+            let session = buses.connection(Bus::Session).await?;
+            // The admission asks on a connection that serves nothing (#1035).
+            let query = zbus::Connection::session().await?;
+            let units = Units::new(&query).await?;
+            Ok::<_, zbus::Error>(agents::surface(&runtime, session, Arc::new(units)))
+        };
+        let mut requests = match started.await {
+            Ok(requests) => requests,
+            Err(err) => {
+                tracing::error!(error = %err, "the pairing prompts are not served; athanor-sessiond asks another surface");
+                return;
+            }
+        };
+        while let Some(request) = requests.recv().await {
+            if tx.send(request).await.is_err() {
+                return;
+            }
+        }
+    });
+    Some(rx)
 }
 
 /// Applies the model's state now and after every change, on the main context, until the
