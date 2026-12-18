@@ -5,7 +5,8 @@
 # person's trusted surfaces. No verify.py check reads which crate sends the model's commands.
 #
 # The rule reads the text, as a Rust macro's arguments are tokens to semgrep: the model's
-# commands that register an agent, the `Services` helpers that send them, any use of BlueZ's
+# commands that register an agent, the `Services` helpers that send them, a `Pair` sent to a
+# process's own model, which makes the adapter bondable there, any use of BlueZ's
 # `org.bluez.AgentManager1`, and a write of `Pairable`: a property name followed by its value, as
 # `Properties.Set` and the model's `set_adapter` take it, or a `set_pairable` call. Reading the
 # adapter's `Pairable` goes through the model's `BluetoothState::pairable`, which matches none.
@@ -23,4 +24,4 @@ rules:
         - /system/athanor-sessiond/
         - /system/athanor-services/
     patterns:
-      - pattern-regex: '\bBluetoothCommand::Register(?:Guest)?Agent\b|\bregister_bluetooth_(?:guest_)?agent\b|"org\.bluez\.AgentManager1"|"Pairable"\s*,|\bset_pairable\s*\('
+      - pattern-regex: '\bBluetoothCommand::Register(?:Guest)?Agent\b|\.send\(\s*(?:\w+::)*BluetoothCommand::Pair\(|\bregister_bluetooth_(?:guest_)?agent\b|"org\.bluez\.AgentManager1"|"Pairable"\s*,|\bset_pairable\s*\('

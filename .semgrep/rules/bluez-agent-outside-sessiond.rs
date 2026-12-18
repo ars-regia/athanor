@@ -10,6 +10,10 @@ pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
     let guest = bluetooth::BluetoothCommand::RegisterGuestAgent;
     services.bluetooth.1.send(default).ok();
     services.bluetooth.1.send(guest).ok();
+    // ruleid: bluez-agent-outside-sessiond
+    commands.send(BluetoothCommand::Pair(path)).ok();
+    // ok: bluez-agent-outside-sessiond
+    let pairing = matches!(command, BluetoothCommand::Pair(_));
     None
 }
 

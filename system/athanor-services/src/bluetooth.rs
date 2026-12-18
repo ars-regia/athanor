@@ -977,7 +977,10 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
 async fn pair(context: &Context, device: &str) -> zbus::Result<()> {
     context.adapter()?;
     context.shared.set_pairing(Some(device.to_owned()));
-    let guest = context.shared.guest.load(Ordering::SeqCst);
+    // A guest, or a model that registered no agent, leaves `Pairable` to the agent's owner
+    // (SD24): only athanor-sessiond's model makes the adapter bondable.
+    let guest =
+        context.shared.guest.load(Ordering::SeqCst) || !context.shared.owner.load(Ordering::SeqCst);
     let opened = if guest {
         Ok(())
     } else {
@@ -1433,6 +1436,24 @@ mod tests {
         );
         assert!(!log.calls.iter().any(|call| call == "RequestDefaultAgent"));
         assert_eq!(log.agent_results, ["ok"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_model_with_no_agent_never_writes_pairable_not_even_to_pair() {
+        let rig = started(REPLY_TIMEOUT, |_| {}, false).await;
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        until(&rig.log, |log| {
+            log.calls.iter().any(|call| call == &format!("Pair {PHONE}"))
+        })
+        .await;
+        let log = rig.log.lock().unwrap();
+        assert!(
+            !log.calls.iter().any(|call| call.starts_with("Pairable")),
+            "{:?}",
+            log.calls
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
