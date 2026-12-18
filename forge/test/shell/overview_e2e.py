@@ -67,7 +67,11 @@ GLib.MainLoop().run()
 """
 BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, Some\("athanor_workspace_manager_v1"\)')
 CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
-SURFACE = re.compile(r'get_layer_surface\((zwlr_layer_surface_v1@\d+), .*"athanor-overview"\)')
+# libwayland prints a new object as "new id zwlr_layer_surface_v1@21" and wayland-rs without
+# "new id "; either may write "#" for "@".
+SURFACE = re.compile(
+    r'get_layer_surface\((?:new id )?zwlr_layer_surface_v1[@#](\d+), .*"athanor-overview"\)'
+)
 CORNER = re.compile(r'get_layer_surface\(.*"athanor-overview-corner"\)')
 failures = []
 
@@ -146,7 +150,10 @@ def surface_requests(request):
     """How many times the trace sends `request` to the overview's own layer surface."""
     trace = text(TRACE)
     surface = SURFACE.search(trace)
-    return trace.count(f"{surface.group(1)}.{request}") if surface else 0
+    if not surface:
+        return 0
+    sent = rf"zwlr_layer_surface_v1[@#]{surface.group(1)}\.{re.escape(request)}"
+    return len(re.findall(sent, trace))
 
 
 def text(path):
