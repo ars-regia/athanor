@@ -1324,17 +1324,20 @@ compositor and that the own compositor did not yet offer:
       cut short, by that limit or by the room the window leaves, ends in U+FFFD, so that no plate
       shows a shorter name than the context gives; never the client's title. ASCII look-alikes,
       such as `I` and `l`, `O` and `0` or `rn` and `m`, pass: a plate is only as distinct as the
-      application ids the launcher gives, and the compositor logs the original id whenever the
-      plate shows it changed. The plates are drawn above every surface a client supplies, drag
+      application ids the launcher gives, and the compositor logs the original id at info the
+      first time it sees each such id, for the first 256 ids, and at debug after. The plates are drawn above every surface a client supplies, drag
       icons, layer surfaces and every window's popups, but for the input method's popups, which
       only the privileged input method draws; a plate may cover an overlay layer surface such as
       the launcher's. While the key is held the pointer shows the theme's cursor in place of a
       client's cursor surface, so that no client can draw a plate over another's. A plate's place
-      depends on its own window alone, inside the top left corner of its geometry: no window
+      depends on its own window alone, inside the top left corner of the part of its geometry
+      that the output's work area shows: no window
       above moves, hides or cuts it, so that no client can push a plate away from a corner where it
       would draw a false one. A covered window's plate may therefore stand over a window above
       it; it carries its own window's name in its rim and forges nothing, and each window above
-      shows its own plate at its own corner. A window too small for the plate's inset shows its
+      shows its own plate at its own corner. A client can draw text right beside a plate, so a
+      plate's name is only what lies inside its rim; that residual is accepted, as no overlay
+      without a frame the client cannot reach avoids it. A window too small for the plate's inset shows its
       rim cut to what is visible. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
       cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
