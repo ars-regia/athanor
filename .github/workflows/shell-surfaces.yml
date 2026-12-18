@@ -753,7 +753,7 @@ jobs:
         run: bash forge/test/shell/rig.sh build-overview
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
-      - name: End to end under athanor-sulphur (name, grant, lock, NotSupported, second instance)
+      - name: End to end under athanor-sulphur (name, grant, lock, surfaces, second instance)
         run: bash forge/test/shell/rig.sh overview-e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
