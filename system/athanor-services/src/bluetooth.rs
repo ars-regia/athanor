@@ -286,9 +286,15 @@ pub enum PairingRequest {
     },
     /// BlueZ, or the loss of BlueZ, ended the pairing the page shows: close it.
     Withdrawn,
-    /// The pairing of `device` is done: `Pair` returned, `paired` or not, and a device that
-    /// paired was trusted and connected. The next one may start.
-    Finished { device: String, paired: bool },
+    /// The pairing of `device` is done, and the next one may start: `paired` says BlueZ's `Pair`
+    /// succeeded, `connected` that the device was then trusted and connected. A pairing
+    /// cancelled after `Pair` is neither trusted nor connected; one dropped before it ran is
+    /// neither paired nor connected.
+    Finished {
+        device: String,
+        paired: bool,
+        connected: bool,
+    },
 }
 
 /// What the agent and the model share.
@@ -722,13 +728,7 @@ async fn run(
                         waiting.retain(|job| job.pair_of() != Some(device.as_str()));
                         if waiting.len() != queued {
                             tracing::info!("a pairing cancelled before it started is dropped");
-                            let (requests, device) = (shared.requests.clone(), device.clone());
-                            // Sent as a Pair that ran sends it, apart from the loop: a send
-                            // fails only when no one takes the requests, and no one waits then.
-                            handle.spawn(async move {
-                                let finished = PairingRequest::Finished { device, paired: false };
-                                requests.send(finished).await.ok();
-                            });
+                            dropped(handle, &shared.requests, device.clone());
                         }
                         continue;
                     }
@@ -740,7 +740,10 @@ async fn run(
                             waiting.retain(|queued| !matches!(queued, Job::Command(BluetoothCommand::Discovery(_))));
                             waiting.push_back(job);
                         }
-                        _ if job.is_pair() && busy => {}
+                        Job::Command(BluetoothCommand::Pair(device)) if busy => {
+                            tracing::warn!("a pairing asked while another is queued or runs is dropped");
+                            dropped(handle, &shared.requests, device.clone());
+                        }
                         _ => waiting.push_back(job),
                     }
                 }
@@ -846,6 +849,21 @@ async fn run(
             return;
         }
     }
+}
+
+/// Sends the [`PairingRequest::Finished`] of a `Pair` dropped before it ran, as one that ran
+/// sends it, apart from the loop: a send fails only when no one takes the requests, and no
+/// one waits for it then.
+fn dropped(handle: &Handle, requests: &mpsc::Sender<PairingRequest>, device: String) {
+    let requests = requests.clone();
+    handle.spawn(async move {
+        let finished = PairingRequest::Finished {
+            device,
+            paired: false,
+            connected: false,
+        };
+        requests.send(finished).await.ok();
+    });
 }
 
 /// Best effort: a pairing BlueZ cannot cancel ends at its own timeout.
@@ -988,11 +1006,12 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
         }
         BluetoothCommand::Pair(device) => {
             let paired = pair(context, &device).await;
-            let finished = PairingRequest::Finished {
-                device: device.clone(),
-                paired: paired.is_ok(),
-            };
+            let was_paired = paired.is_ok();
             let done = match paired {
+                // A cancel or the lock that came once BlueZ paired: neither trust nor connect.
+                Ok(()) if context.shared.abandoned.load(Ordering::SeqCst) => Err(
+                    zbus::Error::Failure("the pairing was cancelled before the connection".into()),
+                ),
                 Ok(()) => {
                     if let Err(err) = context.set_property(&device, DEVICE, "Trusted", true).await {
                         tracing::warn!(error = %err, "the paired device could not be trusted");
@@ -1000,6 +1019,11 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
                     context.call(&device, DEVICE, "Connect", TIMEOUT).await
                 }
                 Err(err) => Err(err),
+            };
+            let finished = PairingRequest::Finished {
+                device,
+                paired: was_paired,
+                connected: done.is_ok(),
             };
             // Sent once the job is done, since the queue drops a Pair while one runs. Awaited,
             // so a reader that waits for it never misses it; a send fails only when no one
@@ -1646,7 +1670,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_pairing_cancelled_before_it_reaches_bluez_calls_no_pair() {
         let mut rig = rig_with(REPLY_TIMEOUT, |log| {
-            log.pairable_delay = Some(Duration::from_millis(500));
+            log.pairable_delay = Some((true, Duration::from_millis(500)));
         })
         .await;
         rig.commands
@@ -1660,7 +1684,7 @@ mod tests {
         rig.commands
             .send(BluetoothCommand::CancelPairing(PHONE.into()))
             .unwrap();
-        let PairingRequest::Finished { device, paired } = next_request(&mut rig.requests).await
+        let PairingRequest::Finished { device, paired, .. } = next_request(&mut rig.requests).await
         else {
             panic!("the pairing finished");
         };
@@ -1668,6 +1692,62 @@ mod tests {
         let log = rig.log.lock().unwrap();
         let pair = format!("Pair {PHONE}");
         assert!(!log.calls.contains(&pair), "{:?}", log.calls);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pairing_cancelled_after_bluez_paired_is_neither_trusted_nor_connected() {
+        let mut rig = rig_with(REPLY_TIMEOUT, |log| {
+            log.pairable_delay = Some((false, Duration::from_millis(500)));
+        })
+        .await;
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        let PairingRequest::Confirm { reply, .. } = next_request(&mut rig.requests).await else {
+            panic!("a confirmation is asked");
+        };
+        reply.send(PairingReply::Accept).unwrap();
+        // BlueZ paired, and the adapter is being closed again.
+        until(&rig.log, |log| {
+            log.calls.iter().any(|call| call == "Pairable false held")
+        })
+        .await;
+        rig.commands
+            .send(BluetoothCommand::CancelPairing(PHONE.into()))
+            .unwrap();
+        let PairingRequest::Finished {
+            paired, connected, ..
+        } = next_request(&mut rig.requests).await
+        else {
+            panic!("the pairing finished");
+        };
+        assert_eq!((paired, connected), (true, false));
+        let log = rig.log.lock().unwrap();
+        let connect = format!("Connect {PHONE}");
+        assert!(!log.calls.iter().any(|call| call.starts_with("Trusted")), "{:?}", log.calls);
+        assert!(!log.calls.contains(&connect), "{:?}", log.calls);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_pair_while_one_runs_is_dropped_and_finished() {
+        let mut rig = rig_with(REPLY_TIMEOUT, |log| log.hold_pair = true).await;
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        until(&rig.log, |log| {
+            log.calls
+                .iter()
+                .any(|call| call == &format!("Pair started {PHONE}"))
+        })
+        .await;
+        rig.commands
+            .send(BluetoothCommand::Pair(HEADSET.into()))
+            .unwrap();
+        let PairingRequest::Finished { device, paired, .. } = next_request(&mut rig.requests).await
+        else {
+            panic!("the dropped pairing finished");
+        };
+        assert_eq!((device.as_str(), paired), (HEADSET, false));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -619,24 +619,29 @@ impl Core {
                     }
                 }
             }
-            PairingRequest::Finished { device, paired } => {
+            PairingRequest::Finished {
+                device,
+                paired,
+                connected,
+            } => {
                 if matches!(&self.open, Open::Pairing { device: open, .. } if *open == device) {
                     if let Open::Pairing {
                         asked, cancelled, ..
                     } = std::mem::replace(&mut self.open, Open::Idle)
                     {
-                        self.finished(asked, paired, cancelled);
+                        self.finished(asked, paired && connected, cancelled);
                     }
                 }
             }
         }
     }
 
-    /// The model's pairing returned. Its open prompt is withdrawn; a pairing that failed and
-    /// was not cancelled is told to the surface as `failed` also with no prompt open, under an
-    /// id no prompt has, so that it shows the failure.
-    fn finished(&mut self, asked: Option<Asked>, paired: bool, cancelled: bool) {
-        let reason = if paired {
+    /// The model's pairing returned, `done` when the device paired and connected. Its open
+    /// prompt is withdrawn; a pairing that did not pair, or paired and did not connect, and was
+    /// not cancelled is told to the surface as `failed` also with no prompt open, under an id
+    /// no prompt has, so that it shows the failure.
+    fn finished(&mut self, asked: Option<Asked>, done: bool, cancelled: bool) {
+        let reason = if done {
             Reason::Finished
         } else if cancelled {
             Reason::Cancelled

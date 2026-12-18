@@ -38,15 +38,20 @@ pub struct Log {
     pub start_pairable: bool,
     /// The adapter refuses to change `Pairable`.
     pub refuse_pairable: bool,
-    /// The first write of `Pairable` is held this long, noted `Pairable <on> held` before.
-    pub pairable_delay: Option<std::time::Duration>,
+    /// The first write of `Pairable` to this value is held this long, noted
+    /// `Pairable <on> held` before.
+    pub pairable_delay: Option<(bool, std::time::Duration)>,
     /// `Pair` of a device waits for `CancelPairing` instead of asking the agent.
     pub hold_pair: bool,
     /// `Pair` fails after the agent confirmed, as a device that drops the link does.
     pub fail_pair: bool,
-    /// `Pair` shows [`PASSKEY`] to type with `DisplayPasskey` this many times, once per key
-    /// typed on the device as BlueZ does, then pairs, instead of asking for a confirmation.
-    pub display: u16,
+    /// `Pair` waits this long before it asks the agent to confirm.
+    pub confirm_delay: Option<std::time::Duration>,
+    /// `Connect` fails.
+    pub fail_connect: bool,
+    /// `Pair` shows these passkeys to type with `DisplayPasskey` in turn, once per key typed
+    /// on the device as BlueZ does, then pairs, instead of asking for a confirmation.
+    pub display: Vec<u32>,
     pub cancel: Arc<tokio::sync::Notify>,
 }
 
@@ -102,7 +107,16 @@ impl FakeAdapter {
     }
     #[zbus(property)]
     async fn set_pairable(&mut self, on: bool) -> zbus::fdo::Result<()> {
-        let delay = lock(&self.log).pairable_delay.take();
+        let delay = {
+            let mut log = lock(&self.log);
+            match log.pairable_delay {
+                Some((value, delay)) if value == on => {
+                    log.pairable_delay = None;
+                    Some(delay)
+                }
+                _ => None,
+            }
+        };
         if let Some(delay) = delay {
             note(&self.log, format!("Pairable {on} held"));
             tokio::time::sleep(delay).await;
@@ -135,8 +149,12 @@ struct FakeDevice {
 
 #[zbus::interface(name = "org.bluez.Device1")]
 impl FakeDevice {
-    fn connect(&self) {
+    fn connect(&self) -> zbus::fdo::Result<()> {
         note(&self.log, format!("Connect {}", self.path));
+        if lock(&self.log).fail_connect {
+            return Err(zbus::fdo::Error::Failed("page timeout".into()));
+        }
+        Ok(())
     }
     fn disconnect(&self) {
         note(&self.log, format!("Disconnect {}", self.path));
@@ -148,9 +166,10 @@ impl FakeDevice {
     }
     /// Asks the agent to confirm [`PASSKEY`], as BlueZ does, and fails when it is refused.
     async fn pair(&self, #[zbus(connection)] connection: &Connection) -> zbus::fdo::Result<()> {
-        let (registered, hold, display, cancel) = {
+        let (registered, hold, display, wait, cancel) = {
             let log = lock(&self.log);
-            (log.registered.clone(), log.hold_pair, log.display, log.cancel.clone())
+            let shown = (log.display.clone(), log.confirm_delay);
+            (log.registered.clone(), log.hold_pair, shown.0, shown.1, log.cancel.clone())
         };
         if hold {
             note(&self.log, format!("Pair started {}", self.path));
@@ -164,16 +183,19 @@ impl FakeDevice {
         let device = ObjectPath::try_from(self.path)
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
         let proxy = Proxy::new(connection, agent, path, AGENT_IFACE).await?;
-        for entered in 0..display {
+        for (entered, passkey) in (0u16..).zip(display.iter().copied()) {
             let shown = proxy
-                .call_method("DisplayPasskey", &(&device, PASSKEY, entered))
+                .call_method("DisplayPasskey", &(&device, passkey, entered))
                 .await;
             lock(&self.log).agent_results.push(seen(&shown));
             shown.map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        if display > 0 {
+        if !display.is_empty() {
             return Ok(());
+        }
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
         }
         let result = proxy
             .call_method("RequestConfirmation", &(device, PASSKEY))

@@ -553,7 +553,7 @@ async fn a_press_in_the_bar_pairs_with_no_question() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_code_shown_again_at_each_key_keeps_its_prompt_and_the_pairing() {
-    let rig = Rig::start(WAIT, |log| log.display = 3).await;
+    let rig = Rig::start(WAIT, |log| log.display = vec![fake_bluez::PASSKEY; 3]).await;
     let (bar, mut surface) = rig.surface(BAR.unit).await;
     assert_eq!(rig.pair(&bar, PHONE).await, "ok");
     let (prompt, _held) = ask(&mut surface).await;
@@ -579,7 +579,7 @@ async fn a_code_shown_again_at_each_key_keeps_its_prompt_and_the_pairing() {
 async fn a_pairing_cancelled_while_queued_never_reaches_bluez() {
     let rig = Rig::start(WAIT, |log| {
         log.start_pairable = true;
-        log.pairable_delay = Some(Duration::from_secs(2));
+        log.pairable_delay = Some((false, Duration::from_secs(2)));
     })
     .await;
     // The model's first job, closing the adapter, holds the queue.
@@ -639,12 +639,65 @@ async fn a_no_to_the_digits_is_no_failure() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_code_to_type_is_withdrawn_as_finished_once_paired() {
-    let rig = Rig::start(WAIT, |log| log.display = 1).await;
+    let rig = Rig::start(WAIT, |log| log.display = vec![fake_bluez::PASSKEY]).await;
     let (bar, mut surface) = rig.surface(BAR.unit).await;
     assert_eq!(rig.pair(&bar, PHONE).await, "ok");
     let (prompt, _held) = ask(&mut surface).await;
     assert_eq!(prompt.kind, Kind::DisplayCode);
     withdrawn(&mut surface, prompt.id, Reason::Finished).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_that_paired_and_did_not_connect_is_withdrawn_as_failed() {
+    let rig = Rig::start(WAIT, |log| log.fail_connect = true).await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    let (digits, same) = ask(&mut surface).await;
+    same.send(true).unwrap();
+    match next(&mut surface).await {
+        Request::Withdraw(id, reason) => {
+            assert_eq!(reason, Reason::Failed);
+            assert_ne!(id, digits.id);
+        }
+        Request::Ask(..) => panic!("a prompt, expected the failure"),
+    }
+    assert!(saw(&rig.log, &format!("Connect {PHONE}")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_of_bluez_after_the_lock_is_declined_and_never_asked() {
+    let rig = Rig::start(WAIT, |log| {
+        log.confirm_delay = Some(Duration::from_millis(500));
+    })
+    .await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    until("BlueZ pairs", || saw(&rig.log, &format!("Pair {PHONE}"))).await;
+    // The pairing is cancelled before BlueZ asks for the six digits.
+    rig.lock.send_replace(Some(true));
+    until("BlueZ got the agent's answer", || {
+        !lock(&rig.log).agent_results.is_empty()
+    })
+    .await;
+    assert_eq!(lock(&rig.log).agent_results, ["org.bluez.Error.Rejected"]);
+    assert!(quiet(&mut surface).await, "nothing is asked");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_code_to_type_is_asked_once_the_old_is_withdrawn() {
+    let rig = Rig::start(WAIT, |log| {
+        log.display = vec![fake_bluez::PASSKEY, 654_321];
+    })
+    .await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    let (old, _held) = ask(&mut surface).await;
+    assert_eq!(old.code, "123456");
+    withdrawn(&mut surface, old.id, Reason::Cancelled).await;
+    let (new, _held) = ask(&mut surface).await;
+    assert_eq!((new.kind, new.code.as_str()), (Kind::DisplayCode, "654321"));
+    withdrawn(&mut surface, new.id, Reason::Finished).await;
+    assert!(!saw(&rig.log, &format!("CancelPairing {PHONE}")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
