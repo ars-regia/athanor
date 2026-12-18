@@ -234,12 +234,21 @@ impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
         }
     }
 
-    /// The session locked: hidden, every thumbnail dropped, every capture in flight refused.
     /// The session unlocked: the overview may open again.
     fn unlock(&mut self) {
         self.locked = false;
     }
 
+    /// The lock's watch is lost: no thumbnail outlives its opening from then on, and the
+    /// overview stops refusing on its own, since no unlock can reach it any more. The bus
+    /// refuses each call while its own read of `LockedHint` says locked or fails, and the
+    /// session's lock surface covers the hot corner (OV10).
+    fn unwatch(&mut self) {
+        self.watched = false;
+        self.locked = false;
+    }
+
+    /// The session locked: hidden, every thumbnail dropped, every capture in flight refused.
     fn lock(&mut self) {
         self.locked = true;
         self.opening.set(0);
@@ -1327,7 +1336,7 @@ impl Application for Overview {
                 Input::Lock(Lock::Locked) => self.lock(shell),
                 Input::Lock(Lock::Unlocked) => self.thumbs.unlock(),
                 Input::Lock(Lock::Unwatched) => {
-                    self.thumbs.watched = false;
+                    self.thumbs.unwatch();
                     if !self.shown() {
                         self.thumbs.state.on_locked();
                     }
@@ -2066,6 +2075,17 @@ mod tests {
         assert_eq!(
             switched(&map(&[("DP-1", 1)]), &map(&[("DP-1", 2)])),
             [("DP-1".to_owned(), 2)]
+        );
+    }
+
+    #[test]
+    fn a_lost_watch_leaves_the_calls_to_the_bus_read() {
+        let mut thumbs = Thumbs::<u32, u32>::new();
+        thumbs.lock();
+        thumbs.unwatch();
+        assert!(
+            thumbs.open().is_some(),
+            "a lock no watch can end does not keep the overview shut"
         );
     }
 

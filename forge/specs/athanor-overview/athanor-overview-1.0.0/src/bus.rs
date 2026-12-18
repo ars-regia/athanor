@@ -242,25 +242,37 @@ pub async fn watch_lock(locks: Sender<Lock>) {
             ));
         }
         let session = SessionProxy::builder(&system).path(path).build().await?;
-        let mut changes = session.receive_locked_hint_changed().await;
-        while let Some(change) = changes.next().await {
-            if locks
-                .send(Lock::from_hint(change.get().await?))
-                .await
-                .is_err()
-            {
-                // The surfaces stopped, and the process ends with them.
-                return Ok(());
-            }
-        }
-        Err(zbus::Error::Failure("the watch of LockedHint ended".into()))
+        let changes = session
+            .receive_locked_hint_changed()
+            .await
+            .then(|change| async move { change.get().await });
+        let now = session.locked_hint().await?;
+        forward(now, changes, &locks).await
     };
     if let Err(error) = watched.await {
-        tracing::warn!(%error, "the session's LockedHint is not watched; every hide drops the thumbnails");
+        tracing::warn!(%error, "the session's LockedHint is not watched; every hide drops the thumbnails, and only each call's own read refuses while locked");
         if locks.send(Lock::Unwatched).await.is_err() {
             tracing::debug!("the surfaces stopped before the lock's watch failed");
         }
     }
+}
+
+/// Sends what `LockedHint` means now, then at each of its `changes`, until the surfaces stop
+/// (`Ok`) or the changes end or fail (`Err`).
+async fn forward(
+    now: bool,
+    changes: impl futures_util::Stream<Item = zbus::Result<bool>>,
+    locks: &Sender<Lock>,
+) -> zbus::Result<()> {
+    let mut hints =
+        std::pin::pin!(futures_util::stream::once(async move { Ok(now) }).chain(changes));
+    while let Some(hint) = hints.next().await {
+        if locks.send(Lock::from_hint(hint?)).await.is_err() {
+            // The surfaces stopped, and the process ends with them.
+            return Ok(());
+        }
+    }
+    Err(zbus::Error::Failure("the watch of LockedHint ended".into()))
 }
 
 /// Serves `os.athanor.Overview1` and takes its name, which a second instance cannot
@@ -290,6 +302,20 @@ mod tests {
 
     fn overview(grant: Result<(), String>) -> Overview {
         queued(CALLS, grant).0
+    }
+
+    #[tokio::test]
+    async fn the_watch_sends_the_lock_state_it_starts_in_before_any_change() {
+        for (now, first) in [(true, Lock::Locked), (false, Lock::Unlocked)] {
+            let (locks, mut received) = tokio::sync::mpsc::channel(4);
+            let changes = futures_util::stream::iter([Ok(!now)]);
+            assert!(
+                forward(now, changes, &locks).await.is_err(),
+                "the changes ended"
+            );
+            assert_eq!(received.recv().await, Some(first), "{now}");
+            assert_eq!(received.recv().await, Some(Lock::from_hint(!now)));
+        }
     }
 
     #[test]
