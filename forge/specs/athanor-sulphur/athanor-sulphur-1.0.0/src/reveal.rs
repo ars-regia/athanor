@@ -7,9 +7,10 @@
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
+use std::collections::HashSet;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The system font of `doc_visual_language.md` VL6, from the image's adwaita-sans-fonts.
 const FONT: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
@@ -17,6 +18,8 @@ const FONT: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf"
 const FONT_BYTES: u64 = 8 << 20;
 /// The most characters of a context's name a plate shows.
 pub const NAME_CHARS: usize = 64;
+/// The most app ids shown changed that are logged at info, each once; past them, at debug.
+const LOGGED_IDS: usize = 256;
 /// The text's size in logical pixels, and the bounds of that size in an output's pixels.
 const TEXT: f32 = 13.0;
 const TEXT_PIXELS: (f32, f32) = (6.0, 96.0);
@@ -49,6 +52,27 @@ pub fn bounded(name: &str) -> Option<String> {
         })
         .collect();
     (!kept.is_empty()).then_some(kept)
+}
+
+/// Logs that a plate shows `app_id` as `shown`: at info the first time, for the first
+/// `LOGGED_IDS` ids, and at debug otherwise, so that a client connecting in a loop does not
+/// fill the journal.
+pub fn log_changed(app_id: &str, shown: Option<&str>) {
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let first = SEEN
+        .get_or_init(Mutex::default)
+        .lock()
+        .is_ok_and(|mut seen| newly_seen(&mut seen, app_id));
+    if first {
+        tracing::info!(?app_id, ?shown, "a security context's app id is shown changed on its plate");
+    } else {
+        tracing::debug!(?app_id, ?shown, "a security context's app id is shown changed on its plate");
+    }
+}
+
+/// Whether `app_id` is new to `seen`, which keeps at most `LOGGED_IDS`.
+fn newly_seen(seen: &mut HashSet<String>, app_id: &str) -> bool {
+    seen.len() < LOGGED_IDS && !seen.contains(app_id) && seen.insert(app_id.to_owned())
 }
 
 /// The font's bytes, read once; `None`, logged once, when they cannot be.
@@ -501,6 +525,19 @@ mod tests {
             huge.width <= WIDEST && huge.height < 400,
             "the size is bounded"
         );
+    }
+
+    /// Each id is new once, and no more than `LOGGED_IDS` are kept.
+    #[test]
+    fn a_changed_id_is_logged_once_and_the_ids_kept_are_bounded() {
+        let mut seen = HashSet::new();
+        assert!(newly_seen(&mut seen, "org.example.\u{fffd}"));
+        assert!(!newly_seen(&mut seen, "org.example.\u{fffd}"), "once");
+        for n in 1..LOGGED_IDS {
+            assert!(newly_seen(&mut seen, &n.to_string()));
+        }
+        assert!(!newly_seen(&mut seen, "past the bound"));
+        assert_eq!(seen.len(), LOGGED_IDS);
     }
 
     /// A name cut by its room ends in the mark: it never draws the plate of the shorter name it

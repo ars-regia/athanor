@@ -1329,11 +1329,13 @@ compositor and that the own compositor did not yet offer:
       icons, layer surfaces and every window's popups, but for the input method's popups, which
       only the privileged input method draws; a plate may cover an overlay layer surface such as
       the launcher's. While the key is held the pointer shows the theme's cursor in place of a
-      client's cursor surface, so that no client can draw a plate over another's. A plate stands
-      in the largest part of its window that no window above reaches, shadow and subsurfaces
-      included, so that it never names what another client shows and a window covered in part
-      still shows one. A window too small for the plate's inset shows its rim cut to what is
-      visible. A window outside a security context shows none; a confined window whose context
+      client's cursor surface, so that no client can draw a plate over another's. A plate's place
+      depends on its own window alone, inside the top left corner of its geometry: no window
+      above moves, hides or cuts it, so that no client can push a plate away from a corner where it
+      would draw a false one. A covered window's plate may therefore stand over a window above
+      it; it carries its own window's name in its rim and forges nothing, and each window above
+      shows its own plate at its own corner. A window too small for the plate's inset shows its
+      rim cut to what is visible. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
       cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
       session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),

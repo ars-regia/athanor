@@ -437,11 +437,10 @@ fn the_lock_ends_the_reveal() {
 }
 
 /// A window above whose shadow, pixels outside its geometry that its client still draws, reaches
-/// the corner of the window below does not take that window's plate away, and the plate does not
-/// stand over the shadow: it moves to the largest part of the window below that the window above
-/// does not reach.
+/// the corner of the window below does not move that window's plate: were it moved, the client
+/// could draw a false plate at the corner, through the shadow.
 #[test]
-fn the_reveal_plate_moves_off_a_shadow_above() {
+fn the_reveal_plate_stays_at_its_corner_under_a_shadow() {
     let mut run = Running::start(None);
     clear_the_fixture(&mut run);
     let below = context(&run, "org.example.Real");
@@ -467,22 +466,16 @@ fn the_reveal_plate_moves_off_a_shadow_above() {
     hold(&mut run);
     let shown = frame(&mut run);
     assert!(
-        !shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
-        "not over the shadow"
+        shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
+        "the plate at its corner, over the shadow"
     );
-    // The part to the right of the shadow, 140 by 60 pixels, is larger than the one below it,
-    // 200 by 40.
-    let corner = (AT.0 + 60 + INSET, AT.1 + INSET);
-    let room = (WIDTH - 60 - 2 * INSET, 60 - 2 * INSET);
-    let plate = crate::reveal::plate("org.example.Real", 1.0, room).expect("the image's font");
-    assert!(shows_plate(&shown, corner, &plate), "the plate, off the shadow");
     run.stop();
 }
 
-/// A plate is not drawn where a window above covers it: over the window above, it would name
-/// what that window shows. The window above shows its own.
+/// Every window's plate is drawn whatever stands above it: a covered window's plate stands over
+/// the window above, which shows its own at its own corner.
 #[test]
-fn the_reveal_draws_no_plate_a_window_above_covers() {
+fn the_reveal_draws_every_plate_whatever_stands_above() {
     let mut run = Running::start(None);
     clear_the_fixture(&mut run);
     let below = context(&run, "org.example.Real");
@@ -494,8 +487,8 @@ fn the_reveal_draws_no_plate_a_window_above_covers() {
     hold(&mut run);
     let shown = frame(&mut run);
     assert!(
-        !shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
-        "not the covered window's plate"
+        shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
+        "the covered window's plate"
     );
     assert!(
         shows_plate(&shown, (over.0 + INSET, over.1 + INSET), &plate_of("org.example.Forger")),

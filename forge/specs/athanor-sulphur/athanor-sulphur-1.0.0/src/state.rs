@@ -722,7 +722,7 @@ impl State {
             .and_then(|context| context.app_id.as_deref());
         let name = app_id.and_then(crate::reveal::bounded);
         if let Some(app_id) = app_id.filter(|id| name.as_deref() != Some(*id)) {
-            tracing::info!(?app_id, shown = ?name, "a security context's app id is shown changed on its plate");
+            crate::reveal::log_changed(app_id, name.as_deref());
         }
         Arc::new(ClientState {
             compositor_state: CompositorClientState::default(),
