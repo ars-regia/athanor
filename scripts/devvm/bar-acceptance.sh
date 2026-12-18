@@ -191,24 +191,21 @@ stage_memory() {
 # athanor-sessiond owns the session's Bluetooth agent (SD24): the bar exports none on its
 # system-bus connections, found by the unit's MainPID. The default bus policy denies a user's
 # Introspect of another connection, and no policy file opens Introspectable to every
-# destination; bluetooth.conf lets root send org.freedesktop.DBus.Properties anywhere. Each
-# connection must first answer Peer.Ping, which any zbus connection does whatever it exports,
-# so a denied call, a failed sudo or a wrong name fails here; then GetAll of Agent1 at the
-# agent's path must end in the peer's own "unknown" error, and any other answer fails.
-# dbus-send, not busctl: busctl prints an error's message, not its name.
+# destination; bluetooth.conf lets root send org.freedesktop.DBus.Properties anywhere. GetAll
+# of Agent1 at the agent's path must end in the peer's own "unknown" error, and any other
+# answer fails. dbus-send, not busctl: busctl prints an error's message, not its name.
 agent_not_exported() {
     local pid name names out
     pid=$(unit show -p MainPID --value)
     names=$(in_session "busctl --system list --unique --no-legend" | awk -v pid="$pid" '$2 == pid { print $1 }')
     [[ -n $names ]] || fail "athanor-bar (pid $pid) has no system-bus connection"
     for name in $names; do
-        out=$(guest_ssh "sudo timeout 30 dbus-send --system --print-reply --dest=$name / \
-            org.freedesktop.DBus.Peer.Ping 2>&1") || fail "Peer.Ping to athanor-bar's $name failed: $out"
         if out=$(guest_ssh "sudo timeout 30 dbus-send --system --print-reply --dest=$name \
             /os/athanor/SessionDaemon/BluezAgent org.freedesktop.DBus.Properties.GetAll \
             string:org.bluez.Agent1 2>&1"); then
             fail "athanor-bar exports org.bluez.Agent1 at /os/athanor/SessionDaemon/BluezAgent on $name"
         fi
+        # Only the bar's connection answers Unknown*: a denial is AccessDenied, the bus answers ServiceUnknown or NameHasNoOwner, a timeout prints nothing.
         grep -qE '^Error org\.freedesktop\.DBus\.Error\.Unknown(Object|Interface|Method):' <<< "$out" ||
             fail "GetAll of Agent1 on athanor-bar's $name did not answer unknown: $out"
     done
