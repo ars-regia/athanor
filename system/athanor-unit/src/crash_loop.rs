@@ -10,7 +10,6 @@
 
 use std::fs;
 use std::io;
-use std::io::Write;
 use std::path::Path;
 
 pub const FAILURE_WINDOW_SECONDS: i64 = 600;
@@ -90,19 +89,7 @@ fn write_record(path: &Path, stamps: &[i64], running: bool) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    write_atomically(path, &text)
-}
-
-/// Write to a hidden sibling, sync, rename: a reader sees the old record or the new one.
-fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
-    let temporary = path.with_file_name(format!(".{}.athanor-tmp", name.to_string_lossy()));
-    let mut file = fs::File::create(&temporary)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(&temporary, path)
+    crate::atomic::write_atomically(path, &text)
 }
 
 #[cfg(test)]

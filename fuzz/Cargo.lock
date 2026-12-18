@@ -364,6 +364,7 @@ dependencies = [
 name = "athanor-layout"
 version = "1.0.0"
 dependencies = [
+ "athanor-unit",
  "toml",
  "tracing",
 ]

@@ -11,6 +11,7 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 # feature, come with the next step of #1587; no gtk4 in the tree (`rig.sh no-gtk`). GLib's main
 # context reads the compositor client's queue.
 [dependencies]
+athanor-layout = { path = "../../../../system/athanor-layout" }
 athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 glib = { workspace = true }
