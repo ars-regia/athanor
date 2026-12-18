@@ -1,5 +1,6 @@
 src/pages/about.rs
 src/pages/accessibility.rs
+src/pages/desktop.rs
 src/pages/keyboard.rs
 src/pages/mod.rs
 src/pages/mouse.rs

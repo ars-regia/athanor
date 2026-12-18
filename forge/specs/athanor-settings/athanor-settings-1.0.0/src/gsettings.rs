@@ -269,3 +269,70 @@ mod tests {
         ));
     }
 }
+
+/// Private stores for the tests of the pages: GSettings on a keyfile of the test's own, with
+/// the schemas the test gives compiled beside it, so that nothing of the session's dconf is read
+/// or written.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    /// A directory of one test, removed with it.
+    pub struct Private {
+        dir: PathBuf,
+        root: String,
+    }
+
+    impl Drop for Private {
+        fn drop(&mut self) {
+            let _removed = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The directory, with the keyfile at `keyfile`, the schema files and whatever else the
+    /// test puts there.
+    pub fn private(name: &str, schemas: &[(&str, &str)], root: &str) -> Private {
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-settings-{name}-{}",
+            std::process::id()
+        ));
+        let _stale = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for (file, text) in schemas {
+            std::fs::write(dir.join(file), text).expect("a schema");
+        }
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg("--strict")
+            .arg(&dir)
+            .status()
+            .expect("glib-compile-schemas");
+        assert!(status.success(), "the schemas compile: {status}");
+        Private {
+            dir,
+            root: root.to_owned(),
+        }
+    }
+
+    impl Private {
+        pub fn dir(&self) -> &Path {
+            &self.dir
+        }
+
+        /// A store on the keyfile, which writes the keys beneath the root given alone.
+        pub fn store(&self) -> Store {
+            Store {
+                source: Some(
+                    gio::SettingsSchemaSource::from_directory(&self.dir, None, false)
+                        .expect("source"),
+                ),
+                backend: Some(gio::keyfile_settings_backend_new(
+                    self.dir.join("keyfile").to_str().expect("a UTF-8 path"),
+                    &self.root,
+                    None,
+                )),
+            }
+        }
+    }
+}

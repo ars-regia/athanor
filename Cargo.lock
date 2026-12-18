@@ -845,6 +845,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-controls",
  "athanor-i18n",
+ "athanor-layout",
  "athanor-sal",
  "athanor-services",
  "athanor-settings-core",
