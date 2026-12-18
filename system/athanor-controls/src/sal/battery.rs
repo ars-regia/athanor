@@ -108,6 +108,10 @@ pub struct Page {
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
+    /// A charge limit sent and not yet answered, with the model's failures and limit when it
+    /// was sent: polkit's prompt can keep it for minutes, and meanwhile a state that brings
+    /// only a new charge leaves the switch where the person put it.
+    limit_sent: Option<(u64, Option<bool>)>,
     ids: Option<Ids>,
 }
 
@@ -117,6 +121,7 @@ impl Page {
             service: Service::get(services),
             seen: (0, 0),
             noted: false,
+            limit_sent: None,
             ids: None,
         }
     }
@@ -261,6 +266,13 @@ impl Page {
                 true
             }
             Event::Toggled(id) if id == ids.limit => {
+                let enabled = self
+                    .service
+                    .state
+                    .borrow()
+                    .charge_limit
+                    .map(|limit| limit.enabled);
+                self.limit_sent = Some((self.service.failures.get(), enabled));
                 self.service
                     .send(BatteryCommand::SetChargeLimit(ui.is_active(id)));
                 true
@@ -321,8 +333,16 @@ impl Page {
                 ids.limit,
                 &tr_with("Limit charge to {percent}", "percent", &end),
             );
+            // The model answers a sent limit by the limit or by a failure, a refusal included.
+            if self.limit_sent.is_some_and(|(failures, enabled)| {
+                self.service.failures.get() != failures || Some(limit.enabled) != enabled
+            }) {
+                self.limit_sent = None;
+            }
             // Set both ways, so a refused change goes back to the state that stands.
-            ui.set_active(ids.limit, limit.enabled);
+            if self.limit_sent.is_none() {
+                ui.set_active(ids.limit, limit.enabled);
+            }
         }
 
         ui.set_visible(ids.profiles_section, status.profiles.is_some());
@@ -363,6 +383,7 @@ mod tests {
             service,
             seen: (0, 0),
             noted: false,
+            limit_sent: None,
             ids: None,
         };
         (page, received)
@@ -494,6 +515,60 @@ mod tests {
         assert!(ui.is_active(page.ids.as_ref().map_or(saver, |ids| ids.profiles[1].1)));
         page.closed(&mut ui);
         assert!(!ui.is_visible(note));
+    }
+
+    #[test]
+    fn a_sent_limit_keeps_its_switch_until_the_model_answers() {
+        let (mut page, mut received) = page();
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &Look::plain());
+        let limited = |enabled, percent| BatteryState {
+            battery: Some(Battery {
+                percent,
+                charge: Charge::Discharging,
+                seconds: None,
+            }),
+            charge_limit: Some(ChargeLimit {
+                enabled,
+                start: 75,
+                end: 80,
+            }),
+            ..laptop()
+        };
+        publish(&page, limited(false, 72.0));
+        page.turn(&mut ui);
+        let limit = page.ids.as_ref().map(|ids| ids.limit).expect("built");
+
+        let event = ui.activate(limit).expect("the switch turns on");
+        assert!(page.event(&mut ui, &event));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(BatteryCommand::SetChargeLimit(true))
+        ));
+        // The charge moves while polkit asks: the switch stays on.
+        publish(&page, limited(false, 71.0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "a new charge is not an answer");
+        // The limit lands.
+        publish(&page, limited(true, 71.0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit));
+
+        // Turned off and refused: back on, and then it follows the model again.
+        let event = ui.activate(limit).expect("the switch turns off");
+        assert!(page.event(&mut ui, &event));
+        publish(
+            &page,
+            BatteryState {
+                refused: 1,
+                ..limited(true, 70.0)
+            },
+        );
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "the refusal answers");
+        publish(&page, limited(false, 70.0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "a limit changed elsewhere shows");
     }
 
     #[test]
