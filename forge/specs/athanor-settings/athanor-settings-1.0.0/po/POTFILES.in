@@ -3,6 +3,7 @@ src/pages/accessibility.rs
 src/pages/keyboard.rs
 src/pages/mod.rs
 src/pages/mouse.rs
+src/pages/sound.rs
 src/window.rs
 ../../../../system/athanor-settings-core/src/registry.rs
 ../../../../system/athanor-settings-core/src/shortcuts.rs

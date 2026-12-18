@@ -277,6 +277,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr "schermo;monitor;display;risoluzione;frequenza di aggiornamento;scala;rotazione;luce notturna;luminosità;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
+#: src/pages/sound.rs:320
 msgid "Sound"
 msgstr "Audio"
 
@@ -867,7 +868,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:97
+#: src/pages/mod.rs:98
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1041,6 +1042,30 @@ msgstr "Ignora il touchpad mentre si premono tasti"
 msgid "The input settings cannot be read: {}"
 msgstr "Le impostazioni di input non si possono leggere: {}"
 
+#: src/pages/sound.rs:170
+msgid "Devices"
+msgstr "Dispositivi"
+
+#: src/pages/sound.rs:177
+msgid "Balance"
+msgstr "Bilanciamento"
+
+#: src/pages/sound.rs:196
+msgid "Profile"
+msgstr "Profilo"
+
+#: src/pages/sound.rs:209 src/pages/sound.rs:212
+msgid "Event sounds"
+msgstr "Suoni degli eventi"
+
+#: src/pages/sound.rs:213
+msgid "Play a sound for alerts and other events"
+msgstr "Riproduci un suono per gli avvisi e gli altri eventi"
+
+#: src/pages/sound.rs:231
+msgid "Sound theme"
+msgstr "Tema dei suoni"
+
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"
 msgstr "Impostazioni"
@@ -1064,6 +1089,28 @@ msgstr "Questo dispositivo"
 #: src/window.rs:401
 msgid "Groups"
 msgstr "Gruppi"
+
+#~ msgid "Blank screen after"
+#~ msgstr "Spegni lo schermo dopo"
+
+#~ msgid "The screen locks when it blanks"
+#~ msgstr "Lo schermo si blocca quando si spegne"
+
+#~ msgid "Suspend after, on battery"
+#~ msgstr "Sospendi dopo, a batteria"
+
+#~ msgid "Suspend after, plugged in"
+#~ msgstr "Sospendi dopo, collegato alla corrente"
+
+#~ msgid "Never"
+#~ msgstr "Mai"
+
+#~ msgid "1 minute"
+#~ msgstr "1 minuto"
+
+#, rust-format
+#~ msgid "{} minutes"
+#~ msgstr "{} minuti"
 
 #~ msgid "The last update was refused by the policy"
 #~ msgstr "L'ultimo aggiornamento è stato rifiutato dalla politica"

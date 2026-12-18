@@ -276,6 +276,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr "display;monitor;screen;resolution;refresh rate;scale;rotation;night light;brightness;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
+#: src/pages/sound.rs:320
 msgid "Sound"
 msgstr "Sound"
 
@@ -866,7 +867,7 @@ msgstr "{} can be reassigned, not removed"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "The keyboard settings cannot be read: {}"
 
-#: src/pages/mod.rs:97
+#: src/pages/mod.rs:98
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Not saved: {}"
@@ -1040,6 +1041,30 @@ msgstr "Ignore the touchpad while keys are pressed"
 msgid "The input settings cannot be read: {}"
 msgstr "The input settings cannot be read: {}"
 
+#: src/pages/sound.rs:170
+msgid "Devices"
+msgstr "Devices"
+
+#: src/pages/sound.rs:177
+msgid "Balance"
+msgstr "Balance"
+
+#: src/pages/sound.rs:196
+msgid "Profile"
+msgstr "Profile"
+
+#: src/pages/sound.rs:209 src/pages/sound.rs:212
+msgid "Event sounds"
+msgstr "Event sounds"
+
+#: src/pages/sound.rs:213
+msgid "Play a sound for alerts and other events"
+msgstr "Play a sound for alerts and other events"
+
+#: src/pages/sound.rs:231
+msgid "Sound theme"
+msgstr "Sound theme"
+
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"
 msgstr "Settings"
@@ -1063,6 +1088,28 @@ msgstr "This device"
 #: src/window.rs:401
 msgid "Groups"
 msgstr "Groups"
+
+#~ msgid "Blank screen after"
+#~ msgstr "Blank screen after"
+
+#~ msgid "The screen locks when it blanks"
+#~ msgstr "The screen locks when it blanks"
+
+#~ msgid "Suspend after, on battery"
+#~ msgstr "Suspend after, on battery"
+
+#~ msgid "Suspend after, plugged in"
+#~ msgstr "Suspend after, plugged in"
+
+#~ msgid "Never"
+#~ msgstr "Never"
+
+#~ msgid "1 minute"
+#~ msgstr "1 minute"
+
+#, rust-format
+#~ msgid "{} minutes"
+#~ msgstr "{} minutes"
 
 #~ msgid "The last update was refused by the policy"
 #~ msgstr "The last update was refused by the policy"

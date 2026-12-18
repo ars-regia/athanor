@@ -42,6 +42,7 @@ const A11Y_KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.athanor.desktop.background";
 const IDLE: &str = "org.athanor.desktop.idle";
+const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
 
 /// The delays of slow and bounce keys, in milliseconds (doc_accessibility.md AX11): Athanor's
 /// bound, since GNOME's schema has none, and the one the compositor refuses a value outside.
@@ -58,7 +59,7 @@ const fn entry(page: &'static str, schema: &'static str, key: &'static str, kind
 
 /// Every key Settings may write, one slice per page: a page that writes adds its slice and one
 /// line here, so that two pages never change the same lines.
-pub const TABLE: &[&[Entry]] = &[ACCESSIBILITY, DESKTOP, WALLPAPER, POWER];
+pub const TABLE: &[&[Entry]] = &[ACCESSIBILITY, DESKTOP, WALLPAPER, POWER, SOUND];
 
 /// Accessibility: the GSettings keys of doc_accessibility.md AX2 whose schema is installed.
 const ACCESSIBILITY: &[Entry] = &[
@@ -158,6 +159,12 @@ const POWER: &[Entry] = &[
     entry("power", IDLE, "blank-after", Type::UInt(0, 7200)),
     entry("power", IDLE, "suspend-after-battery", Type::UInt(0, 14400)),
     entry("power", IDLE, "suspend-after-ac", Type::UInt(0, 14400)),
+];
+
+/// Sound (SE10): the event sounds, and the sound theme NC7 plays them from.
+const SOUND: &[Entry] = &[
+    entry("sound", SOUND_SCHEMA, "event-sounds", Type::Bool),
+    entry("sound", SOUND_SCHEMA, "theme-name", Type::Str),
 ];
 
 /// Every entry of the table, page by page.
@@ -326,6 +333,21 @@ mod tests {
         ];
         ax2.sort_unstable();
         assert_eq!(keys, ax2);
+    }
+
+    #[test]
+    fn the_sound_page_writes_the_event_sounds_and_their_theme_alone() {
+        assert_eq!(
+            keys_of("sound"),
+            [
+                "org.gnome.desktop.sound event-sounds",
+                "org.gnome.desktop.sound theme-name"
+            ]
+        );
+        assert!(
+            handle::<bool>("sound", SOUND_SCHEMA, "allow-volume-above-100-percent").is_none(),
+            "no Athanor code reads it (SE10's row is absent)"
+        );
     }
 
     #[test]
