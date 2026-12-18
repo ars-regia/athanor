@@ -18,8 +18,11 @@ use crate::row;
 
 pub(crate) mod about;
 pub mod accessibility;
+pub mod appearance;
+pub mod desktop;
 pub mod keyboard;
 pub mod mouse;
+pub mod wallpaper;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
 /// the window redraws or refreshes the active page on the next turn.
@@ -230,12 +233,24 @@ pub const PAGES: &[PageDef] = &[
         new: accessibility::new,
     },
     PageDef {
+        id: "appearance",
+        new: appearance::new,
+    },
+    PageDef {
+        id: "desktop",
+        new: desktop::new,
+    },
+    PageDef {
         id: "keyboard",
         new: keyboard::new,
     },
     PageDef {
         id: "mouse",
         new: mouse::new,
+    },
+    PageDef {
+        id: "wallpaper",
+        new: wallpaper::new,
     },
     PageDef {
         id: "about",
@@ -315,6 +330,96 @@ pub(crate) mod test_harness {
                 dirty: &self.dirty,
             };
             page.event(&ctx, &mut self.ui, event);
+        }
+
+        /// Every widget, level by level from the root.
+        fn widgets(&self) -> Vec<WidgetId> {
+            let mut all = vec![Ui::ROOT];
+            let mut at = 0;
+            while let Some(&id) = all.get(at) {
+                all.extend(&self.ui.widget(id).children);
+                at += 1;
+            }
+            all
+        }
+
+        /// The switch named `title`.
+        pub fn switch(&self, title: &str) -> WidgetId {
+            self.widgets()
+                .into_iter()
+                .find(|&id| matches!(&self.ui.widget(id).kind, Kind::Switch { label, .. } if label == title))
+                .unwrap_or_else(|| panic!("no switch {title:?}"))
+        }
+
+        /// The drop-down named `name`.
+        pub fn drop_down(&self, name: &str) -> WidgetId {
+            self.widgets()
+                .into_iter()
+                .find(|&id| matches!(&self.ui.widget(id).kind, Kind::DropDown(drop) if drop.name() == name))
+                .unwrap_or_else(|| panic!("no drop-down {name:?}"))
+        }
+
+        /// The names of the drop-downs.
+        pub fn drop_downs(&self) -> Vec<String> {
+            self.widgets()
+                .into_iter()
+                .filter_map(|id| match &self.ui.widget(id).kind {
+                    Kind::DropDown(drop) => Some(drop.name().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The texts of the labels.
+        pub fn labels(&self) -> Vec<String> {
+            self.widgets()
+                .into_iter()
+                .filter_map(|id| match &self.ui.widget(id).kind {
+                    Kind::Label(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// Draws the page again when it asked, as the window's turn does.
+        fn redraw_if_dirty(&mut self, page: &mut dyn Page) {
+            if self.dirty.take() {
+                self.draw(page);
+            }
+        }
+
+        /// Sets the switch `title` to `on` as a click does, and hands the page its event.
+        pub fn toggle(&mut self, page: &mut dyn Page, title: &str, on: bool) {
+            let id = self.switch(title);
+            let event = self.ui.set_active(id, on).expect("the switch changed");
+            self.event(page, &event);
+            self.redraw_if_dirty(page);
+        }
+
+        /// Selects the tile of a grid or list labelled `label`, as a click does.
+        pub fn select(&mut self, page: &mut dyn Page, label: &str) {
+            let id = self
+                .widgets()
+                .into_iter()
+                .find(|&id| matches!(&self.ui.widget(id).kind, Kind::ListRow(text) if text == label))
+                .unwrap_or_else(|| panic!("no tile {label:?}"));
+            // A click on the selected tile raises the event as well.
+            let event = self.ui.select_row(id).unwrap_or(Event::Selected(id));
+            self.event(page, &event);
+            self.redraw_if_dirty(page);
+        }
+
+        /// Chooses item `at` of the drop-down `name` as its menu does.
+        pub fn choose(&mut self, page: &mut dyn Page, name: &str, at: usize) {
+            let id = self.drop_down(name);
+            let Kind::DropDown(drop) = &self.ui.widget(id).kind else {
+                unreachable!("a drop-down")
+            };
+            let items: Vec<String> = drop.items().to_vec();
+            let items: Vec<&str> = items.iter().map(String::as_str).collect();
+            self.ui.set_drop_down(id, &items, at);
+            self.event(page, &Event::Changed(id));
+            self.redraw_if_dirty(page);
         }
 
         pub fn turn(&mut self, page: &mut dyn Page) -> Turn {
