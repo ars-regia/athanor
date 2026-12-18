@@ -132,17 +132,17 @@ msgstr ""
 msgid "Screen brightness"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:304
+#: ../../../../system/athanor-controls/src/sal/battery.rs:306
 #, rust-format
 msgid "Maximum capacity: {percent}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:312
+#: ../../../../system/athanor-controls/src/sal/battery.rs:314
 #, rust-format
 msgid "Charge cycles: {count}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:320
+#: ../../../../system/athanor-controls/src/sal/battery.rs:322
 #, rust-format
 msgid "Limit charge to {percent}"
 msgstr ""
@@ -285,7 +285,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:320
+#: src/pages/sound.rs:321
 msgid "Sound"
 msgstr ""
 
@@ -1085,23 +1085,29 @@ msgstr ""
 msgid "Devices"
 msgstr ""
 
-#: src/pages/sound.rs:177
-msgid "Balance"
+#: src/pages/sound.rs:178
+#, rust-format
+msgid "Balance of {}"
 msgstr ""
 
-#: src/pages/sound.rs:196
-msgid "Profile"
+#: src/pages/sound.rs:179
+msgid "From the left to the right channel"
 msgstr ""
 
-#: src/pages/sound.rs:209 src/pages/sound.rs:212
+#: src/pages/sound.rs:197
+#, rust-format
+msgid "Profile of {}"
+msgstr ""
+
+#: src/pages/sound.rs:210 src/pages/sound.rs:213
 msgid "Event sounds"
 msgstr ""
 
-#: src/pages/sound.rs:213
+#: src/pages/sound.rs:214
 msgid "Play a sound for alerts and other events"
 msgstr ""
 
-#: src/pages/sound.rs:231
+#: src/pages/sound.rs:232
 msgid "Sound theme"
 msgstr ""
 

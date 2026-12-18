@@ -124,17 +124,17 @@ msgstr "Modalità di alimentazione"
 msgid "Screen brightness"
 msgstr "Luminosità dello schermo"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:304
+#: ../../../../system/athanor-controls/src/sal/battery.rs:306
 #, rust-format
 msgid "Maximum capacity: {percent}"
 msgstr "Capacità massima: {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:312
+#: ../../../../system/athanor-controls/src/sal/battery.rs:314
 #, rust-format
 msgid "Charge cycles: {count}"
 msgstr "Cicli di carica: {count}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:320
+#: ../../../../system/athanor-controls/src/sal/battery.rs:322
 #, rust-format
 msgid "Limit charge to {percent}"
 msgstr "Ricarica fino a {percent}"
@@ -277,7 +277,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr "schermo;monitor;display;risoluzione;frequenza di aggiornamento;scala;rotazione;luce notturna;luminosità;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:320
+#: src/pages/sound.rs:321
 msgid "Sound"
 msgstr "Audio"
 
@@ -1077,23 +1077,29 @@ msgstr "{} minuti"
 msgid "Devices"
 msgstr "Dispositivi"
 
-#: src/pages/sound.rs:177
-msgid "Balance"
-msgstr "Bilanciamento"
+#: src/pages/sound.rs:178
+#, rust-format
+msgid "Balance of {}"
+msgstr "Bilanciamento di {}"
 
-#: src/pages/sound.rs:196
-msgid "Profile"
-msgstr "Profilo"
+#: src/pages/sound.rs:179
+msgid "From the left to the right channel"
+msgstr "Dal canale sinistro al destro"
 
-#: src/pages/sound.rs:209 src/pages/sound.rs:212
+#: src/pages/sound.rs:197
+#, rust-format
+msgid "Profile of {}"
+msgstr "Profilo di {}"
+
+#: src/pages/sound.rs:210 src/pages/sound.rs:213
 msgid "Event sounds"
 msgstr "Suoni degli eventi"
 
-#: src/pages/sound.rs:213
+#: src/pages/sound.rs:214
 msgid "Play a sound for alerts and other events"
 msgstr "Riproduci un suono per gli avvisi e gli altri eventi"
 
-#: src/pages/sound.rs:231
+#: src/pages/sound.rs:232
 msgid "Sound theme"
 msgstr "Tema dei suoni"
 

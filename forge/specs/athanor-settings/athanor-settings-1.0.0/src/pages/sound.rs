@@ -174,8 +174,9 @@ impl Sound {
                 ui,
                 group,
                 ctx.look,
-                &tr("Balance"),
-                Some(&device.label),
+                // Named with the device, so two devices' sliders read apart.
+                &tr("Balance of {}").replacen("{}", &device.label, 1),
+                Some(&tr("From the left to the right channel")),
                 -100.0,
                 100.0,
                 BALANCE_STEP,
@@ -193,8 +194,8 @@ impl Sound {
                 .collect();
             let row = RowSpec {
                 control: Control::Profile(at),
-                title: &tr("Profile"),
-                note: card.devices.clone(),
+                title: &tr("Profile of {}").replacen("{}", &card.devices, 1),
+                note: String::new(),
             };
             self.bound
                 .drop_down(ui, group, ctx.look, row, &items, card.active);
@@ -372,30 +373,41 @@ impl Page for Sound {
         let Some(audio) = self.audio.get_mut() else {
             return Turn::Unchanged;
         };
+        // Only a new state, or a refusal, of the model moves the rows: between two, a slider
+        // the person moved stays where it is.
         let shared = audio.turn(ui);
         let Some(services) = ctx.services else {
             return shared;
         };
-        if shared == Turn::Rebuild {
+        if shared != Turn::Updated {
             return shared;
         }
         let state = services.audio.0.borrow();
         if Rows::of(&state) != self.rows {
             return Turn::Rebuild;
         }
-        let mut moved = false;
         let balances = Rows::balances(&state, &self.rows.devices);
         for (at, balance) in balances.into_iter().enumerate() {
             if let (Some(id), Some(balance)) = (self.bound.widget(Control::Balance(at)), balance) {
                 // As the sound server gives it, as the shared page shows a volume.
-                moved |= ui.set_exact_value(id, balance).is_some();
+                let _moved = ui.set_exact_value(id, balance);
             }
         }
-        if moved {
-            Turn::Updated
-        } else {
-            shared
+        // A refused profile leaves the card's active one, which the drop-down shows again.
+        for (at, card) in self.rows.cards.iter().enumerate() {
+            let Some(id) = self.bound.widget(Control::Profile(at)) else {
+                continue;
+            };
+            if ui.chosen(id) != Some(card.active) {
+                let items: Vec<&str> = card
+                    .profiles
+                    .iter()
+                    .map(|(_, label)| label.as_str())
+                    .collect();
+                let _reset = ui.set_drop_down(id, &items, card.active);
+            }
         }
+        Turn::Updated
     }
 
     fn leave(&mut self) {
@@ -606,6 +618,11 @@ mod tests {
                 .bound
                 .widget(Control::Profile(0))
                 .expect("the card's profile");
+            assert!(
+                matches!(&harness.ui.widget(profile).kind,
+                    Kind::DropDown(drop) if drop.name() == "Profile of SPEAKERS, MIC"),
+                "named with the devices it carries"
+            );
             harness
                 .ui
                 .set_drop_down(profile, &["Analog stereo", "Off"], 1);
@@ -622,6 +639,25 @@ mod tests {
                 "one command each"
             );
             assert_eq!(written(&keyfile), "", "a device row writes no key");
+            assert_eq!(
+                harness.turn(&mut page),
+                Turn::Unchanged,
+                "before the server answers"
+            );
+            assert_eq!(
+                harness.ui.value(balance),
+                Some(-30.0),
+                "the moved slider stays"
+            );
+
+            // The server refuses the profile: the drop-down shows the active one again.
+            models.audio.send_replace(AudioState {
+                refused: 1,
+                ..state()
+            });
+            settle(context);
+            assert_eq!(harness.turn(&mut page), Turn::Updated);
+            assert_eq!(harness.ui.chosen(profile), Some(0));
 
             // The model moves the balance: the slider follows in place; a card goes: drawn again.
             let mut moved = state();
