@@ -254,6 +254,34 @@ mod tests {
     }
 
     #[test]
+    fn a_string_map_is_written_and_read_back_through_its_handle() {
+        use std::collections::BTreeMap;
+        let schema = r#"<schemalist><schema id="org.athanor.desktop.background" path="/org/athanor/desktop/background/">
+<key name="per-output" type="a{ss}"><default>{}</default><summary>s</summary></key>
+</schema></schemalist>"#;
+        let private = testing::private(
+            "string-map",
+            &[("org.athanor.desktop.background.gschema.xml", schema)],
+            "/",
+        );
+        let store = private.store();
+        let per_output = handle::<BTreeMap<String, String>>(
+            "wallpaper",
+            "org.athanor.desktop.background",
+            "per-output",
+        )
+        .expect("in the table");
+        assert_eq!(store.read(&per_output), Ok(BTreeMap::new()), "the default");
+        let map = BTreeMap::from([
+            ("DP-1".to_owned(), "hearth".to_owned()),
+            ("HDMI-A-1".to_owned(), "/usr/share/backgrounds/a.png".to_owned()),
+        ]);
+        store.write(&per_output, map.clone()).expect("written");
+        assert_eq!(store.read(&per_output), Ok(map.clone()));
+        assert_eq!(private.store().read(&per_output), Ok(map), "from the keyfile");
+    }
+
+    #[test]
     fn a_schema_that_is_not_installed_is_refused_not_aborted_on() {
         let (store, _, _dir) = store("absent");
         let picture = handle::<String>("wallpaper", "org.athanor.desktop.background", "picture")

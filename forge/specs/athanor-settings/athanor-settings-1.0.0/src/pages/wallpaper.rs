@@ -122,6 +122,9 @@ fn images(root: &Path) -> Vec<PathBuf> {
 }
 
 impl Wallpaper {
+    // shortcut: every PNG is decoded whole (Sal bounds it to 1024 px and 4 MiB, and does not
+    // scale it down) on the draw's thread, up to MAX_IMAGES times; move it off the draw and
+    // scale it when Sal offers a scaled decode.
     fn list(&self, dark: bool) -> Vec<Item> {
         let scheme = if dark { "dark" } else { "light" };
         let hearth = self
@@ -143,22 +146,38 @@ impl Wallpaper {
         items
     }
 
-    /// Writes `value` as the one picture of every output.
+    /// Writes `value` as the one picture of every output. `same-on-all` goes first, so that a
+    /// picture that cannot be written leaves the choice as it was: it is put back then.
     fn write(&self, value: &str) -> Result<(), String> {
         let picture = handle::<String>(PAGE, BACKGROUND, "picture")
             .ok_or_else(|| "picture is not in the table".to_owned())?;
         let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all")
             .ok_or_else(|| "same-on-all is not in the table".to_owned())?;
-        self.store
-            .write(&picture, value.to_owned())
-            .map_err(|error| error.to_string())?;
+        let before = self.store.read(&same);
         // `per-output` is ignored while this is true, so the picture shows on every output.
-        if self.store.read(&same) != Ok(true) {
+        if before != Ok(true) {
             self.store
                 .write(&same, true)
                 .map_err(|error| error.to_string())?;
         }
+        if let Err(error) = self.store.write(&picture, value.to_owned()) {
+            if let Ok(was) = before {
+                if let Err(undo) = self.store.write(&same, was) {
+                    tracing::error!(%undo, "cannot put same-on-all back");
+                }
+            }
+            return Err(error.to_string());
+        }
         Ok(())
+    }
+
+    /// Whether `value` is the picture shown on every output already.
+    fn is_current(&self, value: &str) -> bool {
+        let picture = handle::<String>(PAGE, BACKGROUND, "picture")
+            .and_then(|picture| self.store.read(&picture).ok());
+        let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all")
+            .and_then(|same| self.store.read(&same).ok());
+        picture.as_deref() == Some(value) && same == Some(true)
     }
 }
 
@@ -212,9 +231,7 @@ impl Page for Wallpaper {
         else {
             return;
         };
-        let current = handle::<String>(PAGE, BACKGROUND, "picture")
-            .and_then(|picture| self.store.read(&picture).ok());
-        if current.as_deref() == Some(value.as_str()) {
+        if self.is_current(&value) {
             return;
         }
         match self.write(&value) {
@@ -305,5 +322,54 @@ mod tests {
             !text.contains("same-on-all"),
             "already true: not written: {text}"
         );
+    }
+
+    #[test]
+    fn the_picture_already_set_is_written_again_when_the_choice_was_per_output() {
+        let (root, private) = tree("wallpaper-same");
+        let path = root.join("fedora/flight_dark.webp");
+        let seed = private.store();
+        let picture = handle::<String>(PAGE, BACKGROUND, "picture").expect("in the table");
+        let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all").expect("in the table");
+        seed.write(&picture, path.to_str().expect("UTF-8").to_owned())
+            .expect("seed");
+        seed.write(&same, false).expect("seed");
+        let mut page = on(root, private.store());
+        let mut harness = Harness::new();
+        harness.draw(page.as_mut());
+        harness.select(page.as_mut(), "Flight dark");
+        assert_eq!(private.store().read(&same), Ok(true));
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_written_leaves_the_choice_as_it_was() {
+        // A schema whose picture is an object path: the string is rejected after the choice
+        // was already set to "the same on all".
+        let narrow = SCHEMA.replace(
+            "<key name=\"picture\" type=\"s\"><default>'hearth'</default>",
+            "<key name=\"picture\" type=\"o\"><default>'/'</default>",
+        );
+        assert_ne!(narrow, SCHEMA, "the schema was changed");
+        let private = testing::private(
+            "wallpaper-locked",
+            &[("org.athanor.desktop.background.gschema.xml", &narrow)],
+            "/",
+        );
+        let root = private.dir().join("backgrounds");
+        fs::create_dir_all(root.join("fedora")).expect("mkdir");
+        fs::write(root.join("fedora/flight_dark.webp"), b"a picture").expect("a file");
+        let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all").expect("in the table");
+        private.store().write(&same, false).expect("seed");
+        let mut page = on(root, private.store());
+        let mut harness = Harness::new();
+        harness.draw(page.as_mut());
+        harness.select(page.as_mut(), "Flight dark");
+        harness.draw(page.as_mut());
+        let labels = harness.labels();
+        assert!(
+            labels.iter().any(|text| text.starts_with("Not saved: ")),
+            "{labels:?}"
+        );
+        assert_eq!(private.store().read(&same), Ok(false), "put back");
     }
 }

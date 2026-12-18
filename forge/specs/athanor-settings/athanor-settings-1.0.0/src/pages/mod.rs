@@ -403,7 +403,8 @@ pub(crate) mod test_harness {
                 .into_iter()
                 .find(|&id| matches!(&self.ui.widget(id).kind, Kind::ListRow(text) if text == label))
                 .unwrap_or_else(|| panic!("no tile {label:?}"));
-            let event = self.ui.select_row(id).expect("the selection changed");
+            // A click on the selected tile raises the event as well.
+            let event = self.ui.select_row(id).unwrap_or(Event::Selected(id));
             self.event(page, &event);
             self.redraw_if_dirty(page);
         }

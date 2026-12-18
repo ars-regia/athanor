@@ -33,6 +33,8 @@ struct Session {
     /// The real user's database, where the user's dconf writes (`$XDG_CONFIG_HOME/dconf/user`),
     /// as [`real`] found it before the run.
     real: Real,
+    /// The run's directory: the schemas, the home and the backgrounds, removed with the session.
+    dir: PathBuf,
 }
 
 /// Whether a database's directory exists, and the database's modification time: what a write
@@ -57,6 +59,8 @@ impl Drop for Session {
         // Test teardown: a daemon that already exited is fine.
         self.bus.kill().ok();
         self.bus.wait().ok();
+        // On every path, a failed assertion's included.
+        std::fs::remove_dir_all(&self.dir).ok();
         // On every path, a failed assertion's included: a write that leaked is reported.
         let now = real(self.real.0.clone());
         if now != self.real {
@@ -169,7 +173,7 @@ fn private_session() -> Session {
         "the private bus, never the session's: {address:?}"
     );
     std::env::set_var("DBUS_SESSION_BUS_ADDRESS", address);
-    Session { bus, real }
+    Session { bus, real, dir }
 }
 
 /// What the page is lent, as the window lends it.
@@ -311,7 +315,7 @@ fn tile(ui: &Ui, name: &str) -> WidgetId {
 
 #[test]
 fn the_pages_write_the_keys_of_se13_and_no_others() {
-    let _session = private_session();
+    let session = private_session();
     let window = Window {
         look: athanor_settings::look::look(&Appearance::default()),
         registry: Registry::new(),
@@ -362,7 +366,7 @@ fn the_pages_write_the_keys_of_se13_and_no_others() {
     assert_eq!(Appearance::read().accent, athanor_style::appearance::Accent::Teal);
 
     // Wallpaper: the picture, for every output.
-    let root = std::env::temp_dir().join(format!("athanor-settings-backgrounds-{}", std::process::id()));
+    let root = session.dir.join("backgrounds");
     std::fs::create_dir_all(root.join("fedora")).expect("mkdir");
     for name in ["flight_dark.webp", "mermaid_light.webp"] {
         std::fs::write(root.join("fedora").join(name), b"a picture").expect("a picture");
@@ -395,5 +399,4 @@ fn the_pages_write_the_keys_of_se13_and_no_others() {
         !written().iter().any(|key| key.ends_with("per-output")),
         "per-output is never written"
     );
-    std::fs::remove_dir_all(root).expect("cleanup");
 }
