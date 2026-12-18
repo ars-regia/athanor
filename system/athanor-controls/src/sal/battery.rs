@@ -284,11 +284,13 @@ impl Page {
         let (Some(ids), status) = (&self.ids, self.service.state.borrow()) else {
             return;
         };
-        let Some(battery) = status.battery else {
-            return;
-        };
-        ui.set_text(ids.charge, &percent_text(battery.percent));
-        let note = note(&battery);
+        // Settings' Power page shows the page on a machine with no battery too: the power mode
+        // and the brightness do not need one.
+        ui.set_visible(ids.charge, status.battery.is_some());
+        let note = status.battery.as_ref().and_then(note);
+        if let Some(battery) = &status.battery {
+            ui.set_text(ids.charge, &percent_text(battery.percent));
+        }
         ui.set_text(ids.note, note.as_deref().unwrap_or(""));
         ui.set_visible(ids.note, note.is_some());
 

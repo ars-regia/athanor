@@ -359,34 +359,45 @@ mod tests {
     }
 
     #[test]
-    fn a_power_mode_is_asked_of_the_model() {
-        on_context(|context| {
-            let (mut page, keyfile, _dir) = page("profile", "/");
-            let mut models = Models::new();
-            models.battery.send_replace(BatteryState {
-                profiles: Some(Profiles {
-                    offered: vec!["power-saver", "balanced", "performance"],
-                    active: "balanced".to_owned(),
-                }),
-                ..on_battery()
-            });
-            let mut harness = Harness::new();
-            harness.services = Some(models.services.clone());
-            settle(context);
-            harness.draw(&mut page);
+    fn a_power_mode_is_asked_of_the_model_without_a_battery() {
+        /// The "Performance" radio button of the page as drawn.
+        fn performance(harness: &Harness) -> WidgetId {
             let mut all = vec![Ui::ROOT];
             let mut at = 0;
             while let Some(&id) = all.get(at) {
                 all.extend(harness.ui.widget(id).children.iter().copied());
                 at += 1;
             }
-            let performance = all
-                .into_iter()
+            all.into_iter()
                 .find(|&id| {
                     matches!(&harness.ui.widget(id).kind,
                         Kind::Toggle { label, radio: true, .. } if label == "Performance")
                 })
-                .expect("the profiles' radio buttons");
+                .expect("the profiles' radio buttons")
+        }
+        on_context(|context| {
+            let (mut page, keyfile, _dir) = page("profile", "/");
+            let mut models = Models::new();
+            let mut harness = Harness::new();
+            harness.services = Some(models.services.clone());
+
+            // A desktop with no power-profiles-daemon: no mode to choose.
+            settle(context);
+            harness.draw(&mut page);
+            assert!(!harness.ui.is_visible(performance(&harness)));
+
+            // A desktop with one: the modes, though there is no battery.
+            models.battery.send_replace(BatteryState {
+                profiles: Some(Profiles {
+                    offered: vec!["power-saver", "balanced", "performance"],
+                    active: "balanced".to_owned(),
+                }),
+                ..BatteryState::default()
+            });
+            settle(context);
+            harness.draw(&mut page);
+            let performance = performance(&harness);
+            assert!(harness.ui.is_visible(performance));
             let event = harness.ui.activate(performance).expect("chosen");
             harness.event(&mut page, &event);
             settle(context);
