@@ -138,7 +138,7 @@ msgstr "Cicli di carica: {count}"
 #: ../../../../system/athanor-controls/src/sal/battery.rs:320
 #, rust-format
 msgid "Limit charge to {percent}"
-msgstr "Ricarica fino a {percent}"
+msgstr "Limita la ricarica a {percent}"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
