@@ -441,12 +441,16 @@ mod tests {
         assert_eq!(display, Some(OsStr::new("wayland-1")));
     }
 
-    /// The program holds 0, 1 and 2 only, even with a descriptor open without close-on-exec in
-    /// the compositor, an empty signal mask though the spawning thread blocks SIGTERM, as the
-    /// compositor's does, and the compositor's own cgroup.
+    /// The program holds no descriptor of the compositor's but 0, 1 and 2, even one open
+    /// without close-on-exec, an empty signal mask though the spawning thread blocks SIGTERM, as
+    /// the compositor's does, and the compositor's own cgroup.
     #[test]
     fn greeter_child_holds_only_stdio_and_no_blocked_signal() {
-        let inherited = smithay::reexports::rustix::io::dup(std::io::stdin()).expect("dup");
+        let marker =
+            std::env::temp_dir().join(format!("athanor-greeter-fd-{}", std::process::id()));
+        let file = std::fs::File::create(&marker).expect("marker");
+        // dup's copy is not close-on-exec, as a descriptor greetd's script left open.
+        let inherited = smithay::reexports::rustix::io::dup(&file).expect("dup");
         let read = std::thread::spawn(|| {
             // Blocks SIGTERM and SIGINT in this thread, as `shutdown::watch` does.
             let _signals = smithay::reexports::calloop::signals::Signals::new(&[
@@ -465,27 +469,39 @@ mod tests {
                 .spawn()
                 .expect("cat");
             let pid = child.id();
-            let mut fds: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
-                .expect("fds")
-                .map(|e| e.expect("fd").file_name().to_string_lossy().into_owned())
-                .collect();
+            // A line through cat first: it is past its exec.
+            let mut input = child.stdin.take().expect("stdin");
+            std::io::Write::write_all(&mut input, b"ready\n").expect("write");
+            let mut output = std::io::BufReader::new(child.stdout.take().expect("stdout"));
+            let mut line = String::new();
+            output.read_line(&mut line).expect("the line back");
+            assert_eq!(line, "ready\n");
+            // Every descriptor with what it names; cat opens some of its own past 2.
+            let mut fds: Vec<(u32, std::path::PathBuf)> =
+                std::fs::read_dir(format!("/proc/{pid}/fd"))
+                    .expect("fds")
+                    .map(|e| {
+                        let e = e.expect("fd");
+                        let fd = e.file_name().to_string_lossy().parse().expect("a number");
+                        (fd, std::fs::read_link(e.path()).expect("link"))
+                    })
+                    .collect();
             fds.sort();
             let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("status");
             let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).expect("cgroup");
-            drop(child.stdin.take());
+            drop(input);
             let mut rest = String::new();
-            child
-                .stdout
-                .take()
-                .expect("stdout")
-                .read_to_string(&mut rest)
-                .expect("cat");
+            output.read_to_string(&mut rest).expect("cat");
             assert!(child.wait().expect("wait").success());
             (fds, status, cgroup)
         });
         let (fds, status, cgroup) = read.join().expect("the spawning thread");
         drop(inherited);
-        assert_eq!(fds, ["0", "1", "2"]);
+        drop(file);
+        std::fs::remove_file(&marker).expect("cleanup");
+        let numbers: Vec<u32> = fds.iter().map(|(fd, _)| *fd).take(3).collect();
+        assert_eq!(numbers, [0, 1, 2], "{fds:?}");
+        assert!(fds.iter().all(|(_, to)| to != &marker), "{fds:?}");
         assert!(status.contains("SigBlk:\t0000000000000000"), "{status}");
         assert_eq!(
             cgroup,
