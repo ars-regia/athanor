@@ -107,7 +107,12 @@ fn greeter_admission_only_the_first_greeter_in_the_scope() {
             "another executable in the scope",
             "executable=/usr/bin/athanor-bar",
         ),
-        (("", SCOPE), GREETER_FILE, "an unreadable peer", "executable=(unreadable)"),
+        (
+            ("", SCOPE),
+            GREETER_FILE,
+            "an unreadable peer",
+            "executable=(unreadable)",
+        ),
         (
             (GREETER, SCOPE),
             FileId { dev: 1, ino: 99 },
@@ -122,20 +127,35 @@ fn greeter_admission_only_the_first_greeter_in_the_scope() {
         assert_eq!(lines.len(), before + 1, "{what}: {lines:?}");
         assert!(lines[before].contains(logged), "{what}: {}", lines[before]);
     }
-    assert!(!run.state.greeter.as_ref().is_some_and(Greeter::taken), "taken by a closed one");
+    assert!(
+        !run.state.greeter.as_ref().is_some_and(Greeter::taken),
+        "taken by a closed one"
+    );
 
     let stream = connect(&mut run, (GREETER, SCOPE), GREETER_FILE);
     let greeter = Local::over(&mut run, stream, None);
     assert!(greeter.sees("wl_compositor"), "the greeter is admitted");
-    assert_eq!(warnings.closed().len(), 5, "the greeter is logged as closed");
+    assert_eq!(
+        warnings.closed().len(),
+        5,
+        "the greeter is logged as closed"
+    );
 
     let mut second = connect(&mut run, (GREETER, SCOPE), GREETER_FILE);
-    assert!(closed_unsent(&mut second), "a second greeter while the first is open");
+    assert!(
+        closed_unsent(&mut second),
+        "a second greeter while the first is open"
+    );
     drop(greeter);
     let after = Instant::now() + Duration::from_millis(200);
-    run.until("the greeter's connection is gone", |_| Instant::now() > after);
+    run.until("the greeter's connection is gone", |_| {
+        Instant::now() > after
+    });
     let mut third = connect(&mut run, (GREETER, SCOPE), GREETER_FILE);
-    assert!(closed_unsent(&mut third), "a greeter after the first closed");
+    assert!(
+        closed_unsent(&mut third),
+        "a greeter after the first closed"
+    );
     assert_eq!(warnings.closed().len(), 7);
     run.stop();
 }
@@ -154,6 +174,31 @@ fn greeter_globals_are_the_standard_rows_and_the_layer_shell() {
         assert!(!greeter.sees(unconfined), "{unconfined}");
     }
     run.stop();
+}
+
+/// The lease device, which `rows` leaves out as the udev backend's, is hidden from the greeter
+/// by the filter its global is made with, and listed by it to a client of the session.
+#[test]
+fn greeter_globals_hide_the_lease_device() {
+    let mut run = greeter_mode();
+    let (_greeter, surface) = card(&mut run);
+    let greeter = surface.client().expect("the greeter's client");
+    assert!(!crate::drm_lease::shown_to(&greeter), "the greeter");
+    run.stop();
+    let mut session = Running::start(None);
+    let mut open = Local::connect(&mut session, None);
+    open.toplevel(&mut session);
+    let client = window_of(&session, open.id.as_ref().expect("an id"))
+        .toplevel()
+        .expect("a toplevel")
+        .wl_surface()
+        .client()
+        .expect("the client");
+    assert!(
+        crate::drm_lease::shown_to(&client),
+        "a client of the session"
+    );
+    session.stop();
 }
 
 /// The greeter's card, an overlay surface with the keyboard exclusive, as `card_options` maps
@@ -223,14 +268,25 @@ fn greeter_keys_only_the_terminal_switch_is_bound() {
         (&[KEY_LEFTMETA, KEY_LEFTALT, KEY_S], "Super+Alt+S"),
         (&[KEY_LEFTMETA, KEY_LEFTALT, KEY_T], "Super+Alt+T"),
         (&[KEY_LEFTMETA, KEY_LEFTALT, KEY_ESC], "Super+Alt+Escape"),
-        (&[KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_ESC], "Super+Shift+Escape"),
+        (
+            &[KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_ESC],
+            "Super+Shift+Escape",
+        ),
         (&[KEY_LEFTMETA, KEY_EQUAL], "Super+="),
         (&[KEY_LEFTCTRL, KEY_LEFTALT, KEY_TAB], "Ctrl+Alt+Tab"),
         (&[KEY_LEFTALT, KEY_TAB], "Alt+Tab"),
     ] {
         reaches(&mut greeter, &mut run, codes, what);
-        let focus = run.state.seat.get_keyboard().and_then(|k| k.current_focus());
-        assert_eq!(focus.as_ref(), Some(&surface), "{what}: the card keeps the keyboard");
+        let focus = run
+            .state
+            .seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus());
+        assert_eq!(
+            focus.as_ref(),
+            Some(&surface),
+            "{what}: the card keeps the keyboard"
+        );
     }
     assert_eq!(run.state.lock_requests, requests, "no lock is asked for");
     acts(
@@ -276,7 +332,9 @@ fn greeter_start_plan_keymap_is_the_environment_s() {
     let mut state =
         headless::start(&mut event_loop, display, None, &OUTPUTS).expect("headless backend");
     let keyboard = state.seat.get_keyboard().expect("a keyboard");
-    let text = keyboard.with_xkb_state(&mut state, |context| crate::input::keymap_text(context.xkb()));
+    let text = keyboard.with_xkb_state(&mut state, |context| {
+        crate::input::keymap_text(context.xkb())
+    });
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     let keymap = xkb::Keymap::new_from_string(
         &context,
