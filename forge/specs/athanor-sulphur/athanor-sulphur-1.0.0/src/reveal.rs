@@ -29,14 +29,17 @@ const WIDEST: i32 = 4096;
 const QUAD_STEPS: u8 = 8;
 const CUBIC_STEPS: u8 = 12;
 
-/// The name a security context gives, as a plate shows it: its first `NAME_CHARS` characters,
+/// The name a security context gives, as a plate shows it: at most `NAME_CHARS` characters,
 /// each one an application id may hold, ASCII letters, digits, `.`, `_` and `-`, kept, and any
 /// other shown as U+FFFD, so that no confusable, invisible or reordering character makes one
-/// name look like another; `None` when the name is empty.
+/// name look like another; a longer name ends in U+FFFD, so that it never reads as the shorter
+/// one it starts with. `None` when the name is empty.
 pub fn bounded(name: &str) -> Option<String> {
+    let long = name.chars().nth(NAME_CHARS).is_some();
     let kept: String = name
         .chars()
-        .take(NAME_CHARS)
+        .take(if long { NAME_CHARS.saturating_sub(1) } else { NAME_CHARS })
+        .chain(long.then_some(char::REPLACEMENT_CHARACTER))
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
                 c
@@ -126,22 +129,39 @@ struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    /// The glyphs of `name`'s characters at `pixels`, as many as fit `room`; `None` when none.
+    /// The glyphs of `name`'s characters at `pixels`, as many as fit `room`, ending in U+FFFD
+    /// when not all do, so that a name cut short never reads as the shorter one it starts with;
+    /// `None` when not even that fits.
     fn of(font: FontRef<'a>, name: &str, pixels: f32, room: f32) -> Option<Self> {
         let size = Size::new(pixels);
         let location = LocationRef::default();
         let metrics = font.metrics(size, location);
         let advances = font.glyph_metrics(size, location);
         let charmap = font.charmap();
+        let glyph = |c: char| {
+            let id = charmap.map(c).unwrap_or(GlyphId::NOTDEF);
+            (id, advances.advance_width(id).unwrap_or(0.0).max(0.0))
+        };
         let mut glyphs = Vec::new();
         let mut pen = 0.0f32;
-        for c in name.chars().take(NAME_CHARS) {
-            let id = charmap.map(c).unwrap_or(GlyphId::NOTDEF);
-            let advance = advances.advance_width(id).unwrap_or(0.0).max(0.0);
+        let mut chars = name.chars();
+        let mut whole = true;
+        for c in chars.by_ref().take(NAME_CHARS) {
+            let (id, advance) = glyph(c);
             if pen + advance > room {
+                whole = false;
                 break;
             }
             glyphs.push((id, pen));
+            pen += advance;
+        }
+        if !whole || chars.next().is_some() {
+            let (mark, advance) = glyph(char::REPLACEMENT_CHARACTER);
+            while pen + advance > room {
+                let (_, at) = glyphs.pop()?;
+                pen = at;
+            }
+            glyphs.push((mark, pen));
             pen += advance;
         }
         (!glyphs.is_empty()).then_some(Self {
@@ -438,6 +458,12 @@ mod tests {
             bounded(&long).map(|name| name.chars().count()),
             Some(NAME_CHARS)
         );
+        // A name past the limit ends in the mark; one at the limit is whole.
+        let at_limit = "a".repeat(NAME_CHARS);
+        assert_eq!(bounded(&at_limit), Some(at_limit.clone()));
+        let past = bounded(&format!("{at_limit}b")).expect("a name");
+        assert_eq!(past.chars().count(), NAME_CHARS);
+        assert!(past.ends_with('\u{fffd}'), "{past:?}");
         assert_eq!(bounded(""), None);
     }
 
@@ -475,6 +501,18 @@ mod tests {
             huge.width <= WIDEST && huge.height < 400,
             "the size is bounded"
         );
+    }
+
+    /// A name cut by its room ends in the mark: it never draws the plate of the shorter name it
+    /// starts with.
+    #[test]
+    fn a_name_cut_short_is_marked() {
+        let prefix = plate("org.athanor.PolkitAgent", 1.0, (400, 400)).expect("the image's font");
+        let cut = plate("org.athanor.PolkitAgent.Evil", 1.0, (prefix.width, 400)).expect("cut");
+        assert!(cut.width <= prefix.width);
+        assert_ne!(cut, prefix, "not the shorter name's plate");
+        let whole = plate("org.athanor.PolkitAgent.Evil", 1.0, (400, 400)).expect("whole");
+        assert!(whole.width > prefix.width, "the whole name, given the room");
     }
 
     /// With no name, or no room for one glyph, the plate is its rim alone, never nothing: a

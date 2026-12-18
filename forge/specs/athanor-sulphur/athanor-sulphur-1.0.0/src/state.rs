@@ -717,10 +717,13 @@ impl State {
             let id = context.instance_id.clone()?;
             Some((context.creator_client_id.clone(), id))
         });
-        let name = context
+        let app_id = context
             .as_ref()
-            .and_then(|context| context.app_id.as_deref())
-            .and_then(crate::reveal::bounded);
+            .and_then(|context| context.app_id.as_deref());
+        let name = app_id.and_then(crate::reveal::bounded);
+        if let Some(app_id) = app_id.filter(|id| name.as_deref() != Some(*id)) {
+            tracing::info!(?app_id, shown = ?name, "a security context's app id is shown changed on its plate");
+        }
         Arc::new(ClientState {
             compositor_state: CompositorClientState::default(),
             queued: Arc::default(),

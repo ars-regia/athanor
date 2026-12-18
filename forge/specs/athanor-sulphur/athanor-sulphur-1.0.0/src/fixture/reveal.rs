@@ -436,8 +436,51 @@ fn the_lock_ends_the_reveal() {
     run.stop();
 }
 
-/// A plate that a window above covers is not drawn: over the window above, it would name what
-/// that window shows. The window above shows its own.
+/// A window above whose shadow, pixels outside its geometry that its client still draws, reaches
+/// the corner of the window below does not take that window's plate away, and the plate does not
+/// stand over the shadow: it moves to the largest part of the window below that the window above
+/// does not reach.
+#[test]
+fn the_reveal_plate_moves_off_a_shadow_above() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let below = context(&run, "org.example.Real");
+    let (_below, _below_toplevel, below_window) = window_at(&mut run, Some(below), AT);
+    let forger = context(&run, "org.example.Forger");
+    // 200 by 100 pixels of black, of which only the left 140 are the window: the rest is its
+    // shadow, and reaches 60 pixels into the window below, past its plate's corner.
+    let over = (AT.0 - 140, AT.1 - 40);
+    let (mut local, _toplevel, window) = window_at(&mut run, Some(forger), over);
+    let (surface, xdg) = local.window.clone().expect("a window");
+    xdg.set_window_geometry(0, 0, WIDTH - 60, HEIGHT);
+    surface.commit();
+    local.roundtrip(&mut run);
+    run.state.space.map_element(window.clone(), over, true);
+    let space = &run.state.space;
+    assert_eq!(
+        space.element_geometry(&window).map(|g| (g.loc.x, g.size.w)),
+        Some((over.0, WIDTH - 60))
+    );
+    assert_eq!(space.element_bbox(&window).map(|b| b.loc.x + b.size.w), Some(AT.0 + 60));
+    assert_eq!(space.element_geometry(&below_window).map(|g| g.loc), Some(AT.into()));
+
+    hold(&mut run);
+    let shown = frame(&mut run);
+    assert!(
+        !shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
+        "not over the shadow"
+    );
+    // The part to the right of the shadow, 140 by 60 pixels, is larger than the one below it,
+    // 200 by 40.
+    let corner = (AT.0 + 60 + INSET, AT.1 + INSET);
+    let room = (WIDTH - 60 - 2 * INSET, 60 - 2 * INSET);
+    let plate = crate::reveal::plate("org.example.Real", 1.0, room).expect("the image's font");
+    assert!(shows_plate(&shown, corner, &plate), "the plate, off the shadow");
+    run.stop();
+}
+
+/// A plate is not drawn where a window above covers it: over the window above, it would name
+/// what that window shows. The window above shows its own.
 #[test]
 fn the_reveal_draws_no_plate_a_window_above_covers() {
     let mut run = Running::start(None);

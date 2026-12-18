@@ -1320,13 +1320,20 @@ compositor and that the own compositor did not yet offer:
       whose client carries a security context shows, on a plate the compositor draws inside its
       top left corner and over its content, the name the context gives, its app id, at most 64
       characters, each that an application id may not hold (anything but ASCII letters, digits,
-      `.`, `_` and `-`, confusable and invisible characters included) shown as U+FFFD; never the
-      client's title. The plates are drawn above every surface a client supplies, drag icons,
-      layer surfaces and every window's popups, and while the key is held the pointer shows the
-      theme's cursor in place of a client's cursor surface, so that no client can draw a plate
-      over another's. A plate that a window above covers, even in part, is not drawn, so that no
-      plate names what another window shows. A window too small for the plate's inset shows its
-      rim cut to what is visible. A window outside a security context shows none; a confined window whose context
+      `.`, `_` and `-`, confusable and invisible characters included) shown as U+FFFD, and a name
+      cut short, by that limit or by the room the window leaves, ends in U+FFFD, so that no plate
+      shows a shorter name than the context gives; never the client's title. ASCII look-alikes,
+      such as `I` and `l`, `O` and `0` or `rn` and `m`, pass: a plate is only as distinct as the
+      application ids the launcher gives, and the compositor logs the original id whenever the
+      plate shows it changed. The plates are drawn above every surface a client supplies, drag
+      icons, layer surfaces and every window's popups, but for the input method's popups, which
+      only the privileged input method draws; a plate may cover an overlay layer surface such as
+      the launcher's. While the key is held the pointer shows the theme's cursor in place of a
+      client's cursor surface, so that no client can draw a plate over another's. A plate stands
+      in the largest part of its window that no window above reaches, shadow and subsurfaces
+      included, so that it never names what another client shows and a window covered in part
+      still shows one. A window too small for the plate's inset shows its rim cut to what is
+      visible. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
       cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
       session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),

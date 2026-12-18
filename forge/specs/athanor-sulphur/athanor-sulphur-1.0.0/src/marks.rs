@@ -1015,8 +1015,9 @@ struct NamePlate(RefCell<Option<MadePlate>>);
 /// inside the top left corner of `frame` cut to `cut`, over the client's content (OS4). A
 /// window outside a security context shows none; a confined one whose context names nothing,
 /// an X11 window's included, shows the plate's rim alone, as it does when the font is missing.
-/// A plate that a window in `above` covers, even in part, is not drawn: drawn over the window
-/// above, it would name what that window shows.
+/// The plate stands in the largest part of the window that no window in `above` reaches, with
+/// its shadow and subsurfaces: it never stands over another client's pixels, where it would name
+/// what that client shows, and a window covered in part still shows one.
 fn name_plate<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
@@ -1036,7 +1037,11 @@ fn name_plate<R>(
         .client()
         .and_then(|client| context_name(&client))
         .unwrap_or_default();
-    let Some(shown) = place.physical(frame).intersection(place.physical(cut)) else {
+    let Some(whole) = place.physical(frame).intersection(place.physical(cut)) else {
+        return;
+    };
+    let area = |part: &Rectangle<i32, Physical>| i64::from(part.size.w).saturating_mul(part.size.h.into());
+    let Some(shown) = whole.subtract_rects(above.iter().copied()).into_iter().max_by_key(area) else {
         return;
     };
     let inset = place.pixels(PLATE_INSET);
@@ -1076,9 +1081,6 @@ fn name_plate<R>(
         return;
     };
     let at = moved(shown.loc, Point::from((inset, inset)));
-    if above.iter().any(|window| window.overlaps(Rectangle::new(at, size))) {
-        return;
-    }
     let drawn = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         Point::<f64, Physical>::from((f64::from(at.x), f64::from(at.y))),
@@ -1097,8 +1099,8 @@ fn name_plate<R>(
     }
 }
 
-/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is, unless a
-/// window in `above` covers it; then `window` joins `above`, with everything it draws but its
+/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is and kept
+/// off the windows in `above`; then `window` joins `above`, with everything it draws but its
 /// popups, which stand below every plate.
 fn window_plate<R>(
     renderer: &mut R,
