@@ -67,7 +67,7 @@ GLib.MainLoop().run()
 """
 BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, Some\("athanor_workspace_manager_v1"\)')
 CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
-SURFACE = re.compile(r'get_layer_surface\(.*"athanor-overview"\)')
+SURFACE = re.compile(r'get_layer_surface\((zwlr_layer_surface_v1@\d+), .*"athanor-overview"\)')
 CORNER = re.compile(r'get_layer_surface\(.*"athanor-overview-corner"\)')
 failures = []
 
@@ -142,6 +142,13 @@ def until(holds, seconds):
     return holds()
 
 
+def surface_requests(request):
+    """How many times the trace sends `request` to the overview's own layer surface."""
+    trace = text(TRACE)
+    surface = SURFACE.search(trace)
+    return trace.count(f"{surface.group(1)}.{request}") if surface else 0
+
+
 def text(path):
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
@@ -197,18 +204,23 @@ def main():
         "the fake logind owns org.freedesktop.login1",
         logind.stdout.readline().strip() == "ready",
     )
-    answers = [call(*c) for c in CALLS]
-    expect(
-        "unlocked, every call is answered",
-        all(code == 0 for code, _ in answers),
-        answers,
-    )
     surfaces = until(lambda: SURFACE.search(text(TRACE)) and CORNER.search(text(TRACE)), 10)
     expect(
         "its trace opens the overview's layer surface and the hot corner's",
         surfaces,
         text(TRACE)[-2000:],
     )
+    # Only the shown state takes the keyboard; hidden and leaving give it back (OV4).
+    for (method, *args), shown in zip(CALLS, (True, False, True)):
+        keyboard = f"set_keyboard_interactivity({1 if shown else 0})"
+        before = surface_requests(keyboard)
+        code, error = call(method, *args)
+        expect(f"unlocked, {method} is answered", code == 0, (code, error))
+        expect(
+            f"{method} {'shows' if shown else 'hides'} the overview's surface",
+            until(lambda: surface_requests(keyboard) > before, 10),
+            text(TRACE)[-2000:],
+        )
     expect(
         "showing and hiding raise no protocol error",
         not re.search(r"wl_display@1\.error\(", text(TRACE)),
