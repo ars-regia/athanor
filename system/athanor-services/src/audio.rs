@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self as events, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -128,6 +129,8 @@ pub struct Card {
     pub index: u32,
     /// The sound server's name, to address it.
     pub name: String,
+    /// The description, else the name: what names the card when it carries no device.
+    pub label: String,
     /// The profiles available now, and the active one whether or not it is.
     pub profiles: Vec<Profile>,
     /// The name of the active profile.
@@ -262,6 +265,9 @@ struct Shared {
     gathering: Mutex<Gathering>,
     /// The volumes of the last refresh, to scale or balance for a command.
     volumes: Mutex<HashMap<Target, Levels>>,
+    /// The server took a balance or a profile: the next refresh is published even when it
+    /// finds nothing changed, so a control the person moved goes back to what stands.
+    answered: AtomicBool,
     events: events::Sender<Event>,
 }
 
@@ -317,6 +323,8 @@ impl Shared {
         let done = std::mem::take(&mut *gathering);
         drop(gathering);
         *locked(&self.volumes) = done.volumes;
+        // A refresh that will run again may have read before the server took the command.
+        let answered = !done.stale && self.answered.swap(false, Ordering::Relaxed);
         self.state.send_if_modified(|state| {
             let next = AudioState {
                 outputs: done.outputs,
@@ -330,7 +338,7 @@ impl Shared {
             };
             let changed = *state != next;
             *state = next;
-            changed
+            changed || answered
         });
         if done.stale {
             self.events.send(Event::Changed).ok();
@@ -343,6 +351,20 @@ impl Shared {
             if !ok {
                 shared.refuse(what);
             }
+        })
+    }
+
+    /// As [`Shared::completion`], and a command the server took is followed by a refresh that
+    /// is published whatever it finds: a balance at no volume, or a profile already active,
+    /// changes nothing the server reports.
+    fn answer(self: &Arc<Self>, what: &'static str) -> Box<dyn FnMut(bool)> {
+        let shared = self.clone();
+        Box::new(move |ok| {
+            if !ok {
+                return shared.refuse(what);
+            }
+            shared.answered.store(true, Ordering::Relaxed);
+            shared.events.send(Event::Changed).ok();
         })
     }
 }
@@ -413,6 +435,12 @@ fn card(info: &CardInfo) -> Option<Card> {
     Some(Card {
         index: info.index,
         name: name.to_owned(),
+        label: device_label(
+            info.proplist
+                .get_str(properties::DEVICE_DESCRIPTION)
+                .as_deref(),
+            name,
+        ),
         profiles,
         active: active.map(str::to_owned),
     })
@@ -552,14 +580,14 @@ fn set_device_volume(
     context: &Context,
     (sink, name): (bool, &str),
     volume: Result<ChannelVolumes, &'static str>,
-    what: &'static str,
+    done: Box<dyn FnMut(bool)>,
 ) {
     let volume = match volume {
         Ok(volume) => volume,
         Err(why) => return shared.refuse(why),
     };
     let mut introspect = context.introspect();
-    let done = Some(shared.completion(what));
+    let done = Some(done);
     if sink {
         introspect.set_sink_volume_by_name(name, &volume, done);
     } else {
@@ -580,7 +608,8 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
                 .get(&Target::Device(sink, name.clone()))
                 .copied();
             let volume = scaled(known, percent);
-            set_device_volume(shared, context, (sink, &name), volume, "volume");
+            let done = shared.completion("volume");
+            set_device_volume(shared, context, (sink, &name), volume, done);
         }
         AudioCommand::Balance {
             sink,
@@ -591,7 +620,8 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
                 .get(&Target::Device(sink, name.clone()))
                 .copied();
             let volume = balanced(known, percent);
-            set_device_volume(shared, context, (sink, &name), volume, "balance");
+            let done = shared.answer("balance");
+            set_device_volume(shared, context, (sink, &name), volume, done);
         }
         AudioCommand::StreamVolume { index, percent } => {
             let known = locked(&shared.volumes).get(&Target::Stream(index)).copied();
@@ -613,7 +643,7 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
             if !offers(&shared.state.borrow(), &card, &profile) {
                 return shared.refuse("a profile the card does not offer");
             }
-            let done = Some(shared.completion("card profile"));
+            let done = Some(shared.answer("card profile"));
             context
                 .introspect()
                 .set_card_profile_by_name(&card, &profile, done);
@@ -821,6 +851,7 @@ pub fn spawn(
         state,
         gathering: Mutex::new(Gathering::default()),
         volumes: Mutex::new(HashMap::new()),
+        answered: AtomicBool::new(false),
         events: tx.clone(),
     });
     if let Err(err) = thread::Builder::new()
@@ -913,6 +944,7 @@ mod tests {
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
+            answered: AtomicBool::new(false),
             events,
         };
         let sinks = || {
@@ -1026,6 +1058,7 @@ mod tests {
             cards: vec![Card {
                 index: 3,
                 name: "alsa_card.pci".into(),
+                label: "Built-in Audio".into(),
                 profiles: vec![profile("output:analog-stereo"), profile("off")],
                 active: Some("output:analog-stereo".into()),
             }],
@@ -1049,6 +1082,7 @@ mod tests {
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
+            answered: AtomicBool::new(false),
             events,
         };
         assert!(shared.begin());
@@ -1061,6 +1095,7 @@ mod tests {
         let card = Card {
             index: 3,
             name: "alsa_card.pci".into(),
+            label: "Built-in Audio".into(),
             profiles: Vec::new(),
             active: None,
         };
@@ -1079,6 +1114,40 @@ mod tests {
         assert_eq!(state.streams, [music]);
         assert_eq!(state.cards, [card]);
         assert!(locked(&shared.volumes).contains_key(&Target::Stream(7)));
+    }
+
+    /// A balance or a profile the server took is published again though nothing changed; a
+    /// plain refresh that finds nothing new is not.
+    #[test]
+    fn an_answer_is_published_though_nothing_changed() {
+        let (state, mut rx) = watch::channel(AudioState::default());
+        let (events, inbox) = events::channel();
+        let shared = Arc::new(Shared {
+            state,
+            gathering: Mutex::new(Gathering::default()),
+            volumes: Mutex::new(HashMap::new()),
+            answered: AtomicBool::new(false),
+            events,
+        });
+        let refresh = |shared: &Shared| {
+            assert!(shared.begin());
+            for _ in 0..CALLS {
+                shared.finished_one();
+            }
+        };
+        refresh(&shared);
+        rx.borrow_and_update();
+        refresh(&shared);
+        assert!(!rx.has_changed().expect("open"), "nothing new");
+        (shared.answer("balance"))(true);
+        assert!(matches!(inbox.try_recv(), Ok(Event::Changed)));
+        refresh(&shared);
+        assert!(rx.has_changed().expect("open"), "the answer is published");
+        rx.borrow_and_update();
+        refresh(&shared);
+        assert!(!rx.has_changed().expect("open"), "once");
+        (shared.answer("card profile"))(false);
+        assert_eq!(rx.borrow_and_update().refused, 1, "a refusal is counted as before");
     }
 
     /// With no server to reach, the model settles on the empty state, refuses what it is

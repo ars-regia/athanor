@@ -57,8 +57,8 @@ struct Balanced {
     label: String,
 }
 
-/// A card with profiles: its server name, the labels of the devices it carries, its profiles as
-/// (name, label), and the active one's index.
+/// A card with profiles: its server name, what names it (the labels of the devices it carries,
+/// else its own), its profiles as (name, label), and the active one's index.
 #[derive(Clone, Debug, PartialEq)]
 struct CardRow {
     name: String,
@@ -92,15 +92,20 @@ impl Rows {
             .cards
             .iter()
             .filter(|card| !card.profiles.is_empty())
-            .filter_map(|card| {
+            .map(|card| {
                 let labels: Vec<&str> = all()
                     .filter(|(_, device)| device.card == Some(card.index))
                     .map(|(_, device)| device.label.as_str())
                     .collect();
-                // A card that carries no device listed is not one the person can name.
-                (!labels.is_empty()).then(|| CardRow {
+                // A card set to a profile with no device, such as "Off", keeps its row, so the
+                // person can switch it back.
+                CardRow {
                     name: card.name.clone(),
-                    devices: labels.join(", "),
+                    devices: if labels.is_empty() {
+                        card.label.clone()
+                    } else {
+                        labels.join(", ")
+                    },
                     profiles: card
                         .profiles
                         .iter()
@@ -111,7 +116,7 @@ impl Rows {
                         .iter()
                         .position(|profile| card.active.as_deref() == Some(&profile.name))
                         .unwrap_or_default(),
-                })
+                }
             })
             .collect();
         Rows { devices, cards }
@@ -306,11 +311,14 @@ impl Page for Sound {
         let Some(services) = ctx.services else {
             return false;
         };
-        self.audio
+        let device = self
+            .audio
             .borrow_mut()
             .get_or_insert_with(|| audio::Page::without_media(services))
             .face()
-            .is_some()
+            .is_some();
+        // A card with no device left, set to "Off", still has a row to set it back.
+        device || !Rows::of(&services.audio.0.borrow()).cards.is_empty()
     }
 
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
@@ -498,6 +506,7 @@ mod tests {
             cards: vec![Card {
                 index: 1,
                 name: "pci".to_owned(),
+                label: "Built-in Audio".to_owned(),
                 profiles: vec![
                     Profile {
                         name: "stereo".to_owned(),
@@ -659,6 +668,18 @@ mod tests {
             assert_eq!(harness.turn(&mut page), Turn::Updated);
             assert_eq!(harness.ui.chosen(profile), Some(0));
 
+            // The server takes a balance that changes nothing it reports, as at no volume: the
+            // model publishes the same state again, and the slider goes back to it.
+            let moved = harness
+                .ui
+                .set_exact_value(balance, -30.0)
+                .expect("the slider moved");
+            harness.event(&mut page, &moved);
+            models.audio.send_modify(|_| {});
+            settle(context);
+            assert_eq!(harness.turn(&mut page), Turn::Updated);
+            assert_eq!(harness.ui.value(balance), Some(0.0));
+
             // The model moves the balance: the slider follows in place; a card goes: drawn again.
             let mut moved = state();
             moved.outputs[0].balance = Some(40.0);
@@ -674,6 +695,37 @@ mod tests {
                 page.bound.widget(Control::Profile(0)).is_none(),
                 "no card, no profile"
             );
+        });
+    }
+
+    #[test]
+    fn a_card_set_to_a_profile_with_no_device_keeps_its_row_and_the_page() {
+        on_context(|context| {
+            let models = Models::new();
+            let (mut page, _, _dir) = page("off", "/", &[]);
+            let mut harness = harness(context, &models, &page, state());
+            harness.draw(&mut page);
+
+            // "Off" leaves the card with no device, and no other device is listed.
+            let mut off = state();
+            off.outputs.clear();
+            off.inputs.clear();
+            off.cards[0].active = Some("off".to_owned());
+            models.audio.send_replace(off);
+            settle(context);
+            assert!(page.present(&harness.ctx()), "the page stays in the sidebar");
+            assert_eq!(harness.turn(&mut page), Turn::Rebuild);
+            harness.draw(&mut page);
+            let profile = page
+                .bound
+                .widget(Control::Profile(0))
+                .expect("the card's row stays");
+            assert!(
+                matches!(&harness.ui.widget(profile).kind,
+                    Kind::DropDown(drop) if drop.name() == "Profile of Built-in Audio"),
+                "named with the card itself"
+            );
+            assert_eq!(harness.ui.chosen(profile), Some(1), "Off");
         });
     }
 
