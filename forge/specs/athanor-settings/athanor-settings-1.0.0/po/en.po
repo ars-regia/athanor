@@ -277,6 +277,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
+#: src/pages/appearance.rs:108
 msgid "Appearance"
 msgstr "Appearance"
 
@@ -285,6 +286,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "appearance;theme;dark;light;accent;colour;color;contrast;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
+#: src/pages/wallpaper.rs:169 src/pages/wallpaper.rs:178
 msgid "Wallpaper"
 msgstr "Wallpaper"
 
@@ -580,7 +582,7 @@ msgstr "Magnifier"
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr "Zoom in and out with Super+= and Super+-"
 
-#: src/pages/accessibility.rs:85
+#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr "High contrast"
 
@@ -706,6 +708,62 @@ msgstr "{} per second"
 #: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr "Repeat rate"
+
+#: src/pages/appearance.rs:67
+msgid "Blue"
+msgstr "Blue"
+
+#: src/pages/appearance.rs:68
+msgid "Teal"
+msgstr "Teal"
+
+#: src/pages/appearance.rs:69
+msgid "Green"
+msgstr "Green"
+
+#: src/pages/appearance.rs:70
+msgid "Yellow"
+msgstr "Yellow"
+
+#: src/pages/appearance.rs:71
+msgid "Orange"
+msgstr "Orange"
+
+#: src/pages/appearance.rs:72
+msgid "Red"
+msgstr "Red"
+
+#: src/pages/appearance.rs:73
+msgid "Pink"
+msgstr "Pink"
+
+#: src/pages/appearance.rs:74
+msgid "Purple"
+msgstr "Purple"
+
+#: src/pages/appearance.rs:75
+msgid "Slate"
+msgstr "Slate"
+
+#: src/pages/appearance.rs:113
+msgid "Dark"
+msgstr "Dark"
+
+#: src/pages/appearance.rs:113
+msgid "Light"
+msgstr "Light"
+
+#: src/pages/appearance.rs:117
+msgid "Colour scheme"
+msgstr "Colour scheme"
+
+#: src/pages/appearance.rs:131
+msgid "Stronger colours and outlines"
+msgstr "Stronger colours and outlines"
+
+#: src/pages/appearance.rs:135
+msgid "Accent colour"
+msgstr "Accent colour"
 
 #: src/pages/desktop.rs:94
 msgid "Bar"
@@ -910,7 +968,7 @@ msgstr "{} can be reassigned, not removed"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "The keyboard settings cannot be read: {}"
 
-#: src/pages/mod.rs:98
+#: src/pages/mod.rs:100
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Not saved: {}"
@@ -1083,6 +1141,10 @@ msgstr "Ignore the touchpad while keys are pressed"
 #, rust-format
 msgid "The input settings cannot be read: {}"
 msgstr "The input settings cannot be read: {}"
+
+#: src/pages/wallpaper.rs:131
+msgid "Hearth"
+msgstr "Hearth"
 
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"

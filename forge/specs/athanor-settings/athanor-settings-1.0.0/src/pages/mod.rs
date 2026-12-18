@@ -18,9 +18,11 @@ use crate::row;
 
 pub(crate) mod about;
 pub mod accessibility;
+pub mod appearance;
 pub mod desktop;
 pub mod keyboard;
 pub mod mouse;
+pub mod wallpaper;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
 /// the window redraws or refreshes the active page on the next turn.
@@ -231,6 +233,10 @@ pub const PAGES: &[PageDef] = &[
         new: accessibility::new,
     },
     PageDef {
+        id: "appearance",
+        new: appearance::new,
+    },
+    PageDef {
         id: "desktop",
         new: desktop::new,
     },
@@ -241,6 +247,10 @@ pub const PAGES: &[PageDef] = &[
     PageDef {
         id: "mouse",
         new: mouse::new,
+    },
+    PageDef {
+        id: "wallpaper",
+        new: wallpaper::new,
     },
     PageDef {
         id: "about",
@@ -382,6 +392,18 @@ pub(crate) mod test_harness {
         pub fn toggle(&mut self, page: &mut dyn Page, title: &str, on: bool) {
             let id = self.switch(title);
             let event = self.ui.set_active(id, on).expect("the switch changed");
+            self.event(page, &event);
+            self.redraw_if_dirty(page);
+        }
+
+        /// Selects the tile of a grid or list labelled `label`, as a click does.
+        pub fn select(&mut self, page: &mut dyn Page, label: &str) {
+            let id = self
+                .widgets()
+                .into_iter()
+                .find(|&id| matches!(&self.ui.widget(id).kind, Kind::ListRow(text) if text == label))
+                .unwrap_or_else(|| panic!("no tile {label:?}"));
+            let event = self.ui.select_row(id).expect("the selection changed");
             self.event(page, &event);
             self.redraw_if_dirty(page);
         }

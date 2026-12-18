@@ -278,6 +278,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr "mouse;touchpad;trackpad;puntatore;scorrimento;tocco;clic;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
+#: src/pages/appearance.rs:108
 msgid "Appearance"
 msgstr "Aspetto"
 
@@ -286,6 +287,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "aspetto;tema;scuro;chiaro;accento;colore;contrasto;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
+#: src/pages/wallpaper.rs:169 src/pages/wallpaper.rs:178
 msgid "Wallpaper"
 msgstr "Sfondo"
 
@@ -581,7 +583,7 @@ msgstr "Lente d'ingrandimento"
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr "Ingrandisci e riduci con Super+= e Super+-"
 
-#: src/pages/accessibility.rs:85
+#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
@@ -707,6 +709,62 @@ msgstr "{} al secondo"
 #: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr "Velocità di ripetizione"
+
+#: src/pages/appearance.rs:67
+msgid "Blue"
+msgstr "Blu"
+
+#: src/pages/appearance.rs:68
+msgid "Teal"
+msgstr "Verde acqua"
+
+#: src/pages/appearance.rs:69
+msgid "Green"
+msgstr "Verde"
+
+#: src/pages/appearance.rs:70
+msgid "Yellow"
+msgstr "Giallo"
+
+#: src/pages/appearance.rs:71
+msgid "Orange"
+msgstr "Arancione"
+
+#: src/pages/appearance.rs:72
+msgid "Red"
+msgstr "Rosso"
+
+#: src/pages/appearance.rs:73
+msgid "Pink"
+msgstr "Rosa"
+
+#: src/pages/appearance.rs:74
+msgid "Purple"
+msgstr "Viola"
+
+#: src/pages/appearance.rs:75
+msgid "Slate"
+msgstr "Ardesia"
+
+#: src/pages/appearance.rs:113
+msgid "Dark"
+msgstr "Scuro"
+
+#: src/pages/appearance.rs:113
+msgid "Light"
+msgstr "Chiaro"
+
+#: src/pages/appearance.rs:117
+msgid "Colour scheme"
+msgstr "Combinazione di colori"
+
+#: src/pages/appearance.rs:131
+msgid "Stronger colours and outlines"
+msgstr "Colori e contorni più marcati"
+
+#: src/pages/appearance.rs:135
+msgid "Accent colour"
+msgstr "Colore d'accento"
 
 #: src/pages/desktop.rs:94
 msgid "Bar"
@@ -911,7 +969,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:98
+#: src/pages/mod.rs:100
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1084,6 +1142,10 @@ msgstr "Ignora il touchpad mentre si premono tasti"
 #, rust-format
 msgid "The input settings cannot be read: {}"
 msgstr "Le impostazioni di input non si possono leggere: {}"
+
+#: src/pages/wallpaper.rs:131
+msgid "Hearth"
+msgstr "Focolare"
 
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"
