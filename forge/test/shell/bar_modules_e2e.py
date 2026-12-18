@@ -431,54 +431,23 @@ def network(ctx):
 SECTIONS.append(network)
 
 
-BLUEZ_AGENT = "/os/athanor/Bar/BluezAgent"
 ADAPTER = "/org/bluez/hci0"
-REJECTED = "org.bluez.Error.Rejected"
-
-
-def device_path(alias):
-    (address,) = [address for address, name, _, _ in fx.DEVICES if name == alias]
-    return f"{ADAPTER}/dev_{address.replace(':', '_')}"
 
 
 def bluetooth(ctx):
     app, Atspi, bus = ctx.app, ctx.Atspi, ctx.bus
-    device1 = "org.bluez.Device1"
-
-    def confirm(alias, passkey):
-        (index,) = fx.call(
-            bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "RequestConfirmation", "(sou)",
-            (ctx.bar, device_path(alias), passkey), "(u)",
-        )
-        return index
-
-    def request(method, alias):
-        (index,) = fx.call(
-            bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "AgentRequest", "(sso)",
-            (ctx.bar, method, device_path(alias)), "(u)",
-        )
-        return index
-
-    def result(index):
-        (value,) = fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "ConfirmationResult", "(u)", (index,), "(s)")
-        return value
 
     def adapter(prop):
         return property_of(bus, fx.BLUEZ, ADAPTER, "org.bluez.Adapter1", prop)
 
     check("the Bluetooth module shows", wait_for(lambda: buttons(app, Atspi, "Bluetooth"), 10))
+    # athanor-sessiond owns the session's one pairing agent (doc_session_daemons.md SD24), and
+    # this scene does not run it: the bar registers none and leaves the adapter as bluetoothd
+    # made it. The agent's requests and pairings are athanor-sessiond's tests (tests/agents.rs).
     check(
-        "the bar is BlueZ's default agent",
-        wait_for(lambda: fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "DefaultAgent", reply="(s)")[0] == BLUEZ_AGENT, 5),
+        "the bar registers no BlueZ agent",
+        fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "DefaultAgent", reply="(s)")[0] == "",
     )
-    # The template does not keep who registered the agent; the fixture's Pair needs it.
-    fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "AgentOwner", "(s)", (ctx.bar,))
-    # The template's adapter starts bondable, as bluetoothd makes it once an agent registers:
-    # the bar turns that off, and turns it on only for its own pairing.
-    check("the bar makes the adapter unbondable", wait_for(lambda: adapter("Pairable") is False, 5))
-
-    def pairable_at_pair():
-        return fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "PairableAtPair", reply="(s)")[0]
     check(
         "the list shows the connected headphones first",
         open_popover(app, Atspi, "Bluetooth", lambda: buttons(app, Atspi, "Headphones, connected")),
@@ -500,85 +469,14 @@ def bluetooth(ctx):
     press_again(power)
     check("and on again", wait_for(lambda: adapter("Powered") is True, 5))
     # The mock says Powered before the bar shows it: the bar then reopens its popover at the size
-    # of the rows it shows again. The requests below start once it has, so that a read after
+    # of the rows it shows again. The checks below start once it has, so that a read after
     # them sees the popover they leave, not the one the power switch is still replacing (#1580).
     check(
         "the popover shows the devices again",
         wait_for(lambda: buttons(app, Atspi, "Headphones, connected"), 5),
     )
 
-    # Requests the person did not start from the bar (maintainer decision D8): rejected by the
-    # agent before anything shows, and no open popover closes.
-    unsolicited = confirm("Speaker", 111111)
-    check(
-        "an unsolicited RequestConfirmation from BlueZ is rejected",
-        wait_for(lambda: result(unsolicited) == f"error:{REJECTED}", 5),
-    )
-    check("and shows no digits", not labelled(app, Atspi, "label", "111111"))
-    check("and the popover stays open", bool(buttons(app, Atspi, "Headphones, connected")))
-    check(
-        "the device stays unpaired",
-        property_of(bus, fx.BLUEZ, device_path("Speaker"), device1, "Paired") is False,
-    )
-    for method in ("RequestAuthorization", "AuthorizeService", "DisplayPasskey", "RequestPinCode", "RequestPasskey"):
-        index = request(method, "Speaker")
-        check(f"an unsolicited {method} is rejected", wait_for(lambda: result(index) == f"error:{REJECTED}", 5))
-    check("DisplayPasskey showed nothing", not labelled(app, Atspi, "label", "222333"))
-
-    # Pairing a device the person pressed: bluetoothd asks for the six digits (the fixture's
-    # Pair), the person confirms, then the bar trusts and connects it. The BlueZ mock is
-    # blocked while the page is open, so nothing below calls it until Pair is pressed.
-    check("a nearby device is listed while discovering", wait_for(lambda: buttons(app, Atspi, "Phone"), 10))
-    # While the Phone pairs, BlueZ first asks about the Speaker: the agent answers only the
-    # device the person pressed, not whichever device asks while a pairing is in progress.
-    (other,) = fx.call(
-        bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "AlsoAsk", "(o)", (device_path("Speaker"),), "(u)",
-    )
-    press(app, Atspi, "Phone")
-    check("pressing it shows the digits BlueZ sent", wait_for(lambda: labelled(app, Atspi, "label", fx.PAIRING_CODE), 10))
-    check("another device's request during the pairing shows nothing", not labelled(app, Atspi, "label", str(fx.OTHER_PASSKEY)))
-    check(
-        "the Pair button is described by the device, the digits and the note",
-        description(confirm_button(app, Atspi, "Pair")[1])
-        == f"Pair with Phone? {fx.PAIRING_CODE} Pair only if Phone shows the same number.",
-    )
-    check("Pair confirms", press_when_ready(app, Atspi, "Pair"))
-    phone = device_path("Phone")
-    check("the device is paired", wait_for(lambda: property_of(bus, fx.BLUEZ, phone, device1, "Paired") is True, 10))
-    check("trusts it", wait_for(lambda: property_of(bus, fx.BLUEZ, phone, device1, "Trusted") is True, 5))
-    check("and was rejected", wait_for(lambda: result(other) == f"error:{REJECTED}", 5))
-    check("the adapter was bondable while Pair ran", pairable_at_pair() == "true")
-    check("and is unbondable again after it", wait_for(lambda: adapter("Pairable") is False, 5))
-    # Pair closes the popover, as Connect does in the network module; opened again, it shows
-    # the device connected and discovers again.
-    check(
-        "and connects it",
-        open_popover(app, Atspi, "Bluetooth", lambda: buttons(app, Atspi, "Phone, connected")),
-    )
-
-    # Cancel on the page: the agent rejects, BlueZ fails the pairing, the device stays unpaired.
-    wait_for(lambda: buttons(app, Atspi, "Speaker"), 10)
-    press(app, Atspi, "Speaker")
-    check("a second pairing shows its digits", wait_for(lambda: labelled(app, Atspi, "label", fx.PAIRING_CODE), 10))
-    press(app, Atspi, "Cancel")
-    check("Cancel closes the page", wait_for(lambda: not labelled(app, Atspi, "label", fx.PAIRING_CODE), 5))
-    check(
-        "and the device stays unpaired",
-        wait_for(lambda: property_of(bus, fx.BLUEZ, device_path("Speaker"), device1, "Paired") is False, 5),
-    )
-    check("a cancelled pairing leaves the adapter unbondable", wait_for(lambda: adapter("Pairable") is False, 5))
-
-    # The agent refuses any process that is not bluetoothd.
-    try:
-        bus.call_sync(
-            ctx.bar, BLUEZ_AGENT, "org.bluez.Agent1", "RequestConfirmation",
-            GLib.Variant("(ou)", (device_path("Keyboard"), 222222)), None, Gio.DBusCallFlags.NONE, 5000, None,
-        )
-        refused = False
-    except GLib.Error as err:
-        refused = Gio.DBusError.get_remote_error(err) == REJECTED
-    check("a RequestConfirmation from another process is rejected", refused)
-    check("and shows no code", not labelled(app, Atspi, "label", "222222"))
+    check("the bar leaves the adapter bondable, as bluetoothd made it", adapter("Pairable") is True)
 
     if buttons(app, Atspi, "Headphones, connected"):
         press(app, Atspi, "Bluetooth")
