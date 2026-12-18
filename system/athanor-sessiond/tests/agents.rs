@@ -611,6 +611,21 @@ async fn an_open_question_is_withdrawn_when_the_lock_starts() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_yes_that_meets_the_lock_pairs_nothing() {
+    let rig = Rig::start(WAIT, |_| {}).await;
+    let (_bar, mut surface) = rig.surface(BAR.unit).await;
+    let (_, reply) = question(&rig, &mut surface).await;
+    // The session is locked and the daemon has not taken the change yet when the yes comes.
+    rig.lock.send_if_modified(|locked| {
+        *locked = Some(true);
+        false
+    });
+    reply.send(true).unwrap();
+    tokio::time::sleep(QUIET).await;
+    assert!(rig.paired_nothing(), "{:?}", lock(&rig.log).calls);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_question_is_withdrawn_when_its_device_leaves_or_is_renamed() {
     for leaves in [false, true] {
         let rig = Rig::start(WAIT, |_| {}).await;

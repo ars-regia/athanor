@@ -463,6 +463,16 @@ impl Core {
                 if matches!(outcome, Outcome::Late) {
                     self.withdraw(asked);
                 }
+                // The lock or the device may have changed before this loop took the change.
+                if yes && self.locked() {
+                    tracing::info!("a yes that came with the lock pairs nothing");
+                    return;
+                }
+                let unpaired = bluetooth::unpaired_label(&self.objects.borrow().objects, &device);
+                if yes && unpaired.as_ref() != Some(&label) {
+                    tracing::info!("a yes to a device that left or changed pairs nothing");
+                    return;
+                }
                 if yes && self.send(BluetoothCommand::Pair(device.clone())) {
                     self.open = Open::Pairing {
                         device,
