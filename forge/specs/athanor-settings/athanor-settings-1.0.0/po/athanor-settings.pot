@@ -294,6 +294,7 @@ msgid "sound;audio;volume;speakers;microphone;headset;output;input;alert;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:134
+#: src/pages/power.rs:126
 msgid "Power"
 msgstr ""
 
@@ -466,6 +467,7 @@ msgid "display mode;mirror;extend;projector;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:188
+#: src/pages/power.rs:141
 msgid "Blank and suspend"
 msgstr ""
 
@@ -876,7 +878,7 @@ msgstr ""
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:98
+#: src/pages/mod.rs:99
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1048,6 +1050,35 @@ msgstr ""
 #: src/pages/mouse.rs:337
 #, rust-format
 msgid "The input settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/power.rs:145
+msgid "Blank screen after"
+msgstr ""
+
+#: src/pages/power.rs:146
+msgid "The screen locks when it blanks"
+msgstr ""
+
+#: src/pages/power.rs:150
+msgid "Suspend after, on battery"
+msgstr ""
+
+#: src/pages/power.rs:153
+msgid "Suspend after, plugged in"
+msgstr ""
+
+#: src/pages/power.rs:218
+msgid "Never"
+msgstr ""
+
+#: src/pages/power.rs:219
+msgid "1 minute"
+msgstr ""
+
+#: src/pages/power.rs:220
+#, rust-format
+msgid "{} minutes"
 msgstr ""
 
 #: src/pages/sound.rs:170

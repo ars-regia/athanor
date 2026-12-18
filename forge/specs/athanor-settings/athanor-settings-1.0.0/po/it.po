@@ -286,6 +286,7 @@ msgid "sound;audio;volume;speakers;microphone;headset;output;input;alert;"
 msgstr "suono;audio;volume;altoparlanti;microfono;cuffie;uscita;ingresso;avviso;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:134
+#: src/pages/power.rs:126
 msgid "Power"
 msgstr "Energia"
 
@@ -458,6 +459,7 @@ msgid "display mode;mirror;extend;projector;"
 msgstr "modalità schermo;duplica;estendi;proiettore;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:188
+#: src/pages/power.rs:141
 msgid "Blank and suspend"
 msgstr "Spegnimento e sospensione"
 
@@ -868,7 +870,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:98
+#: src/pages/mod.rs:99
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1042,6 +1044,35 @@ msgstr "Ignora il touchpad mentre si premono tasti"
 msgid "The input settings cannot be read: {}"
 msgstr "Le impostazioni di input non si possono leggere: {}"
 
+#: src/pages/power.rs:145
+msgid "Blank screen after"
+msgstr "Spegni lo schermo dopo"
+
+#: src/pages/power.rs:146
+msgid "The screen locks when it blanks"
+msgstr "Lo schermo si blocca quando si spegne"
+
+#: src/pages/power.rs:150
+msgid "Suspend after, on battery"
+msgstr "Sospendi dopo, a batteria"
+
+#: src/pages/power.rs:153
+msgid "Suspend after, plugged in"
+msgstr "Sospendi dopo, collegato alla corrente"
+
+#: src/pages/power.rs:218
+msgid "Never"
+msgstr "Mai"
+
+#: src/pages/power.rs:219
+msgid "1 minute"
+msgstr "1 minuto"
+
+#: src/pages/power.rs:220
+#, rust-format
+msgid "{} minutes"
+msgstr "{} minuti"
+
 #: src/pages/sound.rs:170
 msgid "Devices"
 msgstr "Dispositivi"
@@ -1089,28 +1120,6 @@ msgstr "Questo dispositivo"
 #: src/window.rs:401
 msgid "Groups"
 msgstr "Gruppi"
-
-#~ msgid "Blank screen after"
-#~ msgstr "Spegni lo schermo dopo"
-
-#~ msgid "The screen locks when it blanks"
-#~ msgstr "Lo schermo si blocca quando si spegne"
-
-#~ msgid "Suspend after, on battery"
-#~ msgstr "Sospendi dopo, a batteria"
-
-#~ msgid "Suspend after, plugged in"
-#~ msgstr "Sospendi dopo, collegato alla corrente"
-
-#~ msgid "Never"
-#~ msgstr "Mai"
-
-#~ msgid "1 minute"
-#~ msgstr "1 minuto"
-
-#, rust-format
-#~ msgid "{} minutes"
-#~ msgstr "{} minuti"
 
 #~ msgid "The last update was refused by the policy"
 #~ msgstr "L'ultimo aggiornamento è stato rifiutato dalla politica"

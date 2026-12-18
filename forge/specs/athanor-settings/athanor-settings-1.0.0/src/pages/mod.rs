@@ -20,6 +20,7 @@ pub(crate) mod about;
 pub mod accessibility;
 pub mod keyboard;
 pub mod mouse;
+pub mod power;
 pub mod sound;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
@@ -245,6 +246,10 @@ pub const PAGES: &[PageDef] = &[
     PageDef {
         id: "sound",
         new: sound::new,
+    },
+    PageDef {
+        id: "power",
+        new: power::new,
     },
 ];
 

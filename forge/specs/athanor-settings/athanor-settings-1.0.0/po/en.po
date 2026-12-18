@@ -285,6 +285,7 @@ msgid "sound;audio;volume;speakers;microphone;headset;output;input;alert;"
 msgstr "sound;audio;volume;speakers;microphone;headset;output;input;alert;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:134
+#: src/pages/power.rs:126
 msgid "Power"
 msgstr "Power"
 
@@ -457,6 +458,7 @@ msgid "display mode;mirror;extend;projector;"
 msgstr "display mode;mirror;extend;projector;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:188
+#: src/pages/power.rs:141
 msgid "Blank and suspend"
 msgstr "Blank and suspend"
 
@@ -867,7 +869,7 @@ msgstr "{} can be reassigned, not removed"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "The keyboard settings cannot be read: {}"
 
-#: src/pages/mod.rs:98
+#: src/pages/mod.rs:99
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Not saved: {}"
@@ -1041,6 +1043,35 @@ msgstr "Ignore the touchpad while keys are pressed"
 msgid "The input settings cannot be read: {}"
 msgstr "The input settings cannot be read: {}"
 
+#: src/pages/power.rs:145
+msgid "Blank screen after"
+msgstr "Blank screen after"
+
+#: src/pages/power.rs:146
+msgid "The screen locks when it blanks"
+msgstr "The screen locks when it blanks"
+
+#: src/pages/power.rs:150
+msgid "Suspend after, on battery"
+msgstr "Suspend after, on battery"
+
+#: src/pages/power.rs:153
+msgid "Suspend after, plugged in"
+msgstr "Suspend after, plugged in"
+
+#: src/pages/power.rs:218
+msgid "Never"
+msgstr "Never"
+
+#: src/pages/power.rs:219
+msgid "1 minute"
+msgstr "1 minute"
+
+#: src/pages/power.rs:220
+#, rust-format
+msgid "{} minutes"
+msgstr "{} minutes"
+
 #: src/pages/sound.rs:170
 msgid "Devices"
 msgstr "Devices"
@@ -1088,28 +1119,6 @@ msgstr "This device"
 #: src/window.rs:401
 msgid "Groups"
 msgstr "Groups"
-
-#~ msgid "Blank screen after"
-#~ msgstr "Blank screen after"
-
-#~ msgid "The screen locks when it blanks"
-#~ msgstr "The screen locks when it blanks"
-
-#~ msgid "Suspend after, on battery"
-#~ msgstr "Suspend after, on battery"
-
-#~ msgid "Suspend after, plugged in"
-#~ msgstr "Suspend after, plugged in"
-
-#~ msgid "Never"
-#~ msgstr "Never"
-
-#~ msgid "1 minute"
-#~ msgstr "1 minute"
-
-#, rust-format
-#~ msgid "{} minutes"
-#~ msgstr "{} minutes"
 
 #~ msgid "The last update was refused by the policy"
 #~ msgstr "The last update was refused by the policy"
