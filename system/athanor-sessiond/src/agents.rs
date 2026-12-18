@@ -175,11 +175,13 @@ enum Open {
         device: String,
         label: String,
     },
-    /// The model pairs `device`, until it says it finished.
+    /// The model pairs `device`, until it says it finished. Once `cancelled`, by the person or
+    /// by an end of the request, a request of BlueZ's is declined and never asked.
     Pairing {
         device: String,
         label: String,
         asked: Option<Asked>,
+        cancelled: bool,
     },
 }
 
@@ -355,6 +357,7 @@ impl Core {
                     device,
                     label,
                     asked: None,
+                    cancelled: false,
                 };
             }
             Caller::Settings => {
@@ -497,6 +500,7 @@ impl Core {
                         device,
                         label,
                         asked: None,
+                        cancelled: false,
                     };
                 }
             }
@@ -504,6 +508,7 @@ impl Core {
                 device,
                 label,
                 asked: Some(asked),
+                cancelled,
             } if asked.id == id => {
                 let yes = matches!(outcome, Outcome::Yes);
                 tracing::info!(?outcome, "the person answered a pairing's prompt");
@@ -528,6 +533,7 @@ impl Core {
                     device,
                     label,
                     asked: None,
+                    cancelled: cancelled || !yes,
                 };
             }
             // An answer to a prompt already closed changes nothing.
@@ -568,9 +574,19 @@ impl Core {
     /// surface, the agent's reply is dropped, a decline.
     fn prompt(&mut self, kind: Kind, code: &str, reply: Option<oneshot::Sender<PairingReply>>) {
         let surface = self.surface();
-        let Open::Pairing { label, asked, .. } = &mut self.open else {
+        let Open::Pairing {
+            label,
+            asked,
+            cancelled,
+            ..
+        } = &mut self.open
+        else {
             return;
         };
+        if *cancelled {
+            tracing::info!("a request of a cancelled pairing is declined");
+            return;
+        }
         // BlueZ shows the code to type again at each key typed on the device: the prompt that
         // shows it stays.
         if kind == Kind::DisplayCode
@@ -603,6 +619,7 @@ impl Core {
                 device,
                 label,
                 asked: Some(_),
+                ..
             } => (device.clone(), label.clone()),
             _ => return,
         };
@@ -661,6 +678,7 @@ impl Core {
                 device,
                 label,
                 asked,
+                ..
             } => {
                 tracing::info!(why, "the pairing is cancelled");
                 if let (Some(asked), true) = (asked, tell) {
@@ -671,6 +689,7 @@ impl Core {
                     device,
                     label,
                     asked: None,
+                    cancelled: true,
                 };
             }
         }

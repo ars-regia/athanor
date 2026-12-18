@@ -250,8 +250,9 @@ pub enum BluetoothCommand {
     /// Pairs, then trusts and connects. A second `Pair` while one is queued or running is
     /// dropped. However it ends, the model then sends [`PairingRequest::Finished`].
     Pair(String),
-    /// Ends the pairing of this device that runs now, as BlueZ's `CancelPairing`; nothing
-    /// when no pairing of it runs. Never queued.
+    /// Ends the pairing of this device: one still queued is dropped, and its
+    /// [`PairingRequest::Finished`] sent; one that runs is cancelled, as BlueZ's
+    /// `CancelPairing`, and calls no `Pair` if it has not yet. Never queued.
     CancelPairing(String),
     /// Removes the device (BlueZ's `RemoveDevice`).
     Forget(String),
@@ -293,6 +294,8 @@ pub enum PairingRequest {
 struct Shared {
     /// The device the person pressed to pair, until `Pair` returns.
     pairing: Mutex<Option<String>>,
+    /// The running pairing was cancelled: it calls no `Pair` of BlueZ if it has not yet.
+    abandoned: AtomicBool,
     cancel: Notify,
     /// A request is waiting for the person.
     busy: AtomicBool,
@@ -610,6 +613,14 @@ impl Job {
         matches!(self, Job::Command(BluetoothCommand::Pair(_)))
     }
 
+    /// The device this job pairs.
+    fn pair_of(&self) -> Option<&str> {
+        match self {
+            Job::Command(BluetoothCommand::Pair(device)) => Some(device),
+            _ => None,
+        }
+    }
+
     /// Whether a failure is the person's action not completing.
     fn counts(&self) -> bool {
         matches!(self, Job::Command(command) if !matches!(command, BluetoothCommand::Discovery(_)))
@@ -630,6 +641,7 @@ async fn run(
     let mut bluez = mirror::spawn(handle, connection.clone(), BLUEZ, Source::Managed(ROOT));
     let shared = Arc::new(Shared {
         pairing: Mutex::new(None),
+        abandoned: AtomicBool::new(false),
         cancel: Notify::new(),
         busy: AtomicBool::new(false),
         guest: AtomicBool::new(false),
@@ -687,9 +699,10 @@ async fn run(
                 }
                 Some(command) => {
                     // A pairing waits for the person for minutes: whatever would queue
-                    // behind it and ends it anyway cancels it, outside the queue.
-                    let paired_now = running.as_ref().is_some_and(|(job, _)| job.is_pair());
-                    if let Some(device) = shared.pairing().filter(|_| paired_now) {
+                    // behind it and ends it anyway cancels it, outside the queue. The running
+                    // job names the device, also before it has started.
+                    let paired_now = running.as_ref().and_then(|(job, _)| job.pair_of()).map(str::to_owned);
+                    if let Some(device) = paired_now {
                         let ends_it = match &command {
                             BluetoothCommand::Power(on) => !on,
                             BluetoothCommand::Disconnect(other)
@@ -699,10 +712,22 @@ async fn run(
                         };
                         if ends_it {
                             cancelled = true;
+                            shared.abandoned.store(true, Ordering::SeqCst);
                             handle.spawn(cancel_pairing(connection.clone(), device));
                         }
                     }
-                    if matches!(command, BluetoothCommand::CancelPairing(_)) {
+                    if let BluetoothCommand::CancelPairing(device) = &command {
+                        let queued = waiting.len();
+                        waiting.retain(|job| job.pair_of() != Some(device.as_str()));
+                        if waiting.len() != queued {
+                            tracing::info!("a pairing cancelled before it started is dropped");
+                            let (requests, device) = (shared.requests.clone(), device.clone());
+                            // Sent as a Pair that ran sends it, apart from the loop: a send
+                            // fails only when no one takes the requests, and no one waits then.
+                            handle.spawn(async move {
+                                requests.send(PairingRequest::Finished { device }).await.ok();
+                            });
+                        }
                         continue;
                     }
                     let job = Job::Command(command);
@@ -797,6 +822,9 @@ async fn run(
         }
         if running.is_none() {
             if let Some(job) = waiting.pop_front() {
+                if job.is_pair() {
+                    shared.abandoned.store(false, Ordering::SeqCst);
+                }
                 let context = Context {
                     connection: connection.clone(),
                     adapter: current.as_ref().map(|state| state.adapter.clone()),
@@ -987,6 +1015,9 @@ async fn pair(context: &Context, device: &str) -> zbus::Result<()> {
         context.set_adapter("Pairable", true).await
     };
     let paired = match opened {
+        Ok(()) if context.shared.abandoned.load(Ordering::SeqCst) => Err(zbus::Error::Failure(
+            "the pairing was cancelled before it reached BlueZ".into(),
+        )),
         Ok(()) => context.call(device, DEVICE, "Pair", PAIR_TIMEOUT).await,
         Err(err) => Err(err),
     };
@@ -1603,6 +1634,32 @@ mod tests {
                 .any(|call| call == &format!("RemoveDevice {PHONE}"))
         })
         .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pairing_cancelled_before_it_reaches_bluez_calls_no_pair() {
+        let mut rig = rig_with(REPLY_TIMEOUT, |log| {
+            log.pairable_delay = Some(Duration::from_millis(500));
+        })
+        .await;
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        // The pairing runs and has not called BlueZ's `Pair` yet.
+        until(&rig.log, |log| {
+            log.calls.iter().any(|call| call == "Pairable true held")
+        })
+        .await;
+        rig.commands
+            .send(BluetoothCommand::CancelPairing(PHONE.into()))
+            .unwrap();
+        let PairingRequest::Finished { device } = next_request(&mut rig.requests).await else {
+            panic!("the pairing finished");
+        };
+        assert_eq!(device, PHONE);
+        let log = rig.log.lock().unwrap();
+        let pair = format!("Pair {PHONE}");
+        assert!(!log.calls.contains(&pair), "{:?}", log.calls);
     }
 
     #[tokio::test(flavor = "current_thread")]

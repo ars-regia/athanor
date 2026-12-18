@@ -38,6 +38,8 @@ pub struct Log {
     pub start_pairable: bool,
     /// The adapter refuses to change `Pairable`.
     pub refuse_pairable: bool,
+    /// The first write of `Pairable` is held this long, noted `Pairable <on> held` before.
+    pub pairable_delay: Option<std::time::Duration>,
     /// `Pair` of a device waits for `CancelPairing` instead of asking the agent.
     pub hold_pair: bool,
     /// `Pair` shows [`PASSKEY`] to type with `DisplayPasskey` this many times, once per key
@@ -97,7 +99,12 @@ impl FakeAdapter {
         self.pairable
     }
     #[zbus(property)]
-    fn set_pairable(&mut self, on: bool) -> zbus::fdo::Result<()> {
+    async fn set_pairable(&mut self, on: bool) -> zbus::fdo::Result<()> {
+        let delay = lock(&self.log).pairable_delay.take();
+        if let Some(delay) = delay {
+            note(&self.log, format!("Pairable {on} held"));
+            tokio::time::sleep(delay).await;
+        }
         note(&self.log, format!("Pairable {on}"));
         if lock(&self.log).refuse_pairable {
             return Err(zbus::fdo::Error::Failed("refused".into()));

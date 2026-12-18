@@ -562,6 +562,31 @@ async fn a_code_shown_again_at_each_key_keeps_its_prompt_and_the_pairing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pairing_cancelled_while_queued_never_reaches_bluez() {
+    let rig = Rig::start(WAIT, |log| {
+        log.start_pairable = true;
+        log.pairable_delay = Some(Duration::from_secs(2));
+    })
+    .await;
+    // The model's first job, closing the adapter, holds the queue.
+    until("the adapter's first write is held", || {
+        saw(&rig.log, "Pairable false held")
+    })
+    .await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    rig.lock.send_replace(Some(true));
+    until("the held write ended", || saw(&rig.log, "Pairable false")).await;
+    tokio::time::sleep(QUIET).await;
+    assert!(rig.paired_nothing(), "{:?}", lock(&rig.log).calls);
+    assert!(quiet(&mut surface).await, "nothing is asked");
+    // The dropped pairing finished: the next request is taken.
+    rig.lock.send_replace(Some(false));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_request_is_busy_and_the_first_goes_on() {
     let rig = Rig::start(WAIT, |_| {}).await;
     let (bar, mut surface) = rig.surface(BAR.unit).await;
