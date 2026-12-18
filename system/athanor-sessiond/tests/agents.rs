@@ -538,6 +538,30 @@ async fn a_press_in_the_bar_pairs_with_no_question() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_code_shown_again_at_each_key_keeps_its_prompt_and_the_pairing() {
+    let rig = Rig::start(WAIT, |log| log.display = 3).await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    let (prompt, _held) = ask(&mut surface).await;
+    assert_eq!((prompt.kind, prompt.code.as_str()), (Kind::DisplayCode, "123456"));
+    // Until the requests stop, a second prompt is answered no, as the bar and athanor-osd do.
+    let mut again = 0;
+    while let Ok(Some(request)) = tokio::time::timeout(QUIET, surface.recv()).await {
+        if let Request::Ask(_, no) = request {
+            again += 1;
+            no.send(false).ok();
+        }
+    }
+    assert_eq!(again, 0, "the code was asked again");
+    until("the device is connected", || {
+        saw(&rig.log, &format!("Connect {PHONE}"))
+    })
+    .await;
+    assert!(!saw(&rig.log, &format!("CancelPairing {PHONE}")));
+    assert_eq!(lock(&rig.log).agent_results, ["ok", "ok", "ok"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_request_is_busy_and_the_first_goes_on() {
     let rig = Rig::start(WAIT, |_| {}).await;
     let (bar, mut surface) = rig.surface(BAR.unit).await;

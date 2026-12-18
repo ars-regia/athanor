@@ -159,6 +159,8 @@ impl<A: Admit> Agents<A> {
 struct Asked {
     id: u32,
     surface: String,
+    kind: Kind,
+    code: String,
     /// The agent's reply, for the six digits to confirm; `None` for the question to pair and
     /// a code to type.
     reply: Option<oneshot::Sender<PairingReply>>,
@@ -356,7 +358,7 @@ impl Core {
                 };
             }
             Caller::Settings => {
-                let asked = self.ask(surface, Kind::Pair, &label, "", None);
+                let asked = self.ask(surface, Kind::Pair, &label, "", None, None);
                 self.open = Open::Asking {
                     asked,
                     device,
@@ -377,7 +379,8 @@ impl Core {
     }
 
     /// Asks `surface` for a prompt, apart from the state machine; the answer comes back
-    /// through `answers`.
+    /// through `answers`. The prompt it `replaces` is withdrawn first, in the same task, since
+    /// a surface draws one prompt at a time and answers no to a second.
     fn ask(
         &mut self,
         surface: String,
@@ -385,6 +388,7 @@ impl Core {
         label: &str,
         code: &str,
         reply: Option<oneshot::Sender<PairingReply>>,
+        replaces: Option<Asked>,
     ) -> Asked {
         self.next = self.next.wrapping_add(1);
         let id = self.next;
@@ -395,7 +399,11 @@ impl Core {
             surface.clone(),
             (id, kind.as_str(), label.to_owned(), code.to_owned()),
         );
+        let withdrawal = replaces.map(|replaced| self.withdrawal(replaced));
         self.handle.spawn(async move {
+            if let Some(withdrawal) = withdrawal {
+                withdrawal.await;
+            }
             let call =
                 connection.call_method(Some(to.as_str()), PROMPT_PATH, Some(PROMPT), "Ask", &body);
             let outcome = match timeout(limit, call).await {
@@ -416,14 +424,25 @@ impl Core {
                 })
                 .ok();
         });
-        Asked { id, surface, reply }
+        Asked {
+            id,
+            surface,
+            kind,
+            code: code.to_owned(),
+            reply,
+        }
     }
 
     /// Closes the prompt `asked` on its surface, which pairs nothing; its reply, if any, is
     /// dropped, which the agent takes as a decline.
     fn withdraw(&self, asked: Asked) {
+        self.handle.spawn(self.withdrawal(asked));
+    }
+
+    /// The call of [`Core::withdraw`], for a task to await.
+    fn withdrawal(&self, asked: Asked) -> impl std::future::Future<Output = ()> + Send + 'static {
         let connection = self.connection.clone();
-        self.handle.spawn(async move {
+        async move {
             let body = (asked.id,);
             let call = connection.call_method(
                 Some(asked.surface.as_str()),
@@ -439,7 +458,7 @@ impl Core {
                 }
                 Err(_) => tracing::warn!("the surface did not answer the withdrawal in time"),
             }
-        });
+        }
     }
 
     fn answered(&mut self, answered: Answered) {
@@ -552,15 +571,24 @@ impl Core {
         let Open::Pairing { label, asked, .. } = &mut self.open else {
             return;
         };
-        let (label, previous) = (label.clone(), asked.take());
-        if let Some(previous) = previous {
-            self.withdraw(previous);
+        // BlueZ shows the code to type again at each key typed on the device: the prompt that
+        // shows it stays.
+        if kind == Kind::DisplayCode
+            && asked
+                .as_ref()
+                .is_some_and(|open| open.kind == kind && open.code == code)
+        {
+            return;
         }
+        let (label, previous) = (label.clone(), asked.take());
         let Some(surface) = surface else {
+            if let Some(previous) = previous {
+                self.withdraw(previous);
+            }
             tracing::warn!("no pairing surface is attached; the pairing's request is declined");
             return;
         };
-        let asked = self.ask(surface, kind, &label, code, reply);
+        let asked = self.ask(surface, kind, &label, code, reply, previous);
         if let Open::Pairing { asked: slot, .. } = &mut self.open {
             *slot = Some(asked);
         }

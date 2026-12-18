@@ -40,6 +40,9 @@ pub struct Log {
     pub refuse_pairable: bool,
     /// `Pair` of a device waits for `CancelPairing` instead of asking the agent.
     pub hold_pair: bool,
+    /// `Pair` shows [`PASSKEY`] to type with `DisplayPasskey` this many times, once per key
+    /// typed on the device as BlueZ does, then pairs, instead of asking for a confirmation.
+    pub display: u16,
     pub cancel: Arc<tokio::sync::Notify>,
 }
 
@@ -136,9 +139,9 @@ impl FakeDevice {
     }
     /// Asks the agent to confirm [`PASSKEY`], as BlueZ does, and fails when it is refused.
     async fn pair(&self, #[zbus(connection)] connection: &Connection) -> zbus::fdo::Result<()> {
-        let (registered, hold, cancel) = {
+        let (registered, hold, display, cancel) = {
             let log = lock(&self.log);
-            (log.registered.clone(), log.hold_pair, log.cancel.clone())
+            (log.registered.clone(), log.hold_pair, log.display, log.cancel.clone())
         };
         if hold {
             note(&self.log, format!("Pair started {}", self.path));
@@ -152,16 +155,21 @@ impl FakeDevice {
         let device = ObjectPath::try_from(self.path)
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
         let proxy = Proxy::new(connection, agent, path, AGENT_IFACE).await?;
+        for entered in 0..display {
+            let shown = proxy
+                .call_method("DisplayPasskey", &(&device, PASSKEY, entered))
+                .await;
+            lock(&self.log).agent_results.push(seen(&shown));
+            shown.map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if display > 0 {
+            return Ok(());
+        }
         let result = proxy
             .call_method("RequestConfirmation", &(device, PASSKEY))
             .await;
-        let seen = match &result {
-            Ok(_) => "ok".to_owned(),
-            Err(zbus::Error::MethodError(name, _, _)) => name.to_string(),
-            Err(zbus::Error::FDO(err)) => zbus::DBusError::name(&**err).to_string(),
-            Err(err) => err.to_string(),
-        };
-        lock(&self.log).agent_results.push(seen);
+        lock(&self.log).agent_results.push(seen(&result));
         result
             .map(|_| ())
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))
@@ -194,6 +202,16 @@ impl FakeDevice {
     #[zbus(property)]
     fn adapter(&self) -> OwnedObjectPath {
         ObjectPath::from_static_str_unchecked(ADAPTER_PATH).into()
+    }
+}
+
+/// The error name BlueZ got from the agent, or `ok`.
+fn seen(result: &zbus::Result<zbus::Message>) -> String {
+    match result {
+        Ok(_) => "ok".to_owned(),
+        Err(zbus::Error::MethodError(name, _, _)) => name.to_string(),
+        Err(zbus::Error::FDO(err)) => zbus::DBusError::name(&**err).to_string(),
+        Err(err) => err.to_string(),
     }
 }
 
