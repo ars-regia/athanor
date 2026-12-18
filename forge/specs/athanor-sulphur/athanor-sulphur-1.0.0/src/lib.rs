@@ -47,6 +47,7 @@ mod output_management;
 mod output_power;
 mod pacing;
 mod ready;
+mod reveal;
 mod screen_filter;
 mod session_calls;
 mod shutdown;

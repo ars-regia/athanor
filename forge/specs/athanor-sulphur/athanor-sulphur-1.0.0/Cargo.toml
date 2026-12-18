@@ -51,6 +51,10 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 # The pointer's themed cursor (`cursor.rs`); already in the build through wayland-cursor.
 xcursor = { workspace = true }
+# The outlines of the image's font, which `reveal.rs` fills into the reveal key's name plates
+# (doc_own_stack.md OS4). It forbids unsafe code; font-types under it has four unsafe impls for
+# byte casts. No crate the lock did not hold already.
+skrifa = { workspace = true }
 
 [dev-dependencies]
 # Its Wayland side is tested on the fixture (doc_session_daemons.md, SD22, I3).

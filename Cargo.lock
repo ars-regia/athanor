@@ -916,6 +916,7 @@ dependencies = [
  "futures-util",
  "libc",
  "nix 0.32.0",
+ "skrifa",
  "smithay",
  "smithay-drm-extras",
  "tokio",

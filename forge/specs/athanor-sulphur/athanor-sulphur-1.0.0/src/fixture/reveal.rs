@@ -1,0 +1,307 @@
+//! OS4's trusted path (`doc_session.md` SN16, gap 2): the border on a confined client's window in
+//! every state, floating, tiled, maximised and full-screen, and on no window outside a security
+//! context, the agent's included; and the reveal key's name plates (`reveal.rs`), held and let
+//! go, from the security context's name and never the client's title.
+
+use super::marks::{at, clear_the_fixture, frame, BLACK, WHITE};
+use super::*;
+use crate::bindings::Action;
+use smithay::backend::input::{InputTime, KeyState};
+
+/// Where the tests put a window: on the first output, clear of its edges and of the fixture's.
+const AT: (i32, i32) = (400, 300);
+/// Where a window's plate starts inside its top left corner (`marks.rs`, `PLATE_INSET`).
+const INSET: i32 = 8;
+
+/// A security context as the launcher creates one, naming `app_id`, made by the fixture's own
+/// client.
+fn context(run: &Running, app_id: &str) -> SecurityContext {
+    let (_, creator) = fixture_window(run);
+    SecurityContext {
+        sandbox_engine: Some("os.athanor.shell".into()),
+        app_id: Some(app_id.into()),
+        instance_id: None,
+        creator_client_id: creator,
+    }
+}
+
+/// A new window of a client, inside `context` if any, at `at`, on top and with the keyboard.
+fn window_at(
+    run: &mut Running,
+    context: Option<SecurityContext>,
+    at: (i32, i32),
+) -> (Local, xdg_toplevel::XdgToplevel, smithay::desktop::Window) {
+    let mut local = Local::connect(run, context);
+    let toplevel = local.toplevel(run);
+    let window = window_of(run, local.id.as_ref().expect("an id"));
+    run.state.space.map_element(window.clone(), at, true);
+    run.state.focus(&window);
+    (local, toplevel, window)
+}
+
+/// Whether the border's white line is just outside the window's left edge at `x`, on row `y`,
+/// with its outer black line beyond it, or just inside it where the window fills the output.
+fn bordered_at(shown: &[u8], (x, y): (i32, i32)) -> bool {
+    let (white, black) = if x == 0 { (1, 0) } else { (x - 2, x - 3) };
+    at(shown, white, y) == WHITE && at(shown, black, y) == BLACK
+}
+
+/// A window inside a security context when `confined`, outside one otherwise, as the polkit
+/// agent is: bordered in each of the four states when confined, in none otherwise.
+fn trusted_border_in_every_state(confined: bool) {
+    let mut run = Running::start(None);
+    // Made while the fixture's window, its creator, is in the space.
+    let context = confined.then(|| context(&run, "org.example.App"));
+    let (fixture, _) = fixture_window(&run);
+    assert!(
+        run.state.minimise(&fixture),
+        "the fixture's window is minimised"
+    );
+    let (mut local, toplevel, window) = window_at(&mut run, context, AT);
+    let row = AT.1 + HEIGHT / 2;
+    let what = if confined { "confined" } else { "unconfined" };
+
+    assert_eq!(
+        bordered_at(&frame(&mut run), (AT.0, row)),
+        confined,
+        "{what}, floating"
+    );
+
+    let output = run.state.space.outputs().next().expect("an output").clone();
+    let id = run.state.active_workspace(&output).expect("a workspace");
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    run.state.set_tiling(id, true);
+    local.redraw(&mut run);
+    let tile = run.state.space.element_geometry(&window).expect("mapped");
+    assert_ne!((tile.loc.x, tile.loc.y), AT, "the window is tiled");
+    let tiled = (tile.loc.x, tile.loc.y + tile.size.h / 2);
+    assert_eq!(
+        bordered_at(&frame(&mut run), tiled),
+        confined,
+        "{what}, tiled"
+    );
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    run.state.set_tiling(id, false);
+    local.redraw(&mut run);
+
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    toplevel.set_maximized();
+    local.redraw(&mut run);
+    let area = (OUTPUTS[0].width, OUTPUTS[0].height);
+    run.until("the window is maximised", |state| {
+        state.space.element_geometry(&window).map(|g| g.size) == Some(area.into())
+    });
+    assert_eq!(
+        bordered_at(&frame(&mut run), (0, 400)),
+        confined,
+        "{what}, maximised"
+    );
+
+    local.roundtrip(&mut run);
+    local.client.configure = None;
+    toplevel.set_fullscreen(None);
+    local.redraw(&mut run);
+    assert!(crate::marks::whole_on(
+        &window,
+        run.state.space.output_geometry(&output).expect("mapped")
+    ));
+    assert_eq!(
+        bordered_at(&frame(&mut run), (0, 400)),
+        confined,
+        "{what}, full-screen"
+    );
+    run.stop();
+}
+
+#[test]
+fn trusted_border_on_a_confined_window_in_every_state() {
+    trusted_border_in_every_state(true);
+}
+
+#[test]
+fn trusted_border_on_no_window_outside_a_security_context() {
+    trusted_border_in_every_state(false);
+}
+
+/// Presses or lets go of the key of evdev code `code`, as the backend hands it to the seat.
+fn key(run: &mut Running, code: u32, key_state: KeyState) {
+    // An xkb keycode is the evdev code plus 8.
+    run.state.key_input(
+        (code + 8).into(),
+        key_state,
+        InputTime::now(),
+        KeyboardSource::Physical,
+    );
+}
+
+/// The plate of `name` as the output shows it at `corner`: each of its pixels in the frame.
+fn shows_plate(shown: &[u8], corner: (i32, i32), plate: &crate::reveal::Plate) -> bool {
+    (0..plate.height).all(|y| {
+        (0..plate.width).all(|x| {
+            let i = usize::try_from((y * plate.width + x) * 4).expect("inside");
+            let grey = plate.bytes[i];
+            at(shown, corner.0 + x, corner.1 + y) == [grey, grey, grey, 255]
+        })
+    })
+}
+
+/// An X11 window, whose satellite's socket carries no security context and names nothing, is
+/// bordered, and while the reveal key is held shows the plate empty: never what an unconfined
+/// window, the real prompt's, shows.
+#[test]
+fn the_reveal_key_marks_an_x11_window_with_an_empty_plate() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let (server_end, client_end) = UnixStream::pair().expect("socket pair");
+    let data = run.state.satellite_state();
+    let id = run
+        .state
+        .display_handle
+        .insert_client(server_end, data)
+        .expect("client")
+        .id();
+    let mut x11 = Local::over(&mut run, client_end, Some(id));
+    x11.toplevel(&mut run);
+    let window = window_of(&run, x11.id.as_ref().expect("an id"));
+    run.state.space.map_element(window.clone(), AT, true);
+    run.state.focus(&window);
+    x11.roundtrip(&mut run);
+    let geometry = run.state.space.element_geometry(&window).expect("mapped");
+    let corner = (geometry.loc.x + INSET, geometry.loc.y + INSET);
+    let empty = plate_of("");
+    assert!(
+        !shows_plate(&frame(&mut run), corner, &empty),
+        "nothing before"
+    );
+    for code in [KEY_LEFTMETA, KEY_LEFTALT, KEY_T] {
+        key(&mut run, code, KeyState::Pressed);
+    }
+    let shown = frame(&mut run);
+    assert!(bordered_at(
+        &shown,
+        (geometry.loc.x, geometry.loc.y + HEIGHT / 2)
+    ));
+    assert!(shows_plate(&shown, corner, &empty), "the empty plate, held");
+    run.stop();
+}
+
+/// The plate a window of the fixture's width shows `name` on.
+fn plate_of(name: &str) -> crate::reveal::Plate {
+    crate::reveal::plate(name, 1.0, (WIDTH - 2 * INSET, HEIGHT - 2 * INSET))
+        .expect("the image's font")
+}
+
+/// While Super+Alt+T is held a confined window shows its context's name and an unconfined one
+/// none; let go, the plate goes. The client is sent neither the key's press nor its release,
+/// and while the session is locked the key shows nothing.
+#[test]
+fn the_reveal_key_shows_the_names_while_held() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let context = context(&run, "org.example.App");
+    let other = (100, 500);
+    let (mut agent, _, agent_window) = window_at(&mut run, None, other);
+    // With a wl_keyboard, which `window_at`'s client has not, to read the keys it is sent.
+    let (mut local, window) = focused_window_in(&mut run, Some(context));
+    run.state.space.map_element(window.clone(), AT, true);
+    run.state.focus(&window);
+    local.roundtrip(&mut run);
+    let inside = |run: &Running, window: &smithay::desktop::Window| {
+        let geometry = run.state.space.element_geometry(window).expect("mapped");
+        (geometry.loc.x + INSET, geometry.loc.y + INSET)
+    };
+    let corner = inside(&run, &window);
+    let plate = plate_of("org.example.App");
+    assert!(
+        !shows_plate(&frame(&mut run), corner, &plate),
+        "no plate before"
+    );
+
+    let (pressed, released) = (local.client.keys.len(), local.client.released.len());
+    for code in [KEY_LEFTMETA, KEY_LEFTALT, KEY_T] {
+        key(&mut run, code, KeyState::Pressed);
+    }
+    assert!(run.state.reveal.is_some(), "held");
+    let shown = frame(&mut run);
+    assert_eq!(corner, inside(&run, &window), "the window stays");
+    assert!(
+        shows_plate(&shown, corner, &plate),
+        "the context's name, held"
+    );
+    let unconfined = inside(&run, &agent_window);
+    assert_eq!(
+        at(&shown, unconfined.0, unconfined.1),
+        BLACK,
+        "no plate outside a context"
+    );
+
+    key(&mut run, KEY_T, KeyState::Released);
+    assert!(run.state.reveal.is_none(), "let go");
+    assert!(
+        !shows_plate(&frame(&mut run), corner, &plate),
+        "the plate goes"
+    );
+    for code in [KEY_LEFTALT, KEY_LEFTMETA] {
+        key(&mut run, code, KeyState::Released);
+    }
+    local.roundtrip(&mut run);
+    assert_eq!(
+        local.client.keys[pressed..],
+        [KEY_LEFTMETA, KEY_LEFTALT],
+        "no press of T"
+    );
+    assert_eq!(
+        local.client.released[released..],
+        [KEY_LEFTALT, KEY_LEFTMETA],
+        "nor its release"
+    );
+    assert_eq!(run.state.fired, [Action::Reveal]);
+    agent.roundtrip(&mut run);
+
+    let (_locker, _lock) = lock_session(&mut run);
+    for code in [KEY_LEFTMETA, KEY_LEFTALT, KEY_T] {
+        key(&mut run, code, KeyState::Pressed);
+    }
+    assert!(run.state.reveal.is_none(), "locked, the key shows nothing");
+    run.stop();
+}
+
+/// A confined client titles its window "Fake prompt": the plate shows the name its security
+/// context gives, never the title.
+#[test]
+fn the_reveal_name_from_context_never_the_title() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let context = context(&run, "org.example.Other");
+    let (mut local, toplevel, window) = window_at(&mut run, Some(context), AT);
+    toplevel.set_title("Fake prompt".into());
+    let (surface, _) = local.window.clone().expect("a window");
+    surface.commit();
+    local.roundtrip(&mut run);
+    let client = window
+        .toplevel()
+        .and_then(|t| t.wl_surface().client())
+        .expect("a client");
+    assert_eq!(
+        crate::state::context_name(&client).as_deref(),
+        Some("org.example.Other")
+    );
+
+    for code in [KEY_LEFTMETA, KEY_LEFTALT, KEY_T] {
+        key(&mut run, code, KeyState::Pressed);
+    }
+    let shown = frame(&mut run);
+    let corner = (AT.0 + INSET, AT.1 + INSET);
+    assert!(
+        shows_plate(&shown, corner, &plate_of("org.example.Other")),
+        "the context's name"
+    );
+    assert!(
+        !shows_plate(&shown, corner, &plate_of("Fake prompt")),
+        "not the title"
+    );
+    run.stop();
+}

@@ -615,7 +615,7 @@ The compositor keeps the keys of its bindings (`src/bindings.rs`, `doc_own_stack
 which neither the focused client nor the input method's grab sees, press or release:
 Ctrl+Alt+F1 to F12 switch the virtual terminal; Super+Alt+Escape ends the compositor, and the
 session with it (`doc_lock_and_prompts.md` LP10); Super+Alt+T, the reveal key of OS4, is kept
-with no effect until a change of its own (decision 31); Super+Q and Alt+F4 send `close` to the window with the
+and, while held, shows each window's name from its security context (`reveal.rs`, decision 31); Super+Q and Alt+F4 send `close` to the window with the
 keyboard focus, and to nothing when a layer surface holds it; Super+Space steps the seat's
 layout group, the first after the last; Super+1 to Super+9 activate the n-th workspace of the
 focused window's output (the first output's when no window has the keyboard), its last when n is
