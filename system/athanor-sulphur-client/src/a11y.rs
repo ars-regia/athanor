@@ -3,12 +3,14 @@
 //! `athanor_a11y_manager_v1`, which it offers to the bar alone, bound at the first
 //! `Client::watch_accessibility`, so a client that never watches never binds it. Every name of
 //! the latter in this crate is in this file; the rest of the crate sees one interface over both.
-//! The keyboard aids (AX11) are the latter's alone.
+//! The keyboard aids (AX11) and night light (doc_own_stack.md decision 37) are the latter's
+//! alone.
 
 use wayland_client::globals::GlobalList;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
 use crate::connection::{bind, Client, Error, State};
+use crate::night_light;
 use crate::model::{Event as ClientEvent, KeyboardAid, KeyboardAids, ScreenFilter, MAX_AID_DELAY};
 use crate::protocols::a11y::client::cosmic_a11y_manager_v1::{
     self, CosmicA11yManagerV1, Filter as CosmicFilter,
@@ -19,6 +21,9 @@ use crate::protocols::athanor_a11y::client::athanor_a11y_manager_v1::{
 
 /// The version of `athanor_a11y_manager_v1` that has `set_reduced_motion`.
 const REDUCED_MOTION: u32 = 2;
+
+/// The version of `athanor_a11y_manager_v1` that has `set_night_light`.
+const NIGHT_LIGHT: u32 = 3;
 
 /// The version of `cosmic_a11y_manager_v1` that replaced the screen filter's messages.
 const SCREEN_FILTER2: u32 = 3;
@@ -45,7 +50,7 @@ impl Client {
                 return Ok(());
             }
             state.globals.a11y =
-                bind(&self.inner.registry, &self.inner.qh, 1..=2).map(Manager::Athanor);
+                bind(&self.inner.registry, &self.inner.qh, 1..=NIGHT_LIGHT).map(Manager::Athanor);
         }
         self.flush()
     }
@@ -90,6 +95,24 @@ impl Manager {
                 Ok(())
             }
             _ => Err(Error::Unavailable("athanor_a11y_manager_v1 version 2")),
+        }
+    }
+
+    /// Sends night light's colour temperature. The compositor ends a connection that sends one
+    /// outside `night_light::WARMEST` to `night_light::NEUTRAL`, so this refuses it first; a
+    /// manager below version 3, and cosmic-comp's, have no such request.
+    pub(crate) fn set_night_light(&self, kelvin: u32) -> Result<(), Error> {
+        if !(night_light::WARMEST..=night_light::NEUTRAL).contains(&kelvin) {
+            return Err(Error::InvalidArgument(
+                "a night light temperature outside 2500 to 6500 K",
+            ));
+        }
+        match self {
+            Manager::Athanor(manager) if manager.version() >= NIGHT_LIGHT => {
+                manager.set_night_light(kelvin);
+                Ok(())
+            }
+            _ => Err(Error::Unavailable("athanor_a11y_manager_v1 version 3")),
         }
     }
 
@@ -259,6 +282,9 @@ impl Dispatch<AthanorA11yManagerV1, ()> for State {
                 state
                     .events
                     .extend(keyboard_aid(aid).map(ClientEvent::AidOff));
+            }
+            Event::NightLight { temperature } => {
+                state.events.push(ClientEvent::NightLight(temperature));
             }
         }
         state.set_accessibility(next);

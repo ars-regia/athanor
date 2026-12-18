@@ -389,6 +389,19 @@ impl Client {
         self.flush()
     }
 
+    /// Night light's colour temperature, in kelvin, from 2500 to 6500, which is off
+    /// (doc_own_stack.md decision 37): the value of [`night_light::shown`] for the setting and
+    /// the time. Only athanor-sulphur version 3 takes it: [`Error::Unavailable`] under cosmic-comp
+    /// and under an older version, and [`Error::InvalidArgument`] outside its bounds.
+    ///
+    /// [`night_light::shown`]: crate::night_light::shown
+    pub fn set_night_light(&self, kelvin: u32) -> Result<(), Error> {
+        let state = self.inner.live_state()?;
+        state.a11y()?.set_night_light(kelvin)?;
+        drop(state);
+        self.flush()
+    }
+
     /// The keyboard aids (doc_accessibility.md AX11), which only athanor-sulphur has.
     pub fn set_keyboard_aids(&self, aids: KeyboardAids) -> Result<(), Error> {
         let state = self.inner.live_state()?;

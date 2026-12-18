@@ -20,6 +20,7 @@ enum Seen {
     Rejected(u32),
     Gesture(u32),
     AidOff(u32),
+    NightLight(u32),
 }
 
 /// The events a manager was sent, in order.
@@ -44,6 +45,7 @@ impl Dispatch<AthanorA11yManagerV1, Log> for Client {
             Event::KeyRejected { aid } => Seen::Rejected(aid.into()),
             Event::Gesture { aid } => Seen::Gesture(aid.into()),
             Event::AidOff { aid } => Seen::AidOff(aid.into()),
+            Event::NightLight { temperature } => Seen::NightLight(temperature),
         };
         log.lock().expect("the events").push(seen);
     }
@@ -1123,6 +1125,137 @@ fn the_reduced_motion_request_stops_the_bell_blinking() {
     run.state.bell.rung = Some(rung.checked_sub(crate::bell::GAP).expect("an earlier instant"));
     ring(&mut run, &mut local, true);
     assert!(hidden(&super::marks::frame(&mut run)), "blinks again");
+    run.stop();
+}
+
+/// Night light (decision 37): a manager of version 3 is told 6500 K at its bind; a temperature
+/// set is told to every manager of version 3 and none of an older one, and drawn over the outputs'
+/// frames, under reduced motion at once; an output added later is drawn with it too; 6500 K
+/// removes the pass and its offscreen frame.
+#[test]
+fn night_light_is_told_and_drawn_on_every_output() {
+    use crate::a11y::{Affine, NEUTRAL};
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, log) = manager_at(&mut bar, &mut run, 3);
+    let (_old, old) = manager_at(&mut bar, &mut run, 2);
+    assert!(taken(&log).contains(&Seen::NightLight(NEUTRAL)), "told at its bind");
+    taken(&old);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(3000)]);
+    assert_eq!(taken(&old), [], "version 2 has no such event");
+
+    let middle = window_middle(&run);
+    let w = OUTPUTS[0].width;
+    let blue = (middle.x, middle.y + HEIGHT / 4);
+    let expected = Affine::warmed(&ScreenFilter::default(), 3000.0)
+        .expect("a pass")
+        .apply(BLUE);
+    assert!(expected[2] < 200, "blue lowered: {expected:?}");
+    let frame = run.state.capture(0).expect("frame of output 0");
+    assert_eq!(pixel(&frame, w, blue.0, blue.1), expected, "drawn at once");
+    run.state.capture(1).expect("frame of output 1");
+    let held = |run: &Running| {
+        let mut outputs = run.state.space.outputs();
+        outputs.any(holds_pass::<PixmanRenderer>)
+    };
+    assert!(held(&run), "the pass is drawn");
+
+    let later = crate::state::build_output(
+        "later",
+        &crate::state::placeholder_identity("later"),
+        (640, 480).into(),
+        60_000,
+        smithay::utils::Transform::Normal,
+        1.0,
+    );
+    let look = run.state.a11y.look(&later, None, None);
+    assert_eq!(
+        look.filter,
+        Affine::warmed(&ScreenFilter::default(), 3000.0),
+        "an output added later is drawn warm"
+    );
+
+    manager.set_night_light(NEUTRAL);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(NEUTRAL)]);
+    assert!(!held(&run), "off, the offscreen frame goes");
+    let frame = run.state.capture(0).expect("frame of output 0");
+    assert_eq!(pixel(&frame, w, blue.0, blue.1), BLUE, "off");
+    run.stop();
+}
+
+/// Without reduced motion a change is drawn over a second: the temperature set is told at once,
+/// and what is drawn moves to it.
+#[test]
+fn night_light_moves_to_the_temperature_set() {
+    use crate::a11y::NEUTRAL;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, log) = manager_at(&mut bar, &mut run, 3);
+    taken(&log);
+    manager.set_night_light(2500);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(2500)], "told at once");
+    let now = Instant::now();
+    let drawn = run.state.a11y.night.shown(now);
+    assert!(drawn > 2500.0 && drawn <= NEUTRAL as f32, "on its way: {drawn}");
+    assert_eq!(run.state.a11y.night.shown(now + Duration::from_secs(2)), 2500.0);
+    run.stop();
+}
+
+/// A temperature outside 2500 to 6500 K is `invalid_value`, and changes nothing.
+#[test]
+fn night_light_outside_its_bounds_is_a_protocol_error() {
+    use crate::a11y::NEUTRAL;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, _log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_night_light(2499);
+    bar.connection.flush().expect("flush");
+    let started = Instant::now();
+    let error = loop {
+        if let Some(error) = bar.connection.protocol_error() {
+            break error;
+        }
+        assert!(started.elapsed() < TIMEOUT, "the error: not in time");
+        if let Some(guard) = bar.queue.prepare_read() {
+            drop(guard.read());
+        }
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+    };
+    assert_eq!(error.object_interface, MANAGER);
+    assert_eq!(
+        error.code,
+        athanor_a11y_manager_v1::Error::InvalidValue as u32
+    );
+    assert_eq!(run.state.a11y.night.kelvin, NEUTRAL, "nothing changed");
+    run.stop();
+}
+
+/// With no colour pass the compositor stores no temperature and tells every manager 6500 K, so
+/// that the bar shows night light off.
+#[test]
+fn night_light_without_a_pass_is_told_off() {
+    use crate::a11y::NEUTRAL;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    taken(&log);
+    run.state.no_filter_pass();
+    bar.roundtrip(&mut run);
+    assert!(taken(&log).contains(&Seen::NightLight(NEUTRAL)), "told it is off");
+    manager.set_night_light(2500);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(NEUTRAL)], "asked for one");
+    assert_eq!(run.state.a11y.night.kelvin, 3000, "what cannot be shown is not stored");
     run.stop();
 }
 
