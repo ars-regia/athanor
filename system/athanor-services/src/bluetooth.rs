@@ -286,8 +286,8 @@ pub enum PairingRequest {
     },
     /// BlueZ, or the loss of BlueZ, ended the pairing the page shows: close it.
     Withdrawn,
-    /// The `Pair` of `device` returned, `paired` or not, before the device is trusted and
-    /// connected: the next one may start.
+    /// The pairing of `device` is done: `Pair` returned, `paired` or not, and a device that
+    /// paired was trusted and connected. The next one may start.
     Finished { device: String, paired: bool },
 }
 
@@ -992,14 +992,20 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
                 device: device.clone(),
                 paired: paired.is_ok(),
             };
-            // Awaited, so a reader that waits for it never misses it; a send fails only when
-            // no one takes the requests, and then no one waits for it either.
+            let done = match paired {
+                Ok(()) => {
+                    if let Err(err) = context.set_property(&device, DEVICE, "Trusted", true).await {
+                        tracing::warn!(error = %err, "the paired device could not be trusted");
+                    }
+                    context.call(&device, DEVICE, "Connect", TIMEOUT).await
+                }
+                Err(err) => Err(err),
+            };
+            // Sent once the job is done, since the queue drops a Pair while one runs. Awaited,
+            // so a reader that waits for it never misses it; a send fails only when no one
+            // takes the requests, and then no one waits for it either.
             context.shared.requests.send(finished).await.ok();
-            paired?;
-            if let Err(err) = context.set_property(&device, DEVICE, "Trusted", true).await {
-                tracing::warn!(error = %err, "the paired device could not be trusted");
-            }
-            context.call(&device, DEVICE, "Connect", TIMEOUT).await
+            done
         }
     }
 }
@@ -1708,6 +1714,13 @@ mod tests {
         };
         assert_eq!((label.as_str(), code.as_str()), ("Phone", "123456"));
         reply.send(PairingReply::Accept).unwrap();
+        // The next pairing may start once the job is done: Finished comes after Connect.
+        let PairingRequest::Finished { paired, .. } = next_request(&mut rig.requests).await else {
+            panic!("the pairing finished");
+        };
+        assert!(paired);
+        let connect = format!("Connect {PHONE}");
+        assert!(rig.log.lock().unwrap().calls.contains(&connect));
         until(&rig.log, |log| {
             log.calls
                 .iter()
