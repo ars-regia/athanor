@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use athanor_services::agents::{
-    self, Admit, Kind, Request, BAR, NAME, OSD, PATH, PROMPT, PROMPT_PATH, SESSIOND, SETTINGS,
+    self, Admit, Kind, Reason, Request, BAR, NAME, OSD, PATH, PROMPT, PROMPT_PATH, SESSIOND,
+    SETTINGS,
 };
 use athanor_services::bluetooth::{self, BluetoothCommand, BLUEZ, ROOT};
 use athanor_services::mirror::{self, Source};
@@ -324,7 +325,7 @@ async fn ask(
 ) -> (agents::Prompt, tokio::sync::oneshot::Sender<bool>) {
     match next(requests).await {
         Request::Ask(prompt, reply) => (prompt, reply),
-        Request::Withdraw(id) => panic!("withdrawn {id}, expected a prompt"),
+        Request::Withdraw(id, reason) => panic!("withdrawn {id} ({reason:?}), expected a prompt"),
     }
 }
 
@@ -479,7 +480,7 @@ async fn no_answer_in_time_withdraws_the_question_and_pairs_nothing() {
     assert_eq!(rig.pair(&settings, PHONE).await, "ok");
     let (prompt, _held) = ask(&mut surface).await;
     match next(&mut surface).await {
-        Request::Withdraw(id) => assert_eq!(id, prompt.id),
+        Request::Withdraw(id, reason) => assert_eq!((id, reason), (prompt.id, Reason::Timeout)),
         Request::Ask(..) => panic!("a second prompt"),
     }
     tokio::time::sleep(QUIET).await;
@@ -587,6 +588,53 @@ async fn a_pairing_cancelled_while_queued_never_reaches_bluez() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pairing_bluez_fails_after_the_yes_is_withdrawn_as_failed() {
+    let rig = Rig::start(WAIT, |log| log.fail_pair = true).await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    let (_, yes) = question(&rig, &mut surface).await;
+    yes.send(true).unwrap();
+    let (digits, same) = ask(&mut surface).await;
+    assert_eq!(digits.kind, Kind::ConfirmPasskey);
+    same.send(true).unwrap();
+    // No prompt is open once the digits are answered: the surface learns of the failure
+    // under an id no prompt has.
+    match next(&mut surface).await {
+        Request::Withdraw(id, reason) => {
+            assert_eq!(reason, Reason::Failed);
+            assert_ne!(id, digits.id);
+        }
+        Request::Ask(..) => panic!("a prompt, expected the failure"),
+    }
+    assert!(!saw(&rig.log, &format!("Connect {PHONE}")));
+    // The request is closed: a new one is taken.
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_no_to_the_digits_is_no_failure() {
+    let rig = Rig::start(WAIT, |_| {}).await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    let (_, same) = ask(&mut surface).await;
+    same.send(false).unwrap();
+    until("BlueZ got the agent's refusal", || {
+        !lock(&rig.log).agent_results.is_empty()
+    })
+    .await;
+    assert!(quiet(&mut surface).await, "nothing is said of a no");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_code_to_type_is_withdrawn_as_finished_once_paired() {
+    let rig = Rig::start(WAIT, |log| log.display = 1).await;
+    let (bar, mut surface) = rig.surface(BAR.unit).await;
+    assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+    let (prompt, _held) = ask(&mut surface).await;
+    assert_eq!(prompt.kind, Kind::DisplayCode);
+    withdrawn(&mut surface, prompt.id, Reason::Finished).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_request_is_busy_and_the_first_goes_on() {
     let rig = Rig::start(WAIT, |_| {}).await;
     let (bar, mut surface) = rig.surface(BAR.unit).await;
@@ -639,9 +687,9 @@ async fn question(
     (prompt.id, reply)
 }
 
-async fn withdrawn(surface: &mut mpsc::Receiver<Request>, id: u32) {
+async fn withdrawn(surface: &mut mpsc::Receiver<Request>, id: u32, reason: Reason) {
     match next(surface).await {
-        Request::Withdraw(withdrawn) => assert_eq!(withdrawn, id),
+        Request::Withdraw(withdrawn, why) => assert_eq!((withdrawn, why), (id, reason)),
         Request::Ask(..) => panic!("a prompt, expected the withdrawal of {id}"),
     }
 }
@@ -652,7 +700,7 @@ async fn an_open_question_is_withdrawn_when_the_lock_starts() {
     let (_bar, mut surface) = rig.surface(BAR.unit).await;
     let (id, reply) = question(&rig, &mut surface).await;
     rig.lock.send_replace(Some(true));
-    withdrawn(&mut surface, id).await;
+    withdrawn(&mut surface, id, Reason::Locked).await;
     // A yes that comes after the withdrawal pairs nothing.
     reply.send(true).ok();
     tokio::time::sleep(QUIET).await;
@@ -687,7 +735,7 @@ async fn an_open_question_is_withdrawn_when_its_device_leaves_or_is_renamed() {
                 .await
                 .unwrap();
         }
-        withdrawn(&mut surface, id).await;
+        withdrawn(&mut surface, id, Reason::DeviceGone).await;
         reply.send(true).ok();
         tokio::time::sleep(QUIET).await;
         assert!(rig.paired_nothing(), "leaves: {leaves}");
@@ -702,7 +750,7 @@ async fn an_open_passkey_is_withdrawn_when_the_lock_starts_and_pairs_nothing() {
     let (prompt, _held) = ask(&mut surface).await;
     assert_eq!(prompt.kind, Kind::ConfirmPasskey);
     rig.lock.send_replace(Some(true));
-    withdrawn(&mut surface, prompt.id).await;
+    withdrawn(&mut surface, prompt.id, Reason::Locked).await;
     until("BlueZ got the agent's refusal", || {
         !lock(&rig.log).agent_results.is_empty()
     })
@@ -723,7 +771,7 @@ async fn an_open_passkey_whose_device_or_surface_leaves_pairs_nothing() {
         assert_eq!(prompt.kind, Kind::ConfirmPasskey);
         if device_leaves {
             assert!(fake_bluez::remove(&rig.bluez, PHONE).await.unwrap());
-            withdrawn(&mut surface, prompt.id).await;
+            withdrawn(&mut surface, prompt.id, Reason::DeviceGone).await;
         } else {
             bar.close().await.unwrap();
         }

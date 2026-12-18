@@ -42,6 +42,8 @@ pub struct Log {
     pub pairable_delay: Option<std::time::Duration>,
     /// `Pair` of a device waits for `CancelPairing` instead of asking the agent.
     pub hold_pair: bool,
+    /// `Pair` fails after the agent confirmed, as a device that drops the link does.
+    pub fail_pair: bool,
     /// `Pair` shows [`PASSKEY`] to type with `DisplayPasskey` this many times, once per key
     /// typed on the device as BlueZ does, then pairs, instead of asking for a confirmation.
     pub display: u16,
@@ -177,9 +179,11 @@ impl FakeDevice {
             .call_method("RequestConfirmation", &(device, PASSKEY))
             .await;
         lock(&self.log).agent_results.push(seen(&result));
-        result
-            .map(|_| ())
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))
+        result.map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
+        if lock(&self.log).fail_pair {
+            return Err(zbus::fdo::Error::Failed("authentication failed".into()));
+        }
+        Ok(())
     }
     #[zbus(property)]
     fn alias(&self) -> String {

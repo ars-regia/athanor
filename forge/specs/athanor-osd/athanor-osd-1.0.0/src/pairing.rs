@@ -85,7 +85,8 @@ pub async fn relay<T>(
                     }
                     open = Some((prompt.id, reply));
                 }
-                Some(Request::Withdraw(id)) => {
+                // athanor-osd draws prompts only: a failure with none open shows nothing.
+                Some(Request::Withdraw(id, _)) => {
                     if open.as_ref().is_some_and(|(shown, _)| *shown == id) {
                         open = None;
                         if views.send(wrap(None)).await.is_err() {
@@ -119,6 +120,8 @@ pub async fn relay<T>(
 
 #[cfg(test)]
 mod tests {
+    use athanor_services::agents::Reason;
+
     use super::*;
 
     fn prompt(id: u32, kind: Kind, code: &str) -> Prompt {
@@ -187,7 +190,7 @@ mod tests {
         let second = ask(&relay, 2).await;
         assert_eq!(second.await, Ok(false));
         relay.answers.send((2, true)).await.unwrap();
-        relay.requests.send(Request::Withdraw(1)).await.unwrap();
+        relay.requests.send(Request::Withdraw(1, Reason::Failed)).await.unwrap();
         assert_eq!(relay.views.recv().await.unwrap(), None);
         assert!(first.await.is_err(), "withdrawn: dropped, a no");
     }
@@ -197,7 +200,7 @@ mod tests {
         let mut relay = relayed();
         let mut answer = ask(&relay, 7).await;
         assert!(relay.views.recv().await.unwrap().is_some());
-        relay.requests.send(Request::Withdraw(6)).await.unwrap();
+        relay.requests.send(Request::Withdraw(6, Reason::Cancelled)).await.unwrap();
         relay.answers.send((7, false)).await.unwrap();
         assert_eq!(relay.views.recv().await.unwrap(), None);
         assert_eq!(answer.try_recv(), Ok(false));

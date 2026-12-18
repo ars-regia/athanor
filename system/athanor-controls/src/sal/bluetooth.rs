@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use athanor_sal::{Align, Event, Image, Kind, Ui, WidgetId, Wrap};
-use athanor_services::agents::{self, Request};
+use athanor_services::agents::{self, Reason, Request};
 use athanor_services::bluetooth::{self, BluetoothCommand, BluetoothState, Device};
 use tokio::sync::{mpsc, oneshot};
 
@@ -175,15 +175,20 @@ impl Service {
     }
 
     /// What athanor-sessiond asks the person to see: kept for a pairing page to show. A
-    /// prompt with no pairing page, or while another waits, is answered no.
+    /// prompt with no pairing page, or while another waits, is answered no. A pairing that
+    /// failed after the person's yes is a failure the page shows.
     fn request(&self, request: Request) {
         let (asked, reply) = match request {
             Request::Ask(asked, reply) => (asked, reply),
-            Request::Withdraw(id) => {
+            Request::Withdraw(id, reason) => {
                 if self.prompt.borrow().as_ref().is_some_and(|p| p.id == id) {
                     // A dropped answer is a no, which athanor-sessiond no longer waits for.
                     self.pending.take();
                     self.prompt.take();
+                    self.changed();
+                }
+                if reason == Reason::Failed {
+                    self.failed();
                     self.changed();
                 }
                 return;
@@ -1078,9 +1083,9 @@ mod tests {
         let (service, _received) = service(state(Vec::new()));
         let _page = Page::with(service.clone(), true);
         let mut answer = ask(&service, 3, agents::Kind::ConfirmPasskey, "Phone", "123456");
-        service.request(Request::Withdraw(4));
+        service.request(Request::Withdraw(4, Reason::Cancelled));
         assert!(service.prompt.borrow().is_some(), "another prompt's withdrawal");
-        service.request(Request::Withdraw(3));
+        service.request(Request::Withdraw(3, Reason::DeviceGone));
         assert!(service.prompt.borrow().is_none());
         assert!(answer.try_recv().is_err(), "dropped: a no");
     }
@@ -1095,13 +1100,27 @@ mod tests {
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         let ids = ids(&page);
         let (prompt, pair, cancel, title) = (ids.prompt, ids.confirm, ids.cancel, ids.title);
+        let note = ids.failure.note;
         assert!(ui.is_visible(prompt) && !ui.is_visible(pair));
         assert_eq!(ui.focus(), Some(cancel));
         assert!(
             matches!(&ui.widget(title).kind, Kind::Label(text) if text == "Pairing with Keyboard")
         );
-        service.request(Request::Withdraw(5));
+        service.request(Request::Withdraw(5, Reason::Finished));
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert!(!ui.is_visible(prompt));
+        assert!(!ui.is_visible(note));
+    }
+
+    #[test]
+    fn a_pairing_that_failed_after_the_yes_shows_the_failure_note() {
+        let (service, _received) = service(state(Vec::new()));
+        let mut page = Page::with(service.clone(), true);
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        // No prompt is open after the digits were confirmed: the id names none.
+        service.request(Request::Withdraw(8, Reason::Failed));
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(ids(&page).failure.note));
     }
 }

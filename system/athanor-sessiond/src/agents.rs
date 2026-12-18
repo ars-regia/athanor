@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use athanor_services::agents::{
-    Admit, AgentsError, Kind, BAR, NAME, OSD, PATH, PROMPT, PROMPT_PATH, SETTINGS,
+    Admit, AgentsError, Kind, Reason, BAR, NAME, OSD, PATH, PROMPT, PROMPT_PATH, SETTINGS,
 };
 use athanor_services::bluetooth::{self, BluetoothCommand, PairingReply, PairingRequest};
 use athanor_services::mirror::Snapshot;
@@ -294,7 +294,7 @@ impl Core {
                 changed = self.lock.changed() => {
                     changed.map_err(|_| "the lock's follower stopped")?;
                     if self.locked() {
-                        self.end("the session locked", true);
+                        self.end("the session locked", Some(Reason::Locked));
                     }
                 }
                 changed = self.objects.changed() => {
@@ -402,7 +402,8 @@ impl Core {
             surface.clone(),
             (id, kind.as_str(), label.to_owned(), code.to_owned()),
         );
-        let withdrawal = replaces.map(|replaced| self.withdrawal(replaced));
+        let withdrawal =
+            replaces.map(|old| self.withdrawal(old.id, old.surface, Reason::Cancelled));
         self.handle.spawn(async move {
             if let Some(withdrawal) = withdrawal {
                 withdrawal.await;
@@ -438,17 +439,23 @@ impl Core {
 
     /// Closes the prompt `asked` on its surface, which pairs nothing; its reply, if any, is
     /// dropped, which the agent takes as a decline.
-    fn withdraw(&self, asked: Asked) {
-        self.handle.spawn(self.withdrawal(asked));
+    fn withdraw(&self, asked: Asked, reason: Reason) {
+        self.handle
+            .spawn(self.withdrawal(asked.id, asked.surface, reason));
     }
 
-    /// The call of [`Core::withdraw`], for a task to await.
-    fn withdrawal(&self, asked: Asked) -> impl std::future::Future<Output = ()> + Send + 'static {
+    /// `Withdraw(id, reason)` to `surface`, for a task to await.
+    fn withdrawal(
+        &self,
+        id: u32,
+        surface: String,
+        reason: Reason,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let connection = self.connection.clone();
         async move {
-            let body = (asked.id,);
+            let body = (id, reason.as_str());
             let call = connection.call_method(
-                Some(asked.surface.as_str()),
+                Some(surface.as_str()),
                 PROMPT_PATH,
                 Some(PROMPT),
                 "Withdraw",
@@ -483,7 +490,7 @@ impl Core {
                 let yes = matches!(outcome, Outcome::Yes);
                 tracing::info!(?outcome, "the person answered the question to pair");
                 if matches!(outcome, Outcome::Late) {
-                    self.withdraw(asked);
+                    self.withdraw(asked, Reason::Timeout);
                 }
                 // The lock or the device may have changed before this loop took the change.
                 if yes && self.locked() {
@@ -527,7 +534,7 @@ impl Core {
                     self.send(BluetoothCommand::CancelPairing(device.clone()));
                 }
                 if matches!(outcome, Outcome::Late) {
-                    self.withdraw(asked);
+                    self.withdraw(asked, Reason::Timeout);
                 }
                 self.open = Open::Pairing {
                     device,
@@ -552,21 +559,46 @@ impl Core {
             PairingRequest::Withdrawn => {
                 if let Open::Pairing { asked, .. } = &mut self.open {
                     if let Some(asked) = asked.take() {
-                        self.withdraw(asked);
+                        self.withdraw(asked, Reason::Cancelled);
                     }
                 }
             }
-            PairingRequest::Finished { device } => {
+            PairingRequest::Finished { device, paired } => {
                 if matches!(&self.open, Open::Pairing { device: open, .. } if *open == device) {
                     if let Open::Pairing {
-                        asked: Some(asked), ..
+                        asked, cancelled, ..
                     } = std::mem::replace(&mut self.open, Open::Idle)
                     {
-                        self.withdraw(asked);
+                        self.finished(asked, paired, cancelled);
                     }
-                    tracing::info!("the pairing ended");
                 }
             }
+        }
+    }
+
+    /// The model's pairing returned. Its open prompt is withdrawn; a pairing that failed and
+    /// was not cancelled is told to the surface as `failed` also with no prompt open, under an
+    /// id no prompt has, so that it shows the failure.
+    fn finished(&mut self, asked: Option<Asked>, paired: bool, cancelled: bool) {
+        let reason = if paired {
+            Reason::Finished
+        } else if cancelled {
+            Reason::Cancelled
+        } else {
+            Reason::Failed
+        };
+        tracing::info!(reason = reason.as_str(), "the pairing ended");
+        match asked {
+            Some(asked) => self.withdraw(asked, reason),
+            None if reason == Reason::Failed => match self.surface() {
+                Some(surface) => {
+                    self.next = self.next.wrapping_add(1);
+                    self.handle
+                        .spawn(self.withdrawal(self.next, surface, reason));
+                }
+                None => tracing::warn!("no pairing surface is attached to tell of the failure"),
+            },
+            None => {}
         }
     }
 
@@ -599,7 +631,7 @@ impl Core {
         let (label, previous) = (label.clone(), asked.take());
         let Some(surface) = surface else {
             if let Some(previous) = previous {
-                self.withdraw(previous);
+                self.withdraw(previous, Reason::Cancelled);
             }
             tracing::warn!("no pairing surface is attached; the pairing's request is declined");
             return;
@@ -625,8 +657,8 @@ impl Core {
         };
         match self.label(&device) {
             Some(now) if now == label => {}
-            Some(_) => self.end("the device changed its name", true),
-            None => self.end("the device left", true),
+            Some(_) => self.end("the device changed its name", Some(Reason::DeviceGone)),
+            None => self.end("the device left", Some(Reason::DeviceGone)),
         }
     }
 
@@ -644,7 +676,7 @@ impl Core {
             _ => false,
         };
         if asked_there {
-            self.end("the pairing surface left the bus", false);
+            self.end("the pairing surface left the bus", None);
         }
     }
 
@@ -664,14 +696,15 @@ impl Core {
 
     /// Ends the open request, which pairs nothing: the question is withdrawn, or the pairing's
     /// prompt declined and the pairing cancelled. A pairing stays open until the model says it
-    /// finished. `tell` withdraws the prompt on its surface, which a surface gone needs not.
-    fn end(&mut self, why: &str, tell: bool) {
+    /// finished. `tell` withdraws the prompt on its surface for that reason, which a surface
+    /// gone needs not.
+    fn end(&mut self, why: &str, tell: Option<Reason>) {
         match std::mem::replace(&mut self.open, Open::Idle) {
             Open::Idle => {}
             Open::Asking { asked, .. } => {
                 tracing::info!(why, "the question to pair is withdrawn");
-                if tell {
-                    self.withdraw(asked);
+                if let Some(reason) = tell {
+                    self.withdraw(asked, reason);
                 }
             }
             Open::Pairing {
@@ -681,8 +714,8 @@ impl Core {
                 ..
             } => {
                 tracing::info!(why, "the pairing is cancelled");
-                if let (Some(asked), true) = (asked, tell) {
-                    self.withdraw(asked);
+                if let (Some(asked), Some(reason)) = (asked, tell) {
+                    self.withdraw(asked, reason);
                 }
                 self.send(BluetoothCommand::CancelPairing(device.clone()));
                 self.open = Open::Pairing {

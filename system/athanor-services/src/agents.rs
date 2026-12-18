@@ -22,7 +22,8 @@
 //! - `Ask(u id, s kind, s device, s code) -> b`: draws the prompt `id` of [`Kind`] about the
 //!   device named `device`, with `code` (empty for [`Kind::Pair`]), and returns the person's
 //!   answer: true for yes, false for no or a dismissal. The caller waits [`ANSWER`] at most.
-//! - `Withdraw(u id)`: closes the prompt `id`, which pairs nothing.
+//! - `Withdraw(u id, s reason)`: closes the prompt `id`, if it is drawn, for a [`Reason`]; a
+//!   surface that gets [`Reason::Failed`] shows that the pairing failed, whatever `id` is.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -109,6 +110,49 @@ impl Kind {
         [Kind::Pair, Kind::ConfirmPasskey, Kind::DisplayCode]
             .into_iter()
             .find(|kind| kind.as_str() == text)
+    }
+}
+
+/// Why `athanor-sessiond` withdraws a prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// The pairing ended paired.
+    Finished,
+    /// The pairing failed after the person's yes: the surface says so.
+    Failed,
+    /// BlueZ, the person or a new prompt of the same pairing ended it.
+    Cancelled,
+    /// No answer within the time limit.
+    Timeout,
+    /// The session locked.
+    Locked,
+    /// The device left or changed its name.
+    DeviceGone,
+}
+
+impl Reason {
+    const ALL: [Reason; 6] = [
+        Reason::Finished,
+        Reason::Failed,
+        Reason::Cancelled,
+        Reason::Timeout,
+        Reason::Locked,
+        Reason::DeviceGone,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reason::Finished => "finished",
+            Reason::Failed => "failed",
+            Reason::Cancelled => "cancelled",
+            Reason::Timeout => "timeout",
+            Reason::Locked => "locked",
+            Reason::DeviceGone => "device-gone",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Reason> {
+        Reason::ALL.into_iter().find(|reason| reason.as_str() == text)
     }
 }
 
@@ -207,8 +251,9 @@ impl Admit for Units {
 pub enum Request {
     /// Draw `Prompt` and send the person's answer, true for yes; a dropped sender is no.
     Ask(Prompt, oneshot::Sender<bool>),
-    /// Close the prompt of this id, if it is the one drawn.
-    Withdraw(u32),
+    /// Close the prompt of this id, if it is the one drawn; [`Reason::Failed`] also says the
+    /// pairing failed when no prompt is drawn.
+    Withdraw(u32, Reason),
 }
 
 /// The owner of [`NAME`] this surface admitted, by unique name.
@@ -293,7 +338,8 @@ impl Prompter {
             Err(_) => {
                 // No answer in time is a no, and the prompt closes here: the asker may have
                 // gone with the name and never withdraw it.
-                if self.requests.try_send(Request::Withdraw(id)).is_err() {
+                let withdrawal = Request::Withdraw(id, Reason::Timeout);
+                if self.requests.try_send(withdrawal).is_err() {
                     tracing::warn!(id, "the surface takes no more prompts; the late prompt stays drawn");
                 }
                 Ok(false)
@@ -301,9 +347,14 @@ impl Prompter {
         }
     }
 
-    fn withdraw(&self, id: u32, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
-        self.require_owner(&header, "Withdraw")?;
-        if self.requests.try_send(Request::Withdraw(id)).is_err() {
+    fn withdraw(&self, id: u32, reason: &str, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        self.require_owner(&h, "Withdraw")?;
+        // An unknown reason still closes the prompt.
+        let reason = Reason::parse(reason).unwrap_or_else(|| {
+            tracing::warn!(id, reason, "a withdrawal for an unknown reason closes the prompt");
+            Reason::Cancelled
+        });
+        if self.requests.try_send(Request::Withdraw(id, reason)).is_err() {
             // A full queue holds the prompt this closes, which then answers no at its time.
             tracing::warn!(
                 id,
@@ -548,8 +599,9 @@ mod tests {
             Err("org.freedesktop.DBus.Error.AccessDenied".to_owned())
         );
         let to = rig.surface.unique_name().unwrap().to_string();
+        let body = (9u32, "failed");
         let withdrawn = stranger
-            .call_method(Some(to.as_str()), PROMPT_PATH, Some(PROMPT), "Withdraw", &(9u32,))
+            .call_method(Some(to.as_str()), PROMPT_PATH, Some(PROMPT), "Withdraw", &body)
             .await;
         assert!(matches!(withdrawn, Err(zbus::Error::FDO(_))));
         assert!(rig.requests.try_recv().is_err(), "nothing drawn for a stranger");
@@ -591,6 +643,9 @@ mod tests {
         let Some(Request::Ask(prompt, _)) = requests.recv().await else {
             panic!("a prompt");
         };
-        assert!(matches!(requests.recv().await, Some(Request::Withdraw(id)) if id == prompt.id));
+        assert!(matches!(
+            requests.recv().await,
+            Some(Request::Withdraw(id, Reason::Timeout)) if id == prompt.id
+        ));
     }
 }

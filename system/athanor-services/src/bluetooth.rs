@@ -286,8 +286,9 @@ pub enum PairingRequest {
     },
     /// BlueZ, or the loss of BlueZ, ended the pairing the page shows: close it.
     Withdrawn,
-    /// The `Pair` of `device` returned, paired or not: the next one may start.
-    Finished { device: String },
+    /// The `Pair` of `device` returned, `paired` or not, before the device is trusted and
+    /// connected: the next one may start.
+    Finished { device: String, paired: bool },
 }
 
 /// What the agent and the model share.
@@ -725,7 +726,8 @@ async fn run(
                             // Sent as a Pair that ran sends it, apart from the loop: a send
                             // fails only when no one takes the requests, and no one waits then.
                             handle.spawn(async move {
-                                requests.send(PairingRequest::Finished { device }).await.ok();
+                                let finished = PairingRequest::Finished { device, paired: false };
+                                requests.send(finished).await.ok();
                             });
                         }
                         continue;
@@ -986,22 +988,25 @@ async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Resul
         }
         BluetoothCommand::Pair(device) => {
             let paired = pair(context, &device).await;
+            let finished = PairingRequest::Finished {
+                device: device.clone(),
+                paired: paired.is_ok(),
+            };
             // Awaited, so a reader that waits for it never misses it; a send fails only when
             // no one takes the requests, and then no one waits for it either.
-            context
-                .shared
-                .requests
-                .send(PairingRequest::Finished { device })
-                .await
-                .ok();
-            paired
+            context.shared.requests.send(finished).await.ok();
+            paired?;
+            if let Err(err) = context.set_property(&device, DEVICE, "Trusted", true).await {
+                tracing::warn!(error = %err, "the paired device could not be trusted");
+            }
+            context.call(&device, DEVICE, "Connect", TIMEOUT).await
         }
     }
 }
 
-/// Makes the adapter bondable, pairs, makes it unbondable again, then trusts and connects:
-/// the order GNOME and COSMIC use. A pairing with an unbondable adapter would store no key.
-/// Trusting lets the device reconnect later without asking again.
+/// Makes the adapter bondable, pairs and makes it unbondable again; the command then trusts
+/// and connects: the order GNOME and COSMIC use. A pairing with an unbondable adapter would
+/// store no key. Trusting lets the device reconnect later without asking again.
 async fn pair(context: &Context, device: &str) -> zbus::Result<()> {
     context.adapter()?;
     context.shared.set_pairing(Some(device.to_owned()));
@@ -1029,11 +1034,7 @@ async fn pair(context: &Context, device: &str) -> zbus::Result<()> {
             tracing::warn!(error = %err, "the Bluetooth adapter could not be made unbondable again");
         }
     }
-    paired?;
-    if let Err(err) = context.set_property(device, DEVICE, "Trusted", true).await {
-        tracing::warn!(error = %err, "the paired device could not be trusted");
-    }
-    context.call(device, DEVICE, "Connect", TIMEOUT).await
+    paired
 }
 
 /// `RegisterAgent`, then `RequestDefaultAgent` when `default`, to this owner.
@@ -1653,10 +1654,11 @@ mod tests {
         rig.commands
             .send(BluetoothCommand::CancelPairing(PHONE.into()))
             .unwrap();
-        let PairingRequest::Finished { device } = next_request(&mut rig.requests).await else {
+        let PairingRequest::Finished { device, paired } = next_request(&mut rig.requests).await
+        else {
             panic!("the pairing finished");
         };
-        assert_eq!(device, PHONE);
+        assert_eq!((device.as_str(), paired), (PHONE, false));
         let log = rig.log.lock().unwrap();
         let pair = format!("Pair {PHONE}");
         assert!(!log.calls.contains(&pair), "{:?}", log.calls);
