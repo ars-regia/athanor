@@ -5733,8 +5733,8 @@ SESSION_UNITS = {
     "athanor-lock.service": ("guard", True, "preset"),
     "athanor-polkit-agent.service": ("guard", True, "preset"),
     "athanor-wallpaper.service": ("surface", True, "preset"),
-    "athanor-launcher.service": ("surface", True, "activated"),
-    "athanor-library.service": ("surface", True, "activated"),
+    "athanor-launcher.service": ("surface", True, "preset"),
+    "athanor-library.service": ("surface", True, "preset"),
     "athanor-control-center.service": ("surface", True, "activated"),
     "athanor-settings.service": ("surface", True, "activated"),
     # Started with the session, where it holds the power key's inhibitor (doc_osd.md OD1, OD15,
@@ -5817,10 +5817,6 @@ SESSION_EXEMPT = {
         "SN13 step 1 does not list it",
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("athanor-launcher.service", ACTIVATED_INSTALL):
-        "enabled by hand until the switch (doc_launcher.md, LA12)",
-    ("athanor-library.service", ACTIVATED_INSTALL):
-        "enabled by hand until the switch (doc_launcher.md, LA12)",
     ("athanor-control-center.service", ACTIVATED_INSTALL):
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
     ("athanor-settings.service", f"RestartSec=200ms, {SURFACE_WANTS} 0.1"):

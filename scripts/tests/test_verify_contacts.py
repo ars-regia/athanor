@@ -19,10 +19,11 @@ class Contacts(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name)
-        # A copy of the files the check reads: the contacts list, every preset and the DNS file.
+        # A copy of the files the check reads: the contacts list, every preset, and each file a contact's `config` names.
         for pattern in ("forge/config/contacts.toml", "forge/specs/**/*.preset", "system/**/*.preset",
                         "forge/specs/athanor-system-tweaks/SOURCES/usr/lib/systemd/resolved.conf.d/*.conf",
-                        "system/Containerfile", "system/athanor-install.ks"):
+                        "system/Containerfile", "system/athanor-install.ks",
+                        "forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/athanor-launcher-rates.service"):
             for f in ROOT.glob(pattern):
                 dest = self.root / f.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)

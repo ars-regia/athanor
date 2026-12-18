@@ -1,0 +1,3 @@
+# doc_launcher.md, LA12: the library is resident from login. A user opts out with
+# `systemctl --user mask athanor-library.service`.
+enable athanor-library.service
