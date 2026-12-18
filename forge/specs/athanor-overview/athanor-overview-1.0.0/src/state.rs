@@ -90,9 +90,10 @@ impl<K: Eq + Hash, T> State<K, T> {
         self.thumbnails.get(window)
     }
 
-    /// Drops the thumbnail of `window`, which closed (OV6).
-    pub fn forget(&mut self, window: &K) {
-        self.thumbnails.remove(window);
+    /// Keeps only the thumbnails whose key `live` holds: those of the windows and workspaces
+    /// that still exist (OV6).
+    pub fn retain(&mut self, mut live: impl FnMut(&K) -> bool) {
+        self.thumbnails.retain(|key, _| live(key));
     }
 
     /// How many thumbnails are kept.
@@ -177,7 +178,7 @@ mod tests {
         let mut state = State::<u32, &str>::default();
         state.keep(1, "one");
         state.keep(2, "two");
-        state.forget(&2);
+        state.retain(|&window| window != 2);
         assert_eq!((state.kept(), state.thumbnail(&2)), (1, None));
     }
 

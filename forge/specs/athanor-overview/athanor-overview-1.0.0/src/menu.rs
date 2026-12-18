@@ -29,11 +29,11 @@ pub enum Item<S> {
 pub fn window<W, S: Copy>(strip: &Strip<W, S>, others: &[&Strip<W, S>]) -> Vec<Item<S>> {
     let mut items: Vec<Item<S>> = Vec::new();
     let count = strip.workspaces.len();
-    for (i, space) in strip.workspaces.iter().enumerate() {
-        if i + 1 == count && space.cards.is_empty() {
+    for (n, space) in (1..).zip(&strip.workspaces) {
+        if n == count && space.cards.is_empty() {
             items.push(Item::ToNewWorkspace(space.id));
         } else {
-            items.push(Item::ToWorkspace(i + 1, space.id));
+            items.push(Item::ToWorkspace(n, space.id));
         }
     }
     for other in others {

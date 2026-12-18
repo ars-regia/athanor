@@ -207,13 +207,15 @@ impl Overview {
 pub enum Lock {
     /// `LockedHint` turned true: the overview hides and drops every thumbnail.
     Locked,
+    /// `LockedHint` turned false: the overview may open again.
+    Unlocked,
     /// The watch cannot be kept: from then on no thumbnail outlives the opening it was taken
     /// in, so that none can outlive a lock the overview did not see.
     Unwatched,
 }
 
 /// Watches the `LockedHint` of the user's display session on a system-bus connection of its
-/// own, and sends [`Lock::Locked`] each time it turns true. A watch that cannot be set up, or
+/// own, and sends [`Lock::Locked`] or [`Lock::Unlocked`] each time it changes. A watch that cannot be set up, or
 /// that ends, is logged and sends [`Lock::Unwatched`].
 pub async fn watch_lock(locks: Sender<Lock>) {
     let watched = async {
@@ -231,7 +233,12 @@ pub async fn watch_lock(locks: Sender<Lock>) {
         let session = SessionProxy::builder(&system).path(path).build().await?;
         let mut changes = session.receive_locked_hint_changed().await;
         while let Some(change) = changes.next().await {
-            if change.get().await? && locks.send(Lock::Locked).await.is_err() {
+            let lock = if change.get().await? {
+                Lock::Locked
+            } else {
+                Lock::Unlocked
+            };
+            if locks.send(lock).await.is_err() {
                 // The surfaces stopped, and the process ends with them.
                 return Ok(());
             }

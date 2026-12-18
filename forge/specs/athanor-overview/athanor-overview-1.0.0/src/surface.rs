@@ -196,6 +196,9 @@ struct Thumbs<W = WindowId, S = WorkspaceId> {
     fallbacks: HashMap<S, Vec<W>>,
     /// Whether `LockedHint` is watched: without the watch no thumbnail outlives an opening.
     watched: bool,
+    /// Whether the session is locked, as the watch last said: nothing opens until it unlocks,
+    /// neither the hot corner nor a call queued before the lock (OV10).
+    locked: bool,
 }
 
 impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
@@ -206,15 +209,20 @@ impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
             openings: 0,
             fallbacks: HashMap::new(),
             watched: true,
+            locked: false,
         }
     }
 
-    /// A new opening, whose number the captures it starts carry.
-    fn open(&mut self) -> u64 {
-        self.openings += 1;
+    /// A new opening, whose number the captures it starts carry; none while locked.
+    fn open(&mut self) -> Option<u64> {
+        if self.locked {
+            return None;
+        }
+        // 0 stands for no opening.
+        self.openings = self.openings.wrapping_add(1).max(1);
         self.opening.set(self.openings);
         self.fallbacks.clear();
-        self.openings
+        Some(self.openings)
     }
 
     /// The overview hid: the captures in flight stop, and without the lock's watch every
@@ -228,9 +236,21 @@ impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
 
     /// The session locked: hidden, every thumbnail dropped, every capture in flight refused.
     fn lock(&mut self) {
+        self.locked = true;
         self.opening.set(0);
         self.state.on_locked();
         self.fallbacks.clear();
+    }
+
+    /// Drops the thumbnails of the windows not among `windows` and of the workspaces on no
+    /// strip of `strips`, so that no closed window's pixels stay in the process (OV6).
+    fn prune(&mut self, windows: &[W], strips: &[Strip<W, S>]) {
+        self.state.retain(|thumb| match thumb {
+            Thumb::Window(window) => windows.contains(window),
+            Thumb::Workspace(workspace) => strips
+                .iter()
+                .any(|strip| strip.workspaces.iter().any(|space| space.id == *workspace)),
+        });
     }
 
     /// Keeps a capture of `opening`, unless the overview hid or locked since it was asked.
@@ -375,7 +395,11 @@ impl Overview {
     /// Shows the overview on every output at once (OV10), with the motion of VL9, and starts
     /// its captures.
     fn open(&mut self, shell: &mut Shell) {
-        let opening = self.thumbs.open();
+        let Some(opening) = self.thumbs.open() else {
+            tracing::info!("the session is locked; the overview stays hidden");
+            self.thumbs.state.hide();
+            return;
+        };
         self.close_menu(shell);
         let surfaces: Vec<SurfaceId> = self.outputs.keys().copied().collect();
         for surface in surfaces {
@@ -523,9 +547,11 @@ impl Overview {
         let (size, scale, focus) = (output.size, output.scale, output.focus);
         let (mut ui, drawn) = self.build(&strip, selected, size, scale);
         let focus = match focus {
-            Focus::Grid(i) if !drawn.cards.is_empty() => Focus::Grid(i.min(drawn.cards.len() - 1)),
+            Focus::Grid(i) if !drawn.cards.is_empty() => {
+                Focus::Grid(i.min(drawn.cards.len().saturating_sub(1)))
+            }
             Focus::Strip(i) if !drawn.miniatures.is_empty() => {
-                Focus::Strip(i.min(drawn.miniatures.len() - 1))
+                Focus::Strip(i.min(drawn.miniatures.len().saturating_sub(1)))
             }
             _ if !drawn.cards.is_empty() => Focus::Grid(0),
             _ => Focus::Strip(selected),
@@ -725,7 +751,7 @@ impl Overview {
         self.rebuild(shell, surface);
         self.refresh_jobs();
         if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(&a11y::workspace(index + 1), Priority::Polite);
+            ui.announce(&a11y::workspace(index.saturating_add(1)), Priority::Polite);
         }
     }
 
@@ -983,18 +1009,9 @@ impl Overview {
                 self.show_indicator(shell, &connector);
             }
         }
-        // A closed window's thumbnail goes with it (OV6).
-        let open: Vec<WindowId> = self.client.windows().iter().map(|w| w.id).collect();
-        let closed: Vec<Thumb> = self
-            .outputs
-            .values()
-            .flat_map(|o| o.drawn.cards.iter().map(|&(_, w)| w))
-            .filter(|w| !open.contains(w))
-            .map(Thumb::Window)
-            .collect();
-        for thumb in &closed {
-            self.thumbs.state.forget(thumb);
-        }
+        // A closed window's thumbnail goes with it, and a removed workspace's (OV6).
+        let windows: Vec<WindowId> = self.client.windows().iter().map(|w| w.id).collect();
+        self.thumbs.prune(&windows, &self.strips);
         if shown {
             self.rebuild_all(shell);
         }
@@ -1015,7 +1032,7 @@ impl Overview {
             return;
         }
         let fresh = output.mode == Mode::Hidden;
-        self.serials += 1;
+        self.serials = self.serials.wrapping_add(1);
         let serial = self.serials;
         output.mode = Mode::Indicator(serial);
         let Some(strip) = self.strips.iter().find(|s| s.output == connector) else {
@@ -1052,7 +1069,7 @@ impl Overview {
             }
         }
         if let Some(ui) = shell.ui_mut(surface) {
-            ui.announce(&a11y::workspace(active + 1), Priority::Polite);
+            ui.announce(&a11y::workspace(active.saturating_add(1)), Priority::Polite);
         }
         let inputs = self.inputs.clone();
         glib::timeout_add_local_once(athanor_overview::indicator::SHOWN_FOR, move || {
@@ -1193,9 +1210,9 @@ impl Application for Overview {
                 Some(drag::Grab::Window(window)) => self.activate_window(shell, window),
                 Some(drag::Grab::Workspace(index)) => {
                     let now = Instant::now();
-                    let double = self
-                        .last_click
-                        .is_some_and(|(w, at)| w == widget && now - at < DOUBLE_CLICK);
+                    let double = self.last_click.is_some_and(|(w, at)| {
+                        w == widget && now.saturating_duration_since(at) < DOUBLE_CLICK
+                    });
                     self.last_click = Some((widget, now));
                     self.activate_workspace(shell, surface, index);
                     if double {
@@ -1223,7 +1240,10 @@ impl Application for Overview {
                     return;
                 }
                 let now = Instant::now();
-                if self.last_wheel.is_some_and(|at| now - at < WHEEL_STEP) {
+                if self
+                    .last_wheel
+                    .is_some_and(|at| now.saturating_duration_since(at) < WHEEL_STEP)
+                {
                     return;
                 }
                 let steps = if dy != 0 { dy.signum() } else { dx.signum() };
@@ -1300,6 +1320,7 @@ impl Application for Overview {
             match input {
                 Input::Call(call) => self.call(shell, call),
                 Input::Lock(Lock::Locked) => self.lock(shell),
+                Input::Lock(Lock::Unlocked) => self.thumbs.locked = false,
                 Input::Lock(Lock::Unwatched) => {
                     self.thumbs.watched = false;
                     if !self.shown() {
@@ -1406,7 +1427,12 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
     );
     let px = |logical: f64| (logical * f64::from(scale)).round().max(1.0) as u32;
     for (i, (space, mini)) in strip.workspaces.iter().zip(&plan.miniatures).enumerate() {
-        let name = a11y::miniature(i + 1, space.cards.len(), space.active, space.pinned);
+        let name = a11y::miniature(
+            i.saturating_add(1),
+            space.cards.len(),
+            space.active,
+            space.pinned,
+        );
         let indicator = (i == selected).then_some(Side::Bottom);
         let button = ui.icon_button(fixed, &name, look.clear.clone(), 1.0, indicator);
         ui.set_frame(button, rect(mini.frame));
@@ -1463,7 +1489,12 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
                 ui.set_frame(icon, rect(square(x, mini.frame.y + 6.0, 16.0)));
             }
         }
-        let label = text(&mut ui, fixed, &a11y::workspace(i + 1), mini.label.width);
+        let label = text(
+            &mut ui,
+            fixed,
+            &a11y::workspace(i.saturating_add(1)),
+            mini.label.width,
+        );
         ui.set_frame(label, rect(mini.label));
     }
 
@@ -1785,7 +1816,10 @@ fn indicator_ui(
         });
     let dots = ui.add(island, Kind::Label(dots));
     ui.set_accessible_name(dots, Some(""));
-    ui.add(island, Kind::Label(a11y::workspace(active + 1)));
+    ui.add(
+        island,
+        Kind::Label(a11y::workspace(active.saturating_add(1))),
+    );
     ui.layout();
     ui
 }
@@ -1888,7 +1922,7 @@ mod tests {
     #[test]
     fn the_lock_drops_every_thumbnail() {
         let mut thumbs = Thumbs::<u32, u32>::new();
-        let opening = thumbs.open();
+        let opening = thumbs.open().expect("unlocked");
         let image = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
         let workspace = Thumb::Workspace(1);
         assert!(thumbs.take(opening, workspace, image.clone()));
@@ -1900,7 +1934,9 @@ mod tests {
             "a capture in flight at the lock is refused when it lands"
         );
         assert_eq!(thumbs.state.kept(), 0);
-        let next = thumbs.open();
+        assert_eq!(thumbs.open(), None, "nothing opens while locked");
+        thumbs.locked = false;
+        let next = thumbs.open().expect("unlocked again");
         assert!(thumbs.take(next, workspace, image.clone()));
         thumbs.close();
         assert_eq!(
@@ -1953,7 +1989,7 @@ mod tests {
         let mut thumbs = Thumbs::<u32, u32>::new();
         thumbs.state.show();
         let clear = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
-        let opening = thumbs.open();
+        let opening = thumbs.open().expect("unlocked");
         assert!(thumbs.take(opening, Thumb::Window(1), clear.clone()));
         let appearance = Appearance::default();
         let mut icons = Icons::new(ICON_THEME, ink(&appearance));
@@ -2023,6 +2059,38 @@ mod tests {
             switched(&map(&[("DP-1", 1)]), &map(&[("DP-1", 2)])),
             [("DP-1".to_owned(), 2)]
         );
+    }
+
+    #[test]
+    fn the_thumbnails_of_closed_windows_and_removed_workspaces_go() {
+        use athanor_overview::model::Space;
+        let mut thumbs = Thumbs::<u32, u32>::new();
+        let opening = thumbs.open().expect("unlocked");
+        let image = Image::from_rgba8(1, 1, vec![0; 4]).expect("a transparent pixel");
+        for thumb in [
+            Thumb::Window(1),
+            Thumb::Window(2),
+            Thumb::Workspace(10),
+            Thumb::Workspace(11),
+        ] {
+            assert!(thumbs.take(opening, thumb, image.clone()));
+        }
+        let strip = Strip {
+            output: "DP-1".into(),
+            axis: Axis::Horizontal,
+            workspaces: vec![Space {
+                id: 10,
+                active: true,
+                pinned: false,
+                can_pin: true,
+                can_reorder: true,
+                cards: Vec::new(),
+            }],
+        };
+        thumbs.prune(&[1], &[strip]);
+        assert_eq!(thumbs.state.kept(), 2);
+        assert!(thumbs.state.thumbnail(&Thumb::Window(1)).is_some());
+        assert!(thumbs.state.thumbnail(&Thumb::Workspace(10)).is_some());
     }
 
     #[test]
