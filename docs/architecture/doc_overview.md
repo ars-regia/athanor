@@ -283,7 +283,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
 - enable `athanor-overview.service` by preset.
 
-The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix.
+The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the last step, the preset that enables `athanor-overview.service`, comes before the switch, in the change that builds the workspace indicator (OV12) and the hot corner (OV14), which act before any call and so need the process started with the session; the unit stays D-Bus-activated as well (OV2). The switch's change keeps the other steps.
 
 **OV18. Tests.**
 

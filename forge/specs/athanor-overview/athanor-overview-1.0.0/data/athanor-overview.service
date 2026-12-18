@@ -1,9 +1,10 @@
 [Unit]
 Description=Athanor workspace overview
 Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_overview.md
-# D-Bus-activated through os.athanor.Overview1 (doc_overview.md OV2), so the program never runs
-# outside its unit. Nothing calls it and no preset enables it until the indicator and the hot
-# corner come (#1587); until then it is reached by hand with gdbus.
+# Started with the session by its user preset, since the workspace indicator and the hot corner
+# need it running before any call (doc_overview.md OV12, OV14, OV17 as amended), and
+# D-Bus-activated as well through os.athanor.Overview1 (OV2), so the program never runs outside
+# its unit.
 After=graphical-session.target athanor-desktop.service athanor-lock.service athanor-polkit-agent.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
@@ -51,3 +52,6 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 # Wayland, both D-Buses and journald, all over Unix sockets.
 RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=athanor-session.target

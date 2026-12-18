@@ -4,6 +4,7 @@
 
 const UNIT: &str = include_str!("../data/athanor-overview.service");
 const ACTIVATION: &str = include_str!("../data/os.athanor.Overview1.service");
+const PRESET: &str = include_str!("../data/80-athanor-overview.preset");
 
 /// The values of every `key=` line, in order.
 fn values<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
@@ -56,7 +57,16 @@ fn the_unit_keeps_its_hardening() {
             "{capability}"
         );
     }
-    assert!(!UNIT.contains("[Install]"), "D-Bus-activated, enabled by nothing");
+}
+
+#[test]
+fn the_preset_starts_it_with_the_session() {
+    assert_eq!(values(UNIT, "WantedBy"), ["athanor-session.target"]);
+    let lines: Vec<&str> = PRESET
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert_eq!(lines, ["enable athanor-overview.service"]);
 }
 
 #[test]
