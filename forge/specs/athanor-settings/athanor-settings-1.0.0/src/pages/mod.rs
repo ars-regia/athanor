@@ -11,8 +11,10 @@ use athanor_controls::Services;
 use athanor_sal::{Event, Image, Ui, WidgetId};
 use athanor_settings_core::registry::Registry;
 
+use crate::i18n::tr;
 use crate::info::Info;
 use crate::look::Look;
+use crate::row;
 
 pub(crate) mod about;
 pub mod accessibility;
@@ -88,6 +90,131 @@ pub trait Page {
     /// The window leaves the page, for another or for the same one shown again: what the page
     /// keeps for its next draw of the same view goes.
     fn leave(&mut self) {}
+}
+
+/// The note of a row whose last write was refused, with the reason.
+pub(crate) fn not_saved(error: &str) -> String {
+    tr("Not saved: {}").replacen("{}", error, 1)
+}
+
+/// What a control of a page writes, and the row a refusal of that write is shown on.
+pub(crate) trait Bind: Copy + PartialEq {
+    /// The row a refusal is shown on: one control, or several that write the same value.
+    type Slot: PartialEq;
+
+    /// The row this control's refusal is shown on; `None` when the page shows none on a note.
+    fn slot(self) -> Option<Self::Slot>;
+}
+
+/// A row of a page bound to a stored value: the control it adds, its title, and the note it
+/// shows while no refusal is.
+pub(crate) struct RowSpec<'a, C> {
+    pub control: C,
+    pub title: &'a str,
+    pub note: String,
+}
+
+/// The controls a page has drawn, what each writes, and the last write refused with the row it
+/// is shown on. When a refusal is cleared is the page's rule: [`Bound::saved`] or
+/// [`Bound::saved_at`].
+pub(crate) struct Bound<C: Bind> {
+    controls: Vec<(WidgetId, C)>,
+    error: Option<(C::Slot, String)>,
+}
+
+impl<C: Bind> Default for Bound<C> {
+    fn default() -> Self {
+        Self {
+            controls: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+impl<C: Bind> Bound<C> {
+    /// Forgets the controls drawn, before the page is drawn anew; the refusal stays.
+    pub fn clear_controls(&mut self) {
+        self.controls.clear();
+    }
+
+    /// Records the control `id` of the page.
+    pub fn push(&mut self, id: WidgetId, control: C) {
+        self.controls.push((id, control));
+    }
+
+    /// The control drawn as the widget `id`.
+    pub fn find(&self, id: WidgetId) -> Option<C> {
+        self.controls
+            .iter()
+            .find(|(widget, _)| *widget == id)
+            .map(|&(_, control)| control)
+    }
+
+    /// The widget `control` was drawn as.
+    pub fn widget(&self, control: C) -> Option<WidgetId> {
+        self.controls
+            .iter()
+            .find(|&&(_, each)| each == control)
+            .map(|&(id, _)| id)
+    }
+
+    /// Records the refusal of `control`'s write, to show on its row in place of any earlier
+    /// one. A control with no row keeps none: its page shows the refusal its own way.
+    pub fn refuse(&mut self, control: C, error: String) {
+        if let Some(slot) = control.slot() {
+            self.error = Some((slot, error));
+        }
+    }
+
+    /// A write succeeded: the refusal goes, whatever its row. Whether there was one.
+    pub fn saved(&mut self) -> bool {
+        self.error.take().is_some()
+    }
+
+    /// A write of `control` succeeded: the refusal goes if it is on that control's row.
+    /// Whether it went.
+    pub fn saved_at(&mut self, control: C) -> bool {
+        let on = self.error(control).is_some();
+        if on {
+            self.error = None;
+        }
+        on
+    }
+
+    /// The reason of the refusal shown on `control`'s row, if one is.
+    pub fn error(&self, control: C) -> Option<&str> {
+        match (&self.error, control.slot()) {
+            (Some((at, error)), Some(slot)) if *at == slot => Some(error),
+            _ => None,
+        }
+    }
+
+    /// The note of `control`'s row: the refusal of its last write, else `note`.
+    pub fn note(&self, control: C, note: String) -> String {
+        self.error(control).map_or(note, not_saved)
+    }
+
+    /// Adds a switch row, on when `on`.
+    pub fn switch(&mut self, ui: &mut Ui, parent: WidgetId, row: RowSpec<C>, on: bool) {
+        let note = self.note(row.control, row.note);
+        let id = row::switch(ui, parent, row.title, Some(&note), on);
+        self.push(id, row.control);
+    }
+
+    /// Adds a drop-down row over `items`, with `selected` chosen.
+    pub fn drop_down(
+        &mut self,
+        ui: &mut Ui,
+        parent: WidgetId,
+        look: &Look,
+        row: RowSpec<C>,
+        items: &[&str],
+        selected: usize,
+    ) {
+        let note = self.note(row.control, row.note);
+        let id = row::drop_down(ui, parent, look, row.title, Some(&note), items, selected);
+        self.push(id, row.control);
+    }
 }
 
 /// A page of this build: its id in the registry (SE4) and how it is made.
@@ -220,6 +347,8 @@ pub(crate) mod test_harness {
 
 #[cfg(test)]
 mod tests {
+    use athanor_sal::Kind;
+
     use super::*;
 
     #[test]
@@ -237,6 +366,151 @@ mod tests {
                 page.id
             );
         }
+    }
+
+    /// A control of a test page: rows 0 and 1 share slot 0, `Silent` shows no refusal.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Probe {
+        Row(u8),
+        Silent,
+    }
+
+    impl Bind for Probe {
+        type Slot = u8;
+
+        fn slot(self) -> Option<u8> {
+            match self {
+                Probe::Row(at) => Some(at / 2),
+                Probe::Silent => None,
+            }
+        }
+    }
+
+    /// The texts of the labels in the tree of `id`.
+    fn texts(ui: &Ui, id: WidgetId) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        while let Some(at) = stack.pop() {
+            if let Kind::Label(text) = &ui.widget(at).kind {
+                out.push(text.clone());
+            }
+            stack.extend(ui.widget(at).children.iter().rev());
+        }
+        out
+    }
+
+    #[test]
+    fn a_refusal_is_the_note_of_its_row_alone() {
+        let mut bound = Bound::<Probe>::default();
+        let plain = || "Plain".to_owned();
+        assert_eq!(bound.note(Probe::Row(0), plain()), "Plain");
+        bound.refuse(Probe::Row(0), "read-only".to_owned());
+        assert_eq!(bound.note(Probe::Row(0), plain()), "Not saved: read-only");
+        assert_eq!(
+            bound.error(Probe::Row(1)),
+            Some("read-only"),
+            "a row shows the refusal of every control of its slot"
+        );
+        assert_eq!(bound.note(Probe::Row(2), plain()), "Plain");
+        assert_eq!(bound.error(Probe::Silent), None);
+        bound.refuse(Probe::Silent, "unseen".to_owned());
+        assert_eq!(
+            bound.error(Probe::Row(0)),
+            Some("read-only"),
+            "a control with no row keeps no refusal"
+        );
+        bound.refuse(Probe::Row(2), "full".to_owned());
+        assert_eq!(
+            bound.error(Probe::Row(0)),
+            None,
+            "a refusal replaces the one before"
+        );
+        assert_eq!(not_saved("full"), "Not saved: full");
+    }
+
+    #[test]
+    fn a_control_is_found_by_its_widget_and_back() {
+        let mut harness = test_harness::Harness::new();
+        let mut bound = Bound::<Probe>::default();
+        let first = harness.ui.add(harness.column, Kind::Row);
+        let second = harness.ui.add(harness.column, Kind::Row);
+        bound.push(first, Probe::Row(0));
+        bound.push(second, Probe::Silent);
+        assert_eq!(bound.find(first), Some(Probe::Row(0)));
+        assert_eq!(bound.find(second), Some(Probe::Silent));
+        assert_eq!(bound.find(harness.column), None);
+        assert_eq!(bound.widget(Probe::Silent), Some(second));
+        assert_eq!(bound.widget(Probe::Row(1)), None);
+        bound.refuse(Probe::Row(0), "busy".to_owned());
+        bound.clear_controls();
+        assert_eq!(bound.find(first), None, "a new draw forgets the controls");
+        assert_eq!(
+            bound.error(Probe::Row(0)),
+            Some("busy"),
+            "and keeps the refusal"
+        );
+    }
+
+    #[test]
+    fn a_write_clears_the_refusal_by_the_pages_rule() {
+        let mut bound = Bound::<Probe>::default();
+        bound.refuse(Probe::Row(0), "busy".to_owned());
+        assert!(
+            !bound.saved_at(Probe::Row(2)),
+            "a write of another row leaves it"
+        );
+        assert!(!bound.saved_at(Probe::Silent));
+        assert_eq!(bound.error(Probe::Row(0)), Some("busy"));
+        assert!(
+            bound.saved_at(Probe::Row(1)),
+            "a write of its row clears it"
+        );
+        assert_eq!(bound.error(Probe::Row(0)), None);
+        assert!(!bound.saved_at(Probe::Row(0)));
+
+        bound.refuse(Probe::Row(0), "busy".to_owned());
+        assert!(bound.saved(), "any write clears it");
+        assert_eq!(bound.error(Probe::Row(0)), None);
+        assert!(!bound.saved());
+    }
+
+    #[test]
+    fn a_row_shows_its_controls_refusal_and_records_the_control() {
+        let mut harness = test_harness::Harness::new();
+        let mut bound = Bound::<Probe>::default();
+        bound.refuse(Probe::Row(0), "busy".to_owned());
+        let (look, ui, column) = (&harness.look, &mut harness.ui, harness.column);
+        let spec = |control, title| RowSpec {
+            control,
+            title,
+            note: "Plain".to_owned(),
+        };
+        bound.switch(ui, column, spec(Probe::Row(1), "Refused"), true);
+        bound.switch(ui, column, spec(Probe::Row(2), "Kept"), false);
+        bound.drop_down(
+            ui,
+            column,
+            look,
+            spec(Probe::Silent, "Silent"),
+            &["a", "b"],
+            1,
+        );
+
+        let refused = bound.widget(Probe::Row(1)).expect("the switch is recorded");
+        assert!(ui.is_active(refused));
+        assert_eq!(texts(ui, refused), ["Not saved: busy"]);
+        let kept = bound.widget(Probe::Row(2)).expect("the switch is recorded");
+        assert!(!ui.is_active(kept));
+        assert_eq!(texts(ui, kept), ["Plain"]);
+        let chosen = bound
+            .widget(Probe::Silent)
+            .expect("the drop-down is recorded");
+        assert_eq!(ui.chosen(chosen), Some(1));
+        let row = ui
+            .widget(chosen)
+            .parent
+            .expect("the drop-down is in its row");
+        assert_eq!(texts(ui, row), ["Silent", "Plain"]);
     }
 
     #[test]
