@@ -410,17 +410,53 @@ fn the_reveal_plate_stands_above_another_windows_popup() {
     run.stop();
 }
 
-/// The lock ends the reveal: the key held when the session locks shows no plate, then or after.
+/// The lock ends the reveal: the key held when the session locks shows no plate while locked,
+/// nor once the session unlocks with the key still held.
 #[test]
 fn the_lock_ends_the_reveal() {
     let mut run = Running::start(None);
     clear_the_fixture(&mut run);
     let context = context(&run, "org.example.App");
-    let (_local, _toplevel, _window) = window_at(&mut run, Some(context), AT);
+    let (_local, _toplevel, window) = window_at(&mut run, Some(context), AT);
+    let geometry = run.state.space.element_geometry(&window).expect("mapped");
+    let corner = (geometry.loc.x + INSET, geometry.loc.y + INSET);
+    let plate = plate_of("org.example.App");
     hold(&mut run);
-    assert!(run.state.reveal.is_some(), "held");
-    let (_locker, _lock) = lock_session(&mut run);
+    assert!(shows_plate(&frame(&mut run), corner, &plate), "held");
+    let (mut locker, lock) = lock_session(&mut run);
     assert_eq!(run.state.reveal, None, "the lock ends it");
-    assert!(!run.state.marks().reveal, "no plate is drawn");
+    assert!(!shows_plate(&frame(&mut run), corner, &plate), "no plate while locked");
+    lock.unlock_and_destroy();
+    locker.roundtrip(&mut run);
+    run.until("unlocked", |state| state.lock.is_none());
+    assert!(
+        !shows_plate(&frame(&mut run), corner, &plate),
+        "no plate after, with the key still held"
+    );
+    run.stop();
+}
+
+/// A plate that a window above covers is not drawn: over the window above, it would name what
+/// that window shows. The window above shows its own.
+#[test]
+fn the_reveal_draws_no_plate_a_window_above_covers() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let below = context(&run, "org.example.Real");
+    let (_below, _below_toplevel, _below_window) = window_at(&mut run, Some(below), AT);
+    let forger = context(&run, "org.example.Forger");
+    // Far enough up that its own plate does not reach the one below.
+    let over = (AT.0 - 60, AT.1 - 60);
+    let (_over, _over_toplevel, _over_window) = window_at(&mut run, Some(forger), over);
+    hold(&mut run);
+    let shown = frame(&mut run);
+    assert!(
+        !shows_plate(&shown, (AT.0 + INSET, AT.1 + INSET), &plate_of("org.example.Real")),
+        "not the covered window's plate"
+    );
+    assert!(
+        shows_plate(&shown, (over.0 + INSET, over.1 + INSET), &plate_of("org.example.Forger")),
+        "the window above's own"
+    );
     run.stop();
 }

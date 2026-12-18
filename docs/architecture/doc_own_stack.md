@@ -1324,8 +1324,9 @@ compositor and that the own compositor did not yet offer:
       client's title. The plates are drawn above every surface a client supplies, drag icons,
       layer surfaces and every window's popups, and while the key is held the pointer shows the
       theme's cursor in place of a client's cursor surface, so that no client can draw a plate
-      over another's. A window too small for the plate's inset shows its rim cut to what is
-      visible. A window outside a security context shows none; a confined window whose context
+      over another's. A plate that a window above covers, even in part, is not drawn, so that no
+      plate names what another window shows. A window too small for the plate's inset shows its
+      rim cut to what is visible. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
       cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
       session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),

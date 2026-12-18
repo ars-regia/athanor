@@ -1015,12 +1015,15 @@ struct NamePlate(RefCell<Option<MadePlate>>);
 /// inside the top left corner of `frame` cut to `cut`, over the client's content (OS4). A
 /// window outside a security context shows none; a confined one whose context names nothing,
 /// an X11 window's included, shows the plate's rim alone, as it does when the font is missing.
+/// A plate that a window in `above` covers, even in part, is not drawn: drawn over the window
+/// above, it would name what that window shows.
 fn name_plate<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
     surface: &WlSurface,
     frame: Rectangle<i32, Logical>,
     cut: Rectangle<i32, Logical>,
+    above: &[Rectangle<i32, Physical>],
     place: &Place,
 ) where
     R: Renderer + ImportAll + ImportMem,
@@ -1073,6 +1076,9 @@ fn name_plate<R>(
         return;
     };
     let at = moved(shown.loc, Point::from((inset, inset)));
+    if above.iter().any(|window| window.overlaps(Rectangle::new(at, size))) {
+        return;
+    }
     let drawn = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         Point::<f64, Physical>::from((f64::from(at.x), f64::from(at.y))),
@@ -1091,10 +1097,13 @@ fn name_plate<R>(
     }
 }
 
-/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is.
+/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is, unless a
+/// window in `above` covers it; then `window` joins `above`, with everything it draws but its
+/// popups, which stand below every plate.
 fn window_plate<R>(
     renderer: &mut R,
     elements: &mut Vec<Stacked<R>>,
+    above: &mut Vec<Rectangle<i32, Physical>>,
     window: &Window,
     located: Rectangle<i32, Logical>,
     shift: Point<i32, Logical>,
@@ -1113,7 +1122,12 @@ fn window_plate<R>(
     } else {
         place.area
     };
-    name_plate(renderer, elements, toplevel.wl_surface(), located, cut, place);
+    name_plate(renderer, elements, toplevel.wl_surface(), located, cut, above, place);
+    // The bounding box is in the window's own coordinates, whose origin is its geometry's
+    // corner less the geometry's offset.
+    let mut drawn = window.bbox();
+    drawn.loc = moved(less(located.loc, window.geometry().loc), drawn.loc);
+    above.push(place.physical(drawn));
 }
 
 fn surface_tree<R>(
@@ -1424,13 +1438,15 @@ where
         // cursor is the theme's while the key is held (`State::shown_cursor`).
         let front = lifted.into_iter();
         let rest = space.elements().rev().filter(|window| Some(*window) != lifted);
+        let mut above = Vec::new();
         for window in front.chain(rest) {
             if let Some(located) = space.element_geometry(window) {
-                window_plate(renderer, &mut elements, window, located, shift(window), place);
+                let by = shift(window);
+                window_plate(renderer, &mut elements, &mut above, window, located, by, place);
             }
         }
         for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
-            window_plate(renderer, &mut elements, window, *located, *by, place);
+            window_plate(renderer, &mut elements, &mut above, window, *located, *by, place);
         }
     }
     if let Some(place) = places.as_ref() {
