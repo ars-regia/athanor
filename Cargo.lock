@@ -605,6 +605,7 @@ dependencies = [
 name = "athanor-layout"
 version = "1.0.0"
 dependencies = [
+ "athanor-unit",
  "toml",
  "tracing",
 ]
@@ -685,6 +686,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-apps",
  "athanor-i18n",
+ "athanor-layout",
  "athanor-sal",
  "athanor-style",
  "athanor-sulphur-client",
@@ -872,6 +874,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-i18n",
  "athanor-sulphur-client",
+ "athanor-unit",
 ]
 
 [[package]]

@@ -73,13 +73,20 @@ pub fn user_file(config_home: &Path) -> PathBuf {
 /// A desktop file name (Desktop Entry Specification, "Desktop File ID") with no path
 /// separator: letters, digits, `.`, `_` and `-`, ending in `.desktop`, at most NAME_MAX.
 pub fn is_desktop_id(id: &str) -> bool {
-    id.len() <= MAX_ID_BYTES
-        && id.strip_suffix(".desktop").is_some_and(|stem| {
-            !stem.is_empty()
-                && stem
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        })
+    id.len() <= MAX_ID_BYTES && id.strip_suffix(".desktop").is_some_and(is_desktop_id_stem)
+}
+
+/// A desktop file id without its `.desktop` suffix, as a D-Bus call or COSMIC's list names
+/// one (`org.gnome.Nautilus`): 1 to NAME_MAX bytes of ASCII letters, digits, `.`, `_` and
+/// `-`, not starting with `.` and with no `..`. The one rule of every boundary that takes an
+/// id from outside; [`is_desktop_id`] is this rule on the name of a file.
+pub fn is_desktop_id_stem(stem: &str) -> bool {
+    (1..=MAX_ID_BYTES).contains(&stem.len())
+        && !stem.starts_with('.')
+        && !stem.contains("..")
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// The schema is read first, so a newer file is reported as newer, whatever else it holds.
@@ -469,6 +476,35 @@ mod tests {
         }
         assert!(is_desktop_id("org.mozilla.firefox.desktop"));
         assert!(is_desktop_id("steam_app-570.desktop"));
+    }
+
+    /// The table every boundary that takes a desktop id from outside is tested against.
+    const REFUSED_STEMS: [&str; 10] = [
+        "",
+        ".",
+        "..",
+        ".hidden",
+        "a..b",
+        "a b",
+        "caf\u{e9}",
+        "a/b",
+        "org.example\u{7}App",
+        "../app",
+    ];
+    const ACCEPTED_STEMS: [&str; 4] = ["firefox", "org.gnome.Nautilus", "steam_app-570", "a"];
+
+    #[test]
+    fn the_stem_table_is_accepted_and_refused() {
+        for stem in REFUSED_STEMS {
+            assert!(!is_desktop_id_stem(stem), "{stem:?}");
+            assert!(!is_desktop_id(&format!("{stem}.desktop")), "{stem:?}");
+        }
+        for stem in ACCEPTED_STEMS {
+            assert!(is_desktop_id_stem(stem), "{stem:?}");
+            assert!(is_desktop_id(&format!("{stem}.desktop")), "{stem:?}");
+        }
+        assert!(is_desktop_id_stem(&"a".repeat(MAX_ID_BYTES)));
+        assert!(!is_desktop_id_stem(&"a".repeat(MAX_ID_BYTES + 1)));
     }
 
     #[test]

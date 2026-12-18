@@ -49,7 +49,7 @@ The interfaces are the units of LA1, the files of LA3 and LA7 and the D-Bus name
 - **The only prefix is `>`.** Everything else needs no syntax.
 - **localsearch is reached** through the `tracker-rs` 0.8 bindings (MIT), which resolve beside `glib` 0.22, on the bus name `org.freedesktop.LocalSearch3`. The maintainer watches their releases (ADR-0097, `docs/operations/ownership.md` section 4).
 - **localsearch needs the session class.** Its user unit runs only when the user manager knows `XDG_SESSION_CLASS=user`, which our session never published: on the images built so far localsearch never ran. The plan publishes it from `athanor-desktop`.
-- **Currency rates** are refreshed by a separate user timer, `athanor-launcher-rates.timer`, once a day, running `qalc -e`. The launcher's `qalc` never touches the network (LA9) and uses the rates on disk; the preview shows their date.
+- **Currency rates** are refreshed by a separate user timer, `athanor-launcher-rates.timer`, once a day, running `qalc -e`. The launcher's `qalc` never touches the network (LA9) and uses the rates on disk; the preview shows their date. *Amended 2026-12-18 (#1590; proposed, to be approved by the maintainer with the pull request that records it):* the timer is the contact the image makes by itself for the calculator, listed as `currency-rates` in `forge/config/contacts.toml` (FR12, ADR-0056); since the launcher is resident from login, its `Wants=` starts the timer in every session, and `systemctl --user mask --now athanor-launcher-rates.timer` turns it off.
 
 **LA3. Ranking and usage.**
 

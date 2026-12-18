@@ -32,9 +32,6 @@ pub const PATH: &str = "/os/athanor/Overview1";
 /// How long the read of the lock state may take.
 const ASK: Duration = Duration::from_secs(2);
 
-/// The longest app id taken, in bytes.
-const APP_ID_BYTES: usize = 255;
-
 /// The calls queued for the surfaces at most: past it, while the main thread is behind, a call
 /// is dropped.
 pub const CALLS: usize = 16;
@@ -108,12 +105,10 @@ fn counted(read: Option<zbus::Result<bool>>) -> bool {
     }
 }
 
-/// Whether `app_id` has the shape of a desktop id: 1 to 255 bytes, no control character, no
-/// `/` and no `..`.
+/// Whether `app_id` is a desktop id without its suffix, by the rule of every boundary that takes
+/// one from outside (`athanor_layout::favorites::is_desktop_id_stem`).
 pub fn valid_app_id(app_id: &str) -> bool {
-    (1..=APP_ID_BYTES).contains(&app_id.len())
-        && !app_id.chars().any(|c| c.is_control() || c == '/')
-        && !app_id.contains("..")
+    athanor_layout::favorites::is_desktop_id_stem(app_id)
 }
 
 struct Overview {
@@ -443,6 +438,11 @@ mod tests {
             "org/example".into(),
             "org..example".into(),
             "../app".into(),
+            ".".into(),
+            "..".into(),
+            ".hidden".into(),
+            "org example".into(),
+            "caf\u{e9}".into(),
         ] {
             assert!(
                 matches!(

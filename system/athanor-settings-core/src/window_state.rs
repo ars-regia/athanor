@@ -36,11 +36,9 @@ pub fn decode(registry: &Registry, text: &str) -> Option<Target> {
 }
 
 /// Writes the state of a window at `target` into `dir`, through a file renamed over the old
-/// one, so a crash mid-write leaves the previous state whole.
+/// one, so a crash or a power loss mid-write leaves the previous state whole.
 pub fn save(dir: &Path, target: Target) -> io::Result<()> {
-    let temporary = dir.join(format!("{FILE}.new"));
-    fs::write(&temporary, encode(target))?;
-    fs::rename(&temporary, dir.join(FILE))
+    athanor_unit::atomic::write_atomically(&dir.join(FILE), &encode(target))
 }
 
 /// Removes the state, and the marker of a reopened page still being drawn, when the window
@@ -57,7 +55,7 @@ pub fn clear(dir: &Path) -> io::Result<()> {
 
 /// Marks the reopened page as being drawn ([`MARKER`]).
 pub fn mark(dir: &Path) -> io::Result<()> {
-    fs::write(dir.join(MARKER), "")
+    athanor_unit::atomic::write_atomically(&dir.join(MARKER), "")
 }
 
 /// Removes the marker once the reopened page has drawn. A marker already gone is no error.
