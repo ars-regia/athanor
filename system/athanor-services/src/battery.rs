@@ -377,6 +377,10 @@ pub struct BatteryState {
     /// after each, so a reader that sees this change knows its last action did not complete.
     /// Beyond the plan's three fields, so the bar keeps its "action did not complete" note.
     pub refused: u32,
+    /// Counts, of those, the charge limits refused or not answered: the Battery page keeps its
+    /// switch as the person set it until the limit lands or this changes, whatever else is
+    /// refused meanwhile.
+    pub limit_refused: u32,
     /// The health of the battery that powers the machine, which UPower reports on that battery's
     /// device and not on the display device.
     pub health: Option<Health>,
@@ -687,6 +691,7 @@ async fn run(
     let mut backlight_changes: u32 = 0;
     let mut keyboard_changes: u32 = 0;
     let mut refused: u32 = 0;
+    let mut limit_refused: u32 = 0;
     // Commands wait here while one runs, so the channel is read at once; a new level of a
     // backlight replaces a waiting one of the same backlight, so a drag of the slider ends on
     // its last level and logind is not asked for every step.
@@ -722,6 +727,7 @@ async fn run(
             backlight_changes,
             keyboard_changes,
             refused,
+            limit_refused,
             health: power
                 .as_ref()
                 .and_then(PowerBattery::props)
@@ -809,6 +815,9 @@ async fn run(
                 }
             }, if authorising.is_some() => {
                 authorising = None;
+                if result.is_err() {
+                    limit_refused = limit_refused.wrapping_add(1);
+                }
                 count_refusal(result, &mut refused);
             }
             found = async {
@@ -1246,6 +1255,7 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert_eq!(state.profiles.unwrap().active, "performance");
+        assert_eq!(state.limit_refused, 0, "a profile is not a limit");
     }
 
     /// UPower's root, listing its devices in the order given.
@@ -1398,6 +1408,7 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert!(state.charge_limit.is_some_and(|limit| limit.enabled));
+        assert_eq!(state.limit_refused, 1);
     }
 
     /// UPower listing `listed`, whose battery answers the charge limit after `answers_after`.
@@ -1537,6 +1548,7 @@ mod tests {
         commands.send(BatteryCommand::SetChargeLimit(true)).unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert_eq!((state.health, state.charge_limit), (None, None));
+        assert_eq!(state.limit_refused, 1);
     }
 
     /// logind's session, which answers the first `SetBrightness` late and records every level.
