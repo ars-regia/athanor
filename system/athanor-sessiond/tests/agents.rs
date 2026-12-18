@@ -369,6 +369,19 @@ async fn without_bluez_the_agent_keeps_its_name_and_finds_no_device() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_process_takes_the_name_from_the_daemon() {
+    let rig = Rig::start(WAIT, |_| {}).await;
+    let thief = rig.bus.connect().await;
+    let flags = zbus::fdo::RequestNameFlags::REPLACE_EXISTING
+        | zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
+    let taken = thief.request_name_with_flags(NAME, flags).await;
+    assert!(taken.is_err(), "{taken:?}");
+    let dbus = zbus::fdo::DBusProxy::new(&thief).await.unwrap();
+    let owner = dbus.get_name_owner(NAME.try_into().unwrap()).await.unwrap();
+    assert_eq!(owner.as_str(), rig.daemon.name.unique_name().unwrap().as_str());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_caller_outside_settings_and_the_bar_is_refused_and_no_surface_is_asked() {
     let rig = Rig::start(WAIT, |_| {}).await;
     let (_bar, mut surface) = rig.surface(BAR.unit).await;

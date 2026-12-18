@@ -280,8 +280,10 @@ async fn serve_on<A: Admit>(
         .at(PATH, Agents { admit, calls })
         .await
         .map_err(|err| format!("cannot serve {PATH}: {err}"))?;
+    // Without `ALLOW_REPLACEMENT`, which zbus asks by default: no process of the session takes
+    // the name from the daemon.
     connection
-        .request_name(NAME)
+        .request_name_with_flags(NAME, fdo::RequestNameFlags::DO_NOT_QUEUE)
         .await
         .map_err(|err| format!("cannot own {NAME}: {err}"))?;
     let (answers, answer_rx) = mpsc::unbounded_channel();
