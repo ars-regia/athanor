@@ -52,7 +52,7 @@ msgstr ""
 msgid "Restart to Firmware Setup"
 msgstr ""
 
-#: src/dialog.rs:189
+#: src/dialog.rs:189 src/pairing.rs:58
 msgid "Cancel"
 msgstr ""
 
@@ -170,23 +170,47 @@ msgstr ""
 msgid "Airplane mode off"
 msgstr ""
 
-#: src/surface.rs:460
+#: src/pairing.rs:32 src/pairing.rs:34
+#, rust-format
+msgid "Pair with {device}?"
+msgstr ""
+
+#: src/pairing.rs:36
+#, rust-format
+msgid "Pair only if {device} shows the same number."
+msgstr ""
+
+#: src/pairing.rs:43
+#, rust-format
+msgid "Pairing with {device}"
+msgstr ""
+
+#: src/pairing.rs:45
+#, rust-format
+msgid "Type this code on {device}, then press Enter there."
+msgstr ""
+
+#: src/pairing.rs:57
+msgid "Pair"
+msgstr ""
+
+#: src/surface.rs:534
 msgid "Volume"
 msgstr ""
 
-#: src/surface.rs:461
+#: src/surface.rs:535
 msgid "Microphone"
 msgstr ""
 
-#: src/surface.rs:462
+#: src/surface.rs:536
 msgid "Brightness"
 msgstr ""
 
-#: src/surface.rs:463
+#: src/surface.rs:537
 msgid "Keyboard brightness"
 msgstr ""
 
-#: src/surface.rs:1004
+#: src/surface.rs:1161
 #, rust-format
 msgid "Display {number}"
 msgstr ""
