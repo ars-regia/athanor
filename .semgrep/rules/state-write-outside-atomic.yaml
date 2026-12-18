@@ -5,9 +5,10 @@
 # under the new name. No verify.py check reads which call writes a file.
 #
 # Semgrep cannot know which path is state, so the rule is scoped to the crates that keep state
-# (unit, idle, settings-core, search, sulphur, update-notify, shelld, library), and to code
+# (unit, idle, settings-core, search, sulphur, update-notify, shelld, library, apps, style), and to code
 # outside `mod tests`, the `tests/` directories and sulphur's fixtures, which write files to
-# set up a case. A crate that starts keeping state is added to `paths.include`. A write that is
+# set up a case. A crate that starts keeping state is added to `paths.include`; layout and
+# sulphur-client are not yet, as each still writes a marker or a backup by hand. A write that is
 # not state (a log, a socket's lock file) is `// nosemgrep: state-write-outside-atomic` with the
 # reason beside it.
 rules:
@@ -28,6 +29,8 @@ rules:
         - /forge/specs/athanor-update/athanor-update-notify-1.0.0/
         - /forge/specs/athanor-shelld/
         - /forge/specs/athanor-library/
+        - /system/athanor-apps/
+        - /system/athanor-style/
       exclude:
         - tests/
         - fixture.rs
@@ -42,5 +45,12 @@ rules:
           - pattern: File::create(...)
           - pattern: fs::File::create(...)
           - pattern: std::fs::File::create(...)
+          - pattern: File::create_new(...)
+          - pattern: fs::File::create_new(...)
+          - pattern: std::fs::File::create_new(...)
+          - pattern: fs::copy(...)
+          - pattern: std::fs::copy(...)
+          - pattern: $O.create(true)
+          - pattern: $O.create_new(true)
       - pattern-not-inside: |
           mod tests { ... }

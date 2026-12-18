@@ -56,7 +56,7 @@ fn parse(text: &str) -> Option<Vec<String>> {
                     }
                 }
                 let id = format!("{value}.desktop");
-                if athanor_layout::favorites::is_desktop_id_stem(&value) && !ids.contains(&id) {
+                if athanor_layout::favorites::is_desktop_id(&id) && !ids.contains(&id) {
                     ids.push(id);
                 }
                 expect_value = false;
@@ -94,6 +94,16 @@ mod tests {
     fn bad_entries_are_skipped_and_duplicates_dropped() {
         let text = r#"["../../etc/passwd", "", "a b", ".", "..", ".hidden", "café", "ok", "ok", "we\"ird"]"#;
         assert_eq!(parse(text), Some(vec!["ok.desktop".to_owned()]));
+    }
+
+    #[test]
+    fn an_entry_whose_file_name_is_too_long_is_dropped() {
+        let fits = "a".repeat(255 - ".desktop".len());
+        let too_long = "a".repeat(255 - ".desktop".len() + 1);
+        let text = format!("[\"{too_long}\", \"{fits}\"]");
+        assert_eq!(parse(&text), Some(vec![format!("{fits}.desktop")]));
+        let text = format!("[\"{}\"]", "a".repeat(250));
+        assert_eq!(parse(&text), Some(Vec::new()), "250 bytes and `.desktop` exceed NAME_MAX");
     }
 
     #[test]

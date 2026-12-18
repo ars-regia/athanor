@@ -150,6 +150,7 @@ fn remove(path: &Path) {
 /// lock that names none, holds it.
 fn take(lock: &Path) -> Result<bool, Error> {
     for _ in 0..2 {
+        // nosemgrep: state-write-outside-atomic (an exclusive lock file, as the X server takes it, not state)
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
