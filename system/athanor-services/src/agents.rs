@@ -288,7 +288,17 @@ impl Prompter {
             tracing::warn!(id, "the surface takes no more prompts; answered no");
             return Ok(false);
         }
-        Ok(matches!(timeout(self.answer, answer).await, Ok(Ok(true))))
+        match timeout(self.answer, answer).await {
+            Ok(answered) => Ok(answered == Ok(true)),
+            Err(_) => {
+                // No answer in time is a no, and the prompt closes here: the asker may have
+                // gone with the name and never withdraw it.
+                if self.requests.try_send(Request::Withdraw(id)).is_err() {
+                    tracing::warn!(id, "the surface takes no more prompts; the late prompt stays drawn");
+                }
+                Ok(false)
+            }
+        }
     }
 
     fn withdraw(&self, id: u32, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
@@ -575,7 +585,12 @@ mod tests {
                 "{kind} {code:?}"
             );
         }
-        // Drawn and never answered: no, at the surface's time limit.
+        // Drawn and never answered: no, at the surface's time limit, and the prompt closes.
         assert_eq!(ask(&rig, &owner, "confirm-pair", "").await, Ok(false));
+        let mut requests = rig.requests;
+        let Some(Request::Ask(prompt, _)) = requests.recv().await else {
+            panic!("a prompt");
+        };
+        assert!(matches!(requests.recv().await, Some(Request::Withdraw(id)) if id == prompt.id));
     }
 }
