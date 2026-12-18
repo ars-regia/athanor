@@ -594,50 +594,56 @@ type Finding = Pin<Box<dyn Future<Output = Option<PowerBattery>> + Send>>;
 // shortcut: a battery added after UPower started is followed only from UPower's next start;
 // follow `DeviceAdded` when a machine with a hot-swapped battery needs it.
 async fn power_battery(connection: Connection) -> Option<PowerBattery> {
-    let found = async {
+    let listed = async {
         let upower = Proxy::new(&connection, UPOWER, UPOWER_PATH, UPOWER).await?;
         let paths: Vec<OwnedObjectPath> = upower.call("EnumerateDevices", &()).await?;
-        for path in paths {
-            let read = async {
-                let device = Proxy::new(&connection, UPOWER, path.clone(), PROPERTIES).await?;
-                // Subscribed before the read, so no change falls between the two.
-                let signals = device.receive_signal("PropertiesChanged").await?;
-                let props: Props = device.call("GetAll", &(DEVICE_IFACE,)).await?;
-                Ok::<_, zbus::Error>((signals, props))
-            };
-            // A peripheral can leave between the list and the read: the battery may come after.
-            let (signals, props) = match read.await {
-                Ok(read) => read,
-                Err(err) => {
-                    tracing::warn!(device = %path.as_str(), error = %err, "a device of UPower could not be read; it is skipped");
-                    continue;
-                }
-            };
-            if props::get_u32(&props, "Type") == Some(TYPE_BATTERY)
-                && props::get_bool(&props, "PowerSupply") == Some(true)
-            {
-                let path = path.as_str().to_owned();
-                let interfaces = BTreeMap::from([(DEVICE_IFACE.to_owned(), props)]);
-                return Ok(Some(PowerBattery {
-                    objects: BTreeMap::from([(path.clone(), interfaces)]),
-                    path,
-                    signals,
-                }));
-            }
-        }
-        Ok::<_, zbus::Error>(None)
+        Ok::<_, zbus::Error>(paths)
     };
-    match timeout(TIMEOUT, found).await {
-        Ok(Ok(battery)) => battery,
+    let paths = match timeout(TIMEOUT, listed).await {
+        Ok(Ok(paths)) => paths,
         Ok(Err(err)) => {
             tracing::warn!(error = %err, "UPower's devices could not be read; the battery's health and charge limit are not shown");
-            None
+            return None;
         }
         Err(_) => {
             tracing::warn!("UPower did not list its devices within 5 s; the battery's health and charge limit are not shown");
-            None
+            return None;
+        }
+    };
+    for path in paths {
+        let read = async {
+            let device = Proxy::new(&connection, UPOWER, path.clone(), PROPERTIES).await?;
+            // Subscribed before the read, so no change falls between the two.
+            let signals = device.receive_signal("PropertiesChanged").await?;
+            let props: Props = device.call("GetAll", &(DEVICE_IFACE,)).await?;
+            Ok::<_, zbus::Error>((signals, props))
+        };
+        // A peripheral can leave, or hang, between the list and the read: each device has its
+        // own bound, and the battery may come after it.
+        let (signals, props) = match timeout(TIMEOUT, read).await {
+            Ok(Ok(read)) => read,
+            Ok(Err(err)) => {
+                tracing::warn!(device = %path.as_str(), error = %err, "a device of UPower could not be read; it is skipped");
+                continue;
+            }
+            Err(_) => {
+                tracing::warn!(device = %path.as_str(), "a device of UPower did not answer within 5 s; it is skipped");
+                continue;
+            }
+        };
+        if props::get_u32(&props, "Type") == Some(TYPE_BATTERY)
+            && props::get_bool(&props, "PowerSupply") == Some(true)
+        {
+            let path = path.as_str().to_owned();
+            let interfaces = BTreeMap::from([(DEVICE_IFACE.to_owned(), props)]);
+            return Some(PowerBattery {
+                objects: BTreeMap::from([(path.clone(), interfaces)]),
+                path,
+                signals,
+            });
         }
     }
+    None
 }
 
 async fn run(
@@ -686,6 +692,11 @@ async fn run(
     // its last level and logind is not asked for every step.
     let mut waiting: VecDeque<BatteryCommand> = VecDeque::new();
     let mut running: Option<Running> = None;
+    // The charge limit runs in a slot of its own, since polkit's prompt may hold it for minutes:
+    // the brightness and the power mode keep flowing meanwhile. A newer limit replaces a
+    // waiting one.
+    let mut limit: Option<BatteryCommand> = None;
+    let mut authorising: Option<Running> = None;
     // The battery that powers the machine, searched for again at each start of UPower.
     let mut power: Option<PowerBattery> = None;
     let mut finding: Option<Finding> = None;
@@ -733,6 +744,7 @@ async fn run(
             changed = upower.changed() => alive = changed.is_ok(),
             changed = daemon.changed() => alive = changed.is_ok(),
             command = commands.recv() => match command {
+                Some(command @ BatteryCommand::SetChargeLimit(_)) => limit = Some(command),
                 Some(command) => {
                     if matches!(
                         command,
@@ -753,10 +765,7 @@ async fn run(
             }, if running.is_some() => {
                 running = None;
                 commanded.finish(Instant::now());
-                if let Err(err) = result {
-                    tracing::warn!(error = %err, "a system service refused or did not answer");
-                    refused = refused.wrapping_add(1);
-                }
+                count_refusal(result, &mut refused);
                 // A refused write is read too: a reader that sees `refused` change puts its
                 // controls back to the level that stands.
                 backlight = read_backlight(&dirs.backlight);
@@ -793,6 +802,15 @@ async fn run(
                 }
                 None => keyboard_signals = None,
             },
+            result = async {
+                match authorising.as_mut() {
+                    Some(call) => call.await,
+                    None => std::future::pending().await,
+                }
+            }, if authorising.is_some() => {
+                authorising = None;
+                count_refusal(result, &mut refused);
+            }
             found = async {
                 match finding.as_mut() {
                     Some(search) => search.await,
@@ -825,6 +843,20 @@ async fn run(
                 Box::pin(execute(connection.clone(), command, battery)) as Running
             });
         }
+        if authorising.is_none() {
+            authorising = limit.take().map(|command| {
+                let battery = power.as_ref().map(|battery| battery.path.clone());
+                Box::pin(execute(connection.clone(), command, battery)) as Running
+            });
+        }
+    }
+}
+
+/// Counts a command a system service refused or did not answer.
+fn count_refusal(result: zbus::Result<()>, refused: &mut u32) {
+    if let Err(err) = result {
+        tracing::warn!(error = %err, "a system service refused or did not answer");
+        *refused = refused.wrapping_add(1);
     }
 }
 
@@ -840,8 +872,10 @@ fn current<T>(
 /// A command being carried out.
 type Running = Pin<Box<dyn Future<Output = zbus::Result<()>> + Send>>;
 
-/// How long a call that allows interactive authorisation may take: polkit's prompt waits for
-/// the person to type a password, which takes longer than [`TIMEOUT`].
+/// How long the charge limit may take: UPower's polkit action asks for a password, and the
+/// prompt waits for the person, who takes longer than [`TIMEOUT`]. The brightness goes to logind
+/// and the power mode to power-profiles-daemon, which allow an active session without a prompt:
+/// they keep [`TIMEOUT`], so a service that hangs does not hold them.
 const INTERACTIVE: Duration = Duration::from_secs(120);
 
 /// A proxy within [`TIMEOUT`]: making one reads nothing the person is asked for.
@@ -861,6 +895,10 @@ async fn execute(
     battery: Option<String>,
 ) -> zbus::Result<()> {
     let interactive = MethodFlags::ALLOW_INTERACTIVE_AUTH;
+    let bound = match command {
+        BatteryCommand::SetChargeLimit(_) => INTERACTIVE,
+        _ => TIMEOUT,
+    };
     let call = async {
         let (class, device, level) = match &command {
             BatteryCommand::SetChargeLimit(enabled) => {
@@ -895,9 +933,11 @@ async fn execute(
             )
             .await
     };
-    timeout(INTERACTIVE, call)
+    timeout(bound, call)
         .await
-        .map_err(|_| zbus::Error::Failure("no answer within 120 s".into()))?
+        .map_err(|_| {
+            zbus::Error::Failure(format!("no answer within {} s", bound.as_secs()))
+        })?
         .map(|_| ())
 }
 #[cfg(test)]
@@ -1215,6 +1255,19 @@ mod tests {
     const BAT0: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
     /// A device UPower lists that left before it was read: no object answers at its path.
     const GONE: &str = "/org/freedesktop/UPower/devices/mouse_hidpp_battery_1";
+    /// A device UPower lists that never answers a read.
+    const HUNG: &str = "/org/freedesktop/UPower/devices/keyboard_hidpp_battery_2";
+
+    /// A device whose properties never come.
+    struct FakeHung;
+
+    #[zbus::interface(name = "org.freedesktop.UPower.Device")]
+    impl FakeHung {
+        #[zbus(property, name = "Type")]
+        async fn kind(&self) -> u32 {
+            std::future::pending().await
+        }
+    }
 
     #[zbus::interface(name = "org.freedesktop.UPower")]
     impl FakeUPower {
@@ -1347,8 +1400,12 @@ mod tests {
         assert!(state.charge_limit.is_some_and(|limit| limit.enabled));
     }
 
-    /// The battery behind a device that left, answering the charge limit after `answers_after`.
-    async fn slow_battery(bus: &TestBus, answers_after: Duration) -> Connection {
+    /// UPower listing `listed`, whose battery answers the charge limit after `answers_after`.
+    async fn slow_battery(
+        bus: &TestBus,
+        listed: &'static [&'static str],
+        answers_after: Duration,
+    ) -> Connection {
         let battery = FakeBattery {
             kind: 2,
             power_supply: true,
@@ -1357,7 +1414,8 @@ mod tests {
         };
         bus.builder()
             .serve_at(DISPLAY_DEVICE, FakeDevice)
-            .serve_at(UPOWER_PATH, FakeUPower(&[GONE, BAT0]))
+            .serve_at(UPOWER_PATH, FakeUPower(listed))
+            .serve_at(HUNG, FakeHung)
             .serve_at(BAT0, battery)
             .name(UPOWER)
             .build()
@@ -1368,7 +1426,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_device_that_cannot_be_read_does_not_hide_the_battery_after_it() {
         let bus = TestBus::start();
-        let _server = slow_battery(&bus, Duration::ZERO).await;
+        let _server = slow_battery(&bus, &[GONE, BAT0], Duration::ZERO).await;
         let (mut rx, _commands) = spawn(
             &Handle::current(),
             Buses::with(bus.client().await),
@@ -1382,7 +1440,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_charge_limit_waits_for_the_person_past_five_seconds() {
         let bus = TestBus::start();
-        let _server = slow_battery(&bus, Duration::from_secs(6)).await;
+        let _server = slow_battery(&bus, &[BAT0], Duration::from_secs(6)).await;
         let (mut rx, commands) = spawn(
             &Handle::current(),
             Buses::with(bus.client().await),
@@ -1400,6 +1458,68 @@ mod tests {
         .expect("the model is running")
         .clone();
         assert_eq!(state.refused, 0, "a slow answer is not a refusal");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_device_that_never_answers_does_not_hide_the_battery_after_it() {
+        let bus = TestBus::start();
+        let _server = slow_battery(&bus, &[HUNG, BAT0], Duration::ZERO).await;
+        let (mut rx, _commands) = spawn(
+            &Handle::current(),
+            Buses::with(bus.client().await),
+            PathBuf::from("/nonexistent"),
+            PathBuf::from("/nonexistent"),
+        );
+        let state = wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
+        assert_eq!(state.health.and_then(|health| health.cycles), Some(120));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_brightness_flows_while_a_charge_limit_waits_for_the_person() {
+        let bus = TestBus::start();
+        let _upower = slow_battery(&bus, &[BAT0], Duration::from_secs(6)).await;
+        let levels = Arc::new(Mutex::new(Vec::new()));
+        let _logind = bus
+            .builder()
+            .serve_at(
+                SESSION_PATH,
+                FakeSession {
+                    levels: levels.clone(),
+                    sysfs: None,
+                },
+            )
+            .name(LOGIN1)
+            .build()
+            .await
+            .expect("logind");
+        let (mut rx, commands) = spawn(
+            &Handle::current(),
+            Buses::with(bus.client().await),
+            PathBuf::from("/nonexistent"),
+            PathBuf::from("/nonexistent"),
+        );
+        wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
+        commands.send(BatteryCommand::SetChargeLimit(true)).unwrap();
+        commands
+            .send(BatteryCommand::SetBrightness {
+                device: "intel_backlight".into(),
+                raw: 30,
+            })
+            .unwrap();
+        // The limit answers after 6 s; logind takes the level well before.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while levels.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the brightness went to logind while the limit waited");
+        assert_eq!(*levels.lock().unwrap(), [30]);
+        let state = wait_for(&mut rx, |state| {
+            state.charge_limit.is_some_and(|limit| limit.enabled)
+        })
+        .await;
+        assert_eq!(state.refused, 0);
     }
 
     #[tokio::test(flavor = "current_thread")]
