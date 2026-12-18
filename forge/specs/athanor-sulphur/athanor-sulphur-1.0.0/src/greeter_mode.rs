@@ -215,13 +215,22 @@ impl State {
             );
             return;
         }
-        if let Some(greeter) = self.greeter.as_mut() {
-            greeter.taken = true;
-        }
         tracing::info!(?identity, "the greeter connected");
         let data = self.greeter_state(identity);
-        if let Err(error) = self.display_handle.insert_client(stream, data) {
-            tracing::warn!(%error, "the greeter could not connect");
+        let inserted = self.display_handle.insert_client(stream, data);
+        self.greeter_inserted(inserted.map(drop));
+    }
+
+    /// The mode is taken once the greeter's client is in. One that cannot be inserted ends the
+    /// compositor with an error, as no other client may take its place.
+    fn greeter_inserted(&mut self, inserted: io::Result<()>) {
+        match inserted {
+            Ok(()) => {
+                if let Some(greeter) = self.greeter.as_mut() {
+                    greeter.taken = true;
+                }
+            }
+            Err(error) => self.fail(format!("the greeter's client cannot be inserted: {error}")),
         }
     }
 }
@@ -341,6 +350,21 @@ mod tests {
             .expect("the mode"),
         );
         (event_loop, state)
+    }
+
+    /// A greeter's client the display refuses ends the mode with an error, the mode not taken;
+    /// one it inserts takes it.
+    #[test]
+    fn greeter_admission_a_client_not_inserted_ends_the_mode() {
+        let (_event_loop, mut state) = mode();
+        state.greeter_inserted(Err(io::Error::other("refused")));
+        let fatal = state.fatal.clone().expect("the compositor fails");
+        assert!(fatal.contains("cannot be inserted: refused"), "{fatal}");
+        assert!(!state.greeter.as_ref().expect("the mode").taken());
+        let (_event_loop, mut state) = mode();
+        state.greeter_inserted(Ok(()));
+        assert!(state.fatal.is_none());
+        assert!(state.greeter.as_ref().expect("the mode").taken());
     }
 
     /// Runs the loop until it stops, at most 20 s, and returns how the compositor ends.
