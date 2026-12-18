@@ -28,6 +28,7 @@ mod foreign;
 pub mod fuzz;
 mod gestures;
 mod grabs;
+mod greeter;
 mod handlers;
 mod headless;
 mod identity;
@@ -82,7 +83,8 @@ pub type Error = Box<dyn std::error::Error>;
 
 const USAGE: &str = "usage: athanor-sulphur [--scale <factor>]\n       \
     athanor-sulphur --headless [--render-node <path>] [--output <width>x<height>[@<scale>]]...\n       \
-    athanor-sulphur --drm";
+    athanor-sulphur --drm\n       \
+    athanor-sulphur --greeter <absolute program path>";
 
 /// How the compositor runs, from its arguments.
 #[derive(Debug, PartialEq)]
@@ -96,6 +98,65 @@ enum Options {
     },
     /// On the monitors of the seat's primary GPU, in a session of the seat.
     Drm,
+    /// As `Drm`, in the greeter's mode, which serves one client and starts `program`
+    /// (doc_own_stack.md OS21).
+    Greeter { program: PathBuf },
+}
+
+/// What `run` and the DRM backend start besides the backend and the socket, each when the
+/// plan of the compositor's mode names it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    /// The readers of the user's files and state, each with its watch.
+    XkbConfig,
+    ScreenFilter,
+    FocusTheme,
+    InputSettings,
+    WindowSettings,
+    UserBindings,
+    /// `identity::ALLOW_LIST`, read once.
+    AllowList,
+    /// The origin check of the allow-list's lines (OS4, #1560).
+    Origin,
+    /// The session-bus worker of the key bindings (DRM only).
+    SessionCalls,
+    /// Orca's keyboard monitor (DRM and headless).
+    KeyboardMonitor,
+    /// The EIS socket of the RemoteDesktop portal (DRM only).
+    Eis,
+    /// xwayland-satellite's display, when it is installed.
+    X11,
+    /// The readiness of a notify unit, with `WAYLAND_DISPLAY` to its user manager.
+    Ready,
+    /// The pings of a unit's watchdog.
+    Watchdog,
+}
+
+/// Everything, in the session.
+const SESSION: &[Part] = &[
+    Part::XkbConfig,
+    Part::ScreenFilter,
+    Part::FocusTheme,
+    Part::InputSettings,
+    Part::WindowSettings,
+    Part::UserBindings,
+    Part::AllowList,
+    Part::Origin,
+    Part::SessionCalls,
+    Part::KeyboardMonitor,
+    Part::Eis,
+    Part::X11,
+    Part::Ready,
+    Part::Watchdog,
+];
+
+/// What the compositor starts in `options`' mode: nothing in the greeter's (OS21, what the
+/// mode does not start), all of it otherwise.
+fn plan(options: &Options) -> &'static [Part] {
+    match options {
+        Options::Greeter { .. } => &[],
+        _ => SESSION,
+    }
 }
 
 /// A scale from 1 to 4.
@@ -139,6 +200,7 @@ fn text(value: OsString) -> Result<String, Error> {
 fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Error> {
     let (mut headless, mut drm, mut scale, mut node, mut outputs) =
         (false, false, None, None, Vec::new());
+    let mut programs = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -150,10 +212,27 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Error> {
             "--scale" => scale = Some(factor(&text(value()?)?)?),
             "--render-node" => node = Some(PathBuf::from(value()?)),
             "--output" => outputs.push(virtual_output(&text(value()?)?)?),
+            "--greeter" => programs.push(PathBuf::from(value()?)),
+            // The greeter's program, after `--greeter`'s own: refused below.
+            _ if !programs.is_empty() && !arg.as_encoded_bytes().starts_with(b"-") => {
+                programs.push(PathBuf::from(arg.clone()))
+            }
             _ => {
                 return Err(format!("unknown argument {}\n{USAGE}", arg.to_string_lossy()).into())
             }
         }
+    }
+    if !programs.is_empty() {
+        let others = headless || drm || scale.is_some() || node.is_some() || !outputs.is_empty();
+        return match &programs[..] {
+            [program] if !others && program.is_absolute() => Ok(Options::Greeter {
+                program: program.clone(),
+            }),
+            _ => Err(format!(
+                "--greeter takes one program, by its absolute path, and no other option\n{USAGE}"
+            )
+            .into()),
+        };
     }
     match (headless, scale) {
         (false, None) if drm && node.is_none() && outputs.is_empty() => Ok(Options::Drm),
@@ -181,6 +260,17 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, Error> {
 /// Runs the compositor as its arguments say, until SIGTERM, SIGINT or a fatal error.
 pub fn run() -> Result<(), Error> {
     let options = options(std::env::args_os().skip(1))?;
+    // The greeter's mode reads its own scope before anything else, and fails closed without
+    // one (doc_own_stack.md decision 41): no backend, no socket, no program.
+    let greeter = match &options {
+        Options::Greeter { .. } => {
+            let pid = i32::try_from(std::process::id())?;
+            let uid = smithay::reexports::rustix::process::getuid().as_raw();
+            Some(greeter::Greeter::read(&identity::Proc, pid, uid)?)
+        }
+        _ => None,
+    };
+    let plan = plan(&options);
     let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
     // First, before any thread: see `shutdown::watch`.
     let signals = shutdown::watch(&event_loop)?;
@@ -191,31 +281,55 @@ pub fn run() -> Result<(), Error> {
             let mut state = headless::start(&mut event_loop, display, node.as_deref(), outputs)?;
             // Here, not in `headless::start`, which the fixture tests call too: only the binary
             // owns `org.freedesktop.a11y.Manager`, so that the shell rig's Orca walks reach Orca.
-            state.keyboard_monitor.events = keyboard_monitor::start(&event_loop.handle());
+            if plan.contains(&Part::KeyboardMonitor) {
+                state.keyboard_monitor.events = keyboard_monitor::start(&event_loop.handle());
+            }
             state
         }
-        Options::Drm => udev::start(&mut event_loop, display)?,
+        Options::Drm | Options::Greeter { .. } => udev::start(&mut event_loop, display, plan)?,
     };
+    // Before the socket listens: every connection is the mode's to admit.
+    state.greeter = greeter;
+    let handle = event_loop.handle();
     // The layouts of the file before the first client, which never sees the environment's.
-    xkb_config::start(&mut state, &event_loop.handle());
+    if plan.contains(&Part::XkbConfig) {
+        xkb_config::start(&mut state, &handle);
+    }
     // The colour filter of cosmic-comp's session, on from the first frame (AX10).
-    screen_filter::start(&mut state, &event_loop.handle());
+    if plan.contains(&Part::ScreenFilter) {
+        screen_filter::start(&mut state, &handle);
+    }
     // The theme of the focus outline (`doc_own_stack.md` decision 31).
-    focus_theme::start(&mut state, &event_loop.handle());
+    if plan.contains(&Part::FocusTheme) {
+        focus_theme::start(&mut state, &handle);
+    }
     // The user's input settings, and Num Lock at the start (`doc_own_stack.md` decision 38).
-    input_settings::start(&mut state, &event_loop.handle());
+    if plan.contains(&Part::InputSettings) {
+        input_settings::start(&mut state, &handle);
+    }
     // The user's window settings: the active window's hint (decision 38).
-    window_settings::start(&mut state, &event_loop.handle());
-    user_bindings::start(&mut state, &event_loop.handle());
+    if plan.contains(&Part::WindowSettings) {
+        window_settings::start(&mut state, &handle);
+    }
+    if plan.contains(&Part::UserBindings) {
+        user_bindings::start(&mut state, &handle);
+    }
     // The workspace slide's direction, read from the bar's catalog before the first frame.
     workspace::slide::settle_direction();
+    if plan.contains(&Part::AllowList) {
+        state.allow_list = identity::AllowList::load(Path::new(identity::ALLOW_LIST));
+    }
     // The origin check of the allow-list, before the first client (OS4, #1560).
-    state.origin = Some(origin::start(&event_loop.handle(), origin::ask, State::checked)?);
-    let socket = state::listen(&event_loop.handle())?;
+    if plan.contains(&Part::Origin) {
+        state.origin = Some(origin::start(&handle, origin::ask, State::checked)?);
+    }
+    let socket = state::listen(&handle)?;
     // Under the user manager, as `athanor-sulphur.service` runs it, the satellite gets a
     // scope of its own (OS4).
     let managed = std::env::var_os("NOTIFY_SOCKET").is_some();
-    let x11 = if Path::new(xwayland::SATELLITE).exists() {
+    let x11 = if !plan.contains(&Part::X11) {
+        None
+    } else if Path::new(xwayland::SATELLITE).exists() {
         let program = PathBuf::from(xwayland::SATELLITE);
         let started = std::env::var_os("XDG_RUNTIME_DIR")
             .ok_or_else(|| Error::from("XDG_RUNTIME_DIR is not set"))
@@ -234,15 +348,26 @@ pub fn run() -> Result<(), Error> {
         tracing::info!("xwayland-satellite is not installed: no X11 display");
         None
     };
+    // The program once the socket listens, with `WAYLAND_DISPLAY` naming it.
+    if let Options::Greeter { program } = &options {
+        greeter::start(&mut state, || greeter::command(program, &socket).spawn())?;
+    }
     tracing::info!(?socket, ?x11, ?options, "listening");
-    ready::announce(&socket, x11)?;
-    ready::watchdog(&event_loop.handle())?;
+    if plan.contains(&Part::Ready) {
+        ready::announce(&socket, x11)?;
+    }
+    if plan.contains(&Part::Watchdog) {
+        ready::watchdog(&handle)?;
+    }
     let ran = event_loop.run(None, &mut state, after_dispatch);
     // From here a second SIGTERM or SIGINT takes the default action: see `shutdown::watch`.
     event_loop.handle().remove(signals);
     ran?;
-    match state.fatal.take() {
-        Some(reason) => Err(reason.into()),
+    if let Some(reason) = state.fatal.take() {
+        return Err(reason.into());
+    }
+    match state.greeter.as_mut() {
+        Some(greeter) => greeter::exit(greeter.ended.take()),
         None => Ok(()),
     }
 }
@@ -335,6 +460,67 @@ mod tests {
         assert!(parse(&["--headless", "--scale", "2"]).is_err());
         assert!(parse(&["--output", "800x600"]).is_err());
         assert!(parse(&["--render-node", "/dev/dri/renderD128"]).is_err());
+    }
+
+    #[test]
+    fn greeter_options_one_absolute_program_and_nothing_else() {
+        let program = "/usr/libexec/athanor-greeter-client";
+        assert_eq!(
+            parse(&["--greeter", program]),
+            Ok(Options::Greeter {
+                program: PathBuf::from(program)
+            })
+        );
+        for refused in [
+            &["--greeter"][..],
+            &["--greeter", program, "/usr/bin/other"],
+            &["--greeter", program, "--greeter", program],
+            &["--greeter", "athanor-greeter-client"],
+            &["--greeter", "./athanor-greeter-client"],
+            &["--greeter", program, "--drm"],
+            &["--drm", "--greeter", program],
+            &["--greeter", program, "--headless"],
+            &["--greeter", program, "--scale", "2"],
+            &["--greeter", program, "--output", "800x600"],
+            &["--greeter", program, "--render-node", "/dev/dri/renderD128"],
+            &["/usr/bin/other", "--greeter", program],
+        ] {
+            let error = parse(refused).expect_err("refused");
+            assert!(error.ends_with(super::USAGE), "{refused:?}: {error}");
+        }
+        assert!(super::USAGE.contains("--greeter <absolute program path>"));
+    }
+
+    /// The greeter's mode starts nothing of the session (OS21, what the mode does not start);
+    /// the session, every mode but the greeter's, starts all of it.
+    #[test]
+    fn greeter_start_plan_starts_nothing_of_the_session() {
+        use super::{plan, Part, SESSION};
+        let greeter = Options::Greeter {
+            program: PathBuf::from("/usr/libexec/athanor-greeter-client"),
+        };
+        for part in [
+            Part::Origin,
+            Part::SessionCalls,
+            Part::KeyboardMonitor,
+            Part::Eis,
+            Part::X11,
+            Part::Ready,
+            Part::Watchdog,
+            Part::XkbConfig,
+            Part::InputSettings,
+            Part::WindowSettings,
+            Part::UserBindings,
+            Part::FocusTheme,
+            Part::ScreenFilter,
+            Part::AllowList,
+        ] {
+            assert!(!plan(&greeter).contains(&part), "{part:?} in the greeter's mode");
+            for session in [Options::Drm, Options::Nested { scale: 1.0 }] {
+                assert!(plan(&session).contains(&part), "{part:?} not in {session:?}");
+            }
+        }
+        assert_eq!(SESSION.len(), 14);
     }
 
     #[test]
