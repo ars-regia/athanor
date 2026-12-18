@@ -972,11 +972,7 @@ impl Overview {
     fn compositor(&mut self, shell: &mut Shell) {
         self.strips = self.read();
         let now = actives(&self.strips);
-        let changed: Vec<(String, WorkspaceId)> = now
-            .iter()
-            .filter(|(connector, id)| self.actives.get(*connector) != Some(id))
-            .map(|(c, id)| (c.clone(), *id))
-            .collect();
+        let changed = switched(&self.actives, &now);
         self.actives = now;
         let shown = self.shown();
         let elapsed = self.epoch.elapsed();
@@ -1601,6 +1597,19 @@ fn actives(strips: &[Strip<WindowId, WorkspaceId>]) -> HashMap<String, Workspace
         .collect()
 }
 
+/// The outputs whose active workspace moved from one to another between `before` and `now`,
+/// with the new one. An output seen for the first time, at login or when it is plugged in, has
+/// not switched, and shows no indicator (OV12).
+fn switched<S: Copy + Eq>(
+    before: &HashMap<String, S>,
+    now: &HashMap<String, S>,
+) -> Vec<(String, S)> {
+    now.iter()
+        .filter(|(connector, id)| before.get(*connector).is_some_and(|old| old != *id))
+        .map(|(connector, id)| (connector.clone(), *id))
+        .collect()
+}
+
 /// The widget that has the focus `focus` among `drawn`'s.
 fn focused(drawn: &Drawn, focus: Focus) -> Option<WidgetId> {
     match focus {
@@ -1955,7 +1964,7 @@ mod tests {
             clear: &clear,
             appearance: &appearance,
         };
-        let (ui, drawn) = draw(look, &thumbs, &strip, 0, (1280.0, 800.0), 1);
+        let (mut ui, drawn) = draw(look, &thumbs, &strip, 0, (1280.0, 800.0), 1);
         let named = |ids: Vec<WidgetId>| -> Vec<(bool, String)> {
             ids.into_iter()
                 .map(|id| {
@@ -1988,6 +1997,32 @@ mod tests {
         assert!(drawn.pictures.contains_key(&Thumb::Window(2)));
         let windows: Vec<u32> = drawn.jobs.iter().map(|job| job.0).collect();
         assert_eq!(windows, [1, 2]);
+        // A press lands on the button, not on the picture drawn over it.
+        let (_, frame) = drawn.pictures[&Thumb::Window(1)];
+        let (x, y) = (
+            (frame.x + frame.width / 2.0) as f32,
+            (frame.y + frame.height / 2.0) as f32,
+        );
+        assert_eq!(ui.click(x, y), Some(Event::Clicked(drawn.cards[0].0)));
+    }
+
+    #[test]
+    fn only_a_switch_on_a_known_output_shows_the_indicator() {
+        let map = |pairs: &[(&str, u32)]| -> HashMap<String, u32> {
+            pairs.iter().map(|&(c, id)| (c.to_owned(), id)).collect()
+        };
+        assert!(
+            switched(&map(&[]), &map(&[("DP-1", 1)])).is_empty(),
+            "login"
+        );
+        assert!(
+            switched(&map(&[("DP-1", 1)]), &map(&[("DP-1", 1), ("HDMI-A-1", 4)])).is_empty(),
+            "plugged in"
+        );
+        assert_eq!(
+            switched(&map(&[("DP-1", 1)]), &map(&[("DP-1", 2)])),
+            [("DP-1".to_owned(), 2)]
+        );
     }
 
     #[test]
