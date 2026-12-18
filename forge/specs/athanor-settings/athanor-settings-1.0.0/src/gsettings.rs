@@ -131,15 +131,14 @@ impl Store {
     }
 }
 
+/// Private stores for the tests of the pages that write GSettings (SE25).
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use athanor_settings_core::writes::handle;
+pub(crate) mod testing {
+    use super::Store;
     use std::path::{Path, PathBuf};
 
-    const IDLE: &str = "org.athanor.desktop.idle";
-
-    struct TempDir(PathBuf);
+    /// A directory of one test, removed with it.
+    pub struct TempDir(pub PathBuf);
 
     impl Drop for TempDir {
         fn drop(&mut self) {
@@ -148,29 +147,36 @@ mod tests {
     }
 
     /// Athanor's idle schema.
-    fn idle_schema() -> String {
+    pub fn idle_schema() -> String {
         let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.idle.gschema.xml",
         );
         std::fs::read_to_string(schema).expect("the idle schema")
     }
 
-    /// A store on a private keyfile (SE25), with Athanor's idle schema alone compiled into a
-    /// directory of this test: it reads and writes nothing of the session's dconf.
-    fn store(name: &str) -> (Store, PathBuf, TempDir) {
-        store_with(name, &idle_schema(), "/")
+    /// The installed GNOME schema file `name`, from gsettings-desktop-schemas.
+    pub fn gnome_schema(name: &str) -> String {
+        let path = Path::new("/usr/share/glib-2.0/schemas").join(name);
+        std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!(
+                "{}: {error}; install gsettings-desktop-schemas",
+                path.display()
+            )
+        })
     }
 
-    /// `store`, with `schema` as the idle schema's text, and a keyfile that writes the keys
-    /// beneath `root` alone.
-    fn store_with(name: &str, schema: &str, root: &str) -> (Store, PathBuf, TempDir) {
+    /// A store on a private keyfile, with `schemas` (file name, text) alone compiled into a
+    /// directory of this test, whose keyfile writes the keys beneath `root` alone: it reads and
+    /// writes nothing of the session's dconf.
+    pub fn store(name: &str, schemas: &[(&str, String)], root: &str) -> (Store, PathBuf, TempDir) {
         let dir = std::env::temp_dir().join(format!(
             "athanor-settings-gsettings-{name}-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("mkdir");
-        std::fs::write(dir.join("org.athanor.desktop.idle.gschema.xml"), schema)
-            .expect("the idle schema");
+        for (file, text) in schemas {
+            std::fs::write(dir.join(file), text).expect("a schema");
+        }
         let status = std::process::Command::new("glib-compile-schemas")
             .arg("--strict")
             .arg(&dir)
@@ -190,6 +196,28 @@ mod tests {
             )),
         };
         (store, keyfile, TempDir(dir))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{idle_schema, TempDir};
+    use super::*;
+    use athanor_settings_core::writes::handle;
+    use std::path::PathBuf;
+
+    const IDLE: &str = "org.athanor.desktop.idle";
+
+    /// A store with Athanor's idle schema alone (SE25).
+    fn store(name: &str) -> (Store, PathBuf, TempDir) {
+        store_with(name, &idle_schema(), "/")
+    }
+
+    /// `store`, with `schema` as the idle schema's text, and a keyfile that writes the keys
+    /// beneath `root` alone.
+    fn store_with(name: &str, schema: &str, root: &str) -> (Store, PathBuf, TempDir) {
+        let schemas = [("org.athanor.desktop.idle.gschema.xml", schema.to_owned())];
+        super::testing::store(name, &schemas, root)
     }
 
     #[test]

@@ -255,6 +255,69 @@ pub(crate) mod test_harness {
 
     use super::*;
 
+    use athanor_services::audio::{AudioCommand, AudioState};
+    use athanor_services::battery::{BatteryCommand, BatteryState};
+    use tokio::sync::{mpsc, watch};
+
+    /// Models of a test: the states it publishes and the commands the page sends, with no bus
+    /// and no sound server.
+    pub struct Models {
+        pub services: Services,
+        pub audio: watch::Sender<AudioState>,
+        pub audio_commands: mpsc::UnboundedReceiver<AudioCommand>,
+        pub battery: watch::Sender<BatteryState>,
+        pub battery_commands: mpsc::UnboundedReceiver<BatteryCommand>,
+    }
+
+    impl Models {
+        pub fn new() -> Models {
+            let (battery, battery_rx) = watch::channel(BatteryState::default());
+            let (battery_tx, battery_commands) = mpsc::unbounded_channel();
+            let (audio, audio_rx) = watch::channel(AudioState::default());
+            let (audio_tx, audio_commands) = mpsc::unbounded_channel();
+            let (_network, network_rx) = watch::channel(None);
+            let (network_tx, _) = mpsc::unbounded_channel();
+            let (_bluetooth, bluetooth_rx) = watch::channel(None);
+            let (bluetooth_tx, _) = mpsc::unbounded_channel();
+            let (_media, media_rx) = watch::channel(Default::default());
+            let (media_tx, _) = mpsc::unbounded_channel();
+            let (_prompts, prompts_rx) = mpsc::channel(1);
+            let (_requests, requests_rx) = mpsc::channel(1);
+            Models {
+                services: Services {
+                    battery: (battery_rx, battery_tx),
+                    network: (network_rx, network_tx),
+                    bluetooth: (bluetooth_rx, bluetooth_tx),
+                    audio: (audio_rx, audio_tx),
+                    media: (media_rx, media_tx),
+                    backlight_root: std::path::PathBuf::from("/nonexistent"),
+                    password_prompts: Rc::new(RefCell::new(Some(prompts_rx))),
+                    pairing_requests: Rc::new(RefCell::new(Some(requests_rx))),
+                },
+                audio,
+                audio_commands,
+                battery,
+                battery_commands,
+            }
+        }
+    }
+
+    /// Runs `test` with a main context of its own as the thread's default, where the models'
+    /// bridge runs: each test runs on a thread of its own.
+    pub fn on_context(test: impl FnOnce(&glib::MainContext)) {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| test(&context))
+            .expect("a new context is free to own");
+    }
+
+    /// Lets the models' bridge run until it waits.
+    pub fn settle(context: &glib::MainContext) {
+        for _ in 0..50 {
+            while context.iteration(false) {}
+        }
+    }
+
     /// In-memory harness for driving a [`Page`] without a display (SE25).
     pub struct Harness {
         pub look: Look,
@@ -263,6 +326,8 @@ pub(crate) mod test_harness {
         pub dirty: Notifier,
         pub ui: Ui,
         pub column: WidgetId,
+        /// The models lent to the page; none unless a test hands it its own.
+        pub services: Option<Services>,
     }
 
     impl Harness {
@@ -277,6 +342,7 @@ pub(crate) mod test_harness {
                 dirty: Notifier::default(),
                 ui,
                 column,
+                services: None,
             }
         }
 
@@ -286,7 +352,7 @@ pub(crate) mod test_harness {
                 registry: &self.registry,
                 info: &self.info,
                 system: Some("Athanor 1.0"),
-                services: None,
+                services: self.services.as_ref(),
                 dirty: &self.dirty,
             }
         }
@@ -298,7 +364,7 @@ pub(crate) mod test_harness {
                 registry: &self.registry,
                 info: &self.info,
                 system: Some("Athanor 1.0"),
-                services: None,
+                services: self.services.as_ref(),
                 dirty: &self.dirty,
             };
             page.draw(&ctx, &mut self.ui, self.column);
@@ -311,7 +377,7 @@ pub(crate) mod test_harness {
                 registry: &self.registry,
                 info: &self.info,
                 system: Some("Athanor 1.0"),
-                services: None,
+                services: self.services.as_ref(),
                 dirty: &self.dirty,
             };
             page.event(&ctx, &mut self.ui, event);
@@ -324,7 +390,7 @@ pub(crate) mod test_harness {
                     registry: &self.registry,
                     info: &self.info,
                     system: Some("Athanor 1.0"),
-                    services: None,
+                    services: self.services.as_ref(),
                     dirty: &self.dirty,
                 };
                 page.turn(&ctx, &mut self.ui)
