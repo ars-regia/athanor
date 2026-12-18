@@ -29,24 +29,23 @@ const WIDEST: i32 = 4096;
 const QUAD_STEPS: u8 = 8;
 const CUBIC_STEPS: u8 = 12;
 
-/// The name a security context gives, as a plate shows it: its first `NAME_CHARS` characters
-/// that are neither control nor invisible formatting characters, which could hide or reorder
-/// the rest of it; `None` when nothing visible is left.
+/// The name a security context gives, as a plate shows it: its first `NAME_CHARS` characters,
+/// each one an application id may hold, ASCII letters, digits, `.`, `_` and `-`, kept, and any
+/// other shown as U+FFFD, so that no confusable, invisible or reordering character makes one
+/// name look like another; `None` when the name is empty.
 pub fn bounded(name: &str) -> Option<String> {
     let kept: String = name
         .chars()
-        .filter(|c| !c.is_control() && !formatting(*c))
         .take(NAME_CHARS)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                char::REPLACEMENT_CHARACTER
+            }
+        })
         .collect();
-    (!kept.trim().is_empty()).then_some(kept)
-}
-
-/// The zero-width and bidirectional formatting characters.
-fn formatting(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
-    )
+    (!kept.is_empty()).then_some(kept)
 }
 
 /// The font's bytes, read once; `None`, logged once, when they cannot be.
@@ -54,7 +53,13 @@ fn font() -> Option<&'static [u8]> {
     static BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     BYTES
         .get_or_init(|| match read_bounded(Path::new(FONT)) {
-            Ok(bytes) => Some(bytes),
+            Ok(bytes) => match FontRef::new(&bytes) {
+                Ok(_) => Some(bytes),
+                Err(error) => {
+                    tracing::warn!(%error, font = FONT, "the reveal key's font cannot be parsed: no name is shown");
+                    None
+                }
+            },
             Err(error) => {
                 tracing::warn!(%error, font = FONT, "the reveal key's font cannot be read: no name is shown");
                 None
@@ -100,7 +105,7 @@ pub fn plate(name: &str, scale: f64, (widest, tallest): (i32, i32)) -> Option<Pl
     });
     let width = ((across + 2.0 * pad).ceil() as i32).min(widest);
     let height = ((down + 2.0 * pad).ceil() as i32).min(tallest);
-    if width < 3 || height < 3 {
+    if width < 1 || height < 1 {
         return None;
     }
     let mut coverage = Coverage::new(width, height);
@@ -414,14 +419,25 @@ mod tests {
         );
         assert_eq!(
             bounded("org.\u{202e}ppA\u{200b}.x\n").as_deref(),
-            Some("org.ppA.x")
+            Some("org.\u{fffd}ppA\u{fffd}.x\u{fffd}")
         );
+        // Cyrillic і, a soft hyphen, a variation selector, a tag and a combining mark.
+        for forged in [
+            "org.gnome.Sett\u{0456}ngs",
+            "org.gnome.Sett\u{00ad}ings",
+            "org.gnome.Settings\u{fe0f}",
+            "org.gnome.Settings\u{e0041}",
+            "org.gnome.Settin\u{0301}gs",
+        ] {
+            let shown = bounded(forged).expect("a name");
+            assert_ne!(shown, "org.gnome.Settings", "{forged:?}");
+            assert!(shown.contains('\u{fffd}'), "{forged:?}");
+        }
         let long = "é".repeat(NAME_CHARS + 10);
         assert_eq!(
             bounded(&long).map(|name| name.chars().count()),
             Some(NAME_CHARS)
         );
-        assert_eq!(bounded(" \u{200f}\t"), None);
         assert_eq!(bounded(""), None);
     }
 
@@ -470,6 +486,9 @@ mod tests {
             assert_eq!(grey(&plate, 0, 0), 255, "the rim of {name:?}");
             assert_eq!(lit(&plate), 0, "nothing inside it");
         }
-        assert_eq!(plate("org.example.App", 1.0, (2, 400)), None);
+        let thin = plate("org.example.App", 1.0, (2, 400)).expect("a rim as thin as the room");
+        assert_eq!(thin.width, 2);
+        assert!(thin.bytes.chunks(4).all(|pixel| pixel[0] == 255), "all rim");
+        assert_eq!(plate("org.example.App", 1.0, (0, 400)), None);
     }
 }

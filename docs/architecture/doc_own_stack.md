@@ -1319,11 +1319,16 @@ compositor and that the own compositor did not yet offer:
       *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #1598):* that change is made. While the key is held, each window
       whose client carries a security context shows, on a plate the compositor draws inside its
       top left corner and over its content, the name the context gives, its app id, at most 64
-      characters with control and invisible formatting characters dropped; never the client's
-      title. A window outside a security context shows none; a confined window whose context
+      characters, each that an application id may not hold (anything but ASCII letters, digits,
+      `.`, `_` and `-`, confusable and invisible characters included) shown as U+FFFD; never the
+      client's title. The plates are drawn above every surface a client supplies, drag icons,
+      layer surfaces and every window's popups, and while the key is held the pointer shows the
+      theme's cursor in place of a client's cursor surface, so that no client can draw a plate
+      over another's. A window too small for the plate's inset shows its rim cut to what is
+      visible. A window outside a security context shows none; a confined window whose context
       names nothing, an X11 window's included, shows the plate empty, as it does when the font
-      cannot be read, so that no bordered window shows what the real prompt shows. The key's release or a switch to a text console ends
-      it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),
+      cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
+      session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),
       which no client and no setting names: skrifa reads its outlines and the compositor fills
       them (`reveal.rs`), without shaping, so a script that needs shaping shows its letters
       unjoined. The fixture tests the border in each of the four states and on no window

@@ -103,6 +103,8 @@ impl SessionLockHandler for State {
         // A token made before the lock activates nothing after it (L14): every one pending is
         // dropped, and none is made while locked (`token_created`).
         self.xdg_activation_state.retain_tokens(|_, _| false);
+        // The plates go with the session's other marks.
+        self.reveal = None;
         self.lock = Some(Lock {
             lock: locker.ext_session_lock().clone(),
             locker: Some(Confirmation::new(locker)),

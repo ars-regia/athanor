@@ -1037,6 +1037,12 @@ fn name_plate<R>(
         return;
     };
     let inset = place.pixels(PLATE_INSET);
+    let fits = |side: i32| side > inset.saturating_mul(2);
+    let inset = if fits(shown.size.w) && fits(shown.size.h) {
+        inset
+    } else {
+        0
+    };
     let room = (
         shown.size.w.saturating_sub(inset.saturating_mul(2)),
         shown.size.h.saturating_sub(inset.saturating_mul(2)),
@@ -1083,6 +1089,31 @@ fn name_plate<R>(
         })),
         Err(error) => tracing::warn!(?error, "a name plate could not be imported"),
     }
+}
+
+/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is.
+fn window_plate<R>(
+    renderer: &mut R,
+    elements: &mut Vec<Stacked<R>>,
+    window: &Window,
+    located: Rectangle<i32, Logical>,
+    shift: Point<i32, Logical>,
+    place: &Place,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    let Some(toplevel) = window.toplevel() else {
+        return;
+    };
+    let located = Rectangle::new(moved(located.loc, shift), located.size);
+    let (full_screen, _) = committed(toplevel);
+    let cut = if full_screen {
+        place.output
+    } else {
+        place.area
+    };
+    name_plate(renderer, elements, toplevel.wl_surface(), located, cut, place);
 }
 
 fn surface_tree<R>(
@@ -1177,10 +1208,6 @@ fn window_elements<R>(
         place.area
     };
     let is_confined = confined(surface);
-    if marks.reveal {
-        // First: the plate stands above everything of its window, its popups included.
-        name_plate(renderer, elements, surface, located, cut, place);
-    }
     for (popup, at) in PopupManager::popups_for_surface(surface) {
         let geometry = popup.geometry();
         let popup_surface = popup.wl_surface();
@@ -1391,6 +1418,21 @@ where
             area: area.unwrap_or(geometry),
         }
     });
+    if let Some(place) = places.as_ref().filter(|_| marks.reveal) {
+        // First, above every surface a client supplies: a drag icon, a layer surface and any
+        // window's popup, so that none can draw a plate over another's (OS4). The pointer's
+        // cursor is the theme's while the key is held (`State::shown_cursor`).
+        let front = lifted.into_iter();
+        let rest = space.elements().rev().filter(|window| Some(*window) != lifted);
+        for window in front.chain(rest) {
+            if let Some(located) = space.element_geometry(window) {
+                window_plate(renderer, &mut elements, window, located, shift(window), place);
+            }
+        }
+        for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
+            window_plate(renderer, &mut elements, window, *located, *by, place);
+        }
+    }
     if let Some(place) = places.as_ref() {
         for (icon, at) in &marks.drag {
             icon_elements(renderer, &mut elements, icon, *at, place);

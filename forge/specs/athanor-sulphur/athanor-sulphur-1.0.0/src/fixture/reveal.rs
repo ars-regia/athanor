@@ -11,11 +11,11 @@ use smithay::backend::input::{InputTime, KeyState};
 /// Where the tests put a window: on the first output, clear of its edges and of the fixture's.
 const AT: (i32, i32) = (400, 300);
 /// Where a window's plate starts inside its top left corner (`marks.rs`, `PLATE_INSET`).
-const INSET: i32 = 8;
+pub(super) const INSET: i32 = 8;
 
 /// A security context as the launcher creates one, naming `app_id`, made by the fixture's own
 /// client.
-fn context(run: &Running, app_id: &str) -> SecurityContext {
+pub(super) fn context(run: &Running, app_id: &str) -> SecurityContext {
     let (_, creator) = fixture_window(run);
     SecurityContext {
         sandbox_engine: Some("os.athanor.shell".into()),
@@ -127,7 +127,7 @@ fn trusted_border_on_no_window_outside_a_security_context() {
 }
 
 /// Presses or lets go of the key of evdev code `code`, as the backend hands it to the seat.
-fn key(run: &mut Running, code: u32, key_state: KeyState) {
+pub(super) fn key(run: &mut Running, code: u32, key_state: KeyState) {
     // An xkb keycode is the evdev code plus 8.
     run.state.key_input(
         (code + 8).into(),
@@ -138,7 +138,11 @@ fn key(run: &mut Running, code: u32, key_state: KeyState) {
 }
 
 /// The plate of `name` as the output shows it at `corner`: each of its pixels in the frame.
-fn shows_plate(shown: &[u8], corner: (i32, i32), plate: &crate::reveal::Plate) -> bool {
+pub(super) fn shows_plate(
+    shown: &[u8],
+    corner: (i32, i32),
+    plate: &crate::reveal::Plate,
+) -> bool {
     (0..plate.height).all(|y| {
         (0..plate.width).all(|x| {
             let i = usize::try_from((y * plate.width + x) * 4).expect("inside");
@@ -189,7 +193,7 @@ fn the_reveal_key_marks_an_x11_window_with_an_empty_plate() {
 }
 
 /// The plate a window of the fixture's width shows `name` on.
-fn plate_of(name: &str) -> crate::reveal::Plate {
+pub(super) fn plate_of(name: &str) -> crate::reveal::Plate {
     crate::reveal::plate(name, 1.0, (WIDTH - 2 * INSET, HEIGHT - 2 * INSET))
         .expect("the image's font")
 }
@@ -303,5 +307,120 @@ fn the_reveal_name_from_context_never_the_title() {
         !shows_plate(&shown, corner, &plate_of("Fake prompt")),
         "not the title"
     );
+    run.stop();
+}
+
+/// Holds Super+Alt+T.
+pub(super) fn hold(run: &mut Running) {
+    for code in [KEY_LEFTMETA, KEY_LEFTALT, KEY_T] {
+        key(run, code, KeyState::Pressed);
+    }
+}
+
+/// A confined client's cursor surface, as large as a cursor may be, cannot stand over its plate:
+/// while the key is held the pointer shows the theme's cursor, and the client's again after.
+#[test]
+fn the_reveal_key_shows_the_theme_cursor_over_a_plate() {
+    use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let context = context(&run, "org.example.Forger");
+    let mut local = Local::connect(&mut run, Some(context));
+    let serial = pointed_at(&mut run, &mut local);
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let shm: wl_shm::WlShm = local.bind(1);
+    let qh = local.queue.handle();
+    let cursor = compositor.create_surface(&qh, ());
+    let side = crate::cursor::MAX_CLIENT_CURSOR;
+    let (buffer, _) = local.buffer(&shm, side, side, [255, 255, 255, 255]);
+    let pointer = local.pointer.clone().expect("a pointer");
+    pointer.set_cursor(serial, Some(&cursor), 0, 0);
+    cursor.attach(Some(&buffer), 0, 0);
+    cursor.commit();
+    local.roundtrip(&mut run);
+    let client_cursor = |run: &Running| matches!(run.state.shown_cursor(), CursorImageStatus::Surface(_));
+    assert!(client_cursor(&run), "the client's cursor, before");
+
+    hold(&mut run);
+    assert_eq!(
+        run.state.shown_cursor(),
+        CursorImageStatus::Named(CursorIcon::Default),
+        "the theme's cursor while the key is held"
+    );
+    let window = window_of(&run, local.id.as_ref().expect("an id"));
+    let geometry = run.state.space.element_geometry(&window).expect("mapped");
+    let corner = (geometry.loc.x + INSET, geometry.loc.y + INSET);
+    assert!(
+        shows_plate(&frame(&mut run), corner, &plate_of("org.example.Forger")),
+        "the real plate"
+    );
+    key(&mut run, KEY_T, KeyState::Released);
+    assert!(client_cursor(&run), "the client's cursor, after");
+    run.stop();
+}
+
+/// Another window's popup, placed over a window's plate, does not cover it: the plates stand
+/// above every surface a client supplies.
+#[test]
+fn the_reveal_plate_stands_above_another_windows_popup() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let real = context(&run, "org.example.Real");
+    let (_real, _real_toplevel, _real_window) = window_at(&mut run, Some(real), AT);
+    let forger = context(&run, "org.example.Forger");
+    let beside = (AT.0 - WIDTH - 20, AT.1);
+    let (mut local, _toplevel, _window) = window_at(&mut run, Some(forger), beside);
+    // A popup of 120 by 40 white pixels, centred on the window's middle and moved onto the
+    // corner of the window beside it.
+    let (parent, parent_xdg) = local.window.clone().expect("a window");
+    let compositor: wl_compositor::WlCompositor = local.bind(4);
+    let wm_base: xdg_wm_base::XdgWmBase = local.bind(1);
+    let shm: wl_shm::WlShm = local.bind(1);
+    let qh = local.queue.handle();
+    let positioner = wm_base.create_positioner(&qh, ());
+    let (w, h) = (120, 40);
+    positioner.set_size(w, h);
+    positioner.set_anchor_rect(0, 0, WIDTH, HEIGHT);
+    let goal = (AT.0 + INSET, AT.1 + INSET);
+    let centred = (beside.0 + WIDTH / 2 - w / 2, beside.1 + HEIGHT / 2 - h / 2);
+    positioner.set_offset(goal.0 - centred.0, goal.1 - centred.1);
+    let surface = compositor.create_surface(&qh, ());
+    let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
+    let _popup = xdg.get_popup(Some(&parent_xdg), &positioner, &qh, ());
+    local.client.configure = None;
+    surface.commit();
+    local.pump(&mut run, "the popup is configured", |client, _| {
+        client.configure.is_some()
+    });
+    xdg.ack_configure(local.client.configure.take().expect("a configure"));
+    let (buffer, _) = local.buffer(&shm, w, h, [255, 255, 255, 255]);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    parent.commit();
+    local.roundtrip(&mut run);
+    let shown = frame(&mut run);
+    // Clear of the popup's rounded corner, and inside where the plate goes.
+    assert_eq!(at(&shown, goal.0 + 20, goal.1 + 16), WHITE, "the popup is over the corner");
+
+    hold(&mut run);
+    assert!(
+        shows_plate(&frame(&mut run), goal, &plate_of("org.example.Real")),
+        "the real plate, above the popup"
+    );
+    run.stop();
+}
+
+/// The lock ends the reveal: the key held when the session locks shows no plate, then or after.
+#[test]
+fn the_lock_ends_the_reveal() {
+    let mut run = Running::start(None);
+    clear_the_fixture(&mut run);
+    let context = context(&run, "org.example.App");
+    let (_local, _toplevel, _window) = window_at(&mut run, Some(context), AT);
+    hold(&mut run);
+    assert!(run.state.reveal.is_some(), "held");
+    let (_locker, _lock) = lock_session(&mut run);
+    assert_eq!(run.state.reveal, None, "the lock ends it");
+    assert!(!run.state.marks().reveal, "no plate is drawn");
     run.stop();
 }
