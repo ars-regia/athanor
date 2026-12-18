@@ -230,7 +230,8 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, Read};
+    use std::io::BufRead;
+    use std::os::fd::AsRawFd;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -463,45 +464,51 @@ mod tests {
                 !own.contains("SigBlk:\t0000000000000000"),
                 "the thread blocks no signal"
             );
-            let mut child = command(Path::new("/usr/bin/cat"), OsStr::new("wayland-1"))
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
+            // sleep opens nothing it keeps: its loader's and locale's descriptors close before it
+            // sleeps, an inherited one never does.
+            let mut child = command(Path::new("/usr/bin/sleep"), OsStr::new("wayland-1"))
+                .arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
                 .spawn()
-                .expect("cat");
+                .expect("sleep");
             let pid = child.id();
-            // A line through cat first: it is past its exec.
-            let mut input = child.stdin.take().expect("stdin");
-            std::io::Write::write_all(&mut input, b"ready\n").expect("write");
-            let mut output = std::io::BufReader::new(child.stdout.take().expect("stdout"));
-            let mut line = String::new();
-            output.read_line(&mut line).expect("the line back");
-            assert_eq!(line, "ready\n");
-            // Every descriptor with what it names; cat opens some of its own past 2.
-            let mut fds: Vec<(u32, std::path::PathBuf)> =
-                std::fs::read_dir(format!("/proc/{pid}/fd"))
+            let held = || -> Vec<(String, std::path::PathBuf)> {
+                let mut fds: Vec<_> = std::fs::read_dir(format!("/proc/{pid}/fd"))
                     .expect("fds")
-                    .map(|e| {
-                        let e = e.expect("fd");
-                        let fd = e.file_name().to_string_lossy().parse().expect("a number");
-                        (fd, std::fs::read_link(e.path()).expect("link"))
+                    .filter_map(|e| {
+                        let e = e.ok()?;
+                        let to = std::fs::read_link(e.path()).ok()?;
+                        Some((e.file_name().to_string_lossy().into_owned(), to))
                     })
                     .collect();
-            fds.sort();
+                fds.sort();
+                fds
+            };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut fds = held();
+            while fds.len() != 3 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+                fds = held();
+            }
             let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("status");
             let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).expect("cgroup");
-            drop(input);
-            let mut rest = String::new();
-            output.read_to_string(&mut rest).expect("cat");
-            assert!(child.wait().expect("wait").success());
+            child.kill().expect("kill");
+            child.wait().expect("wait");
             (fds, status, cgroup)
         });
         let (fds, status, cgroup) = read.join().expect("the spawning thread");
+        // The descriptor the program must not hold is the marker's, in the compositor.
+        let own = std::fs::read_link(format!("/proc/self/fd/{}", inherited.as_raw_fd()));
+        assert_eq!(
+            own.expect("the inherited descriptor"),
+            marker.canonicalize().expect("marker")
+        );
         drop(inherited);
         drop(file);
         std::fs::remove_file(&marker).expect("cleanup");
-        let numbers: Vec<u32> = fds.iter().map(|(fd, _)| *fd).take(3).collect();
-        assert_eq!(numbers, [0, 1, 2], "{fds:?}");
-        assert!(fds.iter().all(|(_, to)| to != &marker), "{fds:?}");
+        let numbers: Vec<&str> = fds.iter().map(|(fd, _)| fd.as_str()).collect();
+        assert_eq!(numbers, ["0", "1", "2"], "{fds:?}");
         assert!(status.contains("SigBlk:\t0000000000000000"), "{status}");
         assert_eq!(
             cgroup,
