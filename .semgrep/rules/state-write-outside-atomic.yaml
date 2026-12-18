@@ -1,0 +1,46 @@
+# #2061: a state file of the shell is written through `athanor_unit::atomic`, which writes a unique
+# new file, syncs it, renames it over the old one and syncs the directory. A hand-rolled write
+# (`fs::write`, `File::create`, or a temporary renamed by hand) lost one of those steps in five
+# crates: a symlink was followed, a directory was not synced, or a power loss left an empty file
+# under the new name. No verify.py check reads which call writes a file.
+#
+# Semgrep cannot know which path is state, so the rule is scoped to the crates that keep state
+# (unit, idle, settings-core, search, sulphur, update-notify, shelld, library), and to code
+# outside `mod tests`, the `tests/` directories and sulphur's fixtures, which write files to
+# set up a case. A crate that starts keeping state is added to `paths.include`. A write that is
+# not state (a log, a socket's lock file) is `// nosemgrep: state-write-outside-atomic` with the
+# reason beside it.
+rules:
+  - id: state-write-outside-atomic
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A file is written or renamed by hand in a crate that keeps state (#2061): write it with
+      athanor_unit::atomic::write_atomically (or write_atomically_mode for a mode), which syncs the
+      file and its directory and never follows a symlink.
+    paths:
+      include:
+        - /system/athanor-unit/
+        - /system/athanor-idle/
+        - /system/athanor-settings-core/
+        - /system/athanor-search/
+        - /forge/specs/athanor-sulphur/
+        - /forge/specs/athanor-update/athanor-update-notify-1.0.0/
+        - /forge/specs/athanor-shelld/
+        - /forge/specs/athanor-library/
+      exclude:
+        - tests/
+        - fixture.rs
+        - fixture/
+        - /system/athanor-unit/src/atomic.rs
+    patterns:
+      - pattern-either:
+          - pattern: fs::rename(...)
+          - pattern: std::fs::rename(...)
+          - pattern: fs::write(...)
+          - pattern: std::fs::write(...)
+          - pattern: File::create(...)
+          - pattern: fs::File::create(...)
+          - pattern: std::fs::File::create(...)
+      - pattern-not-inside: |
+          mod tests { ... }

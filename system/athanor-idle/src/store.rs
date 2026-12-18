@@ -2,8 +2,8 @@
 
 use crate::inhibitors::{truncate, Inhibitor, Inhibitors, Kind, MAX_ENTRIES, MAX_TEXT};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::{fs, io};
 
@@ -32,8 +32,8 @@ struct File {
 /// The largest file read back (proposed, revision 3).
 const MAX_FILE: u64 = 64 * 1024;
 
-/// Writes the table through a fresh temporary file and a rename, mode 0600. A stale
-/// temporary file (or a symlink in its place) is removed first and never followed.
+/// Writes the table through `athanor_unit::atomic`: a fresh temporary file, a rename and the
+/// directory synced, mode 0600. A symlink in the temporary's place is never followed.
 pub fn save(path: &Path, table: &Inhibitors) -> io::Result<()> {
     let file = File {
         version: 1,
@@ -51,31 +51,8 @@ pub fn save(path: &Path, table: &Inhibitors) -> io::Result<()> {
             })
             .collect(),
     };
-    let json = serde_json::to_vec(&file).map_err(io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    match fs::remove_file(&tmp) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let written = (|| {
-        let mut out = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&tmp)?;
-        out.set_permissions(fs::Permissions::from_mode(0o600))?;
-        out.write_all(&json)?;
-        out.sync_all()
-    })();
-    match written.and_then(|()| fs::rename(&tmp, path)) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            // Best effort: the error being returned is the one that matters.
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    let json = serde_json::to_string(&file).map_err(io::Error::other)?;
+    athanor_unit::atomic::write_atomically_mode(path, &json, 0o600)
 }
 
 /// Reads the saved entries, at most [`MAX_ENTRIES`], with the texts cut to [`MAX_TEXT`].
@@ -135,6 +112,7 @@ fn discard(path: &Path, why: &str) -> io::Result<Vec<(u32, Inhibitor)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn dir(name: &str) -> std::path::PathBuf {
         static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -196,7 +174,9 @@ mod tests {
         std::os::unix::fs::symlink(&victim, &tmp).unwrap();
         save(&path, &Inhibitors::new()).unwrap();
         assert_eq!(fs::read(&victim).unwrap(), b"keep");
-        assert!(!tmp.exists());
+        // The helper's temporary has its own unique name: the planted link is left alone.
+        assert!(fs::symlink_metadata(&tmp).unwrap().is_symlink());
+        fs::remove_file(&tmp).unwrap();
 
         // A stale temporary file with a loose mode does not leak its mode into the result.
         fs::write(&tmp, b"stale").unwrap();

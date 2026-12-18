@@ -10,8 +10,8 @@ use crate::state::State;
 use crate::xkb_config::{once, read, Reader, Refused, Watch};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
@@ -166,24 +166,14 @@ pub fn filter_text(filter: &ScreenFilter) -> String {
 /// disk, then renamed over the file, so that a crash never leaves it half written. The
 /// directory is made when missing, as cosmic-comp's `place_state_file` makes it.
 pub fn write_filter(path: &Path, filter: &ScreenFilter) -> io::Result<()> {
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+    let (Some(dir), Some(_)) = (path.parent(), path.file_name()) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a file path",
         ));
     };
     fs::create_dir_all(dir)?;
-    let mut temporary = name.to_os_string();
-    temporary.push(".new");
-    let temporary = dir.join(temporary);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&temporary)?;
-    file.write_all(filter_text(filter).as_bytes())?;
-    file.sync_all()?;
-    fs::rename(&temporary, path)
+    athanor_unit::atomic::write_atomically(path, &filter_text(filter))
 }
 
 /// The record cosmic-config writes for `accessibility_zoom`: every field of cosmic-comp's

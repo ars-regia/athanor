@@ -1,8 +1,10 @@
 //! Atomic replacement of a small text file: a temporary in the same directory, fsync,
-//! rename, fsync of the directory.
+//! rename, fsync of the directory. Every state file of the shell is written through it
+//! (`.semgrep/rules/state-write-outside-atomic.yaml`).
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,9 +18,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Upgrade path: remove matching temporaries older than a minute at start, if they are ever
 /// seen piling up.
 pub fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    replace(path, text)?;
+    write_with(path, text, None, sync_dir)
+}
+
+/// `write_atomically` with the file's permission bits fixed to `mode` (for example `0o600`),
+/// whatever the umask says.
+pub fn write_atomically_mode(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+    write_with(path, text, Some(mode), sync_dir)
+}
+
+/// The one body of both writers; `sync` is a seam so a test can see the directory is synced.
+fn write_with(
+    path: &Path,
+    text: &str,
+    mode: Option<u32>,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    replace_with(path, text, mode)?;
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        sync_dir(dir)?;
+        sync(dir)?;
     }
     Ok(())
 }
@@ -26,6 +44,10 @@ pub fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
 /// `write_atomically` without the fsync of the directory: a writer that replaces many files
 /// of one directory calls `sync_dir` once after the last.
 pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+    replace_with(path, text, None)
+}
+
+fn replace_with(path: &Path, text: &str, mode: Option<u32>) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path
         .file_name()
@@ -37,11 +59,13 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
+        // `create_new` is `O_EXCL`, which never follows a symlink planted at the temporary's name.
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        if let Some(mode) = mode {
+            options.mode(mode);
+        }
+        match options.open(&temporary) {
             Ok(file) => break (temporary, file),
             // A dead writer's leftover under a reused pid: not ours to touch, take the next name.
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
@@ -49,6 +73,10 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
         }
     };
     let written = (|| {
+        if let Some(mode) = mode {
+            // The umask may have cleared bits of the creation mode.
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         fs::rename(&temporary, path)
@@ -69,9 +97,71 @@ pub fn sync_dir(dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
-    use crate::testing::scratch;
+
+    fn scratch(name: &str) -> PathBuf {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-unit-atomic-{}-{}-{name}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create the scratch directory");
+        dir
+    }
+
+    #[test]
+    fn a_symlink_at_the_target_is_replaced_and_what_it_pointed_at_is_untouched() {
+        let dir = scratch("symlink-target");
+        let victim = dir.join("victim");
+        fs::write(&victim, "precious").expect("victim");
+        let path = dir.join("state");
+        std::os::unix::fs::symlink(&victim, &path).expect("link");
+        write_atomically(&path, "new").expect("writes");
+        assert_eq!(fs::read_to_string(&victim).expect("read"), "precious");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "new");
+        assert!(!fs::symlink_metadata(&path).expect("stat").is_symlink());
+    }
+
+    #[test]
+    fn a_symlink_at_a_temporary_name_is_not_followed() {
+        let dir = scratch("symlink-tmp");
+        let victim = dir.join("victim");
+        fs::write(&victim, "precious").expect("victim");
+        let pid = std::process::id();
+        for n in 0..64 {
+            std::os::unix::fs::symlink(&victim, dir.join(format!(".key.{pid}.{n}.athanor-tmp")))
+                .expect("link");
+        }
+        write_atomically(&dir.join("key"), "new").expect("writes");
+        assert_eq!(fs::read_to_string(&victim).expect("read"), "precious");
+    }
+
+    #[test]
+    fn the_directory_is_synced_after_the_rename_and_a_failed_sync_is_reported() {
+        let dir = scratch("dir-sync");
+        let path = dir.join("state");
+        let mut synced = None;
+        write_with(&path, "x", None, |d| {
+            synced = Some((d.to_path_buf(), path.exists()));
+            Ok(())
+        })
+        .expect("writes");
+        assert_eq!(synced, Some((dir.clone(), true)));
+        let failed = write_with(&path, "y", None, |_| Err(io::Error::other("no sync")));
+        assert!(failed.is_err());
+    }
+
+    #[test]
+    fn a_mode_is_applied_whatever_the_umask() {
+        let dir = scratch("mode");
+        let path = dir.join("secret");
+        write_atomically_mode(&path, "s", 0o600).expect("writes");
+        let mode = fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 
     #[test]
     fn an_atomic_write_leaves_only_the_file() {

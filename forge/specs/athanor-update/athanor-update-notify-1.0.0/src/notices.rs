@@ -118,9 +118,7 @@ fn recorded(state_dir: &Path, file: &str) -> Option<String> {
 }
 
 fn record(state_dir: &Path, file: &str, digest: &str) -> std::io::Result<()> {
-    let temporary = state_dir.join(format!(".{file}.{}", std::process::id()));
-    std::fs::write(&temporary, format!("{digest}\n"))?;
-    std::fs::rename(temporary, state_dir.join(file))
+    athanor_unit::atomic::write_atomically(&state_dir.join(file), &format!("{digest}\n"))
 }
 
 #[must_use]
