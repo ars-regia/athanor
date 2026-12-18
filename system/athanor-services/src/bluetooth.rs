@@ -1392,6 +1392,10 @@ mod tests {
         let result = match method {
             "RequestConfirmation" => proxy.call_method(method, &(path, 1u32)).await,
             "AuthorizeService" => proxy.call_method(method, &(path, "uuid")).await,
+            "DisplayPasskey" => proxy.call_method(method, &(path, 222_333u32, 0u16)).await,
+            "RequestAuthorization" | "RequestPinCode" | "RequestPasskey" => {
+                proxy.call_method(method, &(path,)).await
+            }
             _ => proxy.call_method(method, &()).await,
         };
         match result {
@@ -1587,11 +1591,41 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_request_for_a_device_that_is_not_being_paired_is_rejected() {
-        let rig = rig(REPLY_TIMEOUT).await;
+        let mut rig = rig(REPLY_TIMEOUT).await;
+        for method in [
+            "RequestConfirmation",
+            "RequestAuthorization",
+            "AuthorizeService",
+            "DisplayPasskey",
+            "RequestPinCode",
+            "RequestPasskey",
+        ] {
+            assert_eq!(
+                agent_call(&rig.client, &rig.bluez, method, HEADSET).await,
+                "org.bluez.Error.Rejected",
+                "{method}"
+            );
+        }
+        assert!(rig.requests.try_recv().is_err(), "nothing was shown");
+        // While PHONE pairs, BlueZ asking about another device is still not the person's.
+        rig.commands
+            .send(BluetoothCommand::Pair(PHONE.into()))
+            .unwrap();
+        let PairingRequest::Confirm { reply, .. } = next_request(&mut rig.requests).await else {
+            panic!("a confirmation is asked");
+        };
+        // The same caller is admitted as BlueZ for the device being paired: the refusal
+        // below is the device's, not the sender's.
+        assert_eq!(
+            agent_call(&rig.client, &rig.bluez, "AuthorizeService", PHONE).await,
+            "ok"
+        );
         assert_eq!(
             agent_call(&rig.client, &rig.bluez, "RequestConfirmation", HEADSET).await,
             "org.bluez.Error.Rejected"
         );
+        assert!(rig.requests.try_recv().is_err(), "the other device showed nothing");
+        drop(reply);
     }
 
     #[tokio::test(flavor = "current_thread")]
