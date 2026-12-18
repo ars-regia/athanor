@@ -162,10 +162,12 @@ async fn until(what: &str, done: impl Fn() -> bool) {
     .unwrap_or_else(|_| panic!("in time: {what}"));
 }
 
-/// The daemon's side: its connection, which owns `os.athanor.Agents1`, and its model's.
+/// The daemon's side: its connection, which owns `os.athanor.Agents1`, its model's, and the
+/// task that serves the name, which ends only when the agent stops.
 struct Daemon {
     name: Connection,
     model: Connection,
+    served: tokio::task::JoinHandle<()>,
 }
 
 /// Starts the daemon's agent on `bus`, as `main` does: the model registers the default agent,
@@ -190,13 +192,17 @@ async fn daemon(
     };
     let task_name = name.clone();
     let admit = units.clone();
-    handle.spawn(async move {
+    let served = handle.spawn(async move {
         let handle = Handle::current();
         if let Err(err) = serve(&handle, task_name, admit, served, lock, answer).await {
             eprintln!("the agent stopped: {err}");
         }
     });
-    Daemon { name, model }
+    Daemon {
+        name,
+        model,
+        served,
+    }
 }
 
 struct Rig {
@@ -333,6 +339,32 @@ async fn the_daemon_registers_the_default_agent_and_closes_the_adapter() {
     assert_eq!(path, bluetooth::AGENT_PATH);
     assert_eq!(capability, bluetooth::CAPABILITY);
     until("Pairable is turned off", || saw(&rig.log, "Pairable false")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_bluez_the_agent_keeps_its_name_and_finds_no_device() {
+    let bus = Bus::start();
+    let units = Arc::new(Units::default());
+    let (_lock, lock) = watch::channel(Some(false));
+    let daemon = daemon(&bus.address, &units, lock, WAIT).await;
+    let probe = bus.connect().await;
+    let dbus = zbus::fdo::DBusProxy::new(&probe).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while !dbus.name_has_owner(NAME.try_into().unwrap()).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the daemon owns its name in time");
+    let settings = bus.connect().await;
+    units.place(&settings, SETTINGS.unit);
+    let device = ObjectPath::try_from(PHONE).unwrap();
+    let asked = settings
+        .call_method(Some(NAME), PATH, Some(NAME), "PairDevice", &(device,))
+        .await;
+    assert_eq!(outcome(asked), "org.freedesktop.DBus.Error.InvalidArgs");
+    tokio::time::sleep(QUIET).await;
+    assert!(!daemon.served.is_finished(), "the agent waits for BlueZ");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -615,6 +647,31 @@ async fn an_open_passkey_is_withdrawn_when_the_lock_starts_and_pairs_nothing() {
     tokio::time::sleep(QUIET).await;
     assert!(!saw(&rig.log, &format!("Connect {PHONE}")));
     assert!(!saw(&rig.log, "Trusted true"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_passkey_whose_device_or_surface_leaves_pairs_nothing() {
+    for device_leaves in [true, false] {
+        let rig = Rig::start(WAIT, |_| {}).await;
+        let (bar, mut surface) = rig.surface(BAR.unit).await;
+        assert_eq!(rig.pair(&bar, PHONE).await, "ok");
+        let (prompt, _held) = ask(&mut surface).await;
+        assert_eq!(prompt.kind, Kind::ConfirmPasskey);
+        if device_leaves {
+            assert!(fake_bluez::remove(&rig.bluez, PHONE).await.unwrap());
+            withdrawn(&mut surface, prompt.id).await;
+        } else {
+            bar.close().await.unwrap();
+        }
+        until("BlueZ got the agent's refusal", || {
+            !lock(&rig.log).agent_results.is_empty()
+        })
+        .await;
+        assert_ne!(lock(&rig.log).agent_results, ["ok"], "device leaves: {device_leaves}");
+        tokio::time::sleep(QUIET).await;
+        assert!(!saw(&rig.log, &format!("Connect {PHONE}")));
+        assert!(!saw(&rig.log, "Trusted true"));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
