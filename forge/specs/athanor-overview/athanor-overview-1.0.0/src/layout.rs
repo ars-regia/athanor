@@ -49,22 +49,26 @@ pub fn layout(count: usize, axis: Axis, width: f64, height: f64, rtl: bool, stri
     }
     let aspect = width / height;
     let n = count as f64;
-    let gaps = GAP * (n - 1.0);
     match axis {
         Axis::Horizontal => {
             let mut h = height * STRIP_SHARE;
             let mut w = h * aspect;
-            let room = (width - 2.0 * GAP - gaps).max(n);
-            if w * n > room {
-                w = room / n;
+            let mut gap = GAP;
+            // The miniatures and the gaps between them shrink together until they fit.
+            let room = (width - 2.0 * GAP).max(0.0);
+            let natural = w * n + gap * (n - 1.0);
+            if natural > room {
+                let scale = room / natural;
+                w *= scale;
+                gap *= scale;
                 h = w / aspect;
             }
             let band = GAP + h + LABEL;
-            let span = w * n + gaps;
+            let span = w * n + gap * (n - 1.0);
             let start = (width - span) / 2.0;
             let miniatures = (0..count)
                 .map(|i| {
-                    let along = start + i as f64 * (w + GAP);
+                    let along = start + i as f64 * (w + gap);
                     let x = if rtl { width - along - w } else { along };
                     let frame = Frame {
                         x,
@@ -93,18 +97,24 @@ pub fn layout(count: usize, axis: Axis, width: f64, height: f64, rtl: bool, stri
         Axis::Vertical => {
             let mut w = width * STRIP_SHARE;
             let mut h = w / aspect;
-            let room = (height - 2.0 * GAP - gaps - n * LABEL).max(n);
-            if h * n > room {
-                h = room / n;
+            let (mut label, mut gap) = (LABEL, GAP);
+            // The miniatures, their labels and the gaps shrink together until they fit.
+            let room = (height - 2.0 * GAP).max(0.0);
+            let natural = (h + label) * n + gap * (n - 1.0);
+            if natural > room {
+                let scale = room / natural;
+                h *= scale;
+                label *= scale;
+                gap *= scale;
                 w = h * aspect;
             }
             let band = GAP + w + GAP;
-            let span = (h + LABEL) * n + gaps;
+            let span = (h + label) * n + gap * (n - 1.0);
             let top = (height - span) / 2.0;
             let x = if rtl { width - GAP - w } else { GAP };
             let miniatures = (0..count)
                 .map(|i| {
-                    let y = top + i as f64 * (h + LABEL + GAP);
+                    let y = top + i as f64 * (h + label + gap);
                     let frame = Frame {
                         x,
                         y,
@@ -113,7 +123,7 @@ pub fn layout(count: usize, axis: Axis, width: f64, height: f64, rtl: bool, stri
                     };
                     let label = Frame {
                         y: y + h,
-                        height: LABEL,
+                        height: label,
                         ..frame
                     };
                     Miniature { frame, label }
@@ -136,7 +146,9 @@ pub fn layout(count: usize, axis: Axis, width: f64, height: f64, rtl: bool, stri
 /// `selected` reaches, held at the ends.
 pub fn scrolled(selected: usize, count: usize, steps: i32) -> usize {
     let last = count.saturating_sub(1) as i64;
-    (selected as i64 + i64::from(steps)).clamp(0, last) as usize
+    (selected as i64)
+        .saturating_add(i64::from(steps))
+        .clamp(0, last) as usize
 }
 
 #[cfg(test)]
@@ -171,10 +183,20 @@ mod tests {
         let last = many.miniatures[39].frame;
         assert!(many.miniatures[0].frame.x >= GAP - 1e-9);
         assert!(last.x + last.width <= 1280.0 - GAP + 1e-9);
-        let column = layout(20, Axis::Vertical, 1280.0, 800.0, false, true);
-        let bottom = column.miniatures[19].label;
-        assert!(bottom.y + bottom.height <= 800.0 + 1e-9);
-        assert!(column.grid.x > column.miniatures[0].frame.x);
+        for count in [20, 40] {
+            let column = layout(count, Axis::Vertical, 1280.0, 800.0, false, true);
+            let top = column.miniatures[0].frame;
+            let bottom = column.miniatures[count - 1].label;
+            assert!(top.y >= GAP - 1e-9, "{count}");
+            assert!(bottom.y + bottom.height <= 800.0 - GAP + 1e-9, "{count}");
+            for pair in column.miniatures.windows(2) {
+                assert!(pair[0].label.y + pair[0].label.height <= pair[1].frame.y + 1e-9);
+            }
+            assert!(column.grid.x > top.x);
+        }
+        let row = layout(200, Axis::Horizontal, 1280.0, 800.0, false, true);
+        let end = row.miniatures[199].frame;
+        assert!(end.x + end.width <= 1280.0 - GAP + 1e-9, "gaps shrink too");
     }
 
     #[test]
