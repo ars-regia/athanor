@@ -91,7 +91,6 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
@@ -329,6 +328,9 @@ pub struct State {
     pub origin: Option<SyncSender<crate::origin::Job>>,
     /// The X11 display xwayland-satellite serves, when the compositor holds one.
     pub x11: Option<crate::xwayland::X11>,
+    /// The greeter's mode, when the compositor runs in it (doc_own_stack.md OS21): it admits
+    /// its clients (`State::greeter_connect`).
+    pub greeter: Option<crate::greeter_mode::Greeter>,
 }
 
 /// The serials a popup grab may name, as mutter takes them, each with the client it was sent
@@ -469,7 +471,7 @@ impl State {
         // the DRM backend presents every frame with vsync (`tearing.rs`).
         crate::tearing::global(&dh);
         // A client inside a security context cannot make another (spike Q4), as Smithay asks.
-        SecurityContextState::new::<Self, _>(&dh, unconfined);
+        SecurityContextState::new::<Self, _>(&dh, offered_unconfined);
         let idle_notifier_state = IdleNotifierState::new(&dh, event_loop.handle());
 
         let mut seat_state = SeatState::new();
@@ -580,10 +582,12 @@ impl State {
             minimised: Vec::new(),
             output_management: OutputManagement::default(),
             output_power: OutputPower::default(),
-            allow_list: AllowList::load(Path::new(crate::identity::ALLOW_LIST)),
+            // `run` loads the shipped list, outside the greeter's mode.
+            allow_list: AllowList::default(),
             process: Box::new(Proc),
             origin: None,
             x11: None,
+            greeter: None,
         })
     }
 
@@ -652,6 +656,10 @@ impl State {
     /// the origin check, otherwise handed to the check, which never makes the loop wait
     /// (`origin.rs`). A queue that is full or gone inserts it with its transient lines alone.
     pub fn connect(&mut self, stream: UnixStream) {
+        if self.greeter.is_some() {
+            self.greeter_connect(stream);
+            return;
+        }
         let Some(peer) = self.peer(&stream) else {
             let data = self.new_client_state(None, Vec::new(), None);
             self.insert(stream, data);
@@ -719,9 +727,26 @@ impl State {
             retained: Arc::default(),
             gone: self.client_gone.clone(),
             confined: context.is_some(),
+            greeter: false,
             grants,
             identity,
             instance,
+        })
+    }
+
+    /// What the compositor keeps for the greeter, admitted in the greeter's mode: the top
+    /// layers, and no global of the `unconfined` class (doc_own_stack.md OS21).
+    pub fn greeter_state(&self, identity: Option<Identity>) -> Arc<ClientState> {
+        Arc::new(ClientState {
+            compositor_state: CompositorClientState::default(),
+            queued: Arc::default(),
+            retained: Arc::default(),
+            gone: self.client_gone.clone(),
+            confined: false,
+            greeter: true,
+            grants: vec![Privilege::TopLayers],
+            identity,
+            instance: None,
         })
     }
 
@@ -734,6 +759,7 @@ impl State {
             retained: Arc::default(),
             gone: self.client_gone.clone(),
             confined: true,
+            greeter: false,
             grants: Vec::new(),
             identity: None,
             instance: None,
@@ -1913,6 +1939,9 @@ pub struct ClientState {
     /// Whether it is confined: it connected through a security context, as a sandboxed
     /// application does, or through xwayland-satellite's socket.
     confined: bool,
+    /// Whether it is the greeter, in the greeter's mode, which offers it no global of the
+    /// `unconfined` class (doc_own_stack.md OS21).
+    greeter: bool,
     /// The privileged globals granted when it connected.
     grants: Vec<Privilege>,
     /// What the grants were decided on, when the process could be read.
@@ -1965,6 +1994,15 @@ pub fn unconfined(client: &Client) -> bool {
     client
         .get_data::<ClientState>()
         .is_some_and(|data| !data.confined)
+}
+
+/// Whether `client` is offered the globals of the `unconfined` class of `data/globals`: outside
+/// a security context, and never in the greeter's mode, which offers none (doc_own_stack.md
+/// OS21).
+pub fn offered_unconfined(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|data| !data.confined && !data.greeter)
 }
 
 impl State {

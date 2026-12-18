@@ -37,9 +37,9 @@ pub fn global(dh: &DisplayHandle, node: &DrmNode) -> Result<DrmLeaseState, Error
 }
 
 /// Whether the lease device is listed to `client`: only outside a security context, the
-/// `unconfined` class of `data/globals`.
+/// `unconfined` class of `data/globals`, and never in the greeter's mode.
 pub fn shown_to(client: &Client) -> bool {
-    crate::state::unconfined(client)
+    crate::state::offered_unconfined(client)
 }
 
 /// The lease the compositor's `Leases` hold: Smithay's, or, in the fixture, a probe that

@@ -788,7 +788,7 @@ class AllowList(unittest.TestCase):
         )
 
     def test_the_greeter_is_outside_the_list_and_noted(self):
-        # doc_session.md SN12: named in the test as outside the list until it moves.
+        # doc_own_stack.md decision 41: outside the list, granted by the greeter's mode.
         self.assertIn("/usr/bin/athanor-greeter-ui", verify.OUTSIDE_THE_LIST)
         self.greeter()
         out, notes = self.exempt()
@@ -804,6 +804,35 @@ class AllowList(unittest.TestCase):
         self.assertEqual(notes, [])
         self.assertEqual(len(out), 1, out)
         self.assertIn("OUTSIDE_THE_LIST", out[0])
+
+    def test_the_greeter_mode_admits_the_executable_outside_the_list(self):
+        # doc_own_stack.md decision 41: the mode's one executable and OUTSIDE_THE_LIST agree.
+        self.greeter()
+        same = 'pub const GREETER: &str = "/usr/bin/athanor-greeter-ui";\n'
+        self.write(verify.GREETER_MODE, same)
+        out, _ = self.exempt()
+        self.assertEqual(out, [])
+        self.write(verify.GREETER_MODE, 'pub const GREETER: &str = "/usr/bin/athanor-other-ui";\n')
+        out, _ = self.exempt()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("decision 41", out[0])
+        self.assertIn("/usr/bin/athanor-other-ui", out[0])
+        self.write(verify.GREETER_MODE, "pub fn mode() {}\n")
+        out, _ = self.exempt()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("no executable", out[0])
+        # The other way: the list exempts an executable the mode does not admit.
+        self.write(verify.GREETER_MODE, same)
+        self.package("athanor-other-ui", files={"src/main.rs": "fn main() {}\n"})
+        outside = verify.OUTSIDE_THE_LIST | {"/usr/bin/athanor-other-ui"}
+        out = verify.allow_list_problems(self.root, [], outside, upstream={})
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("decision 41", out[0])
+
+    def test_the_shipped_greeter_mode_admits_the_executable_outside_the_list(self):
+        text = (ROOT / verify.GREETER_MODE).read_text()
+        admitted = re.findall(r'^pub const GREETER: &str = "([^"]*)";$', text, re.M)
+        self.assertEqual(set(admitted), verify.OUTSIDE_THE_LIST)
 
     def test_an_exemption_no_spec_installs_fails(self):
         self.package("athanor-bar", files={"src/main.rs": "fn main() {}\n"})
