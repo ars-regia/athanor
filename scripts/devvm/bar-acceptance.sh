@@ -188,24 +188,24 @@ stage_memory() {
     ((pss <= PSS_LIMIT_KB)) || fail "PSS $pss kB is above $PSS_LIMIT_KB kB (item 17)"
 }
 
-# The bar exports its Bluetooth agent on its system-bus connection, found by the unit's
-# MainPID. The default bus policy denies a user's Introspect of another connection, and no
-# policy file opens Introspectable to every destination; bluetooth.conf lets root send
-# org.freedesktop.DBus.Properties anywhere, and GDBus answers GetAll for an exported
-# interface, which Agent1 is, with its (empty) properties and for any other path with an error.
-agent_exported() {
+# athanor-sessiond owns the session's Bluetooth agent (SD24): the bar exports none on its
+# system-bus connections, found by the unit's MainPID. The default bus policy denies a user's
+# Introspect of another connection, and no policy file opens Introspectable to every
+# destination; bluetooth.conf lets root send org.freedesktop.DBus.Properties anywhere, and the
+# bus answers GetAll for an exported interface with its (empty) properties and for any other
+# path with an error.
+agent_not_exported() {
     local pid name names
     pid=$(unit show -p MainPID --value)
     names=$(in_session "busctl --system list --unique --no-legend" | awk -v pid="$pid" '$2 == pid { print $1 }')
     [[ -n $names ]] || fail "athanor-bar (pid $pid) has no system-bus connection"
     for name in $names; do
-        if guest_ssh "sudo busctl --system call $name /os/athanor/Bar/BluezAgent \
+        if guest_ssh "sudo busctl --system call $name /os/athanor/SessionDaemon/BluezAgent \
             org.freedesktop.DBus.Properties GetAll s org.bluez.Agent1" > /dev/null; then
-            echo "athanor-bar exports /os/athanor/Bar/BluezAgent on $name"
-            return 0
+            fail "athanor-bar exports org.bluez.Agent1 at /os/athanor/SessionDaemon/BluezAgent on $name"
         fi
     done
-    fail "athanor-bar does not export org.bluez.Agent1 at /os/athanor/Bar/BluezAgent on $names"
+    echo "athanor-bar exports no Bluetooth agent on $names"
 }
 
 # The system modules against the VM's real services, under the real unit: libpulse reaches
@@ -222,7 +222,7 @@ stage_modules() {
         fail "refusals in the journal: $(grep -E "$pattern" <<< "$journal")"
     fi
     [[ $(unit is-active) == active ]] || fail "not active after the modules: $(unit show -p Result --value)"
-    agent_exported
+    agent_not_exported
     # Recorded, not judged: libpulse warns on every connect that it cannot create its cookie
     # under ProtectHome and Landlock, which pipewire-pulse does not need; a refused connection
     # is a different line. The polkit default decides whether joining a new network prompts.

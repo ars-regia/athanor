@@ -51,7 +51,8 @@ pub const DEVICE: &str = "org.bluez.Device1";
 pub const AGENT_MANAGER: &str = "org.bluez.AgentManager1";
 pub const AGENT_MANAGER_PATH: &str = "/org/bluez";
 pub const AGENT_IFACE: &str = "org.bluez.Agent1";
-pub const AGENT_PATH: &str = "/os/athanor/Bar/BluezAgent";
+/// Exported only by a model that registers the agent: athanor-sessiond's (SD24).
+pub const AGENT_PATH: &str = "/os/athanor/SessionDaemon/BluezAgent";
 /// The shell shows a passkey and asks yes or no; it never types one.
 pub const CAPABILITY: &str = "DisplayYesNo";
 pub const MAX_DEVICES: usize = 16;
@@ -656,15 +657,13 @@ async fn run(
         shown: AtomicBool::new(false),
         requests,
     });
-    let agent = Agent {
+    // Exported at the first registration, so a model that registers none serves no agent; the
+    // exit guard below removes it when the model ends.
+    let mut agent = Some(Agent {
         bluez: bluez.clone(),
         shared: shared.clone(),
         timeout: reply_timeout,
-    };
-    // The exit guard below removes it when the model ends.
-    if let Err(err) = connection.object_server().at(AGENT_PATH, agent).await {
-        tracing::error!(error = %err, "cannot export the Bluetooth agent; pairing will fail");
-    }
+    });
     let mut refused = 0;
     let mut waiting: VecDeque<Job> = VecDeque::new();
     let mut running: Option<(Job, Running)> = None;
@@ -698,10 +697,12 @@ async fn run(
             command = commands.recv() => match command {
                 Some(BluetoothCommand::RegisterAgent) => {
                     shared.owner.store(true, Ordering::SeqCst);
+                    export(&connection, agent.take()).await;
                     registering = true;
                 }
                 Some(BluetoothCommand::RegisterGuestAgent) => {
                     shared.guest.store(true, Ordering::SeqCst);
+                    export(&connection, agent.take()).await;
                     registering = true;
                 }
                 Some(command) => {
@@ -1067,6 +1068,14 @@ async fn pair(context: &Context, device: &str) -> zbus::Result<()> {
     paired
 }
 
+/// Serves `agent` at [`AGENT_PATH`]; `None` once it is served.
+async fn export(connection: &Connection, agent: Option<Agent>) {
+    let Some(agent) = agent else { return };
+    if let Err(err) = connection.object_server().at(AGENT_PATH, agent).await {
+        tracing::error!(error = %err, "cannot export the Bluetooth agent; pairing will fail");
+    }
+}
+
 /// `RegisterAgent`, then `RequestDefaultAgent` when `default`, to this owner.
 async fn register(connection: &Connection, owner: &str, default: bool) -> zbus::Result<()> {
     let proxy = Proxy::new(connection, owner, AGENT_MANAGER_PATH, AGENT_MANAGER).await?;
@@ -1423,6 +1432,17 @@ mod tests {
         let rig = started(REPLY_TIMEOUT, |_| {}, false).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(rig.log.lock().unwrap().registered.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_model_that_registers_no_agent_exports_nothing_at_the_agent_path() {
+        let rig = started(REPLY_TIMEOUT, |_| {}, false).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // A connection answers unknown paths only once its object server exists, as it does in
+        // a process with any other model's object.
+        let _server = rig.client.object_server();
+        let seen = agent_call(&rig.client, &rig.bluez, "RequestConfirmation", PHONE).await;
+        assert!(seen.contains("Unknown"), "{seen}");
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -431,7 +431,14 @@ def network(ctx):
 SECTIONS.append(network)
 
 
+BLUEZ_AGENT = "/os/athanor/SessionDaemon/BluezAgent"
 ADAPTER = "/org/bluez/hci0"
+# What a bus answers a call to an object or interface its peer does not serve.
+UNSERVED = {
+    "org.freedesktop.DBus.Error.UnknownObject",
+    "org.freedesktop.DBus.Error.UnknownInterface",
+    "org.freedesktop.DBus.Error.UnknownMethod",
+}
 
 
 def bluetooth(ctx):
@@ -448,6 +455,15 @@ def bluetooth(ctx):
         "the bar registers no BlueZ agent",
         fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "DefaultAgent", reply="(s)")[0] == "",
     )
+    try:
+        bus.call_sync(
+            ctx.bar, BLUEZ_AGENT, "org.bluez.Agent1", "RequestConfirmation",
+            GLib.Variant("(ou)", (ADAPTER, 222222)), None, Gio.DBusCallFlags.NONE, 5000, None,
+        )
+        unserved = False
+    except GLib.Error as err:
+        unserved = Gio.DBusError.get_remote_error(err) in UNSERVED
+    check("and serves no agent object", unserved)
     check(
         "the list shows the connected headphones first",
         open_popover(app, Atspi, "Bluetooth", lambda: buttons(app, Atspi, "Headphones, connected")),
