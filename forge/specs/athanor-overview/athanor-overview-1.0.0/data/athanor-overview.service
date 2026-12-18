@@ -30,8 +30,9 @@ MemoryHigh=96M
 # The failure record must survive a stop, not just a restart (SH8): only the session ending
 # clears it. "dconf" because GSettings maps dconf's shared-memory flag beneath %t/dconf
 # read-write to learn that a key changed, as xdg-desktop-portal-athanor.service explains.
-# Landlock grants dconf's directory, and not the overview's own, which only the start and
-# --record-exit write, outside the ruleset.
+# Landlock grants dconf's directory and, of the overview's own, only its capture/ directory, where
+# the compositor's capture buffers are made (OV6); the failure record beside it is written by the
+# start and --record-exit, outside the ruleset.
 RuntimeDirectory=athanor-overview dconf
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes

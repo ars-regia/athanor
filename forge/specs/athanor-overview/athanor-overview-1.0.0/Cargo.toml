@@ -7,12 +7,20 @@ description = "The Athanor workspace overview: the workspaces of each output as 
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 # doc_overview.md OV2 and OV30: a library with the overview's rules, tested without a display,
-# and a binary that serves os.athanor.Overview1. The surfaces, drawn with Sal without its gpu
-# feature, come with the next step of #1587; no gtk4 in the tree (`rig.sh no-gtk`). GLib's main
-# context reads the compositor client's queue.
+# and a binary that serves os.athanor.Overview1 and draws the surfaces with Sal, without its gpu
+# feature. The applications' names and icons come from athanor-apps without GTK, the windows,
+# the workspaces and their captures from the compositor client, the colours from the style
+# without GTK; GLib's main context runs in the toolkit's loop. No gtk4 in the tree
+# (`rig.sh no-gtk`).
 [dependencies]
-athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false }
+athanor-apps = { path = "../../../../system/athanor-apps", default-features = false, features = ["sal"] }
+athanor-i18n = { path = "../../../../system/athanor-i18n" }
+athanor-sal = { path = "../../../../system/athanor-sal" }
+athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["dconf"] }
+athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop", "capture"] }
 athanor-unit = { path = "../../../../system/athanor-unit" }
+futures-util = { workspace = true }
+gio = { workspace = true }
 glib = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }

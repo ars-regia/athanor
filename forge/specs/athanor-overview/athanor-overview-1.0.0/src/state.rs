@@ -90,6 +90,16 @@ impl<K: Eq + Hash, T> State<K, T> {
         self.thumbnails.get(window)
     }
 
+    /// Drops the thumbnail of `window`, which closed (OV6).
+    pub fn forget(&mut self, window: &K) {
+        self.thumbnails.remove(window);
+    }
+
+    /// How many thumbnails are kept.
+    pub fn kept(&self) -> usize {
+        self.thumbnails.len()
+    }
+
     /// Whether the strip is shown.
     pub fn strip_shown(&self) -> bool {
         self.view == View::Shown(Scope::Workspaces)
@@ -159,6 +169,16 @@ mod tests {
         state.on_locked();
         assert_eq!(state.view(), &View::Hidden);
         assert_eq!(state.thumbnail(&1), None);
+        assert_eq!(state.kept(), 0);
+    }
+
+    #[test]
+    fn a_closed_window_loses_its_thumbnail() {
+        let mut state = State::<u32, &str>::default();
+        state.keep(1, "one");
+        state.keep(2, "two");
+        state.forget(&2);
+        assert_eq!((state.kept(), state.thumbnail(&2)), (1, None));
     }
 
     #[test]
