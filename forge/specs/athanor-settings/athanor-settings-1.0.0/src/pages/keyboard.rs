@@ -23,7 +23,7 @@ use athanor_sulphur_client::store::{self, Store};
 use glib::variant::ToVariant;
 use toml::{Table, Value};
 
-use super::{Ctx, Notifier, Page};
+use super::{not_saved, Bind, Bound, Ctx, Notifier, Page, RowSpec};
 use crate::i18n::tr;
 use crate::row;
 
@@ -71,6 +71,25 @@ enum Slot {
     Delay,
     Rate,
     Shortcut(usize),
+}
+
+impl Bind for Control {
+    type Slot = Slot;
+
+    /// Every control of the layouts shows a refusal on each of their rows; the system keyboard
+    /// shows localed's answer, not a refusal of the record.
+    fn slot(self) -> Option<Slot> {
+        match self {
+            Control::Layout(_) | Control::AddLayout | Control::RemoveLayout(_) => {
+                Some(Slot::Layouts)
+            }
+            Control::Compose => Some(Slot::Compose),
+            Control::Delay => Some(Slot::Delay),
+            Control::Rate => Some(Slot::Rate),
+            Control::System => None,
+            Control::Capture(at) | Control::RemoveShortcut(at) => Some(Slot::Shortcut(at)),
+        }
+    }
 }
 
 /// The keymap localed is given: the layouts, the variants and the options, each joined as it
@@ -131,9 +150,9 @@ pub struct Keyboard {
     /// The bindings in force as drawn last, and what the conflict check takes of them.
     listing: Vec<Listed>,
     bindings: Vec<Binding>,
-    controls: Vec<(WidgetId, Control)>,
-    /// The last write refused, shown on its row until the next write succeeds.
-    error: Option<(Slot, String)>,
+    /// The controls drawn, what each does, and the last write refused, shown on its row until
+    /// the next write succeeds.
+    bound: Bound<Control>,
     /// The control that held the focus at the window's last turn. A write draws the page anew,
     /// which focuses it again, so the focus and the view stay on its row, the refusal included.
     focused: Option<Control>,
@@ -151,17 +170,8 @@ impl Keyboard {
             compose: Vec::new(),
             listing: Vec::new(),
             bindings: Vec::new(),
-            controls: Vec::new(),
-            error: None,
+            bound: Bound::default(),
             focused: None,
-        }
-    }
-
-    /// The note of the row at `slot`: the refusal of its last write, else `note`.
-    fn note(&self, slot: Slot, note: String) -> String {
-        match &self.error {
-            Some((at, error)) if *at == slot => tr("Not saved: {}").replacen("{}", error, 1),
-            _ => note,
         }
     }
 
@@ -255,34 +265,29 @@ impl Keyboard {
                 .iter()
                 .position(|choice| choice.stored() == *stored);
             let title = tr("Layout {}").replacen("{}", &at.saturating_add(1).to_string(), 1);
-            let note = self.note(Slot::Layouts, String::new());
+            let note = self.bound.note(Control::Layout(at), String::new());
             let frame = row::row_frame(ui, group, ctx.look, &title, Some(&note));
             let controls = Self::controls_cell(ctx, ui, frame, many);
             let drop = ui.drop_down(controls, &title, &texts, chosen.unwrap_or_default());
             ui.set_fill(drop, true);
-            self.controls.push((drop, Control::Layout(at)));
+            self.bound.push(drop, Control::Layout(at));
             if many {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
-                self.controls.push((remove, Control::RemoveLayout(at)));
+                self.bound.push(remove, Control::RemoveLayout(at));
             }
         }
         if xkb.layouts.len() < MAX_LAYOUTS {
             let mut items = vec![tr("Choose a layout")];
             items.extend(texts.iter().map(|text| (*text).to_owned()));
             let items: Vec<&str> = items.iter().map(String::as_str).collect();
-            let note = self.note(Slot::Layouts, String::new());
-            let id = row::drop_down(
-                ui,
-                group,
-                ctx.look,
-                &tr("Add a layout"),
-                Some(&note),
-                &items,
-                0,
-            );
-            self.controls.push((id, Control::AddLayout));
+            let row = RowSpec {
+                control: Control::AddLayout,
+                title: &tr("Add a layout"),
+                note: String::new(),
+            };
+            self.bound.drop_down(ui, group, ctx.look, row, &items, 0);
         }
     }
 
@@ -320,26 +325,18 @@ impl Keyboard {
             .iter()
             .position(|key| *key == stored)
             .unwrap_or_default();
-        let note = self.note(
-            Slot::Compose,
-            tr("Press it, then two keys, for a character such as é"),
-        );
-        let id = row::drop_down(
-            ui,
-            group,
-            ctx.look,
-            &tr("Compose key"),
-            Some(&note),
-            &items,
-            at,
-        );
-        self.controls.push((id, Control::Compose));
+        let row = RowSpec {
+            control: Control::Compose,
+            title: &tr("Compose key"),
+            note: tr("Press it, then two keys, for a character such as é"),
+        };
+        self.bound.drop_down(ui, group, ctx.look, row, &items, at);
 
         let (min, max) = (
             f64::from(*REPEAT_DELAY.start()),
             f64::from(*REPEAT_DELAY.end()),
         );
-        let note = self.note(Slot::Delay, tr("In milliseconds"));
+        let note = self.bound.note(Control::Delay, tr("In milliseconds"));
         let value = f64::from(xkb.repeat_delay).clamp(min, max);
         let added = row::slider(
             ui,
@@ -353,13 +350,13 @@ impl Keyboard {
             value,
         );
         if let Some(id) = added {
-            self.controls.push((id, Control::Delay));
+            self.bound.push(id, Control::Delay);
         }
         let (min, max) = (
             f64::from(*REPEAT_RATE.start()),
             f64::from(*REPEAT_RATE.end()),
         );
-        let note = self.note(Slot::Rate, tr("Repeats per second"));
+        let note = self.bound.note(Control::Rate, tr("Repeats per second"));
         let value = f64::from(xkb.repeat_rate).clamp(min, max);
         let added = row::slider(
             ui,
@@ -373,7 +370,7 @@ impl Keyboard {
             value,
         );
         if let Some(id) = added {
-            self.controls.push((id, Control::Rate));
+            self.bound.push(id, Control::Rate);
         }
     }
 
@@ -384,9 +381,7 @@ impl Keyboard {
         let note = match &*self.sent.borrow() {
             Sent::Waiting => tr("Waiting for the system"),
             Sent::Done(sent) if *sent == held => tr("Sent to the system"),
-            Sent::Refused(sent, error) if *sent == held => {
-                tr("Not saved: {}").replacen("{}", error, 1)
-            }
+            Sent::Refused(sent, error) if *sent == held => not_saved(error),
             _ => tr("Use these layouts and options when you sign in"),
         };
         let id = row::button(
@@ -397,7 +392,7 @@ impl Keyboard {
             Some(&note),
             &tr("Apply"),
         );
-        self.controls.push((id, Control::System));
+        self.bound.push(id, Control::System);
     }
 
     fn shortcuts(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId) {
@@ -419,11 +414,8 @@ impl Keyboard {
         self.listing = listing.bindings;
         for (at, listed) in self.listing.iter().enumerate() {
             let title = holder_name(listed);
-            let note = match &self.error {
-                Some((Slot::Shortcut(on), error)) if *on == at => Some(error.clone()),
-                _ => None,
-            };
-            let frame = row::row_frame(ui, group, ctx.look, &title, note.as_deref());
+            let note = self.bound.error(Control::Capture(at));
+            let frame = row::row_frame(ui, group, ctx.look, &title, note);
             if listed.protected {
                 // A key no binding takes: shown, not offered.
                 ui.add(frame, Kind::Label(listed.keys().to_owned()));
@@ -439,22 +431,22 @@ impl Keyboard {
             );
             ui.set_fill(capture, true);
             ui.set_description(capture, Some(&title));
-            self.controls.push((capture, Control::Capture(at)));
+            self.bound.push(capture, Control::Capture(at));
             if removable {
                 let remove = ui.add(controls, Kind::Button(tr("Remove")));
                 ui.set_fill(remove, true);
                 ui.set_description(remove, Some(&title));
-                self.controls.push((remove, Control::RemoveShortcut(at)));
+                self.bound.push(remove, Control::RemoveShortcut(at));
             }
         }
     }
 
     /// Rewrites the user's record: `change` is applied to what it holds, and the result written
-    /// through the client. A refusal is shown on `slot`'s row; a write that succeeds clears it.
+    /// through the client. A refusal is shown on `control`'s row; a write that succeeds clears it.
     fn update(
         &mut self,
         ctx: &Ctx,
-        slot: Slot,
+        control: Control,
         redraw: bool,
         change: impl FnOnce(&mut XkbLayouts),
     ) {
@@ -466,13 +458,13 @@ impl Keyboard {
             });
         match written {
             Ok(()) => {
-                if self.error.take().is_some() || redraw {
+                if self.bound.saved() || redraw {
                     ctx.dirty.notify();
                 }
             }
             Err(error) => {
                 tracing::error!(%error, "cannot write the keyboard settings");
-                self.error = Some((slot, error));
+                self.bound.refuse(control, error);
                 // Drawn again from the record, so the control shows what holds, with the error.
                 ctx.dirty.notify();
             }
@@ -519,10 +511,12 @@ impl Keyboard {
         };
         let result = self.reassign(listed, shortcut);
         match result {
-            Ok(()) => self.error = None,
+            Ok(()) => {
+                self.bound.saved();
+            }
             Err(error) => {
                 tracing::warn!(%error, "a shortcut is not saved");
-                self.error = Some((Slot::Shortcut(at), error));
+                self.bound.refuse(Control::Capture(at), error);
             }
         }
         // Drawn again from the file: the list, or the capture, shows what holds.
@@ -585,10 +579,12 @@ impl Keyboard {
                 self.free(store, listed)
             });
         match result {
-            Ok(()) => self.error = None,
+            Ok(()) => {
+                self.bound.saved();
+            }
             Err(error) => {
                 tracing::warn!(%error, "a shortcut is not removed");
-                self.error = Some((Slot::Shortcut(at), error));
+                self.bound.refuse(Control::RemoveShortcut(at), error);
             }
         }
         ctx.dirty.notify();
@@ -672,7 +668,7 @@ fn answered(
 
 impl Page for Keyboard {
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
-        self.controls.clear();
+        self.bound.clear_controls();
         let title = ctx
             .registry
             .page(PAGE)
@@ -700,11 +696,8 @@ impl Page for Keyboard {
             }
         }
         self.shortcuts(ctx, ui, body);
-        let kept = self
-            .focused
-            .take()
-            .and_then(|kept| self.controls.iter().find(|&&(_, control)| control == kept));
-        if let Some(&(id, _)) = kept {
+        let kept = self.focused.take().and_then(|kept| self.bound.widget(kept));
+        if let Some(id) = kept {
             // Placed first, so that the focus scrolls it into view, and its row with it: the
             // refusal is the note under the row's title.
             ui.layout();
@@ -720,12 +713,7 @@ impl Page for Keyboard {
     }
 
     fn turn(&mut self, _ctx: &Ctx, ui: &mut Ui) -> Turn {
-        self.focused = ui.focus().and_then(|focus| {
-            self.controls
-                .iter()
-                .find(|&&(id, _)| id == focus)
-                .map(|&(_, control)| control)
-        });
+        self.focused = ui.focus().and_then(|focus| self.bound.find(focus));
         Turn::Unchanged
     }
 
@@ -739,7 +727,7 @@ impl Page for Keyboard {
         else {
             return;
         };
-        let Some(&(_, control)) = self.controls.iter().find(|(widget, _)| *widget == id) else {
+        let Some(control) = self.bound.find(id) else {
             return;
         };
         match control {
@@ -748,7 +736,7 @@ impl Page for Keyboard {
                 else {
                     return;
                 };
-                self.update(ctx, Slot::Layouts, false, |xkb| {
+                self.update(ctx, control, false, |xkb| {
                     if let Some(layout) = xkb.layouts.get_mut(at) {
                         *layout = choice.stored();
                     }
@@ -759,11 +747,9 @@ impl Page for Keyboard {
                 let Some(choice) = chosen.and_then(|at| self.choices.get(at)).cloned() else {
                     return;
                 };
-                self.update(ctx, Slot::Layouts, true, |xkb| {
-                    xkb.layouts.push(choice.stored())
-                });
+                self.update(ctx, control, true, |xkb| xkb.layouts.push(choice.stored()));
             }
-            Control::RemoveLayout(at) => self.update(ctx, Slot::Layouts, true, |xkb| {
+            Control::RemoveLayout(at) => self.update(ctx, control, true, |xkb| {
                 if at < xkb.layouts.len() {
                     xkb.layouts.remove(at);
                 }
@@ -772,19 +758,19 @@ impl Page for Keyboard {
                 let Some(key) = ui.chosen(id).and_then(|at| self.compose.get(at)).cloned() else {
                     return;
                 };
-                self.update(ctx, Slot::Compose, false, |xkb| {
+                self.update(ctx, control, false, |xkb| {
                     xkb.set_compose(Some(key.as_str()).filter(|key| !key.is_empty()));
                 });
             }
             Control::Delay => {
                 let Some(value) = ui.value(id) else { return };
                 let delay = whole(value, &REPEAT_DELAY);
-                self.update(ctx, Slot::Delay, false, |xkb| xkb.repeat_delay = delay);
+                self.update(ctx, control, false, |xkb| xkb.repeat_delay = delay);
             }
             Control::Rate => {
                 let Some(value) = ui.value(id) else { return };
                 let rate = whole(value, &REPEAT_RATE);
-                self.update(ctx, Slot::Rate, false, |xkb| xkb.repeat_rate = rate);
+                self.update(ctx, control, false, |xkb| xkb.repeat_rate = rate);
             }
             Control::System => self.call_localed(ctx),
             Control::Capture(at) => {

@@ -1,11 +1,14 @@
 //! The two notification interfaces (doc_bar.md BR1, BR4): the specification's, open to
 //! every application, and the bar's, which answers athanor-bar.service only. Both live on
-//! one connection and share one store.
+//! one connection and share one store. Each notification follows its sender's rule
+//! (doc_notification_center.md NC5), chosen by the sender's proven identity (NC4).
 
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
+
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -16,9 +19,11 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection};
 use zbus::{Signature, Type};
 
-use crate::dnd;
+use crate::dnd::Dnd;
 use crate::hints::Hints;
 use crate::icon;
+use crate::identity::{Identity, Known};
+use crate::rules::{self, Changed, Rules};
 use crate::sender::{BarUnit, BAR};
 use crate::server::{NOTIFICATIONS_PATH, PRIVATE_PATH};
 use crate::store::{self, Content, Reason, Store, Urgency, Visual};
@@ -40,12 +45,18 @@ pub const TOKEN_CHARS: usize = 256;
 
 /// What both notification interfaces share, behind one [`Shared`] lock.
 pub struct State {
-    /// The notifications held and the do-not-disturb switch in memory.
+    /// The notifications held.
     pub store: Store,
+    /// Do not disturb (NC6).
+    pub dnd: Dnd,
+    /// Tells the do-not-disturb driver to evaluate again and re-arm its alarm.
+    pub wake: Arc<tokio::sync::Notify>,
     /// The origin of the store's clock: `now_ms` counts from here.
     started: Instant,
-    /// Where `SetDoNotDisturb` writes the switch ([`crate::dnd::save`]).
-    state_dir: PathBuf,
+    /// The rules and settings of NC5.
+    pub rules: Rules,
+    /// The senders' identities answered so far (NC4).
+    known: Known,
     /// The unique name of the last caller `List` admitted (BR1): the bar's own connection,
     /// which the private interface's signals are unicast to. `None` — no bar has listed yet —
     /// means they go nowhere: this content is never for a wider audience than that.
@@ -53,14 +64,24 @@ pub struct State {
 }
 
 impl State {
-    /// A state over `store`, whose clock starts now, with no bar destination yet.
-    pub fn new(store: Store, state_dir: PathBuf) -> State {
+    /// A state over `store`, `dnd` and `rules`, whose clock starts now, with no bar destination
+    /// yet.
+    pub fn new(store: Store, dnd: Dnd, rules: Rules) -> State {
         State {
             store,
+            dnd,
+            wake: Arc::new(tokio::sync::Notify::new()),
             started: Instant::now(),
-            state_dir,
+            rules,
+            known: Known::default(),
             bar_destination: None,
         }
+    }
+
+    /// Evaluates do not disturb now, in the system's time zone, and returns when it is due again.
+    pub fn evaluate_dnd(&mut self) -> Timestamp {
+        let global = self.rules.global();
+        self.dnd.evaluate(&global, &local_now())
     }
 
     /// Milliseconds since [`State::new`], on the monotonic clock; saturates at `u64::MAX`.
@@ -77,6 +98,37 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
     state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Forgets the identity of `name`, which left the bus (NC4).
+pub fn forget_sender(state: &Shared, name: &str) {
+    lock(state).known.forget(name);
+}
+
+/// Reads again what `changed` names, after a change on disk (NC5); a change of the global
+/// settings has do not disturb evaluated again, since the schedule may have changed.
+pub fn rules_changed(state: &Shared, changed: &Changed) {
+    let mut state = lock(state);
+    state.rules.forget(changed);
+    if matches!(changed, Changed::Global | Changed::All) {
+        state.wake.notify_one();
+    }
+}
+
+/// Evaluates do not disturb now ([`State::evaluate_dnd`]), and returns when it is due again with
+/// the handle that asks for an earlier evaluation.
+pub fn evaluate_dnd(state: &Shared) -> (Timestamp, Arc<tokio::sync::Notify>) {
+    let mut state = lock(state);
+    (state.evaluate_dnd(), Arc::clone(&state.wake))
+}
+
+/// The time now in the system's time zone; UTC, with one journal line, when that cannot be read.
+fn local_now() -> ZonedDateTime {
+    let zone = TimeZone::try_system().unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "the system's time zone cannot be read: UTC");
+        TimeZone::UTC
+    });
+    Timestamp::now().to_zoned_datetime(zone)
 }
 
 /// The arguments of `Notify`, made safe (BR4). The picture is, in the specification's order:
@@ -128,7 +180,9 @@ pub fn content(
         resident: hints.resident,
         desktop_entry: hints.desktop_entry,
         visual,
-        timeout_ms: store::timeout_ms(expire_timeout, urgency),
+        timeout_ms: store::timeout_ms(expire_timeout, urgency, store::DEFAULT_TIMEOUT_MS),
+        popups: true,
+        bypass_dnd: false,
     }
 }
 
@@ -228,6 +282,29 @@ async fn emit_closed(conn: &Connection, state: &Shared, id: u32, reason: Reason)
 pub struct Notifications {
     /// The state it shares with [`Private`].
     pub state: Shared,
+    /// Proves a sender's identity, on the query connections (NC4).
+    pub callers: Arc<BarUnit>,
+}
+
+impl Notifications {
+    /// The identity of `sender`: the one kept for its name, else asked and kept. A lookup that
+    /// fails or times out leaves it unproven for this notification, with one journal line, and
+    /// is not kept, so the next notification asks again.
+    async fn identity_of(&self, sender: &str) -> Identity {
+        if let Some(known) = lock(&self.state).known.get(sender) {
+            return known;
+        }
+        match self.callers.identity(sender).await {
+            Ok(identity) => {
+                lock(&self.state).known.keep(sender, identity.clone());
+                identity
+            }
+            Err(why) => {
+                tracing::warn!(%sender, "the sender's identity is not proven: {why}");
+                Identity::Unproven
+            }
+        }
+    }
 }
 
 #[interface(name = "org.freedesktop.Notifications")]
@@ -249,7 +326,9 @@ impl Notifications {
 
     /// Holds the notification and returns its id: `replaces_id` when that notification is
     /// still held, which it replaces, else a new id. Notifications pushed out by the capacity
-    /// close with reason 1.
+    /// close with reason 1. Its sender's rule decides its popup and its time
+    /// ([`rules::decide`]); a rule that does not allow it holds and announces nothing, and a new
+    /// id is still returned.
     #[allow(clippy::too_many_arguments)] // the specification's signature
     async fn notify(
         &self,
@@ -261,9 +340,10 @@ impl Notifications {
         actions: Actions<'_>,
         hints: Hints,
         expire_timeout: i32,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> u32 {
-        let content = content(
+        let mut content = content(
             app_name,
             app_icon,
             summary,
@@ -272,11 +352,30 @@ impl Notifications {
             hints,
             expire_timeout,
         );
+        let identity = match header.sender() {
+            Some(sender) => self.identity_of(sender.as_str()).await,
+            None => Identity::Unproven,
+        };
         let (outcome, wire) = {
             let mut state = lock(&self.state);
+            let rule = state.rules.rule(&identity.group());
+            let global = state.rules.global();
+            let decision = rules::decide(
+                identity.proven(),
+                rule,
+                &global,
+                content.urgency,
+                expire_timeout,
+            );
+            if !decision.allowed {
+                return state.store.give_id();
+            }
+            content.timeout_ms = decision.timeout_ms;
+            content.popups = decision.popups;
+            content.bypass_dnd = decision.bypass_dnd;
             let now = state.now_ms();
             let outcome = state.store.notify(content, replaces_id, now);
-            let wire = WireNotification::new(&outcome.notification, now, state.store.dnd());
+            let wire = WireNotification::new(&outcome.notification, now, state.dnd.on());
             (outcome, wire)
         };
         for id in &outcome.evicted {
@@ -344,7 +443,7 @@ pub struct Private {
     /// The state it shares with [`Notifications`].
     pub state: Shared,
     /// Asks on the query connections, never on the one this object is served on (issue #1035).
-    pub bar: BarUnit,
+    pub bar: Arc<BarUnit>,
 }
 
 impl Private {
@@ -380,7 +479,7 @@ impl Private {
         let sender = self.admit(&header).await?;
         let mut state = lock(&self.state);
         state.bar_destination = Some(sender);
-        let (now, dnd) = (state.now_ms(), state.store.dnd());
+        let (now, dnd) = (state.now_ms(), state.dnd.on());
         Ok((
             dnd,
             state
@@ -474,8 +573,10 @@ impl Private {
         Ok(())
     }
 
-    /// Sets the do-not-disturb switch and keeps it across sessions. When it cannot be kept the
-    /// call is `IOError` and the switch is unchanged. No signal is sent.
+    /// Turns the do-not-disturb switch on with no end, or off (NC6), and keeps it across
+    /// sessions; an off while an automatic source is active is held until those sources change.
+    /// When it cannot be kept the call is `IOError` and the state is unchanged. No signal is
+    /// sent.
     async fn set_do_not_disturb(
         &self,
         on: bool,
@@ -483,9 +584,13 @@ impl Private {
     ) -> fdo::Result<()> {
         self.admit(&header).await?;
         let mut state = lock(&self.state);
-        dnd::save(&state.state_dir, on)
+        let global = state.rules.global();
+        state
+            .dnd
+            .set(on, &global, &local_now())
             .map_err(|err| fdo::Error::IOError(format!("cannot keep the switch: {err}")))?;
-        state.store.set_dnd(on);
+        state.evaluate_dnd();
+        state.wake.notify_one();
         Ok(())
     }
 
@@ -578,5 +683,22 @@ mod tests {
         assert_eq!(&actions.0[..2], ["k0", "v"]);
         let made = content("app", "", "s", "b", &actions.0, Hints::default(), -1);
         assert_eq!(made.actions.len(), MAX_ACTIONS);
+    }
+
+    /// NC4: a sender's identity is kept until its name leaves the bus, then forgotten.
+    #[test]
+    fn a_sender_that_left_the_bus_is_forgotten() {
+        let dir = std::env::temp_dir().join(format!("athanor-shelld-forget-{}", std::process::id()));
+        let state: Shared = Arc::new(Mutex::new(State::new(
+            Store::default(),
+            Dnd::load(dir.join("state"), Timestamp::now()),
+            Rules::load(dir.join("config")),
+        )));
+        let app = crate::rules::AppId::parse("org.example.App").expect("id");
+        lock(&state).known.keep(":1.7", Identity::App(app));
+        lock(&state).known.keep(":1.8", Identity::System);
+        forget_sender(&state, ":1.7");
+        assert_eq!(lock(&state).known.get(":1.7"), None);
+        assert_eq!(lock(&state).known.get(":1.8"), Some(Identity::System));
     }
 }

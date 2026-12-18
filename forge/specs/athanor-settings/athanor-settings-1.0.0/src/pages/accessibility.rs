@@ -6,13 +6,15 @@
 //! High contrast goes through the apply function of doc_visual_language.md VL4, as the bar's
 //! row does, so that the compositor's outline follows it.
 
+use std::convert::Infallible;
+
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::{handle, Value, KEY_DELAY};
 use athanor_style::appearance;
 use athanor_sulphur_client::{keyboard, theme};
 use glib::variant::{FromVariant, StaticVariantType, ToVariant};
 
-use super::{Ctx, Page};
+use super::{Bind, Bound, Ctx, Page, RowSpec};
 use crate::gsettings::Store;
 use crate::i18n::tr;
 use crate::row;
@@ -113,11 +115,20 @@ enum Control {
     Delay(&'static str),
 }
 
+impl Bind for Control {
+    type Slot = Infallible;
+
+    /// None: a refused write is logged, and the page drawn again shows what the store holds.
+    fn slot(self) -> Option<Infallible> {
+        None
+    }
+}
+
 /// The Accessibility page, with nothing drawn yet, on GSettings' default backend.
 pub fn new() -> Box<dyn Page> {
     Box::new(Accessibility {
         store: Store::default(),
-        controls: Vec::new(),
+        bound: Bound::default(),
     })
 }
 
@@ -125,7 +136,7 @@ pub fn new() -> Box<dyn Page> {
 pub struct Accessibility {
     store: Store,
     /// The controls drawn, and what each writes.
-    controls: Vec<(WidgetId, Control)>,
+    bound: Bound<Control>,
 }
 
 impl Accessibility {
@@ -178,8 +189,12 @@ impl Accessibility {
             return;
         };
         let (title, note) = switch.texts();
-        let id = row::switch(ui, parent, &title, Some(&note), value != inverted);
-        self.controls.push((id, Control::Switch(switch)));
+        let row = RowSpec {
+            control: Control::Switch(switch),
+            title: &title,
+            note,
+        };
+        self.bound.switch(ui, parent, row, value != inverted);
     }
 
     /// Adds the slider of a delay, when its key is installed: the stored value held to AX11's
@@ -203,7 +218,7 @@ impl Accessibility {
             value,
         );
         if let Some(id) = added {
-            self.controls.push((id, Control::Delay(key)));
+            self.bound.push(id, Control::Delay(key));
         }
     }
 
@@ -223,7 +238,7 @@ impl Accessibility {
 
 impl Page for Accessibility {
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
-        self.controls.clear();
+        self.bound.clear_controls();
         let title = ctx
             .registry
             .page(PAGE)
@@ -242,16 +257,13 @@ impl Page for Accessibility {
         if let Some(scale) = self.get::<f64>(INTERFACE, "text-scaling-factor") {
             let items = [tr("Default"), tr("Large"), tr("Larger")];
             let items: Vec<&str> = items.iter().map(String::as_str).collect();
-            let id = row::drop_down(
-                ui,
-                seeing,
-                ctx.look,
-                &tr("Text size"),
-                None,
-                &items,
-                nearest(&TEXT_SCALES, |each| (each - scale).abs()),
-            );
-            self.controls.push((id, Control::TextSize));
+            let row = RowSpec {
+                control: Control::TextSize,
+                title: &tr("Text size"),
+                note: String::new(),
+            };
+            let at = nearest(&TEXT_SCALES, |each| (each - scale).abs());
+            self.bound.drop_down(ui, seeing, ctx.look, row, &items, at);
         }
         if let Some(size) = self.get::<i32>(INTERFACE, "cursor-size") {
             let items = [
@@ -263,18 +275,13 @@ impl Page for Accessibility {
             ];
             let items: Vec<&str> = items.iter().map(String::as_str).collect();
             // AX9: the compositor reads XCURSOR_SIZE at the start of the session.
-            let note =
-                tr("Applications follow at once; the pointer the desktop draws changes at the next login");
-            let id = row::drop_down(
-                ui,
-                seeing,
-                ctx.look,
-                &tr("Cursor size"),
-                Some(&note),
-                &items,
-                nearest(&CURSOR_SIZES, |each| f64::from(each.abs_diff(size))),
-            );
-            self.controls.push((id, Control::CursorSize));
+            let row = RowSpec {
+                control: Control::CursorSize,
+                title: &tr("Cursor size"),
+                note: tr("Applications follow at once; the pointer the desktop draws changes at the next login"),
+            };
+            let at = nearest(&CURSOR_SIZES, |each| f64::from(each.abs_diff(size)));
+            self.bound.drop_down(ui, seeing, ctx.look, row, &items, at);
         }
         self.switch(ui, seeing, Switch::Motion);
         self.switch(ui, seeing, Switch::Shapes);
@@ -309,7 +316,7 @@ impl Page for Accessibility {
         let (Event::Toggled(id) | Event::Changed(id)) = *event else {
             return;
         };
-        let Some(&(_, control)) = self.controls.iter().find(|(widget, _)| *widget == id) else {
+        let Some(control) = self.bound.find(id) else {
             return;
         };
         let written = match control {

@@ -81,6 +81,10 @@ pub struct Content {
     pub visual: Visual,
     /// How long the popup shows; 0 until the user closes it.
     pub timeout_ms: u32,
+    /// The rule's `popups` (doc_notification_center.md NC5): `false` lists it with no popup.
+    pub popups: bool,
+    /// The popup shows under do not disturb: a proven sender's `bypass_dnd` (NC4, NC5).
+    pub bypass_dnd: bool,
 }
 
 /// A held notification.
@@ -105,26 +109,16 @@ pub struct Outcome {
     pub evicted: Vec<u32>,
 }
 
-/// The notifications held, in memory only, and the do-not-disturb switch.
+/// The notifications held, in memory only; the first id given is 1.
 #[derive(Debug, Default)]
 pub struct Store {
     /// Oldest first; a replaced notification moves to the back.
     held: VecDeque<Notification>,
     /// The last id given, from which the next is counted.
     last_id: u32,
-    /// The do-not-disturb switch.
-    dnd: bool,
 }
 
 impl Store {
-    /// An empty store with the switch at `dnd`; the first id given is 1.
-    #[must_use]
-    pub fn new(dnd: bool) -> Store {
-        Store {
-            dnd,
-            ..Store::default()
-        }
-    }
 
     /// A replaced notification keeps its id, arrives again (its popup restarts) and becomes
     /// the newest. An unknown `replaces_id` gets a new id, as the specification says. When the
@@ -152,6 +146,12 @@ impl Store {
         }
     }
 
+    /// A new id for a notification that is not held, one its sender's rule does not allow (NC5):
+    /// `Notify` still returns an id.
+    pub fn give_id(&mut self) -> u32 {
+        self.next_id()
+    }
+
     /// Removes and returns notification `id`; `None` when it is not held.
     pub fn close(&mut self, id: u32) -> Option<Notification> {
         self.remove(id)
@@ -166,17 +166,6 @@ impl Store {
     /// Every notification held, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Notification> {
         self.held.iter()
-    }
-
-    /// Whether do not disturb is on.
-    #[must_use]
-    pub fn dnd(&self) -> bool {
-        self.dnd
-    }
-
-    /// Sets the switch in memory only; [`crate::dnd::save`] keeps it on disk.
-    pub fn set_dnd(&mut self, on: bool) {
-        self.dnd = on;
     }
 
     /// Removes notification `id` from wherever it is in the queue.
@@ -198,27 +187,31 @@ impl Store {
 }
 
 /// The popup's time: 0 (until closed) for a critical notification and for an expire timeout
-/// of 0; 5 s when the application asks for none (-1, or any other negative value); its own
-/// time otherwise.
+/// of 0; `default_ms` when the application asks for none (-1, or any other negative value); its
+/// own time otherwise.
 #[must_use]
-pub fn timeout_ms(expire_timeout: i32, urgency: Urgency) -> u32 {
+pub fn timeout_ms(expire_timeout: i32, urgency: Urgency, default_ms: u32) -> u32 {
     match (urgency, expire_timeout) {
         (Urgency::Critical, _) | (_, 0) => 0,
-        (_, requested) if requested < 0 => DEFAULT_TIMEOUT_MS,
+        (_, requested) if requested < 0 => default_ms,
         (_, requested) => requested.unsigned_abs(),
     }
 }
 
 /// What remains of the popup at `now_ms`: `u32::MAX` while it waits for the user, 0 once it
-/// has ended and the notification lives in the list only. Do not disturb ends every popup
-/// but a critical one's (BR4). The bar owns the pause under the pointer, not this count.
+/// has ended and the notification lives in the list only. A rule with `popups=false` gives no
+/// popup at all, and do not disturb ends every popup but a critical one's (BR4) and one that
+/// bypasses it (NC5). The bar owns the pause under the pointer, not this count.
 #[must_use]
 pub fn popup_ms_left(notification: &Notification, now_ms: u64, dnd: bool) -> u32 {
     let content = &notification.content;
+    if !content.popups {
+        return 0;
+    }
     if content.urgency == Urgency::Critical {
         return u32::MAX;
     }
-    if dnd {
+    if dnd && !content.bypass_dnd {
         return 0;
     }
     if content.timeout_ms == 0 {
@@ -246,12 +239,14 @@ pub(crate) mod tests {
             desktop_entry: None,
             visual: Visual::None,
             timeout_ms,
+            popups: true,
+            bypass_dnd: false,
         }
     }
 
     #[test]
     fn ids_start_at_one_and_a_replace_keeps_the_id_and_moves_it_last() {
-        let mut store = Store::new(false);
+        let mut store = Store::default();
         let first = store
             .notify(content("a", Urgency::Normal, 5000), 0, 0)
             .notification
@@ -272,7 +267,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_hundred_and_first_pushes_out_the_oldest() {
-        let mut store = Store::new(false);
+        let mut store = Store::default();
         for n in 0..CAPACITY {
             assert!(store
                 .notify(content(&n.to_string(), Urgency::Low, 1), 0, 0)
@@ -286,8 +281,10 @@ pub(crate) mod tests {
 
     #[test]
     fn ids_wrap_past_zero_and_skip_ids_still_held() {
-        let mut store = Store::new(false);
-        store.last_id = u32::MAX - 1;
+        let mut store = Store {
+            last_id: u32::MAX - 1,
+            ..Store::default()
+        };
         let held = store
             .notify(content("x", Urgency::Low, 1), 0, 0)
             .notification
@@ -306,10 +303,11 @@ pub(crate) mod tests {
 
     #[test]
     fn timeouts_follow_the_specification_and_critical_waits() {
-        assert_eq!(timeout_ms(-1, Urgency::Normal), DEFAULT_TIMEOUT_MS);
-        assert_eq!(timeout_ms(0, Urgency::Normal), 0);
-        assert_eq!(timeout_ms(1200, Urgency::Low), 1200);
-        assert_eq!(timeout_ms(1200, Urgency::Critical), 0);
+        assert_eq!(timeout_ms(-1, Urgency::Normal, DEFAULT_TIMEOUT_MS), DEFAULT_TIMEOUT_MS);
+        assert_eq!(timeout_ms(-1, Urgency::Low, 9000), 9000);
+        assert_eq!(timeout_ms(0, Urgency::Normal, DEFAULT_TIMEOUT_MS), 0);
+        assert_eq!(timeout_ms(1200, Urgency::Low, DEFAULT_TIMEOUT_MS), 1200);
+        assert_eq!(timeout_ms(1200, Urgency::Critical, DEFAULT_TIMEOUT_MS), 0);
     }
 
     #[test]
