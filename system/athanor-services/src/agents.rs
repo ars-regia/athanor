@@ -56,6 +56,11 @@ pub const ADMIT: Duration = Duration::from_secs(2);
 const CODE_CHARS: usize = 16;
 /// The prompts a surface has not drawn yet: past it, a request is answered no.
 const REQUESTS: usize = 4;
+/// A surface that could not admit or attach to the owner of [`NAME`] tries again after this
+/// wait, doubled at each try, as long as the owner keeps the name, at most [`ATTEMPTS`] times
+/// in all: 31.5 s of waits.
+const RETRY: Duration = Duration::from_millis(500);
+const ATTEMPTS: u32 = 6;
 
 pub const SESSIOND: Service<'static> = Service {
     unit: "athanor-sessiond.service",
@@ -440,12 +445,20 @@ async fn attach<A: Admit>(
     let mut owners = dbus
         .receive_name_owner_changed_with_args(&[(0, NAME)])
         .await?;
+    // The owner not attached to yet, and the tries made.
+    let mut retry: Option<(String, u32)> = None;
     match dbus.get_name_owner(BusName::try_from(NAME)?).await {
-        Ok(current) => owned(&connection, &*admit, &admitted, current.to_string()).await,
+        Ok(current) => {
+            let current = current.to_string();
+            if !owned(&connection, &*admit, &admitted, &current).await {
+                retry = Some((current, 1));
+            }
+        }
         Err(fdo::Error::NameHasNoOwner(_)) => {}
         Err(err) => return Err(err.into()),
     }
     loop {
+        let wait = retry.as_ref().map(|(_, tries)| RETRY * 2u32.pow(tries - 1));
         tokio::select! {
             change = owners.next() => {
                 let Some(change) = change else { return Ok(()) };
@@ -457,8 +470,27 @@ async fn attach<A: Admit>(
                     }
                 };
                 set_owner(&admitted, None);
+                retry = None;
                 if let Some(new) = new {
-                    owned(&connection, &*admit, &admitted, new).await;
+                    if !owned(&connection, &*admit, &admitted, &new).await {
+                        retry = Some((new, 1));
+                    }
+                }
+            }
+            () = async {
+                match wait {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some((owner, tries)) = retry.take() {
+                    if !owned(&connection, &*admit, &admitted, &owner).await {
+                        if tries < ATTEMPTS {
+                            retry = Some((owner, tries + 1));
+                        } else {
+                            tracing::error!(owner, tries, "this surface gave up on the owner of {NAME}; it draws none of its prompts until the name changes hands");
+                        }
+                    }
                 }
             }
             () = requests.closed() => return Ok(()),
@@ -466,24 +498,28 @@ async fn attach<A: Admit>(
     }
 }
 
-/// A new owner of [`NAME`]: admitted as [`SESSIOND`], then attached to; refused, it is never
-/// answered.
-async fn owned<A: Admit>(connection: &Connection, admit: &A, admitted: &Admitted, name: String) {
-    if let Err(why) = admit.admit(&name, &[SESSIOND]).await {
+/// An owner of [`NAME`]: admitted as [`SESSIOND`], then attached to; true once attached.
+/// Refused, it is never answered.
+async fn owned<A: Admit>(connection: &Connection, admit: &A, admitted: &Admitted, name: &str) -> bool {
+    if let Err(why) = admit.admit(name, &[SESSIOND]).await {
         tracing::warn!(owner = name, %why, "the owner of {NAME} is not athanor-sessiond; this surface draws none of its prompts");
-        return;
+        return false;
     }
-    set_owner(admitted, Some(name.clone()));
-    let call = connection.call_method(Some(name.as_str()), PATH, Some(NAME), "AttachPrompt", &());
+    set_owner(admitted, Some(name.to_owned()));
+    let call = connection.call_method(Some(name), PATH, Some(NAME), "AttachPrompt", &());
     match timeout(ADMIT * 2, call).await {
-        Ok(Ok(_)) => tracing::info!(
-            owner = name,
-            "attached to athanor-sessiond's pairing prompts"
-        ),
-        Ok(Err(err)) => {
-            tracing::warn!(error = %err, "athanor-sessiond refused this pairing surface")
+        Ok(Ok(_)) => {
+            tracing::info!(owner = name, "attached to athanor-sessiond's pairing prompts");
+            true
         }
-        Err(_) => tracing::warn!("athanor-sessiond did not answer AttachPrompt in time"),
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "athanor-sessiond refused this pairing surface");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("athanor-sessiond did not answer AttachPrompt in time");
+            false
+        }
     }
 }
 
@@ -542,6 +578,7 @@ mod tests {
         _bus: TestBus,
         owner: Connection,
         surface: Connection,
+        table: Arc<Table>,
         attached: Arc<Mutex<Vec<String>>>,
         requests: mpsc::Receiver<Request>,
     }
@@ -560,11 +597,12 @@ mod tests {
         let table = Arc::new(Table::default());
         table.place(&owner, owner_unit);
         let surface = bus.client().await;
-        let requests = surface_with(&Handle::current(), surface.clone(), table, answer);
+        let requests = surface_with(&Handle::current(), surface.clone(), table.clone(), answer);
         Rig {
             _bus: bus,
             owner,
             surface,
+            table,
             attached,
             requests,
         }
@@ -652,6 +690,16 @@ mod tests {
             Err("org.freedesktop.DBus.Error.AccessDenied".to_owned())
         );
         assert!(rig.requests.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_owner_not_admitted_at_first_is_tried_again_while_it_keeps_the_name() {
+        // systemd does not know the owner yet when the surface first asks.
+        let rig = rig("unknown.service", WAIT).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(rig.attached.lock().unwrap().is_empty());
+        rig.table.place(&rig.owner, SESSIOND.unit);
+        attached(&rig).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
