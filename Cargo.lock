@@ -684,6 +684,7 @@ dependencies = [
 name = "athanor-overview"
 version = "1.0.0"
 dependencies = [
+ "athanor-layout",
  "athanor-sulphur-client",
  "athanor-unit",
  "glib",

@@ -56,7 +56,7 @@ fn parse(text: &str) -> Option<Vec<String>> {
                     }
                 }
                 let id = format!("{value}.desktop");
-                if is_desktop_id(&value) && !ids.contains(&id) {
+                if athanor_layout::favorites::is_desktop_id_stem(&value) && !ids.contains(&id) {
                     ids.push(id);
                 }
                 expect_value = false;
@@ -65,15 +65,6 @@ fn parse(text: &str) -> Option<Vec<String>> {
         }
     }
     Some(ids)
-}
-
-/// The characters of a desktop file name (Desktop Entry Specification, "Desktop File ID"),
-/// with no path separator.
-fn is_desktop_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 #[cfg(test)]
@@ -101,7 +92,7 @@ mod tests {
 
     #[test]
     fn bad_entries_are_skipped_and_duplicates_dropped() {
-        let text = r#"["../../etc/passwd", "", "a b", "ok", "ok", "we\"ird"]"#;
+        let text = r#"["../../etc/passwd", "", "a b", ".", "..", ".hidden", "café", "ok", "ok", "we\"ird"]"#;
         assert_eq!(parse(text), Some(vec!["ok.desktop".to_owned()]));
     }
 
