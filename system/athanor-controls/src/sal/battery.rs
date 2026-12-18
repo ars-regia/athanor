@@ -108,10 +108,11 @@ pub struct Page {
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
-    /// The last charge limit the person sent and the model has not answered, with the model's
-    /// count of refused limits when it was sent: polkit's prompt can keep it for minutes, and
-    /// meanwhile the switch stays at it, whatever else the model publishes.
-    limit_sent: Option<(u32, bool)>,
+    /// While a charge limit sent is unanswered, the model's count of answered limits when the
+    /// hold began and the limits sent since: polkit's prompt can keep one for minutes, and
+    /// meanwhile the switch stays where the person put it, whatever the model publishes, until
+    /// the model has answered every one.
+    limit_sent: Option<(u64, u64)>,
     ids: Option<Ids>,
 }
 
@@ -266,13 +267,14 @@ impl Page {
                 true
             }
             Event::Toggled(id) if id == ids.limit => {
-                let wanted = ui.is_active(id);
-                let refused = self.service.state.borrow().limit_refused;
+                let answered = self.service.state.borrow().limit_answered;
+                let (from, sent) = self.limit_sent.unwrap_or((answered, 0));
                 let failures = self.service.failures.get();
-                self.service.send(BatteryCommand::SetChargeLimit(wanted));
+                self.service
+                    .send(BatteryCommand::SetChargeLimit(ui.is_active(id)));
                 // A send fails only when the model has ended: then nothing will answer.
-                self.limit_sent =
-                    (self.service.failures.get() == failures).then_some((refused, wanted));
+                self.limit_sent = (self.service.failures.get() == failures)
+                    .then_some((from, sent.saturating_add(1)));
                 true
             }
             Event::Changed(id) if Some(id) == ids.brightness => {
@@ -331,10 +333,10 @@ impl Page {
                 ids.limit,
                 &tr_with("Limit charge to {percent}", "percent", &end),
             );
-            // The model answers the last limit sent by reaching it or by refusing a limit.
-            if self.limit_sent.is_some_and(|(refused, wanted)| {
-                status.limit_refused != refused || limit.enabled == wanted
-            }) {
+            if self
+                .limit_sent
+                .is_some_and(|(from, sent)| status.limit_answered.wrapping_sub(from) >= sent)
+            {
                 self.limit_sent = None;
             }
             // Set both ways, so a refused change goes back to the state that stands.
@@ -541,6 +543,74 @@ mod tests {
         }
     }
 
+    /// The model's state once it has finished `answered` limits, the last leaving `enabled`.
+    fn answered(enabled: bool, answered: u64, limit_refused: u32) -> BatteryState {
+        BatteryState {
+            limit_answered: answered,
+            ..limit_state(enabled, limit_refused, limit_refused)
+        }
+    }
+
+    /// Toggles the limit's switch once for each of `values`, each sent to the model.
+    fn toggle(
+        page: &mut Page,
+        ui: &mut Ui,
+        received: &mut mpsc::UnboundedReceiver<BatteryCommand>,
+        limit: WidgetId,
+        values: &[bool],
+    ) {
+        for &on in values {
+            let event = ui.activate(limit).expect("the switch turns");
+            assert!(page.event(ui, &event));
+            assert_eq!(
+                received.try_recv(),
+                Ok(BatteryCommand::SetChargeLimit(on))
+            );
+        }
+    }
+
+    #[test]
+    fn on_then_off_holds_off_through_a_charge_and_the_landing_of_on() {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let (mut page, mut received, limit) = limited_page(&mut ui, false);
+        toggle(&mut page, &mut ui, &mut received, limit, &[true, false]);
+        // A charge tick while on is in flight: the model still shows off.
+        publish(&page, answered(false, 0, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+        // On lands; off is still to come.
+        publish(&page, answered(true, 1, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "off is still on its way");
+        publish(&page, answered(false, 2, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+        publish(&page, answered(true, 2, 0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "every limit answered: the model shows");
+    }
+
+    #[test]
+    fn an_earlier_limits_refusal_does_not_answer_the_last() {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let (mut page, mut received, limit) = limited_page(&mut ui, false);
+        // On runs; off waits and on replaces it.
+        toggle(&mut page, &mut ui, &mut received, limit, &[true, false, true]);
+        publish(&page, answered(false, 1, 0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "the replaced off is not the last");
+        // The first on is refused while the last waits.
+        publish(&page, answered(false, 2, 1));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "the last on is still on its way");
+        publish(&page, answered(true, 3, 1));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit));
+        publish(&page, answered(false, 3, 1));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "every limit answered: the model shows");
+    }
+
     #[test]
     fn another_commands_refusal_leaves_a_sent_limit_as_set() {
         let mut ui = Ui::new("Battery", Theme::default(), false);
@@ -551,7 +621,13 @@ mod tests {
         publish(&page, limit_state(false, 1, 0));
         page.turn(&mut ui);
         assert!(ui.is_active(limit), "only the limit's refusal answers it");
-        publish(&page, limit_state(false, 2, 1));
+        publish(
+            &page,
+            BatteryState {
+                limit_answered: 1,
+                ..limit_state(false, 2, 1)
+            },
+        );
         page.turn(&mut ui);
         assert!(!ui.is_active(limit), "the limit's own refusal does");
     }
@@ -569,14 +645,14 @@ mod tests {
             );
         }
         // On lands first, while off waits: the switch stays off.
-        publish(&page, limit_state(true, 0, 0));
+        publish(&page, answered(true, 1, 0));
         page.turn(&mut ui);
         assert!(!ui.is_active(limit), "off is still on its way");
-        publish(&page, limit_state(false, 0, 0));
+        publish(&page, answered(false, 2, 0));
         page.turn(&mut ui);
         assert!(!ui.is_active(limit));
-        // Reached: the switch follows the model again.
-        publish(&page, limit_state(true, 0, 0));
+        // Answered: the switch follows the model again.
+        publish(&page, answered(true, 2, 0));
         page.turn(&mut ui);
         assert!(ui.is_active(limit), "a limit changed elsewhere shows");
     }
@@ -614,7 +690,13 @@ mod tests {
         page.turn(&mut ui);
         assert!(ui.is_active(limit), "a new charge is not an answer");
         // The limit lands.
-        publish(&page, limited(true, 71.0));
+        publish(
+            &page,
+            BatteryState {
+                limit_answered: 1,
+                ..limited(true, 71.0)
+            },
+        );
         page.turn(&mut ui);
         assert!(ui.is_active(limit));
 
@@ -626,12 +708,19 @@ mod tests {
             BatteryState {
                 refused: 1,
                 limit_refused: 1,
+                limit_answered: 2,
                 ..limited(true, 70.0)
             },
         );
         page.turn(&mut ui);
         assert!(ui.is_active(limit), "the refusal answers");
-        publish(&page, limited(false, 70.0));
+        publish(
+            &page,
+            BatteryState {
+                limit_answered: 2,
+                ..limited(false, 70.0)
+            },
+        );
         page.turn(&mut ui);
         assert!(!ui.is_active(limit), "a limit changed elsewhere shows");
     }
@@ -686,6 +775,7 @@ mod tests {
             BatteryState {
                 refused: 1,
                 limit_refused: 1,
+                limit_answered: 1,
                 ..worn
             },
         );
