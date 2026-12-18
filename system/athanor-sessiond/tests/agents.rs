@@ -21,7 +21,7 @@ use athanor_services::agents::{
 use athanor_services::bluetooth::{self, BluetoothCommand, BLUEZ, ROOT};
 use athanor_services::mirror::{self, Source};
 use athanor_services::Buses;
-use athanor_sessiond::agents::{serve, Model};
+use athanor_sessiond::agents::{serve, supervise, Model};
 use athanor_unit::bus_caller::Service;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -834,6 +834,69 @@ async fn with_no_surface_a_request_gets_no_prompt_and_bluez_no_pair() {
     }
     tokio::time::sleep(QUIET).await;
     assert!(rig.paired_nothing());
+}
+
+/// One start of the daemon's agent on `name`, as `main` builds it, against no BlueZ: returns
+/// why it stopped.
+async fn agent(address: String, units: Arc<Units>, name: Connection) -> String {
+    let handle = Handle::current();
+    let model = connect(&address).await;
+    let (_state, commands, requests) = bluetooth::spawn(&handle, Buses::with(model.clone()));
+    commands.send(BluetoothCommand::RegisterAgent).unwrap();
+    let objects = mirror::spawn(&handle, model, BLUEZ, Source::Managed(ROOT));
+    let (_unlocked, lock) = watch::channel(Some(false));
+    let model = Model {
+        commands,
+        requests,
+        objects,
+    };
+    match serve(&handle, name, units, model, lock, WAIT).await {
+        Ok(()) => "stopped".into(),
+        Err(err) => err,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_name_already_taken_leaves_the_daemon_running_and_is_taken_once_free() {
+    let bus = Bus::start();
+    let squatter = bus.connect().await;
+    let flags = zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
+    squatter
+        .request_name_with_flags(NAME, flags.into())
+        .await
+        .unwrap();
+    let units = Arc::new(Units::default());
+    let name = bus.connect().await;
+    units.place(&name, SESSIOND.unit);
+    let (address, admit) = (bus.address.clone(), units.clone());
+    let supervised = tokio::spawn(supervise(name.clone(), move |name| {
+        agent(address.clone(), admit.clone(), name)
+    }));
+    tokio::time::sleep(QUIET).await;
+    assert!(!supervised.is_finished(), "the daemon goes on without its name");
+    squatter.release_name(NAME).await.unwrap();
+    let dbus = zbus::fdo::DBusProxy::new(&squatter).await.unwrap();
+    let daemon = name.unique_name().unwrap().to_string();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let owner = dbus.get_name_owner(NAME.try_into().unwrap()).await;
+            if owner.is_ok_and(|owner| owner.as_str() == daemon) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the agent owns its name once free");
+    // The agent serves anew: a request is answered, not refused as from a stopped agent.
+    let settings = bus.connect().await;
+    units.place(&settings, SETTINGS.unit);
+    let device = ObjectPath::try_from(PHONE).unwrap();
+    let asked = settings
+        .call_method(Some(NAME), PATH, Some(NAME), "PairDevice", &(device,))
+        .await;
+    assert_eq!(outcome(asked), "org.freedesktop.DBus.Error.InvalidArgs");
+    supervised.abort();
 }
 
 /// Runs the daemon's agent on a runtime of its own thread, so the test can end it as a kill

@@ -39,7 +39,7 @@ async fn reset_appearance() {
 
 /// The session's Bluetooth agent (SD24): the model registers BlueZ's default agent at every
 /// start, which also turns `Pairable` off, and `os.athanor.Agents1` is served on `connection`.
-/// Returns when it stops, which is an error.
+/// Returns why it stopped.
 async fn bluetooth_agent(connection: zbus::Connection) -> String {
     let handle = Handle::current();
     let buses = Buses::new(handle.clone());
@@ -82,8 +82,8 @@ async fn bluetooth_agent(connection: zbus::Connection) -> String {
 /// 8 (S3), when cosmic-settings-daemon and its own notices leave, so that one process notifies
 /// at a time (NC13; maintainer decision, 2026-11-07). The daemon's connection to the session
 /// bus serves the watchdog's roundtrip (doc_session.md SN6) and `os.athanor.Agents1`; without
-/// it the manager would end the daemon for want of a ping, so a failed connection is a failed
-/// run, and so is an agent that stopped: the restart registers it again (SD18).
+/// it the manager would end the daemon for want of a ping, so a failed or closed connection is
+/// a failed run. An agent that stops is started again in the daemon (`agents::supervise`).
 async fn serve() -> ExitCode {
     let connection = match zbus::Connection::session().await {
         Ok(connection) => connection,
@@ -93,10 +93,10 @@ async fn serve() -> ExitCode {
         }
     };
     athanor_unit::watchdog::spawn(&connection);
-    let agent = tokio::spawn(bluetooth_agent(connection));
+    let agent = tokio::spawn(agents::supervise(connection, bluetooth_agent));
     reset_appearance().await;
     match agent.await {
-        Ok(why) => tracing::error!(%why, "the session's Bluetooth agent stopped"),
+        Ok(()) => tracing::error!("the connection to the session bus closed"),
         Err(err) => tracing::error!(%err, "the session's Bluetooth agent's task ended"),
     }
     ExitCode::FAILURE

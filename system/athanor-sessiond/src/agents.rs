@@ -12,6 +12,7 @@
 //! `Withdraw` go out on the connection that owns the name, which the surfaces admit; the
 //! admission of a caller asks on a connection of its own (#1035).
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,6 +33,10 @@ use zbus::{BoxDBusError, Connection, ObjectPath};
 const WITHDRAW: Duration = Duration::from_secs(2);
 /// The calls the handlers hand the state machine at most while it is behind.
 const CALLS: usize = 16;
+/// The first wait before the agent starts again, doubled after each stop up to
+/// [`RESTART_MAX`], and back to this after an agent that ran [`RESTART_MAX`].
+const RESTART: Duration = Duration::from_secs(1);
+const RESTART_MAX: Duration = Duration::from_secs(60);
 
 /// The Bluetooth model as the server drives it: its commands, the requests of its agent, and
 /// BlueZ's objects, mirrored apart from the model's state, whose nearby list is bounded.
@@ -202,10 +207,59 @@ struct Answered {
     outcome: Outcome,
 }
 
+/// Runs the session's Bluetooth agent for as long as the daemon runs: `start` builds it on
+/// `connection` and returns why it stopped. An agent that stops, or cannot start, is logged
+/// as an error and started again after [`RESTART`], doubled at each stop up to
+/// [`RESTART_MAX`], while the daemon serves its other roles. Returns once `connection` has
+/// closed, which ends the daemon, since its watchdog pings through it.
+pub async fn supervise<F, Fut>(connection: Connection, mut start: F)
+where
+    F: FnMut(Connection) -> Fut,
+    Fut: Future<Output = String>,
+{
+    let mut wait = RESTART;
+    loop {
+        let started = tokio::time::Instant::now();
+        let why = start(connection.clone()).await;
+        if connection.is_closed() {
+            tracing::error!(%why, "the session's Bluetooth agent stopped with the session bus");
+            return;
+        }
+        if started.elapsed() >= RESTART_MAX {
+            wait = RESTART;
+        }
+        tracing::error!(%why, retry_in = ?wait, "the session's Bluetooth agent stopped; it starts again, and the daemon serves its other roles meanwhile");
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(RESTART_MAX);
+    }
+}
+
 /// Serves `os.athanor.Agents1` on `connection` and owns its name, then runs until the model,
 /// the lock's follower or the bus ends, which is an error. `lock` is logind's `LockedHint`,
-/// `None` while unknown, which counts as locked; `answer` is how long the person has.
+/// `None` while unknown, which counts as locked; `answer` is how long the person has. However
+/// it ends, the name is released and the object removed, so that the next start serves anew.
 pub async fn serve<A: Admit>(
+    handle: &Handle,
+    connection: Connection,
+    admit: Arc<A>,
+    model: Model,
+    lock: watch::Receiver<Option<bool>>,
+    answer: Duration,
+) -> Result<(), String> {
+    let served = serve_on(handle, connection.clone(), admit, model, lock, answer).await;
+    // A connection that closed holds neither.
+    if !connection.is_closed() {
+        if let Err(err) = connection.release_name(NAME).await {
+            tracing::warn!(error = %err, "{NAME} could not be released");
+        }
+        if let Err(err) = connection.object_server().remove::<Agents<A>, _>(PATH).await {
+            tracing::warn!(error = %err, "{PATH} could not be removed");
+        }
+    }
+    served
+}
+
+async fn serve_on<A: Admit>(
     handle: &Handle,
     connection: Connection,
     admit: Arc<A>,
