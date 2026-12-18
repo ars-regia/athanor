@@ -121,7 +121,7 @@ pub struct Night {
     pub(crate) kelvin: u32,
     /// What was drawn when it was set, and when: what is drawn moves from it to `kelvin` over
     /// `RAMP`. None once there, or when the change was drawn at once.
-    ramp: Option<(f32, Instant)>,
+    pub(crate) ramp: Option<(f32, Instant)>,
 }
 
 impl Default for Night {
@@ -712,7 +712,7 @@ impl State {
     /// output's offscreen frame goes, as when the filter goes off.
     fn night_settled(&self) {
         let shown = self.a11y.shown_filter();
-        if Affine::warmed(&shown, self.a11y.night.kelvin as f32).is_none() {
+        if Affine::warmed(&shown, self.a11y.shown_warmth(Instant::now())).is_none() {
             self.space.outputs().for_each(crate::look::release);
         }
     }

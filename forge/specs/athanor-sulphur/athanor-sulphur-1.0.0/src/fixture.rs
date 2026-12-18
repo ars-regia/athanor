@@ -9499,6 +9499,14 @@ fn lock_session(run: &mut Running) -> (Local, ext_session_lock_v1::ExtSessionLoc
 fn lock_session_with_surface(
     run: &mut Running,
 ) -> (Local, ext_session_lock_v1::ExtSessionLockV1, wl_surface::WlSurface) {
+    lock_session_in(run, [0, 0, 0, 255])
+}
+
+/// `lock_session_with_surface`, its lock surface filled with `colour`'s bytes.
+fn lock_session_in(
+    run: &mut Running,
+    colour: [u8; 4],
+) -> (Local, ext_session_lock_v1::ExtSessionLockV1, wl_surface::WlSurface) {
     let focus = |state: &State| state.seat.get_keyboard().and_then(|k| k.current_focus());
     let mut locker = Local::connect(run, None);
     let compositor: wl_compositor::WlCompositor = locker.bind(4);
@@ -9516,7 +9524,7 @@ fn lock_session_with_surface(
     });
     let (serial, width, height) = locker.client.lock_configure.expect("a configure");
     lock_surface.ack_configure(serial);
-    let (buffer, _) = locker.buffer(&shm, width as i32, height as i32, [0, 0, 0, 255]);
+    let (buffer, _) = locker.buffer(&shm, width as i32, height as i32, colour);
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     let id = locker.id.clone().expect("a client the fixture inserted");

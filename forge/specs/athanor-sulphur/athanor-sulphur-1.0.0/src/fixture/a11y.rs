@@ -1199,10 +1199,82 @@ fn night_light_moves_to_the_temperature_set() {
     manager.set_night_light(2500);
     bar.roundtrip(&mut run);
     assert_eq!(taken(&log), [Seen::NightLight(2500)], "told at once");
-    let now = Instant::now();
-    let drawn = run.state.a11y.night.shown(now);
-    assert!(drawn > 2500.0 && drawn <= NEUTRAL as f32, "on its way: {drawn}");
-    assert_eq!(run.state.a11y.night.shown(now + Duration::from_secs(2)), 2500.0);
+    let night = run.state.a11y.night;
+    let (from, since) = night.ramp.expect("a ramp, motion not being reduced");
+    assert_eq!(from, NEUTRAL as f32, "from what was drawn");
+    let half = night.shown(since + Duration::from_millis(500));
+    assert!((half - 4500.0).abs() < 1.0, "half way at half the ramp: {half}");
+    assert_eq!(night.shown(since + Duration::from_secs(2)), 2500.0);
+    run.stop();
+}
+
+/// The transform stays while the session is locked, so the lock screen does not turn white at
+/// night (decision 37): a white lock surface is drawn warm.
+#[test]
+fn night_light_stays_while_locked() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, _log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    let (mut locker, _lock, _surface) = lock_session_in(&mut run, [255; 4]);
+    // Its buffer committed.
+    locker.roundtrip(&mut run);
+    assert!(run.state.lock.is_some(), "locked");
+    let white = [255; 4];
+    let warm = crate::a11y::Affine::warmed(&ScreenFilter::default(), 3000.0)
+        .expect("a pass")
+        .apply(white);
+    // The output the lock surface was given; the other shows no surface while locked.
+    let middles: Vec<[u8; 4]> = (0..OUTPUTS.len())
+        .map(|index| {
+            let frame = run.state.capture(index).expect("a frame");
+            let (w, h) = (OUTPUTS[index].width, OUTPUTS[index].height);
+            pixel(&frame, w, w / 2, h / 2)
+        })
+        .collect();
+    assert!(middles.contains(&warm), "the lock surface, warm: {middles:?}");
+    assert!(!middles.contains(&white), "and nowhere white: {middles:?}");
+    run.stop();
+}
+
+/// A capture is taken before the transform, as before the filters: with night light on, a
+/// capture of the output holds the window's blue unchanged while the output shows it warm.
+#[test]
+fn night_light_is_not_in_a_capture() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, _log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    let middle = window_middle(&run);
+    let shm: wl_shm::WlShm = bar.bind(1);
+    let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = bar.bind(1);
+    let (_source, session) = output_session(
+        &mut bar,
+        &mut run,
+        &copy,
+        0,
+        ext_image_copy_capture_manager_v1::Options::empty(),
+    );
+    let (w, h) = (OUTPUTS[0].width, OUTPUTS[0].height);
+    let (buffer, file) = bar.buffer(&shm, w, h, [0x55; 4]);
+    let frame = session.create_frame(&bar.queue.handle(), ());
+    frame.attach_buffer(&buffer);
+    frame.damage_buffer(0, 0, w, h);
+    frame.capture();
+    bar.pump(&mut run, "the frame is captured", |client, _| {
+        client.captured.is_some()
+    });
+    assert_eq!(bar.client.captured, Some(Ok(())), "the frame is ready");
+    let captured = contents(&file, (w * h * 4) as usize);
+    let blue = (middle.x, middle.y + HEIGHT / 4);
+    let [b, g, r, a] = pixel(&captured, w, blue.0, blue.1);
+    assert_eq!([r, g, b, a], BLUE, "not warmed");
+    let shown = run.state.capture(0).expect("frame of output 0");
+    assert_ne!(pixel(&shown, w, blue.0, blue.1), BLUE, "the output itself is");
     run.stop();
 }
 
