@@ -64,28 +64,23 @@ fn runtime() -> Option<(Handle, Buses)> {
 
 /// Asks athanor-sessiond to pair `device` (`os.athanor.Agents1.PairDevice`,
 /// doc_session_daemons.md SD24), for a press in a pairing page: the press is the person's
-/// yes. The receiver gets whether athanor-sessiond took the request, and the error otherwise;
+/// yes. The owner of the name is admitted as athanor-sessiond.service before the device is
+/// sent. The receiver gets whether athanor-sessiond took the request, and the error otherwise;
 /// `None` without the models' runtime.
 pub(crate) fn pair_device(device: String) -> Option<oneshot::Receiver<Result<(), String>>> {
     let (handle, buses) = runtime()?;
     let (tx, rx) = oneshot::channel();
     handle.spawn(async move {
         let call = async {
-            let connection = buses.connection(Bus::Session).await?;
-            let device = zbus::ObjectPath::try_from(device.as_str())?;
-            connection
-                .call_method(
-                    Some(agents::NAME),
-                    agents::PATH,
-                    Some(agents::NAME),
-                    "PairDevice",
-                    &(device,),
-                )
-                .await
+            let fail = |err: zbus::Error| err.to_string();
+            let connection = buses.connection(Bus::Session).await.map_err(fail)?;
+            // The admission asks on a connection that serves nothing (#1035).
+            let query = zbus::Connection::session().await.map_err(fail)?;
+            let units = Units::new(&query).await.map_err(fail)?;
+            agents::pair_device(&connection, &units, &device).await
         };
         let taken = match tokio::time::timeout(PAIR_TIMEOUT, call).await {
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(err)) => Err(err.to_string()),
+            Ok(taken) => taken,
             Err(_) => Err("athanor-sessiond did not answer in time".to_owned()),
         };
         // The page that asked may have gone: then no one waits for the answer.

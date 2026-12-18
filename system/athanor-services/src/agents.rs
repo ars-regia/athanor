@@ -39,7 +39,7 @@ use zbus::fdo::{self, DBusProxy};
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
-use zbus::Connection;
+use zbus::{Connection, ObjectPath};
 
 pub const NAME: &str = "os.athanor.Agents1";
 pub const PATH: &str = "/os/athanor/Agents1";
@@ -365,6 +365,35 @@ impl Prompter {
     }
 }
 
+/// Asks `athanor-sessiond` on `connection` to pair `device` (`PairDevice`): the owner of
+/// [`NAME`] is admitted as [`SESSIOND`] through `admit` first, and the call goes to the unique
+/// name admitted, so a process that took the name hears of no device. The error says why the
+/// request was not taken.
+pub async fn pair_device<A: Admit>(
+    connection: &Connection,
+    admit: &A,
+    device: &str,
+) -> Result<(), String> {
+    let device = ObjectPath::try_from(device).map_err(|err| err.to_string())?;
+    let name = BusName::try_from(NAME).map_err(|err| err.to_string())?;
+    let owner = DBusProxy::new(connection)
+        .await
+        .map_err(|err| err.to_string())?
+        .get_name_owner(name)
+        .await
+        .map_err(|err| format!("athanor-sessiond is not on the bus: {err}"))?
+        .to_string();
+    if let Err(why) = admit.admit(&owner, &[SESSIOND]).await {
+        tracing::warn!(owner, %why, "the owner of {NAME} is not athanor-sessiond; the device is not sent");
+        return Err(format!("the owner of {NAME} is not athanor-sessiond"));
+    }
+    connection
+        .call_method(Some(owner.as_str()), PATH, Some(NAME), "PairDevice", &(device,))
+        .await
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
 /// A pairing surface on `connection`, the surface's own session connection, which owns no
 /// name: serves `os.athanor.PairingPrompt1` there, follows the owner of [`NAME`], admits each
 /// new owner as [`SESSIOND`] through `admit`, and attaches to it with `AttachPrompt`. The
@@ -493,7 +522,8 @@ mod tests {
         }
     }
 
-    /// A stand-in `os.athanor.Agents1` that counts the surfaces that attached.
+    /// A stand-in `os.athanor.Agents1` that counts the surfaces that attached, and notes each
+    /// device it was asked to pair as `PairDevice <path>`.
     struct Agents(Arc<Mutex<Vec<String>>>);
 
     #[zbus::interface(name = "os.athanor.Agents1")]
@@ -501,6 +531,10 @@ mod tests {
         fn attach_prompt(&self, #[zbus(header)] header: Header<'_>) {
             let sender = header.sender().map(ToString::to_string).unwrap_or_default();
             self.0.lock().unwrap().push(sender);
+        }
+
+        fn pair_device(&self, device: ObjectPath<'_>) {
+            self.0.lock().unwrap().push(format!("PairDevice {device}"));
         }
     }
 
@@ -618,6 +652,20 @@ mod tests {
             Err("org.freedesktop.DBus.Error.AccessDenied".to_owned())
         );
         assert!(rig.requests.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_to_pair_goes_only_to_an_owner_admitted_as_sessiond() {
+        let device = "/org/bluez/hci0/dev_2";
+        for (unit, taken) in [(SESSIOND.unit, true), ("athanor-bar.service", false)] {
+            let rig = rig(unit, WAIT).await;
+            let table = Table::default();
+            table.place(&rig.owner, unit);
+            let asked = pair_device(&rig.surface, &table, device).await;
+            assert_eq!(asked.is_ok(), taken, "{unit}: {asked:?}");
+            let sent = rig.attached.lock().unwrap().clone();
+            assert_eq!(sent.contains(&format!("PairDevice {device}")), taken, "{unit}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
