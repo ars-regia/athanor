@@ -598,10 +598,21 @@ async fn power_battery(connection: Connection) -> Option<PowerBattery> {
         let upower = Proxy::new(&connection, UPOWER, UPOWER_PATH, UPOWER).await?;
         let paths: Vec<OwnedObjectPath> = upower.call("EnumerateDevices", &()).await?;
         for path in paths {
-            let device = Proxy::new(&connection, UPOWER, path.clone(), PROPERTIES).await?;
-            // Subscribed before the read, so no change falls between the two.
-            let signals = device.receive_signal("PropertiesChanged").await?;
-            let props: Props = device.call("GetAll", &(DEVICE_IFACE,)).await?;
+            let read = async {
+                let device = Proxy::new(&connection, UPOWER, path.clone(), PROPERTIES).await?;
+                // Subscribed before the read, so no change falls between the two.
+                let signals = device.receive_signal("PropertiesChanged").await?;
+                let props: Props = device.call("GetAll", &(DEVICE_IFACE,)).await?;
+                Ok::<_, zbus::Error>((signals, props))
+            };
+            // A peripheral can leave between the list and the read: the battery may come after.
+            let (signals, props) = match read.await {
+                Ok(read) => read,
+                Err(err) => {
+                    tracing::warn!(device = %path.as_str(), error = %err, "a device of UPower could not be read; it is skipped");
+                    continue;
+                }
+            };
             if props::get_u32(&props, "Type") == Some(TYPE_BATTERY)
                 && props::get_bool(&props, "PowerSupply") == Some(true)
             {
@@ -829,6 +840,19 @@ fn current<T>(
 /// A command being carried out.
 type Running = Pin<Box<dyn Future<Output = zbus::Result<()>> + Send>>;
 
+/// How long a call that allows interactive authorisation may take: polkit's prompt waits for
+/// the person to type a password, which takes longer than [`TIMEOUT`].
+const INTERACTIVE: Duration = Duration::from_secs(120);
+
+/// A proxy within [`TIMEOUT`]: making one reads nothing the person is asked for.
+async fn bounded(
+    made: impl Future<Output = zbus::Result<Proxy<'static>>>,
+) -> zbus::Result<Proxy<'static>> {
+    timeout(TIMEOUT, made)
+        .await
+        .map_err(|_| zbus::Error::Failure("no answer within 5 s".into()))?
+}
+
 /// Every call allows interactive authorisation, so polkit can ask. `battery` is the path of the
 /// battery that powers the machine, which takes the charge limit.
 async fn execute(
@@ -843,13 +867,14 @@ async fn execute(
                 let path = battery.ok_or_else(|| {
                     zbus::Error::Failure("no battery takes a charge limit".into())
                 })?;
-                let proxy = Proxy::new(&connection, UPOWER, path, DEVICE_IFACE).await?;
+                let proxy = bounded(Proxy::new(&connection, UPOWER, path, DEVICE_IFACE)).await?;
                 return proxy
                     .call_with_flags::<_, _, ()>("EnableChargeThreshold", interactive, &(*enabled,))
                     .await;
             }
             BatteryCommand::SetProfile(profile) => {
-                let proxy = Proxy::new(&connection, PROFILES, PROFILES_PATH, PROPERTIES).await?;
+                let proxy =
+                    bounded(Proxy::new(&connection, PROFILES, PROFILES_PATH, PROPERTIES)).await?;
                 return proxy
                     .call_with_flags::<_, _, ()>(
                         "Set",
@@ -861,7 +886,7 @@ async fn execute(
             BatteryCommand::SetBrightness { device, raw } => ("backlight", device, *raw),
             BatteryCommand::SetKeyboardBrightness { device, level } => ("leds", device, *level),
         };
-        let proxy = Proxy::new(&connection, LOGIN1, SESSION_PATH, SESSION).await?;
+        let proxy = bounded(Proxy::new(&connection, LOGIN1, SESSION_PATH, SESSION)).await?;
         proxy
             .call_with_flags::<_, _, ()>(
                 "SetBrightness",
@@ -870,9 +895,9 @@ async fn execute(
             )
             .await
     };
-    timeout(TIMEOUT, call)
+    timeout(INTERACTIVE, call)
         .await
-        .map_err(|_| zbus::Error::Failure("no answer within 5 s".into()))?
+        .map_err(|_| zbus::Error::Failure("no answer within 120 s".into()))?
         .map(|_| ())
 }
 #[cfg(test)]
@@ -1183,17 +1208,20 @@ mod tests {
         assert_eq!(state.profiles.unwrap().active, "performance");
     }
 
-    /// UPower's root, listing a mouse before the battery that powers the machine.
-    struct FakeUPower;
+    /// UPower's root, listing its devices in the order given.
+    struct FakeUPower(&'static [&'static str]);
 
     const MOUSE: &str = "/org/freedesktop/UPower/devices/mouse_hidpp_battery_0";
     const BAT0: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+    /// A device UPower lists that left before it was read: no object answers at its path.
+    const GONE: &str = "/org/freedesktop/UPower/devices/mouse_hidpp_battery_1";
 
     #[zbus::interface(name = "org.freedesktop.UPower")]
     impl FakeUPower {
         fn enumerate_devices(&self) -> Vec<OwnedObjectPath> {
-            [MOUSE, BAT0]
-                .into_iter()
+            self.0
+                .iter()
+                .copied()
                 .map(|path| OwnedObjectPath::try_from(path).expect("path"))
                 .collect()
         }
@@ -1205,6 +1233,8 @@ mod tests {
         kind: u32,
         power_supply: bool,
         limited: bool,
+        /// How long it takes to answer `EnableChargeThreshold`, as polkit's prompt does.
+        answers_after: Duration,
     }
 
     #[zbus::interface(name = "org.freedesktop.UPower.Device")]
@@ -1246,6 +1276,7 @@ mod tests {
             enabled: bool,
             #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
         ) -> zbus::fdo::Result<()> {
+            tokio::time::sleep(self.answers_after).await;
             if !enabled {
                 return Err(zbus::fdo::Error::AccessDenied("not authorised".into()));
             }
@@ -1262,16 +1293,18 @@ mod tests {
             kind: 5,
             power_supply: false,
             limited: false,
+            answers_after: Duration::ZERO,
         };
         let battery = FakeBattery {
             kind: 2,
             power_supply: true,
             limited: false,
+            answers_after: Duration::ZERO,
         };
         let _server = bus
             .builder()
             .serve_at(DISPLAY_DEVICE, FakeDevice)
-            .serve_at(UPOWER_PATH, FakeUPower)
+            .serve_at(UPOWER_PATH, FakeUPower(&[MOUSE, BAT0]))
             .serve_at(MOUSE, mouse)
             .serve_at(BAT0, battery)
             .name(UPOWER)
@@ -1312,6 +1345,61 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert!(state.charge_limit.is_some_and(|limit| limit.enabled));
+    }
+
+    /// The battery behind a device that left, answering the charge limit after `answers_after`.
+    async fn slow_battery(bus: &TestBus, answers_after: Duration) -> Connection {
+        let battery = FakeBattery {
+            kind: 2,
+            power_supply: true,
+            limited: false,
+            answers_after,
+        };
+        bus.builder()
+            .serve_at(DISPLAY_DEVICE, FakeDevice)
+            .serve_at(UPOWER_PATH, FakeUPower(&[GONE, BAT0]))
+            .serve_at(BAT0, battery)
+            .name(UPOWER)
+            .build()
+            .await
+            .expect("server")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_device_that_cannot_be_read_does_not_hide_the_battery_after_it() {
+        let bus = TestBus::start();
+        let _server = slow_battery(&bus, Duration::ZERO).await;
+        let (mut rx, _commands) = spawn(
+            &Handle::current(),
+            Buses::with(bus.client().await),
+            PathBuf::from("/nonexistent"),
+            PathBuf::from("/nonexistent"),
+        );
+        let state = wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
+        assert_eq!(state.health.and_then(|health| health.cycles), Some(120));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_charge_limit_waits_for_the_person_past_five_seconds() {
+        let bus = TestBus::start();
+        let _server = slow_battery(&bus, Duration::from_secs(6)).await;
+        let (mut rx, commands) = spawn(
+            &Handle::current(),
+            Buses::with(bus.client().await),
+            PathBuf::from("/nonexistent"),
+            PathBuf::from("/nonexistent"),
+        );
+        wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
+        commands.send(BatteryCommand::SetChargeLimit(true)).unwrap();
+        let state = tokio::time::timeout(
+            Duration::from_secs(20),
+            rx.wait_for(|state| state.charge_limit.is_some_and(|limit| limit.enabled)),
+        )
+        .await
+        .expect("the limit was set once the slow answer came")
+        .expect("the model is running")
+        .clone();
+        assert_eq!(state.refused, 0, "a slow answer is not a refusal");
     }
 
     #[tokio::test(flavor = "current_thread")]
