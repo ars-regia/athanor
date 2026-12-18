@@ -19,7 +19,8 @@ pub struct Setting {
     pub temperature: u32,
     /// The schedule's start, in minutes after local midnight, inside it.
     pub from: u16,
-    /// The schedule's end, in minutes after local midnight, outside it.
+    /// The schedule's end, in minutes after local midnight, outside it unless it equals `from`,
+    /// when the schedule runs all day.
     pub to: u16,
 }
 
