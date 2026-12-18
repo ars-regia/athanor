@@ -13,9 +13,13 @@ const DAY: u16 = 24 * 60;
 /// each end in minutes after local midnight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Setting {
+    /// Whether night light is on.
     pub enabled: bool,
+    /// The colour temperature in kelvin while it is on, clamped to `WARMEST` to `NEUTRAL`.
     pub temperature: u32,
+    /// The schedule's start, in minutes after local midnight, inside it.
     pub from: u16,
+    /// The schedule's end, in minutes after local midnight, outside it.
     pub to: u16,
 }
 
