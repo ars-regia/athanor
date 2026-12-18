@@ -5,16 +5,25 @@
 //! pins the field order. `athanor-fuzz-entries` links it for the decoders of `Notify`'s
 //! arguments.
 
-/// The do-not-disturb switch, kept as a file in the state directory.
+/// What makes do not disturb evaluated again: its alarm, resume and a new time zone (NC6).
+pub mod clock;
+/// Do not disturb: the manual switch, the schedule and the triggers, kept in the state
+/// directory (NC6).
 pub mod dnd;
+/// A descriptor the runtime waits on, registered with its reactor.
+mod fd;
 /// The hints of `Notify` the daemon reads, decoded without storing the rest.
 pub mod hints;
 /// `app_icon` and `image-path`: an icon name or a local file, never a remote URL.
 pub mod icon;
+/// Who sent a notification: the unit systemd names for the sender (NC4).
+pub mod identity;
 /// The `image-data` hint: validated against its length, then scaled down.
 pub mod image;
 /// `org.freedesktop.Notifications` and the bar's `os.athanor.Notifications1`.
 pub mod notifications;
+/// The rules and settings of notifications, their files and the decision they make (NC5).
+pub mod rules;
 /// The admission of callers of `os.athanor.Notifications1`: the bar's unit only.
 pub mod sender;
 /// Builds the connections, serves the objects and requests the names.
@@ -29,9 +38,11 @@ pub mod wire;
 use std::error::Error;
 use std::path::Path;
 
-/// Landlock (BR1): reads beneath `/usr` and `/etc`, every access beneath `state_dir`, held as
-/// `athanor_unit::dirs::owned_dir` checked it (#1052), nothing else. No `/proc`: a caller's unit comes from the bus and systemd ([`sender`]). The caller
-/// has proved the process single-threaded (`athanor_unit::sandbox::ensure_single_threaded`).
+/// Landlock (BR1, doc_notification_center.md NC3): reads beneath `/usr` and `/etc`, every access
+/// beneath `state_dir` and beneath `config_dir`, each held as `athanor_unit::dirs::owned_dir`
+/// checked it (#1052), nothing else. No `/proc`: a caller's unit comes from the bus and systemd
+/// ([`sender`]). The caller has proved the process single-threaded
+/// (`athanor_unit::sandbox::ensure_single_threaded`).
 ///
 /// The ruleset handles the filesystem rights of Landlock ABI 1 and requires the kernel to
 /// enforce them; rights of later ABIs, such as `truncate(2)` by path (ABI 3), are not
@@ -40,12 +51,16 @@ use std::path::Path;
 ///
 /// # Errors
 ///
-/// When `state_dir` is not a directory owned by this user or by root, is reached through a
-/// link that `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the kernel
-/// cannot create or enforce the ruleset.
-pub fn confine(state_dir: &Path) -> Result<(), Box<dyn Error>> {
+/// When `state_dir` or `config_dir` is not a directory owned by this user or by root, is reached
+/// through a link that `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the
+/// kernel cannot create or enforce the ruleset. Both directories are checked before the ruleset
+/// is built, so a refusal confines nothing.
+pub fn confine(state_dir: &Path, config_dir: &Path) -> Result<(), Box<dyn Error>> {
     athanor_unit::sandbox::restrict(
         &[Path::new("/usr"), Path::new("/etc")],
-        &[athanor_unit::dirs::owned_dir(state_dir)?],
+        &[
+            athanor_unit::dirs::owned_dir(state_dir)?,
+            athanor_unit::dirs::owned_dir(config_dir)?,
+        ],
     )
 }

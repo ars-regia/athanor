@@ -25,6 +25,11 @@
 //! and its pid, such as a Wayland client by `SO_PEERPIDFD` (doc_own_stack.md OS4, #1560). Step 1
 //! has no equivalent there and needs none: the verified user's systemd places only the user's
 //! processes in its units, so a lookup answered by any other manager is refused at step 2.
+//!
+//! [`verified_unit`] runs steps 1, 2, 3 and 5 for a peer that is no service of the image, such
+//! as an application sending a notification (doc_notification_center.md NC4): it names the
+//! peer's unit as the verified user's systemd tells it, and matches none. Unlike [`unit_of`],
+//! its answer is fit to grant on.
 
 use std::future::Future;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -134,12 +139,43 @@ pub async fn admit(
     service: Service<'_>,
 ) -> Result<(), String> {
     let ours = nix::unistd::getuid().as_raw();
+    let credentials = peer_credentials(questions, peer, ours).await?;
+    let pidfd = pidfd_of(&credentials)?;
+    admit_process(questions, pidfd, credentials.pid, service, ours).await
+}
+
+/// The unit of `peer`'s process, as steps 1, 2, 3 and 5 of the module check it: the peer is of
+/// our user with a pidfd, the user's systemd is verified and asked by its unique name, and both
+/// pidfds still refer to running processes after the lookup. No service is matched (step 4); the
+/// error says which check failed.
+pub async fn verified_unit(questions: &impl Questions, peer: &str) -> Result<String, String> {
+    let ours = nix::unistd::getuid().as_raw();
+    let credentials = peer_credentials(questions, peer, ours).await?;
+    let pidfd = pidfd_of(&credentials)?;
+    let manager = user_manager(questions, ours).await?;
+    let (_path, unit) = questions
+        .unit_by_pidfd(Manager::User(&manager.name), pidfd)
+        .await?;
+    if !alive(pidfd)? {
+        return Err("the process ended while it was checked".into());
+    }
+    if !alive(pidfd_of(&manager.credentials)?)? {
+        return Err("the user's systemd ended while it was checked".into());
+    }
+    Ok(unit)
+}
+
+/// Step 1 of the module: what the bus says of `peer`, whose user must be `ours`.
+async fn peer_credentials(
+    questions: &impl Questions,
+    peer: &str,
+    ours: u32,
+) -> Result<Credentials, String> {
     let credentials = questions.credentials(peer).await?;
     if credentials.uid != Some(ours) {
         return Err(format!("user {:?} is not {ours}", credentials.uid));
     }
-    let pidfd = pidfd_of(&credentials)?;
-    admit_process(questions, pidfd, credentials.pid, service, ours).await
+    Ok(credentials)
 }
 
 /// `Ok` only when the process of `pidfd`, whose pid is `pid` in this process's pid namespace, is
@@ -708,6 +744,49 @@ mod tests {
         let mut fake = Fake::portal();
         fake.caller._writer = None;
         refused(&fake, "the process ended");
+    }
+
+    #[test]
+    fn verified_unit_names_the_unit_the_verified_manager_gives() {
+        let mut fake = Fake::portal();
+        fake.unit = "app-flatpak-org.example.App-1234.scope";
+        assert_eq!(
+            now(verified_unit(&fake, CALLER)).as_deref(),
+            Ok("app-flatpak-org.example.App-1234.scope")
+        );
+        // No service is matched: a unit outside the image, or a transient one, is still named.
+        fake.properties = Unit::default();
+        assert!(now(verified_unit(&fake, CALLER)).is_ok());
+    }
+
+    #[test]
+    fn verified_unit_refuses_what_admit_refuses_but_the_service() {
+        let check = |fake: &Fake, why: &str| {
+            let error = now(verified_unit(fake, CALLER)).expect_err("refused");
+            assert!(error.contains(why), "{error}");
+        };
+        let mut other_user = Fake::portal();
+        other_user.caller.uid = other_user.caller.uid.map(|u| u + 1);
+        check(&other_user, "is not");
+        let mut no_pidfd = Fake::portal();
+        no_pidfd.caller.pidfd = false;
+        check(&no_pidfd, "no ProcessFD");
+        // An owner of org.freedesktop.systemd1 the system's systemd does not vouch for.
+        let mut impostor = Fake::portal();
+        impostor.manager_unit = "app-athanor-org.example.App@1.service".into();
+        check(&impostor, "runs in");
+        let mut not_main = Fake::portal();
+        not_main.manager_main_pid = MANAGER_PID + 1;
+        check(&not_main, "not the main process");
+        let mut manager_of_another = Fake::portal();
+        manager_of_another.manager.uid = manager_of_another.manager.uid.map(|u| u + 1);
+        check(&manager_of_another, "of org.freedesktop.systemd1 is user");
+        let mut dead = Fake::portal();
+        dead.caller._writer = None;
+        check(&dead, "the process ended");
+        let mut manager_dead = Fake::portal();
+        manager_dead.manager._writer = None;
+        check(&manager_dead, "the user's systemd ended");
     }
 
     /// What `admit_pidfd` answers for the caller's process, known by its pidfd and `pid` alone.

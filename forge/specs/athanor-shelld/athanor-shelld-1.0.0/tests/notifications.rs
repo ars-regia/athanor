@@ -537,6 +537,7 @@ async fn a_second_daemon_on_the_same_bus_fails_to_start() {
         bus.builder(),
         athanor_shelld::server::Config {
             state_dir: bus.dir.join("state"),
+            config_dir: bus.dir.join("config"),
             system_address: None,
         },
     )

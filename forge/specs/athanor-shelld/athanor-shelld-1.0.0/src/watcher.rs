@@ -347,7 +347,9 @@ impl Watcher {
 }
 
 /// Subscribes to NameOwnerChanged, then follows it for the life of the connection: a name
-/// that loses its owner takes its items and its host with it. Call before requesting the
+/// that loses its owner takes its items and its host with it, and is passed to `lost` first,
+/// which forgets what other objects kept for it (a sender's identity, NC4). Call before
+/// requesting the
 /// watcher's name, so no registration addressed to that name can come before the
 /// subscription; the object is already served at the connection's unique name. The task
 /// reads the stream from the start, since a stream left unread blocks the connection's reader
@@ -358,7 +360,10 @@ impl Watcher {
 ///
 /// When the subscription cannot be made. A signal that cannot be parsed, or a failure to
 /// announce what a vanished name held, is logged by the spawned task.
-pub async fn follow_owners(conn: &Connection) -> zbus::Result<tokio::task::JoinHandle<()>> {
+pub async fn follow_owners(
+    conn: &Connection,
+    lost: impl Fn(&str) + Send + 'static,
+) -> zbus::Result<tokio::task::JoinHandle<()>> {
     let mut changes = DBusProxy::new(conn)
         .await?
         .receive_name_owner_changed()
@@ -371,6 +376,7 @@ pub async fn follow_owners(conn: &Connection) -> zbus::Result<tokio::task::JoinH
                 continue;
             };
             if args.new_owner().is_none() {
+                lost(args.name().as_str());
                 if let Err(err) = name_lost(&conn, args.name().as_str()).await {
                     tracing::warn!(name = %args.name(), error = %err, "cannot unregister what a vanished name held");
                 }

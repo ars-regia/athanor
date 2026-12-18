@@ -13,6 +13,7 @@ use crate::inhibitors::{
 };
 use crate::store;
 use crate::timers::Hold;
+use athanor_unit::app_id;
 use athanor_unit::bus_caller::{self, OnBus, Questions, Service};
 use futures_util::StreamExt;
 use std::collections::{BTreeSet, HashMap};
@@ -429,47 +430,12 @@ async fn app_id_of(state: &State, name: &str) -> String {
         .ask(bus_caller::unit_of(&state.questions(), name))
         .await
     {
-        Ok(unit) => app_id_from_unit(&unit),
+        Ok(unit) => app_id::from_unit(&unit).unwrap_or_default(),
         Err(e) => {
             tracing::warn!("cannot tell the caller's unit; its application id is empty: {e}");
             String::new()
         }
     }
-}
-
-/// `app-athanor-<escaped id>@<random>.service` (SD8) gives `<id>`; any other unit, empty.
-pub fn app_id_from_unit(unit: &str) -> String {
-    let Some(rest) = unit.strip_prefix("app-athanor-") else {
-        return String::new();
-    };
-    let Some((escaped, _)) = rest.split_once('@') else {
-        return String::new();
-    };
-    unescape(escaped)
-}
-
-/// systemd's `\xNN` escapes.
-fn unescape(s: &str) -> String {
-    let mut out = Vec::new();
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let byte = (b[i] == b'\\' && b.get(i + 1) == Some(&b'x'))
-            .then(|| s.get(i + 2..i + 4))
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match byte {
-            Some(v) => {
-                out.push(v);
-                i += 4;
-            }
-            None => {
-                out.push(b[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Restores the saved inhibitors whose owner is still on the bus, serves the ScreenSaver
@@ -1558,19 +1524,5 @@ mod tests {
         for bad in ["org.freedesktop.DBus", ":1", ":a.b", ":1.", "", ":.1"] {
             assert!(!is_unique_form(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn the_application_id_comes_from_the_unit_name() {
-        assert_eq!(
-            app_id_from_unit("app-athanor-org.gnome.Totem@1a2b.service"),
-            "org.gnome.Totem"
-        );
-        assert_eq!(
-            app_id_from_unit("app-athanor-org.x.My\\x2dApp@9.service"),
-            "org.x.My-App"
-        );
-        assert_eq!(app_id_from_unit("session-3.scope"), "");
-        assert_eq!(app_id_from_unit("app-athanor-no-instance.service"), "");
     }
 }

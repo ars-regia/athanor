@@ -24,6 +24,7 @@ async fn a_start_refused_the_watcher_name_releases_the_notifications_name() {
         bus.builder(),
         Config {
             state_dir,
+            config_dir: bus.dir.join("config"),
             // Nothing listens there: the private interface refuses every caller, as at a start
             // without a system bus.
             system_address: Some(Bus::planned_address("start-refused-system")),
