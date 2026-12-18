@@ -875,7 +875,7 @@ async fn a_name_already_taken_leaves_the_daemon_running_and_is_taken_once_free()
     let squatter = bus.connect().await;
     let flags = zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
     squatter
-        .request_name_with_flags(NAME, flags.into())
+        .request_name_with_flags(NAME, flags)
         .await
         .unwrap();
     let units = Arc::new(Units::default());
