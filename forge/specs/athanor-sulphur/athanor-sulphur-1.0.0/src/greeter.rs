@@ -93,25 +93,32 @@ pub fn command(program: &Path, socket: &OsStr) -> Command {
 /// std keeps the spawning thread's mask, in which `shutdown::watch` blocks SIGTERM and SIGINT.
 #[allow(unsafe_code)]
 fn start_clean(command: &mut Command) {
-    // SAFETY: the closure runs in the child between fork and exec, and calls only close_range,
-    // sigemptyset and sigprocmask, which are async-signal-safe, on a set of its own stack; it
-    // allocates nothing. CLOSE_RANGE_CLOEXEC closes nothing before the exec, so std's pipe that
-    // reports a failed exec still works.
+    // SAFETY: `in_child` runs in the child between fork and exec and calls only close_range,
+    // sigemptyset and sigprocmask, which are async-signal-safe; it allocates nothing.
     unsafe {
-        command.pre_exec(|| {
-            let flags = libc::CLOSE_RANGE_CLOEXEC as libc::c_int;
-            if libc::close_range(3, libc::c_uint::MAX, flags) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut empty = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-            if libc::sigemptyset(empty.as_mut_ptr()) != 0
-                || libc::sigprocmask(libc::SIG_SETMASK, empty.as_ptr(), std::ptr::null_mut()) != 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
+        command.pre_exec(in_child);
     }
+}
+
+/// `start_clean`'s work in the child. CLOSE_RANGE_CLOEXEC closes nothing before the exec, so
+/// std's pipe that reports a failed exec still works.
+#[allow(unsafe_code)]
+fn in_child() -> io::Result<()> {
+    let flags = libc::CLOSE_RANGE_CLOEXEC as libc::c_int;
+    // SAFETY: close_range takes integers and touches no memory of the process.
+    if unsafe { libc::close_range(3, libc::c_uint::MAX, flags) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut empty = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+    // SAFETY: sigemptyset writes the set it is given, on this function's stack.
+    if unsafe { libc::sigemptyset(empty.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: sigemptyset initialised the set; the old mask is not asked for.
+    if unsafe { libc::sigprocmask(libc::SIG_SETMASK, empty.as_ptr(), std::ptr::null_mut()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Starts the mode's program with `spawn`, once the socket listens: the loop stops when it
