@@ -1490,7 +1490,15 @@ compositor and that the own compositor did not yet offer:
         to its compositor: Xwayland asks its own compositor, the satellite, for the grab, and
         xwayland-satellite 0.8.3 never uses this protocol, so the global would serve no
         client. The compositor's code is written when a release of xwayland-satellite
-        forwards the grab (#1136). The rules:
+        forwards the grab (#1136). *Amended on 2026-12-18 (proposed, to be approved by the
+        maintainer with the pull request that records it; maintainer decision, 2026-12-18,
+        #1136):* no release forwards it yet. xwayland-satellite 0.8.3, Fedora 45's package that
+        `athanor-sulphur.spec` requires, and the upstream `main` of Supreeeme/xwayland-satellite
+        at commit eede1fd (2026-12-17) never use the protocol, and that repository's issue 220,
+        still open, records that Xwayland does not support the grab in rootless sessions. Before
+        release 1.0 the code is therefore not written whatever satellite does: #1136 moves after
+        1.0, where the trigger above applies again, and each new release of xwayland-satellite
+        the image takes is checked for the protocol. The rules:
         - a grab is accepted only from a client of the satellite's socket, for a surface of
           that client. The compositor refuses the request of any other client, confined or
           not, allow-listed or not, although such a client is not offered the global, so that
