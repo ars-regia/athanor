@@ -35,12 +35,8 @@ impl Ui {
 
     /// Places `child` of a fixed at `frame`, from the fixed's top left, at that size whatever
     /// it measures. A frame whose values are not finite or whose size is negative is taken as
-    /// 0 there. Whether it changed: `false` for a widget whose parent is not a fixed. Call
-    /// [`Ui::layout`] afterwards.
-    ///
-    /// # Panics
-    ///
-    /// When `child` names no widget of this `Ui`.
+    /// 0 there. Whether it changed: `false` for a widget whose parent is not a fixed, and for
+    /// an id that names no widget of this `Ui`. Call [`Ui::layout`] afterwards.
     pub fn set_frame(&mut self, child: WidgetId, frame: Rect) -> bool {
         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         let frame = Rect {
@@ -49,10 +45,10 @@ impl Ui {
             w: finite(frame.w).max(0.0),
             h: finite(frame.h).max(0.0),
         };
-        let Some(parent) = self.widgets[child].parent else {
+        let Some(parent) = self.widgets.get(child).and_then(|w| w.parent) else {
             return false;
         };
-        let Kind::Fixed { frames } = &mut self.widgets[parent].kind else {
+        let Some(Kind::Fixed { frames }) = self.widgets.get_mut(parent).map(|w| &mut w.kind) else {
             return false;
         };
         match frames.iter_mut().find(|(id, _)| *id == child) {
@@ -71,16 +67,17 @@ impl Ui {
     /// Places the children of fixed `id`, at `x`, `y`: each at its frame and of its size, one
     /// without a frame at the top left at the size it measured.
     pub(super) fn place_fixed(&mut self, id: WidgetId, x: f32, y: f32) {
-        let frames = match &self.widgets[id].kind {
-            Kind::Fixed { frames } => frames.clone(),
+        let frames = match self.widgets.get(id).map(|w| &w.kind) {
+            Some(Kind::Fixed { frames }) => frames.clone(),
             _ => return,
         };
         for c in self.visible_children(id) {
             let (dx, dy) = match frames.iter().find(|(f, _)| *f == c) {
                 Some((_, f)) => {
-                    let r = &mut self.widgets[c].rect;
-                    r.w = f.w;
-                    r.h = f.h;
+                    if let Some(w) = self.widgets.get_mut(c) {
+                        w.rect.w = f.w;
+                        w.rect.h = f.h;
+                    }
                     (f.x, f.y)
                 }
                 None => (0.0, 0.0),
@@ -151,6 +148,27 @@ mod tests {
                 Some(Event::DragEnded { from, to: Some(to), .. }) if from == wide && to == low
             ));
         }
+    }
+
+    #[test]
+    fn removing_the_children_of_a_fixed_drops_their_frames() {
+        let mut ui = Ui::new("Grid", Theme::default(), false);
+        let fixed = ui.fixed(Ui::ROOT);
+        let any = Rect {
+            x: 1.0,
+            y: 1.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        for _ in 0..3 {
+            let child = ui.add(fixed, Kind::Label("Placed".into()));
+            assert!(ui.set_frame(child, any));
+            ui.remove_children(fixed);
+        }
+        let Kind::Fixed { frames } = &ui.widget(fixed).kind else {
+            panic!("a fixed");
+        };
+        assert!(frames.is_empty(), "{frames:?}");
     }
 
     #[test]
