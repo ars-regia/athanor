@@ -2,8 +2,8 @@
 //! top edge when the workspaces switch horizontally and down the start edge when they switch
 //! vertically, the start being the right under right-to-left text; each miniature has the
 //! output's shape, with its label "Workspace n" under it, and the miniatures shrink together
-//! until the strip fits the output. The grid takes the rest, or the whole output when the strip
-//! is hidden (OV11).
+//! until the strip fits the output; a vertical strip too long for its labels drops them. The
+//! grid takes the rest, or the whole output when the strip is hidden (OV11).
 
 use crate::model::Axis;
 use crate::place::{Frame, GAP};
@@ -98,19 +98,25 @@ pub fn layout(count: usize, axis: Axis, width: f64, height: f64, rtl: bool, stri
             let mut w = width * STRIP_SHARE;
             let mut h = w / aspect;
             let (mut label, mut gap) = (LABEL, GAP);
-            // The miniatures, their labels and the gaps shrink together until they fit.
             let room = (height - 2.0 * GAP).max(0.0);
-            let natural = (h + label) * n + gap * (n - 1.0);
-            if natural > room {
-                let scale = room / natural;
-                h *= scale;
-                label *= scale;
-                gap *= scale;
+            let span = |h: f64, label: f64, gap: f64| (h + label) * n + gap * (n - 1.0);
+            if span(h, label, gap) > room {
+                // The miniatures shrink first, while each stays as tall as its label.
+                let shrunk = (room - span(0.0, label, gap)) / n;
+                if shrunk >= LABEL {
+                    h = shrunk;
+                } else {
+                    // Past that the labels go, the miniatures keeping their names for assistive
+                    // technology (OV8), and the miniatures and gaps shrink together.
+                    label = 0.0;
+                    let scale = (room / span(h, 0.0, gap)).min(1.0);
+                    h *= scale;
+                    gap *= scale;
+                }
                 w = h * aspect;
             }
             let band = GAP + w + GAP;
-            let span = (h + label) * n + gap * (n - 1.0);
-            let top = (height - span) / 2.0;
+            let top = (height - span(h, label, gap)) / 2.0;
             let x = if rtl { width - GAP - w } else { GAP };
             let miniatures = (0..count)
                 .map(|i| {
@@ -183,7 +189,7 @@ mod tests {
         let last = many.miniatures[39].frame;
         assert!(many.miniatures[0].frame.x >= GAP - 1e-9);
         assert!(last.x + last.width <= 1280.0 - GAP + 1e-9);
-        for count in [20, 40] {
+        for (count, labelled) in [(8, true), (12, true), (20, false), (40, false)] {
             let column = layout(count, Axis::Vertical, 1280.0, 800.0, false, true);
             let top = column.miniatures[0].frame;
             let bottom = column.miniatures[count - 1].label;
@@ -192,6 +198,9 @@ mod tests {
             for pair in column.miniatures.windows(2) {
                 assert!(pair[0].label.y + pair[0].label.height <= pair[1].frame.y + 1e-9);
             }
+            let label = column.miniatures[0].label.height;
+            assert_eq!(label, if labelled { LABEL } else { 0.0 }, "{count}");
+            assert!(!labelled || top.height >= LABEL, "{count}");
             assert!(column.grid.x > top.x);
         }
         let row = layout(200, Axis::Horizontal, 1280.0, 800.0, false, true);

@@ -235,6 +235,11 @@ impl<W: Eq + Hash, S: Eq + Hash> Thumbs<W, S> {
     }
 
     /// The session locked: hidden, every thumbnail dropped, every capture in flight refused.
+    /// The session unlocked: the overview may open again.
+    fn unlock(&mut self) {
+        self.locked = false;
+    }
+
     fn lock(&mut self) {
         self.locked = true;
         self.opening.set(0);
@@ -1320,7 +1325,7 @@ impl Application for Overview {
             match input {
                 Input::Call(call) => self.call(shell, call),
                 Input::Lock(Lock::Locked) => self.lock(shell),
-                Input::Lock(Lock::Unlocked) => self.thumbs.locked = false,
+                Input::Lock(Lock::Unlocked) => self.thumbs.unlock(),
                 Input::Lock(Lock::Unwatched) => {
                     self.thumbs.watched = false;
                     if !self.shown() {
@@ -1489,13 +1494,16 @@ fn draw<W: Copy + Eq + Hash, S: Copy + Eq + Hash>(
                 ui.set_frame(icon, rect(square(x, mini.frame.y + 6.0, 16.0)));
             }
         }
-        let label = text(
-            &mut ui,
-            fixed,
-            &a11y::workspace(i.saturating_add(1)),
-            mini.label.width,
-        );
-        ui.set_frame(label, rect(mini.label));
+        // A strip too long for its labels has none (layout.rs).
+        if mini.label.height > 0.0 {
+            let label = text(
+                &mut ui,
+                fixed,
+                &a11y::workspace(i.saturating_add(1)),
+                mini.label.width,
+            );
+            ui.set_frame(label, rect(mini.label));
+        }
     }
 
     let cards = thumbs.state.grid(strip, selected);
@@ -1935,7 +1943,7 @@ mod tests {
         );
         assert_eq!(thumbs.state.kept(), 0);
         assert_eq!(thumbs.open(), None, "nothing opens while locked");
-        thumbs.locked = false;
+        thumbs.unlock();
         let next = thumbs.open().expect("unlocked again");
         assert!(thumbs.take(next, workspace, image.clone()));
         thumbs.close();
