@@ -377,8 +377,6 @@ pub struct BatteryState {
     /// after each, so a reader that sees this change knows its last action did not complete.
     /// Beyond the plan's three fields, so the bar keeps its "action did not complete" note.
     pub refused: u32,
-    /// Counts, of those, the charge limits refused or not answered.
-    pub limit_refused: u32,
     /// Counts the charge-limit commands the model has finished: carried out, refused, not
     /// answered, or replaced by a newer one while waiting, which then never runs. The Battery
     /// page holds its switch until this has counted every limit it sent.
@@ -693,7 +691,6 @@ async fn run(
     let mut backlight_changes: u32 = 0;
     let mut keyboard_changes: u32 = 0;
     let mut refused: u32 = 0;
-    let mut limit_refused: u32 = 0;
     let mut limit_answered: u64 = 0;
     // Commands wait here while one runs, so the channel is read at once; a new level of a
     // backlight replaces a waiting one of the same backlight, so a drag of the slider ends on
@@ -730,7 +727,6 @@ async fn run(
             backlight_changes,
             keyboard_changes,
             refused,
-            limit_refused,
             limit_answered,
             health: power
                 .as_ref()
@@ -824,9 +820,6 @@ async fn run(
             }, if authorising.is_some() => {
                 authorising = None;
                 limit_answered = limit_answered.wrapping_add(1);
-                if result.is_err() {
-                    limit_refused = limit_refused.wrapping_add(1);
-                }
                 count_refusal(result, &mut refused);
             }
             found = async {
@@ -1264,7 +1257,7 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert_eq!(state.profiles.unwrap().active, "performance");
-        assert_eq!(state.limit_refused, 0, "a profile is not a limit");
+        assert_eq!(state.limit_answered, 0, "a profile is not a limit");
     }
 
     /// UPower's root, listing its devices in the order given.
@@ -1417,7 +1410,7 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert!(state.charge_limit.is_some_and(|limit| limit.enabled));
-        assert_eq!(state.limit_refused, 1);
+        assert_eq!(state.limit_answered, 2, "the limit on, then the refused one off");
     }
 
     /// UPower listing `listed`, whose battery answers the charge limit after `answers_after`.
@@ -1559,9 +1552,12 @@ mod tests {
                 .send(BatteryCommand::SetChargeLimit(enabled))
                 .unwrap();
         }
-        let state = wait_for(&mut rx, |state| state.limit_answered == 3).await;
-        assert!(state.charge_limit.is_some_and(|limit| limit.enabled));
-        assert_eq!((state.refused, state.limit_refused), (0, 0));
+        // The count and the limit come from separate events: wait for both.
+        let state = wait_for(&mut rx, |state| {
+            state.limit_answered == 3 && state.charge_limit.is_some_and(|limit| limit.enabled)
+        })
+        .await;
+        assert_eq!(state.refused, 0);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1579,7 +1575,7 @@ mod tests {
         commands.send(BatteryCommand::SetChargeLimit(true)).unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert_eq!((state.health, state.charge_limit), (None, None));
-        assert_eq!((state.limit_refused, state.limit_answered), (1, 1));
+        assert_eq!(state.limit_answered, 1);
     }
 
     /// logind's session, which answers the first `SetBrightness` late and records every level.

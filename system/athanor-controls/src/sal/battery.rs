@@ -524,13 +524,13 @@ mod tests {
     ) -> (Page, mpsc::UnboundedReceiver<BatteryCommand>, WidgetId) {
         let (mut page, received) = page();
         page.build(ui, Ui::ROOT, &Look::plain());
-        publish(&page, limit_state(enabled, 0, 0));
+        publish(&page, limit_state(enabled, 0));
         page.turn(ui);
         let limit = page.ids.as_ref().map(|ids| ids.limit).expect("built");
         (page, received, limit)
     }
 
-    fn limit_state(enabled: bool, refused: u32, limit_refused: u32) -> BatteryState {
+    fn limit_state(enabled: bool, refused: u32) -> BatteryState {
         BatteryState {
             charge_limit: Some(ChargeLimit {
                 enabled,
@@ -538,16 +538,16 @@ mod tests {
                 end: 80,
             }),
             refused,
-            limit_refused,
             ..laptop()
         }
     }
 
-    /// The model's state once it has finished `answered` limits, the last leaving `enabled`.
-    fn answered(enabled: bool, answered: u64, limit_refused: u32) -> BatteryState {
+    /// The model's state once it has finished `answered` limits, the last leaving `enabled`,
+    /// with `refused` commands refused.
+    fn answered(enabled: bool, answered: u64, refused: u32) -> BatteryState {
         BatteryState {
             limit_answered: answered,
-            ..limit_state(enabled, limit_refused, limit_refused)
+            ..limit_state(enabled, refused)
         }
     }
 
@@ -618,14 +618,14 @@ mod tests {
         let event = ui.activate(limit).expect("the switch turns on");
         assert!(page.event(&mut ui, &event));
         // The brightness is refused while polkit asks for the limit.
-        publish(&page, limit_state(false, 1, 0));
+        publish(&page, limit_state(false, 1));
         page.turn(&mut ui);
         assert!(ui.is_active(limit), "only the limit's refusal answers it");
         publish(
             &page,
             BatteryState {
                 limit_answered: 1,
-                ..limit_state(false, 2, 1)
+                ..limit_state(false, 2)
             },
         );
         page.turn(&mut ui);
@@ -707,7 +707,6 @@ mod tests {
             &page,
             BatteryState {
                 refused: 1,
-                limit_refused: 1,
                 limit_answered: 2,
                 ..limited(true, 70.0)
             },
@@ -774,7 +773,6 @@ mod tests {
             &page,
             BatteryState {
                 refused: 1,
-                limit_refused: 1,
                 limit_answered: 1,
                 ..worn
             },
