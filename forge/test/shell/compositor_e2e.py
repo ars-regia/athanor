@@ -179,8 +179,8 @@ def athanor():
     expect("athanor: the shell's client knows the own compositor",
            snapshot(lines).get("own_compositor") is True, lines)
 
-    # The Launcher opener calls athanor-launcher, not cosmic-launcher (decision 28), and the
-    # application library opener athanor-library, not cosmic-app-library (LA12 stage 1). Each
+    # The Launcher opener calls athanor-launcher and the application library opener
+    # athanor-library, with no COSMIC component behind either (LA12). Each
     # fails with a readable error, never falling back to the COSMIC component: at once when
     # nothing owns or activates the name (the rig has no activation file for it), and within
     # the call's 5-second bound when the owner never answers, where the bus alone would wait 25

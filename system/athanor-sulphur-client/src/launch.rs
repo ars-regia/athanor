@@ -566,8 +566,9 @@ fn keeps_main_socket(id: &str, location: Option<&str>) -> bool {
         })
 }
 
-/// The COSMIC components the shell opens until its own replace them (doc_bar.md, BR3).
-/// They are part of the shell and keep the main socket.
+/// The components the shell opens (doc_bar.md, BR3): Athanor's launcher and application library
+/// (doc_launcher.md, LA8) and, until athanor-overview replaces it, COSMIC's workspaces. They
+/// are part of the shell and keep the main socket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opener {
     Launcher,
@@ -576,19 +577,20 @@ pub enum Opener {
 }
 
 impl Opener {
-    /// The well-known name of libcosmic's single instance: the app id.
+    /// The well-known name of the component: libcosmic's single instance, the app id, for the
+    /// workspaces; the bus name of Athanor's own programs.
     fn app_id(self) -> &'static str {
         match self {
-            Opener::Launcher => "com.system76.CosmicLauncher",
-            Opener::AppLibrary => "com.system76.CosmicAppLibrary",
+            Opener::Launcher => ATHANOR_LAUNCHER,
+            Opener::AppLibrary => ATHANOR_LIBRARY,
             Opener::Workspaces => "com.system76.CosmicWorkspaces",
         }
     }
 
     fn program(self) -> &'static str {
         match self {
-            Opener::Launcher => "cosmic-launcher",
-            Opener::AppLibrary => "cosmic-app-library",
+            Opener::Launcher => "athanor-launcher",
+            Opener::AppLibrary => "athanor-library",
             Opener::Workspaces => "cosmic-workspaces",
         }
     }
@@ -600,14 +602,11 @@ impl Opener {
         !own_compositor || self != Opener::Workspaces
     }
 
-    /// The bus name and path of Athanor's program when it replaces the component under the own
-    /// compositor, whose allow-list has no line for cosmic-launcher or cosmic-app-library
-    /// (doc_own_stack.md, decision 28): `athanor-launcher` for the Launcher, `athanor-library`
-    /// for the application library (doc_launcher.md, LA12 stage 1). Each names its interface
-    /// after its bus name.
-    fn athanor_launcher(self, own_compositor: bool) -> Option<(&'static str, &'static str)> {
+    /// The bus name and path of Athanor's program that is the component: `athanor-launcher` for
+    /// the Launcher, `athanor-library` for the application library (doc_launcher.md, LA12).
+    /// Each names its interface after its bus name. The workspaces are still COSMIC's.
+    fn athanor_launcher(self) -> Option<(&'static str, &'static str)> {
         match self {
-            _ if !own_compositor => None,
             Opener::Launcher => Some((ATHANOR_LAUNCHER, "/os/athanor/Launcher1")),
             Opener::AppLibrary => Some((ATHANOR_LIBRARY, "/os/athanor/Library1")),
             Opener::Workspaces => None,
@@ -619,23 +618,17 @@ impl Opener {
         format!("/{}", self.app_id().replace('.', "/"))
     }
 
-    /// The interface, method and arguments of the call that shows the component and
-    /// leaves it shown when it already is. In COSMIC 1.8 `Activate` toggles all three, and
-    /// cosmic-launcher ignores it during its first 100 ms. The launcher and the application
-    /// library take the `Input` action with no text instead, which only shows.
-    /// cosmic-workspaces has a `Show` method, but exports it only after it takes its name;
-    /// a process started cold is hidden, so `Activate` shows it.
+    /// The interface, method and arguments of the call that shows the component. Only
+    /// cosmic-workspaces goes through it: it has a `Show` method, but exports it only after it
+    /// takes its name; a process started cold is hidden, so `Activate` shows it. The launcher
+    /// and the library, which `open` calls through `athanor_launcher`, answer `Show`.
     fn show_call(
         self,
         cold: bool,
         platform_data: HashMap<&str, Variant>,
     ) -> (&'static str, &'static str, Variant) {
         match self {
-            Opener::Launcher | Opener::AppLibrary => (
-                ACTIVATION,
-                "ActivateAction",
-                (SHOW_ACTION, Vec::<String>::new(), platform_data).to_variant(),
-            ),
+            Opener::Launcher | Opener::AppLibrary => (self.app_id(), "Show", ().to_variant()),
             Opener::Workspaces if cold => (ACTIVATION, "Activate", (platform_data,).to_variant()),
             Opener::Workspaces => (self.app_id(), "Show", ().to_variant()),
         }
@@ -649,9 +642,6 @@ const ATHANOR_LAUNCHER: &str = "os.athanor.Launcher1";
 const ATHANOR_LIBRARY: &str = "os.athanor.Library1";
 /// libcosmic's single-instance interface, exported beside the app id's name.
 const ACTIVATION: &str = "org.freedesktop.DbusActivation";
-/// A libcosmic action is the JSON form of the component's subcommand: here `Input` with no
-/// text, which cosmic-launcher and cosmic-app-library both define.
-const SHOW_ACTION: &str = r#"{"Input":{"input":null}}"#;
 
 /// How long a component has to take its name after it was started.
 const APPEAR: Duration = Duration::from_secs(5);
@@ -674,19 +664,18 @@ fn silent(err: glib::Error, name: &'static str) -> LaunchError {
 }
 
 impl Client {
-    /// Shows the component, starting it first when it does not run; on cosmic-comp it is
-    /// left shown when it already is. A component started cold only takes its name, so it is
-    /// always shown through the bus (spike P4). Under the own compositor the Launcher is
-    /// athanor-launcher instead and the application library athanor-library, which the bus
-    /// activates, and their `Show` (LA8) toggles: a press while it is shown hides it. A name
-    /// nothing owns or activates fails at once, never falling back to the COSMIC component, and
-    /// a program that does not answer within `SHOW_BOUND_MS` fails then. `token`, as
-    /// [`Client::launch`] takes it, reaches the COSMIC component in `platform_data`; the
-    /// `Show` of Athanor's programs carries none.
+    /// Shows the component. The Launcher is athanor-launcher and the application library
+    /// athanor-library, which the bus activates, and their `Show` (LA8) toggles: a press while
+    /// it is shown hides it. A name nothing owns or activates fails at once, and a program that
+    /// does not answer within `SHOW_BOUND_MS` fails then. The workspaces are COSMIC's: started
+    /// first when they do not run and left shown when they already are; a component started
+    /// cold only takes its name, so it is always shown through the bus (spike P4). `token`, as
+    /// [`Client::launch`] takes it, reaches that component in `platform_data`; the `Show` of
+    /// Athanor's programs carries none.
     pub async fn open(&self, opener: Opener, token: Option<&str>) -> Result<(), LaunchError> {
         self.live()?;
         let bus = gio::bus_get_future(gio::BusType::Session).await?;
-        if let Some((name, path)) = opener.athanor_launcher(self.own_compositor()) {
+        if let Some((name, path)) = opener.athanor_launcher() {
             bus.call_future(
                 Some(name),
                 path,
@@ -1049,9 +1038,9 @@ mod tests {
     }
 
     #[test]
-    fn openers_address_libcosmic_single_instances() {
-        assert_eq!(Opener::Launcher.path(), "/com/system76/CosmicLauncher");
-        assert_eq!(Opener::AppLibrary.app_id(), "com.system76.CosmicAppLibrary");
+    fn the_workspaces_address_a_libcosmic_single_instance() {
+        assert_eq!(Opener::Workspaces.path(), "/com/system76/CosmicWorkspaces");
+        assert_eq!(Opener::Workspaces.app_id(), "com.system76.CosmicWorkspaces");
         assert_eq!(Opener::Workspaces.program(), "cosmic-workspaces");
     }
 
@@ -1065,22 +1054,19 @@ mod tests {
         assert!(!Opener::Workspaces.shown(true));
     }
 
-    /// Under the own compositor the Launcher and the application library are Athanor's
-    /// programs, with no COSMIC component to fall back to; under cosmic-comp none is.
+    /// The Launcher and the application library are Athanor's programs, with no COSMIC component
+    /// to fall back to, whatever the compositor; the workspaces are still COSMIC's.
     #[test]
-    fn the_launcher_and_the_library_under_the_own_compositor_are_athanors() {
+    fn the_launcher_and_the_library_are_athanors() {
         assert_eq!(
-            Opener::Launcher.athanor_launcher(true),
+            Opener::Launcher.athanor_launcher(),
             Some(("os.athanor.Launcher1", "/os/athanor/Launcher1"))
         );
         assert_eq!(
-            Opener::AppLibrary.athanor_launcher(true),
+            Opener::AppLibrary.athanor_launcher(),
             Some(("os.athanor.Library1", "/os/athanor/Library1"))
         );
-        assert_eq!(Opener::Workspaces.athanor_launcher(true), None);
-        for opener in [Opener::Launcher, Opener::AppLibrary, Opener::Workspaces] {
-            assert_eq!(opener.athanor_launcher(false), None);
-        }
+        assert_eq!(Opener::Workspaces.athanor_launcher(), None);
     }
 
     /// The library's name, path and interface are those its program serves.
@@ -1113,18 +1099,8 @@ mod tests {
     }
 
     #[test]
-    fn openers_show_without_toggling() {
+    fn the_workspaces_show_without_toggling() {
         let data = || HashMap::from([("activation-token", "t".to_variant())]);
-        for opener in [Opener::Launcher, Opener::AppLibrary] {
-            for cold in [true, false] {
-                let (interface, method, parameters) = opener.show_call(cold, data());
-                assert_eq!((interface, method), (ACTIVATION, "ActivateAction"));
-                assert_eq!(parameters.type_().as_str(), "(sasa{sv})");
-                assert_eq!(parameters.child_value(0).str(), Some(SHOW_ACTION));
-                assert_eq!(parameters.child_value(1).n_children(), 0);
-                assert_eq!(parameters.child_value(2).n_children(), 1);
-            }
-        }
         let (interface, method, parameters) = Opener::Workspaces.show_call(true, data());
         assert_eq!((interface, method), (ACTIVATION, "Activate"));
         assert_eq!(parameters.type_().as_str(), "(a{sv})");
