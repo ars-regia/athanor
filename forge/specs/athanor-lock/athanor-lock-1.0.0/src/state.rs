@@ -115,8 +115,9 @@ pub enum Action {
     Lock,
     /// `Shell::unlock`, which sends `unlock_and_destroy` (LP3).
     Unlock,
-    /// Sets the seat's layout group back to the one active when the lock was asked for (LP14),
-    /// before the lock ends.
+    /// Sets the seat's layout group back to the one active when the lock was asked for, or to
+    /// the first one reported after a request made before any report (LP14), before the lock
+    /// ends.
     RestoreGroup(u32),
     /// logind's `SetLockedHint` on the session.
     SetLockedHint(bool),
@@ -152,9 +153,10 @@ pub struct Machine {
     attempt: u32,
     /// The seat's active layout group, as last reported.
     group: Option<u32>,
-    /// The group active when the current lock was asked for, restored as it ends (LP14). Not
-    /// recorded at a start that locks at once: that instance never saw the group at the lock's
-    /// request (LP14, D-3).
+    /// The group active when the current lock was asked for, or, for a request made before the
+    /// first group report, the first group reported after it (`pending`); restored as the lock
+    /// ends (LP14). Not recorded at a start that locks at once: that instance never saw the
+    /// group at the lock's request (LP14, D-3).
     recorded: Option<u32>,
     /// The current lock was asked for before the first group report, which `recorded` takes
     /// (#2119). Never set while unlocked.
