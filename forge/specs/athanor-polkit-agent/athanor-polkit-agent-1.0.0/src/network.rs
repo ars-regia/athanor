@@ -568,8 +568,7 @@ async fn run(
         .await?
         .get_name_owner(NM.try_into()?)
         .await
-        .ok()
-        .map(OwnedUniqueName::from);
+        .ok();
     let mut retry = owner.as_ref().map(|_| Instant::now());
     shared.owner(owner);
     let mut attempts: u32 = 0;
