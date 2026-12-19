@@ -643,8 +643,16 @@ pub fn shipped_languages() -> std::io::Result<Vec<String>> {
     std::fs::read_to_string(SHIPPED_LANGUAGES_FILE).map(|text| parse_linguas(&text))
 }
 
-/// The UTF-8 locales of `locale -a` output, each marked complete when its language, the part
-/// before `_`, `.` or `@`, is in `shipped`; complete ones first, each group sorted by name. A
+/// Whether `shipped` lists the locale `name`: by its language (`pt` lists every `pt_*`) or by its
+/// language and territory (`pt_BR` lists `pt_BR` alone), the codeset and the modifier left out.
+fn is_shipped(name: &str, shipped: &[String]) -> bool {
+    let stem = name.split(['.', '@']).next().unwrap_or("");
+    let language = stem.split('_').next().unwrap_or("");
+    shipped.iter().any(|code| code == stem || code == language)
+}
+
+/// The UTF-8 locales of `locale -a` output, each marked complete when `shipped` lists it (a
+/// language such as `pt`, or a full code such as `pt_BR`); complete ones first, each group sorted by name. A
 /// locale that is not UTF-8, and the `C` and `POSIX` locales, are left out.
 pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
     let mut offered: Vec<Offered> = locale_list
@@ -656,9 +664,7 @@ pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
             utf8 && !matches!(lower.split('.').next(), Some("c" | "posix"))
         })
         .map(|name| Offered {
-            complete: shipped
-                .iter()
-                .any(|code| code == name.split(['_', '.', '@']).next().unwrap_or("")),
+            complete: is_shipped(name, shipped),
             locale: name.to_owned(),
         })
         .collect();
@@ -667,10 +673,12 @@ pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
     offered
 }
 
-/// The languages to offer, from `locale -a` and [`shipped_languages`] (doc_languages.md LN4).
+/// The languages to offer, from `locale -a` and [`shipped_languages`] (doc_languages.md LN4). A
+/// `LINGUAS` that is missing or unreadable leaves every language partial: the list is still
+/// offered. This runs a process: callers keep it off their main loop.
 pub fn offered_languages() -> std::io::Result<Vec<Offered>> {
-    let shipped = shipped_languages()?;
-    let output = std::process::Command::new("locale").arg("-a").output()?;
+    let shipped = shipped_languages().unwrap_or_default();
+    let output = std::process::Command::new("/usr/bin/locale").arg("-a").output()?;
     if !output.status.success() {
         return Err(std::io::Error::other("locale -a failed"));
     }
