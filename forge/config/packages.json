@@ -145,7 +145,6 @@
   ],
   "upstream_desktop": [
     "cosmic-app-library",
-    "cosmic-workspaces",
     "cosmic-launcher",
     "pop-launcher",
     "cosmic-settings-daemon",

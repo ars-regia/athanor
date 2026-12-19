@@ -3,8 +3,9 @@
 # Package 2a of docs/architecture/doc_shell.md in the dev VM's real session, where the rig
 # has no user manager: an application launched by athanor-sulphur-client runs in its own
 # transient unit behind a security context (doc_bar.md, BR2), a Terminal=true entry runs in
-# the default terminal, and the openers of cosmic-launcher, cosmic-app-library and
-# cosmic-workspaces start and show them. Deploys cc-probe from .scratch/shell-rig/bin (build
+# the default terminal, and the openers of cosmic-launcher and cosmic-app-library start and
+# show them (the workspaces' opener calls athanor-overview, which runs under athanor-sulphur
+# alone: doc_overview.md OV31, OV34). Deploys cc-probe from .scratch/shell-rig/bin (build
 # it with forge/test/shell/rig.sh build-compositor-client). With no argument it runs every
 # stage in order; with arguments, only those, in the order given. Prints PASS <stage> or
 # FAIL <stage>: <what was read>, and exits non-zero on the first failure. Screenshots go to
@@ -154,11 +155,10 @@ stage_openers() {
     local opener name program hide
     for opener in \
         "launcher|com.system76.CosmicLauncher|cosmic-launcher|org.freedesktop.DbusActivation ActivateAction sasa{sv} '\"Close\"' 0 0" \
-        "app-library|com.system76.CosmicAppLibrary|cosmic-app-library|org.freedesktop.DbusActivation ActivateAction sasa{sv} '\"Close\"' 0 0" \
-        "workspaces|com.system76.CosmicWorkspaces|cosmic-workspaces|com.system76.CosmicWorkspaces Hide"; do
+        "app-library|com.system76.CosmicAppLibrary|cosmic-app-library|org.freedesktop.DbusActivation ActivateAction sasa{sv} '\"Close\"' 0 0"; do
         IFS='|' read -r opener name program hide <<< "$opener"
         # Cold: the component is not running, so the opener starts it first. Neither -x
-        # nor -f: comm is truncated to 15 bytes for two of these names, and -f matches the
+        # nor -f: comm is truncated to 15 bytes for one of these names, and -f matches the
         # in_session shell's own "bash -c ..." command line, which carries the pattern and
         # kills the SSH session's shell instead. pidof matches argv[0]'s basename, so it
         # has no comm limit and never matches the shell.

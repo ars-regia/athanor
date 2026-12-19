@@ -8,10 +8,11 @@ License:        GPL-3.0-or-later
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel gettext binutils python3
 
 %description
-The workspace overview of doc_overview.md, which replaces cosmic-workspaces: on every output
-its workspaces as a strip and the windows of one as a grid, drawn with Athanor's own toolkit,
-Sal, with the workspace indicator and the hot corner. It serves os.athanor.Overview1 with
-Show, Toggle and ShowApplication, is confined with Landlock at start, and its user preset
+The workspace overview of doc_overview.md: on every output its workspaces as a strip and the
+windows of one as a grid, drawn with Athanor's own toolkit, Sal, with the workspace indicator
+and the hot corner. It serves os.athanor.Overview1 with Show, Hide, Toggle and
+ShowApplication, which Super+W, XF86LaunchA, the three-finger swipe and the bar's and the
+dock's workspaces buttons call, is confined with Landlock at start, and its user preset
 starts it with the session; the bus also starts it.
 
 %prep
@@ -50,6 +51,11 @@ cp -a locale-build/. %{buildroot}/usr/share/locale/
 /usr/share/locale/*/LC_MESSAGES/athanor-overview.mo
 
 %changelog
+* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1
+- doc_overview.md OV33 and OV34 (#1587, PR B): Hide for the three-finger swipe down; the
+  overview is the only one, opened by athanor-sulphur's keys and swipe and by the shell's
+  workspaces buttons, and the COSMIC overview leaves the image.
+
 * Fri Dec 18 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1
 - doc_overview.md OV4 to OV14 under section 9 (#1587, PR A): the Sal surfaces, one per output,
   with the strip, the grid, the thumbnails dropped at the lock, the menus, the drags, the
