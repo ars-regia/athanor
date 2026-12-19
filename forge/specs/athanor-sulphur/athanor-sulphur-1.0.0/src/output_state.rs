@@ -472,7 +472,13 @@ impl State {
         };
         let outputs = heads_of(&self.heads());
         let key: Vec<Identity> = outputs.iter().map(|(_, _, id)| id.clone()).collect();
-        if outputs.is_empty() || self.output_management.store.set.as_ref() == Some(&key) {
+        if outputs.is_empty() {
+            // Nothing plugged in: the next set, the same monitors plugged in again included, is
+            // looked up afresh.
+            self.output_management.store.set = None;
+            return;
+        }
+        if self.output_management.store.set.as_ref() == Some(&key) {
             return;
         }
         self.output_management.store.set = Some(key.clone());

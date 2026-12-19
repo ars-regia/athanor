@@ -23,6 +23,10 @@ fn keeping(file: &Path) -> Running {
     run
 }
 
+fn scale_of_output(output: &smithay::output::Output) -> f64 {
+    output.current_scale().fractional_scale()
+}
+
 fn scale_of(run: &Running, name: &str) -> f64 {
     run.state
         .space
@@ -110,5 +114,46 @@ fn a_record_with_an_unlisted_mode_is_refused_whole() {
 
     let run = keeping(&file);
     assert_eq!(scale_of(&run, "headless-0"), OUTPUTS[0].scale);
+    run.stop();
+}
+
+/// The last monitor unplugged and plugged in again finds its record: an empty set forgets the
+/// set last read, so the same set is looked up again rather than skipped.
+#[test]
+fn a_set_plugged_in_again_after_none_is_restored() {
+    let file = state_file("replug");
+    let mut run = keeping(&file);
+    let mut control_center = Local::control_center(&mut run);
+    let (manager, serial) = control_center.output_manager(&mut run);
+    let scaled = control_center.configure(&mut run, &manager, serial, "headless-0", |head| {
+        head.set_scale(2.0)
+    });
+    assert_eq!(scaled, "succeeded");
+    let outputs: Vec<_> = run.state.space.outputs().cloned().collect();
+    for output in &outputs {
+        run.state.remove_output(output);
+    }
+    run.state.restore_outputs();
+    assert_eq!(
+        run.state.output_management.store.set, None,
+        "an empty set forgets the last"
+    );
+    // Plugged in again at the monitor's default scale, as a new connector would come up.
+    let default = smithay::output::Scale::Fractional(OUTPUTS[0].scale);
+    let first = outputs
+        .iter()
+        .find(|output| output.name() == "headless-0")
+        .expect("headless-0");
+    first.change_current_state(None, None, Some(default), None);
+    assert_eq!(scale_of_output(first), OUTPUTS[0].scale);
+    for output in &outputs {
+        run.state.map_output(output);
+    }
+    run.state.restore_outputs();
+    assert_eq!(
+        scale_of(&run, "headless-0"),
+        2.0,
+        "the record is applied again"
+    );
     run.stop();
 }
