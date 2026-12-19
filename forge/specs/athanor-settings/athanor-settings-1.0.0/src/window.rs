@@ -959,11 +959,52 @@ mod tests {
 
     #[test]
     fn the_window_keeps_its_width_from_page_to_page() {
+        use crate::gsettings::testing;
+        use crate::pages::sysbus::fake::start;
+        const SCHEMAS: &str = r#"<schemalist>
+<schema id="org.gnome.system.locale" path="/org/gnome/system/locale/">
+<key name="region" type="s"><default>''</default><summary>s</summary></key></schema>
+<schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+<key name="clock-format" type="s"><default>'24h'</default><summary>s</summary></key></schema>
+<schema id="org.gnome.desktop.calendar" path="/org/gnome/desktop/calendar/">
+<key name="show-weekdate" type="b"><default>false</default><summary>s</summary></key></schema>
+</schemalist>"#;
+        // Region and Date and Time read the system bus: they get the fake one, so that no read
+        // completes in another test's turn.
+        let private = testing::private("window-width", &[("width.gschema.xml", SCHEMAS)], "/");
+        let fake = start("window-width");
         let mut settings = settings(Target::Landing);
+        for (id, page) in &mut settings.pages {
+            match *id {
+                "region" => {
+                    *page = Box::new(pages::region::Region::new(
+                        Some(fake.client.clone()),
+                        Some(fake.client.clone()),
+                        private.store(),
+                        Some(Vec::new()),
+                    ));
+                }
+                "datetime" => {
+                    *page = Box::new(pages::datetime::DateTime::new(
+                        Some(fake.client.clone()),
+                        private.store(),
+                    ));
+                }
+                _ => {}
+            }
+        }
         let mut ui = settings.ui.take().expect("not started");
         let (width, _) = ui.layout();
-        // Only the pages that read no bus: a bus read would complete in another test's turn.
-        for id in ["about", "appearance", "wallpaper", "desktop", "accessibility"] {
+        // Only the pages that read no real bus: a bus read would complete in another test's turn.
+        for id in [
+            "about",
+            "appearance",
+            "wallpaper",
+            "desktop",
+            "accessibility",
+            "region",
+            "datetime",
+        ] {
             settings.navigate(&mut ui, Target::Page(id));
             assert_eq!(ui.layout().0, width, "{id} changes the window's width");
         }

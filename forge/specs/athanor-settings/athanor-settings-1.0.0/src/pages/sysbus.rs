@@ -165,7 +165,8 @@ pub(crate) mod fake {
         /// When set, every call is answered `AccessDenied`.
         pub deny: Rc<Cell<bool>>,
         pub languages: Rc<RefCell<Vec<String>>>,
-        pub locale: Rc<RefCell<String>>,
+        /// localed's `Locale`: every `NAME=value` entry, which `SetLocale` replaces whole.
+        pub locale: Rc<RefCell<Vec<String>>>,
         pub ntp: Rc<Cell<bool>>,
         pub timezone: Rc<RefCell<String>>,
         _server: gio::DBusServer,
@@ -199,7 +200,7 @@ pub(crate) mod fake {
         let calls: Rc<RefCell<Vec<Call>>> = Rc::default();
         let deny: Rc<Cell<bool>> = Rc::default();
         let languages = Rc::new(RefCell::new(vec!["en_US.utf8".to_owned()]));
-        let locale = Rc::new(RefCell::new("en_US.utf8".to_owned()));
+        let locale = Rc::new(RefCell::new(vec!["LANG=en_US.utf8".to_owned()]));
         let ntp = Rc::new(Cell::new(true));
         let timezone = Rc::new(RefCell::new("Europe/Rome".to_owned()));
         let served: Rc<RefCell<Vec<gio::DBusConnection>>> = Rc::default();
@@ -256,13 +257,8 @@ pub(crate) mod fake {
                                     invocation.return_value(None);
                                 }
                                 "SetLocale" => {
-                                    let list = arg(0).get::<Vec<String>>().unwrap_or_default();
-                                    if let Some(lang) = list
-                                        .iter()
-                                        .find_map(|entry| entry.strip_prefix("LANG="))
-                                    {
-                                        *locale_set.borrow_mut() = lang.to_owned();
-                                    }
+                                    *locale_set.borrow_mut() =
+                                        arg(0).get::<Vec<String>>().unwrap_or_default();
                                     invocation.return_value(None);
                                 }
                                 "SetNTP" => {
@@ -282,7 +278,7 @@ pub(crate) mod fake {
                         })
                         .property(move |_, _, _, _, name| match name {
                             "Languages" => languages_get.borrow().to_variant(),
-                            "Locale" => vec![format!("LANG={}", locale_get.borrow())].to_variant(),
+                            "Locale" => locale_get.borrow().to_variant(),
                             "NTP" => ntp_get.get().to_variant(),
                             "Timezone" => timezone_get.borrow().to_variant(),
                             _ => false.to_variant(),
