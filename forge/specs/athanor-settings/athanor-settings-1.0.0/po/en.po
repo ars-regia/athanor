@@ -66,43 +66,43 @@ msgstr "Input volume"
 msgid "Mute microphone"
 msgstr "Mute microphone"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:256
+#: ../../../../system/athanor-controls/src/sal/audio.rs:273
 msgid "Applications"
 msgstr "Applications"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:325
+#: ../../../../system/athanor-controls/src/sal/audio.rs:367
 #, rust-format
 msgid "{application} volume"
 msgstr "{application} volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:326
+#: ../../../../system/athanor-controls/src/sal/audio.rs:368
 #, rust-format
 msgid "Mute {application}"
 msgstr "Mute {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:333
+#: ../../../../system/athanor-controls/src/sal/audio.rs:375
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in use"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:407
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
 msgid "Next track"
 msgstr "Next track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:407
-#: ../../../../system/athanor-controls/src/sal/audio.rs:653
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:759
 msgid "Pause"
 msgstr "Pause"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:407
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
 msgid "Previous track"
 msgstr "Previous track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:653
+#: ../../../../system/athanor-controls/src/sal/audio.rs:759
 msgid "Play"
 msgstr "Play"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1062
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -110,30 +110,30 @@ msgstr "Play"
 msgid "The action did not complete."
 msgstr "The action did not complete."
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:149
+#: ../../../../system/athanor-controls/src/sal/battery.rs:155
 msgid "Battery health"
 msgstr "Battery health"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:158
+#: ../../../../system/athanor-controls/src/sal/battery.rs:164
 msgid "Power mode"
 msgstr "Power mode"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:175
-#: ../../../../system/athanor-controls/src/sal/battery.rs:180
+#: ../../../../system/athanor-controls/src/sal/battery.rs:181
+#: ../../../../system/athanor-controls/src/sal/battery.rs:186
 msgid "Screen brightness"
 msgstr "Screen brightness"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:306
+#: ../../../../system/athanor-controls/src/sal/battery.rs:318
 #, rust-format
 msgid "Maximum capacity: {percent}"
 msgstr "Maximum capacity: {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:314
+#: ../../../../system/athanor-controls/src/sal/battery.rs:326
 #, rust-format
 msgid "Charge cycles: {count}"
 msgstr "Charge cycles: {count}"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:322
+#: ../../../../system/athanor-controls/src/sal/battery.rs:334
 #, rust-format
 msgid "Limit charge to {percent}"
 msgstr "Limit charge to {percent}"
@@ -276,7 +276,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr "display;monitor;screen;resolution;refresh rate;scale;rotation;night light;brightness;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:321
+#: src/pages/sound.rs:329
 msgid "Sound"
 msgstr "Sound"
 
@@ -312,6 +312,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
+#: src/pages/appearance.rs:108
 msgid "Appearance"
 msgstr "Appearance"
 
@@ -320,6 +321,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "appearance;theme;dark;light;accent;colour;color;contrast;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
+#: src/pages/wallpaper.rs:190 src/pages/wallpaper.rs:199
 msgid "Wallpaper"
 msgstr "Wallpaper"
 
@@ -328,6 +330,7 @@ msgid "wallpaper;background;picture;"
 msgstr "wallpaper;background;picture;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:139
+#: src/pages/desktop.rs:201
 msgid "Desktop"
 msgstr "Desktop"
 
@@ -615,7 +618,7 @@ msgstr "Magnifier"
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr "Zoom in and out with Super+= and Super+-"
 
-#: src/pages/accessibility.rs:85
+#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr "High contrast"
 
@@ -742,6 +745,142 @@ msgstr "{} per second"
 msgid "Repeat rate"
 msgstr "Repeat rate"
 
+#: src/pages/appearance.rs:67
+msgid "Blue"
+msgstr "Blue"
+
+#: src/pages/appearance.rs:68
+msgid "Teal"
+msgstr "Teal"
+
+#: src/pages/appearance.rs:69
+msgid "Green"
+msgstr "Green"
+
+#: src/pages/appearance.rs:70
+msgid "Yellow"
+msgstr "Yellow"
+
+#: src/pages/appearance.rs:71
+msgid "Orange"
+msgstr "Orange"
+
+#: src/pages/appearance.rs:72
+msgid "Red"
+msgstr "Red"
+
+#: src/pages/appearance.rs:73
+msgid "Pink"
+msgstr "Pink"
+
+#: src/pages/appearance.rs:74
+msgid "Purple"
+msgstr "Purple"
+
+#: src/pages/appearance.rs:75
+msgid "Slate"
+msgstr "Slate"
+
+#: src/pages/appearance.rs:113
+msgid "Dark"
+msgstr "Dark"
+
+#: src/pages/appearance.rs:113
+msgid "Light"
+msgstr "Light"
+
+#: src/pages/appearance.rs:117
+msgid "Colour scheme"
+msgstr "Colour scheme"
+
+#: src/pages/appearance.rs:131
+msgid "Stronger colours and outlines"
+msgstr "Stronger colours and outlines"
+
+#: src/pages/appearance.rs:135
+msgid "Accent colour"
+msgstr "Accent colour"
+
+#: src/pages/desktop.rs:94
+msgid "Bar"
+msgstr "Bar"
+
+#: src/pages/desktop.rs:94
+msgid "Essential"
+msgstr "Essential"
+
+#: src/pages/desktop.rs:94
+msgid "Island"
+msgstr "Island"
+
+#: src/pages/desktop.rs:95
+msgid "Bottom"
+msgstr "Bottom"
+
+#: src/pages/desktop.rs:95
+msgid "Top"
+msgstr "Top"
+
+#: src/pages/desktop.rs:96
+msgid "Auto-hide"
+msgstr "Auto-hide"
+
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+msgid "None"
+msgstr "None"
+
+#: src/pages/desktop.rs:96
+msgid "Visible"
+msgstr "Visible"
+
+#: src/pages/desktop.rs:100
+msgid "Style"
+msgstr "Style"
+
+#: src/pages/desktop.rs:106
+msgid "Panel"
+msgstr "Panel"
+
+#: src/pages/desktop.rs:114
+msgid "Dock"
+msgstr "Dock"
+
+#: src/pages/desktop.rs:128 src/pages/desktop.rs:156
+msgid "Set by your administrator."
+msgstr "Set by your administrator."
+
+#: src/pages/desktop.rs:151
+msgid "there is no configuration directory"
+msgstr "there is no configuration directory"
+
+#: src/pages/desktop.rs:161
+msgid "the layout file was written by a newer version of Athanor"
+msgstr "the layout file was written by a newer version of Athanor"
+
+#: src/pages/desktop.rs:209
+msgid "Layout"
+msgstr "Layout"
+
+#: src/pages/desktop.rs:215
+msgid "Behaviour"
+msgstr "Behaviour"
+
+#: src/pages/desktop.rs:226
+msgid "Highlight the active window"
+msgstr "Highlight the active window"
+
+#: src/pages/desktop.rs:227
+msgid "Draw an outline round the window you are working in"
+msgstr "Draw an outline round the window you are working in"
+
+#: src/pages/desktop.rs:238
+msgid "Hot corner"
+msgstr "Hot corner"
+
+#: src/pages/desktop.rs:239
+msgid "Open the overview from the top corner of the screen"
+msgstr "Open the overview from the top corner of the screen"
+
 #: src/pages/keyboard.rs:239
 msgid "Layouts"
 msgstr "Layouts"
@@ -767,10 +906,6 @@ msgstr "Choose a layout"
 #: src/pages/keyboard.rs:287
 msgid "Add a layout"
 msgstr "Add a layout"
-
-#: src/pages/keyboard.rs:304
-msgid "None"
-msgstr "None"
 
 #: src/pages/keyboard.rs:305
 msgid "Right Alt"
@@ -869,7 +1004,7 @@ msgstr "{} can be reassigned, not removed"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "The keyboard settings cannot be read: {}"
 
-#: src/pages/mod.rs:99
+#: src/pages/mod.rs:102
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Not saved: {}"
@@ -1072,35 +1207,39 @@ msgstr "1 minute"
 msgid "{} minutes"
 msgstr "{} minutes"
 
-#: src/pages/sound.rs:170
+#: src/pages/sound.rs:175
 msgid "Devices"
 msgstr "Devices"
 
-#: src/pages/sound.rs:178
+#: src/pages/sound.rs:183
 #, rust-format
 msgid "Balance of {}"
 msgstr "Balance of {}"
 
-#: src/pages/sound.rs:179
+#: src/pages/sound.rs:184
 msgid "From the left to the right channel"
 msgstr "From the left to the right channel"
 
-#: src/pages/sound.rs:197
+#: src/pages/sound.rs:202
 #, rust-format
 msgid "Profile of {}"
 msgstr "Profile of {}"
 
-#: src/pages/sound.rs:210 src/pages/sound.rs:213
+#: src/pages/sound.rs:215 src/pages/sound.rs:218
 msgid "Event sounds"
 msgstr "Event sounds"
 
-#: src/pages/sound.rs:214
+#: src/pages/sound.rs:219
 msgid "Play a sound for alerts and other events"
 msgstr "Play a sound for alerts and other events"
 
-#: src/pages/sound.rs:232
+#: src/pages/sound.rs:237
 msgid "Sound theme"
 msgstr "Sound theme"
+
+#: src/pages/wallpaper.rs:136
+msgid "Hearth"
+msgstr "Hearth"
 
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"

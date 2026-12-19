@@ -1486,9 +1486,13 @@ const BAR_FILE: FileId = FileId { dev: 1, ino: 1 };
 /// The control center's executable file, as the compositor sees it.
 const CONTROL_CENTER_FILE: FileId = FileId { dev: 1, ino: 3 };
 
+/// The greeter's executable file, as the compositor sees it (`fixture/greeter.rs`).
+const GREETER_FILE: FileId = FileId { dev: 1, ino: 5 };
+
 /// The process at the other end of the fixture's sockets, which is the test's own, as whatever
 /// executable, file and cgroup the test sets: the pidfd is read as the compositor reads it. The
-/// compositor's file system holds the bar's and the control center's executables only.
+/// compositor's file system holds the bar's, the control center's and the greeter's executables
+/// only.
 struct Fake(
     Arc<Mutex<(&'static str, &'static str)>>,
     Arc<Mutex<FileId>>,
@@ -1515,6 +1519,8 @@ impl Process for Fake {
             Ok(BAR_FILE)
         } else if path == Path::new(CONTROL_CENTER.0) {
             Ok(CONTROL_CENTER_FILE)
+        } else if path == Path::new(crate::greeter_mode::GREETER) {
+            Ok(GREETER_FILE)
         } else {
             Err(std::io::ErrorKind::NotFound.into())
         }
@@ -6211,6 +6217,10 @@ mod a11y;
 // Decision 31: the focus outline and the border of confined windows.
 #[cfg(test)]
 mod marks;
+
+// OS21 and decision 41: the greeter's mode, its admission, its globals and its keys.
+#[cfg(test)]
+mod greeter;
 
 // OS12: `xdg_toplevel.set_fullscreen`.
 #[cfg(test)]

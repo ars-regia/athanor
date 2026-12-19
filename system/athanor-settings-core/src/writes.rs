@@ -10,6 +10,7 @@
 //! schema is not shipped yet (`org.athanor.desktop.a11y`, `org.athanor.desktop.audio`) join the
 //! table with it.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// The values a key accepts.
@@ -24,6 +25,8 @@ pub enum Type {
     Double(f64, f64),
     /// `s`, free text.
     Str,
+    /// `a{ss}`, free text for each key and value.
+    StrMap,
 }
 
 /// One writable key.
@@ -148,9 +151,10 @@ const DESKTOP: &[Entry] = &[entry(
     Type::Bool,
 )];
 
-/// Wallpaper (SE13): picture and same-on-all; per-output joins the table with its type.
+/// Wallpaper (SE13): picture, per-output and same-on-all.
 const WALLPAPER: &[Entry] = &[
     entry("wallpaper", BACKGROUND, "picture", Type::Str),
+    entry("wallpaper", BACKGROUND, "per-output", Type::StrMap),
     entry("wallpaper", BACKGROUND, "same-on-all", Type::Bool),
 ];
 
@@ -206,11 +210,11 @@ impl<T> Handle<T> {
         self.entry.key
     }
 
-    fn invalid(&self, value: impl fmt::Display) -> Invalid {
+    fn invalid(&self, value: impl fmt::Debug) -> Invalid {
         Invalid {
             schema: self.entry.schema,
             key: self.entry.key,
-            value: value.to_string(),
+            value: format!("{value:?}"),
         }
     }
 }
@@ -227,7 +231,7 @@ impl<T: Value> Handle<T> {
 }
 
 /// The value type of a handle, tied to the schema's type.
-pub trait Value: fmt::Display {
+pub trait Value: fmt::Debug {
     fn fits(kind: Type) -> bool;
 
     /// Whether the value lies in the range of `kind`, a type it fits; a type with no range
@@ -283,6 +287,12 @@ impl Value for f64 {
 impl Value for String {
     fn fits(kind: Type) -> bool {
         kind == Type::Str
+    }
+}
+
+impl Value for BTreeMap<String, String> {
+    fn fits(kind: Type) -> bool {
+        kind == Type::StrMap
     }
 }
 
@@ -374,6 +384,18 @@ mod tests {
         assert!(handle::<bool>("desktop", INTERFACE, "gtk-theme").is_none());
         let picture = handle::<String>("wallpaper", BACKGROUND, "picture").expect("in the table");
         assert_eq!((picture.schema(), picture.key()), (BACKGROUND, "picture"));
+    }
+
+    #[test]
+    fn a_map_is_written_through_a_string_map_key_alone() {
+        let map = BTreeMap::from([("DP-1".to_owned(), "hearth".to_owned())]);
+        let per_output = handle::<BTreeMap<String, String>>("wallpaper", BACKGROUND, "per-output")
+            .expect("in the table");
+        assert_eq!(per_output.check(map.clone()), Ok(map));
+        assert_eq!(per_output.check(BTreeMap::new()), Ok(BTreeMap::new()));
+        assert!(handle::<String>("wallpaper", BACKGROUND, "per-output").is_none());
+        assert!(handle::<BTreeMap<String, String>>("wallpaper", BACKGROUND, "picture").is_none());
+        assert!(handle::<BTreeMap<String, String>>("desktop", BACKGROUND, "per-output").is_none());
     }
 
     #[test]

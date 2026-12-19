@@ -129,3 +129,11 @@ reason = "fetches a DNSSEC anchor for an unbound that is not installed"
 [[listener]]
 unit = "sshd.service"
 reason = "remote login, key only; off on new installs (kickstart services --disabled=sshd), and off on existing installs from Fedora 45 unless a person enabled it (doc_software.md, decision 2; ADR-0089, ADR-0142)"
+
+[[contact]]
+id = "currency-rates"
+purpose = "Refresh the exchange rates of the launcher's calculator, once a day (doc_launcher.md, LA3)"
+destination = "www.ecb.europa.eu, the European Central Bank's daily rates, and the fallback sources libqalculate 5.11 names when that fails: floatrates.com, mycurrency.net, and the currency-api feeds on cdn.jsdelivr.net and latest.currency-api.pages.dev (read from the strings of libqalculate.so.23, 5.11.0-3.fc45, which `qalc -e 0` runs; the hosts are libqalculate's, not ours)"
+where_off = "systemctl --user mask --now athanor-launcher-rates.timer; the launcher then calculates with the rates on disk"
+config = "forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/athanor-launcher-rates.service"
+config_contains = ["ExecStart=/usr/bin/qalc -e 0"]

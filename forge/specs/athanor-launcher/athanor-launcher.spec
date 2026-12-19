@@ -51,6 +51,8 @@ for unit in athanor-launcher.service athanor-launcher-rates.service athanor-laun
     install -D -m 0644 "forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/$unit" \
         "%{buildroot}/usr/lib/systemd/user/$unit"
 done
+install -D -m 0644 forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/80-athanor-launcher.preset \
+    %{buildroot}/usr/lib/systemd/user-preset/80-athanor-launcher.preset
 install -D -m 0644 forge/specs/athanor-launcher/athanor-launcher-1.0.0/data/os.athanor.Launcher1.service \
     %{buildroot}/usr/share/dbus-1/services/os.athanor.Launcher1.service
 
@@ -65,6 +67,7 @@ rm -rf locale-build
 /usr/lib/systemd/user/athanor-launcher.service
 /usr/lib/systemd/user/athanor-launcher-rates.service
 /usr/lib/systemd/user/athanor-launcher-rates.timer
+/usr/lib/systemd/user-preset/80-athanor-launcher.preset
 /usr/share/dbus-1/services/os.athanor.Launcher1.service
 
 %changelog

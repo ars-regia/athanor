@@ -14,6 +14,15 @@ pub const FILE: &str = "windows.toml";
 /// `forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/README.md`, which a test compares.
 pub(crate) const KEYS: &[(&str, Accepts)] = &[("active_hint", Accepts::Boolean)];
 
+/// Whether the active window's outline shows: `active_hint` as the file holds it, or on, as
+/// Sulphur applies it, when the file, the key or a boolean for it is not there.
+pub fn active_hint(store: &Store) -> Result<bool, Error> {
+    let table = store.read(FILE)?;
+    Ok(table
+        .and_then(|table| table.get("active_hint").and_then(Value::as_bool))
+        .unwrap_or(true))
+}
+
 /// Sets `key` to `value`, or removes it with `None`, so that the default applies. A key the
 /// file does not take, or a value the key does not accept, is refused and nothing is written.
 pub fn set(store: &Store, key: &str, value: Option<Value>) -> Result<(), Error> {
@@ -62,6 +71,20 @@ mod tests {
         assert_eq!(table["active_hint"].as_bool(), Some(false));
         assert_eq!(table["workspace_wraparound"].as_bool(), Some(true));
         assert_eq!(table["overview"]["layout"].as_str(), Some("rows"));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn the_hint_reads_back_as_written_and_is_on_when_absent() {
+        let dir = scratch("windows-read");
+        let store = Store::at(dir.clone());
+        assert!(active_hint(&store).expect("read"), "no file");
+        set(&store, "active_hint", Some(false.into())).expect("off");
+        assert!(!active_hint(&store).expect("read"));
+        set(&store, "active_hint", None).expect("removed");
+        assert!(active_hint(&store).expect("read"), "no key");
+        fs::write(dir.join(FILE), "schema = 1\nactive_hint = 0\n").expect("seed");
+        assert!(active_hint(&store).expect("read"), "not a boolean");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 

@@ -131,11 +131,14 @@ impl Store {
     }
 }
 
-/// Private stores for the tests of the pages that write GSettings (SE25).
+/// Private stores for the tests of the pages that write GSettings (SE25): GSettings on a keyfile
+/// of the test's own, with the schemas the test gives compiled beside it, so that nothing of the
+/// session's dconf is read or written.
 #[cfg(test)]
 pub(crate) mod testing {
-    use super::Store;
     use std::path::{Path, PathBuf};
+
+    use super::*;
 
     /// A directory of one test, removed with it.
     pub struct TempDir(pub PathBuf);
@@ -196,6 +199,63 @@ pub(crate) mod testing {
             )),
         };
         (store, keyfile, TempDir(dir))
+    }
+
+    /// A directory of one test, removed with it.
+    pub struct Private {
+        dir: PathBuf,
+        root: String,
+    }
+
+    impl Drop for Private {
+        fn drop(&mut self) {
+            let _removed = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The directory, with the keyfile at `keyfile`, the schema files and whatever else the
+    /// test puts there.
+    pub fn private(name: &str, schemas: &[(&str, &str)], root: &str) -> Private {
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-settings-{name}-{}",
+            std::process::id()
+        ));
+        let _stale = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for (file, text) in schemas {
+            std::fs::write(dir.join(file), text).expect("a schema");
+        }
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg("--strict")
+            .arg(&dir)
+            .status()
+            .expect("glib-compile-schemas");
+        assert!(status.success(), "the schemas compile: {status}");
+        Private {
+            dir,
+            root: root.to_owned(),
+        }
+    }
+
+    impl Private {
+        pub fn dir(&self) -> &Path {
+            &self.dir
+        }
+
+        /// A store on the keyfile, which writes the keys beneath the root given alone.
+        pub fn store(&self) -> Store {
+            Store {
+                source: Some(
+                    gio::SettingsSchemaSource::from_directory(&self.dir, None, false)
+                        .expect("source"),
+                ),
+                backend: Some(gio::keyfile_settings_backend_new(
+                    self.dir.join("keyfile").to_str().expect("a UTF-8 path"),
+                    &self.root,
+                    None,
+                )),
+            }
+        }
     }
 }
 
@@ -279,6 +339,34 @@ mod tests {
             .err()
             .is_some_and(|error| error.to_string().ends_with("rejected the value")));
         assert_eq!(store.read(&blank), Ok(300), "nothing was written");
+    }
+
+    #[test]
+    fn a_string_map_is_written_and_read_back_through_its_handle() {
+        use std::collections::BTreeMap;
+        let schema = r#"<schemalist><schema id="org.athanor.desktop.background" path="/org/athanor/desktop/background/">
+<key name="per-output" type="a{ss}"><default>{}</default><summary>s</summary></key>
+</schema></schemalist>"#;
+        let private = testing::private(
+            "string-map",
+            &[("org.athanor.desktop.background.gschema.xml", schema)],
+            "/",
+        );
+        let store = private.store();
+        let per_output = handle::<BTreeMap<String, String>>(
+            "wallpaper",
+            "org.athanor.desktop.background",
+            "per-output",
+        )
+        .expect("in the table");
+        assert_eq!(store.read(&per_output), Ok(BTreeMap::new()), "the default");
+        let map = BTreeMap::from([
+            ("DP-1".to_owned(), "hearth".to_owned()),
+            ("HDMI-A-1".to_owned(), "/usr/share/backgrounds/a.png".to_owned()),
+        ]);
+        store.write(&per_output, map.clone()).expect("written");
+        assert_eq!(store.read(&per_output), Ok(map.clone()));
+        assert_eq!(private.store().read(&per_output), Ok(map), "from the keyfile");
     }
 
     #[test]

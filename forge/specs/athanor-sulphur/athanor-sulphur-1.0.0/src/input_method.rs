@@ -9,7 +9,7 @@
 //! it is installed neither then nor at unlock, and is sent nothing, not even the keymap.
 
 use crate::identity::Privilege;
-use crate::state::{granted, unconfined, State};
+use crate::state::{granted, offered_unconfined, State};
 use smithay::backend::input::{InputTime, KeyState, Keycode};
 use smithay::desktop::{layer_map_for_output, PopupKeyboardGrab, Space, Window, WindowSurfaceType};
 use smithay::input::keyboard::{
@@ -457,9 +457,10 @@ impl GlobalDispatch2<ZwpTextInputManagerV3, State> for InputMethods {
         data_init.init(resource, InputMethods);
     }
 
-    /// Open question 13 of the OS9 plan: every client outside a security context.
+    /// Open question 13 of the OS9 plan: every client outside a security context, the
+    /// greeter's mode's excepted (doc_own_stack.md OS21).
     fn can_view(&self, client: &Client) -> bool {
-        unconfined(client)
+        offered_unconfined(client)
     }
 }
 

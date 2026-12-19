@@ -1,10 +1,13 @@
 src/pages/about.rs
 src/pages/accessibility.rs
+src/pages/appearance.rs
+src/pages/desktop.rs
 src/pages/keyboard.rs
 src/pages/mod.rs
 src/pages/mouse.rs
 src/pages/power.rs
 src/pages/sound.rs
+src/pages/wallpaper.rs
 src/window.rs
 ../../../../system/athanor-settings-core/src/registry.rs
 ../../../../system/athanor-settings-core/src/shortcuts.rs
