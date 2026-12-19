@@ -304,28 +304,56 @@ impl Keeper {
     }
 
     /// Applies `next` over `previous`, the file written first, and waits for the answer.
+    /// A trial already pending keeps the configuration from before it: the page's alert is not
+    /// modal, and Revert goes back there, never to a trial that was not kept. A second trial
+    /// restarts the countdown.
     fn begin(&mut self, previous: &Configuration, next: &Configuration) -> Result<Outcome, String> {
-        let pending = Pending::begin(previous.text(), (self.clock)());
-        if let Some(file) = &self.file {
-            let written = file
-                .parent()
-                .ok_or_else(|| std::io::Error::other("no directory"))
-                .and_then(std::fs::create_dir_all)
-                .and_then(|()| {
-                    athanor_unit::atomic::write_atomically_mode(file, &pending.encode(), 0o600)
-                });
-            if let Err(error) = written {
-                // Without the file a crash would leave the trial: nothing is applied.
-                return Err(error.to_string());
-            }
+        let before = self
+            .pending
+            .as_ref()
+            .map_or_else(|| previous.text(), |pending| pending.previous.clone());
+        let pending = Pending::begin(before, (self.clock)());
+        if let Err(error) = self.write(&pending) {
+            // Without the file a crash would leave the trial: nothing is applied.
+            return Err(error.to_string());
         }
         let outcome = self.model.apply(next);
         if outcome == Ok(Outcome::Applied) {
             self.pending = Some(pending);
-        } else if let Some(file) = &self.file {
-            remove(file);
+        } else {
+            self.keep_file();
         }
         outcome
+    }
+
+    /// Writes `pending` to the revert file, 0600, by a rename.
+    fn write(&self, pending: &Pending) -> std::io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        file.parent()
+            .ok_or_else(|| std::io::Error::other("no directory"))
+            .and_then(std::fs::create_dir_all)
+            .and_then(|()| {
+                athanor_unit::atomic::write_atomically_mode(file, &pending.encode(), 0o600)
+            })
+    }
+
+    /// After a trial that was not applied: the file holds the trial still pending, if any, so
+    /// that a crash still reverts it, and is gone otherwise.
+    fn keep_file(&self) {
+        match &self.pending {
+            Some(pending) => {
+                if let Err(error) = self.write(pending) {
+                    tracing::warn!(%error, "the display revert state could not be written back");
+                }
+            }
+            None => {
+                if let Some(file) = &self.file {
+                    remove(file);
+                }
+            }
+        }
     }
 
     /// The person's answer, or the countdown's: what the page does next. Whether anything
@@ -1407,6 +1435,42 @@ mod tests {
         let keeper = Keeper::new(model, Some(rig.file.clone()), Rc::new(|| 0));
         assert!(!keeper.waiting());
         assert!(!rig.file.exists(), "removed");
+    }
+
+    /// A second trial during the countdown reverts to the configuration from before the first,
+    /// and one that fails leaves the first trial's revert state on disk.
+    #[test]
+    fn a_second_trial_reverts_to_before_the_first() {
+        let mut rig = rig("second-trial", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        let first = Pending::decode(&std::fs::read_to_string(&rig.file).expect("written"))
+            .expect("the first trial");
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        assert!(
+            rig.page.keeper.borrow().waiting(),
+            "the first trial still waits"
+        );
+        let kept = Pending::decode(&std::fs::read_to_string(&rig.file).expect("kept"))
+            .expect("the first trial's state");
+        assert_eq!(kept, first, "the failed trial leaves the first one's file");
+        rig.harness.choose(&mut rig.page, "Scale", 3);
+        assert_eq!(
+            Configuration::parse(
+                &rig.page
+                    .keeper
+                    .borrow()
+                    .pending
+                    .as_ref()
+                    .expect("pending")
+                    .previous
+            ),
+            Some(before.clone()),
+        );
+        rig.click("Revert");
+        assert_eq!(rig.last_sent(), before, "back to before the first trial");
+        assert!(!rig.file.exists());
     }
 
     #[test]
