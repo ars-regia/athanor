@@ -168,7 +168,7 @@ msgstr "Play"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1303
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:686
+#: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -248,7 +248,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr "Type this code on {device}, then press Enter there."
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:120
-#: ../../../../system/athanor-controls/src/sal/network.rs:880
+#: ../../../../system/athanor-controls/src/sal/network.rs:842
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connected"
@@ -281,11 +281,11 @@ msgstr "Wi-Fi"
 msgid "Airplane mode"
 msgstr "Airplane mode"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:438
+#: ../../../../system/athanor-controls/src/sal/network.rs:427
 msgid "Wired: connected"
 msgstr "Wired: connected"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:439
+#: ../../../../system/athanor-controls/src/sal/network.rs:428
 msgid "Wired: not connected"
 msgstr "Wired: not connected"
 
@@ -345,31 +345,31 @@ msgstr "Blue-yellow (tritanopia)"
 msgid "No colour filter"
 msgstr "No colour filter"
 
-#: src/ui/modules/accessibility.rs:137 src/ui/modules/accessibility.rs:206
+#: src/ui/modules/accessibility.rs:142 src/ui/modules/accessibility.rs:217
 msgid "Accessibility"
 msgstr "Accessibility"
 
-#: src/ui/modules/accessibility.rs:140
+#: src/ui/modules/accessibility.rs:145
 msgid "High contrast"
 msgstr "High contrast"
 
-#: src/ui/modules/accessibility.rs:145
+#: src/ui/modules/accessibility.rs:150
 msgid "Screen reader"
 msgstr "Screen reader"
 
-#: src/ui/modules/accessibility.rs:148
+#: src/ui/modules/accessibility.rs:153
 msgid "Magnifier"
 msgstr "Magnifier"
 
-#: src/ui/modules/accessibility.rs:149
+#: src/ui/modules/accessibility.rs:154
 msgid "Invert colours"
 msgstr "Invert colours"
 
-#: src/ui/modules/accessibility.rs:150
+#: src/ui/modules/accessibility.rs:155
 msgid "Colour filter"
 msgstr "Colour filter"
 
-#: src/ui/modules/accessibility.rs:161
+#: src/ui/modules/accessibility.rs:166
 msgid "Turn on"
 msgstr "Turn on"
 

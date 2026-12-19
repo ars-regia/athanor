@@ -176,7 +176,7 @@ msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1303
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:686
+#: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -256,7 +256,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:120
-#: ../../../../system/athanor-controls/src/sal/network.rs:880
+#: ../../../../system/athanor-controls/src/sal/network.rs:842
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
@@ -289,11 +289,11 @@ msgstr ""
 msgid "Airplane mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:438
+#: ../../../../system/athanor-controls/src/sal/network.rs:427
 msgid "Wired: connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:439
+#: ../../../../system/athanor-controls/src/sal/network.rs:428
 msgid "Wired: not connected"
 msgstr ""
 
@@ -353,31 +353,31 @@ msgstr ""
 msgid "No colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:137 src/ui/modules/accessibility.rs:206
+#: src/ui/modules/accessibility.rs:142 src/ui/modules/accessibility.rs:217
 msgid "Accessibility"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:140
+#: src/ui/modules/accessibility.rs:145
 msgid "High contrast"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:145
+#: src/ui/modules/accessibility.rs:150
 msgid "Screen reader"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:148
+#: src/ui/modules/accessibility.rs:153
 msgid "Magnifier"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:149
+#: src/ui/modules/accessibility.rs:154
 msgid "Invert colours"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:150
+#: src/ui/modules/accessibility.rs:155
 msgid "Colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:161
+#: src/ui/modules/accessibility.rs:166
 msgid "Turn on"
 msgstr ""
 

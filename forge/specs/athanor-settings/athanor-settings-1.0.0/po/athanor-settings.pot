@@ -113,7 +113,7 @@ msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1303
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:686
+#: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -192,7 +192,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:120
-#: ../../../../system/athanor-controls/src/sal/network.rs:880
+#: ../../../../system/athanor-controls/src/sal/network.rs:842
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
@@ -225,11 +225,11 @@ msgstr ""
 msgid "Airplane mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:438
+#: ../../../../system/athanor-controls/src/sal/network.rs:427
 msgid "Wired: connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:439
+#: ../../../../system/athanor-controls/src/sal/network.rs:428
 msgid "Wired: not connected"
 msgstr ""
 
@@ -286,7 +286,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:679
+#: src/pages/keyboard.rs:675
 msgid "Keyboard"
 msgstr ""
 
@@ -513,76 +513,76 @@ msgstr ""
 msgid "Model"
 msgstr ""
 
-#: src/pages/about.rs:47
+#: src/pages/about.rs:46
 msgid "System integrity"
 msgstr ""
 
-#: src/pages/about.rs:54
+#: src/pages/about.rs:51
 msgid "Processor"
 msgstr ""
 
-#: src/pages/about.rs:55
+#: src/pages/about.rs:52
 msgid "Memory"
 msgstr ""
 
-#: src/pages/about.rs:61
+#: src/pages/about.rs:58
 msgid "Graphics"
 msgstr ""
 
-#: src/pages/about.rs:63
+#: src/pages/about.rs:60
 msgid "Disk capacity"
 msgstr ""
 
-#: src/pages/about.rs:64
+#: src/pages/about.rs:61
 msgid "Hardware"
 msgstr ""
 
-#: src/pages/about.rs:93 src/pages/about.rs:97 src/pages/about.rs:115
-#: src/pages/about.rs:176 src/pages/about.rs:211
+#: src/pages/about.rs:90 src/pages/about.rs:94 src/pages/about.rs:112
+#: src/pages/about.rs:171 src/pages/about.rs:206
 msgid "Not verified"
 msgstr ""
 
-#: src/pages/about.rs:96 src/pages/about.rs:178
+#: src/pages/about.rs:93 src/pages/about.rs:173
 msgid "Verified"
 msgstr ""
 
-#: src/pages/about.rs:98 src/pages/about.rs:198 src/pages/about.rs:201
+#: src/pages/about.rs:95 src/pages/about.rs:193 src/pages/about.rs:196
 msgid "Not verified yet"
 msgstr ""
 
-#: src/pages/about.rs:100 src/pages/about.rs:219
+#: src/pages/about.rs:97 src/pages/about.rs:212
 msgid "Not verified: installed from media"
 msgstr ""
 
-#: src/pages/about.rs:101
+#: src/pages/about.rs:98
 msgid "Not verified: no signature"
 msgstr ""
 
-#: src/pages/about.rs:102
+#: src/pages/about.rs:99
 msgid "Not verified: its key is not in the policy"
 msgstr ""
 
-#: src/pages/about.rs:103
+#: src/pages/about.rs:100
 msgid "Not verified: fetched under a permissive policy"
 msgstr ""
 
-#: src/pages/about.rs:105
+#: src/pages/about.rs:102
 msgid "Not verified: the image is outside the policy's scope"
 msgstr ""
 
-#: src/pages/about.rs:107
+#: src/pages/about.rs:104
 msgid "Not verified: the system was changed on this machine"
 msgstr ""
 
-#: src/pages/about.rs:109
+#: src/pages/about.rs:106
 msgid "Not verified: waiting for the stable channel to be published"
 msgstr ""
 
-#: src/pages/about.rs:112
+#: src/pages/about.rs:109
 msgid "Not verified: this machine does not verify its updates"
 msgstr ""
 
-#: src/pages/about.rs:114 src/pages/about.rs:206
+#: src/pages/about.rs:111 src/pages/about.rs:201
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr ""
 
@@ -662,7 +662,7 @@ msgstr ""
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:343
+#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:339
 msgid "In milliseconds"
 msgstr ""
 
@@ -703,7 +703,7 @@ msgstr ""
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr ""
 
-#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:299
+#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:295
 msgid "Typing"
 msgstr ""
 
@@ -724,7 +724,7 @@ msgstr ""
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:349
+#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:345
 msgid "Repeat delay"
 msgstr ""
 
@@ -733,7 +733,7 @@ msgstr ""
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:369
+#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr ""
 
@@ -817,7 +817,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:308
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
 msgid "None"
 msgstr ""
 
@@ -873,125 +873,125 @@ msgstr ""
 msgid "Open the overview from the top corner of the screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:243
+#: src/pages/keyboard.rs:239
 msgid "Layouts"
 msgstr ""
 
-#: src/pages/keyboard.rs:249
+#: src/pages/keyboard.rs:245
 #, rust-format
 msgid "The layouts cannot be listed: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:271
+#: src/pages/keyboard.rs:267
 #, rust-format
 msgid "Layout {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:279 src/pages/keyboard.rs:440
+#: src/pages/keyboard.rs:275 src/pages/keyboard.rs:436
 msgid "Remove"
 msgstr ""
 
-#: src/pages/keyboard.rs:286
+#: src/pages/keyboard.rs:282
 msgid "Choose a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:291
+#: src/pages/keyboard.rs:287
 msgid "Add a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:309
+#: src/pages/keyboard.rs:305
 msgid "Right Alt"
 msgstr ""
 
-#: src/pages/keyboard.rs:310
+#: src/pages/keyboard.rs:306
 msgid "Menu"
 msgstr ""
 
-#: src/pages/keyboard.rs:311
+#: src/pages/keyboard.rs:307
 msgid "Right Ctrl"
 msgstr ""
 
-#: src/pages/keyboard.rs:312
+#: src/pages/keyboard.rs:308
 msgid "Right Super"
 msgstr ""
 
-#: src/pages/keyboard.rs:313
+#: src/pages/keyboard.rs:309
 msgid "Caps Lock"
 msgstr ""
 
-#: src/pages/keyboard.rs:314
+#: src/pages/keyboard.rs:310
 msgid "Print Screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:334
+#: src/pages/keyboard.rs:330
 msgid "Compose key"
 msgstr ""
 
-#: src/pages/keyboard.rs:335
+#: src/pages/keyboard.rs:331
 msgid "Press it, then two keys, for a character such as é"
 msgstr ""
 
-#: src/pages/keyboard.rs:363
+#: src/pages/keyboard.rs:359
 msgid "Repeats per second"
 msgstr ""
 
-#: src/pages/keyboard.rs:383
+#: src/pages/keyboard.rs:379
 msgid "Login screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:386
+#: src/pages/keyboard.rs:382
 msgid "Waiting for the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:387
+#: src/pages/keyboard.rs:383
 msgid "Sent to the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:389
+#: src/pages/keyboard.rs:385
 msgid "Use these layouts and options when you sign in"
 msgstr ""
 
-#: src/pages/keyboard.rs:395
+#: src/pages/keyboard.rs:391
 msgid "System keyboard"
 msgstr ""
 
-#: src/pages/keyboard.rs:397
+#: src/pages/keyboard.rs:393
 msgid "Apply"
 msgstr ""
 
-#: src/pages/keyboard.rs:403
+#: src/pages/keyboard.rs:399
 msgid "Shortcuts"
 msgstr ""
 
-#: src/pages/keyboard.rs:412
+#: src/pages/keyboard.rs:408
 #, rust-format
 msgid "The shortcuts cannot be read: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:433
+#: src/pages/keyboard.rs:429
 msgid "Press the new shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:532
+#: src/pages/keyboard.rs:528
 msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 msgstr ""
 
-#: src/pages/keyboard.rs:534
+#: src/pages/keyboard.rs:530
 #, rust-format
 msgid "{} is not a shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:536
+#: src/pages/keyboard.rs:532
 #, rust-format
 msgid "{} is used by {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:578
+#: src/pages/keyboard.rs:574
 #, rust-format
 msgid "{} can be reassigned, not removed"
 msgstr ""
 
-#: src/pages/keyboard.rs:694
+#: src/pages/keyboard.rs:690
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""

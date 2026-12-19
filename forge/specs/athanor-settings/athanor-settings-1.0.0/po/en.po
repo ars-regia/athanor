@@ -104,7 +104,7 @@ msgstr "Play"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1303
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:686
+#: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -183,7 +183,7 @@ msgid "Type this code on {device}, then press Enter there."
 msgstr "Type this code on {device}, then press Enter there."
 
 #: ../../../../system/athanor-controls/src/sal/network.rs:120
-#: ../../../../system/athanor-controls/src/sal/network.rs:880
+#: ../../../../system/athanor-controls/src/sal/network.rs:842
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connected"
@@ -216,11 +216,11 @@ msgstr "Wi-Fi"
 msgid "Airplane mode"
 msgstr "Airplane mode"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:438
+#: ../../../../system/athanor-controls/src/sal/network.rs:427
 msgid "Wired: connected"
 msgstr "Wired: connected"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:439
+#: ../../../../system/athanor-controls/src/sal/network.rs:428
 msgid "Wired: not connected"
 msgstr "Wired: not connected"
 
@@ -277,7 +277,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr "power;battery;charge;energy;profile;suspend;sleep;blank;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:679
+#: src/pages/keyboard.rs:675
 msgid "Keyboard"
 msgstr "Keyboard"
 
@@ -504,76 +504,76 @@ msgstr "Manufacturer"
 msgid "Model"
 msgstr "Model"
 
-#: src/pages/about.rs:47
+#: src/pages/about.rs:46
 msgid "System integrity"
 msgstr "System integrity"
 
-#: src/pages/about.rs:54
+#: src/pages/about.rs:51
 msgid "Processor"
 msgstr "Processor"
 
-#: src/pages/about.rs:55
+#: src/pages/about.rs:52
 msgid "Memory"
 msgstr "Memory"
 
-#: src/pages/about.rs:61
+#: src/pages/about.rs:58
 msgid "Graphics"
 msgstr "Graphics"
 
-#: src/pages/about.rs:63
+#: src/pages/about.rs:60
 msgid "Disk capacity"
 msgstr "Disk capacity"
 
-#: src/pages/about.rs:64
+#: src/pages/about.rs:61
 msgid "Hardware"
 msgstr "Hardware"
 
-#: src/pages/about.rs:93 src/pages/about.rs:97 src/pages/about.rs:115
-#: src/pages/about.rs:176 src/pages/about.rs:211
+#: src/pages/about.rs:90 src/pages/about.rs:94 src/pages/about.rs:112
+#: src/pages/about.rs:171 src/pages/about.rs:206
 msgid "Not verified"
 msgstr "Not verified"
 
-#: src/pages/about.rs:96 src/pages/about.rs:178
+#: src/pages/about.rs:93 src/pages/about.rs:173
 msgid "Verified"
 msgstr "Verified"
 
-#: src/pages/about.rs:98 src/pages/about.rs:198 src/pages/about.rs:201
+#: src/pages/about.rs:95 src/pages/about.rs:193 src/pages/about.rs:196
 msgid "Not verified yet"
 msgstr "Not verified yet"
 
-#: src/pages/about.rs:100 src/pages/about.rs:219
+#: src/pages/about.rs:97 src/pages/about.rs:212
 msgid "Not verified: installed from media"
 msgstr "Not verified: installed from media"
 
-#: src/pages/about.rs:101
+#: src/pages/about.rs:98
 msgid "Not verified: no signature"
 msgstr "Not verified: no signature"
 
-#: src/pages/about.rs:102
+#: src/pages/about.rs:99
 msgid "Not verified: its key is not in the policy"
 msgstr "Not verified: its key is not in the policy"
 
-#: src/pages/about.rs:103
+#: src/pages/about.rs:100
 msgid "Not verified: fetched under a permissive policy"
 msgstr "Not verified: fetched under a permissive policy"
 
-#: src/pages/about.rs:105
+#: src/pages/about.rs:102
 msgid "Not verified: the image is outside the policy's scope"
 msgstr "Not verified: the image is outside the policy's scope"
 
-#: src/pages/about.rs:107
+#: src/pages/about.rs:104
 msgid "Not verified: the system was changed on this machine"
 msgstr "Not verified: the system was changed on this machine"
 
-#: src/pages/about.rs:109
+#: src/pages/about.rs:106
 msgid "Not verified: waiting for the stable channel to be published"
 msgstr "Not verified: waiting for the stable channel to be published"
 
-#: src/pages/about.rs:112
+#: src/pages/about.rs:109
 msgid "Not verified: this machine does not verify its updates"
 msgstr "Not verified: this machine does not verify its updates"
 
-#: src/pages/about.rs:114 src/pages/about.rs:206
+#: src/pages/about.rs:111 src/pages/about.rs:201
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr "Signed, but pinned to one build: it receives no updates"
 
@@ -653,7 +653,7 @@ msgstr "Bounce keys"
 msgid "Ignore a key pressed again at once"
 msgstr "Ignore a key pressed again at once"
 
-#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:343
+#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:339
 msgid "In milliseconds"
 msgstr "In milliseconds"
 
@@ -694,7 +694,7 @@ msgstr "Cursor size"
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr "Applications follow at once; the pointer the desktop draws changes at the next login"
 
-#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:299
+#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:295
 msgid "Typing"
 msgstr "Typing"
 
@@ -715,7 +715,7 @@ msgstr "Set on the Keyboard page"
 msgid "{} ms"
 msgstr "{} ms"
 
-#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:349
+#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:345
 msgid "Repeat delay"
 msgstr "Repeat delay"
 
@@ -724,7 +724,7 @@ msgstr "Repeat delay"
 msgid "{} per second"
 msgstr "{} per second"
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:369
+#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr "Repeat rate"
 
@@ -808,7 +808,7 @@ msgstr "Top"
 msgid "Auto-hide"
 msgstr "Auto-hide"
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:308
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
 msgid "None"
 msgstr "None"
 
@@ -864,125 +864,125 @@ msgstr "Hot corner"
 msgid "Open the overview from the top corner of the screen"
 msgstr "Open the overview from the top corner of the screen"
 
-#: src/pages/keyboard.rs:243
+#: src/pages/keyboard.rs:239
 msgid "Layouts"
 msgstr "Layouts"
 
-#: src/pages/keyboard.rs:249
+#: src/pages/keyboard.rs:245
 #, rust-format
 msgid "The layouts cannot be listed: {}"
 msgstr "The layouts cannot be listed: {}"
 
-#: src/pages/keyboard.rs:271
+#: src/pages/keyboard.rs:267
 #, rust-format
 msgid "Layout {}"
 msgstr "Layout {}"
 
-#: src/pages/keyboard.rs:279 src/pages/keyboard.rs:440
+#: src/pages/keyboard.rs:275 src/pages/keyboard.rs:436
 msgid "Remove"
 msgstr "Remove"
 
-#: src/pages/keyboard.rs:286
+#: src/pages/keyboard.rs:282
 msgid "Choose a layout"
 msgstr "Choose a layout"
 
-#: src/pages/keyboard.rs:291
+#: src/pages/keyboard.rs:287
 msgid "Add a layout"
 msgstr "Add a layout"
 
-#: src/pages/keyboard.rs:309
+#: src/pages/keyboard.rs:305
 msgid "Right Alt"
 msgstr "Right Alt"
 
-#: src/pages/keyboard.rs:310
+#: src/pages/keyboard.rs:306
 msgid "Menu"
 msgstr "Menu"
 
-#: src/pages/keyboard.rs:311
+#: src/pages/keyboard.rs:307
 msgid "Right Ctrl"
 msgstr "Right Ctrl"
 
-#: src/pages/keyboard.rs:312
+#: src/pages/keyboard.rs:308
 msgid "Right Super"
 msgstr "Right Super"
 
-#: src/pages/keyboard.rs:313
+#: src/pages/keyboard.rs:309
 msgid "Caps Lock"
 msgstr "Caps Lock"
 
-#: src/pages/keyboard.rs:314
+#: src/pages/keyboard.rs:310
 msgid "Print Screen"
 msgstr "Print Screen"
 
-#: src/pages/keyboard.rs:334
+#: src/pages/keyboard.rs:330
 msgid "Compose key"
 msgstr "Compose key"
 
-#: src/pages/keyboard.rs:335
+#: src/pages/keyboard.rs:331
 msgid "Press it, then two keys, for a character such as é"
 msgstr "Press it, then two keys, for a character such as é"
 
-#: src/pages/keyboard.rs:363
+#: src/pages/keyboard.rs:359
 msgid "Repeats per second"
 msgstr "Repeats per second"
 
-#: src/pages/keyboard.rs:383
+#: src/pages/keyboard.rs:379
 msgid "Login screen"
 msgstr "Login screen"
 
-#: src/pages/keyboard.rs:386
+#: src/pages/keyboard.rs:382
 msgid "Waiting for the system"
 msgstr "Waiting for the system"
 
-#: src/pages/keyboard.rs:387
+#: src/pages/keyboard.rs:383
 msgid "Sent to the system"
 msgstr "Sent to the system"
 
-#: src/pages/keyboard.rs:389
+#: src/pages/keyboard.rs:385
 msgid "Use these layouts and options when you sign in"
 msgstr "Use these layouts and options when you sign in"
 
-#: src/pages/keyboard.rs:395
+#: src/pages/keyboard.rs:391
 msgid "System keyboard"
 msgstr "System keyboard"
 
-#: src/pages/keyboard.rs:397
+#: src/pages/keyboard.rs:393
 msgid "Apply"
 msgstr "Apply"
 
-#: src/pages/keyboard.rs:403
+#: src/pages/keyboard.rs:399
 msgid "Shortcuts"
 msgstr "Shortcuts"
 
-#: src/pages/keyboard.rs:412
+#: src/pages/keyboard.rs:408
 #, rust-format
 msgid "The shortcuts cannot be read: {}"
 msgstr "The shortcuts cannot be read: {}"
 
-#: src/pages/keyboard.rs:433
+#: src/pages/keyboard.rs:429
 msgid "Press the new shortcut"
 msgstr "Press the new shortcut"
 
-#: src/pages/keyboard.rs:532
+#: src/pages/keyboard.rs:528
 msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 msgstr "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 
-#: src/pages/keyboard.rs:534
+#: src/pages/keyboard.rs:530
 #, rust-format
 msgid "{} is not a shortcut"
 msgstr "{} is not a shortcut"
 
-#: src/pages/keyboard.rs:536
+#: src/pages/keyboard.rs:532
 #, rust-format
 msgid "{} is used by {}"
 msgstr "{} is used by {}"
 
-#: src/pages/keyboard.rs:578
+#: src/pages/keyboard.rs:574
 #, rust-format
 msgid "{} can be reassigned, not removed"
 msgstr "{} can be reassigned, not removed"
 
-#: src/pages/keyboard.rs:694
+#: src/pages/keyboard.rs:690
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr "The keyboard settings cannot be read: {}"
