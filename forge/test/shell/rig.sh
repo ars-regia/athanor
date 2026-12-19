@@ -1782,8 +1782,8 @@ atspi)
         # 8 interactive widgets under float: workspaces, applications, clock, input source,
         # accessibility, tiling, power, the shield. Under athanor-sulphur the bar runs as its
         # unit, or the compositor closes its surface on the top layer (OS4, C1 task 7), and shows
-        # 7: tiling through athanor_workspace_tiling_v1, and decision 28 of doc_own_stack.md
-        # hides workspaces (#835). bar-<popover>, any bar surface of
+        # the same 8, tiling through athanor_workspace_tiling_v1 and workspaces since the
+        # overview came (doc_overview.md OV33). bar-<popover>, any bar surface of
         # capture_bar's but bar-popups, opens that popover in bar_scene's scene, whose tree the
         # Orca walk of `bar` never reaches; at least the same widgets, and the popover's. The
         # clock's is bar-calendar.
@@ -1797,7 +1797,7 @@ atspi)
         esac
         if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
             require athanor-sulphur build-compositor
-            unit=--unit widgets=7 own=(--own-compositor "$preset" - "${3:-en}")
+            unit=--unit own=(--own-compositor "$preset" - "${3:-en}")
         fi
         opened=()
         if [ -n "$open" ]; then opened=(ATHANOR_BAR_OPEN="$open"); fi
@@ -1812,18 +1812,18 @@ atspi)
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py $unit --client /out/bin/athanor-bar ${scene_args[*]}"
         surface_not_closed atspi "$2" "atspi-$2"
         # The tree must hold all the reference holds, the cosmic-comp bar's, recorded; under
-        # athanor-sulphur the buttons decision 28 hides are exempt under its float preset (`own`).
+        # athanor-sulphur the controls golden_report.py's HIDDEN names are exempt (`own`).
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-$2${3:+-$3}.json" "/out/atspi-$2${3:+-$3}.json" "${own[@]}"
         ;;
     dock)
         # 4 interactive widgets under float: launcher, workspaces, the pinned COSMIC
-        # Settings of the seed, applications. Under athanor-sulphur 3: decision 28 hides
-        # workspaces (#835). The reference, athanor-sal's dock under
+        # Settings of the seed, applications, under both compositors since the overview came
+        # (doc_overview.md OV33). The reference, athanor-sal's dock under
         # cosmic-comp, holds all the GTK dock's held (dock plan task 7); to record it again,
         # copy <out>/atspi-dock[-it].json of a cosmic-comp run into golden/atspi/.
         transcript=atspi-dock${3:+-$3}.json widgets=4 own=()
-        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=3 own=(--own-compositor - visible "${3:-en}"); fi
+        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then own=(--own-compositor - visible "${3:-en}"); fi
         seed_bar "$out/seed-atspi-dock" float top visible light
         atspi_variant "$out/seed-atspi-dock"
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-dock \
@@ -2132,8 +2132,7 @@ orca)
         ;;
     dock)
         # The reference is athanor-sal's dock under athanor-sulphur less Orca's key echoes, which
-        # holds all the GTK dock's transcript held but the button decision 28 hides (dock
-        # plan task 7); cosmic-comp 1.11 does not
+        # holds all the GTK dock's transcript held (dock plan task 7); cosmic-comp 1.11 does not
         # speak the dock's Shift+F10 menu, so the walk runs under athanor-sulphur only.
         if [ -z "$unit" ]; then
             echo "rig.sh orca dock: run it as RIG_COMPOSITOR=athanor rig.sh orca dock" >&2
@@ -2141,15 +2140,15 @@ orca)
         fi
         # orca_dock.py runs the test window and a minimised second app, then starts the dock
         # again. A layer surface takes the keyboard on a click or on Ctrl+Alt+Tab (AX7), not
-        # when it maps, so the walk starts with that key. The dock shows five buttons (Workspaces
-        # is hidden, decision 28, and the reference does not hold it): Tab*7 goes
+        # when it maps, so the walk starts with that key. The dock shows six buttons, Workspaces
+        # among them since the overview came (doc_overview.md OV33): Tab*9 goes
         # round to the test window, whose menu Shift+F10 opens, the arrows walk, and Escape
         # closes, and orca_dock.py fails the walk unless the first button Orca says after Escape
         # is the one whose menu closed (AX7). KP_Enter, "where am I", is Orca's own command,
         # which reaches Orca through the keyboard monitor; orca_dock.py fails the walk when Orca
         # does not answer.
         seed_bar "$out/seed-orca-dock" float top visible light
-        walk=(ctrl+alt+Tab Tab*7 KP_Enter shift+F10 Down*4 Escape)
+        walk=(ctrl+alt+Tab Tab*9 KP_Enter shift+F10 Down*4 Escape)
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-dock \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_dock.py athanor-dock /out/$transcript ${walk[*]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-dock -- \
@@ -2158,10 +2157,8 @@ orca)
         ;;
     bar)
         # Eight modules under float, one button each: Workspaces, Applications, Clock, Input
-        # source, Accessibility, Tiling, Power, the Shield (as `atspi bar`; under athanor-sulphur
-        # decision 28 hides Workspaces, exempt through `own`). Under cosmic-comp the seven Tabs go
-        # from the first to the eighth. Under athanor-sulphur Ctrl+Alt+Tab reaches Applications and
-        # the seven Tabs go round the seven buttons left, Input source among them.
+        # source, Accessibility, Tiling, Power, the Shield (as `atspi bar`). The seven Tabs go
+        # from the first to the eighth; under athanor-sulphur Ctrl+Alt+Tab reaches the first.
         stage_greeter_icons
         seed_bar "$out/seed-orca-bar" float top visible light
         walk=(Tab*7)
@@ -2209,8 +2206,8 @@ orca)
         bar-running) walk=(Tab*3 shift+F10 Down*4 Escape) ;;
         *) echo "rig.sh orca: $2 has no walk; name its keys here" >&2; exit 2 ;;
         esac
-        # No exemption of decision 28: a popover's walk, and bar-running's, which starts on the
-        # launcher, reach none of the buttons it hides, and orca_compare refuses an exemption
+        # No exemption of golden_report.py's HIDDEN: a popover's walk, and bar-running's, which
+        # starts on the launcher, reach no bar button, and orca_compare refuses an exemption
         # that names no utterance of the reference.
         if [ -n "$unit" ]; then walk=(ctrl+alt+Tab "${walk[@]}"); fi
         opened=()

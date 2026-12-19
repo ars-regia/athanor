@@ -415,7 +415,6 @@ impl Bar {
         states: &[State],
         out: &mut Out,
     ) -> bool {
-        let own = self.client.as_ref().map(|client| client.own_compositor());
         let opener = match module {
             Module::Launcher => Some(Opener::Launcher),
             Module::AppLibrary => Some(Opener::AppLibrary),
@@ -423,9 +422,8 @@ impl Bar {
             _ => None,
         };
         if let Some(opener) = opener {
-            // Without the compositor client (SH1), and for an opener hidden under the own
-            // compositor (doc_own_stack.md, decision 28), no button.
-            if !own.is_some_and(|own| opener.shown(own)) {
+            // Without the compositor client (SH1), no button.
+            if self.client.is_none() {
                 return false;
             }
             let (icon, name) = entries::opener(opener);

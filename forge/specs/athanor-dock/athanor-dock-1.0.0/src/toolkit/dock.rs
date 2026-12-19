@@ -423,12 +423,8 @@ impl Dock {
     ) -> (WidgetId, Row) {
         let anchor = placement.anchor;
         let island = ui.island(Ui::ROOT, anchor.vertical(), edge::margin(anchor));
-        let own = self.client.as_ref().is_some_and(|client| client.own_compositor());
         let opener =
             |dock: &mut Dock, ui: &mut Ui, acts: &mut Vec<(WidgetId, Act)>, opener: Opener| {
-                if !opener.shown(own) {
-                    return;
-                }
                 let (icon, name) = entries::opener(opener);
                 let button = dock.icons.button(ui, island, icon, size, scale, &name, None);
                 acts.push((button, opener));

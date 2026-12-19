@@ -39,18 +39,15 @@ EXCLUDED = ("greeter",)
 CLOSED = "not granted them was closed"
 
 # doc_own_stack.md, decision 28: the controls the shell hides under the own compositor until their
-# replacement comes, each with the cause its entries name and the issue that tracks its return.
-HIDDEN = {
-    "bar-workspaces": ("decision 28 hides the bar's workspaces module", 835),
-    "dock-workspaces": ("decision 28 hides the dock's workspaces button", 835),
-}
+# replacement comes, each with the cause its entries name and the issue that tracks its return
+# (`"bar-workspaces": ("<cause>", <issue>)`, a control of drawn()). None is hidden since the
+# bar's workspaces module and the dock's workspaces button came back with the overview
+# (doc_overview.md OV33, #835).
+HIDDEN = {}
 # The accessible name of each control of HIDDEN that a screen reader's references hold, by
-# language: atspi_compare.py and orca_compare.py exempt it under the own compositor (decision 28
-# item 3).
-NAMES = {
-    "bar-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
-    "dock-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
-}
+# language (`{"en": ..., "it": ...}`): atspi_compare.py and orca_compare.py exempt it under the
+# own compositor (decision 28 item 3).
+NAMES = {}
 # rig.sh capture_bar: the bar surfaces that run the bar preset; every other one runs float. The
 # bar surfaces run the bar alone, the dock surface the dock alone.
 BAR_PRESET_SURFACES = ("bar", "bar-shield")
@@ -84,8 +81,8 @@ def differs(result):
 
 
 def drawn(preset, dock):
-    """The controls of HIDDEN that a bar running `preset` (None: no bar) and a dock set to `dock`
-    draw under cosmic-comp, by the presets of doc_bar.md BR7 (workspaces under float and
+    """The controls HIDDEN may name that a bar running `preset` (None: no bar) and a dock set to
+    `dock` draw under cosmic-comp, by the presets of doc_bar.md BR7 (workspaces under float and
     minimal) and the dock setting of doc_shell.md SH7 (its buttons only on a visible dock)."""
     controls = set()
     if preset in ("float", "minimal"):
@@ -108,7 +105,7 @@ def hidden(surface, case):
         preset, dock = None, "visible"
     else:
         return set()
-    return drawn(preset, dock)
+    return drawn(preset, dock) & HIDDEN.keys()
 
 
 def exemptions(preset, dock, lang):
