@@ -48,8 +48,9 @@ pub trait Link {
     fn heads(&self) -> Vec<Head>;
     /// Applies `configuration`, whole or not at all.
     fn apply(&mut self, configuration: &Configuration) -> Result<Outcome, String>;
-    /// Reads the compositor's events; whether the heads changed.
-    fn dispatch(&mut self) -> bool;
+    /// Reads the compositor's events; whether the heads changed, or why they can no longer be
+    /// read.
+    fn dispatch(&mut self) -> Result<bool, String>;
 }
 
 impl Link for Outputs {
@@ -61,11 +62,8 @@ impl Link for Outputs {
         Outputs::apply(self, configuration).map_err(|error| error.to_string())
     }
 
-    fn dispatch(&mut self) -> bool {
-        Outputs::dispatch(self).unwrap_or_else(|error| {
-            tracing::warn!(%error, "the outputs are no longer followed");
-            false
-        })
+    fn dispatch(&mut self) -> Result<bool, String> {
+        Outputs::dispatch(self).map_err(|error| error.to_string())
     }
 }
 
@@ -117,24 +115,32 @@ impl Model {
         // shortcut: glib 0.22 has no unix fd source without the glib-unix crate, so the events
         // are read twice a second; watch `Outputs::fd` once a page needs them sooner.
         glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-            let Some(model) = model.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            model.poll();
-            glib::ControlFlow::Continue
+            match model.upgrade() {
+                Some(model) if model.poll() => glib::ControlFlow::Continue,
+                _ => glib::ControlFlow::Break,
+            }
         });
         *self.link.borrow_mut() = Some(Box::new(outputs));
     }
 
-    /// Reads the compositor's events.
-    pub fn poll(&self) {
-        let changed = self
-            .link
-            .borrow_mut()
-            .as_mut()
-            .is_some_and(|link| link.dispatch());
-        if changed {
-            self.generation.set(self.generation.get().wrapping_add(1));
+    /// Reads the compositor's events; whether they can still be read. A connection that fails
+    /// is logged once and dropped: the heads are none until the next reader connects again.
+    pub fn poll(&self) -> bool {
+        let read = self.link.borrow_mut().as_mut().map(|link| link.dispatch());
+        match read {
+            Some(Ok(false)) => true,
+            Some(Ok(true)) => {
+                self.generation.set(self.generation.get().wrapping_add(1));
+                true
+            }
+            Some(Err(error)) => {
+                tracing::warn!(%error, "the outputs are no longer followed: connecting again");
+                *self.link.borrow_mut() = None;
+                self.lazy.set(true);
+                self.generation.set(self.generation.get().wrapping_add(1));
+                false
+            }
+            None => false,
         }
     }
 
@@ -775,6 +781,17 @@ fn asks_to_keep(previous: &Configuration, next: &Configuration) -> bool {
     })
 }
 
+/// The right edge of the enabled heads, in logical pixels: 0 with none.
+fn right_of_enabled(heads: &[Head]) -> i32 {
+    heads
+        .iter()
+        .filter(|head| head.enabled)
+        .filter_map(|head| rect(head, String::new()))
+        .map(|area| area.x.saturating_add(area.width))
+        .max()
+        .unwrap_or(0)
+}
+
 /// The words of the arrangement's descriptions (SL7).
 fn arrangement_text() -> ArrangementText {
     ArrangementText {
@@ -942,8 +959,14 @@ impl Page for Displays {
             }
             Control::Enable(name) => {
                 let on = ui.is_active(id);
+                let right = right_of_enabled(&self.drawn);
                 let next = self.changed(&name, |config, head| {
                     config.enabled = on;
+                    if on && !head.enabled {
+                        // A disabled head reports no position: placed where it overlaps
+                        // nothing, right of the enabled heads, as Sulphur places a new output.
+                        (config.x, config.y) = (right, 0);
+                    }
                     if on && config.mode.is_none() {
                         config.mode = head
                             .modes
@@ -1108,6 +1131,8 @@ mod tests {
         /// Applies that are refused before anything is sent, as the client refuses one naming a
         /// head no longer plugged in.
         refusals: usize,
+        /// The connection's next read fails so.
+        broken: Option<String>,
         /// A file that must exist when a configuration is sent, and whether it did each time.
         watched: Option<(PathBuf, Vec<bool>)>,
     }
@@ -1152,8 +1177,11 @@ mod tests {
             Ok(answer)
         }
 
-        fn dispatch(&mut self) -> bool {
-            false
+        fn dispatch(&mut self) -> Result<bool, String> {
+            match self.0.borrow_mut().broken.take() {
+                Some(error) => Err(error),
+                None => Ok(false),
+            }
         }
     }
 
@@ -1182,15 +1210,21 @@ mod tests {
         dir
     }
 
-    /// The button labelled `label`.
-    fn button(ui: &Ui, label: &str) -> Option<WidgetId> {
+    /// Every widget, level by level from the root.
+    fn widgets(ui: &Ui) -> Vec<WidgetId> {
         let mut all = vec![Ui::ROOT];
         let mut at = 0;
         while let Some(&id) = all.get(at) {
             all.extend(&ui.widget(id).children);
             at += 1;
         }
-        all.into_iter()
+        all
+    }
+
+    /// The button labelled `label`.
+    fn button(ui: &Ui, label: &str) -> Option<WidgetId> {
+        widgets(ui)
+            .into_iter()
             .find(|&id| matches!(&ui.widget(id).kind, Kind::Button(text) if text == label))
     }
 
@@ -1538,6 +1572,46 @@ mod tests {
         );
         let said = "The previous settings could not be restored: eDP-1 is not a head";
         assert!(rig.harness.labels().contains(&said.to_owned()));
+    }
+
+    /// A head enabled from off is placed right of the enabled ones, not at the origin they
+    /// cover; a connection that fails is dropped once, and the model asks to connect again.
+    #[test]
+    fn an_enabled_head_goes_right_of_the_others() {
+        let mut off = head("HDMI-A-1", 0);
+        off.enabled = false;
+        off.current = None;
+        let mut panel = head("eDP-1", 0);
+        panel.scale = 1.25;
+        let mut rig = rig("enable-placed", vec![panel, off], false);
+        let switch = widgets(&rig.harness.ui)
+            .into_iter()
+            .filter(|&id| {
+                matches!(&rig.harness.ui.widget(id).kind,
+                    Kind::Switch { label, .. } if label == "Use this display")
+            })
+            .nth(1)
+            .expect("the second output's switch");
+        let event = rig
+            .harness
+            .ui
+            .set_active(switch, true)
+            .expect("the switch changed");
+        rig.harness.event(&mut rig.page, &event);
+        let sent = rig.last_sent();
+        let hdmi = sent
+            .heads
+            .iter()
+            .find(|head| head.name == "HDMI-A-1")
+            .expect("named");
+        assert!(hdmi.enabled);
+        assert_eq!((hdmi.x, hdmi.y), (1536, 0), "right of 1920 px at 125 %");
+
+        let model = rig.page.model.clone();
+        rig.fake.borrow_mut().broken = Some("the compositor went".into());
+        assert!(!model.poll(), "the timer stops");
+        assert!(model.lazy.get(), "the next reader connects again");
+        assert!(!model.poll(), "nothing left to read");
     }
 
     #[test]

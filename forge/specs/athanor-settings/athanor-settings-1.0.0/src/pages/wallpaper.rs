@@ -512,8 +512,8 @@ mod tests {
             Ok(Outcome::Failed)
         }
 
-        fn dispatch(&mut self) -> bool {
-            false
+        fn dispatch(&mut self) -> Result<bool, String> {
+            Ok(false)
         }
     }
 
