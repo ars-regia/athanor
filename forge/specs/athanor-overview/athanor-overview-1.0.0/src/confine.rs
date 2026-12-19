@@ -12,8 +12,11 @@
 //! - write beneath dconf's runtime directory alone, `$XDG_RUNTIME_DIR/dconf`, which the unit
 //!   makes and whose shared-memory flag dconf's client opens for writing to learn of a change,
 //!   granted only when it passes `dirs::private_dir` (not a link, a directory of the user, mode
-//!   0700), by the descriptor that check opened. The crash-loop record of the unit's runtime
-//!   directory is written before the ruleset and by `--record-exit`, never under it;
+//!   0700), by the descriptor that check opened;
+//! - write beneath `capture` in the unit's runtime directory, where the compositor client makes
+//!   the unlinked `wl_shm` files of the captures (OV6), checked as dconf's is. The crash-loop
+//!   record beside it in the unit's runtime directory is written before the ruleset and by
+//!   `--record-exit`, never under it;
 //! - no TCP.
 //!
 //! Nothing beneath `/proc`, as for the on-screen display (maintainer decision, 2026-11-07).
@@ -27,24 +30,44 @@ use std::path::{Path, PathBuf};
 use athanor_unit::dirs::{self, Checked, Dirs};
 use athanor_unit::sandbox;
 
-/// What the overview reads and the directory it writes, held open.
+/// What the overview reads and the directories it writes, held open.
 #[derive(Debug)]
 pub struct Grants {
     /// The paths read beneath.
     pub read: Vec<PathBuf>,
     /// The directories written beneath, each opened by the check it passed.
     pub write: Vec<Checked>,
+    /// The directory of the captures' buffers, when it is granted.
+    pub capture: Option<PathBuf>,
 }
 
-/// The overview's grants: dconf's runtime directory, when it passes `dirs::private_dir`, which
-/// creates it if missing; one that fails is not granted, and says so.
+/// The name of the captures' directory in the unit's runtime directory.
+pub const CAPTURE: &str = "capture";
+
+/// The overview's grants: dconf's runtime directory and the captures' directory, each when it
+/// passes `dirs::private_dir`, which creates it if missing; one that fails is not granted, and
+/// says so. Without the captures' directory every capture fails, and the overview draws its
+/// windows schematically.
 pub fn overview(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     let mut write = Vec::new();
     match dirs::private_dir(&dirs.runtime, "dconf") {
         Ok(dconf) => write.push(dconf),
         Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
     }
-    Grants::new(write, var)
+    let capture = match dirs::private_dir(&dirs.unit_runtime, CAPTURE) {
+        Ok(capture) => {
+            write.push(capture);
+            Some(dirs.unit_runtime.join(CAPTURE))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the captures' directory is not granted");
+            None
+        }
+    };
+    Grants {
+        capture,
+        ..Grants::new(write, var)
+    }
 }
 
 /// `name` as an absolute path, or `None`.
@@ -85,7 +108,11 @@ impl Grants {
         }
         read.retain(|p| !p.starts_with("/usr") || p == Path::new("/usr"));
         read.dedup();
-        Grants { read, write }
+        Grants {
+            read,
+            write,
+            capture: None,
+        }
     }
 
     /// Restricts the calling thread and those it starts afterwards, and denies TCP. The caller
@@ -156,9 +183,14 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("athanor-overview-run-{}", std::process::id()));
         std::fs::remove_dir_all(&base).ok();
-        for dir in ["runtime", "elsewhere"] {
+        for dir in ["runtime/athanor-overview", "elsewhere"] {
             std::fs::create_dir_all(base.join(dir)).expect("mkdir");
         }
+        std::fs::set_permissions(
+            base.join("runtime/athanor-overview"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .expect("chmod");
         let dirs = |runtime: &str| Dirs {
             unit_runtime: base.join(runtime).join("athanor-overview"),
             failures: base.join(runtime).join("athanor-overview/failures"),
@@ -166,12 +198,19 @@ mod tests {
             cache: base.join("cache"),
             runtime: base.join(runtime),
         };
-        let fresh = overview(&dirs("runtime"), env(&[])).write.len();
+        let granted = overview(&dirs("runtime"), env(&[]));
+        let fresh = granted.write.len();
+        let capture = granted.capture.clone();
         std::fs::create_dir_all(base.join("linked")).expect("mkdir");
         std::os::unix::fs::symlink(base.join("elsewhere"), base.join("linked/dconf"))
             .expect("link");
         let linked = overview(&dirs("linked"), env(&[])).write.len();
         std::fs::remove_dir_all(&base).ok();
-        assert_eq!((fresh, linked), (1, 0), "created private, then a link");
+        assert_eq!((fresh, linked), (2, 0), "created private, then a link");
+        assert_eq!(
+            capture,
+            Some(base.join("runtime/athanor-overview/capture")),
+            "in the unit's runtime directory"
+        );
     }
 }

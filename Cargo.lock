@@ -685,9 +685,15 @@ dependencies = [
 name = "athanor-overview"
 version = "1.0.0"
 dependencies = [
+ "athanor-apps",
+ "athanor-i18n",
  "athanor-layout",
+ "athanor-sal",
+ "athanor-style",
  "athanor-sulphur-client",
  "athanor-unit",
+ "futures-util",
+ "gio",
  "glib",
  "tokio",
  "tracing",

@@ -1,18 +1,25 @@
 //! athanor-overview, the workspace overview of doc_overview.md (OV1 to OV19, as section 9
 //! amends them): what runs without a display, so it is tested without one (OV2, OV18). The
-//! model of the windows and workspaces of each output, the placement of the window cards, the
-//! keyboard's navigation, the workspace indicator's timer, the hot corner's input rule and the
-//! shown or hidden state are pure; the bus and the confinement are beside them. No surface yet:
-//! Sal's surfaces come with the next step of #1587.
+//! model of the windows and workspaces of each output, the placement of the strip and of the
+//! window cards, the keyboard's navigation, the drops and the menus, the thumbnails' scaling,
+//! the accessible names, the workspace indicator's timer, the hot corner's input rule and the
+//! shown or hidden state are pure; the bus and the confinement are beside them. The binary
+//! draws the surfaces with Sal (OV30), and this library names no toolkit type.
 
+pub mod a11y;
 pub mod bus;
 pub mod confine;
+pub mod drag;
 pub mod hot_corner;
+pub mod i18n;
 pub mod indicator;
+pub mod layout;
+pub mod menu;
 pub mod model;
 pub mod navigate;
 pub mod place;
 pub mod state;
+pub mod thumbnail;
 
 use athanor_unit::text;
 

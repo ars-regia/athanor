@@ -692,6 +692,7 @@ pub fn paint<C: Canvas>(
             | Kind::Row
             | Kind::Inline { .. }
             | Kind::CenterBox
+            | Kind::Fixed { .. }
             | Kind::Group(_)
             | Kind::Alert(_)
             | Kind::Menu

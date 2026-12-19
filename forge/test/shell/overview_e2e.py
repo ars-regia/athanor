@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-"""overview_e2e.py - athanor-overview under athanor-sulphur (doc_overview.md OV19 step 1 under
-section 9; #1587, PR 2). Run by `rig.sh overview-e2e` as RIG_HOLD of a scene under
+"""overview_e2e.py - athanor-overview under athanor-sulphur (doc_overview.md OV19 steps 1 to 4
+under section 9; #1587). Run by `rig.sh overview-e2e` as RIG_HOLD of a scene under
 RIG_COMPOSITOR=athanor whose client is one test window (cc_window.py).
 
 The overview runs as athanor-overview.service from /usr/bin/athanor-overview (in-unit.sh), so the
@@ -11,8 +11,8 @@ with gdbus. Each expectation is printed; the script exits 1 if one fails.
   with no protocol error (OV3, OV32).
 - Before a fake logind owns org.freedesktop.login1 every call is AccessDenied: a failed read of
   the lock state counts as locked. With LockedHint false Show, Toggle and ShowApplication are
-  answered NotSupported until the surfaces come (decision D1), and a malformed app id
-  InvalidArgs (D5). With LockedHint true every call is AccessDenied, and the refusal is logged
+  answered, and its trace opens the overview's layer surfaces and the hot corner's (OV4, OV14);
+  a malformed app id is InvalidArgs (D5). With LockedHint true every call is AccessDenied, and the refusal is logged
   at info (OV10, D4).
 - A second athanor-overview exits non-zero, since the name is taken, and the first keeps it.
 - No libvulkan is mapped into the process (OV30, acceptance item 9).
@@ -67,6 +67,12 @@ GLib.MainLoop().run()
 """
 BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, Some\("athanor_workspace_manager_v1"\)')
 CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
+# libwayland prints a new object as "new id zwlr_layer_surface_v1@21" and wayland-rs without
+# "new id "; either may write "#" for "@".
+SURFACE = re.compile(
+    r'get_layer_surface\((?:new id )?zwlr_layer_surface_v1[@#](\d+), .*"athanor-overview"\)'
+)
+CORNER = re.compile(r'get_layer_surface\(.*"athanor-overview-corner"\)')
 failures = []
 
 
@@ -140,6 +146,16 @@ def until(holds, seconds):
     return holds()
 
 
+def surface_requests(request):
+    """How many times the trace sends `request` to the overview's own layer surface."""
+    trace = text(TRACE)
+    surface = SURFACE.search(trace)
+    if not surface:
+        return 0
+    sent = rf"zwlr_layer_surface_v1[@#]{surface.group(1)}\.{re.escape(request)}"
+    return len(re.findall(sent, trace))
+
+
 def text(path):
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
@@ -195,11 +211,27 @@ def main():
         "the fake logind owns org.freedesktop.login1",
         logind.stdout.readline().strip() == "ready",
     )
-    held, answers = every_call_is("NotSupported", "not built")
+    surfaces = until(lambda: SURFACE.search(text(TRACE)) and CORNER.search(text(TRACE)), 10)
     expect(
-        "unlocked, every call is answered NotSupported until the surfaces come",
-        held,
-        answers,
+        "its trace opens the overview's layer surface and the hot corner's",
+        surfaces,
+        text(TRACE)[-2000:],
+    )
+    # Only the shown state takes the keyboard; hidden and leaving give it back (OV4).
+    for (method, *args), shown in zip(CALLS, (True, False, True)):
+        keyboard = f"set_keyboard_interactivity({1 if shown else 0})"
+        before = surface_requests(keyboard)
+        code, error = call(method, *args)
+        expect(f"unlocked, {method} is answered", code == 0, (code, error))
+        expect(
+            f"{method} {'shows' if shown else 'hides'} the overview's surface",
+            until(lambda: surface_requests(keyboard) > before, 10),
+            text(TRACE)[-2000:],
+        )
+    expect(
+        "showing and hiding raise no protocol error",
+        not re.search(r"wl_display@1\.error\(", text(TRACE)),
+        re.findall(r"wl_display@1\.error\(.*", text(TRACE)),
     )
     code, error = call("ShowApplication", "'../org.example.App'")
     expect(

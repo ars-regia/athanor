@@ -99,6 +99,10 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %config(noreplace) %attr(0600,root,root) /etc/usbguard/rules.d/10-athanor-baseline.conf
 
 %changelog
+* Fri Dec 18 2026 Athanor Forge <forge@athanor.os> - 1.0.0-78
+- Sets the vendor default of org.gnome.desktop.interface enable-hot-corners to false, which the
+  overview's hot corner reads (doc_overview.md OV14, decision 8; #1587).
+
 * Sun Dec 13 2026 Athanor Forge <forge@athanor.os> - 1.0.0-77
 - Ships athanor-flatpak-update-user.timer and its service, enabled for every user by a user
   preset (doc_software.md, SW15, #1646). The service runs athanor-flatpak-update --user, which

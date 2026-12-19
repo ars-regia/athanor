@@ -78,7 +78,8 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
         | Kind::TitleBar
         | Kind::Island { .. }
         | Kind::Inline { .. }
-        | Kind::CenterBox => {
+        | Kind::CenterBox
+        | Kind::Fixed { .. } => {
             Node::new(Role::GenericContainer)
         }
         // GTK's calendar reaches AT-SPI as an unnamed panel, which AccessKit's Group is; a

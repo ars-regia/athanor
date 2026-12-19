@@ -2,6 +2,8 @@
 # SD16). The GNOME keys are the store: a user's own value always wins over these.
 [org.gnome.desktop.interface]
 accent-color='purple'
+# The overview's hot corner is off until the user turns it on (doc_overview.md OV14, decision 8).
+enable-hot-corners=false
 icon-theme='Adwaita'
 
 [org.gnome.desktop.wm.preferences]

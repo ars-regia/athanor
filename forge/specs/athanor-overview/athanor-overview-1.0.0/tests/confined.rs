@@ -1,6 +1,8 @@
 //! The overview's Landlock (doc_overview.md OV16, OV30) under the grants it computes: it reads
 //! the desktop entries, icons and dconf database it is granted and nothing else beneath the
-//! home directory, writes beneath dconf's runtime directory alone, reads nothing beneath
+//! home directory, writes beneath dconf's runtime directory and its captures' directory
+//! alone, where an unlinked capture buffer is made as the compositor client makes one, reads
+//! nothing beneath
 //! `/proc` (maintainer decision, 2026-11-07), and reaches no TCP socket while Unix sockets
 //! still work.
 //!
@@ -30,7 +32,7 @@ fn the_confined_overview_reads_and_writes_only_its_grants() {
         "home/.icons/hicolor",
         "home/.local/share/applications",
         "home/.local/share/other",
-        "runtime",
+        "runtime/athanor-overview",
     ] {
         fs::create_dir_all(base.join(dir)).expect("mkdir");
     }
@@ -46,7 +48,9 @@ fn the_confined_overview_reads_and_writes_only_its_grants() {
     ] {
         fs::write(base.join(file), text).expect("write");
     }
-    fs::set_permissions(base.join("runtime"), fs::Permissions::from_mode(0o700)).expect("chmod");
+    for dir in ["runtime", "runtime/athanor-overview"] {
+        fs::set_permissions(base.join(dir), fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
     let out = Command::new(std::env::current_exe().expect("exe"))
         .args(["child", "--exact", "--nocapture", "--test-threads=1"])
         .env(CHILD, &base)
@@ -62,12 +66,13 @@ fn the_confined_overview_reads_and_writes_only_its_grants() {
         base.join("runtime/dconf/user").is_file(),
         base.join("home/x").exists(),
         base.join("runtime/stray").exists(),
+        base.join("runtime/athanor-overview/stray").exists(),
     );
     // Teardown: a directory already gone is fine.
     fs::remove_dir_all(&base).ok();
     assert_eq!(
         result,
-        (true, true, false, false),
+        (true, true, false, false, false),
         "child: {}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
@@ -83,7 +88,8 @@ fn child() {
     let home = base.join("home");
     let dirs = Dirs::from_vars("athanor-overview", |name| std::env::var_os(name)).expect("dirs");
     let grants = confine::overview(&dirs, |name| std::env::var_os(name));
-    assert_eq!(grants.write.len(), 1, "dconf's alone: {grants:?}");
+    assert_eq!(grants.write.len(), 2, "dconf's and the captures': {grants:?}");
+    let capture = grants.capture.clone().expect("the captures' directory");
     // Bound before the ruleset: only the connection is refused after it.
     let tcp = TcpListener::bind("127.0.0.1:0").expect("bind before the ruleset");
     let port = tcp.local_addr().expect("address").port();
@@ -97,6 +103,16 @@ fn child() {
         fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     }
     fs::write(dirs.runtime.join("dconf/user"), b"x").expect("dconf's flag");
+    // A capture buffer, as the compositor client's `shm_file` makes it: created, unlinked, sized.
+    let buffer = capture.join("capture-test");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&buffer)
+        .expect("a capture buffer");
+    fs::remove_file(&buffer).expect("unlinked");
+    file.set_len(4096).expect("sized");
 
     let refused = |path: &Path, error: std::io::Error| {
         assert_eq!(
@@ -122,6 +138,8 @@ fn child() {
     for path in [
         home.join("x"),
         dirs.runtime.join("stray"),
+        // Beside the captures', where the crash-loop record lives.
+        dirs.unit_runtime.join("stray"),
         // The temporary directory, outside the base the test made in it.
         std::env::temp_dir().join(format!("athanor-overview-stray-{}", std::process::id())),
     ] {
