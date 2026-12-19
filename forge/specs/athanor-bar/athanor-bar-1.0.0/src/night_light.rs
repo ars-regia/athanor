@@ -18,11 +18,20 @@ use crate::clock::Clock;
 /// The GSettings schema of night light (SD3).
 pub const SCHEMA: &str = "org.athanor.desktop.night-light";
 
-/// The temperature to send for `setting` at `now`, or `None` while it is the one `last` holds.
-/// `last` takes the temperature returned. A setting outside the schema's range is clamped by
+/// Sends the temperature for `setting` at `now` through `send`, unless it is the one `last`
+/// holds; `Ok(true)` when it sent. A setting outside the schema's range is clamped by
 /// `night_light::shown_at` and logged here, since the compositor ends a connection that sends
 /// one outside 2500 to 6500 K.
-pub fn step(setting: &Setting, now: Now, last: &mut Option<u32>) -> Option<u32> {
+///
+/// # Errors
+///
+/// What `send` returns.
+pub fn deliver<E>(
+    setting: &Setting,
+    now: Now,
+    last: &mut Option<u32>,
+    send: impl FnOnce(u32) -> Result<(), E>,
+) -> Result<bool, E> {
     if !(night_light::WARMEST..=night_light::NEUTRAL).contains(&setting.temperature) {
         tracing::warn!(
             kelvin = setting.temperature,
@@ -31,10 +40,12 @@ pub fn step(setting: &Setting, now: Now, last: &mut Option<u32>) -> Option<u32> 
     }
     let kelvin = night_light::shown_at(setting, now);
     if *last == Some(kelvin) {
-        return None;
+        return Ok(false);
     }
+    // Remembered only once the compositor took it, so a refused value is tried again.
+    send(kelvin)?;
     *last = Some(kelvin);
-    Some(kelvin)
+    Ok(true)
 }
 
 /// The setting the keys hold now.
@@ -65,6 +76,8 @@ struct Shared {
     last: Cell<Option<u32>>,
     /// The clock could not be read at the last run: logged once, not every second.
     failed: Cell<bool>,
+    /// The last send was refused: logged once, not every second.
+    refused: Cell<bool>,
 }
 
 impl Shared {
@@ -81,14 +94,23 @@ impl Shared {
                 return;
             }
         };
-        let mut last = self.last.get();
-        let sent = step(&read(settings), now(&time), &mut last);
-        self.last.set(last);
-        let (Some(kelvin), Some(client)) = (sent, self.client.upgrade()) else {
+        let Some(client) = self.client.upgrade() else {
             return;
         };
-        if let Err(err) = client.set_night_light(kelvin) {
-            tracing::info!(error = %err, kelvin, "night light cannot reach the compositor");
+        let mut last = self.last.get();
+        let sent = deliver(&read(settings), now(&time), &mut last, |kelvin| {
+            client.set_night_light(kelvin)
+        });
+        self.last.set(last);
+        match sent {
+            Ok(true) => self.refused.set(false),
+            Ok(false) => {}
+            // Tried again at the next tick, logged once until a send works.
+            Err(err) => {
+                if !self.refused.replace(true) {
+                    tracing::info!(error = %err, "night light cannot reach the compositor");
+                }
+            }
         }
     }
 }
@@ -113,6 +135,7 @@ impl Relay {
             clock: Clock::new(),
             last: Cell::new(None),
             failed: Cell::new(false),
+            refused: Cell::new(false),
         });
         let changed = shared.clone();
         settings.connect_changed(None, move |settings, _| changed.run(settings));
@@ -135,6 +158,28 @@ mod tests {
             enabled,
             ..Setting::default()
         }
+    }
+
+    /// What `deliver` sends, or `None` when it sends nothing.
+    fn step(setting: &Setting, now: Now, last: &mut Option<u32>) -> Option<u32> {
+        let mut sent = None;
+        deliver(setting, now, last, |kelvin| {
+            sent = Some(kelvin);
+            Ok::<(), ()>(())
+        })
+        .ok()?;
+        sent
+    }
+
+    #[test]
+    fn night_light_relay_sends_again_after_a_refused_send() {
+        let on = setting(true);
+        let mut last = None;
+        let refused = deliver(&on, at(21, 0), &mut last, |_| Err("no manager"));
+        assert_eq!(refused, Err("no manager"));
+        assert_eq!(last, None, "a refused value is not remembered");
+        assert_eq!(step(&on, at(21, 1), &mut last), Some(4000), "tried again");
+        assert_eq!(step(&on, at(21, 2), &mut last), None, "then silent");
     }
 
     fn at(hour: u16, minute: u16) -> Now {
