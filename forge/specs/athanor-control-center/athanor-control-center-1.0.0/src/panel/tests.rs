@@ -261,7 +261,7 @@ fn the_tiles_follow_their_models_and_send_the_persons_presses() {
         let mut rig = rig();
         let (rfkill, path) = fake_rfkill(1);
         let mut icons = Icons::new(Theme::default().text);
-        let mut panel = Panel::new(Some(rig.services.clone()), Some(rfkill), false);
+        let mut panel = Panel::new(Some(rig.services.clone()), Some(rfkill), false, false);
         settle(context);
         let mut ui = view(&mut panel, &mut icons);
 
@@ -470,7 +470,7 @@ fn the_media_section_and_the_airplane_tile_need_what_they_show() {
     on_context(|context| {
         let mut rig = rig();
         let mut icons = Icons::new(Theme::default().text);
-        let mut panel = Panel::new(Some(rig.services.clone()), None, false);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
         settle(context);
         let mut ui = view(&mut panel, &mut icons);
         assert!(!says(&ui, "A song"), "no player, no media section");
@@ -480,7 +480,7 @@ fn the_media_section_and_the_airplane_tile_need_what_they_show() {
         );
         // A device that reports no radio is no airplane tile either.
         let (empty, empty_path) = fake_rfkill(0);
-        let mut bare = Panel::new(Some(rig.services.clone()), Some(empty), false);
+        let mut bare = Panel::new(Some(rig.services.clone()), Some(empty), false, false);
         settle(context);
         let bare_ui = view(&mut bare, &mut icons);
         assert!(
@@ -550,7 +550,7 @@ fn the_media_section_and_the_airplane_tile_need_what_they_show() {
 fn without_the_models_only_dark_mode_shows_and_a_page_says_it_is_unavailable() {
     on_context(|_| {
         let mut icons = Icons::new(Theme::default().text);
-        let mut panel = Panel::new(None, None, true);
+        let mut panel = Panel::new(None, None, true, false);
         let mut ui = view(&mut panel, &mut icons);
         let tiles: Vec<&str> = shown(&ui)
             .into_iter()
