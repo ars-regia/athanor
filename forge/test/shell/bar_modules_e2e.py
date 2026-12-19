@@ -68,13 +68,15 @@ def bar_names(bus, pid, seconds=10):
 
 def serves_none(bus, names, path, interface, method, args):
     """Whether no connection in `names` serves `method` at `path`: each answers that it has no
-    such object, interface or method."""
+    such object, interface or method, or, a connection that serves no object at all (zbus's,
+    without an object server), never answers."""
     for name in names:
         try:
             bus.call_sync(name, path, interface, method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
             return False
         except GLib.Error as err:
-            if Gio.DBusError.get_remote_error(err) not in UNSERVED:
+            silent = err.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT)
+            if not silent and Gio.DBusError.get_remote_error(err) not in UNSERVED:
                 return False
     return bool(names)
 
