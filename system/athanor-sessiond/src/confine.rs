@@ -36,10 +36,13 @@ pub fn daemon(
     var: impl Fn(&str) -> Option<OsString>,
     schemas: Option<&Path>,
 ) -> Result<Grants, Box<dyn Error>> {
-    let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    let runtime = absolute("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not an absolute path")?;
-    let config = absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
+    // Its schema and data directories are not read: the environment never widens the grants.
+    let env = sandbox::Env::from_vars(var);
+    let runtime = env
+        .runtime
+        .ok_or("XDG_RUNTIME_DIR is not an absolute path")?;
+    let config = env
+        .config
         .ok_or("neither XDG_CONFIG_HOME nor HOME is an absolute path")?;
 
     let mut write = Vec::new();

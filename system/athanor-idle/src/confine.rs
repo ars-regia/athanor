@@ -31,22 +31,6 @@ pub struct Grants {
     pub write: Vec<dirs::Checked>,
 }
 
-/// `name` as an absolute path, or `None`.
-fn absolute(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
-    var(name).map(PathBuf::from).filter(|p| p.is_absolute())
-}
-
-/// The absolute entries of the colon-separated list `name`.
-fn list(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Vec<PathBuf> {
-    var(name)
-        .map(|value| {
-            std::env::split_paths(&value)
-                .filter(|p| p.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The daemon's directory, `$XDG_RUNTIME_DIR/athanor-idle`, where it keeps `inhibitors.json`
 /// (`dirs::private_dir`, an error when it is not the daemon's), and its grants: that directory
 /// and, when it passes the same check, dconf's.
@@ -74,24 +58,10 @@ impl Grants {
         power_page: Option<&Path>,
         var: impl Fn(&str) -> Option<OsString>,
     ) -> Grants {
-        let home = absolute(&var, "HOME");
-        let config =
-            absolute(&var, "XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
-        let data = absolute(&var, "XDG_DATA_HOME")
-            .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
-        let mut data_dirs = list(&var, "XDG_DATA_DIRS");
-        if data_dirs.is_empty() {
-            data_dirs = vec!["/usr/local/share".into(), "/usr/share".into()];
-        }
-
-        let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
-        read.extend(config.iter().map(|c| c.join("dconf")));
-        read.extend(list(&var, "GSETTINGS_SCHEMA_DIR"));
-        read.extend(
-            data.iter()
-                .chain(&data_dirs)
-                .map(|d| d.join("glib-2.0/schemas")),
-        );
+        let env = sandbox::Env::from_vars(var);
+        let mut read = sandbox::reads(&env.config, &["dconf"]);
+        read.extend(env.schema_dirs.iter().cloned());
+        read.extend(sandbox::reads(env.data_trees(), &["glib-2.0/schemas"]));
         // `<config>/cosmic/com.system76.CosmicIdle/v1`, or the nearest of its two parents.
         if let Some(store) = power_page {
             read.extend(
@@ -102,9 +72,10 @@ impl Grants {
                     .map(Path::to_path_buf),
             );
         }
-        read.retain(|p| !p.starts_with("/usr") || p == Path::new("/usr"));
-        read.dedup();
-        Grants { read, write }
+        Grants {
+            read: sandbox::beside_system(read),
+            write,
+        }
     }
 
     /// Restricts the calling thread and those it starts afterwards. The caller has proved the

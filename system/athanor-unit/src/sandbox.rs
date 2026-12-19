@@ -7,14 +7,90 @@
 //! A program that has no business on the network also calls `deny_tcp` and `deny_abstract_unix_sockets`.
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::os::fd::AsFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::dirs::{Checked, CheckedNode};
 use landlock::{
     Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
     RulesetAttr, RulesetCreatedAttr, Scope, ABI,
 };
+
+/// The directories a confined unit reads its grants from, resolved from its environment as the
+/// XDG base directory specification resolves them. A variable that is unset or not absolute
+/// counts as unset, so a relative value grants nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Env {
+    /// `$HOME`.
+    pub home: Option<PathBuf>,
+    /// `$XDG_CONFIG_HOME`, else `$HOME/.config`.
+    pub config: Option<PathBuf>,
+    /// `$XDG_DATA_HOME`, else `$HOME/.local/share`.
+    pub data: Option<PathBuf>,
+    /// The absolute entries of `$XDG_DATA_DIRS`, else `/usr/local/share` and `/usr/share`.
+    pub data_dirs: Vec<PathBuf>,
+    /// The absolute entries of `$GSETTINGS_SCHEMA_DIR`, which GLib reads besides the data
+    /// directories' `glib-2.0/schemas`.
+    pub schema_dirs: Vec<PathBuf>,
+    /// `$XDG_RUNTIME_DIR`.
+    pub runtime: Option<PathBuf>,
+}
+
+impl Env {
+    /// From the environment as `var` reads it.
+    pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Env {
+        let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let list = |name: &str| -> Vec<PathBuf> {
+            var(name)
+                .map(|value| {
+                    std::env::split_paths(&value)
+                        .filter(|p| p.is_absolute())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let home = absolute("HOME");
+        let config =
+            absolute("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
+        let data =
+            absolute("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+        let mut data_dirs = list("XDG_DATA_DIRS");
+        if data_dirs.is_empty() {
+            data_dirs = vec!["/usr/local/share".into(), "/usr/share".into()];
+        }
+        Env {
+            home,
+            config,
+            data,
+            data_dirs,
+            schema_dirs: list("GSETTINGS_SCHEMA_DIR"),
+            runtime: absolute("XDG_RUNTIME_DIR"),
+        }
+    }
+
+    /// The user's data directory, then each of the data directories.
+    pub fn data_trees(&self) -> impl Iterator<Item = &PathBuf> {
+        self.data.iter().chain(&self.data_dirs)
+    }
+}
+
+/// Each of `subdirs` beneath each of `trees`, tree by tree.
+pub fn reads<'a>(trees: impl IntoIterator<Item = &'a PathBuf>, subdirs: &[&str]) -> Vec<PathBuf> {
+    trees
+        .into_iter()
+        .flat_map(|tree| subdirs.iter().map(move |sub| tree.join(sub)))
+        .collect()
+}
+
+/// `/usr` and `/etc`, then `read` without the paths beneath `/usr`, which `/usr` already
+/// grants, and without a path that repeats the one before it.
+pub fn beside_system(read: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
+    all.extend(read.into_iter().filter(|p| !p.starts_with("/usr")));
+    all.dedup();
+    all
+}
 
 /// Fails unless the calling process has exactly one thread: Landlock confines the calling
 /// thread and those it creates afterwards, not threads that already exist.
@@ -129,6 +205,66 @@ pub fn deny_abstract_unix_sockets() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn the_environment_falls_back_as_xdg_says_and_drops_relative_values() {
+        let found = Env::from_vars(env(&[
+            ("HOME", "/home/u"),
+            ("XDG_DATA_DIRS", "relative"),
+            ("GSETTINGS_SCHEMA_DIR", "/opt/a:rel:/opt/b"),
+            ("XDG_RUNTIME_DIR", "run"),
+        ]));
+        assert_eq!(
+            found,
+            Env {
+                home: Some("/home/u".into()),
+                config: Some("/home/u/.config".into()),
+                data: Some("/home/u/.local/share".into()),
+                data_dirs: vec!["/usr/local/share".into(), "/usr/share".into()],
+                schema_dirs: vec!["/opt/a".into(), "/opt/b".into()],
+                runtime: None,
+            }
+        );
+        let set = Env::from_vars(env(&[
+            ("HOME", "relative"),
+            ("XDG_CONFIG_HOME", "/c"),
+            ("XDG_DATA_HOME", "/d"),
+            ("XDG_DATA_DIRS", "/x:/y"),
+            ("XDG_RUNTIME_DIR", "/run/user/1"),
+        ]));
+        assert_eq!(set.home, None);
+        assert_eq!(
+            (set.config, set.data, set.data_dirs, set.runtime),
+            (
+                Some("/c".into()),
+                Some("/d".into()),
+                vec!["/x".into(), "/y".into()],
+                Some("/run/user/1".into())
+            )
+        );
+        assert_eq!(Env::from_vars(env(&[])).config, None);
+    }
+
+    #[test]
+    fn reads_join_each_subdirectory_tree_by_tree_beside_the_system() {
+        let trees = [PathBuf::from("/a"), PathBuf::from("/usr/share")];
+        let read = beside_system(reads(&trees, &["x", "y"]));
+        let read: Vec<&str> = read.iter().filter_map(|p| p.to_str()).collect();
+        assert_eq!(read, ["/usr", "/etc", "/a/x", "/a/y"]);
+        assert_eq!(
+            beside_system(["/etc", "/o", "/o"].map(PathBuf::from)),
+            ["/usr", "/etc", "/o"].map(PathBuf::from)
+        );
+    }
 
     #[test]
     fn deny_tcp_refuses_tcp_and_keeps_unix_sockets() {
@@ -283,7 +419,10 @@ mod tests {
                 .open(&replace)
                 .expect("an unnamed file");
             denied(std::fs::create_dir(replace.join("sub")), "no directory");
-            denied(std::fs::create_dir(existing.join("sub")), "no directory in a subdirectory");
+            denied(
+                std::fs::create_dir(existing.join("sub")),
+                "no directory in a subdirectory",
+            );
             denied(
                 std::os::unix::fs::symlink("/etc", replace.join("link")),
                 "no link",
