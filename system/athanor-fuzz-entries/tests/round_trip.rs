@@ -37,7 +37,8 @@ fn cosmic_files_round_trip() {
     let root = scratch("cosmic");
     std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
     std::env::set_var("XDG_CONFIG_DIRS", root.join("system"));
-    let component = root.join("config/cosmic/com.system76.CosmicComp/v1");
+    // The compositor's component, where the magnifier writes as well.
+    let component = keyboard::dir().expect("XDG_CONFIG_HOME is set");
 
     let layouts = XkbLayouts {
         layouts: vec![
