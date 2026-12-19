@@ -673,16 +673,33 @@ pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
     offered
 }
 
+/// What [`offered_languages`] found.
+#[derive(Debug)]
+pub struct Languages {
+    /// The languages to offer.
+    pub offered: Vec<Offered>,
+    /// Why `LINGUAS` could not be read, when it exists but is unreadable: every language is then
+    /// partial, and the caller reports it. A `LINGUAS` that is absent is not an error.
+    pub linguas: Option<std::io::Error>,
+}
+
 /// The languages to offer, from `locale -a` and [`shipped_languages`] (doc_languages.md LN4). A
 /// `LINGUAS` that is missing or unreadable leaves every language partial: the list is still
 /// offered. This runs a process: callers keep it off their main loop.
-pub fn offered_languages() -> std::io::Result<Vec<Offered>> {
-    let shipped = shipped_languages().unwrap_or_default();
+pub fn offered_languages() -> std::io::Result<Languages> {
+    let (shipped, linguas) = match shipped_languages() {
+        Ok(shipped) => (shipped, None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
     let output = std::process::Command::new("/usr/bin/locale").arg("-a").output()?;
     if !output.status.success() {
         return Err(std::io::Error::other("locale -a failed"));
     }
-    Ok(offered_from(&String::from_utf8_lossy(&output.stdout), &shipped))
+    Ok(Languages {
+        offered: offered_from(&String::from_utf8_lossy(&output.stdout), &shipped),
+        linguas,
+    })
 }
 
 fn time_text(seconds: i64, format: &str, local: bool) -> Option<String> {

@@ -54,6 +54,7 @@ fn a_missing_linguas_degrades_to_every_language_partial() {
     if std::path::Path::new(athanor_i18n::SHIPPED_LANGUAGES_FILE).exists() {
         return;
     }
-    let offered = athanor_i18n::offered_languages().expect("locale -a runs");
-    assert!(offered.iter().all(|o| !o.complete));
+    let languages = athanor_i18n::offered_languages().expect("locale -a runs");
+    assert!(languages.linguas.is_none(), "an absent LINGUAS is no error");
+    assert!(languages.offered.iter().all(|o| !o.complete));
 }
