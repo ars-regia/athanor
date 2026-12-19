@@ -240,6 +240,13 @@ fn layer(layout: Layout, depth: i32) -> LayerOptions {
     options
 }
 
+/// Lays `ui` out at least `width` wide, the width its surface was configured with, and
+/// returns its height.
+fn laid_out(ui: &mut Ui, width: f32) -> f32 {
+    ui.min_width = width;
+    ui.layout().1
+}
+
 /// The side a popover opens on: towards the inside of the screen.
 fn inside(layout: Layout) -> Side {
     match layout.panel() {
@@ -533,7 +540,10 @@ impl Bar {
                 }
             }
         }
-        let (_, height) = ui.layout();
+        // Laid out across the width the compositor configured, which the surface keeps: a
+        // popover opened in this turn is placed against its button in this layout (#2130).
+        let configured = shell.ui(id).map_or(0.0, |current| current.min_width);
+        let height = laid_out(&mut ui, configured);
         let options = layer(self.layout, height.ceil() as i32);
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the bar surface");
@@ -541,8 +551,6 @@ impl Bar {
         let Some(current) = shell.ui_mut(id) else {
             return;
         };
-        // Across the output the surface keeps the width the compositor configured.
-        ui.min_width = current.min_width;
         // The focus stays on the control of the same action, or on the same running app's
         // button: a rebuild while the user tabs along the bar would send it back to the start.
         let kept = current.focus().zip(self.outs.get(&id)).and_then(|(focused, old)| {
@@ -1424,5 +1432,29 @@ mod tests {
         ];
         assert_eq!(same_act(&old, b, &new), Some(c));
         assert_eq!(same_act(&old, c, &new), None, "a widget with no action keeps none");
+    }
+
+    /// A rebuilt bar is laid out across its configured width before a popover can open from
+    /// it: at its natural width its end group sat beside the centre, and a popover opened in
+    /// the same turn was placed there, left of its button (#2130).
+    #[test]
+    fn a_rebuilt_bar_lays_out_at_its_configured_width() {
+        let bar = || {
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            // The surface's edge, as the bar's look: the line spans the whole width.
+            ui.theme.margin = 0.0;
+            let line = ui.add(Ui::ROOT, Kind::CenterBox);
+            let [_, _, end] =
+                ["Apps", "Clock", "Notifications"].map(|n| ui.add(line, Kind::Button(n.into())));
+            (ui, end)
+        };
+        let right = |ui: &Ui, id| ui.widget(id).rect.x + ui.widget(id).rect.w;
+        let (mut natural, end) = bar();
+        let natural_height = laid_out(&mut natural, 0.0);
+        assert!(right(&natural, end) < 1264.0 - 100.0, "the natural width is narrower");
+        let (mut configured, end) = bar();
+        let height = laid_out(&mut configured, 1264.0);
+        assert!((right(&configured, end) - 1264.0).abs() < 1.0, "the end button at the end");
+        assert_eq!(height, natural_height, "the width leaves the height, the layer's depth");
     }
 }
