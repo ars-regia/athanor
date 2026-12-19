@@ -584,7 +584,7 @@ mod tests {
             assert!(!protected(mods, &[sym]), "{sym:?}: a user may rebind it");
         }
         assert_eq!(OVERVIEW.method, "Toggle");
-        assert!(OVERVIEW.coalesce && !OVERVIEW.while_locked);
+        const { assert!(OVERVIEW.coalesce && !OVERVIEW.while_locked) };
     }
 
     /// A three-finger swipe mostly up shows the overview and mostly down hides it, once it has
