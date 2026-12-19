@@ -12,6 +12,7 @@ pub mod keyboard;
 pub mod keyboard_aids;
 pub mod logind;
 pub mod magnifier;
+pub mod night_light;
 pub mod notices;
 pub mod order;
 pub mod popups;

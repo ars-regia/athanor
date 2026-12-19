@@ -9,6 +9,7 @@ mod center;
 mod i18n;
 mod icons;
 mod media;
+mod night_light;
 mod panel;
 
 use std::cell::RefCell;
@@ -194,10 +195,13 @@ fn main() -> ExitCode {
             None
         }
     };
+    // Night light is the own compositor's colour transform: under another there is no tile.
+    let own = client.as_ref().is_some_and(Client::own_compositor);
     let panel = Panel::new(
         athanor_controls::bridge::services(),
         airplane::open(),
         Appearance::read().dark,
+        own,
     );
     let layout = Source::Live(Paths::for_config_home(&dirs.config));
     // The thread's appearance watch, made before any surface calls `appearance::watch`.

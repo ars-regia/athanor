@@ -250,6 +250,10 @@ msgstr "Lettore multimediale"
 msgid "Dark mode"
 msgstr "Modalità scura"
 
+#: src/panel.rs
+msgid "Night light"
+msgstr "Luce notturna"
+
 #
 #: src/panel.rs:155
 msgid "On"
