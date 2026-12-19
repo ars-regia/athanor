@@ -67,8 +67,7 @@ pub enum Kind {
 
 impl State {
     pub(crate) fn swipe_begin(&mut self, time: InputTime, fingers: u32) {
-        // In the greeter's mode no overview runs, and the swipe reaches the greeter as any does.
-        if fingers == SWIPE_FINGERS && self.greeter.is_none() {
+        if fingers == SWIPE_FINGERS {
             self.gesture = Some(Kind::Overview(Point::from((0.0, 0.0))));
             return;
         }
@@ -105,8 +104,9 @@ impl State {
     pub(crate) fn swipe_end(&mut self, time: InputTime, cancelled: bool) {
         if let Some(Kind::Overview(travel)) = self.gesture {
             self.gesture = None;
-            // `fire` drops it while the session is locked.
-            if let Some(action) = swipe(travel).filter(|_| !cancelled) {
+            // `fire` drops it while the session is locked. In the greeter's mode no overview
+            // runs: the swipe is kept and calls nothing.
+            if let Some(action) = swipe(travel).filter(|_| !cancelled && self.greeter.is_none()) {
                 self.fire(action);
             }
             return;

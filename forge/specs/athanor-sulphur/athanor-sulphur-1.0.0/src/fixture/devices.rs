@@ -38,8 +38,8 @@ pub(super) struct Seen {
     /// Whether the last pinch end said the pinch was cancelled.
     pinch_cancelled: Option<bool>,
     /// The fingers of each swipe begun, and the swipes ended.
-    swipe_fingers: Vec<u32>,
-    swipe_ended: usize,
+    pub(super) swipe_fingers: Vec<u32>,
+    pub(super) swipe_ended: usize,
     /// The tablets and tools announced.
     tablets: usize,
     tools: usize,
