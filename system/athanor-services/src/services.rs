@@ -12,6 +12,19 @@ use crate::{audio, Buses};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
+/// The models of [`Services::detached`], with the ends the test holds.
+#[cfg(feature = "testing")]
+pub struct Detached {
+    /// What the pages are given.
+    pub services: Services,
+    /// Publishes the audio model's state.
+    pub audio: watch::Sender<audio::AudioState>,
+    /// The audio commands the pages send.
+    pub audio_commands: mpsc::UnboundedReceiver<audio::AudioCommand>,
+    /// Publishes the media model's state.
+    pub media: watch::Sender<MediaState>,
+}
+
 /// Each model as its `spawn` returns it: the state it publishes and the queue of commands it
 /// takes. A send fails only when the model has ended.
 #[derive(Clone)]
@@ -74,6 +87,40 @@ impl Services {
             backlight_root,
             password_prompts: Rc::new(RefCell::new(Some(prompts))),
             pairing_requests: Rc::new(RefCell::new(Some(requests))),
+        }
+    }
+
+    /// Models with no bus and no sound server, for the tests of a surface that shows the pages:
+    /// the test publishes the audio and media states, and reads the audio commands the pages
+    /// send. The other models are ended from the start.
+    #[cfg(feature = "testing")]
+    pub fn detached() -> Detached {
+        let (audio, audio_rx) = watch::channel(audio::AudioState::default());
+        let (audio_tx, audio_commands) = mpsc::unbounded_channel();
+        let (media, media_rx) = watch::channel(MediaState::default());
+        let (media_tx, _) = mpsc::unbounded_channel();
+        let (_, battery_rx) = watch::channel(BatteryState::default());
+        let (battery_tx, _) = mpsc::unbounded_channel();
+        let (_, network_rx) = watch::channel(None);
+        let (network_tx, _) = mpsc::unbounded_channel();
+        let (_, bluetooth_rx) = watch::channel(None);
+        let (bluetooth_tx, _) = mpsc::unbounded_channel();
+        let (_, prompts) = mpsc::channel(1);
+        let (_, requests) = mpsc::channel(1);
+        Detached {
+            services: Services {
+                battery: (battery_rx, battery_tx),
+                network: (network_rx, network_tx),
+                bluetooth: (bluetooth_rx, bluetooth_tx),
+                audio: (audio_rx, audio_tx),
+                media: (media_rx, media_tx),
+                backlight_root: PathBuf::from("/nonexistent"),
+                password_prompts: Rc::new(RefCell::new(Some(prompts))),
+                pairing_requests: Rc::new(RefCell::new(Some(requests))),
+            },
+            audio,
+            audio_commands,
+            media,
         }
     }
 

@@ -891,6 +891,30 @@ mod tests {
         assert!(ui.is_visible(rows[1].row));
     }
 
+    /// The person's action on the row of a stream that left reaches no stream: the row waits,
+    /// hidden, for the next one.
+    #[test]
+    fn a_row_freed_by_its_stream_sends_no_command() {
+        let (mut page, mut received) = page();
+        let mut state = AudioState {
+            streams: vec![stream(7, "Music", 60.0, false)],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let row = &page.ids.as_ref().expect("built").streams.rows[0];
+        let (slider, mute) = (row.slider.expect("the slider"), row.mute);
+        state.streams.clear();
+        publish(&page, state);
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(page.ids.as_ref().expect("built").streams.rows[0].index, None);
+        for event in [Event::Changed(slider), Event::Toggled(mute)] {
+            assert!(!page.event(&mut ui, &event), "{event:?} is no one's");
+        }
+        assert!(received.try_recv().is_err(), "no command");
+    }
+
     /// A surface that builds the page again in a new `Ui`, as the bar's popover that grows when
     /// a stream comes, finds the control the keyboard was on by what it does.
     #[test]

@@ -122,3 +122,131 @@ fn media_icons(cx: &mut Cx) -> Option<MediaIcons> {
         next: image(MediaIcons::NEXT)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use athanor_apps::sal::Icons;
+    use athanor_sal::{Kind, Theme};
+    use athanor_services::audio::{AudioState, Device, Stream};
+    use athanor_services::media::{MediaState, Player, Track};
+    use athanor_services::Services;
+
+    use super::*;
+    use crate::ui::bar::keep_focus;
+
+    fn device(name: &str) -> Device {
+        Device {
+            name: name.into(),
+            label: name.to_uppercase(),
+            percent: 40.0,
+            muted: false,
+            balance: None,
+            card: None,
+        }
+    }
+
+    fn playing() -> MediaState {
+        MediaState {
+            players: vec![Player {
+                bus_name: "org.mpris.MediaPlayer2.calmo".into(),
+                identity: "Calmo".into(),
+                track: Some(Track {
+                    title: "Night Drive".into(),
+                    artist: None,
+                }),
+                playing: true,
+                can_next: true,
+                can_previous: true,
+                can_seek: false,
+                position_us: None,
+                length_us: None,
+                art: None,
+            }],
+            current: Some(0),
+            refused: 0,
+            settled: true,
+        }
+    }
+
+    /// The widget of `ui` that assistive technologies call `name`, among the buttons.
+    fn button(ui: &Ui, name: &str) -> Option<WidgetId> {
+        let mut stack = vec![Ui::ROOT];
+        while let Some(id) = stack.pop() {
+            match &ui.widget(id).kind {
+                Kind::Button(label) | Kind::IconButton { label, .. } if label == name => {
+                    return Some(id)
+                }
+                _ => {}
+            }
+            stack.extend(ui.widget(id).children.iter().copied());
+        }
+        None
+    }
+
+    /// A screen reader starts to speak while the person is on the media buttons: its voice is a
+    /// new stream, the popover grows and is built again, and the keyboard stays on the button.
+    #[test]
+    fn a_stream_that_comes_keeps_the_focus_on_the_button_in_the_popover_built_again() {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                let settle = || {
+                    for _ in 0..50 {
+                        while context.iteration(false) {}
+                    }
+                };
+                let models = Services::detached();
+                let state = AudioState {
+                    outputs: vec![device("speakers")],
+                    inputs: vec![device("mic")],
+                    settled: true,
+                    ..AudioState::default()
+                };
+                models.media.send_replace(playing());
+                models.audio.send_replace(state.clone());
+                let mut audio = Audio {
+                    page: Page::new(&models.services),
+                    drawn: None,
+                    kept: None,
+                };
+                settle();
+                let mut icons = Icons::new("Adwaita", Theme::default().text);
+                let theme = Theme::default();
+                let mut cx = Cx {
+                    icons: &mut icons,
+                    theme: &theme,
+                    secondary: theme.text,
+                    rtl: false,
+                    top: true,
+                    scale: 1,
+                    connector: None,
+                };
+                let mut old = audio.open(&mut cx).expect("the popover");
+                old.layout();
+                let next = button(&old, "Next track").expect("the media buttons");
+                old.set_focus(Some(next));
+                assert_eq!(old.focus(), Some(next));
+
+                models.audio.send_replace(AudioState {
+                    streams: vec![Stream {
+                        index: 64,
+                        label: "speech-dispatcher-espeak-ng".into(),
+                        percent: 100.0,
+                        muted: false,
+                    }],
+                    ..state
+                });
+                settle();
+                assert!(audio.changed());
+                assert_eq!(audio.refresh(&mut cx, &mut old), Reply::Reopen, "it grew");
+
+                // What the bar does with the reply (Bar::open_popover).
+                let mut new = audio.open(&mut cx).expect("the popover");
+                let kept = audio.kept_focus();
+                keep_focus(&mut new, Some(&old), kept);
+                let next = button(&new, "Next track").expect("the media buttons");
+                assert_eq!(new.focus(), Some(next));
+            })
+            .expect("a new context is free to own");
+    }
+}

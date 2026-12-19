@@ -1360,7 +1360,7 @@ fn carry(pending: Option<(String, Priority)>, ui: &mut Ui) {
 /// of the control focused in `old`, the popover it replaces: a popover that grows while the
 /// person tabs through it does not send them back to its first control. Without `old`, a
 /// popover opened anew, or without `kept`, the popup focuses its first control as it opens.
-fn keep_focus(ui: &mut Ui, old: Option<&Ui>, kept: Option<WidgetId>) {
+pub(crate) fn keep_focus(ui: &mut Ui, old: Option<&Ui>, kept: Option<WidgetId>) {
     if let (Some(old), Some(kept)) = (old, kept) {
         ui.carry_focus(old, Some(kept));
     }
