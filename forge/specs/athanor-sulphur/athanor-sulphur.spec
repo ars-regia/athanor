@@ -14,6 +14,9 @@ Summary:        Athanor's own Wayland compositor and its session
 License:        GPL-3.0-or-later
 Obsoletes:      athanor-compositor < %{version}-%{release}
 Provides:       athanor-compositor = %{version}-%{release}
+# `--greeter`, the greeter's mode (doc_own_stack.md OS21), which athanor-greeter-session execs:
+# athanor-system-config requires it, since Release does not rise by hand here (forge/AGENTS.md).
+Provides:       athanor-sulphur(greeter-mode)
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config systemd-devel libxkbcommon-devel mesa-libgbm-devel pixman-devel libseat-devel libinput-devel
 # The renderer loads libEGL at run time; the session script calls systemctl, loginctl,
