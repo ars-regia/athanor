@@ -274,6 +274,10 @@ msgstr ""
 msgid "Dark mode"
 msgstr ""
 
+#: src/panel.rs
+msgid "Night light"
+msgstr ""
+
 #: src/panel.rs:155
 msgid "On"
 msgstr ""

@@ -277,3 +277,4 @@ confirmed by the status of ADR-Y.
 | ADR-0156 | 0156 | [Row 5 of the 1.0 plan accepts the documented workstation recovery while the github-release job is refused with HTTP 403](0156-release-row-5-accepts-the-workstation-recovery.md) | accepted | release, process, build |
 | ADR-0157 | 0157 | [athanor-bots is no longer a bypass actor of product-review: every bot merge waits for the maintainer's review](0157-bots-lose-the-review-bypass.md) | accepted | process, security, build |
 | ADR-0158 | 0158 | [The session's agents leave the bar: the trusted prompt hosts the Wi-Fi secret agent and athanor-sessiond the Bluetooth agent, both in 1.0](0158-session-agents-leave-the-bar.md) | accepted | shell, security, network, release |
+| ADR-0159 | 0159 | [Sulphur persists the applied output configuration by monitor identity; Settings keeps the 15-second revert](0159-sulphur-persists-the-output-configuration.md) | accepted | compositor, settings, display |

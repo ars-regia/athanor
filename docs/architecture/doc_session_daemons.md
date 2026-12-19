@@ -509,7 +509,7 @@ Applied with the approval of this document.
 8. **S8. Where `OpenURI` launches.** On the dev VM, the cgroup and Wayland socket of an application started by the portal's `OpenURI` from a `confined` application. Owner of any change: `doc_portal.md`.
 9. **S9. The configuration bus.** On the dev VM with SD22 steps 1 to 3 and the needs of step 8 merged (revision 3, proposed; revision 2 said steps 1 to 7, which ADR-0138 does not all place in 1.0), cosmic-settings-daemon masked for one session: cosmic-comp reloads a changed `xkb_config` and a changed shortcut, and no journal line names `com.system76.CosmicSettingsDaemon`.
 10. **S10. Wallpaper memory.** On the reference laptop, the PSS and time to first frame of `athanor-wallpaper` with a 24-megapixel JPEG on the laptop's panel and a 4K external monitor, against SD20. *Revision 3:* measured with Sal on vello_cpu, its text and accessibility included.
-11. **S11. Output configuration across a restart** (added in revision 3). Whether Sulphur keeps an applied output configuration across a restart of the session, as cosmic-comp keeps `outputs.ron` (`doc_settings.md` SE12). Owner: `doc_own_stack.md`.
+11. **S11. Output configuration across a restart** (added in revision 3). Whether Sulphur keeps an applied output configuration across a restart of the session, as cosmic-comp keeps `outputs.ron` (`doc_settings.md` SE12). Owner: `doc_own_stack.md`. *Answered on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #2076, ADR-0159):* it does, by monitor identity, in `$XDG_STATE_HOME/athanor-sulphur/outputs` (`doc_own_stack.md` OS14).
 
 ## 5. Acceptance criteria
 
