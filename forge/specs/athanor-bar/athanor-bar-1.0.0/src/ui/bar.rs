@@ -876,6 +876,8 @@ impl Bar {
                 .map(|popover| self.closed(popover.open))
                 .is_some();
         let top = self.layout.panel() == PanelEdge::Top;
+        let old = self.popover.as_ref().filter(|_| reopening);
+        let old = old.and_then(|p| shell.ui(p.popup));
         let built = match (
             self.outs.get(&surface),
             self.modules.iter_mut().find(|(m, _)| *m == module),
@@ -890,15 +892,13 @@ impl Bar {
                     scale: out.scale(),
                     connector: out.connector.as_deref(),
                 };
-                drawn.open(&mut cx).map(|ui| (ui, drawn.kept_focus()))
+                open_page(drawn.as_mut(), &mut cx, old)
             }
             _ => None,
         };
         match built {
-            Some((mut ui, kept)) => {
+            Some(mut ui) => {
                 carry(pending, &mut ui);
-                let old = self.popover.as_ref().filter(|_| reopening);
-                keep_focus(&mut ui, old.and_then(|p| shell.ui(p.popup)), kept);
                 self.show_popover(shell, surface, button, ui, Open::Module(module));
             }
             // The bar no longer holds the popover it replaced: its popup closes too, rather
@@ -1356,14 +1356,21 @@ fn carry(pending: Option<(String, Priority)>, ui: &mut Ui) {
     }
 }
 
-/// Gives `ui`, a module's popover built again, the keyboard on `kept`, the module's counterpart
-/// of the control focused in `old`, the popover it replaces: a popover that grows while the
-/// person tabs through it does not send them back to its first control. Without `old`, a
-/// popover opened anew, or without `kept`, the popup focuses its first control as it opens.
-pub(crate) fn keep_focus(ui: &mut Ui, old: Option<&Ui>, kept: Option<WidgetId>) {
-    if let (Some(old), Some(kept)) = (old, kept) {
+/// `module`'s popover, built from its source now, with the keyboard on the module's counterpart
+/// of the control focused in `old`, the module's own popover it replaces: a popover that grows
+/// while the person tabs through it does not send them back to its first control. Without
+/// `old`, a popover opened anew, or without a control the module keeps, the popup focuses its
+/// first control as it opens.
+pub(crate) fn open_page(
+    module: &mut dyn modules::Module,
+    cx: &mut Cx,
+    old: Option<&Ui>,
+) -> Option<Ui> {
+    let mut ui = module.open(cx)?;
+    if let (Some(old), Some(kept)) = (old, module.kept_focus()) {
         ui.carry_focus(old, Some(kept));
     }
+    Some(ui)
 }
 
 #[cfg(test)]
@@ -1391,31 +1398,6 @@ mod tests {
         let mut quiet = Ui::new("Battery", Theme::default(), false);
         carry(None, &mut quiet);
         assert_eq!(quiet.announcement(), None);
-    }
-
-    #[test]
-    fn a_popover_built_again_keeps_the_focus_on_the_control_the_module_names() {
-        let popover = |names: &[&str]| {
-            let mut ui = Ui::new("Sound", Theme::default(), false);
-            let ids: Vec<WidgetId> = names
-                .iter()
-                .map(|n| ui.add(Ui::ROOT, Kind::Button((*n).into())))
-                .collect();
-            (ui, ids)
-        };
-        let (mut old, before) = popover(&["Output volume", "Mute microphone"]);
-        old.set_focus(Some(before[1]));
-        // The new popover has a row more, a stream's, which the module's counterpart skips.
-        let (mut new, after) = popover(&["Output volume", "Mute microphone", "Music volume"]);
-        keep_focus(&mut new, Some(&old), Some(after[1]));
-        assert_eq!(new.focus(), Some(after[1]));
-
-        let (mut fresh, ids) = popover(&["Output volume"]);
-        keep_focus(&mut fresh, None, Some(ids[0]));
-        assert_eq!(fresh.focus(), None, "a popover opened anew: its first control at map");
-        let (mut unnamed, _) = popover(&["Output volume"]);
-        keep_focus(&mut unnamed, Some(&old), None);
-        assert_eq!(unnamed.focus(), None, "nothing kept: its first control at map");
     }
 
     #[test]

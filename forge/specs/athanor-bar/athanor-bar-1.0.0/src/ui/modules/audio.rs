@@ -132,7 +132,7 @@ mod tests {
     use athanor_services::Services;
 
     use super::*;
-    use crate::ui::bar::keep_focus;
+    use crate::ui::bar::open_page;
 
     fn device(name: &str) -> Device {
         Device {
@@ -227,25 +227,37 @@ mod tests {
                 old.set_focus(Some(next));
                 assert_eq!(old.focus(), Some(next));
 
+                let voice = |index| Stream {
+                    index,
+                    label: "speech-dispatcher-espeak-ng".into(),
+                    percent: 100.0,
+                    muted: false,
+                };
                 models.audio.send_replace(AudioState {
-                    streams: vec![Stream {
-                        index: 64,
-                        label: "speech-dispatcher-espeak-ng".into(),
-                        percent: 100.0,
-                        muted: false,
-                    }],
-                    ..state
+                    streams: vec![voice(64)],
+                    ..state.clone()
                 });
                 settle();
                 assert!(audio.changed());
                 assert_eq!(audio.refresh(&mut cx, &mut old), Reply::Reopen, "it grew");
 
-                // What the bar does with the reply (Bar::open_popover).
-                let mut new = audio.open(&mut cx).expect("the popover");
-                let kept = audio.kept_focus();
-                keep_focus(&mut new, Some(&old), kept);
+                // What Bar::open_popover builds for the reply, the popover it replaces at hand.
+                let mut new = open_page(&mut audio, &mut cx, Some(&old)).expect("the popover");
                 let next = button(&new, "Next track").expect("the media buttons");
                 assert_eq!(new.focus(), Some(next));
+
+                // Grown again, but opened anew rather than in place of the old one: the popup
+                // gives its first control the focus, as at any opening.
+                models.audio.send_replace(AudioState {
+                    streams: vec![voice(64), voice(76)],
+                    ..state
+                });
+                settle();
+                new.layout();
+                assert_eq!(audio.refresh(&mut cx, &mut new), Reply::Reopen, "it grew");
+                let fresh = open_page(&mut audio, &mut cx, None).expect("the popover");
+                assert_eq!(fresh.focus(), None, "nothing carried into a popover opened anew");
+                assert_eq!(audio.kept_focus(), None, "the kept control is used once");
             })
             .expect("a new context is free to own");
     }
