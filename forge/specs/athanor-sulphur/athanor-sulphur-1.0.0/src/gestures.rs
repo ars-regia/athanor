@@ -1,7 +1,8 @@
 //! zwp_pointer_gestures_v1 (doc_own_stack.md OS17 and decision 30, standard): the swipe, pinch
 //! and hold of a touchpad, from libinput, to the surface the pointer is over. The gesture goes
-//! to that surface only: no binding of the compositor takes a gesture yet, so none is withheld
-//! from it. The gesture events reach the seat's pointer, which hands each to the surface it has
+//! to that surface only, but for the three-finger swipe, which the compositor takes from every
+//! client and reads as a binding at its end (`bindings::swipe`, doc_overview.md OV33). The
+//! gesture events reach the seat's pointer, which hands each to the surface it has
 //! the focus on at that moment. When the focus moves off the surface a gesture began on (a lock,
 //! an unlock, a workspace switch), Smithay ends the gesture there as cancelled
 //! (`pointer_gestures::leave`); the update and end that libinput sends after are dropped
@@ -15,6 +16,7 @@
 //! Changed by the Athanor authors on 2026-10-29: the events are read in `State` methods that
 //! take plain values, so that the fixture drives them without libinput; the pointer is the
 //! seat's own; the session's idle and redraw bookkeeping stays in `input.rs`.
+//! Changed by the Athanor authors on 2026-12-19: the three-finger swipe is the compositor's.
 //!
 //! The MIT License
 //!
@@ -44,6 +46,7 @@ use smithay::input::pointer::{
     GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent,
 };
 use smithay::reexports::wayland_server::DisplayHandle;
+use crate::bindings::{swipe, SWIPE_FINGERS};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::pointer_gestures::PointerGesturesState;
 
@@ -56,12 +59,18 @@ pub fn global(dh: &DisplayHandle) {
 #[derive(Clone, Copy)]
 pub enum Kind {
     Swipe,
+    /// The three-finger swipe, which no client is sent, with how far it has travelled.
+    Overview(Point<f64, Logical>),
     Pinch,
     Hold,
 }
 
 impl State {
     pub(crate) fn swipe_begin(&mut self, time: InputTime, fingers: u32) {
+        if fingers == SWIPE_FINGERS {
+            self.gesture = Some(Kind::Overview(Point::from((0.0, 0.0))));
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -78,6 +87,10 @@ impl State {
     }
 
     pub(crate) fn swipe_update(&mut self, time: InputTime, delta: Point<f64, Logical>) {
+        if let Some(Kind::Overview(travel)) = &mut self.gesture {
+            *travel += delta;
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -88,6 +101,14 @@ impl State {
     }
 
     pub(crate) fn swipe_end(&mut self, time: InputTime, cancelled: bool) {
+        if let Some(Kind::Overview(travel)) = self.gesture {
+            self.gesture = None;
+            // `fire` drops it while the session is locked.
+            if let Some(action) = swipe(travel).filter(|_| !cancelled) {
+                self.fire(action);
+            }
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };

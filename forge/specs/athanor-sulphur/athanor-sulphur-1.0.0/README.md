@@ -631,8 +631,8 @@ itself is anchored to the top too, and a bottom bar falls in the second group; f
 the cycle reads the first output, and a popup of a layer surface restarts it); and **Super+Escape takes the keyboard back and locks
 the session** (LP5), with Super alone. While the session is locked only the terminal switches,
 Super+Alt+Escape, Super+Space and the volume, mute and brightness keys act (section 1), Super+Alt+T is kept and acts on
-nothing, and every other key goes to the lock surface. Decision 28's three
-keys, Super+N, Super+Alt+A and COSMIC's other defaults reach the client.
+nothing, and every other key goes to the lock surface. Super+V, Super+N, Super+Alt+A and
+COSMIC's other defaults reach the client.
 
 Super pressed and released alone shows the launcher (`os.athanor.Launcher1.Show`), or runs the
 user's `[system_actions] launcher` command; Super+A shows the library (`os.athanor.Library1.Show`), and Super+C
@@ -644,7 +644,11 @@ the loop never waits on the bus, and the bus starts each program at its first ca
 asked before the session locked is dropped, and a press of Super, Super+A or Super+C repeated while its
 first call waits is sent once. Alt+Tab and Alt+Shift+Tab call the window switcher's
 `os.athanor.Switcher1.Next` and `Previous` (`doc_overview.md` OV21) through the same thread, every
-press, a held Alt's Tabs included, and not while the session is locked.
+press, a held Alt's Tabs included, and not while the session is locked. Super+W and
+`XF86LaunchA` call the overview's `os.athanor.Overview1.Toggle`, coalesced as Super+C is, and a
+three-finger swipe up its `Show` and down its `Hide` at the swipe's end (`doc_overview.md` OV33),
+not while the session is locked; the compositor takes every three-finger swipe, and no client is
+sent one.
 
 The volume, brightness, keyboard-light, mute, microphone-mute, media and airplane keys,
 Super+Shift+Escape and the power key call `os.athanor.Osd1` through the same thread

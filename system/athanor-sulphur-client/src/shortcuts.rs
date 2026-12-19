@@ -1423,12 +1423,13 @@ mod store_tests {
         table(&fs::read_to_string(dir.join(FILE)).expect("read"))
     }
 
-    /// The compiled-in copy reads whole: 88 defaults and Athanor's Super+C, eight protected
-    /// keys, the launcher's command and COSMIC's stock ones for the launcher and the library.
+    /// The compiled-in copy reads whole: 90 defaults and Athanor's Super+C, eight protected
+    /// keys, the launcher's command and COSMIC's stock ones for the launcher, the library and
+    /// the overview.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
-        assert_eq!(os13.bindings.len(), 89);
+        assert_eq!(os13.bindings.len(), 91);
         assert_eq!(os13.protected.len(), 8);
         assert_eq!(os13.keyless, ["launcher"]);
         let ours = |system: &str| -> Vec<&str> {
@@ -1437,6 +1438,7 @@ mod store_tests {
         assert_eq!(ours("launcher").len(), 2);
         assert_eq!(ours("launcher")[1], "cosmic-launcher");
         assert_eq!(ours("app_library"), ["cosmic-app-library"]);
+        assert_eq!(ours("workspace_overview"), ["cosmic-workspaces"]);
     }
 
     /// A binding replaces the user's on the same keys, in any spelling, and keeps every other

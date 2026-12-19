@@ -2,8 +2,9 @@
 //! rule that matches a key against it, as cosmic-comp matches, and the rule of what acts while
 //! the session is locked (doc_lock_and_prompts.md section 1, L14). A bound key that acts is kept
 //! from every client, the input method's grab included, press and release (`State::kept_keys`);
-//! every other key, decision 28's four included, is forwarded. The compositor reads no
-//! configuration for its defaults: a user's own bindings are a later change (OS13).
+//! every other key is forwarded. The three-finger swipe is bound here too (`swipe`,
+//! doc_overview.md OV33). The compositor reads no configuration for its defaults: a user's own
+//! bindings are a later change (OS13).
 //!
 //! That change is `user_bindings.rs` (decision 38): the user's bindings come before these
 //! while the session is unlocked, and only these act while it is locked.
@@ -11,14 +12,15 @@
 use crate::session_calls::{
     Call, Command, Job, Request, AIRPLANE, BRIGHTNESS_DOWN, BRIGHTNESS_UP, CONTROL_CENTER,
     CYCLE_KEYBOARD_BRIGHTNESS, KEYBOARD_BRIGHTNESS_DOWN, KEYBOARD_BRIGHTNESS_UP, LIBRARY, LOG_OUT,
-    MIC_MUTE, MUTE, NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT,
-    SWITCHER_PREVIOUS, VOLUME_DOWN, VOLUME_UP,
+    MIC_MUTE, MUTE, NEXT, OVERVIEW, OVERVIEW_HIDE, OVERVIEW_SHOW, PLAY_PAUSE, POWER_OFF, PREVIOUS,
+    SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS, VOLUME_DOWN, VOLUME_UP,
 };
 use crate::state::State;
 use crate::tiling::Direction;
 use crate::workspace::Step;
 use smithay::desktop::Window;
 use smithay::input::keyboard::{Keysym, KeysymHandle, ModifiersState};
+use smithay::utils::{Logical, Point};
 use std::sync::atomic::Ordering;
 
 /// The modifiers of a trigger, as a mask of these bits; Caps Lock and Num Lock are not read.
@@ -162,6 +164,8 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
     (on(ALT | SHIFT, Keysym::Tab), Action::Call(&SWITCHER_PREVIOUS)),
     (on(SUPER, Keysym::c), Action::Call(&CONTROL_CENTER)),
     (on(SUPER, Keysym::a), Action::Call(&LIBRARY)),
+    (on(SUPER, Keysym::w), Action::Call(&OVERVIEW)),
+    (on(0, Keysym::XF86_LaunchA), Action::Call(&OVERVIEW)),
     (on(0, Keysym::XF86_AudioMute), Action::Call(&MUTE)),
     (on(0, Keysym::XF86_AudioMicMute), Action::Call(&MIC_MUTE)),
     (on(0, Keysym::XF86_AudioPlay), Action::Call(&PLAY_PAUSE)),
@@ -244,6 +248,28 @@ pub(crate) const DEFAULTS: &[(Trigger, Action)] = &[
     (on(SUPER, Keysym::equal), Action::ZoomIn),
     (on(SUPER, Keysym::minus), Action::ZoomOut),
 ];
+
+/// The fingers of the swipe the compositor takes from every client (doc_overview.md OV33).
+pub(crate) const SWIPE_FINGERS: u32 = 3;
+
+/// How far a three-finger swipe travels up or down, in libinput's logical units, before it
+/// acts at its end. shortcut: chosen, not measured; calibrate on the reference laptop (#2095).
+const SWIPE_TRAVEL: f64 = 60.0;
+
+/// The action of a three-finger swipe that ended, not cancelled, after travelling `travel`
+/// (OV33): mostly up and far enough shows the overview, mostly down hides it; a short or a
+/// mostly sideways swipe does nothing.
+pub(crate) fn swipe(travel: Point<f64, Logical>) -> Option<Action> {
+    if travel.y.abs() < SWIPE_TRAVEL || travel.y.abs() <= travel.x.abs() {
+        return None;
+    }
+    let call = if travel.y < 0.0 {
+        &OVERVIEW_SHOW
+    } else {
+        &OVERVIEW_HIDE
+    };
+    Some(Action::Call(call))
+}
 
 pub(crate) const fn on(mods: u8, sym: Keysym) -> Trigger {
     Trigger { mods, sym }
@@ -546,6 +572,35 @@ mod tests {
         ] {
             assert!(!action.never_inhibited(), "{action:?}: rebindable, not decision 30's");
         }
+    }
+
+    /// Super+W and XF86LaunchA toggle the overview, coalesced, not while locked and not
+    /// protected (doc_overview.md OV33).
+    #[test]
+    fn super_w_and_launch_a_toggle_the_overview() {
+        for (mods, sym) in [(SUPER, Keysym::w), (0, Keysym::XF86_LaunchA)] {
+            assert_eq!(plain(mods, sym, false), Some(Action::Call(&OVERVIEW)), "{sym:?}");
+            assert_eq!(plain(mods, sym, true), None, "{sym:?}: locked, the lock surface's");
+            assert!(!protected(mods, &[sym]), "{sym:?}: a user may rebind it");
+        }
+        assert_eq!(OVERVIEW.method, "Toggle");
+        assert!(OVERVIEW.coalesce && !OVERVIEW.while_locked);
+    }
+
+    /// A three-finger swipe mostly up shows the overview and mostly down hides it, once it has
+    /// travelled far enough; a short or sideways one does nothing (OV33).
+    #[test]
+    fn the_three_finger_swipe_shows_and_hides_the_overview() {
+        let at = |x: f64, y: f64| swipe(Point::from((x, y)));
+        assert_eq!(at(0.0, -SWIPE_TRAVEL), Some(Action::Call(&OVERVIEW_SHOW)));
+        assert_eq!(at(20.0, -200.0), Some(Action::Call(&OVERVIEW_SHOW)));
+        assert_eq!(at(0.0, SWIPE_TRAVEL), Some(Action::Call(&OVERVIEW_HIDE)));
+        assert_eq!(at(-20.0, 200.0), Some(Action::Call(&OVERVIEW_HIDE)));
+        assert_eq!(at(0.0, -SWIPE_TRAVEL + 1.0), None, "too short");
+        assert_eq!(at(300.0, -200.0), None, "mostly sideways");
+        assert_eq!(at(-200.0, 200.0), None, "as much sideways as down");
+        assert_eq!(at(0.0, 0.0), None);
+        assert_eq!((OVERVIEW_SHOW.method, OVERVIEW_HIDE.method), ("Show", "Hide"));
     }
 
     /// Super+Alt+S runs a command and stays protected (decision 30): no inhibitor, Orca grab or

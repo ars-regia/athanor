@@ -10,7 +10,7 @@ use smithay::input::tablet::tool::AxisFrame;
 use smithay::input::tablet::TabletDescriptor;
 use wayland_client::event_created_child;
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
-    zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
+    zwp_pointer_gesture_pinch_v1, zwp_pointer_gesture_swipe_v1, zwp_pointer_gestures_v1,
 };
 use wayland_protocols::wp::tablet::zv2::client::{
     zwp_tablet_manager_v2, zwp_tablet_pad_v2, zwp_tablet_seat_v2, zwp_tablet_tool_v2, zwp_tablet_v2,
@@ -37,6 +37,9 @@ pub(super) struct Seen {
     pinch_ended: usize,
     /// Whether the last pinch end said the pinch was cancelled.
     pinch_cancelled: Option<bool>,
+    /// The fingers of each swipe begun, and the swipes ended.
+    swipe_fingers: Vec<u32>,
+    swipe_ended: usize,
     /// The tablets and tools announced.
     tablets: usize,
     tools: usize,
@@ -77,6 +80,25 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Cl
                 client.devices.pinch_ended += 1;
                 client.devices.pinch_cancelled = Some(cancelled != 0);
             }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
+        event: zwp_pointer_gesture_swipe_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_pointer_gesture_swipe_v1::Event::Begin { fingers, .. } => {
+                client.devices.swipe_fingers.push(fingers)
+            }
+            zwp_pointer_gesture_swipe_v1::Event::End { .. } => client.devices.swipe_ended += 1,
             _ => {}
         }
     }
@@ -336,6 +358,58 @@ fn a_pinch_reaches_the_focused_surface() {
     });
     assert_eq!(local.client.devices.pinch_begun, 1);
     assert_eq!(local.client.devices.pinch_scales, [1.5]);
+    run.stop();
+}
+
+/// Swipes `fingers` over `travel` in four steps, ended or `cancelled`.
+fn swiped(run: &mut Running, fingers: u32, travel: (f64, f64), cancelled: bool) {
+    run.state.swipe_begin(InputTime::now(), fingers);
+    for _ in 0..4 {
+        let step = Point::from((travel.0 / 4.0, travel.1 / 4.0));
+        run.state.swipe_update(InputTime::now(), step);
+    }
+    run.state.swipe_end(InputTime::now(), cancelled);
+}
+
+/// The three-finger swipe is the compositor's (doc_overview.md OV33): up calls the overview's
+/// `Show`, down its `Hide`, at the swipe's end; a sideways, short or cancelled one does nothing;
+/// no client is sent any of them, and while locked nothing is called. Two and four fingers
+/// still reach the surface under the pointer.
+#[test]
+fn the_three_finger_swipe_shows_and_hides_the_overview_and_others_reach_the_client() {
+    use crate::bindings::Action;
+    use crate::session_calls::{OVERVIEW_HIDE, OVERVIEW_SHOW};
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    under_the_pointer(&mut run, &mut local);
+    let gestures: zwp_pointer_gestures_v1::ZwpPointerGesturesV1 = local.bind(1);
+    let pointer = local.pointer.clone().expect("a pointer");
+    let _swipe = gestures.get_swipe_gesture(&pointer, &local.queue.handle(), ());
+    local.roundtrip(&mut run);
+    swiped(&mut run, 3, (10.0, -200.0), false);
+    swiped(&mut run, 3, (-10.0, 200.0), false);
+    assert_eq!(
+        run.state.fired,
+        [Action::Call(&OVERVIEW_SHOW), Action::Call(&OVERVIEW_HIDE)]
+    );
+    swiped(&mut run, 3, (300.0, 50.0), false);
+    swiped(&mut run, 3, (0.0, -20.0), false);
+    swiped(&mut run, 3, (0.0, -200.0), true);
+    assert_eq!(run.state.fired.len(), 2, "sideways, short and cancelled do nothing");
+    swiped(&mut run, 2, (0.0, -200.0), false);
+    swiped(&mut run, 4, (0.0, 200.0), false);
+    local.pump(&mut run, "the two swipes arrive", |client, _| {
+        client.devices.swipe_ended == 2
+    });
+    assert_eq!(
+        local.client.devices.swipe_fingers,
+        [2, 4],
+        "only two and four fingers reach the client"
+    );
+    assert_eq!(run.state.fired.len(), 2, "and neither is the compositor's");
+    let (_locker, _lock) = lock_session(&mut run);
+    swiped(&mut run, 3, (0.0, -200.0), false);
+    assert_eq!(run.state.fired.len(), 2, "locked, nothing is called");
     run.stop();
 }
 

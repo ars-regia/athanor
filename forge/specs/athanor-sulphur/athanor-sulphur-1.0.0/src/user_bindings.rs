@@ -18,8 +18,8 @@ use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
     AIRPLANE, BRIGHTNESS_DOWN, BRIGHTNESS_UP, CONTROL_CENTER, CYCLE_KEYBOARD_BRIGHTNESS,
     KEYBOARD_BRIGHTNESS_DOWN, KEYBOARD_BRIGHTNESS_UP, LAUNCHER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE,
-    NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
-    VOLUME_DOWN, VOLUME_UP,
+    NEXT, OVERVIEW, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT,
+    SWITCHER_PREVIOUS, VOLUME_DOWN, VOLUME_UP,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -107,7 +107,7 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
         "window_switcher_previous",
         Some(Action::Call(&SWITCHER_PREVIOUS)),
     ),
-    ("workspace_overview", None),
+    ("workspace_overview", Some(Action::Call(&OVERVIEW))),
 ];
 
 /// What one `[[binding]]` table does.
