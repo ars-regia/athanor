@@ -43,7 +43,7 @@ msgid "Launcher"
 msgstr ""
 
 #: ../../../../system/athanor-apps/src/entries.rs:145
-#: ../../../../system/athanor-controls/src/sal/audio.rs:256
+#: ../../../../system/athanor-controls/src/sal/audio.rs:273
 msgid "Applications"
 msgstr ""
 
@@ -142,175 +142,158 @@ msgstr ""
 msgid "Mute microphone"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:325
+#: ../../../../system/athanor-controls/src/sal/audio.rs:367
 #, rust-format
 msgid "{application} volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:326
+#: ../../../../system/athanor-controls/src/sal/audio.rs:368
 #, rust-format
 msgid "Mute {application}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:333
+#: ../../../../system/athanor-controls/src/sal/audio.rs:375
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:407
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:407
-#: ../../../../system/athanor-controls/src/sal/audio.rs:653
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:759
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:407
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:653
+#: ../../../../system/athanor-controls/src/sal/audio.rs:759
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1062
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
-#: ../../../../system/athanor-controls/src/sal/network.rs:1115
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
+#: ../../../../system/athanor-controls/src/sal/network.rs:686
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:149
+#: ../../../../system/athanor-controls/src/sal/battery.rs:155
 msgid "Battery health"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:158
+#: ../../../../system/athanor-controls/src/sal/battery.rs:164
 msgid "Power mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:175
-#: ../../../../system/athanor-controls/src/sal/battery.rs:180
+#: ../../../../system/athanor-controls/src/sal/battery.rs:181
+#: ../../../../system/athanor-controls/src/sal/battery.rs:186
 msgid "Screen brightness"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:304
+#: ../../../../system/athanor-controls/src/sal/battery.rs:318
 #, rust-format
 msgid "Maximum capacity: {percent}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:312
+#: ../../../../system/athanor-controls/src/sal/battery.rs:326
 #, rust-format
 msgid "Charge cycles: {count}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:320
+#: ../../../../system/athanor-controls/src/sal/battery.rs:334
 #, rust-format
 msgid "Limit charge to {percent}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
 #, rust-format
 msgid "{device}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
 #: src/ui/modules/bluetooth.rs:70 src/ui/modules/bluetooth.rs:79
 msgid "Bluetooth"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
 msgid "Nearby devices"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
-#: ../../../../system/athanor-controls/src/sal/network.rs:430
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
 #: src/ui/modules/power.rs:110 src/ui/modules/shield.rs:715
 msgid "Cancel"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
 msgid "Pair"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
 #, rust-format
 msgid "Pair with {device}?"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
 #, rust-format
 msgid "Pairing with {device}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1397
+#: ../../../../system/athanor-controls/src/sal/network.rs:120
+#: ../../../../system/athanor-controls/src/sal/network.rs:880
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:227
+#: ../../../../system/athanor-controls/src/sal/network.rs:121
 #, rust-format
 msgid "{network}, connecting"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:228
+#: ../../../../system/athanor-controls/src/sal/network.rs:122
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:229
+#: ../../../../system/athanor-controls/src/sal/network.rs:123
 #, rust-format
 msgid "{network}, secured"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:376
-#: src/ui/modules/network.rs:70 src/ui/modules/network.rs:79
+#: ../../../../system/athanor-controls/src/sal/network.rs:232
+#: src/ui/modules/network.rs:59 src/ui/modules/network.rs:69
 msgid "Network"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:380
+#: ../../../../system/athanor-controls/src/sal/network.rs:236
 msgid "Wi-Fi"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:387
+#: ../../../../system/athanor-controls/src/sal/network.rs:243
 msgid "Airplane mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:420
-msgid "The password was not accepted. Try again."
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:423
-msgid "Password"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:431
-msgid "Connect"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:712
-#, rust-format
-msgid "Password for {network}"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:729
+#: ../../../../system/athanor-controls/src/sal/network.rs:438
 msgid "Wired: connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:730
+#: ../../../../system/athanor-controls/src/sal/network.rs:439
 msgid "Wired: not connected"
 msgstr ""
 
@@ -334,19 +317,19 @@ msgstr ""
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr ""
 
-#: src/ui/bar.rs:461
+#: src/ui/bar.rs:464
 msgid "Control center"
 msgstr ""
 
-#: src/ui/bar.rs:500 src/ui/bar.rs:1120
+#: src/ui/bar.rs:503 src/ui/bar.rs:1131
 msgid "Bar"
 msgstr ""
 
-#: src/ui/bar.rs:1059
+#: src/ui/bar.rs:1070
 msgid "Unpin from Bar"
 msgstr ""
 
-#: src/ui/bar.rs:1061
+#: src/ui/bar.rs:1072
 msgid "Pin to Bar"
 msgstr ""
 
@@ -454,7 +437,7 @@ msgstr ""
 msgid "No modifier held"
 msgstr ""
 
-#: src/ui/modules/audio.rs:43 src/ui/modules/audio.rs:59
+#: src/ui/modules/audio.rs:46 src/ui/modules/audio.rs:62
 msgid "Sound"
 msgstr ""
 

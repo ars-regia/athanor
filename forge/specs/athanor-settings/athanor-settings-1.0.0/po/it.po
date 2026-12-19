@@ -103,9 +103,9 @@ msgstr "Brano precedente"
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
-#: ../../../../system/athanor-controls/src/sal/network.rs:1115
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
+#: ../../../../system/athanor-controls/src/sal/network.rs:686
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -139,106 +139,89 @@ msgstr "Cicli di carica: {count}"
 msgid "Limit charge to {percent}"
 msgstr "Limita la ricarica a {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
 #, rust-format
 msgid "{device}, connected"
 msgstr "{device}, connesso"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
 #: ../../../../system/athanor-settings-core/src/registry.rs:131
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
 msgid "Nearby devices"
 msgstr "Dispositivi vicini"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
-#: ../../../../system/athanor-controls/src/sal/network.rs:430
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
 msgid "Cancel"
 msgstr "Annulla"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
 msgid "Pair"
 msgstr "Associa"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
 #, rust-format
 msgid "Pair with {device}?"
 msgstr "Associare {device}?"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr "Associa solo se {device} mostra lo stesso numero."
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
 #, rust-format
 msgid "Pairing with {device}"
 msgstr "Associazione con {device}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Digita questo codice su {device}, poi premi Invio."
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1397
+#: ../../../../system/athanor-controls/src/sal/network.rs:120
+#: ../../../../system/athanor-controls/src/sal/network.rs:880
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connessa"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:227
+#: ../../../../system/athanor-controls/src/sal/network.rs:121
 #, rust-format
 msgid "{network}, connecting"
 msgstr "{network}, connessione in corso"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:228
+#: ../../../../system/athanor-controls/src/sal/network.rs:122
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr "{network}, richiede Impostazioni"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:229
+#: ../../../../system/athanor-controls/src/sal/network.rs:123
 #, rust-format
 msgid "{network}, secured"
 msgstr "{network}, protetta"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:376
+#: ../../../../system/athanor-controls/src/sal/network.rs:232
 #: ../../../../system/athanor-settings-core/src/registry.rs:130
 msgid "Network"
 msgstr "Rete"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:380
+#: ../../../../system/athanor-controls/src/sal/network.rs:236
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:387
+#: ../../../../system/athanor-controls/src/sal/network.rs:243
 msgid "Airplane mode"
 msgstr "Modalità aereo"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:420
-msgid "The password was not accepted. Try again."
-msgstr "La password non è stata accettata. Riprova."
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:423
-msgid "Password"
-msgstr "Password"
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:431
-msgid "Connect"
-msgstr "Connetti"
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:712
-#, rust-format
-msgid "Password for {network}"
-msgstr "Password per {network}"
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:729
+#: ../../../../system/athanor-controls/src/sal/network.rs:438
 msgid "Wired: connected"
 msgstr "Cablata: connessa"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:730
+#: ../../../../system/athanor-controls/src/sal/network.rs:439
 msgid "Wired: not connected"
 msgstr "Cablata: non connessa"
 
@@ -295,7 +278,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr "energia;batteria;carica;alimentazione;profilo;sospensione;riposo;spegnimento schermo;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:675
+#: src/pages/keyboard.rs:679
 msgid "Keyboard"
 msgstr "Tastiera"
 
@@ -522,76 +505,76 @@ msgstr "Produttore"
 msgid "Model"
 msgstr "Modello"
 
-#: src/pages/about.rs:46
+#: src/pages/about.rs:47
 msgid "System integrity"
 msgstr "Integrità del sistema"
 
-#: src/pages/about.rs:51
+#: src/pages/about.rs:54
 msgid "Processor"
 msgstr "Processore"
 
-#: src/pages/about.rs:52
+#: src/pages/about.rs:55
 msgid "Memory"
 msgstr "Memoria"
 
-#: src/pages/about.rs:58
+#: src/pages/about.rs:61
 msgid "Graphics"
 msgstr "Grafica"
 
-#: src/pages/about.rs:60
+#: src/pages/about.rs:63
 msgid "Disk capacity"
 msgstr "Capacità del disco"
 
-#: src/pages/about.rs:61
+#: src/pages/about.rs:64
 msgid "Hardware"
 msgstr "Hardware"
 
-#: src/pages/about.rs:90 src/pages/about.rs:94 src/pages/about.rs:112
-#: src/pages/about.rs:171 src/pages/about.rs:206
+#: src/pages/about.rs:93 src/pages/about.rs:97 src/pages/about.rs:115
+#: src/pages/about.rs:176 src/pages/about.rs:211
 msgid "Not verified"
 msgstr "Non verificato"
 
-#: src/pages/about.rs:93 src/pages/about.rs:173
+#: src/pages/about.rs:96 src/pages/about.rs:178
 msgid "Verified"
 msgstr "Verificato"
 
-#: src/pages/about.rs:95 src/pages/about.rs:193 src/pages/about.rs:196
+#: src/pages/about.rs:98 src/pages/about.rs:198 src/pages/about.rs:201
 msgid "Not verified yet"
 msgstr "Non ancora verificato"
 
-#: src/pages/about.rs:97 src/pages/about.rs:212
+#: src/pages/about.rs:100 src/pages/about.rs:219
 msgid "Not verified: installed from media"
 msgstr "Non verificato: installato da supporto"
 
-#: src/pages/about.rs:98
+#: src/pages/about.rs:101
 msgid "Not verified: no signature"
 msgstr "Non verificato: nessuna firma"
 
-#: src/pages/about.rs:99
+#: src/pages/about.rs:102
 msgid "Not verified: its key is not in the policy"
 msgstr "Non verificato: la sua chiave non è nella policy"
 
-#: src/pages/about.rs:100
+#: src/pages/about.rs:103
 msgid "Not verified: fetched under a permissive policy"
 msgstr "Non verificato: scaricato con una policy permissiva"
 
-#: src/pages/about.rs:102
+#: src/pages/about.rs:105
 msgid "Not verified: the image is outside the policy's scope"
 msgstr "Non verificato: l'immagine è fuori dall'ambito della policy"
 
-#: src/pages/about.rs:104
+#: src/pages/about.rs:107
 msgid "Not verified: the system was changed on this machine"
 msgstr "Non verificato: il sistema è stato modificato su questa macchina"
 
-#: src/pages/about.rs:106
+#: src/pages/about.rs:109
 msgid "Not verified: waiting for the stable channel to be published"
 msgstr "Non verificato: in attesa della pubblicazione del canale stabile"
 
-#: src/pages/about.rs:109
+#: src/pages/about.rs:112
 msgid "Not verified: this machine does not verify its updates"
 msgstr "Non verificato: questa macchina non verifica i suoi aggiornamenti"
 
-#: src/pages/about.rs:111 src/pages/about.rs:201
+#: src/pages/about.rs:114 src/pages/about.rs:206
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr "Firmato, ma fermo su una sola build: non riceve aggiornamenti"
 
@@ -671,7 +654,7 @@ msgstr "Tasti non ripetuti"
 msgid "Ignore a key pressed again at once"
 msgstr "Ignora un tasto premuto di nuovo subito dopo"
 
-#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:339
+#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:343
 msgid "In milliseconds"
 msgstr "In millisecondi"
 
@@ -712,7 +695,7 @@ msgstr "Dimensione del puntatore"
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr "Le applicazioni si adeguano subito; il puntatore disegnato dal desktop cambia al prossimo accesso"
 
-#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:295
+#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:299
 msgid "Typing"
 msgstr "Digitazione"
 
@@ -733,7 +716,7 @@ msgstr "Si imposta nella pagina Tastiera"
 msgid "{} ms"
 msgstr "{} ms"
 
-#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:345
+#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:349
 msgid "Repeat delay"
 msgstr "Ritardo di ripetizione"
 
@@ -742,7 +725,7 @@ msgstr "Ritardo di ripetizione"
 msgid "{} per second"
 msgstr "{} al secondo"
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
+#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:369
 msgid "Repeat rate"
 msgstr "Velocità di ripetizione"
 
@@ -826,7 +809,7 @@ msgstr "In alto"
 msgid "Auto-hide"
 msgstr "Nascondi automaticamente"
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:308
 msgid "None"
 msgstr "Nessuno"
 
@@ -882,125 +865,125 @@ msgstr "Angolo attivo"
 msgid "Open the overview from the top corner of the screen"
 msgstr "Apri la panoramica dall'angolo superiore dello schermo"
 
-#: src/pages/keyboard.rs:239
+#: src/pages/keyboard.rs:243
 msgid "Layouts"
 msgstr "Layout"
 
-#: src/pages/keyboard.rs:245
+#: src/pages/keyboard.rs:249
 #, rust-format
 msgid "The layouts cannot be listed: {}"
 msgstr "Non è possibile elencare i layout: {}"
 
-#: src/pages/keyboard.rs:267
+#: src/pages/keyboard.rs:271
 #, rust-format
 msgid "Layout {}"
 msgstr "Layout {}"
 
-#: src/pages/keyboard.rs:275 src/pages/keyboard.rs:436
+#: src/pages/keyboard.rs:279 src/pages/keyboard.rs:440
 msgid "Remove"
 msgstr "Rimuovi"
 
-#: src/pages/keyboard.rs:282
+#: src/pages/keyboard.rs:286
 msgid "Choose a layout"
 msgstr "Scegli un layout"
 
-#: src/pages/keyboard.rs:287
+#: src/pages/keyboard.rs:291
 msgid "Add a layout"
 msgstr "Aggiungi un layout"
 
-#: src/pages/keyboard.rs:305
+#: src/pages/keyboard.rs:309
 msgid "Right Alt"
 msgstr "Alt destro"
 
-#: src/pages/keyboard.rs:306
+#: src/pages/keyboard.rs:310
 msgid "Menu"
 msgstr "Menu"
 
-#: src/pages/keyboard.rs:307
+#: src/pages/keyboard.rs:311
 msgid "Right Ctrl"
 msgstr "Ctrl destro"
 
-#: src/pages/keyboard.rs:308
+#: src/pages/keyboard.rs:312
 msgid "Right Super"
 msgstr "Super destro"
 
-#: src/pages/keyboard.rs:309
+#: src/pages/keyboard.rs:313
 msgid "Caps Lock"
 msgstr "Blocco maiuscole"
 
-#: src/pages/keyboard.rs:310
+#: src/pages/keyboard.rs:314
 msgid "Print Screen"
 msgstr "Stamp"
 
-#: src/pages/keyboard.rs:330
+#: src/pages/keyboard.rs:334
 msgid "Compose key"
 msgstr "Tasto Compose"
 
-#: src/pages/keyboard.rs:331
+#: src/pages/keyboard.rs:335
 msgid "Press it, then two keys, for a character such as é"
 msgstr "Premilo, poi due tasti, per un carattere come é"
 
-#: src/pages/keyboard.rs:359
+#: src/pages/keyboard.rs:363
 msgid "Repeats per second"
 msgstr "Ripetizioni al secondo"
 
-#: src/pages/keyboard.rs:379
+#: src/pages/keyboard.rs:383
 msgid "Login screen"
 msgstr "Schermata di accesso"
 
-#: src/pages/keyboard.rs:382
+#: src/pages/keyboard.rs:386
 msgid "Waiting for the system"
 msgstr "In attesa del sistema"
 
-#: src/pages/keyboard.rs:383
+#: src/pages/keyboard.rs:387
 msgid "Sent to the system"
 msgstr "Inviato al sistema"
 
-#: src/pages/keyboard.rs:385
+#: src/pages/keyboard.rs:389
 msgid "Use these layouts and options when you sign in"
 msgstr "Usa questi layout e queste opzioni quando accedi"
 
-#: src/pages/keyboard.rs:391
+#: src/pages/keyboard.rs:395
 msgid "System keyboard"
 msgstr "Tastiera di sistema"
 
-#: src/pages/keyboard.rs:393
+#: src/pages/keyboard.rs:397
 msgid "Apply"
 msgstr "Applica"
 
-#: src/pages/keyboard.rs:399
+#: src/pages/keyboard.rs:403
 msgid "Shortcuts"
 msgstr "Scorciatoie"
 
-#: src/pages/keyboard.rs:408
+#: src/pages/keyboard.rs:412
 #, rust-format
 msgid "The shortcuts cannot be read: {}"
 msgstr "Non è possibile leggere le scorciatoie: {}"
 
-#: src/pages/keyboard.rs:429
+#: src/pages/keyboard.rs:433
 msgid "Press the new shortcut"
 msgstr "Premi la nuova scorciatoia"
 
-#: src/pages/keyboard.rs:528
+#: src/pages/keyboard.rs:532
 msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 msgstr "Una scorciatoia richiede un tasto oltre a Super, Ctrl, Alt o Maiusc"
 
-#: src/pages/keyboard.rs:530
+#: src/pages/keyboard.rs:534
 #, rust-format
 msgid "{} is not a shortcut"
 msgstr "{} non è una scorciatoia"
 
-#: src/pages/keyboard.rs:532
+#: src/pages/keyboard.rs:536
 #, rust-format
 msgid "{} is used by {}"
 msgstr "{} è usata da {}"
 
-#: src/pages/keyboard.rs:574
+#: src/pages/keyboard.rs:578
 #, rust-format
 msgid "{} can be reassigned, not removed"
 msgstr "{} può essere riassegnata, non rimossa"
 
-#: src/pages/keyboard.rs:690
+#: src/pages/keyboard.rs:694
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
@@ -1265,6 +1248,19 @@ msgstr "Questo dispositivo"
 #: src/window.rs:401
 msgid "Groups"
 msgstr "Gruppi"
+
+#~ msgid "The password was not accepted. Try again."
+#~ msgstr "La password non è stata accettata. Riprova."
+
+#~ msgid "Password"
+#~ msgstr "Password"
+
+#~ msgid "Connect"
+#~ msgstr "Connetti"
+
+#, rust-format
+#~ msgid "Password for {network}"
+#~ msgstr "Password per {network}"
 
 #~ msgid "The last update was refused by the policy"
 #~ msgstr "L'ultimo aggiornamento è stato rifiutato dalla politica"

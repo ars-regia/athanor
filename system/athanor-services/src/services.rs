@@ -1,13 +1,11 @@
 //! The models the pages draw, started once per process.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use crate::battery::{self, BatteryCommand, BatteryState};
 use crate::bluetooth::{self, BluetoothCommand, BluetoothState};
 use crate::media::{self, MediaCommand, MediaState};
-use crate::network::{self, NetworkCommand, NetworkState, PasswordPrompt};
+use crate::network::{self, NetworkCommand, NetworkState};
 use crate::{audio, Buses};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -51,21 +49,18 @@ pub struct Services {
     ),
     /// The sysfs directory the backlight is read from again when the battery page opens.
     pub backlight_root: PathBuf,
-    /// The password prompts of NetworkManager: the first network page takes the receiver.
-    pub password_prompts: Rc<RefCell<Option<mpsc::Receiver<PasswordPrompt>>>>,
 }
 
 impl Services {
     /// Starts every model on `handle`'s runtime, sharing the one set of bus connections.
     ///
-    /// This registers no agent: NetworkManager takes one secret agent per session, which
-    /// belongs to the bar (doc_control_center.md), and BlueZ's one default pairing agent is
-    /// athanor-sessiond's (doc_session_daemons.md, SD24), whose `os.athanor.Agents1` a page
-    /// asks to pair a device. A surface that reuses the pages calls `start` alone and its pages
-    /// work. The Bluetooth model's pairing requests are dropped here: no agent of this process
-    /// raises one. [`Services::register_bluetooth_guest_agent`] exists for the design that will
-    /// let another process pair; nothing calls it. A NetworkManager password is answered by the
-    /// bar's agent when the bar runs.
+    /// This registers no agent: NetworkManager's secret agent is athanor-polkit-agent's
+    /// (doc_lock_and_prompts.md, LP12), which asks for every Wi-Fi password, and BlueZ's one
+    /// default pairing agent is athanor-sessiond's (doc_session_daemons.md, SD24), whose
+    /// `os.athanor.Agents1` a page asks to pair a device. A surface that reuses the pages calls
+    /// `start` alone and its pages work. The Bluetooth model's pairing requests are dropped
+    /// here: no agent of this process raises one. [`Services::register_bluetooth_guest_agent`]
+    /// exists for the design that will let another process pair; nothing calls it.
     pub fn start(handle: &Handle, buses: &Buses, backlight_root: PathBuf) -> Services {
         let battery = battery::spawn(
             handle,
@@ -73,7 +68,7 @@ impl Services {
             backlight_root.clone(),
             PathBuf::from(battery::LEDS_ROOT),
         );
-        let (network_state, network_commands, prompts) = network::spawn(handle, buses.clone());
+        let (network_state, network_commands) = network::spawn(handle, buses.clone());
         let (bluetooth_state, bluetooth_commands, _requests) =
             bluetooth::spawn(handle, buses.clone());
         Services {
@@ -83,7 +78,6 @@ impl Services {
             audio: audio::spawn(handle),
             media: media::spawn(handle, buses.clone()),
             backlight_root,
-            password_prompts: Rc::new(RefCell::new(Some(prompts))),
         }
     }
 
@@ -102,7 +96,6 @@ impl Services {
         let (network_tx, _) = mpsc::unbounded_channel();
         let (_, bluetooth_rx) = watch::channel(None);
         let (bluetooth_tx, _) = mpsc::unbounded_channel();
-        let (_, prompts) = mpsc::channel(1);
         Detached {
             services: Services {
                 battery: (battery_rx, battery_tx),
@@ -111,7 +104,6 @@ impl Services {
                 audio: (audio_rx, audio_tx),
                 media: (media_rx, media_tx),
                 backlight_root: PathBuf::from("/nonexistent"),
-                password_prompts: Rc::new(RefCell::new(Some(prompts))),
             },
             audio,
             audio_commands,

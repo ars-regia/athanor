@@ -537,13 +537,6 @@ impl Panel {
         };
     }
 
-    /// A page that asks to be shown, as the network page does for a password the network
-    /// needs.
-    pub fn wanted(&mut self) -> Option<Page> {
-        let network = self.pages.network.as_mut()?;
-        network.wants_open().then_some(Page::Network)
-    }
-
     /// Applies what the models reported since the last turn.
     pub fn turn(&mut self, ui: &mut Ui, icons: &mut Icons) -> Action {
         let turn = match self.view {

@@ -2,7 +2,7 @@
 //! widgets are Sal's, so no display is needed. Each test runs on a main context of its own,
 //! where the models' bridge and the rfkill stream run.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::PathBuf;
@@ -44,7 +44,6 @@ fn rig() -> Rig {
     let (audio_tx, audio_commands) = mpsc::unbounded_channel();
     let (media, media_rx) = watch::channel(MediaState::default());
     let (media_tx, media_commands) = mpsc::unbounded_channel();
-    let (_prompts, prompts_rx) = mpsc::channel(1);
     Rig {
         services: Services {
             battery: (battery_rx, battery_tx),
@@ -53,7 +52,6 @@ fn rig() -> Rig {
             audio: (audio_rx, audio_tx),
             media: (media_rx, media_tx),
             backlight_root: PathBuf::from("/nonexistent"),
-            password_prompts: Rc::new(RefCell::new(Some(prompts_rx))),
         },
         network,
         network_commands,
@@ -302,10 +300,10 @@ fn the_tiles_follow_their_models_and_send_the_persons_presses() {
             rig.network_commands.try_recv(),
             Ok(NetworkCommand::Wireless(false))
         ));
-        // The panel registers no agent, for NetworkManager or for BlueZ, and sends no other command.
+        // The panel registers no agent for BlueZ, and sends no other command.
         assert!(
             rig.network_commands.try_recv().is_err(),
-            "no RegisterAgent for NetworkManager"
+            "no other network command"
         );
         assert!(
             rig.bluetooth_commands.try_recv().is_err(),

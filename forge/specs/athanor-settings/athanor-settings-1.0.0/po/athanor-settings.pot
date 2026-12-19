@@ -111,9 +111,9 @@ msgstr ""
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
-#: ../../../../system/athanor-controls/src/sal/network.rs:1115
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
+#: ../../../../system/athanor-controls/src/sal/network.rs:686
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -147,106 +147,89 @@ msgstr ""
 msgid "Limit charge to {percent}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
 #, rust-format
 msgid "{device}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
 #: ../../../../system/athanor-settings-core/src/registry.rs:131
 msgid "Bluetooth"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
 msgid "Nearby devices"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
-#: ../../../../system/athanor-controls/src/sal/network.rs:430
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
 msgid "Cancel"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
 msgid "Pair"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
 #, rust-format
 msgid "Pair with {device}?"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
 #, rust-format
 msgid "Pairing with {device}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1397
+#: ../../../../system/athanor-controls/src/sal/network.rs:120
+#: ../../../../system/athanor-controls/src/sal/network.rs:880
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:227
+#: ../../../../system/athanor-controls/src/sal/network.rs:121
 #, rust-format
 msgid "{network}, connecting"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:228
+#: ../../../../system/athanor-controls/src/sal/network.rs:122
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:229
+#: ../../../../system/athanor-controls/src/sal/network.rs:123
 #, rust-format
 msgid "{network}, secured"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:376
+#: ../../../../system/athanor-controls/src/sal/network.rs:232
 #: ../../../../system/athanor-settings-core/src/registry.rs:130
 msgid "Network"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:380
+#: ../../../../system/athanor-controls/src/sal/network.rs:236
 msgid "Wi-Fi"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:387
+#: ../../../../system/athanor-controls/src/sal/network.rs:243
 msgid "Airplane mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:420
-msgid "The password was not accepted. Try again."
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:423
-msgid "Password"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:431
-msgid "Connect"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:712
-#, rust-format
-msgid "Password for {network}"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:729
+#: ../../../../system/athanor-controls/src/sal/network.rs:438
 msgid "Wired: connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:730
+#: ../../../../system/athanor-controls/src/sal/network.rs:439
 msgid "Wired: not connected"
 msgstr ""
 
@@ -303,7 +286,7 @@ msgid "power;battery;charge;energy;profile;suspend;sleep;blank;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:135
-#: src/pages/keyboard.rs:675
+#: src/pages/keyboard.rs:679
 msgid "Keyboard"
 msgstr ""
 
@@ -530,76 +513,76 @@ msgstr ""
 msgid "Model"
 msgstr ""
 
-#: src/pages/about.rs:46
+#: src/pages/about.rs:47
 msgid "System integrity"
 msgstr ""
 
-#: src/pages/about.rs:51
+#: src/pages/about.rs:54
 msgid "Processor"
 msgstr ""
 
-#: src/pages/about.rs:52
+#: src/pages/about.rs:55
 msgid "Memory"
 msgstr ""
 
-#: src/pages/about.rs:58
+#: src/pages/about.rs:61
 msgid "Graphics"
 msgstr ""
 
-#: src/pages/about.rs:60
+#: src/pages/about.rs:63
 msgid "Disk capacity"
 msgstr ""
 
-#: src/pages/about.rs:61
+#: src/pages/about.rs:64
 msgid "Hardware"
 msgstr ""
 
-#: src/pages/about.rs:90 src/pages/about.rs:94 src/pages/about.rs:112
-#: src/pages/about.rs:171 src/pages/about.rs:206
+#: src/pages/about.rs:93 src/pages/about.rs:97 src/pages/about.rs:115
+#: src/pages/about.rs:176 src/pages/about.rs:211
 msgid "Not verified"
 msgstr ""
 
-#: src/pages/about.rs:93 src/pages/about.rs:173
+#: src/pages/about.rs:96 src/pages/about.rs:178
 msgid "Verified"
 msgstr ""
 
-#: src/pages/about.rs:95 src/pages/about.rs:193 src/pages/about.rs:196
+#: src/pages/about.rs:98 src/pages/about.rs:198 src/pages/about.rs:201
 msgid "Not verified yet"
 msgstr ""
 
-#: src/pages/about.rs:97 src/pages/about.rs:212
+#: src/pages/about.rs:100 src/pages/about.rs:219
 msgid "Not verified: installed from media"
 msgstr ""
 
-#: src/pages/about.rs:98
+#: src/pages/about.rs:101
 msgid "Not verified: no signature"
 msgstr ""
 
-#: src/pages/about.rs:99
+#: src/pages/about.rs:102
 msgid "Not verified: its key is not in the policy"
 msgstr ""
 
-#: src/pages/about.rs:100
+#: src/pages/about.rs:103
 msgid "Not verified: fetched under a permissive policy"
 msgstr ""
 
-#: src/pages/about.rs:102
+#: src/pages/about.rs:105
 msgid "Not verified: the image is outside the policy's scope"
 msgstr ""
 
-#: src/pages/about.rs:104
+#: src/pages/about.rs:107
 msgid "Not verified: the system was changed on this machine"
 msgstr ""
 
-#: src/pages/about.rs:106
+#: src/pages/about.rs:109
 msgid "Not verified: waiting for the stable channel to be published"
 msgstr ""
 
-#: src/pages/about.rs:109
+#: src/pages/about.rs:112
 msgid "Not verified: this machine does not verify its updates"
 msgstr ""
 
-#: src/pages/about.rs:111 src/pages/about.rs:201
+#: src/pages/about.rs:114 src/pages/about.rs:206
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr ""
 
@@ -679,7 +662,7 @@ msgstr ""
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:339
+#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:343
 msgid "In milliseconds"
 msgstr ""
 
@@ -720,7 +703,7 @@ msgstr ""
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr ""
 
-#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:295
+#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:299
 msgid "Typing"
 msgstr ""
 
@@ -741,7 +724,7 @@ msgstr ""
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:345
+#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:349
 msgid "Repeat delay"
 msgstr ""
 
@@ -750,7 +733,7 @@ msgstr ""
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
+#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:369
 msgid "Repeat rate"
 msgstr ""
 
@@ -834,7 +817,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:308
 msgid "None"
 msgstr ""
 
@@ -890,125 +873,125 @@ msgstr ""
 msgid "Open the overview from the top corner of the screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:239
+#: src/pages/keyboard.rs:243
 msgid "Layouts"
 msgstr ""
 
-#: src/pages/keyboard.rs:245
+#: src/pages/keyboard.rs:249
 #, rust-format
 msgid "The layouts cannot be listed: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:267
+#: src/pages/keyboard.rs:271
 #, rust-format
 msgid "Layout {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:275 src/pages/keyboard.rs:436
+#: src/pages/keyboard.rs:279 src/pages/keyboard.rs:440
 msgid "Remove"
 msgstr ""
 
-#: src/pages/keyboard.rs:282
+#: src/pages/keyboard.rs:286
 msgid "Choose a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:287
+#: src/pages/keyboard.rs:291
 msgid "Add a layout"
 msgstr ""
 
-#: src/pages/keyboard.rs:305
+#: src/pages/keyboard.rs:309
 msgid "Right Alt"
 msgstr ""
 
-#: src/pages/keyboard.rs:306
+#: src/pages/keyboard.rs:310
 msgid "Menu"
 msgstr ""
 
-#: src/pages/keyboard.rs:307
+#: src/pages/keyboard.rs:311
 msgid "Right Ctrl"
 msgstr ""
 
-#: src/pages/keyboard.rs:308
+#: src/pages/keyboard.rs:312
 msgid "Right Super"
 msgstr ""
 
-#: src/pages/keyboard.rs:309
+#: src/pages/keyboard.rs:313
 msgid "Caps Lock"
 msgstr ""
 
-#: src/pages/keyboard.rs:310
+#: src/pages/keyboard.rs:314
 msgid "Print Screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:330
+#: src/pages/keyboard.rs:334
 msgid "Compose key"
 msgstr ""
 
-#: src/pages/keyboard.rs:331
+#: src/pages/keyboard.rs:335
 msgid "Press it, then two keys, for a character such as é"
 msgstr ""
 
-#: src/pages/keyboard.rs:359
+#: src/pages/keyboard.rs:363
 msgid "Repeats per second"
 msgstr ""
 
-#: src/pages/keyboard.rs:379
+#: src/pages/keyboard.rs:383
 msgid "Login screen"
 msgstr ""
 
-#: src/pages/keyboard.rs:382
+#: src/pages/keyboard.rs:386
 msgid "Waiting for the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:383
+#: src/pages/keyboard.rs:387
 msgid "Sent to the system"
 msgstr ""
 
-#: src/pages/keyboard.rs:385
+#: src/pages/keyboard.rs:389
 msgid "Use these layouts and options when you sign in"
 msgstr ""
 
-#: src/pages/keyboard.rs:391
+#: src/pages/keyboard.rs:395
 msgid "System keyboard"
 msgstr ""
 
-#: src/pages/keyboard.rs:393
+#: src/pages/keyboard.rs:397
 msgid "Apply"
 msgstr ""
 
-#: src/pages/keyboard.rs:399
+#: src/pages/keyboard.rs:403
 msgid "Shortcuts"
 msgstr ""
 
-#: src/pages/keyboard.rs:408
+#: src/pages/keyboard.rs:412
 #, rust-format
 msgid "The shortcuts cannot be read: {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:429
+#: src/pages/keyboard.rs:433
 msgid "Press the new shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:528
+#: src/pages/keyboard.rs:532
 msgid "A shortcut needs a key besides Super, Ctrl, Alt or Shift"
 msgstr ""
 
-#: src/pages/keyboard.rs:530
+#: src/pages/keyboard.rs:534
 #, rust-format
 msgid "{} is not a shortcut"
 msgstr ""
 
-#: src/pages/keyboard.rs:532
+#: src/pages/keyboard.rs:536
 #, rust-format
 msgid "{} is used by {}"
 msgstr ""
 
-#: src/pages/keyboard.rs:574
+#: src/pages/keyboard.rs:578
 #, rust-format
 msgid "{} can be reassigned, not removed"
 msgstr ""
 
-#: src/pages/keyboard.rs:690
+#: src/pages/keyboard.rs:694
 #, rust-format
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
