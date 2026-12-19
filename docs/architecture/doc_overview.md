@@ -707,7 +707,8 @@ revision 4). In the change of OV19, step 5:
   bound then. *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the swipe down calls `Hide()` (OV2). The compositor takes
   every three-finger swipe from the clients, sideways ones included, and acts at its end: one that
   travelled far enough, mostly up or mostly down, calls the overview, and any other does nothing
-  (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/bindings.rs#swipe`).
+  (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/bindings.rs#swipe`). In the greeter's mode, where no
+  overview runs, the swipe reaches the greeter as any other does.
 - `Opener::Workspaces` (`system/athanor-sulphur-client/src/launch.rs#Opener`) calls
   `os.athanor.Overview1.Show` instead of starting cosmic-workspaces.
 - The bar's workspaces module and the dock's workspaces button show again under athanor-sulphur.

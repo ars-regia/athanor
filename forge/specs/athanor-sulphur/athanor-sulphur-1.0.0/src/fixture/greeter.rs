@@ -358,3 +358,17 @@ fn greeter_start_plan_keymap_is_the_environment_s() {
     assert_eq!(compose.status(), xkb::compose::Status::Composed);
     assert_eq!(compose.utf8().as_deref(), Some("é"));
 }
+
+/// In the greeter's mode no overview runs: a three-finger swipe up or down calls nothing
+/// (doc_overview.md OV33), and the compositor keeps no swipe of its own.
+#[test]
+fn a_three_finger_swipe_calls_nothing_in_the_greeters_mode() {
+    let mut run = greeter_mode();
+    for travel in [-200.0, 200.0] {
+        run.state.swipe_begin(InputTime::now(), 3);
+        run.state.swipe_update(InputTime::now(), Point::from((0.0, travel)));
+        run.state.swipe_end(InputTime::now(), false);
+    }
+    assert!(run.state.fired.is_empty(), "{:?}", run.state.fired);
+    run.stop();
+}

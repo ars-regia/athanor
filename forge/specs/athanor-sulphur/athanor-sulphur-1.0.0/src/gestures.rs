@@ -67,7 +67,8 @@ pub enum Kind {
 
 impl State {
     pub(crate) fn swipe_begin(&mut self, time: InputTime, fingers: u32) {
-        if fingers == SWIPE_FINGERS {
+        // In the greeter's mode no overview runs, and the swipe reaches the greeter as any does.
+        if fingers == SWIPE_FINGERS && self.greeter.is_none() {
             self.gesture = Some(Kind::Overview(Point::from((0.0, 0.0))));
             return;
         }
