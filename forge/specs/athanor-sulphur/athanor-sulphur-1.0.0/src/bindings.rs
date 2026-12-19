@@ -44,8 +44,9 @@ pub(crate) enum Action {
     Vt(i32),
     /// Super+Alt+Escape: the compositor ends, and the session with it (LP10).
     Terminate,
-    /// Super+Alt+T, the reveal key of OS4: kept from every client, locked or not, with no effect
-    /// until the border and its overlay (gap 2); while locked it acts on nothing.
+    /// Super+Alt+T, the reveal key of OS4: kept from every client, locked or not; while it is
+    /// held every window shows the name its security context gives (`reveal.rs`, SN16 gap 2);
+    /// while locked it acts on nothing.
     Reveal,
     /// Super+Q and Alt+F4: the window with the keyboard focus is sent `close` (D15).
     CloseFocused,
@@ -365,7 +366,8 @@ impl State {
                 tracing::info!("Super+Alt+Escape: the compositor ends");
                 self.loop_signal.stop();
             }
-            Action::Reveal => {}
+            // The names show from the next frame, until `State::reveal`'s key is let go.
+            Action::Reveal => self.request_redraw(),
             Action::CloseFocused => self.close_focused(),
             Action::NextGroup => self.next_keyboard_group(),
             // The suspension does not wait on the cycle, which may have nowhere to go.

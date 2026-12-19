@@ -255,7 +255,7 @@ own compositor, and what stays is the imitation inside a bordered window that de
   The fixture tests a confined client's window bordered in each state and the agent's window,
   outside a security context, without one (`doc_session.md` SN16, gap 2). The border and the
   outline of the focused window are the marks of decision 31, and the key waits for the change
-  decision 31 names (amended on 2026-10-31).
+  decision 31 names (amended on 2026-10-31). *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #1598):* that change is made (decision 31).
 - **The lock path.** `ext_session_lock_manager_v1` is granted only by the locker's line in the
   allow-list, which lands with the change that installs the locker (`doc_session.md` SN16, gap 1;
   OS9 plan, question 3). Until a locker holds it, Super+Escape takes the keyboard back and asks
@@ -1316,6 +1316,38 @@ compositor and that the own compositor did not yet offer:
       the key is what lets a user check a window on demand, and OS4's requirement of it and the
       acceptance of gap 2 in OS19 wait for that change. Decision 28 asks the switch of the default
       session for gap 2's polkit agent, not for this key, so the switch does not wait for it.
+      *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #1598):* that change is made. While the key is held, each window
+      whose client carries a security context shows, on a plate the compositor draws inside its
+      top left corner and over its content, the name the context gives, its app id, at most 64
+      characters, each that an application id may not hold (anything but ASCII letters, digits,
+      `.`, `_` and `-`, confusable and invisible characters included) shown as U+FFFD, and a name
+      cut short, by that limit or by the room the window leaves, ends in U+FFFD, so that no plate
+      shows a shorter name than the context gives; never the client's title. ASCII look-alikes,
+      such as `I` and `l`, `O` and `0` or `rn` and `m`, pass: a plate is only as distinct as the
+      application ids the launcher gives, and the compositor logs the original id at info the
+      first time it sees each such id, for the first 256 ids, and at debug after. The plates are drawn above every surface a client supplies, drag
+      icons, layer surfaces and every window's popups, but for the input method's popups, which
+      only the privileged input method draws; a plate may cover an overlay layer surface such as
+      the launcher's. While the key is held the pointer shows the theme's cursor in place of a
+      client's cursor surface, so that no client can draw a plate over another's. A plate's place
+      depends on its own window alone, inside the top left corner of the part of its geometry
+      that the output's work area shows: no window
+      above moves, hides or cuts it, so that no client can push a plate away from a corner where it
+      would draw a false one. A covered window's plate may therefore stand over a window above
+      it; it carries its own window's name in its rim and forges nothing, and each window above
+      shows its own plate at its own corner. A client can draw text right beside a plate, so a
+      plate's name is only what lies inside its rim; that residual is accepted, as no overlay
+      without a frame the client cannot reach avoids it. A window too small for the plate's inset shows its
+      rim cut to what is visible. A window outside a security context shows none; a confined window whose context
+      names nothing, an X11 window's included, shows the plate empty, as it does when the font
+      cannot be read, so that no bordered window shows what the real prompt shows. The key's release, a switch to a text console or the
+      session's lock ends it, and while the session is locked no plate is drawn, as no mark is. The text is drawn from one font file of the image, Adwaita Sans (VL6),
+      which no client and no setting names: skrifa reads its outlines and the compositor fills
+      them (`reveal.rs`), without shaping, so a script that needs shaping shows its letters
+      unjoined. The fixture tests the border in each of the four states and on no window
+      outside a security context, and the plate held, let go and drawn from the context rather
+      than the title (`fixture/reveal.rs`): gap 2 of SN16 is closed, and OS19's item for it
+      holds.
     The fixture tests that the focused window, and only it, is outlined, and with the setting
     off is not; that a confined window is bordered in every state, on a grey backdrop and with a
     white edge on a dark one, when it is as large as the output without being maximised and when

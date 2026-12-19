@@ -788,6 +788,7 @@ impl State {
         // would swallow the next release of that key (`key_input`).
         self.kept_keys.clear();
         self.super_tap = None;
+        self.reveal = None;
         self.aids_paused();
         self.eis_suspend();
     }
@@ -869,6 +870,7 @@ impl State {
         }
         self.kept_keys.clear();
         self.super_tap = None;
+        self.reveal = None;
         // A failure may have been the switch's: the monitors that failed are tried again.
         drm.failed.clear();
         let device_id = drm.node.dev_id();

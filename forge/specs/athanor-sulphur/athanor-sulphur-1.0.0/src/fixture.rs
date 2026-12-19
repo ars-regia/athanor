@@ -6218,6 +6218,10 @@ mod a11y;
 #[cfg(test)]
 mod marks;
 
+// OS4's trusted path: the border in every state, and the reveal key's name plates.
+#[cfg(test)]
+mod reveal;
+
 // OS21 and decision 41: the greeter's mode, its admission, its globals and its keys.
 #[cfg(test)]
 mod greeter;
@@ -11701,8 +11705,8 @@ fn alt_tab_calls_the_switcher_at_every_press_and_not_while_locked() {
     run.stop();
 }
 
-/// Super+Alt+T, the reveal key of OS4, is kept from every client, unlocked and locked, with no
-/// effect until the border (D11); while locked it acts on nothing (section 1).
+/// Super+Alt+T, the reveal key of OS4, is kept from every client, unlocked and locked (D11);
+/// while locked it acts on nothing (section 1). What it shows: `fixture/reveal.rs`.
 #[test]
 fn the_reveal_key_never_reaches_a_client() {
     use crate::bindings::Action;

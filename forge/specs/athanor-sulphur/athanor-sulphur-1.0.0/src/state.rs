@@ -151,6 +151,9 @@ pub struct State {
     /// The press of Super, alone, whose release shows the launcher unless another key, a
     /// button, an axis or a gesture comes first (plan D4).
     pub super_tap: Option<Keycode>,
+    /// The key of the reveal key's press while it is held: every window then shows the name
+    /// its security context gives (OS4, `reveal.rs`).
+    pub reveal: Option<Keycode>,
     /// The toplevels exported by xdg-foreign (`foreign.rs`).
     pub foreign: crate::foreign::Foreign,
     /// The touchpad gesture in progress (`gestures.rs`).
@@ -502,6 +505,7 @@ impl State {
             #[cfg(test)]
             leds_shown: Vec::new(),
             super_tap: None,
+            reveal: None,
             foreign: Default::default(),
             gesture: None,
             decoration_owed: Vec::new(),
@@ -721,6 +725,13 @@ impl State {
             let id = context.instance_id.clone()?;
             Some((context.creator_client_id.clone(), id))
         });
+        let app_id = context
+            .as_ref()
+            .and_then(|context| context.app_id.as_deref());
+        let name = app_id.and_then(crate::reveal::bounded);
+        if let Some(app_id) = app_id.filter(|id| name.as_deref() != Some(*id)) {
+            crate::reveal::log_changed(app_id, name.as_deref());
+        }
         Arc::new(ClientState {
             compositor_state: CompositorClientState::default(),
             queued: Arc::default(),
@@ -731,6 +742,7 @@ impl State {
             grants,
             identity,
             instance,
+            name,
         })
     }
 
@@ -747,6 +759,7 @@ impl State {
             grants: vec![Privilege::TopLayers],
             identity,
             instance: None,
+            name: None,
         })
     }
 
@@ -763,6 +776,7 @@ impl State {
             grants: Vec::new(),
             identity: None,
             instance: None,
+            name: None,
         })
     }
 
@@ -1950,6 +1964,9 @@ pub struct ClientState {
     /// instance id. The clients that share it are one application, as a terminal and the
     /// commands it runs are (`same_instance`).
     instance: Option<(ClientId, String)>,
+    /// The name of its application as its security context gives it, bounded for the reveal
+    /// key's plate (`reveal::bounded`): never the client's own title.
+    name: Option<String>,
 }
 
 /// The identity `client` connected with, when it could be read.
@@ -1957,6 +1974,15 @@ pub fn identity_of(client: &Client) -> Option<Identity> {
     client
         .get_data::<ClientState>()
         .and_then(|data| data.identity.clone())
+}
+
+/// The name `client`'s security context gives its application, as the reveal key shows it;
+/// `None` outside a context, xwayland-satellite's socket included, or when the context names
+/// none.
+pub fn context_name(client: &Client) -> Option<String> {
+    client
+        .get_data::<ClientState>()
+        .and_then(|data| data.name.clone())
 }
 
 /// Whether `client` has no identity though it could have one: it connected outside a security
@@ -2022,6 +2048,7 @@ impl State {
             blurred: self.blurred.clone(),
             drag: self.drawn_drag_icons(),
             slides: self.slides(),
+            reveal: self.reveal.is_some(),
         }
     }
 }

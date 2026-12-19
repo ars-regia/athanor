@@ -92,7 +92,13 @@ impl State {
             .and_then(|surface| surface.client())
             .map(|client| client.id());
         let (status, owner) = &self.cursor_status;
-        effective(status, owner.as_ref(), focus.as_ref())
+        match effective(status, owner.as_ref(), focus.as_ref()) {
+            // While the reveal key is held no client's surface stands above a plate (OS4).
+            CursorImageStatus::Surface(_) if self.reveal.is_some() => {
+                CursorImageStatus::default_named()
+            }
+            shown => shown,
+        }
     }
 }
 

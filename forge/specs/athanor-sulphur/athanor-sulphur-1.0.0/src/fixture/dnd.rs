@@ -662,6 +662,34 @@ fn the_icon_is_drawn_above_the_windows() {
     run.stop();
 }
 
+/// A confined client's drag icon over its own window's plate does not cover it: the plates stand
+/// above every surface a client supplies.
+#[test]
+fn the_reveal_plate_stands_above_a_drag_icon() {
+    use super::reveal::{context, hold, plate_of, shows_plate, INSET};
+    let mut run = Running::start(None);
+    park_the_fixture(&mut run);
+    let confined = context(&run, "org.example.Forger");
+    let mut from = party(&mut run, (100, 100), Some(confined));
+    let serial = from.press(&mut run);
+    let icon = from.icon(&mut run);
+    let (_source, _) = from.drag(&mut run, serial, Some(&icon));
+    from.paint(&mut run, &icon, 32);
+    let corner = location_of(&run, &from.id);
+    let corner = (corner.x + INSET, corner.y + INSET);
+    run.state
+        .pointer_to((f64::from(corner.0 + 2), f64::from(corner.1 + 2)).into(), InputTime::now());
+    // Clear of the icon's rounded corner, and inside where the plate goes.
+    assert_eq!(at(&frame(&mut run), corner.0 + 20, corner.1 + 16), RED, "the icon on the corner");
+    hold(&mut run);
+    assert!(
+        shows_plate(&frame(&mut run), corner, &plate_of("org.example.Forger")),
+        "the real plate, above the icon"
+    );
+    release(&mut run);
+    run.stop();
+}
+
 /// The limit is in logical pixels: an icon of 512 buffer pixels a side at buffer scale 2 is 256
 /// logical pixels a side and is drawn; one of 514 is 257 and is not.
 #[test]

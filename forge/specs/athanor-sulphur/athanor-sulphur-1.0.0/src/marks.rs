@@ -12,7 +12,7 @@
 
 use crate::dnd::moved;
 use crate::focus_theme::{Edge, Outline};
-use crate::state::{full_screen_area, inset, laid_out, unconfined};
+use crate::state::{context_name, full_screen_area, inset, laid_out, unconfined};
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
@@ -302,6 +302,8 @@ pub struct Marks {
     pub drag: Vec<(WlSurface, Point<i32, Logical>)>,
     /// The workspace slides under way (`workspace/slide.rs`).
     pub slides: Vec<crate::workspace::slide::Shown>,
+    /// Whether the reveal key is held: each window shows its security context's name (OS4).
+    pub reveal: bool,
 }
 
 /// Whether `surface` belongs to a confined client. A surface whose client is gone, or unknown,
@@ -997,6 +999,125 @@ fn border<R>(
     }
 }
 
+/// How far inside a window's top left corner its name plate is drawn, in logical pixels.
+const PLATE_INSET: i32 = 8;
+
+/// What a surface's name plate was last made for, the name, the bits of the scale and the
+/// room it was given, and the plate.
+type MadePlate = ((String, u64, (i32, i32)), MemoryRenderBuffer, Size<i32, Physical>);
+
+/// A surface's name plate as last made. A window keeps its own, since the damage tracker
+/// tells elements apart by the buffer's id.
+#[derive(Default)]
+struct NamePlate(RefCell<Option<MadePlate>>);
+
+/// While the reveal key is held: the name `surface`'s security context gives, on a plate
+/// inside the top left corner of `frame` cut to `cut`, over the client's content (OS4). A
+/// window outside a security context shows none; a confined one whose context names nothing,
+/// an X11 window's included, shows the plate's rim alone, as it does when the font is missing.
+/// The plate's place depends on its own window alone: nothing above it moves, hides or cuts it,
+/// so that no client can move a plate away from a corner where it draws a false one.
+fn name_plate<R>(
+    renderer: &mut R,
+    elements: &mut Vec<Stacked<R>>,
+    surface: &WlSurface,
+    frame: Rectangle<i32, Logical>,
+    cut: Rectangle<i32, Logical>,
+    place: &Place,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    if !confined(surface) {
+        return;
+    }
+    let name = surface
+        .client()
+        .and_then(|client| context_name(&client))
+        .unwrap_or_default();
+    let Some(shown) = place.physical(frame).intersection(place.physical(cut)) else {
+        return;
+    };
+    let inset = place.pixels(PLATE_INSET);
+    let fits = |side: i32| side > inset.saturating_mul(2);
+    let inset = if fits(shown.size.w) && fits(shown.size.h) {
+        inset
+    } else {
+        0
+    };
+    let room = (
+        shown.size.w.saturating_sub(inset.saturating_mul(2)),
+        shown.size.h.saturating_sub(inset.saturating_mul(2)),
+    );
+    let key = (name, place.scale.to_bits(), room);
+    let made = with_states(surface, |states| {
+        let kept = states.data_map.get_or_insert(NamePlate::default);
+        let mut kept = kept.0.borrow_mut();
+        if let Some((made_for, buffer, size)) = kept.as_ref() {
+            if *made_for == key {
+                return Some((buffer.clone(), *size));
+            }
+        }
+        let plate = crate::reveal::plate(&key.0, place.scale, room)?;
+        let buffer = MemoryRenderBuffer::from_slice(
+            &plate.bytes,
+            smithay::backend::allocator::Fourcc::Argb8888,
+            (plate.width, plate.height),
+            1,
+            Transform::Normal,
+            None,
+        );
+        let size = Size::from((plate.width, plate.height));
+        *kept = Some((key, buffer.clone(), size));
+        Some((buffer, size))
+    });
+    let Some((buffer, size)) = made else {
+        return;
+    };
+    let at = moved(shown.loc, Point::from((inset, inset)));
+    let drawn = MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        Point::<f64, Physical>::from((f64::from(at.x), f64::from(at.y))),
+        &buffer,
+        None,
+        None,
+        None,
+        Kind::Unspecified,
+    );
+    match drawn {
+        Ok(inner) => elements.push(Stacked::Pixels(Pixels {
+            inner,
+            geometry: Rectangle::new(at, size),
+        })),
+        Err(error) => tracing::warn!(?error, "a name plate could not be imported"),
+    }
+}
+
+/// `window`'s plate, at its place in the space moved by `shift`, cut as its border is.
+fn window_plate<R>(
+    renderer: &mut R,
+    elements: &mut Vec<Stacked<R>>,
+    window: &Window,
+    located: Rectangle<i32, Logical>,
+    shift: Point<i32, Logical>,
+    place: &Place,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + Texture + 'static,
+{
+    let Some(toplevel) = window.toplevel() else {
+        return;
+    };
+    let located = Rectangle::new(moved(located.loc, shift), located.size);
+    let (full_screen, _) = committed(toplevel);
+    let cut = if full_screen {
+        place.output
+    } else {
+        place.area
+    };
+    name_plate(renderer, elements, toplevel.wl_surface(), located, cut, place);
+}
+
 fn surface_tree<R>(
     renderer: &mut R,
     surface: &WlSurface,
@@ -1299,6 +1420,21 @@ where
             area: area.unwrap_or(geometry),
         }
     });
+    if let Some(place) = places.as_ref().filter(|_| marks.reveal) {
+        // First, above every surface a client supplies: a drag icon, a layer surface and any
+        // window's popup, so that none can draw a plate over another's (OS4). The pointer's
+        // cursor is the theme's while the key is held (`State::shown_cursor`).
+        let front = lifted.into_iter();
+        let rest = space.elements().rev().filter(|window| Some(*window) != lifted);
+        for window in front.chain(rest) {
+            if let Some(located) = space.element_geometry(window) {
+                window_plate(renderer, &mut elements, window, located, shift(window), place);
+            }
+        }
+        for (window, located, by) in slide.iter().flat_map(|shown| shown.leaving.iter().rev()) {
+            window_plate(renderer, &mut elements, window, *located, *by, place);
+        }
+    }
     if let Some(place) = places.as_ref() {
         for (icon, at) in &marks.drag {
             icon_elements(renderer, &mut elements, icon, *at, place);

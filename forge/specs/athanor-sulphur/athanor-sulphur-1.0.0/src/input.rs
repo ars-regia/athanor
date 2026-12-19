@@ -252,8 +252,19 @@ impl State {
                     KeyState::Released => self.grab_serials.key_release = sent,
                 }
             }
-            Some(Some(action)) => self.fire_by_key(action),
+            Some(Some(action)) => {
+                // The reveal key shows the names until this key is let go (OS4); `fire` takes
+                // it only unlocked.
+                if action == bindings::Action::Reveal && self.lock.is_none() {
+                    self.reveal = Some(code);
+                }
+                self.fire_by_key(action)
+            }
             Some(None) => {}
+        }
+        if key_state == KeyState::Released && self.reveal == Some(code) {
+            self.reveal = None;
+            self.request_redraw();
         }
         if let Some(before) = relock {
             // Caps Lock as Orca's modifier: pressed again and let go, kept from every client as
