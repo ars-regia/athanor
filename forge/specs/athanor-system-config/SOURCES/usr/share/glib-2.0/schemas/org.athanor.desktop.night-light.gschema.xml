@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Night light (doc_session_daemons.md, SD3; doc_own_stack.md, decision 37). The bar reads these
+  keys and sends the temperature to show to athanor-sulphur; the control center's tile writes
+  `until`, and Settings' Displays page writes the rest.
+-->
+<schemalist>
+  <schema id="org.athanor.desktop.night-light" path="/org/athanor/desktop/night-light/">
+    <key name="enabled" type="b">
+      <default>false</default>
+      <summary>Night light is on</summary>
+      <description>Whether night light follows its schedule.</description>
+    </key>
+    <key name="temperature" type="u">
+      <range min="2500" max="6500"/>
+      <default>4000</default>
+      <summary>Colour temperature</summary>
+      <description>The colour temperature in kelvin shown inside the schedule. 6500 leaves the image unchanged.</description>
+    </key>
+    <key name="from" type="u">
+      <range min="0" max="1439"/>
+      <default>1200</default>
+      <summary>Start of the schedule</summary>
+      <description>Minutes after local midnight at which the schedule starts, 20:00 by default.</description>
+    </key>
+    <key name="to" type="u">
+      <range min="0" max="1439"/>
+      <default>360</default>
+      <summary>End of the schedule</summary>
+      <description>Minutes after local midnight at which the schedule ends, 06:00 by default. It is outside the schedule. Equal to the start, the schedule runs all day.</description>
+    </key>
+    <key name="until" type="x">
+      <default>0</default>
+      <summary>Turn of the schedule</summary>
+      <description>Until this instant, in seconds since the Unix epoch, night light shows the opposite of what the schedule shows. 0 is none, and so is an instant more than 48 hours ahead.</description>
+    </key>
+  </schema>
+</schemalist>
