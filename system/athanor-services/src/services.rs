@@ -119,12 +119,6 @@ impl Services {
         }
     }
 
-    /// Registers the NetworkManager secret agent. Only the bar calls this.
-    pub fn register_network_agent(&self) {
-        // A send fails only when the model has ended, and then there is nothing to register.
-        self.network.1.send(NetworkCommand::RegisterAgent).ok();
-    }
-
     /// Registers the BlueZ pairing agent without asking to be the default, and leaves the
     /// adapter's `Pairable` alone. For a process other than athanor-sessiond: BlueZ routes a
     /// pairing to the agent of the process that started it.

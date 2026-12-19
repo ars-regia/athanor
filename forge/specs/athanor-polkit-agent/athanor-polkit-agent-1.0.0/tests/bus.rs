@@ -1,7 +1,8 @@
 //! The bus thread against a private `dbus-daemon`, a fake logind and a fake polkitd (the plan of
 //! LP18 step 5, P4): the registration and what it carries, readiness only after it, calls in
 //! flight, each answer under the name polkitd reads, the sender check (T4), the exit on a change
-//! of polkitd, and the session's `LockedHint`.
+//! of polkitd, and the session's `LockedHint`; and against a fake NetworkManager, the secret
+//! agent of LP12: its registration, the sender check and what each request answers.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -17,11 +18,15 @@ use athanor_bus_api::polkit::PolkitSubject;
 use athanor_polkit_agent::bus::{
     Answer, Begin, Bus, Fatal, Report, MAX_BEGIN_BODY, OBJECT_PATH, POLKITD,
 };
+use athanor_polkit_agent::network::{
+    Answer as NetworkAnswer, Network, Security, AGENT_ID, AGENT_PATH as SECRET_AGENT_PATH, NM,
+};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use zbus::message::Header;
 use zbus::{Connection, DBusError, Message, OwnedObjectPath, OwnedVariant, Variant};
+use zeroize::Zeroizing;
 
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
@@ -931,5 +936,316 @@ fn a_cancel_sent_right_after_its_begin_reaches_the_main_loop_after_it() {
         for begin in begun.into_values() {
             assert!(begin.reply.send(Answer::Cancelled));
         }
+    });
+}
+
+// ---- NetworkManager's secret agent (doc_lock_and_prompts.md, LP12) ----
+
+const NM_AGENT: &str = "org.freedesktop.NetworkManager.SecretAgent";
+const NM_AGENT_MANAGER_PATH: &str = "/org/freedesktop/NetworkManager/AgentManager";
+const LAB: &str = "/org/freedesktop/NetworkManager/Settings/1";
+const PERMISSION_DENIED: &str = "org.freedesktop.NetworkManager.SecretAgent.PermissionDenied";
+const NO_SECRETS: &str = "org.freedesktop.NetworkManager.SecretAgent.NoSecrets";
+const AGENT_CANCELED: &str = "org.freedesktop.NetworkManager.SecretAgent.AgentCanceled";
+
+/// A fake NetworkManager's agent manager: it reports each registration's sender and identifier,
+/// and refuses the first `refusals` of them.
+struct FakeAgentManager {
+    seen: Sender<(String, String)>,
+    refusals: AtomicU32,
+}
+
+#[zbus::interface(name = "org.freedesktop.NetworkManager.AgentManager")]
+impl FakeAgentManager {
+    fn register_with_capabilities(
+        &self,
+        identifier: String,
+        _capabilities: u32,
+        #[zbus(header)] header: Header<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
+        self.seen
+            .send((sender, identifier))
+            .expect("the test listens");
+        let refused = self
+            .refusals
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
+        if refused {
+            return Err(zbus::fdo::Error::Failed("not yet".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A fake NetworkManager on the world's bus, owning its name.
+struct FakeNm {
+    connection: Connection,
+    registered: Receiver<(String, String)>,
+}
+
+impl World {
+    fn networkmanager(&self, refusals: u32) -> FakeNm {
+        let (seen, registered) = channel();
+        let connection = self.runtime.block_on(async {
+            let connection = Self::connect(&self.bus).await;
+            connection
+                .object_server()
+                .at(
+                    NM_AGENT_MANAGER_PATH,
+                    FakeAgentManager {
+                        seen,
+                        refusals: AtomicU32::new(refusals),
+                    },
+                )
+                .await
+                .expect("agent manager");
+            connection
+                .request_name(NM)
+                .await
+                .expect("NetworkManager's name");
+            connection
+        });
+        FakeNm {
+            connection,
+            registered,
+        }
+    }
+
+    /// `GetSecrets` for `setting` of a network named `id` from `from` to `agent`, in flight. The
+    /// settings carry a `psk` the agent must never read.
+    fn get_secrets(
+        &self,
+        from: &Connection,
+        agent: &str,
+        id: &str,
+        setting: &str,
+    ) -> JoinHandle<zbus::Result<Message>> {
+        let (from, agent, id, setting) = (
+            from.clone(),
+            agent.to_owned(),
+            id.to_owned(),
+            setting.to_owned(),
+        );
+        self.runtime.spawn(async move {
+            let settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::from([
+                (
+                    "connection",
+                    HashMap::from([("id", Variant::from(id.as_str()))]),
+                ),
+                (
+                    "802-11-wireless-security",
+                    HashMap::from([
+                        ("key-mgmt", Variant::from("wpa-psk")),
+                        ("psk", Variant::from("old-password")),
+                    ]),
+                ),
+            ]);
+            let path = zbus::ObjectPath::try_from(LAB).expect("path");
+            from.call_method(
+                Some(agent.as_str()),
+                SECRET_AGENT_PATH,
+                Some(NM_AGENT),
+                "GetSecrets",
+                &(settings, path, setting, Vec::<String>::new(), 1u32),
+            )
+            .await
+        })
+    }
+
+    fn cancel_secrets(&self, from: &Connection, agent: &str) -> Result<(), String> {
+        self.runtime.block_on(async {
+            let path = zbus::ObjectPath::try_from(LAB).expect("path");
+            from.call_method(
+                Some(agent),
+                SECRET_AGENT_PATH,
+                Some(NM_AGENT),
+                "CancelGetSecrets",
+                &(path, "802-11-wireless-security"),
+            )
+            .await
+            .map(drop)
+            .map_err(error_name)
+        })
+    }
+
+    /// The next report, which must be a network request.
+    fn asked(&self) -> Network {
+        match self.next() {
+            Report::Network(network) => network,
+            other => panic!("expected a GetSecrets, got {other:?}"),
+        }
+    }
+
+    /// The next report, which must withdraw network request `id`.
+    fn withdrawn(&self, id: u64) {
+        match self.next() {
+            Report::NetworkWithdrawn(withdrawn) => assert_eq!(withdrawn, id),
+            other => panic!("expected a withdrawal of {id}, got {other:?}"),
+        }
+    }
+}
+
+impl FakeNm {
+    fn registration(&self) -> (String, String) {
+        self.registered.recv_timeout(WAIT).expect("a registration")
+    }
+}
+
+/// LP12: the agent registers with NetworkManager only once the main loop has asked for polkit's
+/// registration, which it does once the process is non-dumpable (`main.rs`'s test), and after
+/// polkitd accepted it; from the connection polkitd calls back, under its own identifier, and
+/// again with each new owner of NetworkManager's name, whose requests in flight it withdraws.
+#[test]
+fn the_network_agent_registers_after_polkit_and_with_every_new_networkmanager() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let nm = world.networkmanager(0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            nm.registered.try_recv().is_err(),
+            "registered before polkit"
+        );
+        let agent = world.registered();
+        assert_eq!(nm.registration(), (agent.clone(), AGENT_ID.to_owned()));
+
+        let call = world.get_secrets(&nm.connection, &agent, "Home", "802-11-wireless-security");
+        let asked = world.asked();
+        world.runtime.block_on(async {
+            nm.connection.release_name(NM).await.expect("release");
+        });
+        world.withdrawn(asked.request.id);
+        assert_eq!(world.outcome(call), Err(AGENT_CANCELED.to_owned()));
+        // The old owner is no longer admitted.
+        let late = world.get_secrets(&nm.connection, &agent, "Home", "802-11-wireless-security");
+        assert_eq!(world.outcome(late), Err(PERMISSION_DENIED.to_owned()));
+
+        let again = world.networkmanager(0);
+        assert_eq!(again.registration(), (agent, AGENT_ID.to_owned()));
+    });
+}
+
+/// LP12: polkit never depends on NetworkManager. Without it the agent is still ready; it
+/// registers once NetworkManager comes, and a refusal is tried again after the back-off.
+#[test]
+fn without_networkmanager_polkit_is_ready_and_a_refused_registration_is_tried_again() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let nm = world.networkmanager(1);
+        assert_eq!(nm.registration().0, agent, "the refused one");
+        assert_eq!(nm.registration().0, agent, "tried again");
+        // Still polkit's agent: a cancel reaches the main loop.
+        world.probe(&agent);
+    });
+}
+
+#[test]
+fn a_get_secrets_from_another_sender_is_refused_and_reaches_nothing() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let nm = world.networkmanager(0);
+        nm.registration();
+        let rogue = world.runtime.block_on(World::connect(&world.bus));
+        let call = world.get_secrets(&rogue, &agent, "Home", "802-11-wireless-security");
+        assert_eq!(world.outcome(call), Err(PERMISSION_DENIED.to_owned()));
+        assert_eq!(
+            world.cancel_secrets(&rogue, &agent),
+            Err(PERMISSION_DENIED.to_owned())
+        );
+        world.probe(&agent);
+    });
+}
+
+/// The request reaches the main loop with the network's name bounded and stripped, and the
+/// password the main loop answers is the reply's `psk` and its only value.
+#[test]
+fn a_get_secrets_is_shown_bounded_and_answered_with_the_password() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let nm = world.networkmanager(0);
+        nm.registration();
+        let hostile = format!("\u{202E}{}\u{2066}\n", "w".repeat(300));
+        let call = world.get_secrets(&nm.connection, &agent, &hostile, "802-11-wireless-security");
+        let asked = world.asked();
+        assert_eq!(asked.request.network, "w".repeat(64));
+        assert_eq!(asked.request.security, Security::Wpa);
+        assert!(asked.reply.send(NetworkAnswer::Password(Zeroizing::new(
+            "correct horse".to_owned()
+        ))));
+        let reply = world
+            .runtime
+            .block_on(call)
+            .expect("the call's task")
+            .expect("a reply");
+        let settings: HashMap<String, HashMap<String, OwnedVariant>> =
+            reply.body().deserialize().expect("a{sa{sv}}");
+        assert_eq!(settings.len(), 1);
+        let security = &settings["802-11-wireless-security"];
+        assert_eq!(security.len(), 1);
+        assert_eq!(
+            <&str>::try_from(&security["psk"]).expect("a string"),
+            "correct horse"
+        );
+        // The call has ended: the main loop, which no longer holds it, is told.
+        world.withdrawn(asked.request.id);
+    });
+}
+
+#[test]
+fn cancel_get_secrets_withdraws_the_request() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let nm = world.networkmanager(0);
+        nm.registration();
+        let call = world.get_secrets(&nm.connection, &agent, "Home", "802-11-wireless-security");
+        let asked = world.asked();
+        assert_eq!(world.cancel_secrets(&nm.connection, &agent), Ok(()));
+        world.withdrawn(asked.request.id);
+        assert_eq!(world.outcome(call), Err(AGENT_CANCELED.to_owned()));
+        assert!(
+            !asked.reply.send(NetworkAnswer::Cancelled),
+            "no one waits any more"
+        );
+    });
+}
+
+/// 802.1X is not asked here: it is answered `NoSecrets`, with nothing shown.
+#[test]
+fn an_8021x_request_is_answered_no_secrets_and_reaches_nothing() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let nm = world.networkmanager(0);
+        nm.registration();
+        let call = world.get_secrets(&nm.connection, &agent, "Campus", "802-1x");
+        assert_eq!(world.outcome(call), Err(NO_SECRETS.to_owned()));
+        world.probe(&agent);
+    });
+}
+
+/// A request the main loop refuses, as its queue does when full, is answered `NoSecrets`.
+#[test]
+fn a_request_the_main_loop_drops_is_answered_no_secrets() {
+    within_30s(|| {
+        let world = World::start(Some(false), false, true);
+        assert!(matches!(world.next(), Report::Locked(false)));
+        let agent = world.registered();
+        let nm = world.networkmanager(0);
+        nm.registration();
+        let call = world.get_secrets(&nm.connection, &agent, "Home", "802-11-wireless-security");
+        let asked = world.asked();
+        drop(asked.reply);
+        assert_eq!(world.outcome(call), Err(NO_SECRETS.to_owned()));
+        world.withdrawn(asked.request.id);
     });
 }

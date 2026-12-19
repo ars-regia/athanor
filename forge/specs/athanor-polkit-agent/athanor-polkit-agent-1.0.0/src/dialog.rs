@@ -15,6 +15,9 @@
 //! Its colours are Sal's own theme (`Theme::default`): the agent takes neither the user's accent
 //! nor `athanor-style` (LP14; plan, section 3.5), and Sal has no dark theme yet.
 //!
+//! The network secret prompt of LP12 ([`network`]) is a dialog of its own, built from the same
+//! parts: the trusted field, the layout and two buttons, with no identity and no details.
+//!
 //! The program is named only by the `program` detail that polkitd passes with the request, which
 //! `pkexec` sets; nothing is read under `/proc`, and no name the caller controls (`argv[0]`,
 //! `comm`) is shown (LP11, amended 2026-12-08). Without it the dialog has no program line.
@@ -27,9 +30,11 @@ use athanor_sal::{
     WidgetId, Wrap,
 };
 use athanor_unit::text;
+use zeroize::Zeroizing;
 
 use crate::helper::{AnswerError, Attempt};
 use crate::i18n::{self, tr, tr_with};
+use crate::network::{password_acceptable, Secrets, Security};
 
 /// The namespace of the dialog's layer surface, and of the dimmed overlays.
 pub const NAMESPACE: &str = "athanor-polkit-agent";
@@ -332,16 +337,7 @@ impl Widgets {
 
     /// The keyboard layout the field takes keys in, as the compositor names it (LP14), or none.
     pub fn layout(&self, ui: &mut Ui, name: Option<&str>) {
-        let name = name.map(|name| text::line(name, text::NAME_CHARS));
-        let shown = name.as_deref().filter(|name| !name.is_empty());
-        if let Some(name) = shown {
-            ui.set_text(
-                self.layout,
-                &tr_with("Keyboard layout: {layout}", "layout", name),
-            );
-        }
-        ui.set_visible(self.layout, shown.is_some());
-        ui.layout();
+        show_layout(ui, self.layout, name);
     }
 
     /// Shows or hides the action id and the command line, as the "Details" check says.
@@ -358,6 +354,142 @@ impl Widgets {
             Some(Kind::DropDown(drop)) => drop.selected(),
             _ => 0,
         }
+    }
+}
+
+/// The layout's label `label` names the keyboard layout `name`, or hides without one.
+fn show_layout(ui: &mut Ui, label: WidgetId, name: Option<&str>) {
+    let name = name.map(|name| text::line(name, text::NAME_CHARS));
+    let shown = name.as_deref().filter(|name| !name.is_empty());
+    if let Some(name) = shown {
+        ui.set_text(label, &tr_with("Keyboard layout: {layout}", "layout", name));
+    }
+    ui.set_visible(label, shown.is_some());
+    ui.layout();
+}
+
+/// The widgets of the network secret prompt (LP12) that the agent changes once it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetworkWidgets {
+    /// The heading, which names a Wi-Fi password.
+    pub heading: WidgetId,
+    /// The network's name, as data.
+    pub name: WidgetId,
+    /// The alert that NetworkManager's previous password was refused, when it asks again.
+    pub refused: Option<WidgetId>,
+    /// The trusted password field.
+    pub secret: WidgetId,
+    /// The keyboard layout's label.
+    pub layout: WidgetId,
+    /// The Cancel button.
+    pub cancel: WidgetId,
+    /// The Connect button, sensitive while the field holds a password the network accepts.
+    pub connect: WidgetId,
+}
+
+/// The network secret prompt of `request` (LP12), with the network's `icon` when the theme has
+/// one. It looks unlike the authentication dialog: its own title and heading, which name a Wi-Fi
+/// password, no identity, no program and no details. The network's name, which the access point
+/// or any process of the user chooses, is data: a label of its own under the heading, never in
+/// the title, the heading or a button, already one bounded line (`network::request`). The field
+/// is Sal's trusted one, as the authentication dialog's: no clipboard (D36) and no value set
+/// through AT-SPI (D40).
+#[must_use]
+pub fn network(request: &Secrets, icon: Option<Image>) -> (Ui, NetworkWidgets) {
+    let mut theme = Theme::default();
+    theme.background = Rgba([0, 0, 0, 0]);
+    theme.island_padding = PADDING;
+    theme.section_gap = 12.0;
+    let title = tr("Wi-Fi password required");
+    let mut ui = Ui::new(&title, theme, i18n::is_rtl());
+    ui.root_role = RootRole::AlertDialog;
+    let ask = tr("Type the password of this Wi-Fi network to connect to it.");
+    ui.set_description(Ui::ROOT, Some(&ask));
+    ui.set_field_aid_names(FieldAidNames {
+        show: tr("Show Text"),
+        hide: tr("Hide Text"),
+        caps_lock: tr("Caps Lock is on"),
+        show_item: tr("Show Text"),
+    });
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    ui.set_min_width(island, WIDTH);
+    if let Some(icon) = icon {
+        ui.image(island, icon, f32::from(ICON_SIZE), "");
+    }
+    let heading = wrapped(&mut ui, island, &title, 2);
+    ui.set_text_style(
+        heading,
+        TextStyle {
+            scale: 1.3,
+            weight: 700,
+            features: Vec::new(),
+        },
+    );
+    wrapped(&mut ui, island, &ask, MESSAGE_LINES);
+    let name = wrapped(&mut ui, island, &request.network, 2);
+    ui.set_text_style(
+        name,
+        TextStyle {
+            scale: 1.0,
+            weight: 600,
+            features: Vec::new(),
+        },
+    );
+    let refused = request.retry.then(|| {
+        let said = tr("The password was not accepted. Try again.");
+        let refused = ui.add(island, Kind::Alert(String::new()));
+        ui.set_accessible_name(refused, Some(&said));
+        wrapped(&mut ui, refused, &said, NOTE_LINES);
+        refused
+    });
+    let secret = ui.trusted_password(island, &tr("Password"));
+    let layout = wrapped(&mut ui, island, "", 1);
+    ui.set_visible(layout, false);
+    let row = ui.add(island, Kind::Row);
+    let cancel = ui.add(row, Kind::Button(tr("Cancel")));
+    let connect = ui.add(row, Kind::Button(tr("Connect")));
+    ui.set_sensitive(connect, false);
+    ui.set_focus(Some(secret));
+    ui.layout();
+    let widgets = NetworkWidgets {
+        heading,
+        name,
+        refused,
+        secret,
+        layout,
+        cancel,
+        connect,
+    };
+    (ui, widgets)
+}
+
+impl NetworkWidgets {
+    /// Connect follows what the field holds: sensitive once the network accepts it.
+    pub fn edited(&self, ui: &mut Ui, security: Security) {
+        let acceptable = ui
+            .password_text(self.secret)
+            .is_some_and(|text| password_acceptable(security, text));
+        ui.set_sensitive(self.connect, acceptable);
+    }
+
+    /// The password the field holds, when the network accepts it: copied once into a
+    /// `Zeroizing` buffer of its own length, which never grows and so leaves no copy behind, and
+    /// the field cleared. `None`, and the field kept, otherwise.
+    pub fn take(&self, ui: &mut Ui, security: Security) -> Option<Zeroizing<String>> {
+        let text = ui.password_text(self.secret)?;
+        if !password_acceptable(security, text) {
+            return None;
+        }
+        let mut password = Zeroizing::new(String::with_capacity(text.len()));
+        password.push_str(text);
+        ui.set_field_text(self.secret, "");
+        ui.set_sensitive(self.connect, false);
+        Some(password)
+    }
+
+    /// The keyboard layout the field takes keys in, as the compositor names it (LP14), or none.
+    pub fn layout(&self, ui: &mut Ui, name: Option<&str>) {
+        show_layout(ui, self.layout, name);
     }
 }
 
@@ -646,6 +778,89 @@ mod tests {
         );
         assert_eq!(ui.password_text(widgets.secret), Some("hunter2"));
         assert!(answers(attempt, helper).is_empty());
+    }
+
+    fn home(retry: bool) -> Secrets {
+        Secrets {
+            id: 1,
+            network: "Home".to_owned(),
+            security: Security::Wpa,
+            retry,
+        }
+    }
+
+    fn label(ui: &Ui, id: WidgetId) -> String {
+        match &ui.widget(id).kind {
+            Kind::Label(text) | Kind::Button(text) => text.clone(),
+            _ => panic!("not a label"),
+        }
+    }
+
+    #[test]
+    fn the_network_prompt_names_a_wifi_password_and_shows_the_name_as_data() {
+        let (ui, widgets) = network(&home(false), None);
+        let (auth, _) = dialog(&view(&["ada"]), None);
+        assert_eq!(ui.root_role, RootRole::AlertDialog);
+        assert_eq!(ui.title, "Wi-Fi password required");
+        assert_ne!(ui.title, auth.title, "unlike the authentication dialog");
+        assert_eq!(label(&ui, widgets.heading), ui.title);
+        // The name is a label of its own, outside the title, the heading and the buttons.
+        assert_eq!(label(&ui, widgets.name), "Home");
+        for id in [widgets.cancel, widgets.connect] {
+            assert!(!label(&ui, id).contains("Home"));
+        }
+        assert_eq!(ui.password_text(widgets.secret), Some(""));
+        assert_eq!(ui.focus(), Some(widgets.secret));
+        assert!(!ui.is_sensitive(widgets.connect), "nothing typed yet");
+        // No identity, program line or details: fewer widgets than the smallest authentication
+        // dialog, which has no icon and no program either.
+        let (bare, _) = dialog(&View::new("m", "a", None, None, &["ada"], 0), None);
+        assert!(ui.len() < bare.len(), "{} {}", ui.len(), bare.len());
+        assert_eq!(widgets.refused, None);
+        let (again, retry) = network(&home(true), None);
+        let refused = retry.refused.expect("an alert");
+        assert!(matches!(again.widget(refused).kind, Kind::Alert(_)));
+    }
+
+    /// The network's name comes from the access point or any process of the user: a 300-
+    /// character name with bidirectional overrides reaches the prompt as `network::request`
+    /// bounds it, and the prompt shows that and nothing else.
+    #[test]
+    fn a_hostile_network_name_is_shown_as_the_request_bounds_it() {
+        let mut hostile = home(false);
+        hostile.network = text::line(
+            &format!("\u{202E}{}\u{2066}\n", "w".repeat(300)),
+            text::NAME_CHARS,
+        );
+        let (ui, widgets) = network(&hostile, None);
+        let shown = label(&ui, widgets.name);
+        assert_eq!(shown.chars().count(), text::NAME_CHARS);
+        assert!(shown.chars().all(|c| c == 'w'), "{shown:?}");
+    }
+
+    #[test]
+    fn connect_follows_the_password_and_takes_it_once_then_clears_the_field() {
+        let (mut ui, widgets) = network(&home(false), None);
+        ui.set_field_text(widgets.secret, "short");
+        widgets.edited(&mut ui, Security::Wpa);
+        assert!(!ui.is_sensitive(widgets.connect));
+        assert!(
+            widgets.take(&mut ui, Security::Wpa).is_none(),
+            "WPA refuses it"
+        );
+        assert_eq!(ui.password_text(widgets.secret), Some("short"), "kept");
+        ui.set_field_text(widgets.secret, "correct horse");
+        widgets.edited(&mut ui, Security::Wpa);
+        assert!(ui.is_sensitive(widgets.connect));
+        let taken = widgets.take(&mut ui, Security::Wpa).expect("acceptable");
+        assert_eq!(taken.as_str(), "correct horse");
+        assert_eq!(taken.capacity(), taken.len(), "a buffer that never grew");
+        assert_eq!(
+            ui.password_text(widgets.secret),
+            Some(""),
+            "cleared at once"
+        );
+        assert!(!ui.is_sensitive(widgets.connect));
     }
 
     #[test]
