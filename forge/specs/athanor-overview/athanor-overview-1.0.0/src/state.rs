@@ -69,7 +69,7 @@ impl<K: Eq + Hash, T> State<K, T> {
         self.view = View::Shown(Scope::Application(app_id.to_owned()));
     }
 
-    /// Escape, or a window activated.
+    /// `Hide()`, Escape, or a window activated; a hidden overview stays hidden.
     pub fn hide(&mut self) {
         self.view = View::Hidden;
     }

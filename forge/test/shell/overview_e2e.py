@@ -10,7 +10,7 @@ with gdbus. Each expectation is printed; the script exits 1 if one fails.
 - It owns os.athanor.Overview1, and its WAYLAND_DEBUG trace binds athanor_workspace_manager_v1
   with no protocol error (OV3, OV32).
 - Before a fake logind owns org.freedesktop.login1 every call is AccessDenied: a failed read of
-  the lock state counts as locked. With LockedHint false Show, Toggle and ShowApplication are
+  the lock state counts as locked. With LockedHint false Show, Hide, ShowApplication and Toggle are
   answered, and its trace opens the overview's layer surfaces and the hot corner's (OV4, OV14);
   a malformed app id is InvalidArgs (D5). With LockedHint true every call is AccessDenied, and the refusal is logged
   at info (OV10, D4).
@@ -66,7 +66,7 @@ print("ready", flush=True)
 GLib.MainLoop().run()
 """
 BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, Some\("athanor_workspace_manager_v1"\)')
-CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
+CALLS = (("Show",), ("Hide",), ("ShowApplication", "'org.example.App'"), ("Toggle",))
 # libwayland prints a new object as "new id zwlr_layer_surface_v1@21" and wayland-rs without
 # "new id "; either may write "#" for "@".
 SURFACE = re.compile(
@@ -218,7 +218,7 @@ def main():
         text(TRACE)[-2000:],
     )
     # Only the shown state takes the keyboard; hidden and leaving give it back (OV4).
-    for (method, *args), shown in zip(CALLS, (True, False, True)):
+    for (method, *args), shown in zip(CALLS, (True, False, True, False)):
         keyboard = f"set_keyboard_interactivity({1 if shown else 0})"
         before = surface_requests(keyboard)
         code, error = call(method, *args)
