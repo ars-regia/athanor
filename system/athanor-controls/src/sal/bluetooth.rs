@@ -1,16 +1,16 @@
 //! The Bluetooth page drawn with athanor-sal (doc_bar.md, BR3): the adapter's power, the paired
-//! devices to connect and disconnect, and, on the page of the bar, which owns the one agent of
-//! the session, the devices nearby while the page is on screen and pairing with a confirmation,
-//! as the GTK page. The control center's page, [`Page::new`], pairs nothing: a pairing needs a
-//! bondable adapter and an agent, which only the bar's process has.
+//! devices to connect and disconnect, and, on the bar's page, the devices nearby while the page
+//! is on screen. A press on a nearby device asks athanor-sessiond, which owns the session's one
+//! agent, to pair it (`os.athanor.Agents1.PairDevice`, doc_session_daemons.md SD24), and the
+//! bar's page draws the prompts athanor-sessiond asks of the bar (`os.athanor.PairingPrompt1`).
+//! The control center's page, [`Page::new`], pairs nothing.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use athanor_sal::{Align, Event, Image, Kind, Ui, WidgetId, Wrap};
-use athanor_services::bluetooth::{
-    self, BluetoothCommand, BluetoothState, Device, PairingReply, PairingRequest,
-};
+use athanor_services::agents::{self, Reason, Request};
+use athanor_services::bluetooth::{self, BluetoothCommand, BluetoothState, Device};
 use tokio::sync::{mpsc, oneshot};
 
 use super::widgets::{column, heading, icon_image, icon_images, switch_row, Failure, Look};
@@ -23,14 +23,18 @@ thread_local! {
     static SERVICE: RefCell<Option<Rc<Service>>> = const { RefCell::new(None) };
 }
 
-/// What the agent asks the person to see, until it is answered or withdrawn.
+/// What athanor-sessiond asks the person to see, until it is answered or withdrawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Prompt {
+    /// athanor-sessiond's id of the prompt, which its withdrawal names.
+    id: u32,
     label: String,
-    /// The six digits both devices show, or the code to type on the other device.
+    /// The six digits both devices show, the code to type on the other device, or nothing
+    /// for the question whether to pair.
     code: String,
-    /// `RequestConfirmation`, answered through [`Service::pending`]; otherwise a code to type
-    /// on the other device, with nothing to answer.
+    /// A yes to give, answered through [`Service::pending`]: the question whether to pair or
+    /// the digits to compare. Otherwise a code to type on the other device, which only Cancel
+    /// answers.
     confirm: bool,
 }
 
@@ -44,14 +48,14 @@ struct Service {
     states: Cell<u64>,
     /// Counts the actions that did not complete: the model refused them or had ended.
     failures: Cell<u64>,
-    /// The request of the agent a pairing page shows.
+    /// The prompt of athanor-sessiond a pairing page shows.
     prompt: RefCell<Option<Prompt>>,
-    /// The reply to the confirmation `prompt` asks, until the person answers.
-    pending: RefCell<Option<oneshot::Sender<PairingReply>>>,
+    /// The answer `prompt` waits for, until the person gives it; dropped, it is a no.
+    pending: RefCell<Option<oneshot::Sender<bool>>>,
+    /// Whether this process serves athanor-sessiond's prompts: the first pairing page starts it.
+    prompts: Cell<bool>,
     /// Whether [`Page::wants_open`] has said so for `prompt`.
     announced: Cell<bool>,
-    /// The person answered no to the pairing in progress: its failure is no news to them.
-    declined: Cell<bool>,
     /// The pages that pair: a request with none is declined.
     pairing: Cell<u32>,
     /// The pages that pair on screen: discovery runs while at least one is.
@@ -64,7 +68,6 @@ impl Service {
             return service;
         }
         let (states, commands) = services.bluetooth.clone();
-        let requests = services.pairing_requests.borrow_mut().take();
         let service = Rc::new(Service::new(commands));
         SERVICE.with(|cell| cell.replace(Some(service.clone())));
         // Weak: the thread-local owns the service.
@@ -74,15 +77,24 @@ impl Service {
                 service.follow(state);
             }
         });
-        if let Some(requests) = requests {
-            let weak = Rc::downgrade(&service);
-            bridge::drain(requests, move |request| {
-                if let Some(service) = weak.upgrade() {
-                    service.request(request);
-                }
-            });
-        }
         service
+    }
+
+    /// Serves athanor-sessiond's prompts in this process, once: a pairing page draws them.
+    fn serve_prompts(self: &Rc<Service>) {
+        if self.prompts.replace(true) {
+            return;
+        }
+        let Some(requests) = bridge::pairing_prompts() else {
+            tracing::warn!("no runtime for the models; the pairing prompts are not served");
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        bridge::drain(requests, move |request| {
+            if let Some(service) = weak.upgrade() {
+                service.request(request);
+            }
+        });
     }
 
     fn new(commands: mpsc::UnboundedSender<BluetoothCommand>) -> Service {
@@ -93,19 +105,19 @@ impl Service {
             failures: Cell::new(0),
             prompt: RefCell::new(None),
             pending: RefCell::new(None),
+            prompts: Cell::new(false),
             announced: Cell::new(false),
-            declined: Cell::new(false),
             pairing: Cell::new(0),
             open: Cell::new(0),
         }
     }
 
-    /// A state of the model; a refusal it counted is a failure the page shows, but for a
-    /// pairing the person declined.
+    /// A state of the model; a refusal it counted is a failure the page shows. This
+    /// process's model pairs nothing, so no refusal is a pairing the person declined.
     fn follow(&self, state: &Option<BluetoothState>) {
         let refused = |s: &Option<BluetoothState>| s.as_ref().map(|s| s.refused);
         if let (Some(now), Some(before)) = (refused(state), refused(&self.state.borrow())) {
-            if now != before && !self.declined.replace(false) {
+            if now != before {
                 self.failed();
             }
         }
@@ -132,72 +144,80 @@ impl Service {
     }
 
     /// A device's row was pressed: a connected one disconnects, a paired one connects, a
-    /// nearby one pairs.
-    fn pressed(&self, device: &Device) {
+    /// nearby one is athanor-sessiond's to pair, which the press asks for: the press is the
+    /// person's yes (SD24). A request athanor-sessiond refused is a failure the page shows.
+    fn pressed(self: &Rc<Service>, device: &Device) {
         let path = device.path.clone();
         if device.connected {
             self.send(BluetoothCommand::Disconnect(path));
         } else if device.paired {
             self.send(BluetoothCommand::Connect(path));
         } else {
-            self.declined.set(false);
-            self.send(BluetoothCommand::Pair(path));
+            let Some(taken) = bridge::pair_device(path) else {
+                self.failed();
+                self.changed();
+                return;
+            };
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let refused = match taken.await {
+                    Ok(Ok(())) => return,
+                    Ok(Err(err)) => err,
+                    Err(_) => "the models' runtime ended".to_owned(),
+                };
+                tracing::warn!(error = %refused, "athanor-sessiond did not take the pairing");
+                if let Some(service) = weak.upgrade() {
+                    service.failed();
+                    service.changed();
+                }
+            });
         }
     }
 
-    /// What the agent asks the person to see: kept for a pairing page to show. A confirmation
-    /// with no pairing page, or while another waits, is declined.
-    fn request(&self, request: PairingRequest) {
-        let prompt = match request {
-            PairingRequest::Confirm { label, code, reply } => {
-                if self.pairing.get() == 0 || self.pending.borrow().is_some() {
-                    // The agent has already stopped waiting when a send fails: nothing to
-                    // tell it.
-                    reply.send(PairingReply::Decline).ok();
-                    return;
+    /// What athanor-sessiond asks the person to see: kept for a pairing page to show. A
+    /// prompt with no pairing page, or while another waits, is answered no. A pairing that
+    /// failed after the person's yes is a failure the page shows.
+    fn request(&self, request: Request) {
+        let (asked, reply) = match request {
+            Request::Ask(asked, reply) => (asked, reply),
+            Request::Withdraw(id, reason) => {
+                if self.prompt.borrow().as_ref().is_some_and(|p| p.id == id) {
+                    // A dropped answer is a no, which athanor-sessiond no longer waits for.
+                    self.pending.take();
+                    self.prompt.take();
+                    self.changed();
                 }
-                self.pending.replace(Some(reply));
-                Prompt {
-                    label,
-                    code,
-                    confirm: true,
+                if reason == Reason::Failed {
+                    self.failed();
+                    self.changed();
                 }
-            }
-            PairingRequest::Display { label, code } => {
-                if self.pairing.get() == 0 {
-                    return;
-                }
-                Prompt {
-                    label,
-                    code,
-                    confirm: false,
-                }
-            }
-            PairingRequest::Withdrawn => {
-                // A dropped reply is a decline, which the agent no longer waits for.
-                self.pending.take();
-                self.prompt.take();
-                self.changed();
                 return;
             }
         };
-        self.prompt.replace(Some(prompt));
+        if self.pairing.get() == 0 || self.pending.borrow().is_some() {
+            // athanor-sessiond has already stopped waiting when a send fails: nothing to
+            // tell it.
+            reply.send(false).ok();
+            return;
+        }
+        self.pending.replace(Some(reply));
+        self.prompt.replace(Some(Prompt {
+            id: asked.id,
+            label: asked.device,
+            code: asked.code,
+            confirm: asked.kind != agents::Kind::DisplayCode,
+        }));
         self.announced.set(false);
         self.changed();
     }
 
-    /// The person's answer to the prompt: a confirmation's reply, or a code they have read.
+    /// The person's answer to the prompt: a yes or a no, and Cancel on a code to type is a no.
     fn answer(&self, confirmed: bool) {
         self.prompt.take();
         if let Some(sender) = self.pending.take() {
-            self.declined.set(!confirmed);
-            let reply = if confirmed {
-                PairingReply::Accept
-            } else {
-                PairingReply::Decline
-            };
-            // The agent has already stopped waiting when a send fails: nothing to tell it.
-            sender.send(reply).ok();
+            // athanor-sessiond has already stopped waiting when a send fails: nothing to
+            // tell it.
+            sender.send(confirmed).ok();
         }
         self.changed();
     }
@@ -282,9 +302,11 @@ impl Page {
     }
 
     /// The page of the surface that pairs, the bar's: the devices nearby while it is on screen,
-    /// and the agent's requests. The process registers the agent itself.
+    /// and the prompts athanor-sessiond asks of this process, which it starts serving.
     pub fn with_pairing(services: &Services) -> Page {
-        Page::with(Service::get(services), true)
+        let service = Service::get(services);
+        service.serve_prompts();
+        Page::with(service, true)
     }
 
     fn with(service: Rc<Service>, pairing: bool) -> Page {
@@ -499,15 +521,20 @@ impl Page {
         true
     }
 
-    /// The person answered the prompt: back to the list, and the surface closes once a pairing
-    /// is confirmed.
+    /// The person answered the prompt: back to the list, and the surface closes once the digits
+    /// are confirmed. A yes to the question whether to pair keeps it open for the digits.
     fn finish(&mut self, ui: &mut Ui, confirmed: bool) {
-        let confirm = self.service.prompt.borrow().as_ref().map(|p| p.confirm);
-        let Some(confirm) = confirm else {
+        let digits = self
+            .service
+            .prompt
+            .borrow()
+            .as_ref()
+            .map(|p| p.confirm && !p.code.is_empty());
+        let Some(digits) = digits else {
             return;
         };
         self.service.answer(confirmed);
-        self.close = confirm && confirmed;
+        self.close = digits && confirmed;
         self.show(ui);
     }
 
@@ -553,7 +580,13 @@ impl Page {
             return;
         };
         let device = &prompt.label;
-        let (title, note) = if prompt.confirm {
+        let (title, note) = if prompt.confirm && prompt.code.is_empty() {
+            // Settings' request: the question whether to pair, before any digits.
+            (
+                tr_with("Pair with {device}?", "device", device),
+                String::new(),
+            )
+        } else if prompt.confirm {
             (
                 tr_with("Pair with {device}?", "device", device),
                 tr_with(
@@ -574,10 +607,16 @@ impl Page {
         };
         // A screen reader reading Pair reads what it confirms: the device, the digits and the
         // instruction to compare them, as the GTK button's DescribedBy.
-        let description = format!("{title} {} {note}", prompt.code);
+        let description = [title.as_str(), &prompt.code, &note]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         ui.set_text(ids.title, &title);
         ui.set_text(ids.code, &prompt.code);
         ui.set_text(ids.note, &note);
+        ui.set_visible(ids.code, !prompt.code.is_empty());
+        ui.set_visible(ids.note, !note.is_empty());
         ui.set_description(ids.confirm, Some(&description));
         ui.set_visible(ids.confirm, prompt.confirm);
         if !was_asking {
@@ -658,14 +697,26 @@ mod tests {
         }
     }
 
-    fn confirm(service: &Service, label: &str) -> oneshot::Receiver<PairingReply> {
+    fn ask(
+        service: &Service,
+        id: u32,
+        kind: agents::Kind,
+        label: &str,
+        code: &str,
+    ) -> oneshot::Receiver<bool> {
         let (reply, answer) = oneshot::channel();
-        service.request(PairingRequest::Confirm {
-            label: label.to_owned(),
-            code: "123456".to_owned(),
-            reply,
-        });
+        let asked = agents::Prompt {
+            id,
+            kind,
+            device: label.to_owned(),
+            code: code.to_owned(),
+        };
+        service.request(Request::Ask(asked, reply));
         answer
+    }
+
+    fn confirm(service: &Service, label: &str) -> oneshot::Receiver<bool> {
+        ask(service, 1, agents::Kind::ConfirmPasskey, label, "123456")
     }
 
     #[test]
@@ -913,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pairing_page_discovers_while_on_screen_and_pairs_a_nearby_device() {
+    fn a_pairing_page_discovers_while_on_screen_and_asks_sessiond_to_pair_a_nearby_device() {
         let mut discovering = state(vec![device("Keyboard", false)]);
         discovering.discovering = true;
         discovering.nearby = vec![nearby("Speaker")];
@@ -930,7 +981,11 @@ mod tests {
         let speaker = shown.rows[1].0;
         let clicked = ui.activate(speaker);
         assert!(clicked.is_some_and(|event| pairing.event(&mut ui, &event)));
-        assert!(matches!(received.try_recv(), Ok(BluetoothCommand::Pair(_))));
+        // The press is athanor-sessiond's to take: the model of the page pairs nothing, and
+        // with no runtime to ask on the request is a failure the page shows.
+        assert!(received.try_recv().is_err());
+        assert_eq!(pairing.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(ids(&pairing).failure.note));
 
         // Built again while on screen, as a popover built anew: discovery is not asked twice.
         pairing.build(&mut ui, Ui::ROOT, &mut Look::plain());
@@ -969,13 +1024,13 @@ mod tests {
         );
         let clicked = ui.activate(pair);
         assert!(clicked.is_some_and(|event| page.event(&mut ui, &event)));
-        assert_eq!(answer.try_recv(), Ok(PairingReply::Accept));
+        assert_eq!(answer.try_recv(), Ok(true));
         assert!(page.wants_close());
         assert!(ui.is_visible(list) && !ui.is_visible(prompt));
     }
 
     #[test]
-    fn cancel_or_closing_declines_and_a_declined_pairing_shows_no_failure() {
+    fn cancel_or_closing_answers_no() {
         let (service, _received) = service(state(Vec::new()));
         let mut page = Page::with(service.clone(), true);
         let mut ui = Ui::new("t", Theme::default(), false);
@@ -986,29 +1041,53 @@ mod tests {
         let cancel = ids(&page).cancel;
         let clicked = ui.activate(cancel);
         assert!(clicked.is_some_and(|event| page.event(&mut ui, &event)));
-        assert_eq!(answer.try_recv(), Ok(PairingReply::Decline));
+        assert_eq!(answer.try_recv(), Ok(false));
         assert!(!page.wants_close());
-        // BlueZ counts the declined pairing as refused: no news to the person.
-        let mut refused = state(Vec::new());
-        refused.refused = 1;
-        service.follow(&Some(refused));
-        assert_eq!(page.turn(&mut ui), Turn::Updated);
-        assert!(!ui.is_visible(ids(&page).failure.note));
 
         let mut answer = confirm(&service, "Headphones");
         page.dropped();
-        assert_eq!(answer.try_recv(), Ok(PairingReply::Decline));
+        assert_eq!(answer.try_recv(), Ok(false));
     }
 
     #[test]
     fn a_request_without_a_pairing_page_or_while_one_waits_is_declined() {
         let (service, _received) = service(state(Vec::new()));
         let mut alone = confirm(&service, "Headphones");
-        assert_eq!(alone.try_recv(), Ok(PairingReply::Decline));
+        assert_eq!(alone.try_recv(), Ok(false));
         let _page = Page::with(service.clone(), true);
         let _first = confirm(&service, "Headphones");
-        let mut second = confirm(&service, "Keyboard");
-        assert_eq!(second.try_recv(), Ok(PairingReply::Decline));
+        let mut second = ask(&service, 2, agents::Kind::Pair, "Keyboard", "");
+        assert_eq!(second.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn settings_question_asks_without_digits_and_a_yes_keeps_the_page_open() {
+        let (service, _received) = service(state(Vec::new()));
+        let mut page = Page::with(service.clone(), true);
+        let mut answer = ask(&service, 7, agents::Kind::Pair, "Phone", "");
+        assert!(page.wants_open());
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        let ids = ids(&page);
+        let (code, note, pair) = (ids.code, ids.note, ids.confirm);
+        assert!(ui.is_visible(pair) && !ui.is_visible(code) && !ui.is_visible(note));
+        assert_eq!(ui.description(pair), Some("Pair with Phone?"));
+        let clicked = ui.activate(pair);
+        assert!(clicked.is_some_and(|event| page.event(&mut ui, &event)));
+        assert_eq!(answer.try_recv(), Ok(true));
+        assert!(!page.wants_close(), "the digits come next");
+    }
+
+    #[test]
+    fn a_withdrawal_names_its_prompt() {
+        let (service, _received) = service(state(Vec::new()));
+        let _page = Page::with(service.clone(), true);
+        let mut answer = ask(&service, 3, agents::Kind::ConfirmPasskey, "Phone", "123456");
+        service.request(Request::Withdraw(4, Reason::Cancelled));
+        assert!(service.prompt.borrow().is_some(), "another prompt's withdrawal");
+        service.request(Request::Withdraw(3, Reason::DeviceGone));
+        assert!(service.prompt.borrow().is_none());
+        assert!(answer.try_recv().is_err(), "dropped: a no");
     }
 
     #[test]
@@ -1017,20 +1096,31 @@ mod tests {
         let mut page = Page::with(service.clone(), true);
         let mut ui = Ui::new("t", Theme::default(), false);
         page.build(&mut ui, Ui::ROOT, &mut Look::plain());
-        service.request(PairingRequest::Display {
-            label: "Keyboard".to_owned(),
-            code: "000042".to_owned(),
-        });
+        let _held = ask(&service, 5, agents::Kind::DisplayCode, "Keyboard", "000042");
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         let ids = ids(&page);
         let (prompt, pair, cancel, title) = (ids.prompt, ids.confirm, ids.cancel, ids.title);
+        let note = ids.failure.note;
         assert!(ui.is_visible(prompt) && !ui.is_visible(pair));
         assert_eq!(ui.focus(), Some(cancel));
         assert!(
             matches!(&ui.widget(title).kind, Kind::Label(text) if text == "Pairing with Keyboard")
         );
-        service.request(PairingRequest::Withdrawn);
+        service.request(Request::Withdraw(5, Reason::Finished));
         assert_eq!(page.turn(&mut ui), Turn::Updated);
         assert!(!ui.is_visible(prompt));
+        assert!(!ui.is_visible(note));
+    }
+
+    #[test]
+    fn a_pairing_that_failed_after_the_yes_shows_the_failure_note() {
+        let (service, _received) = service(state(Vec::new()));
+        let mut page = Page::with(service.clone(), true);
+        let mut ui = Ui::new("t", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &mut Look::plain());
+        // No prompt is open after the digits were confirmed: the id names none.
+        service.request(Request::Withdraw(8, Reason::Failed));
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert!(ui.is_visible(ids(&page).failure.note));
     }
 }

@@ -482,6 +482,7 @@ dependencies = [
  "glib",
  "tokio",
  "tracing",
+ "zbus 6.2.1",
 ]
 
 [[package]]

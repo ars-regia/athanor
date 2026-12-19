@@ -19,6 +19,8 @@ athanor-services = { path = "../athanor-services" }
 glib = { workspace = true }
 tokio = { workspace = true, features = ["full", "rt", "sync"] }
 tracing = { workspace = true }
+# athanor-sessiond's os.athanor.Agents1, which a pairing page asks to pair a device (SD24).
+zbus = { workspace = true }
 
 [lints]
 workspace = true

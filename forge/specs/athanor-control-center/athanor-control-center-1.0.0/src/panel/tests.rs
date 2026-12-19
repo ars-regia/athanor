@@ -45,7 +45,6 @@ fn rig() -> Rig {
     let (media, media_rx) = watch::channel(MediaState::default());
     let (media_tx, media_commands) = mpsc::unbounded_channel();
     let (_prompts, prompts_rx) = mpsc::channel(1);
-    let (_requests, requests_rx) = mpsc::channel(1);
     Rig {
         services: Services {
             battery: (battery_rx, battery_tx),
@@ -55,7 +54,6 @@ fn rig() -> Rig {
             media: (media_rx, media_tx),
             backlight_root: PathBuf::from("/nonexistent"),
             password_prompts: Rc::new(RefCell::new(Some(prompts_rx))),
-            pairing_requests: Rc::new(RefCell::new(Some(requests_rx))),
         },
         network,
         network_commands,

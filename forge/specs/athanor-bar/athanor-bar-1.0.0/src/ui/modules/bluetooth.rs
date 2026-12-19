@@ -1,7 +1,9 @@
 //! The bar's Bluetooth (doc_bar.md, BR3), as the GTK bar's `ui/bluetooth.rs` was: a button with
 //! the model's icon, hidden until BlueZ's first state, and athanor-controls' Bluetooth page in
-//! its popover, with the devices nearby while it is open and the confirmation of a pairing,
-//! which opens the popover by itself. The bar owns the session's one pairing agent.
+//! its popover, with the devices nearby while it is open and the pairing prompts
+//! athanor-sessiond asks of the bar, which open the popover by themselves, from the centre of the
+//! bar when the button is not drawn. athanor-sessiond owns the session's one pairing agent
+//! (doc_session_daemons.md SD24): the bar registers none and never writes `Pairable`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,8 +30,6 @@ pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
         tracing::warn!("no runtime for the models; the Bluetooth module is hidden");
         return None;
     };
-    // The bar owns the one default pairing agent of the session (doc_control_center.md).
-    services.register_bluetooth_agent();
     let state = Rc::new(RefCell::new(None));
     let followed = state.clone();
     bridge::follow(

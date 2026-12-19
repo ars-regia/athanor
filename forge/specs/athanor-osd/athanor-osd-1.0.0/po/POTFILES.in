@@ -1,4 +1,5 @@
 src/dialog.rs
 src/identify.rs
 src/logic.rs
+src/pairing.rs
 src/surface.rs
