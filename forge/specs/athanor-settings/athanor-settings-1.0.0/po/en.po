@@ -357,7 +357,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;motion;animations;sticky keys;on-screen keyboard;mono audio;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
-#: src/pages/region.rs:405
+#: src/pages/region.rs:468
 msgid "Language and Region"
 msgstr "Language and Region"
 
@@ -813,7 +813,7 @@ msgstr "The time settings cannot be read: {}"
 msgid "Set the time automatically"
 msgstr "Set the time automatically"
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:443
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:506
 msgid "Asks for an administrator's password"
 msgstr "Asks for an administrator's password"
 
@@ -1251,69 +1251,69 @@ msgstr "1 minute"
 msgid "{} minutes"
 msgstr "{} minutes"
 
-#: src/pages/region.rs:97
+#: src/pages/region.rs:100
 msgid "the user's id cannot be read"
 msgstr "the user's id cannot be read"
 
-#: src/pages/region.rs:114
+#: src/pages/region.rs:117
 msgid "AccountsService named no user"
 msgstr "AccountsService named no user"
 
-#: src/pages/region.rs:370
+#: src/pages/region.rs:431
 msgid "Complete"
 msgstr "Complete"
 
-#: src/pages/region.rs:372
+#: src/pages/region.rs:433
 msgid "Partial translation"
 msgstr "Partial translation"
 
-#: src/pages/region.rs:413
+#: src/pages/region.rs:476
 #, rust-format
 msgid "The languages cannot be listed: {}"
 msgstr "The languages cannot be listed: {}"
 
-#: src/pages/region.rs:418
+#: src/pages/region.rs:481
 #, rust-format
 msgid "The language settings cannot be read: {}"
 msgstr "The language settings cannot be read: {}"
 
-#: src/pages/region.rs:424 src/pages/region.rs:434
+#: src/pages/region.rs:487 src/pages/region.rs:497
 msgid "Language"
 msgstr "Language"
 
-#: src/pages/region.rs:428
+#: src/pages/region.rs:491
 msgid "The language of your programs"
 msgstr "The language of your programs"
 
-#: src/pages/region.rs:440
+#: src/pages/region.rs:503
 msgid "Login screen and new users"
 msgstr "Login screen and new users"
 
-#: src/pages/region.rs:450
+#: src/pages/region.rs:513
 msgid "System language"
 msgstr "System language"
 
-#: src/pages/region.rs:459 src/pages/region.rs:487
+#: src/pages/region.rs:522 src/pages/region.rs:550
 msgid "Formats"
 msgstr "Formats"
 
-#: src/pages/region.rs:471
+#: src/pages/region.rs:534
 msgid "Same as the language"
 msgstr "Same as the language"
 
-#: src/pages/region.rs:484
+#: src/pages/region.rs:547
 msgid "Dates, numbers, currency and units"
 msgstr "Dates, numbers, currency and units"
 
-#: src/pages/region.rs:496
+#: src/pages/region.rs:559
 msgid "Next login"
 msgstr "Next login"
 
-#: src/pages/region.rs:501
+#: src/pages/region.rs:565
 msgid "Applies at your next login"
 msgstr "Applies at your next login"
 
-#: src/pages/region.rs:503
+#: src/pages/region.rs:567
 msgid "Log Out"
 msgstr "Log Out"
 
