@@ -20,6 +20,7 @@ pub(crate) mod about;
 pub mod accessibility;
 pub mod appearance;
 pub mod desktop;
+pub mod displays;
 pub mod keyboard;
 pub mod mouse;
 pub mod power;
@@ -265,6 +266,10 @@ pub const PAGES: &[PageDef] = &[
     PageDef {
         id: "power",
         new: power::new,
+    },
+    PageDef {
+        id: "displays",
+        new: displays::new,
     },
 ];
 

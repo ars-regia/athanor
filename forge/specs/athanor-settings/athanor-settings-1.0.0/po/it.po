@@ -103,8 +103,8 @@ msgstr "Brano precedente"
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
@@ -139,46 +139,47 @@ msgstr "Cicli di carica: {count}"
 msgid "Limit charge to {percent}"
 msgstr "Limita la ricarica a {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
 #, rust-format
 msgid "{device}, connected"
 msgstr "{device}, connesso"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
 #: ../../../../system/athanor-settings-core/src/registry.rs:131
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
 msgid "Nearby devices"
 msgstr "Dispositivi vicini"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
 #: ../../../../system/athanor-controls/src/sal/network.rs:430
 msgid "Cancel"
 msgstr "Annulla"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
 msgid "Pair"
 msgstr "Associa"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
 #, rust-format
 msgid "Pair with {device}?"
 msgstr "Associare {device}?"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr "Associa solo se {device} mostra lo stesso numero."
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
 #, rust-format
 msgid "Pairing with {device}"
 msgstr "Associazione con {device}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Digita questo codice su {device}, poi premi Invio."
@@ -269,6 +270,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr "bluetooth;associazione;cuffie;senza fili;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
+#: src/pages/displays.rs:771
 msgid "Displays"
 msgstr "Schermi"
 
@@ -322,7 +324,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "aspetto;tema;scuro;chiaro;accento;colore;contrasto;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
-#: src/pages/wallpaper.rs:190 src/pages/wallpaper.rs:199
+#: src/pages/wallpaper.rs:263 src/pages/wallpaper.rs:272
 msgid "Wallpaper"
 msgstr "Sfondo"
 
@@ -826,7 +828,7 @@ msgstr "In alto"
 msgid "Auto-hide"
 msgstr "Nascondi automaticamente"
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:604 src/pages/keyboard.rs:304
 msgid "None"
 msgstr "Nessuno"
 
@@ -881,6 +883,165 @@ msgstr "Angolo attivo"
 #: src/pages/desktop.rs:239
 msgid "Open the overview from the top corner of the screen"
 msgstr "Apri la panoramica dall'angolo superiore dello schermo"
+
+#: src/pages/displays.rs:159
+msgid "no connection to the compositor"
+msgstr "nessuna connessione al compositor"
+
+#: src/pages/displays.rs:383
+msgid "The previous settings could not be restored: each display is at its preferred mode"
+msgstr "Non è stato possibile ripristinare le impostazioni precedenti: ogni schermo è nella sua modalità preferita"
+
+#: src/pages/displays.rs:384
+msgid "The previous settings could not be restored"
+msgstr "Non è stato possibile ripristinare le impostazioni precedenti"
+
+#: src/pages/displays.rs:491
+msgid "At least one display stays on"
+msgstr "Almeno uno schermo resta acceso"
+
+#: src/pages/displays.rs:502
+msgid "Not applied: the display refused it"
+msgstr "Non applicato: lo schermo lo ha rifiutato"
+
+#: src/pages/displays.rs:503
+msgid "Not applied: the displays changed meanwhile"
+msgstr "Non applicato: nel frattempo gli schermi sono cambiati"
+
+#: src/pages/displays.rs:504
+#, rust-format
+msgid "Not applied: {error}"
+msgstr "Non applicato: {error}"
+
+#: src/pages/displays.rs:543
+msgid "Use this display"
+msgstr "Usa questo schermo"
+
+#: src/pages/displays.rs:557
+#, rust-format
+msgid "{size} (recommended)"
+msgstr "{size} (consigliata)"
+
+#: src/pages/displays.rs:572
+msgid "Resolution"
+msgstr "Risoluzione"
+
+#: src/pages/displays.rs:590
+msgid "Refresh rate"
+msgstr "Frequenza di aggiornamento"
+
+#: src/pages/displays.rs:601
+msgid "Scale"
+msgstr "Scala"
+
+#: src/pages/displays.rs:604
+msgid "180°"
+msgstr "180°"
+
+#: src/pages/displays.rs:604
+msgid "270°"
+msgstr "270°"
+
+#: src/pages/displays.rs:604
+msgid "90°"
+msgstr "90°"
+
+#: src/pages/displays.rs:610
+msgid "Rotation"
+msgstr "Rotazione"
+
+#: src/pages/displays.rs:614
+msgid "Variable refresh rate"
+msgstr "Frequenza di aggiornamento variabile"
+
+#: src/pages/displays.rs:684
+msgid "Automatic"
+msgstr "Automatica"
+
+#: src/pages/displays.rs:724
+#, rust-format
+msgid "left of {}"
+msgstr "a sinistra di {}"
+
+#: src/pages/displays.rs:725
+#, rust-format
+msgid "right of {}"
+msgstr "a destra di {}"
+
+#: src/pages/displays.rs:726
+#, rust-format
+msgid "above {}"
+msgstr "sopra {}"
+
+#: src/pages/displays.rs:727
+#, rust-format
+msgid "below {}"
+msgstr "sotto {}"
+
+#: src/pages/displays.rs:729
+msgid "at the bottom"
+msgstr "in basso"
+
+#: src/pages/displays.rs:729 src/pages/displays.rs:730
+msgid "at the centre"
+msgstr "al centro"
+
+#: src/pages/displays.rs:729
+msgid "at the top"
+msgstr "in alto"
+
+#: src/pages/displays.rs:730
+msgid "at the left"
+msgstr "a sinistra"
+
+#: src/pages/displays.rs:730
+msgid "at the right"
+msgstr "a destra"
+
+#: src/pages/displays.rs:731
+msgid ", "
+msgstr ", "
+
+#: src/pages/displays.rs:732
+msgid "The display cannot move there"
+msgstr "Lo schermo non può spostarsi lì"
+
+#: src/pages/displays.rs:778
+msgid "Keep these display settings?"
+msgstr "Mantenere queste impostazioni dello schermo?"
+
+#: src/pages/displays.rs:784
+msgid "Revert"
+msgstr "Ripristina"
+
+#: src/pages/displays.rs:785
+msgid "Keep"
+msgstr "Mantieni"
+
+#: src/pages/displays.rs:796
+msgid "No display found"
+msgstr "Nessuno schermo trovato"
+
+#: src/pages/displays.rs:819
+msgid "Arrangement"
+msgstr "Disposizione"
+
+#: src/pages/displays.rs:826
+msgid "Hide numbers"
+msgstr "Nascondi i numeri"
+
+#: src/pages/displays.rs:828
+msgid "Identify"
+msgstr "Identifica"
+
+#: src/pages/displays.rs:830
+msgid "Identify displays"
+msgstr "Identifica gli schermi"
+
+#: src/pages/displays.rs:995
+#, rust-format
+msgid "Reverting in {seconds} seconds"
+msgstr "Ripristino tra {seconds} secondi"
 
 #: src/pages/keyboard.rs:239
 msgid "Layouts"
@@ -1005,7 +1166,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:102
+#: src/pages/mod.rs:103
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1238,9 +1399,13 @@ msgstr "Riproduci un suono per gli avvisi e gli altri eventi"
 msgid "Sound theme"
 msgstr "Tema dei suoni"
 
-#: src/pages/wallpaper.rs:136
+#: src/pages/wallpaper.rs:157
 msgid "Hearth"
 msgstr "Focolare"
+
+#: src/pages/wallpaper.rs:223
+msgid "Same picture on every display"
+msgstr "La stessa immagine su ogni schermo"
 
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"
