@@ -278,7 +278,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:772
+#: src/pages/displays.rs:829
 msgid "Displays"
 msgstr ""
 
@@ -836,7 +836,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:605 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:662 src/pages/keyboard.rs:304
 msgid "None"
 msgstr ""
 
@@ -896,157 +896,166 @@ msgstr ""
 msgid "no connection to the compositor"
 msgstr ""
 
-#: src/pages/displays.rs:385
-msgid "The previous settings could not be restored: each display is at its preferred mode"
-msgstr ""
-
-#: src/pages/displays.rs:386
+#: src/pages/displays.rs:390 src/pages/displays.rs:443
 msgid "The previous settings could not be restored"
 msgstr ""
 
-#: src/pages/displays.rs:487
+#: src/pages/displays.rs:408
+msgid "The previous settings could not be restored: the displays changed meanwhile"
+msgstr ""
+
+#: src/pages/displays.rs:414
+#, rust-format
+msgid "The previous settings could not be restored: {error}"
+msgstr ""
+
+#: src/pages/displays.rs:441
+msgid "The previous settings could not be restored: each display is at its preferred mode"
+msgstr ""
+
+#: src/pages/displays.rs:544
 msgid "At least one display stays on"
 msgstr ""
 
-#: src/pages/displays.rs:503
+#: src/pages/displays.rs:560
 msgid "Not applied: the display refused it"
 msgstr ""
 
-#: src/pages/displays.rs:504
+#: src/pages/displays.rs:561
 msgid "Not applied: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:505
+#: src/pages/displays.rs:562
 #, rust-format
 msgid "Not applied: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:544
+#: src/pages/displays.rs:601
 msgid "Use this display"
 msgstr ""
 
-#: src/pages/displays.rs:558
+#: src/pages/displays.rs:615
 #, rust-format
 msgid "{size} (recommended)"
 msgstr ""
 
-#: src/pages/displays.rs:573
+#: src/pages/displays.rs:630
 msgid "Resolution"
 msgstr ""
 
-#: src/pages/displays.rs:591
+#: src/pages/displays.rs:648
 msgid "Refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:602
+#: src/pages/displays.rs:659
 msgid "Scale"
 msgstr ""
 
-#: src/pages/displays.rs:605
+#: src/pages/displays.rs:662
 msgid "180°"
 msgstr ""
 
-#: src/pages/displays.rs:605
+#: src/pages/displays.rs:662
 msgid "270°"
 msgstr ""
 
-#: src/pages/displays.rs:605
+#: src/pages/displays.rs:662
 msgid "90°"
 msgstr ""
 
-#: src/pages/displays.rs:611
+#: src/pages/displays.rs:668
 msgid "Rotation"
 msgstr ""
 
-#: src/pages/displays.rs:615
+#: src/pages/displays.rs:672
 msgid "Variable refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:685
+#: src/pages/displays.rs:742
 msgid "Automatic"
 msgstr ""
 
-#: src/pages/displays.rs:725
+#: src/pages/displays.rs:782
 #, rust-format
 msgid "left of {}"
 msgstr ""
 
-#: src/pages/displays.rs:726
+#: src/pages/displays.rs:783
 #, rust-format
 msgid "right of {}"
 msgstr ""
 
-#: src/pages/displays.rs:727
+#: src/pages/displays.rs:784
 #, rust-format
 msgid "above {}"
 msgstr ""
 
-#: src/pages/displays.rs:728
+#: src/pages/displays.rs:785
 #, rust-format
 msgid "below {}"
 msgstr ""
 
-#: src/pages/displays.rs:730
+#: src/pages/displays.rs:787
 msgid "at the bottom"
 msgstr ""
 
-#: src/pages/displays.rs:730 src/pages/displays.rs:731
+#: src/pages/displays.rs:787 src/pages/displays.rs:788
 msgid "at the centre"
 msgstr ""
 
-#: src/pages/displays.rs:730
+#: src/pages/displays.rs:787
 msgid "at the top"
 msgstr ""
 
-#: src/pages/displays.rs:731
+#: src/pages/displays.rs:788
 msgid "at the left"
 msgstr ""
 
-#: src/pages/displays.rs:731
+#: src/pages/displays.rs:788
 msgid "at the right"
 msgstr ""
 
-#: src/pages/displays.rs:732
+#: src/pages/displays.rs:789
 msgid ", "
 msgstr ""
 
-#: src/pages/displays.rs:733
+#: src/pages/displays.rs:790
 msgid "The display cannot move there"
 msgstr ""
 
-#: src/pages/displays.rs:780
+#: src/pages/displays.rs:837
 msgid "Keep these display settings?"
 msgstr ""
 
-#: src/pages/displays.rs:786
+#: src/pages/displays.rs:843
 msgid "Revert"
 msgstr ""
 
-#: src/pages/displays.rs:787
+#: src/pages/displays.rs:844
 msgid "Keep"
 msgstr ""
 
-#: src/pages/displays.rs:798
+#: src/pages/displays.rs:855
 msgid "No display found"
 msgstr ""
 
-#: src/pages/displays.rs:821
+#: src/pages/displays.rs:878
 msgid "Arrangement"
 msgstr ""
 
-#: src/pages/displays.rs:828
+#: src/pages/displays.rs:885
 msgid "Hide numbers"
 msgstr ""
 
-#: src/pages/displays.rs:830
+#: src/pages/displays.rs:887
 msgid "Identify"
 msgstr ""
 
-#: src/pages/displays.rs:832
+#: src/pages/displays.rs:889
 msgid "Identify displays"
 msgstr ""
 
-#: src/pages/displays.rs:1001
+#: src/pages/displays.rs:1058
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr ""

@@ -385,17 +385,44 @@ impl Keeper {
 
     /// Applies `previous`; when that fails, the preferred mode of every head once, and says so.
     fn revert(&mut self, previous: &str) {
-        let applied = Configuration::parse(previous).map(|previous| self.model.apply(&previous));
-        if applied == Some(Ok(Outcome::Applied)) {
-            self.said = None;
+        let Some(previous) = Configuration::parse(previous) else {
+            tracing::warn!("the previous display configuration does not parse");
+            self.said = Some(tr("The previous settings could not be restored"));
             return;
+        };
+        let mut applied = self.model.apply(&previous);
+        if applied == Ok(Outcome::Cancelled) {
+            // The outputs changed under the serial it was made on: once more, on the new one.
+            self.model.poll();
+            applied = self.model.apply(&previous);
         }
-        tracing::warn!(
-            ?applied,
-            "the previous display configuration could not be applied"
-        );
-        let mut preferred = Configuration::of(&self.model.heads());
+        self.said = match applied {
+            Ok(Outcome::Applied) => None,
+            // Only a refusal by the compositor falls back: a reset to the preferred modes is
+            // applied, and persisted, for nothing less.
+            Ok(Outcome::Failed) => {
+                tracing::warn!("the previous display configuration was refused");
+                Some(self.preferred())
+            }
+            Ok(Outcome::Cancelled) => Some(tr(
+                "The previous settings could not be restored: the displays changed meanwhile",
+            )),
+            // Such as a head of the previous configuration unplugged: nothing is changed.
+            Err(error) => {
+                tracing::warn!(%error, "the previous display configuration could not be applied");
+                Some(
+                    tr("The previous settings could not be restored: {error}")
+                        .replace("{error}", &error),
+                )
+            }
+        };
+    }
+
+    /// Each head at its preferred mode, scale 1 and no rotation, applied once: what the page
+    /// says of it.
+    fn preferred(&mut self) -> String {
         let heads = self.model.heads();
+        let mut preferred = Configuration::of(&heads);
         for (config, head) in preferred.heads.iter_mut().zip(&heads) {
             let mode = head
                 .modes
@@ -409,10 +436,12 @@ impl Keeper {
                 config.transform = Transform::Normal;
             }
         }
-        self.said = Some(match self.model.apply(&preferred) {
-            Ok(Outcome::Applied) => tr("The previous settings could not be restored: each display is at its preferred mode"),
+        match self.model.apply(&preferred) {
+            Ok(Outcome::Applied) => tr(
+                "The previous settings could not be restored: each display is at its preferred mode",
+            ),
             _ => tr("The previous settings could not be restored"),
-        });
+        }
     }
 }
 
@@ -1076,6 +1105,9 @@ mod tests {
         heads: Vec<Head>,
         sent: Vec<Configuration>,
         answers: VecDeque<Outcome>,
+        /// Applies that are refused before anything is sent, as the client refuses one naming a
+        /// head no longer plugged in.
+        refusals: usize,
         /// A file that must exist when a configuration is sent, and whether it did each time.
         watched: Option<(PathBuf, Vec<bool>)>,
     }
@@ -1089,6 +1121,10 @@ mod tests {
 
         fn apply(&mut self, configuration: &Configuration) -> Result<Outcome, String> {
             let mut fake = self.0.borrow_mut();
+            if fake.refusals > 0 {
+                fake.refusals -= 1;
+                return Err("eDP-1 is not a head".into());
+            }
             if let Some((file, seen)) = &mut fake.watched {
                 let exists = file.exists();
                 seen.push(exists);
@@ -1471,6 +1507,37 @@ mod tests {
         rig.click("Revert");
         assert_eq!(rig.last_sent(), before, "back to before the first trial");
         assert!(!rig.file.exists());
+    }
+
+    /// A stale serial is tried once more; an apply refused before anything is sent changes
+    /// nothing and is said; neither resets the heads to their preferred modes.
+    #[test]
+    fn revert_falls_back_only_on_a_refusal() {
+        let mut rig = rig("revert-cancelled", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Cancelled);
+        rig.click("Revert");
+        let sent = rig.fake.borrow().sent.clone();
+        assert_eq!(
+            sent.len(),
+            3,
+            "trial, cancelled revert, revert on the new serial"
+        );
+        assert_eq!(sent[1..], [before.clone(), before.clone()]);
+        assert_eq!(rig.fake.borrow().heads[0].scale, 1.0);
+
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.fake.borrow_mut().refusals = 1;
+        rig.click("Revert");
+        assert_eq!(rig.fake.borrow().sent.len(), 4, "nothing more sent");
+        assert_eq!(
+            rig.fake.borrow().heads[0].scale,
+            1.5,
+            "the trial stays, unchanged"
+        );
+        let said = "The previous settings could not be restored: eDP-1 is not a head";
+        assert!(rig.harness.labels().contains(&said.to_owned()));
     }
 
     #[test]
