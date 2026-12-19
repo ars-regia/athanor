@@ -29,14 +29,18 @@ def case(name, after):
     return match.group(1)
 
 
-class GreeterOnlyUnderCosmicComp(unittest.TestCase):
-    def test_the_greeter_is_refused_under_the_own_compositor(self):
-        for command in ("atspi", "orca"):
-            for language in ([], ["it"]):
-                result = rig(command, "greeter", *language, compositor="athanor")
-                self.assertEqual(result.returncode, 2, (command, result.stderr))
-                self.assertIn("SN12", result.stderr)
-                self.assertIn(command, result.stderr)
+class GreeterUnderTheOwnCompositor(unittest.TestCase):
+    """The greeter turns non-dumpable before it connects, so every scene that starts it takes
+    RIG_PTRACE (rig.sh's in_rig), and none refuses athanor-sulphur."""
+
+    def test_every_greeter_scene_takes_the_ptrace_stand_in(self):
+        text = RIG.read_text(encoding="utf-8")
+        capture = text[text.index("\ncapture_greeter() {"):]
+        capture = capture[: capture.index("\n}\n")]
+        for body in (capture, case("greeter | greeter-sessions", "atspi"), case("greeter | greeter-sessions", "orca")):
+            self.assertIn("RIG_PTRACE=1 in_rig ", body)
+        self.assertIn('surface_not_closed orca "$2" "orca-$2"', case("greeter | greeter-sessions", "orca"))
+        self.assertNotIn("the greeter runs under cosmic-comp only", text)
 
 
 class AtspiReferences(unittest.TestCase):

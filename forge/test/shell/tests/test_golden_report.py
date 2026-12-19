@@ -88,10 +88,6 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertIn("the clear colour (#591); shadows (#592)", text)
 
-    def test_the_report_says_the_greeter_is_left_out(self):
-        text, _ = gr.report([result("a", 0)], [])
-        self.assertIn("Left out: greeter", text)
-
     def test_an_explanation_twice_fails(self):
         _, problems = gr.report([result("a", 100)], [GOOD, GOOD])
         self.assertEqual(len(problems), 1)
@@ -103,13 +99,13 @@ class GoldenReportTest(unittest.TestCase):
     def test_the_report_runs_every_surface_but_the_toolkit(self):
         wanted = gr.surfaces()
         self.assertNotIn("toolkit-chooser", wanted)
-        self.assertNotIn("greeter", wanted)
+        self.assertIn("greeter", wanted)
         self.assertNotIn("polkit-agent", wanted)
         self.assertNotIn("lock", wanted)
         self.assertNotIn("lock-menu", wanted)
         self.assertEqual(
             set(wanted),
-            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "lock-menu", "greeter"}
+            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "lock-menu"}
              - {s for s in cases.SURFACES if s.startswith("settings-")})
             | {"layout"},
         )
@@ -118,8 +114,8 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(len(found), len({tag for _, tag in found}))
         layout = [tag for surface, tag in found if surface == "layout"]
         self.assertEqual((len(layout), sum("-2o-" in tag for tag in layout)), (27, 6))
-        self.assertEqual(len(found) - len(layout), 23 * 12)
-        self.assertEqual(len(found), 303)
+        self.assertEqual(len(found) - len(layout), 24 * 12)
+        self.assertEqual(len(found), 315)
         # No cosmic component has a case (open question 1).
         self.assertFalse([s for s in wanted if s.startswith("cosmic")])
 
