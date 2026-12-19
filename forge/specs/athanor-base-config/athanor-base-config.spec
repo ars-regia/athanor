@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name:           athanor-base-config
 Version:        45.0.0
-Release:        5%{?athanor_content}%{?dist}
+Release:        6%{?athanor_content}%{?dist}
 Summary:        Athanor OS Base Configuration (Systemd, Branding, GPG)
 
 License:        GPL-3.0-or-later
@@ -140,9 +140,15 @@ fi
 /usr/lib/sysusers.d/*
 /usr/lib/udev/rules.d/*
 /usr/share/pixmaps/*
+/usr/share/polkit-1/rules.d/40-athanor-locale1.rules
 /usr/share/plymouth/themes/spinner/watermark.png
 
 %changelog
+* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 45.0.0-6
+- Ship 40-athanor-locale1.rules (doc_languages.md LN5, LN19 step 3): systemd-localed's set-locale and
+  set-keyboard stay under an administrator's authorisation, kept for the polkit session, over the
+  COSMIC rules that grant them to wheel without one
+
 * Tue Dec 08 2026 Athanor Forge <forge@athanor.os> - 45.0.0-5
 - Drop the Requires on glibc-langpack-it and glibc-langpack-en (doc_languages.md LN19 step 1):
   glibc-all-langpacks, which the image keeps, already ships their locales
