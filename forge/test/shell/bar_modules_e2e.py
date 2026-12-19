@@ -6,13 +6,11 @@ the scene's client.
 
 Each module is one section in SECTIONS. A section drives the bar over AT-SPI and checks what
 reached the mocks, never the reverse only. The last checks are the bar's memory with every
-module loaded, and that no password typed here reached a file the bar can write or the rig
-keeps.
+module loaded.
 """
 
 import os
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -30,7 +28,6 @@ from bar_e2e import (  # noqa: E402
     alive,
     buttons,
     check,
-    confirm_button,
     failures,
     labelled,
     press,
@@ -41,34 +38,20 @@ from bar_e2e import (  # noqa: E402
 from gi.repository import Gio, GLib  # noqa: E402
 from input_method_check import capture, capture_after  # noqa: E402
 
-# Typed into the password entries. Searched for in every written file at the end.
-PASSWORDS = ["correct horse battery", "staple-9-orbit"]
 # The sections; Tasks 4 to 7 of the 2b.4 plan add network, bluetooth, audio and battery.
 SECTIONS = []
 
 
-def serves_agent(bus, name):
-    """Whether the connection `name` serves the secret agent: the bar's other connection to
-    the system bus, GIO's for logind and the shield, serves no object there."""
-    try:
-        (xml,) = fx.call(
-            bus, name, SECRET_AGENT, "org.freedesktop.DBus.Introspectable", "Introspect", reply="(s)"
-        )
-    except GLib.Error:
-        return False
-    return "org.freedesktop.NetworkManager.SecretAgent" in xml
-
-
-def bar_name(bus, pid, seconds=10):
-    """The bar's unique name on the private system bus: the connection whose process is
-    the bar and that serves the models' agents. The modules connect after READY=1, so the
-    name is waited for."""
+def bar_names(bus, pid, seconds=10):
+    """The bar's unique names on the private system bus: every connection whose process is
+    the bar. The modules connect after READY=1, so a first name is waited for."""
     deadline = time.monotonic() + seconds
     while True:
         (names,) = fx.call(
             bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
             "ListNames", reply="(as)",
         )
+        found = []
         for name in names:
             if not name.startswith(":"):
                 continue
@@ -76,64 +59,34 @@ def bar_name(bus, pid, seconds=10):
                 bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                 "GetConnectionUnixProcessID", "(s)", (name,), "(u)",
             )
-            if owner_pid == pid and serves_agent(bus, name):
-                return name
-        if time.monotonic() > deadline:
-            return None
+            if owner_pid == pid:
+                found.append(name)
+        if found or time.monotonic() > deadline:
+            return found
         time.sleep(0.1)
 
 
-# Where the bar can write under its Landlock rules and the rig keeps files: /out (logs,
-# goldens, digests), the scene's XDG directories, the runtime directory and /tmp. The build
-# tree and the binaries under /out are not the bar's output and are skipped, as are PNGs.
-SKIPPED_UNDER_OUT = ("target", "bin")
-
-
-def written_roots():
-    roots = [Path("/out"), Path("/run/user/1000"), Path("/tmp")]
-    for variable in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
-        if os.environ.get(variable):
-            roots.append(Path(os.environ[variable]))
-    return roots
-
-
-def regular_files(root):
-    """Every regular file under root, recursively, without following links. Sockets, FIFOs,
-    devices and links are left out by type; a file this process cannot read is reported."""
-    for directory, subdirectories, names in os.walk(root):
-        if Path(directory) == Path("/out"):
-            subdirectories[:] = [name for name in subdirectories if name not in SKIPPED_UNDER_OUT]
-        for name in names:
-            path = Path(directory) / name
-            if path.suffix == ".png" or not stat.S_ISREG(path.lstat().st_mode):
-                continue
-            yield path
-
-
-def no_password_written():
-    """No typed password in any regular file the bar can write or the rig keeps."""
-    clean = True
-    for root in written_roots():
-        for path in regular_files(root):
-            if not os.access(path, os.R_OK):
-                print(f"cannot read {path} to scan it for a password", file=sys.stderr)
-                clean = False
-                continue
-            data = path.read_bytes()
-            if any(password.encode() in data for password in PASSWORDS):
-                print(f"a password is in {path}", file=sys.stderr)
-                clean = False
-    return clean
+def serves_none(bus, names, path, interface, method, args):
+    """Whether no connection in `names` serves `method` at `path`: each answers that it has no
+    such object, interface or method, or, a connection that serves no object at all (zbus's,
+    without an object server), never answers."""
+    for name in names:
+        try:
+            bus.call_sync(name, path, interface, method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
+            return False
+        except GLib.Error as err:
+            silent = err.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT)
+            if not silent and Gio.DBusError.get_remote_error(err) not in UNSERVED:
+                return False
+    return bool(names)
 
 
 NM_PATH = "/org/freedesktop/NetworkManager"
 ACCESS_POINT = "org.freedesktop.NetworkManager.AccessPoint"
 LAB_CONNECTION = f"{fx.NM_SETTINGS}/lab"
 SECRET_AGENT = "/org/freedesktop/NetworkManager/SecretAgent"
-AGENT_ERROR = "org.freedesktop.NetworkManager.SecretAgent."
-RETRY_NOTE = "The password was not accepted. Try again."
 NOT_COMPLETED = "The action did not complete."
-ALLOW_INTERACTION, REQUEST_NEW = 0x1, 0x2
+ALLOW_INTERACTION = 0x1
 
 
 def showing_role(app, Atspi, role):
@@ -141,42 +94,11 @@ def showing_role(app, Atspi, role):
     return collect(app, lambda node: node.get_role_name() == role and showing(node, Atspi))
 
 
-def type_password(app, Atspi, password):
-    """Types into the showing password entry through AT-SPI's EditableText."""
-    entries = showing_role(app, Atspi, "password text")
-    return bool(entries) and entries[0].set_text_contents(password)
-
-
 def description(accessible):
     """The accessible description of `accessible`. The bar's Pair carries the device, the
     digits and the note in it, where GTK's pointed at the three labels with DescribedBy, a
     relation AccessKit's AT-SPI bridge does not send."""
     return None if accessible is None else accessible.get_description()
-
-
-def press_confirm(app, Atspi, name):
-    """Presses the confirmation's button `name` once it is sensitive."""
-    _, button = confirm_button(app, Atspi, name)
-    if button is None or not button.get_state_set().contains(Atspi.StateType.SENSITIVE):
-        return False
-    button.do_action(0)
-    return True
-
-
-def press_when_ready(app, Atspi, name, seconds=5):
-    """Waits, as a read, until the confirmation's button `name` is sensitive, then presses it
-    once outside the poll: an error from the press raises and is never pressed again."""
-    ready = []
-
-    def sensitive():
-        _, button = confirm_button(app, Atspi, name)
-        ready[:] = [button] if button is not None and button.get_state_set().contains(Atspi.StateType.SENSITIVE) else []
-        return bool(ready)
-
-    if not wait_for(sensitive, seconds):
-        return False
-    ready[0].do_action(0)
-    return True
 
 
 def mock_calls(bus, name, path, method):
@@ -230,37 +152,29 @@ def network(ctx):
         (count,) = fx.call(bus, fx.NM, fx.NM_AGENT_MANAGER, fx.FIXTURE, "Registrations", reply="(u)")
         return count
 
-    def ask(flags):
-        (index,) = fx.call(
-            bus, fx.NM, fx.NM_AGENT_MANAGER, fx.FIXTURE, "AskSecrets", "(sosu)",
-            (ctx.bar, LAB_CONNECTION, "Athanor Lab", flags), "(u)",
-        )
-        return index
-
-    def result(index):
-        (value,) = fx.call(bus, fx.NM, fx.NM_AGENT_MANAGER, fx.FIXTURE, "SecretsResult", "(u)", (index,), "(s)")
-        return value
-
     def prompt_open():
         return bool(showing_role(app, Atspi, "password text"))
 
+    # A GetSecrets as NetworkManager would send it, from this process: the bar serves no agent.
+    request = GLib.Variant(
+        "(a{sa{sv}}osasu)",
+        (
+            {"802-11-wireless-security": {"key-mgmt": GLib.Variant("s", "wpa-psk")}},
+            LAB_CONNECTION, "802-11-wireless-security", [], ALLOW_INTERACTION,
+        ),
+    )
+
+    def no_agent():
+        return serves_none(bus, ctx.bar, SECRET_AGENT, "org.freedesktop.NetworkManager.SecretAgent",
+                           "GetSecrets", request)
+
     check("the network module shows", wait_for(lambda: buttons(app, Atspi, "Network"), 10))
-    check("the bar registered its secret agent once", wait_for(lambda: registrations() == 1, 5))
-    # NetworkManager keeps one agent per ID and user: a second registrant is refused, and the
-    # bar's agent keeps answering the prompts below.
-    try:
-        fx.call(
-            bus, fx.NM, fx.NM_AGENT_MANAGER, "org.freedesktop.NetworkManager.AgentManager",
-            "RegisterWithCapabilities", "(su)", ("os.athanor.Bar", 0),
-        )
-        second, message = "", ""
-    except GLib.Error as err:
-        second = Gio.DBusError.get_remote_error(err) or ""
-        # PyGObject hands a copy of the error, so strip_remote_error cannot strip it.
-        message = err.message.removeprefix(f"GDBus.Error:{second}: ")
-    check("a second registration of the agent ID is refused", second == fx.NM_AGENT_HELD, second)
-    check("with NetworkManager's message", message == fx.NM_AGENT_HELD_MESSAGE, message)
-    check("and the bar's registration stands", registrations() == 1)
+    # The models have connected: every connection of the bar is on the bus now.
+    ctx.bar = bar_names(bus, ctx.pid)
+    # Wi-Fi passwords are athanor-polkit-agent's (doc_lock_and_prompts.md, LP12), which this
+    # scene does not run: the bar registers no secret agent and serves none.
+    check("the bar registers no NetworkManager secret agent", not wait_for(lambda: registrations() > 0, 3))
+    check("and serves no SecretAgent object", no_agent())
     check(
         "the network list opens with the connected network",
         open_popover(app, Atspi, "Network", lambda: buttons(app, Atspi, "Athanor Lab, connected")),
@@ -315,61 +229,18 @@ def network(ctx):
         bool(campus) and not campus[0].get_state_set().contains(Atspi.StateType.SENSITIVE),
     )
 
-    # A new WPA2 network: the password goes inline to AddAndActivateConnection.
+    # A new WPA2 network is joined without its password: NetworkManager asks the session's
+    # secret agent for it, and the bar shows no password field.
     press(app, Atspi, "Home Network, secured")
-    check("a secured network asks for its password", wait_for(prompt_open, 5))
-    type_password(app, Atspi, "short")
-    check("Connect stays off for a password WPA2 refuses", not press_confirm(app, Atspi, "Connect"))
-    type_password(app, Atspi, PASSWORDS[0])
-    check("Connect sends the password", press_when_ready(app, Atspi, "Connect"))
 
     def joined():
         return mock_calls(bus, fx.NM, NM_PATH, "AddAndActivateConnection")
 
     check("NetworkManager received one AddAndActivateConnection", wait_for(lambda: len(joined()) == 1, 10))
     security = joined()[0][0].get("802-11-wireless-security", {}) if joined() else {}
-    check("the connection carries the typed password and WPA-PSK", security.get("psk") == PASSWORDS[0]
-          and security.get("key-mgmt") == "wpa-psk")
-    check("the password page closed", wait_for(lambda: not prompt_open(), 5))
-
-    # The secret agent, as NetworkManager calls it.
-    first = ask(ALLOW_INTERACTION)
-    check("GetSecrets opens the password prompt", wait_for(prompt_open, 5))
-    second = ask(ALLOW_INTERACTION)
-    check("a second request while one is open gets NoSecrets",
-          wait_for(lambda: result(second) == f"error:{AGENT_ERROR}NoSecrets", 5))
-    check("and the first stays open", result(first) == "pending" and prompt_open())
-    fx.call(bus, fx.NM, fx.NM_AGENT_MANAGER, fx.FIXTURE, "CancelSecrets", "(so)", (ctx.bar, LAB_CONNECTION))
-    check("CancelGetSecrets withdraws the prompt",
-          wait_for(lambda: result(first) == f"error:{AGENT_ERROR}AgentCanceled" and not prompt_open(), 5))
-    third = ask(ALLOW_INTERACTION | REQUEST_NEW)
-    check("a request for a new password says the old one was refused",
-          wait_for(lambda: labelled(app, Atspi, "label", RETRY_NOTE), 5))
-    type_password(app, Atspi, PASSWORDS[1])
-    check("Connect answers GetSecrets with the typed password",
-          press_when_ready(app, Atspi, "Connect")
-          and wait_for(lambda: result(third) == f"reply:{PASSWORDS[1]}", 5))
-    fourth = ask(ALLOW_INTERACTION)
-    wait_for(prompt_open, 5)
-    press(app, Atspi, "Cancel")
-    check("Cancel answers UserCanceled", wait_for(lambda: result(fourth) == f"error:{AGENT_ERROR}UserCanceled", 5))
-
-    # The agent refuses any process that is not NetworkManager, without a prompt.
-    request = GLib.Variant(
-        "(a{sa{sv}}osasu)",
-        (
-            {"802-11-wireless-security": {"key-mgmt": GLib.Variant("s", "wpa-psk")}},
-            LAB_CONNECTION, "802-11-wireless-security", [], ALLOW_INTERACTION,
-        ),
-    )
-    try:
-        bus.call_sync(ctx.bar, SECRET_AGENT, "org.freedesktop.NetworkManager.SecretAgent", "GetSecrets",
-                      request, None, Gio.DBusCallFlags.NONE, 5000, None)
-        refused = False
-    except GLib.Error as err:
-        refused = Gio.DBusError.get_remote_error(err) == f"{AGENT_ERROR}PermissionDenied"
-    check("a GetSecrets from another process is refused", refused)
-    check("and opens no prompt", not prompt_open())
+    check("the connection carries WPA-PSK and no password", security.get("key-mgmt") == "wpa-psk"
+          and "psk" not in security)
+    check("and the bar shows no password field", not prompt_open())
 
     # Airplane mode is NetworkManager's two radio switches. A Sal switch is a toggle button,
     # pressed when on.
@@ -402,30 +273,13 @@ def network(ctx):
                     for args in mock_calls(bus, fx.NM, NM_PATH, "ActivateConnection")), 5))
     press(app, Atspi, "Network")
 
-    def restart(held=None):
-        for pid in mock_pids(fx.NM_TEMPLATE):
-            os.kill(pid, signal.SIGTERM)
-        check("without NetworkManager the module hides", wait_for(lambda: not buttons(app, Atspi, "Network"), 10))
-        ctx.spawned.append(fx.networkmanager(bus, held))
-        check("NetworkManager back: the module shows again", wait_for(lambda: buttons(app, Atspi, "Network"), 10))
-
-    # NetworkManager restarts with the agent ID held by another process of this user: the bar
-    # is refused, says so once and does not ask again.
-    client_log = Path("/out") / f"{os.environ['RIG_TAG']}-client.log"
-
-    def held_lines():
-        text = client_log.read_text(encoding="utf-8", errors="replace") if client_log.exists() else ""
-        return text.count("another process of this user already holds the NetworkManager secret agent; this bar will not prompt for Wi-Fi secrets")
-
-    before = held_lines()
-    restart(held=bus.get_unique_name())
-    check("the bar says once that another process holds its agent ID", wait_for(lambda: held_lines() == before + 1, 10))
-    time.sleep(3)  # longer than the first wait before another registration
-    check("and does not register again", registrations() == 0 and held_lines() == before + 1)
-
-    # NetworkManager restarts with the ID free: the module comes back and the agent registers.
-    restart()
-    check("the agent registered with the new NetworkManager", wait_for(lambda: registrations() == 1, 10))
+    # NetworkManager restarts: the module comes back, and the bar still registers no agent.
+    for pid in mock_pids(fx.NM_TEMPLATE):
+        os.kill(pid, signal.SIGTERM)
+    check("without NetworkManager the module hides", wait_for(lambda: not buttons(app, Atspi, "Network"), 10))
+    ctx.spawned.append(fx.networkmanager(bus))
+    check("NetworkManager back: the module shows again", wait_for(lambda: buttons(app, Atspi, "Network"), 10))
+    check("and the bar registers no agent with it", not wait_for(lambda: registrations() > 0, 3))
 
 
 SECTIONS.append(network)
@@ -455,15 +309,10 @@ def bluetooth(ctx):
         "the bar registers no BlueZ agent",
         fx.call(bus, fx.BLUEZ, "/org/bluez", fx.FIXTURE, "DefaultAgent", reply="(s)")[0] == "",
     )
-    try:
-        bus.call_sync(
-            ctx.bar, BLUEZ_AGENT, "org.bluez.Agent1", "RequestConfirmation",
-            GLib.Variant("(ou)", (ADAPTER, 222222)), None, Gio.DBusCallFlags.NONE, 5000, None,
-        )
-        unserved = False
-    except GLib.Error as err:
-        unserved = Gio.DBusError.get_remote_error(err) in UNSERVED
-    check("and serves no agent object", unserved)
+    check("and serves no agent object", serves_none(
+        bus, ctx.bar, BLUEZ_AGENT, "org.bluez.Agent1", "RequestConfirmation",
+        GLib.Variant("(ou)", (ADAPTER, 222222)),
+    ))
     check(
         "the list shows the connected headphones first",
         open_popover(app, Atspi, "Bluetooth", lambda: buttons(app, Atspi, "Headphones, connected")),
@@ -693,11 +542,12 @@ def main():
         check(f"the fixture {service} is up", fx.has_owner(bus, service))
     sinks = fx.pactl("list", "short", "sinks")
     check("the sound server lists both null sinks", "speakers" in sinks and "headphones" in sinks, sinks)
-    name = bar_name(bus, pid)
-    if not check("the bar is on the private system bus", name is not None):
+    names = bar_names(bus, pid)
+    if not check("the bar is on the private system bus", bool(names)):
         return 1
-    # `spawned`: the services a section restarts, stopped here; bar_session.py stops the rest.
-    context = SimpleNamespace(app=app, Atspi=Atspi, bus=bus, bar=name, pid=pid, spawned=[])
+    # `bar`: the bar's connections, which the network section reads again once the models are
+    # up. `spawned`: the services a section restarts, stopped here; bar_session.py stops the rest.
+    context = SimpleNamespace(app=app, Atspi=Atspi, bus=bus, bar=names, pid=pid, spawned=[])
     for section in SECTIONS:
         section(context)
     for process in context.spawned:
@@ -710,7 +560,6 @@ def main():
         pss is not None and pss <= PSS_LIMIT_KB,
         f"{pss} kB",
     )
-    check("no typed password in any file the bar can write or the rig keeps", no_password_written())
     if failures:
         print(f"bar-modules-e2e: {len(failures)} failed", file=sys.stderr)
         return 1
