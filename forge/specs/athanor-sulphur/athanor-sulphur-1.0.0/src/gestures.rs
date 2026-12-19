@@ -88,7 +88,8 @@ impl State {
 
     pub(crate) fn swipe_update(&mut self, time: InputTime, delta: Point<f64, Logical>) {
         if let Some(Kind::Overview(travel)) = &mut self.gesture {
-            *travel += delta;
+            // By its f64 components: clippy::arithmetic_side_effects flags `+=` on Point.
+            *travel = Point::from((travel.x + delta.x, travel.y + delta.y));
             return;
         }
         let Some(pointer) = self.seat.get_pointer() else {
