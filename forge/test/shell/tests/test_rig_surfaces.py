@@ -45,6 +45,19 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
         # CAP_SYS_PTRACE under athanor-sulphur only: the cosmic-comp scenes of CI never take it.
         self.assertIn('greeter_ptrace=0\nif [ "${RIG_COMPOSITOR:-}" = athanor ]; then\n    greeter_ptrace=1\nfi\n', text)
 
+    def test_rig_ptrace_is_set_at_the_three_greeter_scenes_and_lock_memory_only(self):
+        # CAP_SYS_PTRACE weakens the rig's attach checks: every site that sets it is counted.
+        text = RIG.read_text(encoding="utf-8")
+        sets = [line.strip() for line in text.splitlines()
+                if "RIG_PTRACE=" in line and not line.lstrip().startswith("#")]
+        greeter = [line for line in sets if line.startswith("RIG_PTRACE=$greeter_ptrace in_rig ")]
+        self.assertEqual(len(greeter), 3, sets)
+        others = [line for line in sets if line not in greeter]
+        self.assertEqual(len(others), 1, sets)
+        memory = text[text.index("\nlock-memory)\n"):]
+        memory = memory[: memory.index("\n    ;;\n")]
+        self.assertIn(others[0], memory)
+
 
 class AtspiReferences(unittest.TestCase):
     def test_bar_launcher_and_greeter_write_and_compare_their_transcripts(self):
