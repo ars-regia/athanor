@@ -89,6 +89,7 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/share/glib-2.0/schemas/org.athanor.desktop.appearance.gschema.xml
 /usr/share/glib-2.0/schemas/org.athanor.desktop.background.gschema.xml
 /usr/share/glib-2.0/schemas/org.athanor.desktop.idle.gschema.xml
+/usr/share/glib-2.0/schemas/org.athanor.desktop.night-light.gschema.xml
 /usr/share/glib-2.0/schemas/90_athanor-appearance.gschema.override
 /usr/share/glib-2.0/schemas/90_athanor-network.gschema.override
 /usr/share/athanor-system-config/greetd.toml
@@ -100,9 +101,14 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %config(noreplace) %attr(0600,root,root) /etc/usbguard/rules.d/10-athanor-baseline.conf
 
 %changelog
-* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-79
+* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-80
 - Installs /usr/share/athanor/i18n/LINGUAS, the languages Athanor's own surfaces are translated into,
   which athanor_i18n::shipped_languages reads (doc_languages.md LN16; #1617)
+
+* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-79
+- Ships the GSettings schema org.athanor.desktop.night-light with enabled, temperature, from, to
+  and until, which the bar reads and sends to athanor-sulphur as the colour transform
+  (doc_session_daemons.md, SD3; doc_own_stack.md, decision 37; #136).
 
 * Fri Dec 18 2026 Athanor Forge <forge@athanor.os> - 1.0.0-78
 - Sets the vendor default of org.gnome.desktop.interface enable-hot-corners to false, which the

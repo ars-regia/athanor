@@ -265,6 +265,10 @@ msgstr "Media player"
 msgid "Dark mode"
 msgstr "Dark mode"
 
+#: src/panel.rs
+msgid "Night light"
+msgstr "Night light"
+
 #: src/panel.rs:155
 msgid "On"
 msgstr "On"

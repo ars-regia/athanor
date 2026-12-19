@@ -115,8 +115,9 @@ pub enum Action {
     Lock,
     /// `Shell::unlock`, which sends `unlock_and_destroy` (LP3).
     Unlock,
-    /// Sets the seat's layout group back to the one active when the lock was asked for (LP14),
-    /// before the lock ends.
+    /// Sets the seat's layout group back to the one active when the lock was asked for, or to
+    /// the first one reported after a request made before any report (LP14), before the lock
+    /// ends.
     RestoreGroup(u32),
     /// logind's `SetLockedHint` on the session.
     SetLockedHint(bool),
@@ -152,10 +153,14 @@ pub struct Machine {
     attempt: u32,
     /// The seat's active layout group, as last reported.
     group: Option<u32>,
-    /// The group active when the current lock was asked for, restored as it ends (LP14). Not
-    /// recorded at a start that locks at once: that instance never saw the group at the lock's
-    /// request (LP14, D-3).
+    /// The group active when the current lock was asked for, or, for a request made before the
+    /// first group report, the first group reported after it (`pending`); restored as the lock
+    /// ends (LP14). Not recorded at a start that locks at once: that instance never saw the
+    /// group at the lock's request (LP14, D-3).
     recorded: Option<u32>,
+    /// The current lock was asked for before the first group report, which `recorded` takes
+    /// (#2119). Never set while unlocked.
+    pending: bool,
 }
 
 impl Machine {
@@ -173,10 +178,12 @@ impl Machine {
             attempt: 0,
             group: None,
             recorded: None,
+            pending: false,
         };
         let mut out = vec![Action::TakeInhibitor];
         if locked_hint {
-            machine.request_lock(&mut out);
+            // Not `request_lock`: this instance records nothing (D-3).
+            machine.ask(&mut out);
         }
         (machine, out)
     }
@@ -281,7 +288,12 @@ impl Machine {
                     self.answered(outcome, &mut out);
                 }
             }
-            Event::Group(group) => self.group = Some(group),
+            Event::Group(group) => {
+                self.group = Some(group);
+                if std::mem::take(&mut self.pending) {
+                    self.recorded = Some(group);
+                }
+            }
             Event::Fatal(fatal) => out.push(Action::Fail(fatal)),
         }
         out
@@ -300,9 +312,11 @@ impl Machine {
     fn request_lock(&mut self, out: &mut Vec<Action>) {
         match self.state {
             // The one request that starts a lock: a retry, a request again after `finished`
-            // and a request that cancels a kept `Unlock` record nothing.
+            // and a request that cancels a kept `Unlock` record nothing. Before the first group
+            // report, the first report is recorded.
             State::Unlocked => {
                 self.recorded = self.group;
+                self.pending = self.group.is_none();
                 self.ask(out);
             }
             // A later request to lock cancels the `Unlock` kept; the lock is already asked for.
@@ -357,6 +371,7 @@ impl Machine {
     /// The group recorded at the lock's request, once, on each path that ends the lock unlocked:
     /// before the lock's own `unlock_and_destroy`, or as a kept `Unlock` ends at `finished`.
     fn restore(&mut self, out: &mut Vec<Action>) {
+        self.pending = false;
         if let Some(group) = self.recorded.take() {
             out.push(Action::RestoreGroup(group));
         }
@@ -581,13 +596,56 @@ mod tests {
     }
 
     #[test]
-    fn no_restore_without_a_recorded_group() {
-        // No group reported before the request.
+    fn a_request_before_any_report_restores_the_first_group_reported() {
+        // Locked, then the first report.
         let mut m = locked();
         m.handle(Event::Group(1));
+        m.handle(Event::Group(0));
+        restored_before_unlock(&m.handle(Event::Unlock), 1);
+        // The first report while the request is still pending, then a kept `Unlock`.
+        let (mut m, _) = Machine::start(false);
+        m.handle(Event::Lock);
+        m.handle(Event::Unlock);
+        m.handle(Event::Group(0));
+        assert_eq!(
+            m.handle(Event::Locked),
+            vec![
+                Action::RestoreGroup(0),
+                Action::ClearField,
+                Action::Unlock,
+                Action::SetLockedHint(false)
+            ]
+        );
+        // The first report after a refusal and its retry.
+        let (mut m, _) = Machine::start(false);
+        for event in [
+            Event::Lock,
+            Event::Finished,
+            Event::RetryDue,
+            Event::Group(2),
+            Event::Locked,
+        ] {
+            m.handle(event);
+        }
+        restored_before_unlock(&m.handle(Event::Unlock), 2);
+    }
+
+    #[test]
+    fn an_unlock_before_any_report_restores_nothing_and_records_no_later_report() {
+        let mut m = locked();
         let actions = m.handle(Event::Unlock);
         assert!(unlocks(&actions));
         assert!(!actions.iter().any(|a| matches!(a, Action::RestoreGroup(_))));
+        // A report after the lock ended fills nothing: a lock asked for later records anew.
+        m.handle(Event::Group(1));
+        m.handle(Event::Group(0));
+        m.handle(Event::Lock);
+        m.handle(Event::Locked);
+        restored_before_unlock(&m.handle(Event::Unlock), 0);
+    }
+
+    #[test]
+    fn no_restore_without_a_recorded_group() {
         // A start that locks at once never saw the group at the lock's request (D-3).
         let (mut m, _) = Machine::start(true);
         for event in [Event::Group(1), Event::SurfaceAdded(1), Event::Locked] {
@@ -686,6 +744,10 @@ mod tests {
                         after.hint,
                         after.state != State::Unlocked,
                         "{m:?} on {event:?}: the hint is true exactly while a lock is asked for"
+                    );
+                    assert!(
+                        !(after.pending && after.state == State::Unlocked),
+                        "{m:?} on {event:?}: a pending record outlived its lock"
                     );
                     if let Some(lock) = actions.iter().position(|a| *a == Action::Lock) {
                         assert_eq!(
@@ -1096,10 +1158,11 @@ mod tests {
                 attempt,
                 group,
                 recorded,
+                pending,
             } = m;
             let _: (&State, &bool, &bool, &bool) = (state, hint, sleeping, inhibitor);
             let _: (&BTreeSet<Surface>, &BTreeSet<Surface>, &u32) = (surfaces, presented, attempt);
-            let _: (&Option<u32>, &Option<u32>) = (group, recorded);
+            let _: (&Option<u32>, &Option<u32>, &bool) = (group, recorded, pending);
         }
         fn copy<T: Copy>() {}
         copy::<Event>();
