@@ -62,7 +62,7 @@ pull request that records this record, not decisions the maintainer took.
    too. The trial stays in place when Settings freezes during the countdown, and also when the
    session restarts or the machine reboots during the 15 seconds, because `display-revert` lives in
    `$XDG_RUNTIME_DIR` and is gone with the session. The maintainer accepted this on 2026-12-19 on
-   the condition that Sulphur applies only modes the monitor lists (OS14, item 3). Recovery, for a
+   the condition that Sulphur applies only modes the monitor lists, or a custom mode of refresh 0 at the size of the current mode, which OS14 allows (OS14, item 3). Recovery, for a
    picture the person cannot see: the text console, then deleting
    `$XDG_STATE_HOME/athanor-sulphur/outputs`.
 6. **The greeter's mode keeps the defaults.** In `--greeter` mode the compositor neither reads nor
