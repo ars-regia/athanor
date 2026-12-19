@@ -111,8 +111,8 @@ msgstr ""
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
@@ -147,46 +147,47 @@ msgstr ""
 msgid "Limit charge to {percent}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
 #, rust-format
 msgid "{device}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
 #: ../../../../system/athanor-settings-core/src/registry.rs:131
 msgid "Bluetooth"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
 msgid "Nearby devices"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
 #: ../../../../system/athanor-controls/src/sal/network.rs:430
 msgid "Cancel"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
 msgid "Pair"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
 #, rust-format
 msgid "Pair with {device}?"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
 #, rust-format
 msgid "Pairing with {device}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr ""
@@ -365,6 +366,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
+#: src/pages/region.rs:405
 msgid "Language and Region"
 msgstr ""
 
@@ -373,6 +375,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
+#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
 msgid "Date and Time"
 msgstr ""
 
@@ -810,6 +813,47 @@ msgstr ""
 msgid "Accent colour"
 msgstr ""
 
+#: src/pages/datetime.rs:231
+#, rust-format
+msgid "The time settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/datetime.rs:240
+msgid "Set the time automatically"
+msgstr ""
+
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:443
+msgid "Asks for an administrator's password"
+msgstr ""
+
+#: src/pages/datetime.rs:250
+msgid "Time zone"
+msgstr ""
+
+#: src/pages/datetime.rs:257
+msgid "Clock"
+msgstr ""
+
+#: src/pages/datetime.rs:261
+msgid "24-hour"
+msgstr ""
+
+#: src/pages/datetime.rs:262
+msgid "12-hour"
+msgstr ""
+
+#: src/pages/datetime.rs:265
+msgid "Clock format"
+msgstr ""
+
+#: src/pages/datetime.rs:283
+msgid "Week numbers"
+msgstr ""
+
+#: src/pages/datetime.rs:284
+msgid "Show the number of the week in the calendar"
+msgstr ""
+
 #: src/pages/desktop.rs:94
 msgid "Bar"
 msgstr ""
@@ -1013,7 +1057,7 @@ msgstr ""
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:102
+#: src/pages/mod.rs:105
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1216,6 +1260,72 @@ msgstr ""
 msgid "{} minutes"
 msgstr ""
 
+#: src/pages/region.rs:97
+msgid "the user's id cannot be read"
+msgstr ""
+
+#: src/pages/region.rs:114
+msgid "AccountsService named no user"
+msgstr ""
+
+#: src/pages/region.rs:370
+msgid "Complete"
+msgstr ""
+
+#: src/pages/region.rs:372
+msgid "Partial translation"
+msgstr ""
+
+#: src/pages/region.rs:413
+#, rust-format
+msgid "The languages cannot be listed: {}"
+msgstr ""
+
+#: src/pages/region.rs:418
+#, rust-format
+msgid "The language settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/region.rs:424 src/pages/region.rs:434
+msgid "Language"
+msgstr ""
+
+#: src/pages/region.rs:428
+msgid "The language of your programs"
+msgstr ""
+
+#: src/pages/region.rs:440
+msgid "Login screen and new users"
+msgstr ""
+
+#: src/pages/region.rs:450
+msgid "System language"
+msgstr ""
+
+#: src/pages/region.rs:459 src/pages/region.rs:487
+msgid "Formats"
+msgstr ""
+
+#: src/pages/region.rs:471
+msgid "Same as the language"
+msgstr ""
+
+#: src/pages/region.rs:484
+msgid "Dates, numbers, currency and units"
+msgstr ""
+
+#: src/pages/region.rs:496
+msgid "Next login"
+msgstr ""
+
+#: src/pages/region.rs:501
+msgid "Applies at your next login"
+msgstr ""
+
+#: src/pages/region.rs:503
+msgid "Log Out"
+msgstr ""
+
 #: src/pages/sound.rs:175
 msgid "Devices"
 msgstr ""
@@ -1250,26 +1360,26 @@ msgstr ""
 msgid "Hearth"
 msgstr ""
 
-#: src/window.rs:87 src/window.rs:373
+#: src/window.rs:91 src/window.rs:377
 msgid "Settings"
 msgstr ""
 
-#: src/window.rs:94
+#: src/window.rs:98
 msgid "Search settings"
 msgstr ""
 
-#: src/window.rs:95
+#: src/window.rs:99
 msgid "Pages"
 msgstr ""
 
-#: src/window.rs:376 src/window.rs:377
+#: src/window.rs:380 src/window.rs:381
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:383 src/window.rs:384 src/window.rs:388
+#: src/window.rs:387 src/window.rs:388 src/window.rs:392
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:401
+#: src/window.rs:405
 msgid "Groups"
 msgstr ""

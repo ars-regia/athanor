@@ -103,8 +103,8 @@ msgstr "Brano precedente"
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
@@ -139,46 +139,47 @@ msgstr "Cicli di carica: {count}"
 msgid "Limit charge to {percent}"
 msgstr "Limita la ricarica a {percent}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:246
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:800
 #, rust-format
 msgid "{device}, connected"
 msgstr "{device}, connesso"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:338
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:360
 #: ../../../../system/athanor-settings-core/src/registry.rs:131
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:341
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:363
 msgid "Nearby devices"
 msgstr "Dispositivi vicini"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
 #: ../../../../system/athanor-controls/src/sal/network.rs:430
 msgid "Cancel"
 msgstr "Annulla"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:378
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:400
 msgid "Pair"
 msgstr "Associa"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:558
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:586
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:591
 #, rust-format
 msgid "Pair with {device}?"
 msgstr "Associare {device}?"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:560
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:593
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr "Associa solo se {device} mostra lo stesso numero."
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:567
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:600
 #, rust-format
 msgid "Pairing with {device}"
 msgstr "Associazione con {device}"
 
-#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:569
+#: ../../../../system/athanor-controls/src/sal/bluetooth.rs:602
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Digita questo codice su {device}, poi premi Invio."
@@ -357,6 +358,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr "accessibilità;lettore dello schermo;lente;ingrandimento;contrasto;testo grande;cursore;movimento;animazioni;tasti permanenti;tastiera a schermo;audio mono;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
+#: src/pages/region.rs:405
 msgid "Language and Region"
 msgstr "Lingua e regione"
 
@@ -365,6 +367,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr "lingua;regione;localizzazione;formati;traduzione;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
+#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
 msgid "Date and Time"
 msgstr "Data e ora"
 
@@ -802,6 +805,47 @@ msgstr "Colori e contorni più marcati"
 msgid "Accent colour"
 msgstr "Colore d'accento"
 
+#: src/pages/datetime.rs:231
+#, rust-format
+msgid "The time settings cannot be read: {}"
+msgstr "Non è possibile leggere le impostazioni dell'ora: {}"
+
+#: src/pages/datetime.rs:240
+msgid "Set the time automatically"
+msgstr "Imposta l'ora automaticamente"
+
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:443
+msgid "Asks for an administrator's password"
+msgstr "Richiede la password di un amministratore"
+
+#: src/pages/datetime.rs:250
+msgid "Time zone"
+msgstr "Fuso orario"
+
+#: src/pages/datetime.rs:257
+msgid "Clock"
+msgstr "Orologio"
+
+#: src/pages/datetime.rs:261
+msgid "24-hour"
+msgstr "24 ore"
+
+#: src/pages/datetime.rs:262
+msgid "12-hour"
+msgstr "12 ore"
+
+#: src/pages/datetime.rs:265
+msgid "Clock format"
+msgstr "Formato dell'orologio"
+
+#: src/pages/datetime.rs:283
+msgid "Week numbers"
+msgstr "Numeri della settimana"
+
+#: src/pages/datetime.rs:284
+msgid "Show the number of the week in the calendar"
+msgstr "Mostra il numero della settimana nel calendario"
+
 #: src/pages/desktop.rs:94
 msgid "Bar"
 msgstr "Barra"
@@ -1005,7 +1049,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:102
+#: src/pages/mod.rs:105
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1208,6 +1252,72 @@ msgstr "1 minuto"
 msgid "{} minutes"
 msgstr "{} minuti"
 
+#: src/pages/region.rs:97
+msgid "the user's id cannot be read"
+msgstr "non è possibile leggere l'identificativo dell'utente"
+
+#: src/pages/region.rs:114
+msgid "AccountsService named no user"
+msgstr "AccountsService non ha indicato alcun utente"
+
+#: src/pages/region.rs:370
+msgid "Complete"
+msgstr "Completa"
+
+#: src/pages/region.rs:372
+msgid "Partial translation"
+msgstr "Traduzione parziale"
+
+#: src/pages/region.rs:413
+#, rust-format
+msgid "The languages cannot be listed: {}"
+msgstr "Non è possibile elencare le lingue: {}"
+
+#: src/pages/region.rs:418
+#, rust-format
+msgid "The language settings cannot be read: {}"
+msgstr "Non è possibile leggere le impostazioni della lingua: {}"
+
+#: src/pages/region.rs:424 src/pages/region.rs:434
+msgid "Language"
+msgstr "Lingua"
+
+#: src/pages/region.rs:428
+msgid "The language of your programs"
+msgstr "La lingua dei tuoi programmi"
+
+#: src/pages/region.rs:440
+msgid "Login screen and new users"
+msgstr "Schermata di accesso e nuovi utenti"
+
+#: src/pages/region.rs:450
+msgid "System language"
+msgstr "Lingua di sistema"
+
+#: src/pages/region.rs:459 src/pages/region.rs:487
+msgid "Formats"
+msgstr "Formati"
+
+#: src/pages/region.rs:471
+msgid "Same as the language"
+msgstr "Come la lingua"
+
+#: src/pages/region.rs:484
+msgid "Dates, numbers, currency and units"
+msgstr "Date, numeri, valuta e unità"
+
+#: src/pages/region.rs:496
+msgid "Next login"
+msgstr "Prossimo accesso"
+
+#: src/pages/region.rs:501
+msgid "Applies at your next login"
+msgstr "Si applica al prossimo accesso"
+
+#: src/pages/region.rs:503
+msgid "Log Out"
+msgstr "Esci"
+
 #: src/pages/sound.rs:175
 msgid "Devices"
 msgstr "Dispositivi"
@@ -1242,27 +1352,27 @@ msgstr "Tema dei suoni"
 msgid "Hearth"
 msgstr "Focolare"
 
-#: src/window.rs:87 src/window.rs:373
+#: src/window.rs:91 src/window.rs:377
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/window.rs:94
+#: src/window.rs:98
 msgid "Search settings"
 msgstr "Cerca nelle impostazioni"
 
-#: src/window.rs:95
+#: src/window.rs:99
 msgid "Pages"
 msgstr "Pagine"
 
-#: src/window.rs:376 src/window.rs:377
+#: src/window.rs:380 src/window.rs:381
 msgid "Your account"
 msgstr "Il tuo account"
 
-#: src/window.rs:383 src/window.rs:384 src/window.rs:388
+#: src/window.rs:387 src/window.rs:388 src/window.rs:392
 msgid "This device"
 msgstr "Questo dispositivo"
 
-#: src/window.rs:401
+#: src/window.rs:405
 msgid "Groups"
 msgstr "Gruppi"
 

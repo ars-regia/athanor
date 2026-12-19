@@ -717,6 +717,8 @@ mod tests {
                 Target::Page("wallpaper"),
                 Target::Page("desktop"),
                 Target::Page("accessibility"),
+                Target::Page("region"),
+                Target::Page("datetime"),
                 Target::Page("about")
             ],
             "Sound waits for its server; Power is always listed"
@@ -742,7 +744,7 @@ mod tests {
             vec![Target::Page("mouse")]
         );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 8);
+        assert_eq!(settings.nav_rows.len(), 10);
     }
 
     /// A page present while its flag is set, as a page whose service answers late.
@@ -784,6 +786,8 @@ mod tests {
                 Target::Page("wallpaper"),
                 Target::Page("desktop"),
                 Target::Page("accessibility"),
+                Target::Page("region"),
+                Target::Page("datetime"),
                 Target::Page("about")
             ],
             "Mouse goes before its service answers"
@@ -800,7 +804,7 @@ mod tests {
 
         present.set(true);
         settings.follow_presence(&mut ui);
-        assert_eq!(rows(&settings).len(), 8, "Mouse joins once it is present");
+        assert_eq!(rows(&settings).len(), 10, "Mouse joins once it is present");
         assert!(rows(&settings).contains(&Target::Page("mouse")));
         assert_eq!(
             selected(&settings, &ui),
