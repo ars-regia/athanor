@@ -327,9 +327,10 @@ fi
 # container without systemd mode, and in-unit.sh could not make grim's cgroup (#971).
 # ATHANOR_SAL_RENDERER reaches athanor-sal's clients: cpu (the default) or gpu, which
 # draws through wgpu on the rig's llvmpipe, as the rig has no render node.
-# RIG_PTRACE=1 gives the container CAP_SYS_PTRACE, so the rig reads a non-dumpable client's smaps_rollup (D42), and
-# athanor-sulphur the identity of the greeter, which the rig runs without the bubblewrap user namespace it owns in the image
-# (decision 41, G2(a)); only lock-memory and the greeter's scenes set it (rig.sh unsets it at its start), none that checks a refused attach.
+# RIG_PTRACE=1 gives the container CAP_SYS_PTRACE, so the rig reads the smaps_rollup of a
+# non-dumpable client (D42), and athanor-sulphur the greeter's identity ($greeter_ptrace); only
+# lock-memory's prefix and the greeter's scenes under athanor-sulphur set it (rig.sh unsets it at
+# its start), and no scene that checks a refused attach.
 in_rig() { # in_rig <image> <command...>
     local image=$1 opts=()
     shift
@@ -405,6 +406,14 @@ session_unit=()
 if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
     session_unit=(--unit)
 fi
+# The greeter turns non-dumpable before it connects (athanor-greeter-ui's sandbox.rs). In the image
+# athanor-sulphur reads its identity as the owner of bubblewrap's user namespace (doc_own_stack.md
+# decision 41, G2(a)); the rig runs it without bubblewrap, so its scenes take RIG_PTRACE under
+# athanor-sulphur only, never under cosmic-comp, which reads no identity.
+greeter_ptrace=0
+if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
+    greeter_ptrace=1
+fi
 unit_words() {
     UNIT_CMD=("$@")
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
@@ -434,7 +443,7 @@ capture_greeter() {
         if [ "$catalog" != - ]; then
             override=(ATHANOR_I18N_CATALOG="/out/locale/$catalog")
         fi
-        RIG_PTRACE=1 in_rig "$(rig_image)" "${with_greeter[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE="$locale" \
+        RIG_PTRACE=$greeter_ptrace in_rig "$(rig_image)" "${with_greeter[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE="$locale" \
             RIG_DATA_OVERLAY=/out/greeter-icons RIG_CONFIG_SEED=/out/seed-greeter "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
             python3 /repo/forge/test/shell/bar_session.py --client athanor-greeter-ui "${session_unit[@]}"
@@ -1688,7 +1697,7 @@ atspi)
             prefix=("${with_sessions[@]}") controls=8
         fi
         stage_hearth
-        RIG_PTRACE=1 in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+        RIG_PTRACE=$greeter_ptrace in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             ATSPI_REQUIRED_NAME="${required:-System image verified}" ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
             RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-greeter-ui $controls" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "atspi-$2" -- \
@@ -2298,7 +2307,7 @@ orca)
         fi
         stage_greeter_icons
         stage_hearth
-        RIG_PTRACE=1 in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+        RIG_PTRACE=$greeter_ptrace in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             RIG_DATA_OVERLAY=/out/greeter-icons \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript $keys" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "orca-$2" -- \
