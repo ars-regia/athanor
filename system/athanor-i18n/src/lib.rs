@@ -614,6 +614,69 @@ pub fn utc_time_text(seconds: i64, format: &str) -> Option<String> {
 /// The longest text [`local_time_text`] gives, in bytes.
 pub const TIME_TEXT_MAX: usize = 256;
 
+/// Where the image installs the list of languages Athanor's own surfaces are translated into,
+/// one language code per line (`LINGUAS`, doc_languages.md LN16).
+pub const SHIPPED_LANGUAGES_FILE: &str = "/usr/share/athanor/i18n/LINGUAS";
+
+/// A language the person may choose, as `locale -a` names it, and whether Athanor's own
+/// surfaces are translated into it (doc_languages.md LN4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    /// The locale, as `locale -a` prints it, for example `it_IT.utf8`.
+    pub locale: String,
+    /// True when the language of the locale is in the shipped list: "Complete". False is
+    /// "Partial translation".
+    pub complete: bool,
+}
+
+/// The language codes of a `LINGUAS` text: one per line, blank lines and `#` comments skipped.
+pub fn parse_linguas(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The languages Athanor's own surfaces are translated into, from [`SHIPPED_LANGUAGES_FILE`].
+pub fn shipped_languages() -> std::io::Result<Vec<String>> {
+    std::fs::read_to_string(SHIPPED_LANGUAGES_FILE).map(|text| parse_linguas(&text))
+}
+
+/// The UTF-8 locales of `locale -a` output, each marked complete when its language, the part
+/// before `_`, `.` or `@`, is in `shipped`; complete ones first, each group sorted by name. A
+/// locale that is not UTF-8, and the `C` and `POSIX` locales, are left out.
+pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
+    let mut offered: Vec<Offered> = locale_list
+        .lines()
+        .map(str::trim)
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            let utf8 = lower.ends_with(".utf8") || lower.ends_with(".utf-8");
+            utf8 && !matches!(lower.split('.').next(), Some("c" | "posix"))
+        })
+        .map(|name| Offered {
+            complete: shipped
+                .iter()
+                .any(|code| code == name.split(['_', '.', '@']).next().unwrap_or("")),
+            locale: name.to_owned(),
+        })
+        .collect();
+    offered.sort_by(|a, b| b.complete.cmp(&a.complete).then_with(|| a.locale.cmp(&b.locale)));
+    offered.dedup();
+    offered
+}
+
+/// The languages to offer, from `locale -a` and [`shipped_languages`] (doc_languages.md LN4).
+pub fn offered_languages() -> std::io::Result<Vec<Offered>> {
+    let shipped = shipped_languages()?;
+    let output = std::process::Command::new("locale").arg("-a").output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other("locale -a failed"));
+    }
+    Ok(offered_from(&String::from_utf8_lossy(&output.stdout), &shipped))
+}
+
 fn time_text(seconds: i64, format: &str, local: bool) -> Option<String> {
     let format = CString::new(format).ok()?;
     let time = libc::time_t::try_from(seconds).ok()?;
