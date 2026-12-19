@@ -158,7 +158,10 @@ impl Region {
                     let mut state = state.borrow_mut();
                     match languages {
                         Ok(list) => {
-                            state.languages = Some(list.get::<Vec<String>>().unwrap_or_default());
+                            state.languages = Some(strings(&list, "Languages").unwrap_or_else(|error| {
+                                tracing::error!(%error, "the user's languages are not readable");
+                                Vec::new()
+                            }));
                         }
                         Err(error) => state.unread = Some(error),
                     }
@@ -176,9 +179,11 @@ impl Region {
                 let mut state = state.borrow_mut();
                 match locale {
                     Ok(list) => {
-                        state.system = list
-                            .get::<Vec<String>>()
-                            .unwrap_or_default()
+                        state.system = strings(&list, "Locale")
+                            .unwrap_or_else(|error| {
+                                tracing::error!(%error, "localed's locale is not readable");
+                                Vec::new()
+                            })
                             .iter()
                             .find_map(|entry| entry.strip_prefix("LANG=").map(str::to_owned))
                             .or_else(|| Some(String::new()));
@@ -315,8 +320,9 @@ impl Region {
             Ok(bus) => {
                 let sender = bus.clone();
                 sysbus::property(&bus, LOCALED, LOCALED_PATH, LOCALED, "Locale", move |held| {
-                    let held = match held {
-                        Ok(held) => held.get::<Vec<String>>().unwrap_or_default(),
+                    // A value that does not decode is no empty set: SetLocale would wipe it.
+                    let held = match held.and_then(|held| strings(&held, "Locale")) {
+                        Ok(held) => held,
                         Err(error) => {
                             Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {});
                             return;
@@ -413,6 +419,13 @@ impl Region {
             }
         });
     }
+}
+
+/// A property's list of strings, or why it is not one.
+fn strings(value: &glib::Variant, name: &str) -> Result<Vec<String>, String> {
+    value
+        .get::<Vec<String>>()
+        .ok_or_else(|| format!("{name} is not a list of strings"))
 }
 
 /// A locale as comparable text: the name in lower case and the codeset without its dashes, so
@@ -824,5 +837,21 @@ mod tests {
             1
         );
         drop(private);
+    }
+
+    #[test]
+    fn a_locale_that_does_not_decode_is_refused_and_wipes_nothing() {
+        let (mut page, fake, mut harness, _private) = ready("region-badlocale");
+        fake.bad_locale.set(true);
+        harness.choose(&mut page, "System language", 2);
+        let state = page.state.clone();
+        pump(|| state.borrow().refused.is_some());
+        harness.draw(&mut page);
+        assert!(calls(&fake, "SetLocale").is_empty(), "no SetLocale with an empty set");
+        assert!(page.bound.error(Control::SystemLanguage).is_some());
+        assert!(harness
+            .labels()
+            .iter()
+            .any(|label| label.contains("not a list of strings")));
     }
 }

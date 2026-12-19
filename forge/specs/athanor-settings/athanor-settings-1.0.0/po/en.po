@@ -357,7 +357,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;motion;animations;sticky keys;on-screen keyboard;mono audio;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
-#: src/pages/region.rs:476
+#: src/pages/region.rs:489
 msgid "Language and Region"
 msgstr "Language and Region"
 
@@ -813,7 +813,7 @@ msgstr "The time settings cannot be read: {}"
 msgid "Set the time automatically"
 msgstr "Set the time automatically"
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:514
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:527
 msgid "Asks for an administrator's password"
 msgstr "Asks for an administrator's password"
 
@@ -1259,66 +1259,66 @@ msgstr "the user's id cannot be read"
 msgid "AccountsService named no user"
 msgstr "AccountsService named no user"
 
-#: src/pages/region.rs:439
+#: src/pages/region.rs:452
 msgid "Complete"
 msgstr "Complete"
 
-#: src/pages/region.rs:441
+#: src/pages/region.rs:454
 msgid "Partial translation"
 msgstr "Partial translation"
 
-#: src/pages/region.rs:484
+#: src/pages/region.rs:497
 #, rust-format
 msgid "The languages cannot be listed: {}"
 msgstr "The languages cannot be listed: {}"
 
-#: src/pages/region.rs:489
+#: src/pages/region.rs:502
 #, rust-format
 msgid "The language settings cannot be read: {}"
 msgstr "The language settings cannot be read: {}"
 
-#: src/pages/region.rs:495 src/pages/region.rs:505
+#: src/pages/region.rs:508 src/pages/region.rs:518
 msgid "Language"
 msgstr "Language"
 
-#: src/pages/region.rs:499
+#: src/pages/region.rs:512
 msgid "The language of your programs"
 msgstr "The language of your programs"
 
-#: src/pages/region.rs:511
+#: src/pages/region.rs:524
 msgid "Login screen and new users"
 msgstr "Login screen and new users"
 
-#: src/pages/region.rs:521
+#: src/pages/region.rs:534
 msgid "System language"
 msgstr "System language"
 
-#: src/pages/region.rs:530 src/pages/region.rs:558
+#: src/pages/region.rs:543 src/pages/region.rs:571
 msgid "Formats"
 msgstr "Formats"
 
-#: src/pages/region.rs:542
+#: src/pages/region.rs:555
 msgid "Same as the language"
 msgstr "Same as the language"
 
-#: src/pages/region.rs:555
+#: src/pages/region.rs:568
 msgid "Dates, numbers, currency and units"
 msgstr "Dates, numbers, currency and units"
 
-#: src/pages/region.rs:567
+#: src/pages/region.rs:580
 msgid "Next login"
 msgstr "Next login"
 
-#: src/pages/region.rs:571
+#: src/pages/region.rs:584
 #, rust-format
 msgid "Cannot log out: {}"
 msgstr "Cannot log out: {}"
 
-#: src/pages/region.rs:576
+#: src/pages/region.rs:589
 msgid "Applies at your next login"
 msgstr "Applies at your next login"
 
-#: src/pages/region.rs:578
+#: src/pages/region.rs:591
 msgid "Log Out"
 msgstr "Log Out"
 

@@ -366,7 +366,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
-#: src/pages/region.rs:476
+#: src/pages/region.rs:489
 msgid "Language and Region"
 msgstr ""
 
@@ -822,7 +822,7 @@ msgstr ""
 msgid "Set the time automatically"
 msgstr ""
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:514
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:527
 msgid "Asks for an administrator's password"
 msgstr ""
 
@@ -1268,66 +1268,66 @@ msgstr ""
 msgid "AccountsService named no user"
 msgstr ""
 
-#: src/pages/region.rs:439
+#: src/pages/region.rs:452
 msgid "Complete"
 msgstr ""
 
-#: src/pages/region.rs:441
+#: src/pages/region.rs:454
 msgid "Partial translation"
 msgstr ""
 
-#: src/pages/region.rs:484
+#: src/pages/region.rs:497
 #, rust-format
 msgid "The languages cannot be listed: {}"
 msgstr ""
 
-#: src/pages/region.rs:489
+#: src/pages/region.rs:502
 #, rust-format
 msgid "The language settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/region.rs:495 src/pages/region.rs:505
+#: src/pages/region.rs:508 src/pages/region.rs:518
 msgid "Language"
 msgstr ""
 
-#: src/pages/region.rs:499
+#: src/pages/region.rs:512
 msgid "The language of your programs"
 msgstr ""
 
-#: src/pages/region.rs:511
+#: src/pages/region.rs:524
 msgid "Login screen and new users"
 msgstr ""
 
-#: src/pages/region.rs:521
+#: src/pages/region.rs:534
 msgid "System language"
 msgstr ""
 
-#: src/pages/region.rs:530 src/pages/region.rs:558
+#: src/pages/region.rs:543 src/pages/region.rs:571
 msgid "Formats"
 msgstr ""
 
-#: src/pages/region.rs:542
+#: src/pages/region.rs:555
 msgid "Same as the language"
 msgstr ""
 
-#: src/pages/region.rs:555
+#: src/pages/region.rs:568
 msgid "Dates, numbers, currency and units"
 msgstr ""
 
-#: src/pages/region.rs:567
+#: src/pages/region.rs:580
 msgid "Next login"
 msgstr ""
 
-#: src/pages/region.rs:571
+#: src/pages/region.rs:584
 #, rust-format
 msgid "Cannot log out: {}"
 msgstr ""
 
-#: src/pages/region.rs:576
+#: src/pages/region.rs:589
 msgid "Applies at your next login"
 msgstr ""
 
-#: src/pages/region.rs:578
+#: src/pages/region.rs:591
 msgid "Log Out"
 msgstr ""
 

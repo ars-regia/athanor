@@ -164,6 +164,8 @@ pub(crate) mod fake {
         pub calls: Rc<RefCell<Vec<Call>>>,
         /// When set, every call is answered `AccessDenied`.
         pub deny: Rc<Cell<bool>>,
+        /// When set, localed's `Locale` is a number, not a list of strings.
+        pub bad_locale: Rc<Cell<bool>>,
         pub languages: Rc<RefCell<Vec<String>>>,
         /// localed's `Locale`: every `NAME=value` entry, which `SetLocale` replaces whole.
         pub locale: Rc<RefCell<Vec<String>>>,
@@ -199,6 +201,7 @@ pub(crate) mod fake {
         .expect("a private bus");
         let calls: Rc<RefCell<Vec<Call>>> = Rc::default();
         let deny: Rc<Cell<bool>> = Rc::default();
+        let bad_locale: Rc<Cell<bool>> = Rc::default();
         let languages = Rc::new(RefCell::new(vec!["en_US.utf8".to_owned()]));
         let locale = Rc::new(RefCell::new(vec!["LANG=en_US.utf8".to_owned()]));
         let ntp = Rc::new(Cell::new(true));
@@ -209,6 +212,7 @@ pub(crate) mod fake {
         let user = format!("{ACCOUNTS_PATH}/User{uid}");
         {
             let (calls, deny, served) = (calls.clone(), deny.clone(), served.clone());
+            let bad_locale = bad_locale.clone();
             let (languages, locale, ntp, timezone) =
                 (languages.clone(), locale.clone(), ntp.clone(), timezone.clone());
             server.connect_new_connection(move |_, connection| {
@@ -223,6 +227,7 @@ pub(crate) mod fake {
                     let info = node.lookup_interface(interface).expect("the interface");
                     let (calls, deny, languages, user) =
                         (calls.clone(), deny.clone(), languages.clone(), user.clone());
+                    let bad_locale = bad_locale.clone();
                     let (languages_get, locale_get, ntp_get, timezone_get) =
                         (languages.clone(), locale.clone(), ntp.clone(), timezone.clone());
                     let (ntp_set, timezone_set, locale_set) =
@@ -278,6 +283,7 @@ pub(crate) mod fake {
                         })
                         .property(move |_, _, _, _, name| match name {
                             "Languages" => languages_get.borrow().to_variant(),
+                            "Locale" if bad_locale.get() => 42u32.to_variant(),
                             "Locale" => locale_get.borrow().to_variant(),
                             "NTP" => ntp_get.get().to_variant(),
                             "Timezone" => timezone_get.borrow().to_variant(),
@@ -301,6 +307,7 @@ pub(crate) mod fake {
         Fake {
             calls,
             deny,
+            bad_locale,
             languages,
             locale,
             ntp,
