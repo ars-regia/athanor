@@ -225,7 +225,7 @@ pub fn dialog(view: &View, icon: Option<Image>) -> (Ui, Widgets) {
     let question = wrapped(&mut ui, island, "", NOTE_LINES);
     ui.set_visible(question, false);
     let secret = ui.trusted_password(island, &tr("Password"));
-    let visible = ui.field(island, "", "");
+    let visible = ui.typed_field(island, "");
     ui.set_visible(visible, false);
     let info = wrapped(&mut ui, island, "", NOTE_LINES);
     ui.set_visible(info, false);
@@ -822,15 +822,18 @@ mod tests {
         assert!(matches!(again.widget(refused).kind, Kind::Alert(_)));
     }
 
-    /// D40 (LP17, #2093): both secret fields are Sal's trusted field, which refuses a value set
-    /// through AT-SPI (athanor-sal's `trusted_password_refuses_set_value`), so no process of
-    /// the user submits a password the person never typed.
+    /// D40 (LP17, #2093): every field of the agent's dialogs refuses a value set through AT-SPI
+    /// (athanor-sal's `trusted_password_refuses_set_value` and `a_typed_field_refuses_set_value`):
+    /// the secret fields are Sal's trusted field, and the answer PAM asks with its echo on, a
+    /// one-time code say, a typed field. No process of the user submits what the person never
+    /// typed, towards PAM's lockout.
     #[test]
-    fn both_secret_fields_refuse_a_value_set_through_atspi() {
+    fn every_field_refuses_a_value_set_through_atspi() {
         let (auth, widgets) = dialog(&view(&["ada"]), None);
-        assert!(auth.is_trusted_field(widgets.secret));
+        assert!(auth.refuses_set_value(widgets.secret));
+        assert!(auth.refuses_set_value(widgets.visible));
         let (wifi, widgets) = network(&home(false), None);
-        assert!(wifi.is_trusted_field(widgets.secret));
+        assert!(wifi.refuses_set_value(widgets.secret));
     }
 
     /// The network's name comes from the access point or any process of the user: a 300-
