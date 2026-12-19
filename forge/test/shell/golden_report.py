@@ -12,7 +12,8 @@ A differing case that draws a control decision 28 hides under the own compositor
 that control's cause and issue (HIDDEN), and no case names a control it does not draw.
 
 `surfaces` prints the surfaces the report runs: every one of cases.SURFACES except the
-toolkit's, the polkit agent's and the greeter's, and the layout cases.
+toolkit's and the polkit agent's, and the layout cases. The greeter's twelve cases run in the rig's
+headless session as a rig unit (rig-privileged-clients), not in the greeter's mode (OS21).
 """
 
 import argparse
@@ -32,9 +33,6 @@ EXPLANATIONS = GOLDEN / "athanor-differences.toml"
 # athanor-sulphur (`rig.sh surface polkit-agent`), and so are the lock's (`rig.sh surface lock`
 # and `lock-menu`) and every Settings surface's (`rig.sh surface settings-<page>`, toolkit()).
 TOOLKIT = ("toolkit-chooser", "polkit-agent", "lock", "lock-menu")
-# The greeter runs on cosmic-comp in greetd's session until it moves (doc_session.md SN12,
-# doc_own_stack.md section 6 step 5): the own compositor has no allow-list line for it.
-EXCLUDED = ("greeter",)
 # What the compositor logs when it closes a layer surface its client has no grant for (src/layer.rs).
 CLOSED = "not granted them was closed"
 
@@ -65,7 +63,7 @@ def toolkit(surface):
 
 
 def surfaces():
-    return [s for s in cases.SURFACES if not toolkit(s) and s not in EXCLUDED] + ["layout"]
+    return [s for s in cases.SURFACES if not toolkit(s)] + ["layout"]
 
 
 def expected(wanted):
@@ -196,7 +194,6 @@ def report(results, explanations):
         "# Golden report: athanor-sulphur against cosmic-comp's goldens",
         "",
         f"{len(results)} cases, {differing} differing, {explained} explained, {len(problems)} problem(s).",
-        f"Left out: {', '.join(EXCLUDED)}, which runs on cosmic-comp until it moves (doc_session.md SN12).",
         "",
     ]
     if problems:

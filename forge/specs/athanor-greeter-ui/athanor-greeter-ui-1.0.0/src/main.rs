@@ -1,7 +1,8 @@
 //! athanor-greeter-ui: the Athanor greeter, a program of its own (doc_shell.md, SH4).
 //!
-//! greetd starts cosmic-comp, cosmic-comp starts athanor-greeter-client, and that wrapper
-//! execs this binary inside a bubblewrap sandbox. It takes no arguments.
+//! greetd starts `athanor-sulphur --greeter`, the compositor's greeter mode starts
+//! athanor-greeter-client, and that wrapper execs this binary inside a bubblewrap sandbox. It
+//! takes no arguments.
 
 use std::process::ExitCode;
 
