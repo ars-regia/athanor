@@ -1765,9 +1765,9 @@ atspi)
     bar-modules)
         # 12 interactive widgets under float with every fixture: the 8 of `bar`, and audio,
         # Bluetooth, network and battery. The fixtures start first, so the settle is longer.
-        # Under athanor-sulphur 11: as in `bar`, workspaces is hidden.
+        # Under athanor-sulphur the same 12, workspaces among them since the overview came
+        # (doc_overview.md OV33).
         widgets=12
-        if [ "${RIG_COMPOSITOR:-}" = athanor ]; then widgets=11; fi
         stage_greeter_icons
         seed_bar "$out/seed-atspi-bar-modules" float top visible light
         atspi_variant "$out/seed-atspi-bar-modules"
