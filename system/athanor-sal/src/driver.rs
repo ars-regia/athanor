@@ -1378,7 +1378,18 @@ impl Shell {
         layout(&mut ui, 1.0)?;
         let (w, h) = logical_size(&ui);
         let positioner = XdgPositioner::new(xdg_shell)?;
+        // A menu replaced by another from the same button gives the button the focus back only
+        // to open again: its ring stays hidden if it was, as no key asked for it (AX8, #2128).
+        let reopened_quietly = self
+            .popup
+            .is_some_and(|open| open.menu && open.parent == parent && open.anchor == anchor)
+            && (from.ui.focus() != Some(anchor) || from.ui.quiet_focus == Some(anchor));
         self.close_popup();
+        if reopened_quietly {
+            if let Some(from) = self.get_mut(parent) {
+                from.ui.focus_quietly(anchor);
+            }
+        }
         let xdg_shell = self.xdg_shell.as_ref().ok_or(NO_XDG_SHELL)?;
         let from = self
             .surfaces
@@ -6775,6 +6786,57 @@ mod tests {
             } else {
                 assert_eq!(quiet(&app, popup), Some(false), "and the menu's");
             }
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
+        }
+        Ok(())
+    }
+
+    /// A menu opened with no key, as the bar's popover the captures ask for, then replaced by
+    /// another from the same button, as a popover whose rows changed: the button the focus
+    /// passes through in between shows no ring. A ring a key had shown stays (AX8, #2128).
+    #[test]
+    fn a_reopened_popup_keeps_its_buttons_ring_hidden() -> Result<(), Error> {
+        for keyed in [false, true] {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let mut app = new_app(
+                Box::new(Idle),
+                &conn,
+                &globals,
+                &qh,
+                event_loop.handle(),
+                false,
+                actions,
+            )?;
+            let mut bar = Ui::new("Bar", Theme::default(), false);
+            let button = bar.add(Ui::ROOT, Kind::Button("Power".into()));
+            bar.set_has_popup(button, true);
+            if keyed {
+                bar.set_focus(Some(button));
+            }
+            let id = app.shell.open_window(bar, "bar")?;
+            let menu = || {
+                let mut menu = Ui::new("Power", Theme::default(), false);
+                let list = menu.add(Ui::ROOT, Kind::Menu);
+                menu.add(list, Kind::MenuItem("Lock".into()));
+                menu
+            };
+            app.shell.show_popup(id, button, None, menu(), Side::Bottom, true)?;
+            app.shell.show_popup(id, button, None, menu(), Side::Bottom, true)?;
+            let ringed = app.shell.ui(id).is_some_and(|ui| {
+                ui.focus() == Some(button) && ui.quiet_focus != Some(button)
+            });
+            assert_eq!(ringed, keyed, "the button's ring after the reopen, keyed: {keyed}");
             queue.roundtrip(&mut app)?;
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
