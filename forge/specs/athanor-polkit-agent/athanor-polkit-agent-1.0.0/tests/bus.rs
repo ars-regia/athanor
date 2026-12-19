@@ -1069,6 +1069,27 @@ impl World {
         })
     }
 
+    /// `SaveSecrets` or `DeleteSecrets`, `method`, from `from` to `agent`, with a `psk`.
+    fn keep_or_forget(&self, from: &Connection, agent: &str, method: &str) -> Result<(), String> {
+        self.runtime.block_on(async {
+            let settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::from([(
+                "802-11-wireless-security",
+                HashMap::from([("psk", Variant::from("old-password"))]),
+            )]);
+            let path = zbus::ObjectPath::try_from(LAB).expect("path");
+            from.call_method(
+                Some(agent),
+                SECRET_AGENT_PATH,
+                Some(NM_AGENT),
+                method,
+                &(settings, path),
+            )
+            .await
+            .map(drop)
+            .map_err(error_name)
+        })
+    }
+
     /// The next report, which must be a network request.
     fn asked(&self) -> Network {
         match self.next() {
@@ -1156,6 +1177,21 @@ fn a_get_secrets_from_another_sender_is_refused_and_reaches_nothing() {
         assert_eq!(
             world.cancel_secrets(&rogue, &agent),
             Err(PERMISSION_DENIED.to_owned())
+        );
+        for method in ["SaveSecrets", "DeleteSecrets"] {
+            assert_eq!(
+                world.keep_or_forget(&rogue, &agent, method),
+                Err(PERMISSION_DENIED.to_owned()),
+                "{method}"
+            );
+        }
+        // NetworkManager itself: nothing is saved, and there is nothing to delete.
+        assert!(world
+            .keep_or_forget(&nm.connection, &agent, "SaveSecrets")
+            .is_err());
+        assert_eq!(
+            world.keep_or_forget(&nm.connection, &agent, "DeleteSecrets"),
+            Ok(())
         );
         world.probe(&agent);
     });

@@ -244,6 +244,15 @@ pub(crate) struct Outbox {
 }
 
 impl Outbox {
+    /// An outbox onto `reports` that wakes nothing, for a module's unit tests.
+    #[cfg(test)]
+    pub(crate) fn for_tests(reports: Sender<Report>) -> Self {
+        Self {
+            reports,
+            wake: Arc::new(|| {}),
+        }
+    }
+
     /// False once the main loop has gone.
     pub(crate) fn send(&self, report: Report) -> bool {
         let sent = self.reports.send(report).is_ok();

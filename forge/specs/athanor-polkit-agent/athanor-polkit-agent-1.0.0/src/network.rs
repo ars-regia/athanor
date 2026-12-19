@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use athanor_unit::text::{line, NAME_CHARS};
 use tokio::sync::oneshot;
-use tokio::time::{sleep_until, timeout, Instant};
+use tokio::time::{sleep, sleep_until, timeout, Instant};
 use zbus::message::Header;
 use zbus::names::OwnedUniqueName;
 use zbus::{Connection, DBusError, ObjectPath, OwnedVariant, Variant};
@@ -50,9 +50,12 @@ pub const AGENT_PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 pub const AGENT_ID: &str = "os.athanor.PolkitAgent";
 /// The setting a Wi-Fi personal password belongs to.
 pub const SECURITY_SETTING: &str = "802-11-wireless-security";
-/// How long a request waits for the person: as long as NetworkManager's own wait for an agent's
-/// answer, after which it no longer reads one.
-pub const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a request waits for the person. NetworkManager's `GetSecrets` call waits 120 000 ms
+/// from its send, then reads no answer (`nm_secret_agent_get_secrets`,
+/// `src/core/settings/nm-secret-agent.c`); this wait counts from the call's arrival, so it ends
+/// 5 s sooner and its `NoSecrets` reaches NetworkManager while it still reads one.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(115);
+const _: () = assert!(REPLY_TIMEOUT.as_millis() < 120_000);
 /// The first wait before registering again with a NetworkManager that did not take the agent,
 /// doubled at each attempt up to the cap. A refusal is tried again too: a restarted agent may
 /// find its ID still held for the process it replaces.
@@ -469,20 +472,7 @@ impl Agent {
         })) {
             return Err(AgentError::NoSecrets("the prompt has ended".to_owned()));
         }
-        tokio::select! {
-            answer = timeout(REPLY_TIMEOUT, answer) => match answer {
-                Ok(Ok(Answer::Password(password))) => Ok(SecretsReply(password)),
-                Ok(Ok(Answer::Cancelled)) => {
-                    Err(AgentError::UserCanceled("the person canceled".to_owned()))
-                }
-                // The queue refused the request, or the prompt could not be shown.
-                Ok(Err(_)) => Err(AgentError::NoSecrets("no prompt answered".to_owned())),
-                Err(_) => Err(AgentError::NoSecrets("no answer in time".to_owned())),
-            },
-            _ = cancelled => Err(AgentError::AgentCanceled(
-                "the request was withdrawn".to_owned(),
-            )),
-        }
+        answered(answer, cancelled, REPLY_TIMEOUT).await
     }
 
     fn cancel_get_secrets(
@@ -516,6 +506,30 @@ impl Agent {
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(), AgentError> {
         self.check(&header, "DeleteSecrets")
+    }
+}
+
+/// The reply of a `GetSecrets` whose request went to the main loop: the person's answer, or
+/// `NoSecrets` when none comes within `limit` or the prompt could not take the request, or
+/// `AgentCanceled` once it is withdrawn.
+async fn answered(
+    answer: oneshot::Receiver<Answer>,
+    cancelled: oneshot::Receiver<()>,
+    limit: Duration,
+) -> Result<SecretsReply, AgentError> {
+    tokio::select! {
+        answer = timeout(limit, answer) => match answer {
+            Ok(Ok(Answer::Password(password))) => Ok(SecretsReply(password)),
+            Ok(Ok(Answer::Cancelled)) => {
+                Err(AgentError::UserCanceled("the person canceled".to_owned()))
+            }
+            // The queue refused the request, or the prompt could not be shown.
+            Ok(Err(_)) => Err(AgentError::NoSecrets("no prompt answered".to_owned())),
+            Err(_) => Err(AgentError::NoSecrets("no answer in time".to_owned())),
+        },
+        _ = cancelled => Err(AgentError::AgentCanceled(
+            "the request was withdrawn".to_owned(),
+        )),
     }
 }
 
@@ -564,11 +578,7 @@ async fn run(
             },
         )
         .await?;
-    let owner = zbus::fdo::DBusProxy::new(query)
-        .await?
-        .get_name_owner(NM.try_into()?)
-        .await
-        .ok();
+    let owner = first_owner(&zbus::fdo::DBusProxy::new(query).await?).await?;
     let mut retry = owner.as_ref().map(|_| Instant::now());
     shared.owner(owner);
     let mut attempts: u32 = 0;
@@ -602,6 +612,29 @@ async fn run(
                     retry = Instant::now().checked_add(backoff(attempts));
                     attempts = attempts.saturating_add(1);
                 }
+            }
+        }
+    }
+}
+
+/// The owner of NetworkManager's name as the agent starts, or none when the bus says it has
+/// none. Any other failure, a timeout among them, is logged and the read tried again with
+/// back-off: it says nothing of whether NetworkManager runs. A change of owner meanwhile waits
+/// in the subscription `run` made before.
+async fn first_owner(dbus: &zbus::fdo::DBusProxy<'_>) -> zbus::Result<Option<OwnedUniqueName>> {
+    let mut attempts: u32 = 0;
+    loop {
+        match dbus.get_name_owner(NM.try_into()?).await {
+            Ok(owner) => return Ok(Some(owner)),
+            Err(zbus::fdo::Error::NameHasNoOwner(_)) => return Ok(None),
+            Err(error) => {
+                if attempts == 0 {
+                    eprintln!(
+                        "<4>athanor-polkit-agent: cannot read NetworkManager's owner; trying again: {error}"
+                    );
+                }
+                sleep(backoff(attempts)).await;
+                attempts = attempts.saturating_add(1);
             }
         }
     }
@@ -746,6 +779,81 @@ mod tests {
             Reply(oneshot::channel().0)
         );
         assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
+    /// `GetSecrets`' connection keeps `connection.id`, the SSID and `key-mgmt`, and nothing of
+    /// the psk, an 802.1X password or a VPN's secrets; `SaveSecrets`' reads as nothing.
+    #[test]
+    fn the_hints_keep_three_fields_and_drop_every_secret() {
+        let mut full = settings("Home", Some(b"Home"), "wpa-psk");
+        full.get_mut(SECURITY_SETTING)
+            .expect("security")
+            .insert("psk".to_owned(), owned(Variant::from("hunter2hunter2")));
+        full.get_mut("connection")
+            .expect("connection")
+            .insert("uuid".to_owned(), owned(Variant::from("0-1")));
+        full.insert(
+            "802-1x".to_owned(),
+            Props::from([("password".to_owned(), owned(Variant::from("eap-secret")))]),
+        );
+        full.insert(
+            "vpn".to_owned(),
+            Props::from([("secrets".to_owned(), owned(Variant::from("vpn-secret")))]),
+        );
+        let ctxt = zbus::wire::serialized::Context::new(zbus::wire::LE, 0);
+        let bytes = zbus::wire::to_bytes(ctxt, &full).expect("serialised");
+        let (hints, _): (ConnectionHints, _) = bytes.deserialize().expect("read back");
+        assert_eq!(
+            hints.0.keys().collect::<Vec<_>>(),
+            ["802-11-wireless", SECURITY_SETTING, "connection"]
+        );
+        for (setting, props) in &hints.0 {
+            for key in props.keys() {
+                assert!(
+                    KEPT.contains(&(setting.as_str(), key.as_str())),
+                    "{setting}.{key}"
+                );
+            }
+        }
+        assert_eq!(
+            text(&hints.0, SECURITY_SETTING, "key-mgmt"),
+            Some("wpa-psk")
+        );
+        assert_eq!(text(&hints.0, SECURITY_SETTING, "psk"), None);
+        let _: (Discarded, _) = bytes.deserialize().expect("read as nothing");
+    }
+
+    /// No answer within the limit is `NoSecrets`, and the request's place ends with the call:
+    /// it leaves the open requests and the main loop hears it withdrawn.
+    #[tokio::test(flavor = "current_thread")]
+    async fn no_answer_in_time_is_no_secrets_and_withdraws_the_request() {
+        let (reports, heard) = std::sync::mpsc::channel();
+        let outbox = Outbox::for_tests(reports);
+        let shared = Shared::default();
+        let (cancel, cancelled) = oneshot::channel();
+        shared.open.lock().expect("open").push(Open {
+            id: 7,
+            connection: "/s/1".to_owned(),
+            setting: SECURITY_SETTING.to_owned(),
+            cancel,
+        });
+        // The reply stays held, unanswered, as by a prompt the person leaves open.
+        let (_reply, answer) = oneshot::channel::<Answer>();
+        let outcome = {
+            let _slot = Slot {
+                shared: &shared,
+                outbox: &outbox,
+                id: 7,
+            };
+            answered(answer, cancelled, Duration::from_millis(20)).await
+        };
+        assert!(
+            matches!(&outcome, Err(AgentError::NoSecrets(why)) if why == "no answer in time"),
+            "{:?}",
+            outcome.err()
+        );
+        assert!(shared.open.lock().expect("open").is_empty());
+        assert!(matches!(heard.try_recv(), Ok(Report::NetworkWithdrawn(7))));
     }
 
     #[test]
