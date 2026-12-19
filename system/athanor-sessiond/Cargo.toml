@@ -3,13 +3,14 @@ name = "athanor-sessiond"
 version = "1.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "The session services that replace cosmic-settings-daemon: battery notices and the reset of COSMIC's appearance values (doc_session_daemons.md, SD14, SD16)"
+description = "The session services that replace cosmic-settings-daemon: battery notices, the reset of COSMIC's appearance values and the session's Bluetooth agent (doc_session_daemons.md, SD14, SD16, SD24)"
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 [dependencies]
 athanor-i18n = { path = "../athanor-i18n" }
 athanor-services = { path = "../athanor-services" }
-athanor-unit = { path = "../athanor-unit", features = ["watchdog"] }
+# `bus-caller`: who calls `os.athanor.Agents1` (doc_session_daemons.md SD24).
+athanor-unit = { path = "../athanor-unit", features = ["bus-caller", "watchdog"] }
 futures-util = { workspace = true }
 gio = { workspace = true }
 serde = { workspace = true }

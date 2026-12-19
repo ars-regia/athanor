@@ -1,0 +1,3 @@
+# doc_overview.md OV17 as amended: the overview starts with every user's session, where its
+# workspace indicator (OV12) and hot corner (OV14) wait on no call; the bus also starts it.
+enable athanor-overview.service

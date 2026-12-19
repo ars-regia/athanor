@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::battery::{self, BatteryCommand, BatteryState};
-use crate::bluetooth::{self, BluetoothCommand, BluetoothState, PairingRequest};
+use crate::bluetooth::{self, BluetoothCommand, BluetoothState};
 use crate::media::{self, MediaCommand, MediaState};
 use crate::network::{self, NetworkCommand, NetworkState, PasswordPrompt};
 use crate::{audio, Buses};
@@ -53,21 +53,19 @@ pub struct Services {
     pub backlight_root: PathBuf,
     /// The password prompts of NetworkManager: the first network page takes the receiver.
     pub password_prompts: Rc<RefCell<Option<mpsc::Receiver<PasswordPrompt>>>>,
-    /// The pairing requests of BlueZ's agent: the first Bluetooth page takes the receiver.
-    pub pairing_requests: Rc<RefCell<Option<mpsc::Receiver<PairingRequest>>>>,
 }
 
 impl Services {
     /// Starts every model on `handle`'s runtime, sharing the one set of bus connections.
     ///
-    /// This registers no agent: NetworkManager takes one secret agent and BlueZ one default
-    /// pairing agent per session, and those belong to the bar (doc_control_center.md). A
-    /// surface that reuses the pages calls `start` alone and its pages work. A surface other
-    /// than the bar does not pair yet: its Bluetooth page is `without_pairing`, because a
-    /// pairing needs a bondable adapter and the bar's model clears `Pairable`.
-    /// [`Services::register_bluetooth_guest_agent`] exists for the design that will let one;
-    /// nothing calls it. A NetworkManager password is answered by the bar's agent when the bar
-    /// runs.
+    /// This registers no agent: NetworkManager takes one secret agent per session, which
+    /// belongs to the bar (doc_control_center.md), and BlueZ's one default pairing agent is
+    /// athanor-sessiond's (doc_session_daemons.md, SD24), whose `os.athanor.Agents1` a page
+    /// asks to pair a device. A surface that reuses the pages calls `start` alone and its pages
+    /// work. The Bluetooth model's pairing requests are dropped here: no agent of this process
+    /// raises one. [`Services::register_bluetooth_guest_agent`] exists for the design that will
+    /// let another process pair; nothing calls it. A NetworkManager password is answered by the
+    /// bar's agent when the bar runs.
     pub fn start(handle: &Handle, buses: &Buses, backlight_root: PathBuf) -> Services {
         let battery = battery::spawn(
             handle,
@@ -76,7 +74,7 @@ impl Services {
             PathBuf::from(battery::LEDS_ROOT),
         );
         let (network_state, network_commands, prompts) = network::spawn(handle, buses.clone());
-        let (bluetooth_state, bluetooth_commands, requests) =
+        let (bluetooth_state, bluetooth_commands, _requests) =
             bluetooth::spawn(handle, buses.clone());
         Services {
             battery,
@@ -86,7 +84,6 @@ impl Services {
             media: media::spawn(handle, buses.clone()),
             backlight_root,
             password_prompts: Rc::new(RefCell::new(Some(prompts))),
-            pairing_requests: Rc::new(RefCell::new(Some(requests))),
         }
     }
 
@@ -106,7 +103,6 @@ impl Services {
         let (_, bluetooth_rx) = watch::channel(None);
         let (bluetooth_tx, _) = mpsc::unbounded_channel();
         let (_, prompts) = mpsc::channel(1);
-        let (_, requests) = mpsc::channel(1);
         Detached {
             services: Services {
                 battery: (battery_rx, battery_tx),
@@ -116,7 +112,6 @@ impl Services {
                 media: (media_rx, media_tx),
                 backlight_root: PathBuf::from("/nonexistent"),
                 password_prompts: Rc::new(RefCell::new(Some(prompts))),
-                pairing_requests: Rc::new(RefCell::new(Some(requests))),
             },
             audio,
             audio_commands,
@@ -130,14 +125,9 @@ impl Services {
         self.network.1.send(NetworkCommand::RegisterAgent).ok();
     }
 
-    /// Registers the BlueZ pairing agent as the default. Only the bar calls this.
-    pub fn register_bluetooth_agent(&self) {
-        self.bluetooth.1.send(BluetoothCommand::RegisterAgent).ok();
-    }
-
     /// Registers the BlueZ pairing agent without asking to be the default, and leaves the
-    /// adapter's `Pairable` alone. For a surface other than the bar: BlueZ routes a pairing to
-    /// the agent of the process that started it.
+    /// adapter's `Pairable` alone. For a process other than athanor-sessiond: BlueZ routes a
+    /// pairing to the agent of the process that started it.
     pub fn register_bluetooth_guest_agent(&self) {
         self.bluetooth
             .1

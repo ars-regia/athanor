@@ -88,6 +88,10 @@ impl Ui {
                 *selected = None;
             }
         }
+        // A fixed drops the frames of the children it lost.
+        if let Some(Kind::Fixed { frames }) = self.widgets.get_mut(parent).map(|w| &mut w.kind) {
+            frames.retain(|&(c, _)| !is_gone(c));
+        }
         if self.hover.is_some_and(is_gone) {
             self.hover = None;
         }

@@ -14,6 +14,7 @@ mod alert;
 mod arrangement;
 mod calendar;
 mod exact_value;
+mod fixed;
 mod grid;
 mod horizontal;
 mod spacing;
@@ -521,6 +522,18 @@ pub enum Kind {
     /// and the third at the end edge, all at its height. In a column it fills the line. A
     /// child that is not shown keeps its place empty, and a child past the third is never shown.
     CenterBox,
+    /// Its children at the rectangles the application gives them, as GTK's `Fixed`: each
+    /// child named in `frames` at its frame, measured from the fixed's top left in logical
+    /// pixels and at that size whatever it measures, and any other at the top left at its own
+    /// size; the fixed reaches the furthest right and bottom edges of them. Nothing is
+    /// mirrored in right-to-left: the application, which computes the places, mirrors them.
+    /// Later children are drawn over earlier ones. Add it with [`Ui::fixed`], and place its
+    /// children with [`Ui::set_frame`].
+    #[non_exhaustive]
+    Fixed {
+        /// The frame of each child placed, by its id.
+        frames: Vec<(WidgetId, Rect)>,
+    },
     /// A flat button that shows an image beside a text, as a GTK button holding a box of an
     /// image and a label: named by its label for assistive technologies, which read the text
     /// it shows as a label inside it. Activating it raises [`Event::Clicked`]. Its content
@@ -2930,6 +2943,7 @@ impl Ui {
             Kind::Inline { padding } => strip::measure_inline(&sizes, between, *padding),
             Kind::TimeEntry(_) => strip::measure_inline(&sizes, between, [0.0; 2]),
             Kind::CenterBox => strip::measure_center(&sizes),
+            Kind::Fixed { frames } => fixed::measure(&children, &sizes, frames),
             Kind::LabelledButton {
                 image, size: side, text, ..
             } => {
@@ -3131,6 +3145,7 @@ impl Ui {
             // Times are written left to right, in a mirrored layout too.
             Kind::TimeEntry(_) => self.place_inline(id, x, y, [0.0; 2], false),
             Kind::CenterBox => self.place_center(id, x, y),
+            Kind::Fixed { .. } => self.place_fixed(id, x, y),
             Kind::Arrangement(_) => self.place_arrangement(id),
             // A preference row's second line under the label at the start edge, the two centred
             // together across the row; it fills the room the track and the gap leave, as a

@@ -20,6 +20,7 @@ enum Seen {
     Rejected(u32),
     Gesture(u32),
     AidOff(u32),
+    NightLight(u32),
 }
 
 /// The events a manager was sent, in order.
@@ -44,6 +45,7 @@ impl Dispatch<AthanorA11yManagerV1, Log> for Client {
             Event::KeyRejected { aid } => Seen::Rejected(aid.into()),
             Event::Gesture { aid } => Seen::Gesture(aid.into()),
             Event::AidOff { aid } => Seen::AidOff(aid.into()),
+            Event::NightLight { temperature } => Seen::NightLight(temperature),
         };
         log.lock().expect("the events").push(seen);
     }
@@ -1123,6 +1125,209 @@ fn the_reduced_motion_request_stops_the_bell_blinking() {
     run.state.bell.rung = Some(rung.checked_sub(crate::bell::GAP).expect("an earlier instant"));
     ring(&mut run, &mut local, true);
     assert!(hidden(&super::marks::frame(&mut run)), "blinks again");
+    run.stop();
+}
+
+/// Night light (decision 37): a manager of version 3 is told 6500 K at its bind; a temperature
+/// set is told to every manager of version 3 and none of an older one, and drawn over the outputs'
+/// frames, under reduced motion at once; an output added later is drawn with it too; 6500 K
+/// removes the pass and its offscreen frame.
+#[test]
+fn night_light_is_told_and_drawn_on_every_output() {
+    use crate::a11y::{Affine, NEUTRAL};
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, log) = manager_at(&mut bar, &mut run, 3);
+    let (_old, old) = manager_at(&mut bar, &mut run, 2);
+    assert!(taken(&log).contains(&Seen::NightLight(NEUTRAL)), "told at its bind");
+    taken(&old);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(3000)]);
+    assert_eq!(taken(&old), [], "version 2 has no such event");
+
+    let middle = window_middle(&run);
+    let w = OUTPUTS[0].width;
+    let blue = (middle.x, middle.y + HEIGHT / 4);
+    let expected = Affine::warmed(&ScreenFilter::default(), 3000.0)
+        .expect("a pass")
+        .apply(BLUE);
+    assert!(expected[2] < 200, "blue lowered: {expected:?}");
+    let frame = run.state.capture(0).expect("frame of output 0");
+    assert_eq!(pixel(&frame, w, blue.0, blue.1), expected, "drawn at once");
+    run.state.capture(1).expect("frame of output 1");
+    let held = |run: &Running| {
+        let mut outputs = run.state.space.outputs();
+        outputs.any(holds_pass::<PixmanRenderer>)
+    };
+    assert!(held(&run), "the pass is drawn");
+
+    let later = crate::state::build_output(
+        "later",
+        &crate::state::placeholder_identity("later"),
+        (640, 480).into(),
+        60_000,
+        smithay::utils::Transform::Normal,
+        1.0,
+    );
+    let look = run.state.a11y.look(&later, None, None);
+    assert_eq!(
+        look.filter,
+        Affine::warmed(&ScreenFilter::default(), 3000.0),
+        "an output added later is drawn warm"
+    );
+
+    manager.set_night_light(NEUTRAL);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(NEUTRAL)]);
+    assert!(!held(&run), "off, the offscreen frame goes");
+    let frame = run.state.capture(0).expect("frame of output 0");
+    assert_eq!(pixel(&frame, w, blue.0, blue.1), BLUE, "off");
+    run.stop();
+}
+
+/// Without reduced motion a change is drawn over a second: the temperature set is told at once,
+/// and what is drawn moves to it.
+#[test]
+fn night_light_moves_to_the_temperature_set() {
+    use crate::a11y::NEUTRAL;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, log) = manager_at(&mut bar, &mut run, 3);
+    taken(&log);
+    manager.set_night_light(2500);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(2500)], "told at once");
+    let night = run.state.a11y.night;
+    let (from, since) = night.ramp.expect("a ramp, motion not being reduced");
+    assert_eq!(from, NEUTRAL as f32, "from what was drawn");
+    let half = night.shown(since + Duration::from_millis(500));
+    assert!((half - 4500.0).abs() < 1.0, "half way at half the ramp: {half}");
+    assert_eq!(night.shown(since + Duration::from_secs(2)), 2500.0);
+    run.stop();
+}
+
+/// The transform stays while the session is locked, so the lock screen does not turn white at
+/// night (decision 37): a white lock surface is drawn warm.
+#[test]
+fn night_light_stays_while_locked() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, _log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    let (mut locker, _lock, _surface) = lock_session_in(&mut run, [255; 4]);
+    // Its buffer committed.
+    locker.roundtrip(&mut run);
+    assert!(run.state.lock.is_some(), "locked");
+    let white = [255; 4];
+    let warm = crate::a11y::Affine::warmed(&ScreenFilter::default(), 3000.0)
+        .expect("a pass")
+        .apply(white);
+    // The output the lock surface was given; the other shows no surface while locked.
+    let middles: Vec<[u8; 4]> = (0..OUTPUTS.len())
+        .map(|index| {
+            let frame = run.state.capture(index).expect("a frame");
+            let (w, h) = (OUTPUTS[index].width, OUTPUTS[index].height);
+            pixel(&frame, w, w / 2, h / 2)
+        })
+        .collect();
+    assert!(middles.contains(&warm), "the lock surface, warm: {middles:?}");
+    assert!(!middles.contains(&white), "and nowhere white: {middles:?}");
+    run.stop();
+}
+
+/// A capture is taken before the transform, as before the filters: with night light on, a
+/// capture of the output holds the window's blue unchanged while the output shows it warm.
+#[test]
+fn night_light_is_not_in_a_capture() {
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, _log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    let middle = window_middle(&run);
+    let shm: wl_shm::WlShm = bar.bind(1);
+    let copy: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = bar.bind(1);
+    let (_source, session) = output_session(
+        &mut bar,
+        &mut run,
+        &copy,
+        0,
+        ext_image_copy_capture_manager_v1::Options::empty(),
+    );
+    let (w, h) = (OUTPUTS[0].width, OUTPUTS[0].height);
+    let (buffer, file) = bar.buffer(&shm, w, h, [0x55; 4]);
+    let frame = session.create_frame(&bar.queue.handle(), ());
+    frame.attach_buffer(&buffer);
+    frame.damage_buffer(0, 0, w, h);
+    frame.capture();
+    bar.pump(&mut run, "the frame is captured", |client, _| {
+        client.captured.is_some()
+    });
+    assert_eq!(bar.client.captured, Some(Ok(())), "the frame is ready");
+    let captured = contents(&file, (w * h * 4) as usize);
+    let blue = (middle.x, middle.y + HEIGHT / 4);
+    let [b, g, r, a] = pixel(&captured, w, blue.0, blue.1);
+    assert_eq!([r, g, b, a], BLUE, "not warmed");
+    let shown = run.state.capture(0).expect("frame of output 0");
+    assert_ne!(pixel(&shown, w, blue.0, blue.1), BLUE, "the output itself is");
+    run.stop();
+}
+
+/// A temperature outside 2500 to 6500 K is `invalid_value`, and changes nothing.
+#[test]
+fn night_light_outside_its_bounds_is_a_protocol_error() {
+    use crate::a11y::NEUTRAL;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, _log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_night_light(2499);
+    bar.connection.flush().expect("flush");
+    let started = Instant::now();
+    let error = loop {
+        if let Some(error) = bar.connection.protocol_error() {
+            break error;
+        }
+        assert!(started.elapsed() < TIMEOUT, "the error: not in time");
+        if let Some(guard) = bar.queue.prepare_read() {
+            drop(guard.read());
+        }
+        run.event_loop
+            .dispatch(Some(Duration::from_millis(5)), &mut run.state)
+            .expect("dispatch");
+    };
+    assert_eq!(error.object_interface, MANAGER);
+    assert_eq!(
+        error.code,
+        athanor_a11y_manager_v1::Error::InvalidValue as u32
+    );
+    assert_eq!(run.state.a11y.night.kelvin, NEUTRAL, "nothing changed");
+    run.stop();
+}
+
+/// With no colour pass the compositor stores no temperature and tells every manager 6500 K, so
+/// that the bar shows night light off.
+#[test]
+fn night_light_without_a_pass_is_told_off() {
+    use crate::a11y::NEUTRAL;
+    let mut run = Running::start(None);
+    let mut bar = Local::connect(&mut run, None);
+    let (manager, log) = manager_at(&mut bar, &mut run, 3);
+    manager.set_reduced_motion(ActiveState::Enabled);
+    manager.set_night_light(3000);
+    bar.roundtrip(&mut run);
+    taken(&log);
+    run.state.no_filter_pass();
+    bar.roundtrip(&mut run);
+    assert!(taken(&log).contains(&Seen::NightLight(NEUTRAL)), "told it is off");
+    manager.set_night_light(2500);
+    bar.roundtrip(&mut run);
+    assert_eq!(taken(&log), [Seen::NightLight(NEUTRAL)], "asked for one");
+    assert_eq!(run.state.a11y.night.kelvin, 3000, "what cannot be shown is not stored");
     run.stop();
 }
 

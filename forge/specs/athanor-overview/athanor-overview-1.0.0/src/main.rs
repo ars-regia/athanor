@@ -1,15 +1,18 @@
-//! athanor-overview: the workspace overview of doc_overview.md, the second step of #1587. It
-//! serves `os.athanor.Overview1` and follows the windows and workspaces of every output through
-//! the compositor client; its surfaces, drawn with Sal, come with the next step. Until then every
-//! call that passes the grant, the lock and the argument checks is answered `NotSupported`, and
-//! nothing calls or enables the unit.
+//! athanor-overview: the workspace overview of doc_overview.md (#1587). It serves
+//! `os.athanor.Overview1` and draws, with Sal, one surface per output that shows the output's
+//! workspaces as a strip and the windows of one as a grid, the workspace indicator of OV12 on
+//! the same surface, and a hot-corner surface per output (OV14).
 //!
 //! The steps: the panic hook, the journal, the unit's directories, `--record-exit` and the
-//! crash-loop record (SH8, as the bar's, OV2), Landlock while the process has one thread, the
-//! Wayland connection, the grant, the Tokio runtime and the bus name, ready to systemd, then the
-//! compositor client in GLib's main context on the main thread. Without the compositor's grant
-//! the overview keeps its name, answers every call with an error and binds nothing more
-//! (failure behaviour of section 2). SIGTERM ends it with success.
+//! crash-loop record (SH8, as the bar's, OV2), the translations, Landlock while the process has
+//! one thread, the Wayland connection, the grant, the Tokio runtime with the bus name and the
+//! watch of the session's lock, ready to systemd, then the toolkit's loop on the main thread
+//! with GLib's main context in it. A call, a lock and SIGTERM reach the main thread over
+//! bounded channels, which tasks of GLib's context drain into the surfaces' queue. Without the
+//! compositor's grant the overview keeps its name, answers every call with an error and opens
+//! nothing (failure behaviour of section 2). SIGTERM ends it with success.
+
+mod surface;
 
 use std::cell::RefCell;
 use std::env;
@@ -17,14 +20,20 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-use athanor_overview::{bus, confine, model};
+use athanor_overview::{bus, confine, i18n};
+use athanor_sal::{driver, Image};
+use athanor_style::appearance::Watch;
+use athanor_sulphur_client::glib_loop::GlibSource;
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{crash_loop, journal, notify, sandbox};
 use tokio::signal::unix::{signal, SignalKind};
+use tokio::sync::mpsc;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection, Dispatch, QueueHandle};
+
+use surface::{Input, Overview};
 
 fn main() -> ExitCode {
     athanor_unit::panic::install();
@@ -77,6 +86,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    // Before Landlock, which leaves no read of an ATHANOR_I18N_CATALOG override outside /usr.
+    i18n::init();
     let grants = confine::overview(&dirs, |name| env::var_os(name));
     if let Err(error) = sandbox::ensure_single_threaded().and_then(|()| grants.apply()) {
         tracing::error!(%error, "cannot confine the overview with Landlock; refusing to run unconfined");
@@ -113,15 +124,15 @@ fn main() -> ExitCode {
     if let Err(missing) = &grant {
         tracing::warn!(globals = %missing, "the compositor does not grant the overview's globals; every call is refused");
     }
+    let (calls, mut call_rx) = mpsc::channel(bus::CALLS);
     // Taken before anything else runs, so that a second instance ends here (NameTaken).
-    let _bus = match runtime.block_on(bus::serve(grant)) {
-        Ok(bus) => bus,
+    let session = match runtime.block_on(bus::serve(calls, grant)) {
+        Ok(session) => session,
         Err(error) => {
             tracing::error!(%error, "cannot serve {} on the session bus", bus::NAME);
             return ExitCode::FAILURE;
         }
     };
-    let main_loop = glib::MainLoop::new(None, false);
     let mut terminate = match runtime.block_on(async { signal(SignalKind::terminate()) }) {
         Ok(terminate) => terminate,
         Err(error) => {
@@ -129,58 +140,108 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let quit = main_loop.clone();
+    if ungranted {
+        if let Err(error) = notify::notify_ready() {
+            tracing::warn!(%error, "cannot tell systemd the overview is ready");
+        }
+        // Keeps the name and refuses every call until systemd stops it.
+        runtime.block_on(terminate.recv());
+        drop(session);
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        return ExitCode::SUCCESS;
+    }
+    let (locks, mut lock_rx) = mpsc::channel(1);
+    runtime.spawn(bus::watch_lock(locks));
+    let (stop, mut stop_rx) = mpsc::channel::<()>(1);
     runtime.spawn(async move {
         terminate.recv().await;
-        quit.quit();
+        if stop.send(()).await.is_err() {
+            tracing::debug!("SIGTERM after the surfaces stopped");
+        }
     });
 
-    // Held until the loop ends: dropping the client stops its reading.
-    let _client = if ungranted {
-        None
-    } else {
-        match follow(&connection) {
-            Ok(client) => Some(client),
-            Err(error) => {
-                tracing::error!(%error, "cannot follow the windows and workspaces");
-                return ExitCode::FAILURE;
-            }
+    let glib = match GlibSource::new() {
+        Ok(glib) => glib,
+        Err(error) => {
+            tracing::error!(%error, "cannot run GLib's main context");
+            return ExitCode::FAILURE;
         }
     };
+    let inputs: Rc<RefCell<Vec<Input>>> = Rc::default();
+    let context = glib::MainContext::default();
+    {
+        let inputs = inputs.clone();
+        context.spawn_local(async move {
+            while let Some(call) = call_rx.recv().await {
+                inputs.borrow_mut().push(Input::Call(call));
+            }
+            inputs
+                .borrow_mut()
+                .push(Input::Fail(format!("{} is not served", bus::NAME)));
+        });
+    }
+    {
+        let inputs = inputs.clone();
+        context.spawn_local(async move {
+            while let Some(lock) = lock_rx.recv().await {
+                inputs.borrow_mut().push(Input::Lock(lock));
+            }
+        });
+    }
+    {
+        let inputs = inputs.clone();
+        context.spawn_local(async move {
+            if stop_rx.recv().await.is_some() {
+                inputs.borrow_mut().push(Input::Stop);
+            }
+        });
+    }
+    let client = match Client::connect_wayland(&connection) {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::error!(%error, "no compositor client");
+            return ExitCode::FAILURE;
+        }
+    };
+    match grants.capture.clone() {
+        Some(dir) => client.set_capture_dir(dir),
+        None => tracing::warn!("no captures' directory; every window is drawn schematically"),
+    }
+    if let Err(error) = client
+        .watch_windows()
+        .and_then(|()| client.workspace_controls().map(drop))
+    {
+        tracing::error!(%error, "cannot follow the windows and workspaces");
+        return ExitCode::FAILURE;
+    }
     if let Err(error) = notify::notify_ready() {
         tracing::warn!(%error, "cannot tell systemd the overview is ready");
     }
-    main_loop.run();
+    // The thread's appearance watch, made before any surface calls `appearance::watch`.
+    let watch = Watch::new();
+    let clear = match Image::from_rgba8(1, 1, vec![0; 4]) {
+        Ok(clear) => clear,
+        Err(error) => {
+            tracing::error!(%error, "cannot make the buttons' transparent image");
+            return ExitCode::FAILURE;
+        }
+    };
+    let overview = Overview::new(
+        inputs,
+        Rc::new(client),
+        session,
+        runtime.handle().clone(),
+        clear,
+    );
+    let result = driver::run_with_both(overview, glib, watch);
     runtime.shutdown_timeout(Duration::from_secs(1));
-    ExitCode::SUCCESS
-}
-
-/// The compositor client with the windows and the workspaces' control, which binds
-/// `athanor_workspace_manager_v1`, and the model of every output kept from its events.
-fn follow(connection: &Connection) -> Result<Client, athanor_sulphur_client::Error> {
-    let client = Client::connect_wayland(connection)?;
-    client.watch_windows()?;
-    client.workspace_controls()?;
-    let strips = Rc::new(RefCell::new(read(&client)));
-    client.connect_events(move |client, _| {
-        let now = read(client);
-        tracing::debug!(outputs = now.len(), "the windows or workspaces changed");
-        strips.replace(now);
-    });
-    Ok(client)
-}
-
-/// The model of every output, as the client reports it now.
-fn read(
-    client: &Client,
-) -> Vec<model::Strip<athanor_sulphur_client::WindowId, athanor_sulphur_client::WorkspaceId>> {
-    let windows: Vec<_> = client.windows().iter().map(model::Window::from).collect();
-    let workspaces: Vec<_> = client
-        .workspaces()
-        .iter()
-        .map(model::Workspace::from)
-        .collect();
-    model::strips(&windows, &workspaces)
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "the overview stopped");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// The registry's listener: the globals are read once, from the initial roundtrip.

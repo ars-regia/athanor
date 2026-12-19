@@ -9,7 +9,9 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 [dependencies]
 # StreamExt over zbus's signal streams, as athanor-shelld uses it.
 futures-util = { workspace = true }
-athanor-unit = { path = "../athanor-unit" }
+# `bus_caller`: the admission of `os.athanor.Agents1`'s callers and of its owner by a pairing
+# surface (doc_session_daemons.md SD24, the `agents` module).
+athanor-unit = { path = "../athanor-unit", features = ["bus-caller"] }
 libc = { workspace = true }
 # The PulseAudio protocol that pipewire-pulse serves, on libpulse's threaded main loop.
 libpulse-binding = { workspace = true }

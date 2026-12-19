@@ -307,7 +307,6 @@ pub(crate) mod test_harness {
             let (_media, media_rx) = watch::channel(Default::default());
             let (media_tx, _) = mpsc::unbounded_channel();
             let (_prompts, prompts_rx) = mpsc::channel(1);
-            let (_requests, requests_rx) = mpsc::channel(1);
             Models {
                 services: Services {
                     battery: (battery_rx, battery_tx),
@@ -317,7 +316,6 @@ pub(crate) mod test_harness {
                     media: (media_rx, media_tx),
                     backlight_root: std::path::PathBuf::from("/nonexistent"),
                     password_prompts: Rc::new(RefCell::new(Some(prompts_rx))),
-                    pairing_requests: Rc::new(RefCell::new(Some(requests_rx))),
                 },
                 audio,
                 audio_commands,

@@ -138,7 +138,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 - **The workspace strip.**
   - It holds every workspace of the output's group in cosmic-comp's order, including the empty last one that cosmic-comp always keeps (F-overview-04). The empty last workspace is how a new workspace is made: a window dropped on it creates the workspace (F-overview-03), because cosmic-comp 1.8.0 offers no Create.
-  - The strip runs along the top edge when `workspace_layout` is horizontal, and down the start edge when it is vertical, so that it matches the direction of the compositor's switch.
+  - The strip runs along the top edge when `workspace_layout` is horizontal, and down the start edge when it is vertical, so that it matches the direction of the compositor's switch. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision of 2026-12-18, #1587):* when the workspaces do not fit along that edge, the miniatures shrink until the strip fits the output; along a horizontal strip the gaps between them shrink with them, and a vertical strip keeps its labels and gaps while each miniature stays at least as tall as its label, and past that drops the labels and shrinks the gaps too, the miniatures keeping their names for assistive technology (OV8). The strip does not scroll; scrolling it is planned after 1.0.
   - Each item is a miniature of the workspace, composed from still window thumbnails at each window's geometry (decision 2); a window whose capture fails is drawn schematically, as its rectangle with its application's icon. Its label is "Workspace n", localised, where n is its position. A pinned workspace shows a pin icon.
   - The selected workspace has the accent ring. On opening, the selected workspace is the active one.
 - **The window grid.**
@@ -216,7 +216,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
   - logind's `LockedHint` turning true, which the lock specification sets (decided by the maintainer on 2026-10-05, USBGuard).
   - `Show()` while `LockedHint` is true is refused and logged at info. The lock covers every layer surface anyway (`ext-session-lock-v1`). *Amended on 2026-12-10 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* `Toggle()` and `ShowApplication` are refused alike, each with `AccessDenied` and the same line at info, and a lock state that cannot be read within two seconds counts as locked, as the window switcher's calls are (OV24).
 - **Motion** (VL9).
-  - Opening and closing take 300 ms, a large change, on VL9's one curve: the overview fades in while the cards move from their windows' positions to their places in the grid, and the reverse on closing.
+  - Opening and closing take 300 ms, a large change, on VL9's one curve: the overview fades in while the cards move from their windows' positions to their places in the grid, and the reverse on closing. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision of 2026-12-18, #1587):* the overview fades its surface in and out instead of moving each card, since Sal has no motion of a single widget yet; the cards' travel waits for it (#2105). With `enable-animations` off the fade is removed.
   - With `enable-animations` off, both are instant.
   - The compositor's own workspace switch is outside this program (OV13).
 
@@ -283,7 +283,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
 - enable `athanor-overview.service` by preset.
 
-The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix.
+The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the last step, the preset that enables `athanor-overview.service`, comes before the switch, in the change that builds the workspace indicator (OV12) and the hot corner (OV14), which act before any call and so need the process started with the session; the unit stays D-Bus-activated as well (OV2). The switch's change keeps the other steps.
 
 **OV18. Tests.**
 
