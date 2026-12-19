@@ -270,7 +270,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr "bluetooth;associazione;cuffie;senza fili;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:771
+#: src/pages/displays.rs:772
 msgid "Displays"
 msgstr "Schermi"
 
@@ -324,7 +324,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "aspetto;tema;scuro;chiaro;accento;colore;contrasto;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
-#: src/pages/wallpaper.rs:263 src/pages/wallpaper.rs:272
+#: src/pages/wallpaper.rs:271 src/pages/wallpaper.rs:280
 msgid "Wallpaper"
 msgstr "Sfondo"
 
@@ -828,7 +828,7 @@ msgstr "In alto"
 msgid "Auto-hide"
 msgstr "Nascondi automaticamente"
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:604 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:605 src/pages/keyboard.rs:304
 msgid "None"
 msgstr "Nessuno"
 
@@ -884,161 +884,161 @@ msgstr "Angolo attivo"
 msgid "Open the overview from the top corner of the screen"
 msgstr "Apri la panoramica dall'angolo superiore dello schermo"
 
-#: src/pages/displays.rs:159
+#: src/pages/displays.rs:161
 msgid "no connection to the compositor"
 msgstr "nessuna connessione al compositor"
 
-#: src/pages/displays.rs:383
+#: src/pages/displays.rs:385
 msgid "The previous settings could not be restored: each display is at its preferred mode"
 msgstr "Non è stato possibile ripristinare le impostazioni precedenti: ogni schermo è nella sua modalità preferita"
 
-#: src/pages/displays.rs:384
+#: src/pages/displays.rs:386
 msgid "The previous settings could not be restored"
 msgstr "Non è stato possibile ripristinare le impostazioni precedenti"
 
-#: src/pages/displays.rs:491
+#: src/pages/displays.rs:487
 msgid "At least one display stays on"
 msgstr "Almeno uno schermo resta acceso"
 
-#: src/pages/displays.rs:502
+#: src/pages/displays.rs:503
 msgid "Not applied: the display refused it"
 msgstr "Non applicato: lo schermo lo ha rifiutato"
 
-#: src/pages/displays.rs:503
+#: src/pages/displays.rs:504
 msgid "Not applied: the displays changed meanwhile"
 msgstr "Non applicato: nel frattempo gli schermi sono cambiati"
 
-#: src/pages/displays.rs:504
+#: src/pages/displays.rs:505
 #, rust-format
 msgid "Not applied: {error}"
 msgstr "Non applicato: {error}"
 
-#: src/pages/displays.rs:543
+#: src/pages/displays.rs:544
 msgid "Use this display"
 msgstr "Usa questo schermo"
 
-#: src/pages/displays.rs:557
+#: src/pages/displays.rs:558
 #, rust-format
 msgid "{size} (recommended)"
 msgstr "{size} (consigliata)"
 
-#: src/pages/displays.rs:572
+#: src/pages/displays.rs:573
 msgid "Resolution"
 msgstr "Risoluzione"
 
-#: src/pages/displays.rs:590
+#: src/pages/displays.rs:591
 msgid "Refresh rate"
 msgstr "Frequenza di aggiornamento"
 
-#: src/pages/displays.rs:601
+#: src/pages/displays.rs:602
 msgid "Scale"
 msgstr "Scala"
 
-#: src/pages/displays.rs:604
+#: src/pages/displays.rs:605
 msgid "180°"
 msgstr "180°"
 
-#: src/pages/displays.rs:604
+#: src/pages/displays.rs:605
 msgid "270°"
 msgstr "270°"
 
-#: src/pages/displays.rs:604
+#: src/pages/displays.rs:605
 msgid "90°"
 msgstr "90°"
 
-#: src/pages/displays.rs:610
+#: src/pages/displays.rs:611
 msgid "Rotation"
 msgstr "Rotazione"
 
-#: src/pages/displays.rs:614
+#: src/pages/displays.rs:615
 msgid "Variable refresh rate"
 msgstr "Frequenza di aggiornamento variabile"
 
-#: src/pages/displays.rs:684
+#: src/pages/displays.rs:685
 msgid "Automatic"
 msgstr "Automatica"
 
-#: src/pages/displays.rs:724
+#: src/pages/displays.rs:725
 #, rust-format
 msgid "left of {}"
 msgstr "a sinistra di {}"
 
-#: src/pages/displays.rs:725
+#: src/pages/displays.rs:726
 #, rust-format
 msgid "right of {}"
 msgstr "a destra di {}"
 
-#: src/pages/displays.rs:726
+#: src/pages/displays.rs:727
 #, rust-format
 msgid "above {}"
 msgstr "sopra {}"
 
-#: src/pages/displays.rs:727
+#: src/pages/displays.rs:728
 #, rust-format
 msgid "below {}"
 msgstr "sotto {}"
 
-#: src/pages/displays.rs:729
+#: src/pages/displays.rs:730
 msgid "at the bottom"
 msgstr "in basso"
 
-#: src/pages/displays.rs:729 src/pages/displays.rs:730
+#: src/pages/displays.rs:730 src/pages/displays.rs:731
 msgid "at the centre"
 msgstr "al centro"
 
-#: src/pages/displays.rs:729
+#: src/pages/displays.rs:730
 msgid "at the top"
 msgstr "in alto"
 
-#: src/pages/displays.rs:730
+#: src/pages/displays.rs:731
 msgid "at the left"
 msgstr "a sinistra"
 
-#: src/pages/displays.rs:730
+#: src/pages/displays.rs:731
 msgid "at the right"
 msgstr "a destra"
 
-#: src/pages/displays.rs:731
+#: src/pages/displays.rs:732
 msgid ", "
 msgstr ", "
 
-#: src/pages/displays.rs:732
+#: src/pages/displays.rs:733
 msgid "The display cannot move there"
 msgstr "Lo schermo non può spostarsi lì"
 
-#: src/pages/displays.rs:778
+#: src/pages/displays.rs:780
 msgid "Keep these display settings?"
 msgstr "Mantenere queste impostazioni dello schermo?"
 
-#: src/pages/displays.rs:784
+#: src/pages/displays.rs:786
 msgid "Revert"
 msgstr "Ripristina"
 
-#: src/pages/displays.rs:785
+#: src/pages/displays.rs:787
 msgid "Keep"
 msgstr "Mantieni"
 
-#: src/pages/displays.rs:796
+#: src/pages/displays.rs:798
 msgid "No display found"
 msgstr "Nessuno schermo trovato"
 
-#: src/pages/displays.rs:819
+#: src/pages/displays.rs:821
 msgid "Arrangement"
 msgstr "Disposizione"
 
-#: src/pages/displays.rs:826
+#: src/pages/displays.rs:828
 msgid "Hide numbers"
 msgstr "Nascondi i numeri"
 
-#: src/pages/displays.rs:828
+#: src/pages/displays.rs:830
 msgid "Identify"
 msgstr "Identifica"
 
-#: src/pages/displays.rs:830
+#: src/pages/displays.rs:832
 msgid "Identify displays"
 msgstr "Identifica gli schermi"
 
-#: src/pages/displays.rs:995
+#: src/pages/displays.rs:1001
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr "Ripristino tra {seconds} secondi"
@@ -1399,11 +1399,11 @@ msgstr "Riproduci un suono per gli avvisi e gli altri eventi"
 msgid "Sound theme"
 msgstr "Tema dei suoni"
 
-#: src/pages/wallpaper.rs:157
+#: src/pages/wallpaper.rs:161
 msgid "Hearth"
 msgstr "Focolare"
 
-#: src/pages/wallpaper.rs:223
+#: src/pages/wallpaper.rs:230
 msgid "Same picture on every display"
 msgstr "La stessa immagine su ogni schermo"
 

@@ -27,7 +27,9 @@ use crate::row;
 
 const PAGE: &str = "displays";
 /// The scales offered, as Sulphur takes them (1 to 4, `output_management.rs#SCALES`).
-const SCALES: [f64; 9] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0, 4.0];
+const SCALES: [f64; 13] = [
+    1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0,
+];
 /// The rotations offered: the four turns, no mirror.
 const ROTATIONS: [Transform; 4] = [
     Transform::Normal,
@@ -423,14 +425,7 @@ pub fn new() -> Box<dyn Page> {
         Rc::new(boot_ms),
     )));
     if keeper.borrow().waiting() {
-        let weak = Rc::downgrade(&keeper);
-        glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
-            Some(keeper) if keeper.borrow().waiting() => {
-                keeper.borrow_mut().tick(None);
-                glib::ControlFlow::Continue
-            }
-            _ => glib::ControlFlow::Break,
-        });
+        count_down(&keeper);
     }
     Box::new(Displays::with(model, Box::new(BusOsd::new()), keeper))
 }
@@ -451,8 +446,9 @@ pub struct Displays {
     identifying: bool,
     /// What the last change came to, on the row of its output.
     note: Option<(String, String)>,
-    /// A timer runs the countdown.
-    ticking: bool,
+    /// Starts the countdown of a trial: [`count_down`], which the tests, run with no main
+    /// context of their own, replace by turns of their clock.
+    arm: fn(&Rc<RefCell<Keeper>>),
 }
 
 impl Displays {
@@ -469,7 +465,7 @@ impl Displays {
             countdown: None,
             identifying: false,
             note: None,
-            ticking: false,
+            arm: count_down,
         }
     }
 
@@ -493,7 +489,12 @@ impl Displays {
         }
         let previous = Configuration::of(&self.drawn);
         let outcome = if asks_to_keep(&previous, &next) {
-            self.keeper.borrow_mut().begin(&previous, &next)
+            let counting = self.keeper.borrow().waiting();
+            let outcome = self.keeper.borrow_mut().begin(&previous, &next);
+            if !counting && self.keeper.borrow().waiting() {
+                (self.arm)(&self.keeper);
+            }
+            outcome
         } else {
             self.model.apply(&next)
         };
@@ -957,18 +958,6 @@ impl Page for Displays {
         if keeper.tick(None) {
             return Turn::Rebuild;
         }
-        if keeper.waiting() && !self.ticking {
-            // The countdown's second, and its end, while the page is shown.
-            self.ticking = true;
-            let weak = Rc::downgrade(&self.keeper);
-            glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
-                Some(keeper) if keeper.borrow().waiting() => glib::ControlFlow::Continue,
-                _ => glib::ControlFlow::Break,
-            });
-        }
-        if !keeper.waiting() {
-            self.ticking = false;
-        }
         let left = keeper.seconds_left();
         drop(keeper);
         if self.model.generation() != self.seen {
@@ -990,6 +979,22 @@ impl Page for Displays {
             self.osd.identify(false);
         }
     }
+}
+
+/// Ticks `keeper` each second until its apply is answered. The timer holds it, so the deadline
+/// reverts with the page not shown or the window closed; each tick also wakes the loop, whose
+/// turn updates the countdown shown.
+fn count_down(keeper: &Rc<RefCell<Keeper>>) {
+    let keeper = Rc::clone(keeper);
+    glib::timeout_add_seconds_local(1, move || {
+        let mut held = keeper.borrow_mut();
+        held.tick(None);
+        if held.waiting() {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
 }
 
 fn countdown(seconds: u64) -> String {
@@ -1064,12 +1069,15 @@ mod tests {
             let answer = fake.answers.pop_front().unwrap_or(Outcome::Applied);
             if answer == Outcome::Applied {
                 for head in &mut fake.heads {
-                    let Some(wanted) = configuration.heads.iter().find(|h| h.name == head.name) else {
+                    let Some(wanted) = configuration.heads.iter().find(|h| h.name == head.name)
+                    else {
                         continue;
                     };
                     head.enabled = wanted.enabled;
                     head.current = wanted.mode.and_then(|(w, h, r)| {
-                        head.modes.iter().position(|m| (m.width, m.height, m.refresh) == (w, h, r))
+                        head.modes
+                            .iter()
+                            .position(|m| (m.width, m.height, m.refresh) == (w, h, r))
                     });
                     (head.x, head.y) = (wanted.x, wanted.y);
                     head.scale = wanted.scale;
@@ -1103,7 +1111,8 @@ mod tests {
 
     /// A directory of the test's own, removed first.
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("settings-displays-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("settings-displays-{name}-{}", std::process::id()));
         let _stale = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         dir
@@ -1146,6 +1155,7 @@ mod tests {
             calls: calls.clone(),
         };
         let mut page = Displays::with(model, Box::new(osd), Rc::new(RefCell::new(keeper)));
+        page.arm = |_| {};
         let mut harness = Harness::new();
         harness.draw(&mut page);
         Rig {
@@ -1160,7 +1170,8 @@ mod tests {
 
     impl Rig {
         fn click(&mut self, label: &str) {
-            let id = button(&self.harness.ui, label).unwrap_or_else(|| panic!("no button {label:?}"));
+            let id =
+                button(&self.harness.ui, label).unwrap_or_else(|| panic!("no button {label:?}"));
             self.harness.event(&mut self.page, &Event::Clicked(id));
             self.redraw();
         }
@@ -1176,7 +1187,12 @@ mod tests {
         }
 
         fn last_sent(&self) -> Configuration {
-            self.fake.borrow().sent.last().cloned().expect("a configuration sent")
+            self.fake
+                .borrow()
+                .sent
+                .last()
+                .cloned()
+                .expect("a configuration sent")
         }
     }
 
@@ -1184,14 +1200,21 @@ mod tests {
     fn listed_and_empty() {
         assert!(crate::pages::built(PAGE), "one line of PAGES");
         let mut rig = rig("empty", Vec::new(), true);
-        assert!(rig.harness.labels().contains(&"No display found".to_owned()));
+        assert!(rig
+            .harness
+            .labels()
+            .contains(&"No display found".to_owned()));
         assert!(!rig.has_button("Identify"), "nothing to identify");
         rig.harness.turn(&mut rig.page);
     }
 
     #[test]
     fn rows_apply() {
-        let mut rig = rig("rows", vec![head("eDP-1", 0), head("HDMI-A-1", 1920)], false);
+        let mut rig = rig(
+            "rows",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            false,
+        );
         assert_eq!(
             rig.harness.drop_downs(),
             ["Resolution", "Refresh rate", "Scale", "Rotation"].repeat(2)
@@ -1200,7 +1223,8 @@ mod tests {
         // OD19 numbers by connector name, bytewise: "HDMI-A-1" sorts before "eDP-1".
         assert!(labels.contains(&"2. DEL eDP-1".to_owned()), "{labels:?}");
         // Variable refresh: no question asked, the whole configuration sent.
-        rig.harness.toggle(&mut rig.page, "Variable refresh rate", true);
+        rig.harness
+            .toggle(&mut rig.page, "Variable refresh rate", true);
         let sent = rig.last_sent();
         assert_eq!(sent.heads.len(), 2, "every head named");
         assert_eq!(sent.heads[0].adaptive_sync, Some(true));
@@ -1228,7 +1252,10 @@ mod tests {
         let mut rig = rig("refused", vec![head("eDP-1", 0)], false);
         for (outcome, said) in [
             (Outcome::Failed, "Not applied: the display refused it"),
-            (Outcome::Cancelled, "Not applied: the displays changed meanwhile"),
+            (
+                Outcome::Cancelled,
+                "Not applied: the displays changed meanwhile",
+            ),
         ] {
             rig.fake.borrow_mut().answers.push_back(outcome);
             rig.harness.choose(&mut rig.page, "Refresh rate", 1);
@@ -1245,13 +1272,23 @@ mod tests {
         let mut rig = rig("last", vec![head("eDP-1", 0)], false);
         rig.harness.toggle(&mut rig.page, "Use this display", false);
         assert!(rig.fake.borrow().sent.is_empty(), "nothing sent");
-        assert!(rig.harness.labels().contains(&"At least one display stays on".to_owned()));
-        assert!(rig.harness.ui.is_active(rig.harness.switch("Use this display")));
+        assert!(rig
+            .harness
+            .labels()
+            .contains(&"At least one display stays on".to_owned()));
+        assert!(rig
+            .harness
+            .ui
+            .is_active(rig.harness.switch("Use this display")));
     }
 
     #[test]
     fn absent_rows() {
-        let rig = rig("absent", vec![head("eDP-1", 0), head("HDMI-A-1", 1920)], true);
+        let rig = rig(
+            "absent",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            true,
+        );
         let mut words = rig.harness.labels();
         words.extend(rig.harness.drop_downs());
         for absent in ["Mirror", "Night light", "Display mode", "Brightness"] {
@@ -1266,22 +1303,40 @@ mod tests {
 
     #[test]
     fn keep_or_revert_dialog() {
-        let mut rig = rig("dialog", vec![head("eDP-1", 0), head("HDMI-A-1", 1920)], false);
+        let mut rig = rig(
+            "dialog",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            false,
+        );
         let before = Configuration::of(&rig.fake.borrow().heads);
         rig.harness.choose(&mut rig.page, "Resolution", 1);
         let labels = rig.harness.labels();
-        assert!(labels.contains(&"Keep these display settings?".to_owned()), "{labels:?}");
-        assert!(labels.contains(&"Reverting in 15 seconds".to_owned()), "{labels:?}");
+        assert!(
+            labels.contains(&"Keep these display settings?".to_owned()),
+            "{labels:?}"
+        );
+        assert!(
+            labels.contains(&"Reverting in 15 seconds".to_owned()),
+            "{labels:?}"
+        );
         let focus = rig.harness.ui.focus().expect("a focus");
-        assert!(matches!(&rig.harness.ui.widget(focus).kind, Kind::Button(text) if text == "Revert"));
+        assert!(
+            matches!(&rig.harness.ui.widget(focus).kind, Kind::Button(text) if text == "Revert")
+        );
         rig.clock.set(rig.clock.get() + 4_000);
         assert_eq!(rig.harness.turn(&mut rig.page), Turn::Updated);
-        assert!(rig.harness.labels().contains(&"Reverting in 11 seconds".to_owned()));
+        assert!(rig
+            .harness
+            .labels()
+            .contains(&"Reverting in 11 seconds".to_owned()));
         // Escape reverts: the configuration of before is sent again.
         rig.harness.event(&mut rig.page, &Event::Escape);
         rig.redraw();
         assert_eq!(rig.last_sent(), before);
-        assert!(!rig.harness.labels().contains(&"Keep these display settings?".to_owned()));
+        assert!(!rig
+            .harness
+            .labels()
+            .contains(&"Keep these display settings?".to_owned()));
         // A position alone asks nothing.
         let mut moved = before.clone();
         moved.heads[1].x = 1280;
@@ -1310,12 +1365,19 @@ mod tests {
             Some(Configuration::of(&[head("eDP-1", 0)]))
         );
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&rig.file).expect("the file").permissions().mode();
+        let mode = std::fs::metadata(&rig.file)
+            .expect("the file")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
         rig.click("Revert");
         assert!(!rig.file.exists(), "removed at the answer");
         let seen = rig.fake.borrow_mut().watched.take().expect("watched").1;
-        assert_eq!(seen, [true, false], "there at the trial, gone at the revert");
+        assert_eq!(
+            seen,
+            [true, false],
+            "there at the trial, gone at the revert"
+        );
 
         // A Settings restarted before the deadline reverts at it; one after, at once.
         let model = Model::new(Some(Box::new(FakeLink(rig.fake.clone()))));
@@ -1325,7 +1387,11 @@ mod tests {
             std::fs::write(&rig.file, pending.encode()).expect("left by a crash");
             let now = Rc::new(Cell::new(1_000 + late));
             let at = now.clone();
-            let mut keeper = Keeper::new(model.clone(), Some(rig.file.clone()), Rc::new(move || at.get()));
+            let mut keeper = Keeper::new(
+                model.clone(),
+                Some(rig.file.clone()),
+                Rc::new(move || at.get()),
+            );
             assert!(keeper.waiting());
             let sent = rig.fake.borrow().sent.len();
             assert_eq!(!keeper.tick(None), waits);
@@ -1353,7 +1419,8 @@ mod tests {
         let sent = rig.fake.borrow().sent.clone();
         assert_eq!(sent.len(), 3, "trial, revert, preferred: no loop");
         assert_eq!(sent[2].heads[0].mode, Some((1920, 1080, 60_000)));
-        let said = "The previous settings could not be restored: each display is at its preferred mode";
+        let said =
+            "The previous settings could not be restored: each display is at its preferred mode";
         assert!(rig.harness.labels().contains(&said.to_owned()));
     }
 
@@ -1374,8 +1441,17 @@ mod tests {
             found.sort();
             found
         }
-        let mut rig = rig("no-file", vec![head("eDP-1", 0), head("HDMI-A-1", 1920)], false);
-        let root = rig.file.parent().and_then(Path::parent).expect("the test's root").to_path_buf();
+        let mut rig = rig(
+            "no-file",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            false,
+        );
+        let root = rig
+            .file
+            .parent()
+            .and_then(Path::parent)
+            .expect("the test's root")
+            .to_path_buf();
         for home in ["state", "config", "data", "athanor-settings"] {
             std::fs::create_dir_all(root.join(home)).expect("a home");
         }
@@ -1384,13 +1460,18 @@ mod tests {
         rig.click("Keep");
         rig.harness.choose(&mut rig.page, "Scale", 0);
         rig.click("Revert");
-        rig.harness.toggle(&mut rig.page, "Variable refresh rate", true);
+        rig.harness
+            .toggle(&mut rig.page, "Variable refresh rate", true);
         assert_eq!(tree(&root), before);
     }
 
     #[test]
     fn identify_calls() {
-        let mut rig = rig("identify", vec![head("HDMI-A-1", 1920), head("eDP-1", 0)], true);
+        let mut rig = rig(
+            "identify",
+            vec![head("HDMI-A-1", 1920), head("eDP-1", 0)],
+            true,
+        );
         rig.click("Identify");
         rig.click("Hide numbers");
         rig.click("Identify");

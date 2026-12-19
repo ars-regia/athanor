@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use athanor_controls::sal::Turn;
 use athanor_sal::{Event, Image, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::handle;
 use athanor_style::appearance::Appearance;
@@ -76,6 +77,7 @@ pub fn with_outputs(root: PathBuf, store: Store, outputs: Rc<Model>) -> Wallpape
         bound: Bound::default(),
         outputs,
         rows: Vec::new(),
+        seen: 0,
     }
 }
 
@@ -95,6 +97,8 @@ pub struct Wallpaper {
     bound: Bound<Pick>,
     outputs: Rc<Model>,
     rows: Vec<(WidgetId, Row)>,
+    /// The outputs' generation the rows were drawn from: a plugged or unplugged output draws them again.
+    seen: u64,
 }
 
 /// How a person reads a file's name: no extension, words apart, a capital.
@@ -196,7 +200,9 @@ impl Wallpaper {
     fn write_same(&self, on: bool) -> Result<(), String> {
         let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all")
             .ok_or_else(|| "same-on-all is not in the table".to_owned())?;
-        self.store.write(&same, on).map_err(|error| error.to_string())
+        self.store
+            .write(&same, on)
+            .map_err(|error| error.to_string())
     }
 
     /// Writes `value` as the picture of the output on `connector`, the other outputs' entries
@@ -217,6 +223,7 @@ impl Wallpaper {
     /// With "the same on all" off, a row per enabled output: the tiles' pictures, the output's
     /// own entry chosen, else `picture`.
     fn draw_outputs(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId, current: Option<&str>) {
+        self.seen = self.outputs.generation();
         let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all")
             .and_then(|same| self.store.read(&same).ok())
             .unwrap_or(true);
@@ -231,7 +238,8 @@ impl Wallpaper {
             .unwrap_or_default();
         let items = self.items.as_deref().unwrap_or_default();
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
-        for head in self.outputs.heads().iter().filter(|head| head.enabled) {
+        let heads = self.outputs.heads();
+        for head in heads.iter().filter(|head| head.enabled) {
             let shown = per_output.get(&head.name).map(String::as_str).or(current);
             let at = items
                 .iter()
@@ -353,6 +361,14 @@ impl Page for Wallpaper {
         }
         // Drawn again from the store, so the selection is the picture that holds.
         ctx.dirty.notify();
+    }
+
+    fn turn(&mut self, _ctx: &Ctx, _ui: &mut Ui) -> Turn {
+        if !self.rows.is_empty() && self.outputs.generation() != self.seen {
+            Turn::Rebuild
+        } else {
+            Turn::Unchanged
+        }
     }
 
     fn leave(&mut self) {
@@ -530,10 +546,14 @@ mod tests {
         let (root, private) = tree(name);
         let seed = private.store();
         let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all").expect("in the table");
-        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output").expect("in the table");
+        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .expect("in the table");
         seed.write(&same, false).expect("seed");
-        seed.write(&map, BTreeMap::from([("DP-9".to_owned(), HEARTH.to_owned())]))
-            .expect("seed");
+        seed.write(
+            &map,
+            BTreeMap::from([("DP-9".to_owned(), HEARTH.to_owned())]),
+        )
+        .expect("seed");
         let picture = handle::<String>(PAGE, BACKGROUND, "picture").expect("in the table");
         let mermaid = root.join("fedora/mermaid_light.webp").display().to_string();
         seed.write(&picture, mermaid).expect("seed");
@@ -554,9 +574,14 @@ mod tests {
         let mut harness = Harness::new();
         harness.draw(&mut page);
         let rows = harness.drop_downs();
-        assert_eq!(rows, ["DEL Panel (eDP-1)", "DEL U2720Q (HDMI-A-1)"], "enabled outputs only");
+        assert_eq!(
+            rows,
+            ["DEL Panel (eDP-1)", "DEL U2720Q (HDMI-A-1)"],
+            "enabled outputs only"
+        );
         harness.choose(&mut page, "DEL U2720Q (HDMI-A-1)", 1);
-        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output").expect("in the table");
+        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .expect("in the table");
         let flight = root.join("fedora/flight_dark.webp").display().to_string();
         assert_eq!(
             private.store().read(&map),
@@ -568,10 +593,20 @@ mod tests {
         );
         let picture = handle::<String>(PAGE, BACKGROUND, "picture").expect("in the table");
         let mermaid = root.join("fedora/mermaid_light.webp").display().to_string();
-        assert_eq!(private.store().read(&picture), Ok(mermaid), "picture unchanged");
+        assert_eq!(
+            private.store().read(&picture),
+            Ok(mermaid),
+            "picture unchanged"
+        );
         let after = fs::read_to_string(&keyfile).expect("the keyfile");
-        let changed: Vec<&str> = after.lines().filter(|line| !before.lines().any(|was| was == *line)).collect();
-        assert!(changed.iter().all(|line| line.starts_with("per-output")), "{changed:?}");
+        let changed: Vec<&str> = after
+            .lines()
+            .filter(|line| !before.lines().any(|was| was == *line))
+            .collect();
+        assert!(
+            changed.iter().all(|line| line.starts_with("per-output")),
+            "{changed:?}"
+        );
     }
 
     #[test]
@@ -584,12 +619,21 @@ mod tests {
         assert_eq!(shown, Some(2), "Mermaid light, the third tile");
         // "The same on all" on: the rows go, and nothing writes per-output.
         harness.toggle(&mut page, "Same picture on every display", true);
-        assert!(harness.drop_downs().is_empty(), "{:?}", harness.drop_downs());
-        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output").expect("in the table");
+        assert!(
+            harness.drop_downs().is_empty(),
+            "{:?}",
+            harness.drop_downs()
+        );
+        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .expect("in the table");
         assert_eq!(
             private.store().read(&map),
             Ok(BTreeMap::from([("DP-9".to_owned(), HEARTH.to_owned())])),
             "the unplugged output keeps its entry"
         );
+        // A change of the outputs draws the rows again.
+        assert_eq!(harness.turn(&mut page), Turn::Unchanged);
+        let _refused = page.outputs.apply(&Configuration { heads: Vec::new() });
+        assert_eq!(harness.turn(&mut page), Turn::Rebuild);
     }
 }
