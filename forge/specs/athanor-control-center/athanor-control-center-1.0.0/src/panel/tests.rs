@@ -15,6 +15,7 @@ use athanor_services::audio::Device as Sink;
 use athanor_services::battery::{Backlight, Battery, Charge, Profiles};
 use athanor_services::media::{MediaCommand, Player, Track};
 use athanor_services::network::Wifi;
+use gio::prelude::SettingsExt;
 use tokio::sync::{mpsc, watch};
 
 use super::*;
@@ -567,5 +568,47 @@ fn without_the_models_only_dark_mode_shows_and_a_page_says_it_is_unavailable() {
         panel.show(Some(Page::Battery));
         ui = view(&mut panel, &mut icons);
         assert!(says(&ui, "The Power page is not available yet."));
+    });
+}
+
+/// The tile's subtitle: the text under its title.
+fn subtitle(ui: &Ui, id: WidgetId) -> &str {
+    match &ui.widget(id).kind {
+        Kind::Tile(tile) => &tile.subtitle,
+        _ => panic!("not a tile"),
+    }
+}
+
+#[test]
+fn the_night_light_tile_shows_the_state_and_a_press_writes_until_alone() {
+    on_context(|_| {
+        let settings = crate::night_light::tests::settings();
+        // A schedule that covers the whole day, so the answer does not depend on the hour.
+        settings.set_boolean("enabled", true).expect("writable");
+        settings.set_uint("from", 0).expect("writable");
+        settings.set_uint("to", 0).expect("writable");
+        let mut icons = Icons::new(Theme::default().text);
+        // Outside the own compositor the tile is absent.
+        let mut elsewhere = Panel::new(None, None, false, false);
+        assert!(!says(&view(&mut elsewhere, &mut icons), "Night light"));
+
+        let mut panel = Panel::new(None, None, false, true);
+        panel.night_light = Some(night_light::Tile::over(settings.clone()));
+        let mut ui = view(&mut panel, &mut icons);
+        let tile = named(&ui, "Night light");
+        assert!(ui.is_active(tile), "the schedule shows night light");
+        assert_eq!(subtitle(&ui, tile), "On");
+
+        press(&mut panel, &mut ui, tile);
+        assert!(settings.int64("until") > 0, "the press wrote until");
+        assert!(settings.boolean("enabled"), "and not enabled");
+        assert_eq!(panel.turn(&mut ui, &mut icons), Action::Done);
+        assert_eq!(subtitle(&ui, tile), "Off", "the tile follows the keys");
+        assert!(!ui.is_active(tile));
+
+        press(&mut panel, &mut ui, tile);
+        assert_eq!(settings.int64("until"), 0, "the second press gives the schedule back");
+        panel.turn(&mut ui, &mut icons);
+        assert_eq!(subtitle(&ui, tile), "On");
     });
 }

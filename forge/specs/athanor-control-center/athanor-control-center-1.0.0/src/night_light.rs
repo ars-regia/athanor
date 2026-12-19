@@ -62,7 +62,7 @@ impl Tile {
     }
 
     #[cfg(test)]
-    fn over(settings: gio::Settings) -> Tile {
+    pub(crate) fn over(settings: gio::Settings) -> Tile {
         Tile { settings }
     }
 
@@ -88,7 +88,7 @@ impl Tile {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::OnceLock;
@@ -120,7 +120,8 @@ mod tests {
         })
     }
 
-    fn settings() -> gio::Settings {
+    /// The shipped schema over a memory backend.
+    pub(crate) fn settings() -> gio::Settings {
         let source =
             gio::SettingsSchemaSource::from_directory(schemas(), None, false).expect("the source");
         let schema = source.lookup(SCHEMA, false).expect("the schema");
