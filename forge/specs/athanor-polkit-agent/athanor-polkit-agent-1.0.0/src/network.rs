@@ -50,12 +50,13 @@ pub const AGENT_PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 pub const AGENT_ID: &str = "os.athanor.PolkitAgent";
 /// The setting a Wi-Fi personal password belongs to.
 pub const SECURITY_SETTING: &str = "802-11-wireless-security";
-/// How long a request waits for the person. NetworkManager's `GetSecrets` call waits 120 000 ms
-/// from its send, then reads no answer (`nm_secret_agent_get_secrets`,
-/// `src/core/settings/nm-secret-agent.c`); this wait counts from the call's arrival, so it ends
-/// 5 s sooner and its `NoSecrets` reaches NetworkManager while it still reads one.
-pub const REPLY_TIMEOUT: Duration = Duration::from_secs(115);
-const _: () = assert!(REPLY_TIMEOUT.as_millis() < 120_000);
+/// How long NetworkManager's `GetSecrets` call waits from its send, then reads no answer
+/// (`nm_secret_agent_get_secrets`, `src/core/settings/nm-secret-agent.c`: 120 000 ms).
+const NM_GET_SECRETS_WAIT: Duration = Duration::from_millis(120_000);
+/// How long a request waits for the person. It counts from the call's arrival, so it ends 5 s
+/// before NetworkManager's wait and its `NoSecrets` reaches NetworkManager while it still reads
+/// one.
+pub const REPLY_TIMEOUT: Duration = NM_GET_SECRETS_WAIT.saturating_sub(Duration::from_secs(5));
 /// The first wait before registering again with a NetworkManager that did not take the agent,
 /// doubled at each attempt up to the cap. A refusal is tried again too: a restarted agent may
 /// find its ID still held for the process it replaces.
