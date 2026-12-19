@@ -81,11 +81,15 @@ pub enum First {
     Reopen(Target),
 }
 
+/// The window's width: the widest page's, which a window drawn at the size of its widgets would
+/// otherwise take when the page changes (#1930). A page that needs more is a test failure.
+const WIDTH: f32 = 1040.0;
+
 /// The window's frame: the sidebar, with its search and its list of pages, and the page beside
 /// it, returned as the window, the search, the list and the page.
 fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
-    ui.min_width = 860.0;
+    ui.min_width = WIDTH;
     ui.min_height = 560.0;
     // ponytail: equal halves until Sal's split view (SL3) gives the sidebar its own width
     // and collapses the two below 600 px.
@@ -951,6 +955,20 @@ mod tests {
         let (width, _) = ui.layout();
         settings.navigate(&mut ui, Target::Page("about"));
         assert_eq!(ui.layout().0, width, "the window keeps its width");
+    }
+
+    #[test]
+    fn the_window_keeps_its_width_from_page_to_page() {
+        let mut settings = settings(Target::Landing);
+        let mut ui = settings.ui.take().expect("not started");
+        let (width, _) = ui.layout();
+        // Only the pages that read no bus: a bus read would complete in another test's turn.
+        for id in ["about", "appearance", "wallpaper", "desktop", "accessibility"] {
+            settings.navigate(&mut ui, Target::Page(id));
+            assert_eq!(ui.layout().0, width, "{id} changes the window's width");
+        }
+        settings.navigate(&mut ui, Target::Landing);
+        assert_eq!(ui.layout().0, width, "the landing page is as wide as before");
     }
 
     /// The widgets under `id`, one line each, indented by depth: what each is and shows, and
