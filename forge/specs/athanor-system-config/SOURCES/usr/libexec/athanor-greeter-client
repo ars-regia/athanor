@@ -2,8 +2,8 @@
 # athanor-greeter-client - runs the greeter UI inside a sandbox built from outside it.
 #
 # Confinement model. greetd starts athanor-greeter-session in the greeter's logind
-# session; that script runs cosmic-comp, and cosmic-comp runs this wrapper as its only
-# client. The compositor stays unconfined: it takes the seat through logind and needs
+# session; that script runs athanor-sulphur --greeter, and the compositor's greeter mode
+# runs this wrapper as its only client (doc_own_stack.md OS21). The compositor stays unconfined: it takes the seat through logind and needs
 # the DRM and input devices the session was granted. Only the client that reads the
 # password is confined, and the confinement is applied here, before it executes, so
 # nothing in its own code has to cooperate. greetd.service itself carries no sandboxing
@@ -52,7 +52,7 @@
 #
 # Fail closed: the greeter is only ever exec'd by bwrap. If a required socket is missing,
 # the D-Bus proxy does not come up or bwrap cannot build the sandbox, this script exits
-# non-zero, cosmic-comp exits with its client and greetd reports that the greeter failed.
+# non-zero, the compositor exits with status 1 and greetd reports that the greeter failed.
 # There is no unconfined path.
 
 set -eu

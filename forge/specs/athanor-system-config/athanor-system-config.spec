@@ -11,6 +11,9 @@ BuildArch:      noarch
 Requires: cosmic-comp greetd greenboot systemd-ukify nodejs
 # athanor-session passes --keep-shortcuts, which Athanor's cosmic-comp patch adds (#144).
 Requires: cosmic-comp >= 1.11.0-2.fc45.athanor1
+# athanor-greeter-session execs athanor-sulphur --greeter (doc_own_stack.md OS21), which a
+# build of athanor-sulphur without the greeter's mode refuses: every boot would end at R1.
+Requires: athanor-sulphur(greeter-mode)
 # athanor-greeter-client builds the greeter's sandbox with bwrap and filters its system
 # bus through xdg-dbus-proxy.
 Requires: bubblewrap xdg-dbus-proxy

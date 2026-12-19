@@ -328,8 +328,9 @@ fi
 # ATHANOR_SAL_RENDERER reaches athanor-sal's clients: cpu (the default) or gpu, which
 # draws through wgpu on the rig's llvmpipe, as the rig has no render node.
 # RIG_PTRACE=1 gives the container CAP_SYS_PTRACE, so the rig reads the smaps_rollup of a
-# non-dumpable client (D42); only lock-memory's prefix sets it (rig.sh unsets it at its start),
-# and no scene that checks a refused attach.
+# non-dumpable client (D42), and athanor-sulphur the greeter's identity ($greeter_ptrace); only
+# lock-memory's prefix and the greeter's scenes under athanor-sulphur set it (rig.sh unsets it at
+# its start), and no scene that checks a refused attach.
 in_rig() { # in_rig <image> <command...>
     local image=$1 opts=()
     shift
@@ -405,6 +406,14 @@ session_unit=()
 if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
     session_unit=(--unit)
 fi
+# The greeter turns non-dumpable before it connects (athanor-greeter-ui's sandbox.rs). In the image
+# athanor-sulphur reads its identity as the owner of bubblewrap's user namespace (doc_own_stack.md
+# decision 41, G2(a)); the rig runs it without bubblewrap, so its scenes take RIG_PTRACE under
+# athanor-sulphur only, never under cosmic-comp, which reads no identity.
+greeter_ptrace=0
+if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
+    greeter_ptrace=1
+fi
 unit_words() {
     UNIT_CMD=("$@")
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
@@ -434,7 +443,7 @@ capture_greeter() {
         if [ "$catalog" != - ]; then
             override=(ATHANOR_I18N_CATALOG="/out/locale/$catalog")
         fi
-        in_rig "$(rig_image)" "${with_greeter[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE="$locale" \
+        RIG_PTRACE=$greeter_ptrace in_rig "$(rig_image)" "${with_greeter[@]}" env ATHANOR_GREETER_VARIANT="$variant" RIG_LOCALE="$locale" \
             RIG_DATA_OVERLAY=/out/greeter-icons RIG_CONFIG_SEED=/out/seed-greeter "${override[@]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1920 1080 "$scale" "$tag" -- \
             python3 /repo/forge/test/shell/bar_session.py --client athanor-greeter-ui "${session_unit[@]}"
@@ -1640,12 +1649,6 @@ atspi)
         done
         exit 0
     fi
-    # The greeter stays outside the compositor's allow-list until it moves (doc_session.md SN12):
-    # its reference is recorded under cosmic-comp only.
-    if [[ "${2:-}" = greeter || "${2:-}" = greeter-sessions ]] && [ "${RIG_COMPOSITOR:-}" = athanor ]; then
-        echo "rig.sh atspi: the greeter runs under cosmic-comp only; it is outside athanor-sulphur's allow-list until it moves (doc_session.md SN12)" >&2
-        exit 2
-    fi
     # A screen reader announces itself by setting IsEnabled; GTK exports its tree then.
     enable='busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true'
     # In Italian as well as English (doc_shell.md, section 7 item 3 and section 8 item 6): the
@@ -1694,7 +1697,7 @@ atspi)
             prefix=("${with_sessions[@]}") controls=8
         fi
         stage_hearth
-        in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+        RIG_PTRACE=$greeter_ptrace in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             ATSPI_REQUIRED_NAME="${required:-System image verified}" ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
             RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-greeter-ui $controls" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "atspi-$2" -- \
@@ -2011,12 +2014,6 @@ atspi)
     esac
     ;;
 orca)
-    # The greeter stays outside the compositor's allow-list until it moves (doc_session.md SN12):
-    # its reference is recorded under cosmic-comp only.
-    if [[ "${2:-}" = greeter || "${2:-}" = greeter-sessions ]] && [ "${RIG_COMPOSITOR:-}" = athanor ]; then
-        echo "rig.sh orca: the greeter runs under cosmic-comp only; it is outside athanor-sulphur's allow-list until it moves (doc_session.md SN12)" >&2
-        exit 2
-    fi
     # doc_own_stack.md, OS8: Orca's speech transcript for a scripted walk through a surface, in
     # English and in Italian, must hold every utterance of the GTK surface's, recorded first in
     # golden/orca/; the chooser's was recorded before its port to athanor-sal and is not recorded
@@ -2310,11 +2307,12 @@ orca)
         fi
         stage_greeter_icons
         stage_hearth
-        in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
+        RIG_PTRACE=$greeter_ptrace in_rig "$(rig_image)" "${prefix[@]}" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=6 \
             RIG_DATA_OVERLAY=/out/greeter-icons \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_walk.py /out/$transcript $keys" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "orca-$2" -- \
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py $unit --client $greeter_bin"
+        surface_not_closed orca "$2" "orca-$2"
         ;;
     control-center)
         # One walk per page of cases.py control-center-pages, each with the control center
