@@ -598,7 +598,8 @@ async fn run(
                             "<4>athanor-polkit-agent: NetworkManager did not take the secret agent; trying again: {error}"
                         );
                     }
-                    retry = Some(Instant::now() + backoff(attempts));
+                    // At most 30 s past now: an Instant does not overflow there.
+                    retry = Instant::now().checked_add(backoff(attempts));
                     attempts = attempts.saturating_add(1);
                 }
             }
