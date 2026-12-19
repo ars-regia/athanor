@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use athanor_bar::i18n::tr;
-use athanor_bar::{magnifier, reduced_motion, screen_reader};
+use athanor_bar::{magnifier, night_light, reduced_motion, screen_reader};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_style::appearance::{self, Appearance};
 use athanor_sulphur_client::{theme, Accessibility, Client, Event as Compositor, ScreenFilter};
@@ -45,6 +45,8 @@ struct AccessModule {
     reader_key: Option<gio::Settings>,
     /// The magnifier's key, followed for the compositor (doc_accessibility.md AX10).
     magnifier_key: Option<gio::Settings>,
+    /// Night light's relay (decision 37), without the schema or the compositor, none.
+    night_light: Option<night_light::Relay>,
     /// The open menu's widgets.
     open: Option<Widgets>,
 }
@@ -53,6 +55,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
     let client = start.client.cloned();
     let aids = aids::Service::default();
     let mut magnifier_key = None;
+    let mut night_light = None;
     if let Some(client) = &client {
         // athanor-sulphur's manager is bound at the first watch, before the magnifier's key
         // is sent; the keyboard aids' start asks for it.
@@ -68,6 +71,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
                 tracing::info!(error = %err, "the reduced-motion setting cannot reach the compositor");
             }
         });
+        night_light = night_light::Relay::start(client);
     }
     let reader_key = screen_reader::settings(gio::SettingsSchemaSource::default().as_ref(), None);
     if reader_key.is_none() {
@@ -83,6 +87,7 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         shown: String::new(),
         reader_key,
         magnifier_key,
+        night_light,
         open: None,
     }))
 }
@@ -200,6 +205,12 @@ impl Widgets {
 }
 
 impl Module for AccessModule {
+    fn tick(&mut self) {
+        if let Some(relay) = &self.night_light {
+            relay.tick();
+        }
+    }
+
     fn button(&mut self, cx: &mut Cx, ui: &mut Ui, group: WidgetId) -> Option<WidgetId> {
         // The keyboard aids' state beside the icon (AX11).
         self.shown = self.aids.shown();
