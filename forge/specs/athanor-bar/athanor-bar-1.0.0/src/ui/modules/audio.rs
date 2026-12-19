@@ -5,7 +5,7 @@
 
 use athanor_bar::i18n::tr;
 use athanor_controls::bridge;
-use athanor_controls::sal::audio::{MediaIcons, Page};
+use athanor_controls::sal::audio::{Focused, MediaIcons, Page};
 use athanor_controls::sal::Turn;
 use athanor_sal::{Event, Ui, WidgetId};
 
@@ -16,6 +16,8 @@ struct Audio {
     page: Page,
     /// The icon the buttons show, as last drawn; `None` while hidden.
     drawn: Option<&'static str>,
+    /// The control focused in the popover a refresh built again, for the new one.
+    kept: Option<Focused>,
 }
 
 pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
@@ -26,6 +28,7 @@ pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
     Some(Box::new(Audio {
         page: Page::new(&services),
         drawn: None,
+        kept: None,
     }))
 }
 
@@ -67,6 +70,10 @@ impl Module for Audio {
         Some(ui)
     }
 
+    fn kept_focus(&mut self) -> Option<WidgetId> {
+        self.kept.take().and_then(|focused| self.page.widget(&focused))
+    }
+
     fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         self.page.event(ui, &event);
         Reply::Stay
@@ -86,14 +93,19 @@ impl Module for Audio {
             return Reply::Close;
         }
         let size = ui.size();
-        match self.page.turn(ui) {
+        let reply = match self.page.turn(ui) {
             Turn::Unchanged => Reply::Stay,
             // A device came or went, or a section or the media controls showed or hid: the
             // popover keeps its size once open, so it is built again at the new one.
             Turn::Rebuild => Reply::Reopen,
             Turn::Updated if ui.layout() != size => Reply::Reopen,
             Turn::Updated => Reply::Stay,
+        };
+        // As a stream comes, a screen reader's own voice among them: the keyboard stays.
+        if reply == Reply::Reopen {
+            self.kept = self.page.focused(ui);
         }
+        reply
     }
 }
 

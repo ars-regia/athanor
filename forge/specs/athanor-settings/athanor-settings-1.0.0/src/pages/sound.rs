@@ -698,6 +698,39 @@ mod tests {
         });
     }
 
+    /// A screen reader that starts to speak adds its voice as a stream: the page follows in
+    /// place, and the keyboard stays on the page's own row.
+    #[test]
+    fn a_stream_that_comes_keeps_the_focus_on_a_row_of_the_page() {
+        on_context(|context| {
+            let models = Models::new();
+            let (mut page, _, _dir) = page("stream-focus", "/", &[]);
+            let mut harness = harness(context, &models, &page, state());
+            harness.draw(&mut page);
+            let balance = page
+                .bound
+                .widget(Control::Balance(0))
+                .expect("the speakers' balance");
+            harness.ui.set_focus(Some(balance));
+            assert_eq!(harness.ui.focus(), Some(balance));
+
+            models.audio.send_replace(AudioState {
+                streams: vec![athanor_services::audio::Stream {
+                    index: 64,
+                    label: "speech-dispatcher-espeak-ng".to_owned(),
+                    percent: 100.0,
+                    muted: false,
+                }],
+                ..state()
+            });
+            settle(context);
+            // The harness does what the window does with the turn: a rebuild draws the page again.
+            let turn = harness.turn(&mut page);
+            assert_eq!(harness.ui.focus(), Some(balance), "the focus stays");
+            assert_eq!(turn, Turn::Updated, "the page follows in place");
+        });
+    }
+
     #[test]
     fn a_card_set_to_a_profile_with_no_device_keeps_its_row_and_the_page() {
         on_context(|context| {

@@ -123,6 +123,14 @@ pub trait Module {
     /// The popover, built from the source now; `None`, logged, when it cannot be drawn.
     fn open(&mut self, cx: &mut Cx) -> Option<Ui>;
 
+    /// The control of the popover [`Module::open`] just built that takes the keyboard when it
+    /// replaces the module's own, as the counterpart of the one focused there: a popover built
+    /// again while the person tabs through it would send them back to its first control. Asked
+    /// after every `open`, so a module forgets what it kept; `None` leaves the first control.
+    fn kept_focus(&mut self) -> Option<WidgetId> {
+        None
+    }
+
     /// An event of the open popover.
     fn event(&mut self, cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply;
 
