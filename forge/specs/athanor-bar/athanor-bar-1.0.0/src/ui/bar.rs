@@ -885,6 +885,8 @@ impl Bar {
                 .map(|popover| self.closed(popover.open))
                 .is_some();
         let top = self.layout.panel() == PanelEdge::Top;
+        let old = self.popover.as_ref().filter(|_| reopening);
+        let old = old.and_then(|p| shell.ui(p.popup));
         let built = match (
             self.outs.get(&surface),
             self.modules.iter_mut().find(|(m, _)| *m == module),
@@ -899,7 +901,7 @@ impl Bar {
                     scale: out.scale(),
                     connector: out.connector.as_deref(),
                 };
-                drawn.open(&mut cx)
+                open_page(drawn.as_mut(), &mut cx, old)
             }
             _ => None,
         };
@@ -1362,6 +1364,23 @@ fn carry(pending: Option<(String, Priority)>, ui: &mut Ui) {
     if let (Some((text, priority)), None) = (pending, ui.announcement()) {
         ui.announce(&text, priority);
     }
+}
+
+/// `module`'s popover, built from its source now, with the keyboard on the module's counterpart
+/// of the control focused in `old`, the module's own popover it replaces: a popover that grows
+/// while the person tabs through it does not send them back to its first control. Without
+/// `old`, a popover opened anew, or without a control the module keeps, the popup focuses its
+/// first control as it opens.
+pub(crate) fn open_page(
+    module: &mut dyn modules::Module,
+    cx: &mut Cx,
+    old: Option<&Ui>,
+) -> Option<Ui> {
+    let mut ui = module.open(cx)?;
+    if let (Some(old), Some(kept)) = (old, module.kept_focus()) {
+        ui.carry_focus(old, Some(kept));
+    }
+    Some(ui)
 }
 
 #[cfg(test)]

@@ -84,6 +84,8 @@ mod tests {
             label: "Speakers".into(),
             percent: 40.0,
             muted: false,
+            balance: Some(0.0),
+            card: None,
         }
     }
 

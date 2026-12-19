@@ -866,6 +866,7 @@ dependencies = [
  "glib",
  "nix 0.32.0",
  "serde_json",
+ "tokio",
  "toml",
  "tracing",
 ]

@@ -27,5 +27,8 @@ wayland-client = { workspace = true }
 libc = { workspace = true }
 tracing = { workspace = true }
 
+[dev-dependencies]
+athanor-services = { path = "../../../../system/athanor-services", features = ["testing"] }
+
 [lints]
 workspace = true

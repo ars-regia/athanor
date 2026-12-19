@@ -51,53 +51,67 @@ msgstr ""
 msgid "Balanced"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Mute output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Mute microphone"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:234
+#: ../../../../system/athanor-controls/src/sal/audio.rs:273
+msgid "Applications"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:367
+#, rust-format
+msgid "{application} volume"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:368
+#, rust-format
+msgid "Mute {application}"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:375
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
-#: ../../../../system/athanor-controls/src/sal/audio.rs:518
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:759
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:449
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:518
+#: ../../../../system/athanor-controls/src/sal/audio.rs:759
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:804
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1279
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -105,13 +119,32 @@ msgstr ""
 msgid "The action did not complete."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:141
+#: ../../../../system/athanor-controls/src/sal/battery.rs:155
+msgid "Battery health"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:164
 msgid "Power mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:158
-#: ../../../../system/athanor-controls/src/sal/battery.rs:163
+#: ../../../../system/athanor-controls/src/sal/battery.rs:181
+#: ../../../../system/athanor-controls/src/sal/battery.rs:186
 msgid "Screen brightness"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:318
+#, rust-format
+msgid "Maximum capacity: {percent}"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:326
+#, rust-format
+msgid "Charge cycles: {count}"
+msgstr ""
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:334
+#, rust-format
+msgid "Limit charge to {percent}"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
@@ -252,6 +285,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
+#: src/pages/sound.rs:329
 msgid "Sound"
 msgstr ""
 
@@ -260,6 +294,7 @@ msgid "sound;audio;volume;speakers;microphone;headset;output;input;alert;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:134
+#: src/pages/power.rs:126
 msgid "Power"
 msgstr ""
 
@@ -295,7 +330,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
-#: src/pages/wallpaper.rs:169 src/pages/wallpaper.rs:178
+#: src/pages/wallpaper.rs:190 src/pages/wallpaper.rs:199
 msgid "Wallpaper"
 msgstr ""
 
@@ -435,6 +470,7 @@ msgid "display mode;mirror;extend;projector;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:188
+#: src/pages/power.rs:141
 msgid "Blank and suspend"
 msgstr ""
 
@@ -977,7 +1013,7 @@ msgstr ""
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:100
+#: src/pages/mod.rs:102
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1151,7 +1187,66 @@ msgstr ""
 msgid "The input settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/wallpaper.rs:131
+#: src/pages/power.rs:145
+msgid "Blank screen after"
+msgstr ""
+
+#: src/pages/power.rs:146
+msgid "The screen locks when it blanks"
+msgstr ""
+
+#: src/pages/power.rs:150
+msgid "Suspend after, on battery"
+msgstr ""
+
+#: src/pages/power.rs:153
+msgid "Suspend after, plugged in"
+msgstr ""
+
+#: src/pages/power.rs:218
+msgid "Never"
+msgstr ""
+
+#: src/pages/power.rs:219
+msgid "1 minute"
+msgstr ""
+
+#: src/pages/power.rs:220
+#, rust-format
+msgid "{} minutes"
+msgstr ""
+
+#: src/pages/sound.rs:175
+msgid "Devices"
+msgstr ""
+
+#: src/pages/sound.rs:183
+#, rust-format
+msgid "Balance of {}"
+msgstr ""
+
+#: src/pages/sound.rs:184
+msgid "From the left to the right channel"
+msgstr ""
+
+#: src/pages/sound.rs:202
+#, rust-format
+msgid "Profile of {}"
+msgstr ""
+
+#: src/pages/sound.rs:215 src/pages/sound.rs:218
+msgid "Event sounds"
+msgstr ""
+
+#: src/pages/sound.rs:219
+msgid "Play a sound for alerts and other events"
+msgstr ""
+
+#: src/pages/sound.rs:237
+msgid "Sound theme"
+msgstr ""
+
+#: src/pages/wallpaper.rs:136
 msgid "Hearth"
 msgstr ""
 

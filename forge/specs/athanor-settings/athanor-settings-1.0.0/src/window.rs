@@ -710,6 +710,7 @@ mod tests {
                 .map(|(_, t)| *t)
                 .collect::<Vec<_>>(),
             vec![
+                Target::Page("power"),
                 Target::Page("keyboard"),
                 Target::Page("mouse"),
                 Target::Page("appearance"),
@@ -717,7 +718,8 @@ mod tests {
                 Target::Page("desktop"),
                 Target::Page("accessibility"),
                 Target::Page("about")
-            ]
+            ],
+            "Sound waits for its server; Power is always listed"
         );
         let mut ui = settings.ui.take().expect("not started");
         settings.fill_nav(&mut ui, "network");
@@ -740,7 +742,7 @@ mod tests {
             vec![Target::Page("mouse")]
         );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 7);
+        assert_eq!(settings.nav_rows.len(), 8);
     }
 
     /// A page present while its flag is set, as a page whose service answers late.
@@ -776,6 +778,7 @@ mod tests {
         assert_eq!(
             rows(&settings),
             vec![
+                Target::Page("power"),
                 Target::Page("keyboard"),
                 Target::Page("appearance"),
                 Target::Page("wallpaper"),
@@ -797,7 +800,7 @@ mod tests {
 
         present.set(true);
         settings.follow_presence(&mut ui);
-        assert_eq!(rows(&settings).len(), 7, "Mouse joins once it is present");
+        assert_eq!(rows(&settings).len(), 8, "Mouse joins once it is present");
         assert!(rows(&settings).contains(&Target::Page("mouse")));
         assert_eq!(
             selected(&settings, &ui),

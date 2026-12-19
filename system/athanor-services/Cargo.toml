@@ -23,5 +23,10 @@ zbus = { workspace = true }
 # The password of a join or of a GetSecrets answer, overwritten as it drops (network.rs).
 zeroize = { workspace = true }
 
+[features]
+# Services::detached, models with no bus and no sound server, for the tests of the surfaces
+# that show the pages.
+testing = []
+
 [lints]
 workspace = true

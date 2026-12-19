@@ -1,6 +1,8 @@
 //! The battery page drawn with athanor-sal (doc_bar.md, BR3): the charge and the time left from
 //! UPower's display device, the power profile from the power-profiles interface, and the
-//! screen brightness through logind's `SetBrightness`, as the GTK page shows them.
+//! screen brightness through logind's `SetBrightness`, as the GTK page shows them; and the
+//! health and the charge limit of the battery that powers the machine (doc_control_center.md,
+//! CC5), which show only where UPower reports them.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -10,10 +12,10 @@ use athanor_sal::{Event, Kind, TextStyle, Ui, WidgetId};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, Profiles};
 use tokio::sync::mpsc;
 
-use super::widgets::{column, Failure, Look};
+use super::widgets::{column, switch_row, Failure, Look};
 use super::Turn;
 use crate::bridge;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::labels::profile_label;
 pub use crate::labels::{note, percent_text};
 use crate::Services;
@@ -84,6 +86,11 @@ impl Service {
 struct Ids {
     charge: WidgetId,
     note: WidgetId,
+    health_section: WidgetId,
+    capacity: WidgetId,
+    cycles: WidgetId,
+    /// The charge limit's switch.
+    limit: WidgetId,
     profiles_section: WidgetId,
     profiles: Vec<(&'static str, WidgetId)>,
     brightness_section: WidgetId,
@@ -101,6 +108,11 @@ pub struct Page {
     seen: (u64, u64),
     /// A failure's note is on screen: a page built again, while the old one is, shows it too.
     noted: bool,
+    /// While a charge limit sent is unanswered, the model's count of answered limits when the
+    /// hold began and the limits sent since: polkit's prompt can keep one for minutes, and
+    /// meanwhile the switch stays where the person put it, whatever the model publishes, until
+    /// the model has answered every one.
+    limit_sent: Option<(u64, u64)>,
     ids: Option<Ids>,
 }
 
@@ -110,6 +122,7 @@ impl Page {
             service: Service::get(services),
             seen: (0, 0),
             noted: false,
+            limit_sent: None,
             ids: None,
         }
     }
@@ -134,6 +147,16 @@ impl Page {
         ui.set_text_style(charge, title());
         let note = ui.add(summary, Kind::Label(String::new()));
         look.note(ui, note);
+
+        // Hidden until the model reports the battery that powers the machine: a desktop, and the
+        // bar's fixture, have only the display device.
+        let health_section = column(ui, page);
+        ui.set_visible(health_section, false);
+        let heading = ui.add(health_section, Kind::Label(tr("Battery health")));
+        ui.set_text_style(heading, title());
+        let capacity = ui.add(health_section, Kind::Label(String::new()));
+        let cycles = ui.add(health_section, Kind::Label(String::new()));
+        let limit = switch_row(ui, health_section, "", false);
 
         // The profiles' radio buttons in a group named as the heading above them, so a screen
         // reader says "Power mode" with each; Tab still goes from one to the next (#1237). The
@@ -173,6 +196,10 @@ impl Page {
         self.ids = Some(Ids {
             charge,
             note,
+            health_section,
+            capacity,
+            cycles,
+            limit,
             profiles_section,
             profiles,
             brightness_section,
@@ -239,6 +266,17 @@ impl Page {
                     .send(BatteryCommand::SetProfile(name.to_owned()));
                 true
             }
+            Event::Toggled(id) if id == ids.limit => {
+                let answered = self.service.state.borrow().limit_answered;
+                let (from, sent) = self.limit_sent.unwrap_or((answered, 0));
+                let failures = self.service.failures.get();
+                self.service
+                    .send(BatteryCommand::SetChargeLimit(ui.is_active(id)));
+                // A send fails only when the model has ended: then nothing will answer.
+                self.limit_sent = (self.service.failures.get() == failures)
+                    .then_some((from, sent.saturating_add(1)));
+                true
+            }
             Event::Changed(id) if Some(id) == ids.brightness => {
                 let backlight = self.service.state.borrow().backlight.clone();
                 if let (Some(backlight), Some(percent)) = (backlight, ui.value(id)) {
@@ -258,13 +296,54 @@ impl Page {
         let (Some(ids), status) = (&self.ids, self.service.state.borrow()) else {
             return;
         };
-        let Some(battery) = status.battery else {
-            return;
-        };
-        ui.set_text(ids.charge, &percent_text(battery.percent));
-        let note = note(&battery);
+        // Settings' Power page shows the page on a machine with no battery too: the power mode
+        // and the brightness do not need one.
+        ui.set_visible(ids.charge, status.battery.is_some());
+        let note = status.battery.as_ref().and_then(note);
+        if let Some(battery) = &status.battery {
+            ui.set_text(ids.charge, &percent_text(battery.percent));
+        }
         ui.set_text(ids.note, note.as_deref().unwrap_or(""));
         ui.set_visible(ids.note, note.is_some());
+
+        let capacity = status.health.and_then(|health| health.capacity);
+        let cycles = status.health.and_then(|health| health.cycles);
+        ui.set_visible(
+            ids.health_section,
+            status.health.is_some() || status.charge_limit.is_some(),
+        );
+        ui.set_visible(ids.capacity, capacity.is_some());
+        if let Some(capacity) = capacity {
+            let text = tr_with(
+                "Maximum capacity: {percent}",
+                "percent",
+                &percent_text(capacity),
+            );
+            ui.set_text(ids.capacity, &text);
+        }
+        ui.set_visible(ids.cycles, cycles.is_some());
+        if let Some(cycles) = cycles {
+            let text = tr_with("Charge cycles: {count}", "count", &cycles.to_string());
+            ui.set_text(ids.cycles, &text);
+        }
+        ui.set_visible(ids.limit, status.charge_limit.is_some());
+        if let Some(limit) = status.charge_limit {
+            let end = percent_text(f64::from(limit.end));
+            ui.set_text(
+                ids.limit,
+                &tr_with("Limit charge to {percent}", "percent", &end),
+            );
+            if self
+                .limit_sent
+                .is_some_and(|(from, sent)| status.limit_answered.wrapping_sub(from) >= sent)
+            {
+                self.limit_sent = None;
+            }
+            // Set both ways, so a refused change goes back to the state that stands.
+            if self.limit_sent.is_none() {
+                ui.set_active(ids.limit, limit.enabled);
+            }
+        }
 
         ui.set_visible(ids.profiles_section, status.profiles.is_some());
         if let Some(Profiles { offered, active }) = &status.profiles {
@@ -287,7 +366,7 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use athanor_sal::Theme;
-    use athanor_services::battery::{Backlight, Battery, Charge};
+    use athanor_services::battery::{Backlight, Battery, Charge, ChargeLimit, Health};
 
     use super::*;
 
@@ -304,6 +383,7 @@ mod tests {
             service,
             seen: (0, 0),
             noted: false,
+            limit_sent: None,
             ids: None,
         };
         (page, received)
@@ -435,6 +515,285 @@ mod tests {
         assert!(ui.is_active(page.ids.as_ref().map_or(saver, |ids| ids.profiles[1].1)));
         page.closed(&mut ui);
         assert!(!ui.is_visible(note));
+    }
+
+    /// The page with a battery whose limit is `enabled`, built in `ui`, and the limit's switch.
+    fn limited_page(
+        ui: &mut Ui,
+        enabled: bool,
+    ) -> (Page, mpsc::UnboundedReceiver<BatteryCommand>, WidgetId) {
+        let (mut page, received) = page();
+        page.build(ui, Ui::ROOT, &Look::plain());
+        publish(&page, limit_state(enabled, 0));
+        page.turn(ui);
+        let limit = page.ids.as_ref().map(|ids| ids.limit).expect("built");
+        (page, received, limit)
+    }
+
+    fn limit_state(enabled: bool, refused: u32) -> BatteryState {
+        BatteryState {
+            charge_limit: Some(ChargeLimit {
+                enabled,
+                start: 75,
+                end: 80,
+            }),
+            refused,
+            ..laptop()
+        }
+    }
+
+    /// The model's state once it has finished `answered` limits, the last leaving `enabled`,
+    /// with `refused` commands refused.
+    fn answered(enabled: bool, answered: u64, refused: u32) -> BatteryState {
+        BatteryState {
+            limit_answered: answered,
+            ..limit_state(enabled, refused)
+        }
+    }
+
+    /// Toggles the limit's switch once for each of `values`, each sent to the model.
+    fn toggle(
+        page: &mut Page,
+        ui: &mut Ui,
+        received: &mut mpsc::UnboundedReceiver<BatteryCommand>,
+        limit: WidgetId,
+        values: &[bool],
+    ) {
+        for &on in values {
+            let event = ui.activate(limit).expect("the switch turns");
+            assert!(page.event(ui, &event));
+            assert_eq!(
+                received.try_recv(),
+                Ok(BatteryCommand::SetChargeLimit(on))
+            );
+        }
+    }
+
+    #[test]
+    fn on_then_off_holds_off_through_a_charge_and_the_landing_of_on() {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let (mut page, mut received, limit) = limited_page(&mut ui, false);
+        toggle(&mut page, &mut ui, &mut received, limit, &[true, false]);
+        // A charge tick while on is in flight: the model still shows off.
+        publish(&page, answered(false, 0, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+        // On lands; off is still to come.
+        publish(&page, answered(true, 1, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "off is still on its way");
+        publish(&page, answered(false, 2, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+        publish(&page, answered(true, 2, 0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "every limit answered: the model shows");
+    }
+
+    #[test]
+    fn an_earlier_limits_refusal_does_not_answer_the_last() {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let (mut page, mut received, limit) = limited_page(&mut ui, false);
+        // On runs; off waits and on replaces it.
+        toggle(&mut page, &mut ui, &mut received, limit, &[true, false, true]);
+        publish(&page, answered(false, 1, 0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "the replaced off is not the last");
+        // The first on is refused while the last waits.
+        publish(&page, answered(false, 2, 1));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "the last on is still on its way");
+        publish(&page, answered(true, 3, 1));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit));
+        publish(&page, answered(false, 3, 1));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "every limit answered: the model shows");
+    }
+
+    #[test]
+    fn another_commands_refusal_leaves_a_sent_limit_as_set() {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let (mut page, _received, limit) = limited_page(&mut ui, false);
+        let event = ui.activate(limit).expect("the switch turns on");
+        assert!(page.event(&mut ui, &event));
+        // The brightness is refused while polkit asks for the limit.
+        publish(&page, limit_state(false, 1));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "only the limit's refusal answers it");
+        publish(
+            &page,
+            BatteryState {
+                limit_answered: 1,
+                ..limit_state(false, 2)
+            },
+        );
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "the limit's own refusal does");
+    }
+
+    #[test]
+    fn the_last_limit_sent_holds_until_the_model_reaches_it() {
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        let (mut page, mut received, limit) = limited_page(&mut ui, false);
+        for on in [true, false] {
+            let event = ui.activate(limit).expect("the switch turns");
+            assert!(page.event(&mut ui, &event));
+            assert_eq!(
+                received.try_recv(),
+                Ok(BatteryCommand::SetChargeLimit(on))
+            );
+        }
+        // On lands first, while off waits: the switch stays off.
+        publish(&page, answered(true, 1, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "off is still on its way");
+        publish(&page, answered(false, 2, 0));
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+        // Answered: the switch follows the model again.
+        publish(&page, answered(true, 2, 0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "a limit changed elsewhere shows");
+    }
+
+    #[test]
+    fn a_sent_limit_keeps_its_switch_until_the_model_answers() {
+        let (mut page, mut received) = page();
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &Look::plain());
+        let limited = |enabled, percent| BatteryState {
+            battery: Some(Battery {
+                percent,
+                charge: Charge::Discharging,
+                seconds: None,
+            }),
+            charge_limit: Some(ChargeLimit {
+                enabled,
+                start: 75,
+                end: 80,
+            }),
+            ..laptop()
+        };
+        publish(&page, limited(false, 72.0));
+        page.turn(&mut ui);
+        let limit = page.ids.as_ref().map(|ids| ids.limit).expect("built");
+
+        let event = ui.activate(limit).expect("the switch turns on");
+        assert!(page.event(&mut ui, &event));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(BatteryCommand::SetChargeLimit(true))
+        ));
+        // The charge moves while polkit asks: the switch stays on.
+        publish(&page, limited(false, 71.0));
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "a new charge is not an answer");
+        // The limit lands.
+        publish(
+            &page,
+            BatteryState {
+                limit_answered: 1,
+                ..limited(true, 71.0)
+            },
+        );
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit));
+
+        // Turned off and refused: back on, and then it follows the model again.
+        let event = ui.activate(limit).expect("the switch turns off");
+        assert!(page.event(&mut ui, &event));
+        publish(
+            &page,
+            BatteryState {
+                refused: 1,
+                limit_answered: 2,
+                ..limited(true, 70.0)
+            },
+        );
+        page.turn(&mut ui);
+        assert!(ui.is_active(limit), "the refusal answers");
+        publish(
+            &page,
+            BatteryState {
+                limit_answered: 2,
+                ..limited(false, 70.0)
+            },
+        );
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit), "a limit changed elsewhere shows");
+    }
+
+    #[test]
+    fn the_health_and_the_charge_limit_show_where_upower_reports_them() {
+        let (mut page, mut received) = page();
+        let mut ui = Ui::new("Battery", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, &Look::plain());
+        publish(&page, laptop());
+        page.turn(&mut ui);
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        let (section, capacity, cycles, limit) =
+            (ids.health_section, ids.capacity, ids.cycles, ids.limit);
+        assert!(!ui.is_visible(section), "the display device alone");
+
+        let worn = BatteryState {
+            health: Some(Health {
+                capacity: Some(87.5),
+                cycles: Some(120),
+            }),
+            charge_limit: Some(ChargeLimit {
+                enabled: false,
+                start: 75,
+                end: 80,
+            }),
+            ..laptop()
+        };
+        publish(&page, worn.clone());
+        page.turn(&mut ui);
+        assert!(ui.is_visible(section));
+        assert!(
+            matches!(&ui.widget(capacity).kind, Kind::Label(t) if t == "Maximum capacity: 88 %")
+        );
+        assert!(matches!(&ui.widget(cycles).kind, Kind::Label(t) if t == "Charge cycles: 120"));
+        assert!(matches!(
+            &ui.widget(limit).kind,
+            Kind::Switch { label, active: false, .. } if label == "Limit charge to 80 %"
+        ));
+
+        let event = ui.activate(limit).expect("the switch turns on");
+        assert!(page.event(&mut ui, &event));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(BatteryCommand::SetChargeLimit(true))
+        ));
+        // Refused: the switch goes back off with the state that stands.
+        publish(
+            &page,
+            BatteryState {
+                refused: 1,
+                limit_answered: 1,
+                ..worn
+            },
+        );
+        page.turn(&mut ui);
+        assert!(!ui.is_active(limit));
+
+        // Cycles unknown and no limit: only the capacity shows.
+        publish(
+            &page,
+            BatteryState {
+                health: Some(Health {
+                    capacity: Some(87.5),
+                    cycles: None,
+                }),
+                ..laptop()
+            },
+        );
+        page.turn(&mut ui);
+        assert!(ui.is_visible(section) && ui.is_visible(capacity));
+        assert!(!ui.is_visible(cycles) && !ui.is_visible(limit));
     }
 
     #[test]

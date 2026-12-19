@@ -9,8 +9,8 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:249
-#: ../../../../system/athanor-apps/src/entries.rs:251
+#: ../../../../system/athanor-apps/src/entries.rs:250
+#: ../../../../system/athanor-apps/src/entries.rs:252
 #: src/ui/modules/notifications.rs:663
 msgid "Unknown application"
 msgstr "Unknown application"
@@ -26,7 +26,7 @@ msgid "{app} ({count} windows)"
 msgstr "{app} ({count} windows)"
 
 #: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:307
+#: ../../../../system/athanor-apps/src/entries.rs:308
 msgid "Untitled window"
 msgstr "Untitled window"
 
@@ -35,6 +35,7 @@ msgid "Launcher"
 msgstr "Launcher"
 
 #: ../../../../system/athanor-apps/src/entries.rs:145
+#: ../../../../system/athanor-controls/src/sal/audio.rs:256
 msgid "Applications"
 msgstr "Applications"
 
@@ -42,35 +43,35 @@ msgstr "Applications"
 msgid "Workspaces"
 msgstr "Workspaces"
 
-#: ../../../../system/athanor-apps/src/entries.rs:196
+#: ../../../../system/athanor-apps/src/entries.rs:197
 #, rust-format
 msgid "{name} could not start"
 msgstr "{name} could not start"
 
-#: ../../../../system/athanor-apps/src/entries.rs:197
+#: ../../../../system/athanor-apps/src/entries.rs:198
 msgid "The reason is in the system journal."
 msgstr "The reason is in the system journal."
 
-#: ../../../../system/athanor-apps/src/sal.rs:163
+#: ../../../../system/athanor-apps/src/sal.rs:172
 msgid "Running"
 msgstr "Running"
 
-#: ../../../../system/athanor-apps/src/sal.rs:306
+#: ../../../../system/athanor-apps/src/sal.rs:358
 #, rust-format
 msgid "Minimise {title}"
 msgstr "Minimise {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:317
+#: ../../../../system/athanor-apps/src/sal.rs:369
 #: src/ui/modules/notifications.rs:899
 #, rust-format
 msgid "Close {title}"
 msgstr "Close {title}"
 
-#: ../../../../system/athanor-apps/src/sal.rs:334
+#: ../../../../system/athanor-apps/src/sal.rs:386
 msgid "Open"
 msgstr "Open"
 
-#: ../../../../system/athanor-apps/src/sal.rs:336
+#: ../../../../system/athanor-apps/src/sal.rs:388
 msgid "New Window"
 msgstr "New Window"
 
@@ -109,53 +110,63 @@ msgstr "Performance"
 msgid "Balanced"
 msgstr "Balanced"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Mute output"
 msgstr "Mute output"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output"
 msgstr "Output"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:131
+#: ../../../../system/athanor-controls/src/sal/audio.rs:132
 msgid "Output volume"
 msgstr "Output volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input"
 msgstr "Input"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Input volume"
 msgstr "Input volume"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:133
 msgid "Mute microphone"
 msgstr "Mute microphone"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:234
+#: ../../../../system/athanor-controls/src/sal/audio.rs:325
+#, rust-format
+msgid "{application} volume"
+msgstr "{application} volume"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:326
+#, rust-format
+msgid "Mute {application}"
+msgstr "Mute {application}"
+
+#: ../../../../system/athanor-controls/src/sal/audio.rs:333
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in use"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:407
 msgid "Next track"
 msgstr "Next track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:407
+#: ../../../../system/athanor-controls/src/sal/audio.rs:653
 msgid "Pause"
 msgstr "Pause"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:390
+#: ../../../../system/athanor-controls/src/sal/audio.rs:407
 msgid "Previous track"
 msgstr "Previous track"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:512
+#: ../../../../system/athanor-controls/src/sal/audio.rs:653
 msgid "Play"
 msgstr "Play"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:765
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1062
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:816
 #: ../../../../system/athanor-controls/src/sal/network.rs:1115
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -163,14 +174,33 @@ msgstr "Play"
 msgid "The action did not complete."
 msgstr "The action did not complete."
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:141
+#: ../../../../system/athanor-controls/src/sal/battery.rs:149
+msgid "Battery health"
+msgstr "Battery health"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:158
 msgid "Power mode"
 msgstr "Power mode"
 
-#: ../../../../system/athanor-controls/src/sal/battery.rs:158
-#: ../../../../system/athanor-controls/src/sal/battery.rs:163
+#: ../../../../system/athanor-controls/src/sal/battery.rs:175
+#: ../../../../system/athanor-controls/src/sal/battery.rs:180
 msgid "Screen brightness"
 msgstr "Screen brightness"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:304
+#, rust-format
+msgid "Maximum capacity: {percent}"
+msgstr "Maximum capacity: {percent}"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:312
+#, rust-format
+msgid "Charge cycles: {count}"
+msgstr "Charge cycles: {count}"
+
+#: ../../../../system/athanor-controls/src/sal/battery.rs:320
+#, rust-format
+msgid "Limit charge to {percent}"
+msgstr "Limit charge to {percent}"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:226
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:749
@@ -189,7 +219,7 @@ msgstr "Nearby devices"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:377
 #: ../../../../system/athanor-controls/src/sal/network.rs:430
-#: src/ui/modules/power.rs:108 src/ui/modules/shield.rs:715
+#: src/ui/modules/power.rs:110 src/ui/modules/shield.rs:715
 msgid "Cancel"
 msgstr "Cancel"
 
@@ -296,19 +326,19 @@ msgstr "%a %-d %b %-I:%M %p"
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr "%A %-d %B %Y, %-I:%M %p"
 
-#: src/ui/bar.rs:459
+#: src/ui/bar.rs:461
 msgid "Control center"
 msgstr "Control center"
 
-#: src/ui/bar.rs:498 src/ui/bar.rs:1109
+#: src/ui/bar.rs:500 src/ui/bar.rs:1120
 msgid "Bar"
 msgstr "Bar"
 
-#: src/ui/bar.rs:1049
+#: src/ui/bar.rs:1059
 msgid "Unpin from Bar"
 msgstr "Unpin from Bar"
 
-#: src/ui/bar.rs:1051
+#: src/ui/bar.rs:1061
 msgid "Pin to Bar"
 msgstr "Pin to Bar"
 
@@ -416,7 +446,7 @@ msgstr "Turn on {aid}?"
 msgid "No modifier held"
 msgstr "No modifier held"
 
-#: src/ui/modules/audio.rs:44 src/ui/modules/audio.rs:60
+#: src/ui/modules/audio.rs:43 src/ui/modules/audio.rs:59
 msgid "Sound"
 msgstr "Sound"
 
@@ -480,56 +510,56 @@ msgstr "Do not disturb"
 msgid "Notifications, {count} waiting"
 msgstr "Notifications, {count} waiting"
 
-#: src/ui/modules/power.rs:46
+#: src/ui/modules/power.rs:48
 msgid "Lock"
 msgstr "Lock"
 
-#: src/ui/modules/power.rs:46
+#: src/ui/modules/power.rs:48
 msgid "Lock the screen?"
 msgstr "Lock the screen?"
 
-#: src/ui/modules/power.rs:47
+#: src/ui/modules/power.rs:49
 msgid "Log Out"
 msgstr "Log Out"
 
-#: src/ui/modules/power.rs:47
+#: src/ui/modules/power.rs:49
 msgid "Log out now?"
 msgstr "Log out now?"
 
-#: src/ui/modules/power.rs:48
+#: src/ui/modules/power.rs:50
 msgid "Suspend"
 msgstr "Suspend"
 
-#: src/ui/modules/power.rs:48
+#: src/ui/modules/power.rs:50
 msgid "Suspend now?"
 msgstr "Suspend now?"
 
-#: src/ui/modules/power.rs:49
+#: src/ui/modules/power.rs:51
 msgid "Restart"
 msgstr "Restart"
 
-#: src/ui/modules/power.rs:49
+#: src/ui/modules/power.rs:51
 msgid "Restart now?"
 msgstr "Restart now?"
 
-#: src/ui/modules/power.rs:50
+#: src/ui/modules/power.rs:52
 msgid "Shut Down"
 msgstr "Shut Down"
 
-#: src/ui/modules/power.rs:50
+#: src/ui/modules/power.rs:52
 msgid "Shut down now?"
 msgstr "Shut down now?"
 
-#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:529
+#: src/ui/modules/power.rs:53 src/ui/modules/shield.rs:529
 msgid "Restart and install the update now?"
 msgstr "Restart and install the update now?"
 
-#: src/ui/modules/power.rs:51 src/ui/modules/shield.rs:529
+#: src/ui/modules/power.rs:53 src/ui/modules/shield.rs:529
 #: src/ui/modules/shield.rs:695
 msgid "Restart to update"
 msgstr "Restart to update"
 
-#: src/ui/modules/power.rs:85 src/ui/modules/power.rs:169
+#: src/ui/modules/power.rs:87 src/ui/modules/power.rs:214
 msgid "Power"
 msgstr "Power"
 

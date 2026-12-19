@@ -1,12 +1,13 @@
-//! The audio page drawn with athanor-sal (doc_bar.md, BR3): output and input volume, mute, the
-//! device in use, and the media controls, as the GTK page shows them. The sound server is reached
-//! by the model in athanor-services; the page only applies the state the model publishes.
+//! The audio page drawn with athanor-sal (doc_bar.md, BR3; doc_settings.md, SE10): output and
+//! input volume, mute, the device in use, the applications' playback streams, and the media
+//! controls, as the GTK page shows them. The sound server is reached by the model in
+//! athanor-services; the page only applies the state the model publishes.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use athanor_sal::{Event, Image, Kind, TextStyle, Ui, WidgetId};
-use athanor_services::audio::{self, AudioCommand, AudioState, Device};
+use athanor_services::audio::{self, AudioCommand, AudioState, Device, Stream};
 use athanor_services::media::MediaCommand;
 use tokio::sync::mpsc;
 
@@ -228,6 +229,146 @@ impl Direction {
     }
 }
 
+/// One playback stream's widgets: its application's name, a volume slider and a mute switch.
+struct StreamRow {
+    /// The stream shown; `None` for a row hidden since its stream left, kept for the next one.
+    index: Option<u32>,
+    /// The column of the row's widgets.
+    row: WidgetId,
+    /// The application's name, above the slider.
+    name: WidgetId,
+    /// None only if athanor-sal refused the slider's range, which is a constant.
+    slider: Option<WidgetId>,
+    mute: WidgetId,
+}
+
+/// The applications' playback streams, under their heading; hidden while none plays.
+struct Streams {
+    section: WidgetId,
+    rows: Vec<StreamRow>,
+}
+
+impl StreamRow {
+    /// A row at the end of `section`, for the stream `index`, which [`Streams::show`] fills.
+    fn add(ui: &mut Ui, section: WidgetId, index: u32) -> StreamRow {
+        let row = column(ui, section);
+        StreamRow {
+            index: Some(index),
+            row,
+            name: ui.add(row, Kind::Label(String::new())),
+            slider: ui.slider(row, "", 0.0, 100.0, 1.0, 0.0),
+            mute: switch_row(ui, row, "", false),
+        }
+    }
+}
+
+impl Streams {
+    fn build(
+        ui: &mut Ui,
+        parent: WidgetId,
+        state: &AudioState,
+        title: impl Fn() -> TextStyle,
+    ) -> Streams {
+        let section = column(ui, parent);
+        let heading = ui.add(section, Kind::Label(tr("Applications")));
+        ui.set_text_style(heading, title());
+        let mut streams = Streams {
+            section,
+            rows: Vec::new(),
+        };
+        streams.show(ui, &state.streams);
+        streams
+    }
+
+    /// Shows each stream's name, volume and mute in place. A stream that leaves hides its row,
+    /// and one that comes takes a row hidden in an earlier turn or a new one at the end: the
+    /// other rows, and the focus on any control, stay where they are, so a screen reader's own
+    /// voice, which is a stream, moves nothing when it starts or stops. A row never passes from
+    /// one stream to another in the same turn, where the focus on it would follow unannounced.
+    fn show(&mut self, ui: &mut Ui, streams: &[Stream]) {
+        ui.set_visible(self.section, !streams.is_empty());
+        for stream in streams {
+            if self.rows.iter().any(|row| row.index == Some(stream.index)) {
+                continue;
+            }
+            match self.rows.iter_mut().find(|row| row.index.is_none()) {
+                Some(row) => row.index = Some(stream.index),
+                None => self
+                    .rows
+                    .push(StreamRow::add(ui, self.section, stream.index)),
+            }
+        }
+        for row in &mut self.rows {
+            if row
+                .index
+                .is_some_and(|index| !streams.iter().any(|stream| stream.index == index))
+            {
+                row.index = None;
+            }
+        }
+        for row in &self.rows {
+            let stream = row
+                .index
+                .and_then(|index| streams.iter().find(|stream| stream.index == index));
+            ui.set_visible(row.row, stream.is_some());
+            let Some(stream) = stream else {
+                continue;
+            };
+            let (volume, mute) = stream_names(&stream.label);
+            ui.set_text(row.name, &stream.label);
+            ui.set_text(row.mute, &mute);
+            if let Some(slider) = row.slider {
+                ui.set_text(slider, &volume);
+                ui.set_exact_value(slider, stream.percent);
+            }
+            if ui.is_active(row.mute) != stream.muted {
+                ui.set_active(row.mute, stream.muted);
+            }
+        }
+    }
+
+    /// The command for the person's `event` on a stream's widgets.
+    fn command(&self, ui: &Ui, event: &Event) -> Option<AudioCommand> {
+        self.rows.iter().find_map(|row| match *event {
+            Event::Changed(id) if Some(id) == row.slider => Some(AudioCommand::StreamVolume {
+                index: row.index?,
+                // Clamped, so the cast cannot truncate; NaN is 0.
+                percent: ui.value(id)?.clamp(0.0, 100.0).round() as u32,
+            }),
+            Event::Toggled(id) if id == row.mute => Some(AudioCommand::StreamMute {
+                index: row.index?,
+                on: ui.is_active(id),
+            }),
+            _ => None,
+        })
+    }
+}
+
+/// A control of the page by what it does, which the page built again finds: a surface that
+/// builds a new [`Ui`] for it, as the bar's popover that grows, gives it the keyboard again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Focused(Control);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Control {
+    Volume(Direction),
+    Mute(Direction),
+    Device(Direction, String),
+    StreamVolume(u32),
+    StreamMute(u32),
+    Previous,
+    Play,
+    Next,
+}
+
+/// The names of a stream's slider and mute switch, which assistive technologies read.
+fn stream_names(application: &str) -> (String, String) {
+    (
+        tr_with("{application} volume", "application", application),
+        tr_with("Mute {application}", "application", application),
+    )
+}
+
 /// A device row's text: its label, and whether it is the one in use.
 fn row_text(label: &str, in_use: bool) -> String {
     if in_use {
@@ -285,10 +426,67 @@ struct MediaIds {
     faces: Option<(Image, Image)>,
 }
 
+impl MediaIds {
+    /// The track, the artist and the buttons, as a column under `page`.
+    fn build(
+        ui: &mut Ui,
+        page: WidgetId,
+        icons: Option<MediaIcons>,
+        look: &Look,
+        title: impl Fn() -> TextStyle,
+    ) -> MediaIds {
+        let column = column(ui, page);
+        let track = ui.add(column, Kind::Label(String::new()));
+        ui.set_text_style(track, title());
+        let artist = ui.add(column, Kind::Label(String::new()));
+        look.note(ui, artist);
+        // The buttons centred under the track, as the GTK box at `halign` Center: the middle of
+        // a centre box, whose start is an empty place.
+        let centre = ui.add(column, Kind::CenterBox);
+        let start = ui.add(centre, Kind::Label(String::new()));
+        ui.set_visible(start, false);
+        let controls = ui.inline(centre, [0.0; 2]);
+        let names = [tr("Previous track"), tr("Pause"), tr("Next track")];
+        let (buttons, faces) = match icons {
+            Some(icons) => {
+                let size = icons.size;
+                let [previous, play, next] = [
+                    (&names[0], icons.previous),
+                    (&names[1], icons.pause.clone()),
+                    (&names[2], icons.next),
+                ]
+                .map(|(name, image)| ui.icon_button(controls, name, image, size, None));
+                ([previous, play, next], Some((icons.play, icons.pause)))
+            }
+            None => (
+                names
+                    .each_ref()
+                    .map(|name| ui.add(controls, Kind::Button(name.clone()))),
+                None,
+            ),
+        };
+        for (button, name) in buttons.iter().zip(&names) {
+            ui.set_tooltip(*button, Some(name));
+        }
+        let [previous, play, next] = buttons;
+        MediaIds {
+            column,
+            title: track,
+            artist,
+            previous,
+            play,
+            next,
+            faces,
+        }
+    }
+}
+
 struct Ids {
     output: Channel,
     input: Channel,
-    media: MediaIds,
+    streams: Streams,
+    /// None on a page built without the media controls.
+    media: Option<MediaIds>,
     failure: Failure,
 }
 
@@ -316,6 +514,8 @@ pub struct Page {
     unheard: bool,
     /// The page is on screen: built, and not closed or discarded since.
     shown: bool,
+    /// The page builds the media controls.
+    media: bool,
     ids: Option<Ids>,
 }
 
@@ -327,7 +527,16 @@ impl Page {
             noted: false,
             unheard: false,
             shown: false,
+            media: true,
             ids: None,
+        }
+    }
+
+    /// The page without the media controls, as Settings' Sound page embeds it (SE10).
+    pub fn without_media(services: &Services) -> Page {
+        Page {
+            media: false,
+            ..Page::new(services)
         }
     }
 
@@ -375,41 +584,12 @@ impl Page {
                 Channel::build(ui, page, Direction::Input, &state, title),
             )
         };
-
-        let column = column(ui, page);
-        let track = ui.add(column, Kind::Label(String::new()));
-        ui.set_text_style(track, title());
-        let artist = ui.add(column, Kind::Label(String::new()));
-        look.note(ui, artist);
-        // The buttons centred under the track, as the GTK box at `halign` Center: the middle of
-        // a centre box, whose start is an empty place.
-        let centre = ui.add(column, Kind::CenterBox);
-        let start = ui.add(centre, Kind::Label(String::new()));
-        ui.set_visible(start, false);
-        let controls = ui.inline(centre, [0.0; 2]);
-        let names = [tr("Previous track"), tr("Pause"), tr("Next track")];
-        let (buttons, faces) = match icons {
-            Some(icons) => {
-                let size = icons.size;
-                let [previous, play, next] = [
-                    (&names[0], icons.previous),
-                    (&names[1], icons.pause.clone()),
-                    (&names[2], icons.next),
-                ]
-                .map(|(name, image)| ui.icon_button(controls, name, image, size, None));
-                ([previous, play, next], Some((icons.play, icons.pause)))
-            }
-            None => (
-                names
-                    .each_ref()
-                    .map(|name| ui.add(controls, Kind::Button(name.clone()))),
-                None,
-            ),
-        };
-        for (button, name) in buttons.iter().zip(&names) {
-            ui.set_tooltip(*button, Some(name));
-        }
-        let [previous, play, next] = buttons;
+        let media = self
+            .media
+            .then(|| MediaIds::build(ui, page, icons, look, title));
+        // The streams come last: their number changes with what plays, a screen reader's own
+        // voice included, and before the media row they moved its buttons in the Tab order.
+        let streams = Streams::build(ui, page, &self.service.state.borrow(), title);
         let failure = Failure::new(ui, page, look);
         if std::mem::take(&mut self.unheard) {
             self.noted |= failure.show(ui);
@@ -419,15 +599,8 @@ impl Page {
         self.ids = Some(Ids {
             output,
             input,
-            media: MediaIds {
-                column,
-                title: track,
-                artist,
-                previous,
-                play,
-                next,
-                faces,
-            },
+            streams,
+            media,
             failure,
         });
         self.shown = true;
@@ -482,11 +655,14 @@ impl Page {
         if let Some(command) = [&ids.output, &ids.input]
             .into_iter()
             .find_map(|channel| channel.command(ui, event))
+            .or_else(|| ids.streams.command(ui, event))
         {
             self.service.command(command);
             return true;
         }
-        let media = &ids.media;
+        let Some(media) = &ids.media else {
+            return false;
+        };
         let command = match *event {
             Event::Clicked(id) if id == media.previous => MediaCommand::Previous,
             Event::Clicked(id) if id == media.play => MediaCommand::PlayPause,
@@ -499,6 +675,67 @@ impl Page {
         true
     }
 
+    /// The control that has the keyboard, by what it does; `None` for none of the page's.
+    pub fn focused(&self, ui: &Ui) -> Option<Focused> {
+        let (ids, focus) = (self.ids.as_ref()?, ui.focus()?);
+        let channel = [&ids.output, &ids.input].into_iter().find_map(|channel| {
+            let direction = channel.direction;
+            if channel.slider == Some(focus) {
+                return Some(Control::Volume(direction));
+            }
+            if channel.mute == focus {
+                return Some(Control::Mute(direction));
+            }
+            let (name, _) = channel.devices.iter().find(|(_, row)| *row == focus)?;
+            Some(Control::Device(direction, name.clone()))
+        });
+        let stream = || {
+            ids.streams.rows.iter().find_map(|row| {
+                let index = row.index?;
+                if row.slider == Some(focus) {
+                    Some(Control::StreamVolume(index))
+                } else {
+                    (row.mute == focus).then_some(Control::StreamMute(index))
+                }
+            })
+        };
+        let media = || {
+            let media = ids.media.as_ref()?;
+            [
+                (media.previous, Control::Previous),
+                (media.play, Control::Play),
+                (media.next, Control::Next),
+            ]
+            .into_iter()
+            .find_map(|(id, control)| (id == focus).then_some(control))
+        };
+        channel.or_else(stream).or_else(media).map(Focused)
+    }
+
+    /// The widget of `focused` in the page as built now, if it still has one.
+    pub fn widget(&self, focused: &Focused) -> Option<WidgetId> {
+        let ids = self.ids.as_ref()?;
+        let channel = |direction| match direction {
+            Direction::Output => &ids.output,
+            Direction::Input => &ids.input,
+        };
+        let stream = |index| ids.streams.rows.iter().find(|row| row.index == Some(index));
+        match &focused.0 {
+            Control::Volume(direction) => channel(*direction).slider,
+            Control::Mute(direction) => Some(channel(*direction).mute),
+            Control::Device(direction, name) => channel(*direction)
+                .devices
+                .iter()
+                .find(|(device, _)| device == name)
+                .map(|(_, row)| *row),
+            Control::StreamVolume(index) => stream(*index)?.slider,
+            Control::StreamMute(index) => Some(stream(*index)?.mute),
+            Control::Previous => Some(ids.media.as_ref()?.previous),
+            Control::Play => Some(ids.media.as_ref()?.play),
+            Control::Next => Some(ids.media.as_ref()?.next),
+        }
+    }
+
     /// Shows the models' state. Whether the device rows must change.
     fn show(&mut self, ui: &mut Ui) -> bool {
         self.seen = (self.service.states.get(), self.service.failures.get());
@@ -508,7 +745,11 @@ impl Page {
         let state = self.service.state.borrow();
         let output = ids.output.show(ui, &state);
         let input = ids.input.show(ui, &state);
-        let media = &ids.media;
+        ids.streams.show(ui, &state.streams);
+        let rebuild = output || input;
+        let Some(media) = &ids.media else {
+            return rebuild;
+        };
         let now = self.service.now();
         ui.set_visible(media.column, now.is_some());
         if let Some(now) = now {
@@ -525,7 +766,7 @@ impl Page {
             ui.set_sensitive(media.previous, now.can_previous);
             ui.set_sensitive(media.next, now.can_next);
         }
-        output || input
+        rebuild
     }
 }
 
@@ -550,9 +791,19 @@ mod tests {
             noted: false,
             unheard: false,
             shown: false,
+            media: true,
             ids: None,
         };
         (page, received)
+    }
+
+    fn stream(index: u32, label: &str, percent: f64, muted: bool) -> Stream {
+        Stream {
+            index,
+            label: label.into(),
+            percent,
+            muted,
+        }
     }
 
     fn publish(page: &Page, state: AudioState) {
@@ -570,6 +821,8 @@ mod tests {
             label: name.to_uppercase(),
             percent,
             muted,
+            balance: Some(0.0),
+            card: None,
         }
     }
 
@@ -579,8 +832,8 @@ mod tests {
             inputs: vec![device("mic", 55.0, false)],
             default_output: Some("headset".into()),
             default_input: None,
-            refused: 0,
             settled: true,
+            ..AudioState::default()
         }
     }
 
@@ -589,6 +842,141 @@ mod tests {
             Kind::Label(text) | Kind::Button(text) => text,
             _ => "",
         }
+    }
+
+    /// A stream that comes or goes moves no focus: the rows follow in place, the page is not
+    /// built again, and a row hidden when its stream left serves the next one.
+    #[test]
+    fn a_stream_that_comes_or_goes_keeps_the_focus_where_it_is() {
+        let (mut page, _) = page();
+        let mut state = AudioState {
+            streams: vec![stream(7, "Music", 60.0, false)],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        ui.layout();
+        let ids = page.ids.as_ref().expect("built");
+        let (mute, music) = (ids.input.mute, ids.streams.rows[0].slider);
+        for focus in [Some(mute), music] {
+            ui.set_focus(focus);
+            assert_eq!(ui.focus(), focus);
+            // A screen reader starts to speak: its voice is a new stream.
+            state.streams.push(stream(64, "speech-dispatcher-espeak-ng", 100.0, false));
+            publish(&page, state.clone());
+            assert_eq!(page.turn(&mut ui), Turn::Updated);
+            ui.layout();
+            assert_eq!(ui.focus(), focus, "the focus stays as a stream comes");
+            state.streams.pop();
+            publish(&page, state.clone());
+            assert_eq!(page.turn(&mut ui), Turn::Updated);
+            assert_eq!(ui.focus(), focus, "and as it goes");
+        }
+        let rows = &page.ids.as_ref().expect("built").streams.rows;
+        assert_eq!(rows.len(), 2, "the row of the stream that left serves the next");
+        assert!(!ui.is_visible(rows[1].row));
+
+        // A player that opens a new stream for its next track: the old one leaves as the new
+        // one comes, in one state. The focus leaves the hidden row rather than stay on a slider
+        // that would now set another stream's volume.
+        ui.set_focus(music);
+        state.streams = vec![stream(9, "Music", 60.0, false)];
+        publish(&page, state);
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        let rows = &page.ids.as_ref().expect("built").streams.rows;
+        assert!(!ui.is_visible(rows[0].row), "the row of the stream that left");
+        assert_ne!(ui.focus(), music);
+        assert_eq!(rows[1].index, Some(9), "the row hidden a turn before serves it");
+        assert!(ui.is_visible(rows[1].row));
+    }
+
+    /// The person's action on the row of a stream that left reaches no stream: the row waits,
+    /// hidden, for the next one.
+    #[test]
+    fn a_row_freed_by_its_stream_sends_no_command() {
+        let (mut page, mut received) = page();
+        let mut state = AudioState {
+            streams: vec![stream(7, "Music", 60.0, false)],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let row = &page.ids.as_ref().expect("built").streams.rows[0];
+        let (slider, mute) = (row.slider.expect("the slider"), row.mute);
+        state.streams.clear();
+        publish(&page, state);
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(page.ids.as_ref().expect("built").streams.rows[0].index, None);
+        for event in [Event::Changed(slider), Event::Toggled(mute)] {
+            assert!(!page.event(&mut ui, &event), "{event:?} is no one's");
+        }
+        assert!(received.try_recv().is_err(), "no command");
+    }
+
+    /// A surface that builds the page again in a new `Ui`, as the bar's popover that grows when
+    /// a stream comes, finds the control the keyboard was on by what it does.
+    #[test]
+    fn the_focused_control_is_found_in_the_page_built_again() {
+        let (mut page, _) = page();
+        let mut state = AudioState {
+            streams: vec![stream(7, "Music", 60.0, false)],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut old = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut old, Ui::ROOT, None, &Look::plain());
+        let ids = page.ids.as_ref().expect("built");
+        let media = ids.media.as_ref().expect("built with the media row");
+        old.set_visible(media.column, true);
+        let controls = [
+            Some(ids.input.mute),
+            ids.output.slider,
+            ids.output.devices.get(1).map(|(_, row)| *row),
+            ids.streams.rows[0].slider,
+            Some(ids.streams.rows[0].mute),
+            Some(media.next),
+        ];
+        let mut kept = Vec::new();
+        for control in controls {
+            old.set_focus(control);
+            kept.push(page.focused(&old).expect("a control of the page"));
+        }
+        state.streams.insert(0, stream(64, "speech-dispatcher-espeak-ng", 100.0, false));
+        publish(&page, state);
+        let mut new = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut new, Ui::ROOT, None, &Look::plain());
+        let media = page.ids.as_ref().and_then(|ids| ids.media.as_ref());
+        new.set_visible(media.expect("built with the media row").column, true);
+        for focused in &kept {
+            let widget = page.widget(focused).expect("found again");
+            new.set_focus(Some(widget));
+            assert_eq!(page.focused(&new).as_ref(), Some(focused));
+        }
+    }
+
+    /// The media row keeps its place in the Tab order whatever plays: a screen reader's own
+    /// voice is a stream too, and the streams come after the row.
+    #[test]
+    fn the_streams_come_after_the_media_row() {
+        let (mut page, _) = page();
+        publish(
+            &page,
+            AudioState {
+                streams: vec![stream(7, "speech-dispatcher-espeak-ng", 100.0, false)],
+                ..speakers_and_headset()
+            },
+        );
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        let column = page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let ids = page.ids.as_ref().expect("built");
+        let media = ids.media.as_ref().expect("built with the media row").column;
+        let children = &ui.widget(column).children;
+        let at = |id| children.iter().position(|&child| child == id);
+        let (media, streams) = (at(media), at(ids.streams.section));
+        assert!(media.is_some() && streams.is_some(), "both in the page");
+        assert!(media < streams, "the media row first");
     }
 
     #[test]
@@ -601,16 +989,127 @@ mod tests {
         let Some(ids) = &page.ids else {
             unreachable!("built");
         };
-        ui.set_visible(ids.media.column, true);
+        let Some(media) = &ids.media else {
+            unreachable!("built with the media controls");
+        };
+        ui.set_visible(media.column, true);
         ui.layout();
         let width = ui.widget(column).rect.w;
         for (_, row) in &ids.output.devices {
             assert_eq!(ui.widget(*row).rect.w, width, "a device row across the page");
         }
-        let (first, last) = (ui.widget(ids.media.previous).rect, ui.widget(ids.media.next).rect);
-        let media = ui.widget(ids.media.column).rect;
+        let (first, last) = (ui.widget(media.previous).rect, ui.widget(media.next).rect);
+        let media = ui.widget(media.column).rect;
         let middle = (first.x + last.x + last.w) / 2.0;
         assert!((middle - (media.x + media.w / 2.0)).abs() < 0.5, "the controls centred");
+    }
+
+    /// With no application playing, the streams' section is hidden and takes no room: the bar's
+    /// and the control center's pages look as they did before it.
+    #[test]
+    fn with_no_stream_the_section_is_hidden_and_takes_no_room() {
+        let (mut page, _) = page();
+        publish(&page, speakers_and_headset());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        let Some(media) = &ids.media else {
+            unreachable!("built with the media controls");
+        };
+        ui.set_visible(media.column, true);
+        ui.layout();
+        assert!(!ui.is_visible(ids.streams.section));
+        let rect = |id| ui.widget(id).rect;
+        let (output, input) = (rect(ids.output.section), rect(ids.input.section));
+        let gap = input.y - (output.y + output.h);
+        assert_eq!(rect(media.column).y - (input.y + input.h), gap, "no room between");
+    }
+
+    #[test]
+    fn each_stream_has_its_volume_and_mute_and_a_new_one_takes_a_row_in_place() {
+        let (mut page, mut received) = page();
+        let mut state = AudioState {
+            streams: vec![stream(7, "Music", 60.0, false), stream(9, "Browser", 30.0, true)],
+            ..speakers_and_headset()
+        };
+        publish(&page, state.clone());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        assert!(ui.is_visible(ids.streams.section));
+        let rows = &ids.streams.rows;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].slider.and_then(|s| ui.value(s)), Some(60.0));
+        assert!(ui.is_active(rows[1].mute));
+        let (slider, mute) = (rows[0].slider, rows[1].mute);
+
+        let event = slider.and_then(|s| ui.set_value(s, 25.0)).expect("the slider moves");
+        assert!(page.event(&mut ui, &event));
+        assert_eq!(
+            received.try_recv().ok(),
+            Some(AudioCommand::StreamVolume {
+                index: 7,
+                percent: 25
+            })
+        );
+        let event = ui.activate(mute).expect("the switch turns");
+        assert!(page.event(&mut ui, &event));
+        assert_eq!(
+            received.try_recv().ok(),
+            Some(AudioCommand::StreamMute {
+                index: 9,
+                on: false
+            })
+        );
+
+        // A volume set elsewhere changes the widgets; a stream that comes changes the rows.
+        state.streams[0].percent = 40.0;
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(slider.and_then(|s| ui.value(s)), Some(40.0));
+
+        // A new name, or the same streams in another order, keeps the rows: the bar's popover
+        // stays open, and the widgets take the new name.
+        state.streams[0].label = "Next track".into();
+        state.streams.reverse();
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        let Some(ids) = &page.ids else {
+            unreachable!("built");
+        };
+        let row = &ids.streams.rows[0];
+        assert_eq!(label(&ui, row.name), "Next track");
+        assert!(matches!(
+            &ui.widget(row.mute).kind,
+            Kind::Switch { label, .. } if label == "Mute Next track"
+        ));
+        state.streams.reverse();
+        state.streams.push(stream(11, "Call", 100.0, false));
+        publish(&page, state);
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+    }
+
+    /// Settings' Sound page embeds the page without the media controls (SE10).
+    #[test]
+    fn a_page_without_media_builds_no_media_controls() {
+        let built = |media: bool| {
+            let (mut page, _) = page();
+            page.media = media;
+            publish(&page, speakers_and_headset());
+            let mut ui = Ui::new("Sound", Theme::default(), false);
+            page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+            let built = page.ids.as_ref().map(|ids| ids.media.is_some());
+            (built, ui.len())
+        };
+        let (with, without) = (built(true), built(false));
+        assert_eq!((with.0, without.0), (Some(true), Some(false)));
+        // The column, the track, the artist, the centre box, its empty start, the button row
+        // and the three buttons.
+        assert_eq!(with.1 - without.1, 9, "no media widget is built");
     }
 
     #[test]
@@ -630,7 +1129,7 @@ mod tests {
         assert_eq!(rows, ["SPEAKERS", "HEADSET, in use"]);
         assert!(ids.input.devices.is_empty(), "one input: no rows");
         assert_eq!(ids.input.slider.and_then(|s| ui.value(s)), Some(55.0));
-        assert!(!ui.is_visible(ids.media.column), "no player");
+        assert!(ids.media.as_ref().is_some_and(|media| !ui.is_visible(media.column)), "no player");
         assert_eq!(page.face().map(|f| f.icon), Some("audio-volume-muted-symbolic"));
 
         // A volume step changes the widgets; a device that leaves changes the rows.
