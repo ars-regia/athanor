@@ -482,6 +482,7 @@ dependencies = [
  "glib",
  "tokio",
  "tracing",
+ "zbus 6.2.1",
 ]
 
 [[package]]
@@ -605,6 +606,7 @@ dependencies = [
 name = "athanor-layout"
 version = "1.0.0"
 dependencies = [
+ "athanor-unit",
  "toml",
  "tracing",
 ]
@@ -683,6 +685,7 @@ dependencies = [
 name = "athanor-overview"
 version = "1.0.0"
 dependencies = [
+ "athanor-layout",
  "athanor-sulphur-client",
  "athanor-unit",
  "glib",
@@ -845,6 +848,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-controls",
  "athanor-i18n",
+ "athanor-layout",
  "athanor-sal",
  "athanor-services",
  "athanor-settings-core",
@@ -866,6 +870,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-i18n",
  "athanor-sulphur-client",
+ "athanor-unit",
 ]
 
 [[package]]

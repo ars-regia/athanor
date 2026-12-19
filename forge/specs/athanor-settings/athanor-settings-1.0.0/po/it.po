@@ -278,6 +278,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr "mouse;touchpad;trackpad;puntatore;scorrimento;tocco;clic;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
+#: src/pages/appearance.rs:108
 msgid "Appearance"
 msgstr "Aspetto"
 
@@ -286,6 +287,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "aspetto;tema;scuro;chiaro;accento;colore;contrasto;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
+#: src/pages/wallpaper.rs:169 src/pages/wallpaper.rs:178
 msgid "Wallpaper"
 msgstr "Sfondo"
 
@@ -294,6 +296,7 @@ msgid "wallpaper;background;picture;"
 msgstr "sfondo;immagine;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:139
+#: src/pages/desktop.rs:201
 msgid "Desktop"
 msgstr "Scrivania"
 
@@ -580,7 +583,7 @@ msgstr "Lente d'ingrandimento"
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr "Ingrandisci e riduci con Super+= e Super+-"
 
-#: src/pages/accessibility.rs:85
+#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
@@ -707,6 +710,142 @@ msgstr "{} al secondo"
 msgid "Repeat rate"
 msgstr "Velocità di ripetizione"
 
+#: src/pages/appearance.rs:67
+msgid "Blue"
+msgstr "Blu"
+
+#: src/pages/appearance.rs:68
+msgid "Teal"
+msgstr "Verde acqua"
+
+#: src/pages/appearance.rs:69
+msgid "Green"
+msgstr "Verde"
+
+#: src/pages/appearance.rs:70
+msgid "Yellow"
+msgstr "Giallo"
+
+#: src/pages/appearance.rs:71
+msgid "Orange"
+msgstr "Arancione"
+
+#: src/pages/appearance.rs:72
+msgid "Red"
+msgstr "Rosso"
+
+#: src/pages/appearance.rs:73
+msgid "Pink"
+msgstr "Rosa"
+
+#: src/pages/appearance.rs:74
+msgid "Purple"
+msgstr "Viola"
+
+#: src/pages/appearance.rs:75
+msgid "Slate"
+msgstr "Ardesia"
+
+#: src/pages/appearance.rs:113
+msgid "Dark"
+msgstr "Scuro"
+
+#: src/pages/appearance.rs:113
+msgid "Light"
+msgstr "Chiaro"
+
+#: src/pages/appearance.rs:117
+msgid "Colour scheme"
+msgstr "Combinazione di colori"
+
+#: src/pages/appearance.rs:131
+msgid "Stronger colours and outlines"
+msgstr "Colori e contorni più marcati"
+
+#: src/pages/appearance.rs:135
+msgid "Accent colour"
+msgstr "Colore d'accento"
+
+#: src/pages/desktop.rs:94
+msgid "Bar"
+msgstr "Barra"
+
+#: src/pages/desktop.rs:94
+msgid "Essential"
+msgstr "Essenziale"
+
+#: src/pages/desktop.rs:94
+msgid "Island"
+msgstr "Isola"
+
+#: src/pages/desktop.rs:95
+msgid "Bottom"
+msgstr "In basso"
+
+#: src/pages/desktop.rs:95
+msgid "Top"
+msgstr "In alto"
+
+#: src/pages/desktop.rs:96
+msgid "Auto-hide"
+msgstr "Nascondi automaticamente"
+
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+msgid "None"
+msgstr "Nessuno"
+
+#: src/pages/desktop.rs:96
+msgid "Visible"
+msgstr "Visibile"
+
+#: src/pages/desktop.rs:100
+msgid "Style"
+msgstr "Stile"
+
+#: src/pages/desktop.rs:106
+msgid "Panel"
+msgstr "Pannello"
+
+#: src/pages/desktop.rs:114
+msgid "Dock"
+msgstr "Dock"
+
+#: src/pages/desktop.rs:128 src/pages/desktop.rs:156
+msgid "Set by your administrator."
+msgstr "Impostato dall'amministratore."
+
+#: src/pages/desktop.rs:151
+msgid "there is no configuration directory"
+msgstr "manca la cartella di configurazione"
+
+#: src/pages/desktop.rs:161
+msgid "the layout file was written by a newer version of Athanor"
+msgstr "il file della disposizione è stato scritto da una versione di Athanor più recente"
+
+#: src/pages/desktop.rs:209
+msgid "Layout"
+msgstr "Disposizione"
+
+#: src/pages/desktop.rs:215
+msgid "Behaviour"
+msgstr "Comportamento"
+
+#: src/pages/desktop.rs:226
+msgid "Highlight the active window"
+msgstr "Evidenzia la finestra attiva"
+
+#: src/pages/desktop.rs:227
+msgid "Draw an outline round the window you are working in"
+msgstr "Traccia un contorno attorno alla finestra in uso"
+
+#: src/pages/desktop.rs:238
+msgid "Hot corner"
+msgstr "Angolo attivo"
+
+#: src/pages/desktop.rs:239
+msgid "Open the overview from the top corner of the screen"
+msgstr "Apri la panoramica dall'angolo superiore dello schermo"
+
 #: src/pages/keyboard.rs:239
 msgid "Layouts"
 msgstr "Layout"
@@ -732,10 +871,6 @@ msgstr "Scegli un layout"
 #: src/pages/keyboard.rs:287
 msgid "Add a layout"
 msgstr "Aggiungi un layout"
-
-#: src/pages/keyboard.rs:304
-msgid "None"
-msgstr "Nessuno"
 
 #: src/pages/keyboard.rs:305
 msgid "Right Alt"
@@ -834,7 +969,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:97
+#: src/pages/mod.rs:100
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1007,6 +1142,10 @@ msgstr "Ignora il touchpad mentre si premono tasti"
 #, rust-format
 msgid "The input settings cannot be read: {}"
 msgstr "Le impostazioni di input non si possono leggere: {}"
+
+#: src/pages/wallpaper.rs:131
+msgid "Hearth"
+msgstr "Focolare"
 
 #: src/window.rs:87 src/window.rs:373
 msgid "Settings"

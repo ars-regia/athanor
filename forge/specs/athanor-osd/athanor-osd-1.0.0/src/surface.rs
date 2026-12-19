@@ -17,6 +17,7 @@ use athanor_osd::dialog::{Answer, DialogView};
 use athanor_osd::i18n::{self, tr, tr_with};
 use athanor_osd::identify::{Change, Identify, Modes};
 use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
+use athanor_osd::pairing::PairingView;
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
     Application, Curve, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions, Motion,
@@ -62,6 +63,8 @@ pub enum Input {
     Dialog(Option<DialogView>, Option<String>),
     /// `IdentifyOutputs` (`true`) or `DismissOutputIdentifiers` (`false`), OD19.
     Identify(bool),
+    /// Open athanor-sessiond's pairing prompt, or close it (`None`), OD20.
+    Pairing(Option<PairingView>),
 }
 
 /// The dialog's buttons.
@@ -69,6 +72,13 @@ struct Buttons {
     cancel: WidgetId,
     confirm: WidgetId,
     firmware: Option<WidgetId>,
+}
+
+/// The pairing prompt on screen (OD20): its id and its buttons; a code to type has no Pair.
+struct Prompt {
+    id: u32,
+    cancel: WidgetId,
+    confirm: Option<WidgetId>,
 }
 
 /// The widgets of a shown overlay, in place for an update of the same shape.
@@ -138,6 +148,10 @@ pub struct Osd {
     answers: Sender<Answer>,
     /// The dialog on screen, on that surface.
     dialog: Option<(SurfaceId, Buttons)>,
+    /// The person's answers to the pairing prompt, with its id, back to athanor-sessiond.
+    pairing_answers: Sender<(u32, bool)>,
+    /// The pairing prompt on screen, on that surface (OD20).
+    pairing: Option<(SurfaceId, Prompt)>,
     /// Monitor identification (OD19), and each output's number surface by output name.
     identify: Identify,
     numbers: HashMap<String, SurfaceId>,
@@ -152,12 +166,14 @@ pub struct Osd {
 
 impl Osd {
     /// The surfaces, fed by `inputs`; the compositor client's layout and touchpad events go to
-    /// the keys' core through `compositor`.
+    /// the keys' core through `compositor`, a dialog's answers through `answers` and the
+    /// pairing prompt's through `pairing_answers`.
     pub fn new(
         inputs: Rc<RefCell<Vec<Input>>>,
         client: Option<Client>,
         compositor: Sender<Compositor>,
         answers: Sender<Answer>,
+        pairing_answers: Sender<(u32, bool)>,
     ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -225,6 +241,8 @@ impl Osd {
             timer: None,
             answers,
             dialog: None,
+            pairing_answers,
+            pairing: None,
             identify: Identify::default(),
             numbers: HashMap::new(),
             refused: HashSet::new(),
@@ -427,6 +445,62 @@ impl Osd {
             }
             Err(TrySendError::Closed(_)) => {
                 tracing::error!("the keys' core stopped; the answer is lost");
+            }
+        }
+    }
+
+    /// Opens athanor-sessiond's pairing prompt on the output of the active workspace (OD20).
+    /// An end-of-session dialog keeps the surface: the prompt is answered no.
+    fn show_pairing(&mut self, shell: &mut Shell, view: &PairingView) {
+        if self.dialog.is_some() {
+            self.answer_pairing(view.id, false);
+            return;
+        }
+        let target = match &self.pairing {
+            Some((surface, _)) => *surface,
+            None => {
+                let Some(target) = self.target(shell) else {
+                    self.answer_pairing(view.id, false);
+                    return;
+                };
+                self.hide_now(shell, target);
+                target
+            }
+        };
+        let (mut ui, prompt) = pairing_ui(&self.appearance, view);
+        ui.announce(&view.question, athanor_sal::Priority::Polite);
+        if let Some(slot) = shell.ui_mut(target) {
+            *slot = ui;
+        }
+        for result in [
+            shell.set_layer(target, &pairing_options()),
+            shell.set_accessible(target, true),
+        ] {
+            if let Err(error) = result {
+                tracing::error!(%error, "the pairing prompt cannot show");
+            }
+        }
+        self.pairing = Some((target, prompt));
+    }
+
+    /// Closes the pairing prompt: its surface hides at once.
+    fn close_pairing(&mut self, shell: &mut Shell) {
+        if let Some((surface, _)) = self.pairing.take() {
+            self.hide_now(shell, surface);
+        }
+    }
+
+    /// Hands the person's answer to the prompt `id` back to athanor-sessiond, whose withdrawal
+    /// closes it.
+    fn answer_pairing(&self, id: u32, yes: bool) {
+        match self.pairing_answers.try_send((id, yes)) {
+            Ok(()) => {}
+            // A dropped answer is a no, and athanor-sessiond's time limit closes the prompt.
+            Err(TrySendError::Full(_)) => {
+                tracing::warn!("the pairing relay is behind; the answer is dropped");
+            }
+            Err(TrySendError::Closed(_)) => {
+                tracing::error!("the pairing relay stopped; the answer is lost");
             }
         }
     }
@@ -787,6 +861,14 @@ impl Application for Osd {
     }
 
     fn event(&mut self, _shell: &mut Shell, surface: SurfaceId, event: Event) {
+        if let Some((_, prompt)) = self.pairing.as_ref().filter(|(open, _)| *open == surface) {
+            if let Event::Clicked(id) = event {
+                if id == prompt.cancel || Some(id) == prompt.confirm {
+                    self.answer_pairing(prompt.id, Some(id) == prompt.confirm);
+                }
+            }
+            return;
+        }
         let Some((_, open)) = self.dialog.as_ref().filter(|(open, _)| *open == surface) else {
             return;
         };
@@ -802,7 +884,8 @@ impl Application for Osd {
         }
     }
 
-    /// Escape closes the dialog without a call (OD18, S5).
+    /// Escape closes the dialog without a call (OD18, S5), and answers the pairing prompt no
+    /// once the person gave it the keyboard (OD20).
     fn key(
         &mut self,
         _shell: &mut Shell,
@@ -810,8 +893,16 @@ impl Application for Osd {
         pressed: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
+        let pairing = self.pairing.as_ref().filter(|(open, _)| *open == surface);
+        if let (Key::Escape, Some((_, prompt))) = (pressed, pairing) {
+            self.answer_pairing(prompt.id, false);
+            return true;
+        }
         let escape = matches!(pressed, Key::Escape)
-            && self.dialog.as_ref().is_some_and(|(open, _)| *open == surface);
+            && self
+                .dialog
+                .as_ref()
+                .is_some_and(|(open, _)| *open == surface);
         if escape {
             self.answer(Answer::Cancel);
         }
@@ -828,9 +919,19 @@ impl Application for Osd {
         for input in inputs {
             match input {
                 Input::Identify(call) => calls.push(call),
-                // The dialog has the surface of its output, and the person's attention.
-                Input::View(_) if self.dialog.is_some() => {}
-                Input::Dialog(Some(view), announce) => self.show_dialog(shell, &view, announce),
+                // The dialog and the pairing prompt have the surface of their output, and the
+                // person's attention.
+                Input::View(_) if self.dialog.is_some() || self.pairing.is_some() => {}
+                Input::Dialog(Some(view), announce) => {
+                    // The end-of-session dialog takes the surface: the prompt is answered no.
+                    if let Some((surface, prompt)) = self.pairing.take() {
+                        self.answer_pairing(prompt.id, false);
+                        self.hide_now(shell, surface);
+                    }
+                    self.show_dialog(shell, &view, announce)
+                }
+                Input::Pairing(Some(view)) => self.show_pairing(shell, &view),
+                Input::Pairing(None) => self.close_pairing(shell),
                 Input::Dialog(None, _) => self.close_dialog(shell),
                 Input::View(View::Show(level)) => self.show(shell, level),
                 Input::View(View::Notice(notice)) => self.show_notice(shell, notice),
@@ -872,6 +973,10 @@ impl Application for Osd {
             // Its output left: the dialog is cancelled, so nothing acts unseen.
             self.dialog = None;
             self.answer(Answer::Cancel);
+        }
+        if let Some((_, prompt)) = self.pairing.take_if(|(open, _)| *open == surface) {
+            // Its output left: the prompt is answered no, so nothing pairs unseen.
+            self.answer_pairing(prompt.id, false);
         }
     }
 }
@@ -927,6 +1032,58 @@ fn dialog_options() -> LayerOptions {
     options.keyboard = KeyboardInteractivity::Exclusive;
     options.input_region = None;
     options
+}
+
+/// The pairing prompt's surface (OD20): centred on the output, on the overlay layer, with the
+/// pointer over all of it. It takes the keyboard only when the person gives it, by a press on
+/// it or the compositor's focus, never when it appears, so a stray keystroke cannot answer it.
+fn pairing_options() -> LayerOptions {
+    let mut options = dialog_options();
+    options.keyboard = KeyboardInteractivity::OnDemand;
+    options
+}
+
+/// The pairing prompt's widgets: the question, the digits or the code, what to check or do on
+/// the device, then Cancel and Pair. An `alert-dialog` named by its question (OD20), drawn as
+/// the dialogs of OD18.
+fn pairing_ui(appearance: &Appearance, view: &PairingView) -> (Ui, Prompt) {
+    let mut theme = theme(appearance);
+    theme.island_padding = DIALOG_PADDING;
+    let mut ui = Ui::new("", theme, i18n::is_rtl());
+    ui.root_role = RootRole::AlertDialog;
+    ui.title = view.question.clone();
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    ui.set_min_width(island, WIDTH);
+    ui.add(island, Kind::Label(view.question.clone()));
+    if let Some(code) = &view.code {
+        let label = ui.add(island, Kind::Label(code.clone()));
+        ui.set_text_style(
+            label,
+            TextStyle {
+                scale: sal::size::TITLE_3.scale,
+                weight: sal::size::TITLE_3.weight,
+                features: vec![*b"tnum"],
+            },
+        );
+    }
+    if let Some(note) = &view.note {
+        ui.add(island, Kind::Label(note.clone()));
+    }
+    let row = ui.add(island, Kind::Row);
+    let cancel = ui.add(row, Kind::Button(view.cancel.clone()));
+    let confirm = view
+        .confirm
+        .as_ref()
+        .map(|text| ui.add(row, Kind::Button(text.clone())));
+    ui.layout();
+    (
+        ui,
+        Prompt {
+            id: view.id,
+            cancel,
+            confirm,
+        },
+    )
 }
 
 /// The dialog's widgets: the question, the countdown or the inhibitors that stop it, then
@@ -1135,7 +1292,8 @@ mod tests {
     fn a_state_is_its_icon_and_label_at_least_300_px_wide_and_named_by_its_text() {
         let (core, _events) = tokio::sync::mpsc::channel(1);
         let (answers, _answered) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers);
+        let (paired, _pairing) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers, paired);
         let notice = Notice {
             topic: Topic::Airplane,
             icon: AIRPLANE_ICON,
@@ -1209,7 +1367,8 @@ mod tests {
     fn the_number_is_body_text_of_the_system_font_with_tabular_figures() {
         let (core, _events) = tokio::sync::mpsc::channel(1);
         let (answers, _answered) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers);
+        let (paired, _pairing) = tokio::sync::mpsc::channel(1);
+        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers, paired);
         osd.appearance = Appearance {
             font_size: 22.0,
             ..Appearance::default()

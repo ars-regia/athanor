@@ -10,10 +10,14 @@
 use std::time::Duration;
 
 use athanor_unit::text::{line, NAME_CHARS, SUMMARY_CHARS};
+use futures_util::StreamExt;
+use tokio::sync::watch;
 use tokio::time::timeout;
+use zbus::message::Type;
 use zbus::proxy::MethodFlags;
-use zbus::{Connection, Proxy};
+use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, Proxy};
 
+use crate::props::{self, Props, PROPERTIES};
 use crate::runtime::{Bus, Buses};
 
 const LOGIN1: &str = "org.freedesktop.login1";
@@ -77,6 +81,91 @@ pub async fn locked(buses: &Buses) -> zbus::Result<bool> {
         proxy.get_property::<bool>("LockedHint").await
     })
     .await
+}
+
+/// The longest wait between two attempts to follow `LockedHint`.
+const FOLLOW_RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// Follows the session's `LockedHint` from `handle`'s runtime, for as long as a receiver is
+/// left: `Some` of what logind says, and `None` while it cannot be read, which a reader takes as
+/// locked (`doc_lock_and_prompts.md` D41). After a failure it is followed again, after a wait
+/// that starts at a second and doubles to a minute.
+pub fn follow_locked(
+    handle: &tokio::runtime::Handle,
+    buses: Buses,
+) -> watch::Receiver<Option<bool>> {
+    let (tx, rx) = watch::channel(None);
+    handle.spawn(async move {
+        let mut delay = Duration::from_secs(1);
+        loop {
+            if let Err(err) = follow(&buses, &tx).await {
+                tracing::warn!(error = %err, retry_in = ?delay, "cannot follow the session's LockedHint; counted as locked");
+            }
+            tx.send_replace(None);
+            tokio::select! {
+                () = tokio::time::sleep(delay) => {}
+                () = tx.closed() => return,
+            }
+            delay = delay.saturating_mul(2).min(FOLLOW_RETRY_MAX);
+        }
+    });
+    rx
+}
+
+/// One run of [`follow_locked`]: logind emits a session's `PropertiesChanged` on the session's
+/// own path, never on the `auto` alias, so the path is asked first. Ends with every receiver,
+/// or with an error.
+async fn follow(buses: &Buses, tx: &watch::Sender<Option<bool>>) -> zbus::Result<()> {
+    let connection = system(buses).await?;
+    let manager = Proxy::new(&connection, LOGIN1, MANAGER_PATH, MANAGER).await?;
+    let path: OwnedObjectPath = within(TIMEOUT, manager.call("GetSession", &("auto",))).await?;
+    // Subscribed before the read, so no change falls between the two.
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(LOGIN1)
+        .path(path.as_ref())
+        .interface(PROPERTIES)
+        .member("PropertiesChanged")
+        .build()?;
+    let mut signals = MessageStream::for_match_rule(rule, &connection, None).await?;
+    // A logind that restarts, or leaves, sends no `PropertiesChanged` for it.
+    let mut owners = zbus::fdo::DBusProxy::new(&connection)
+        .await?
+        .receive_name_owner_changed_with_args(&[(0, LOGIN1)])
+        .await?;
+    let read = connection.call_method(
+        Some(LOGIN1),
+        path.as_ref(),
+        Some(PROPERTIES),
+        "Get",
+        &(SESSION, "LockedHint"),
+    );
+    let value: zbus::zvariant::OwnedVariant = within(TIMEOUT, read).await?.body().deserialize()?;
+    tx.send_replace(Some(bool::try_from(value)?));
+    loop {
+        tokio::select! {
+            message = signals.next() => match message {
+                Some(Ok(message)) => {
+                    if let Some(locked) = locked_change(&message) {
+                        tx.send_replace(Some(locked));
+                    }
+                }
+                Some(Err(err)) => return Err(err),
+                None => return Err(zbus::Error::Failure("logind's signals ended".into())),
+            },
+            _ = owners.next() => return Err(zbus::Error::Failure("logind's owner changed".into())),
+            () = tx.closed() => return Ok(()),
+        }
+    }
+}
+
+/// `LockedHint` in a session's `PropertiesChanged`, if the signal carries it.
+fn locked_change(message: &zbus::Message) -> Option<bool> {
+    let (interface, changed, _): (String, Props, Vec<String>) =
+        message.body().deserialize().ok()?;
+    (interface == SESSION)
+        .then(|| props::get_bool(&changed, "LockedHint"))
+        .flatten()
 }
 
 /// Every inhibitor logind holds, unfiltered: which ones a dialog lists is the dialog's rule.
@@ -243,7 +332,17 @@ mod tests {
                 .unwrap()
                 .push(format!("PowerOff({interactive})"));
         }
+
+        fn get_session(&self, id: String) -> zbus::fdo::Result<OwnedObjectPath> {
+            if id != "auto" {
+                return Err(zbus::fdo::Error::InvalidArgs(id));
+            }
+            Ok(OwnedObjectPath::try_from(REAL_SESSION).unwrap())
+        }
     }
+
+    /// The path `GetSession("auto")` answers.
+    const REAL_SESSION: &str = "/org/freedesktop/login1/session/_31";
 
     struct FakeSession {
         locked: bool,
@@ -255,6 +354,52 @@ mod tests {
         fn locked_hint(&self) -> bool {
             self.locked
         }
+    }
+
+    async fn wait(locked: &mut watch::Receiver<Option<bool>>, want: Option<bool>) -> Option<bool> {
+        *tokio::time::timeout(crate::testbus::WAIT, locked.wait_for(|now| *now == want))
+            .await
+            .expect("the lock state in time")
+            .expect("followed")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_lock_is_followed_and_unknown_while_logind_is_away() {
+        let bus = TestBus::start();
+        let buses = Buses::with(bus.client().await);
+        let mut locked = follow_locked(&tokio::runtime::Handle::current(), buses);
+        assert_eq!(*locked.borrow(), None, "no logind: counted as locked");
+        let logind = bus
+            .builder()
+            .serve_at(
+                MANAGER_PATH,
+                FakeManager {
+                    calls: Arc::default(),
+                },
+            )
+            .serve_at(REAL_SESSION, FakeSession { locked: false })
+            .name(LOGIN1)
+            .build()
+            .await
+            .expect("logind");
+        // The first retry comes a second after the failure.
+        assert_eq!(wait(&mut locked, Some(false)).await, Some(false));
+        let session = logind
+            .object_server()
+            .interface::<_, FakeSession>(REAL_SESSION)
+            .await
+            .expect("session");
+        session.get_mut().await.locked = true;
+        session
+            .get()
+            .await
+            .locked_hint_changed(session.signal_emitter())
+            .await
+            .expect("emitted");
+        assert_eq!(wait(&mut locked, Some(true)).await, Some(true));
+        drop(session);
+        logind.close().await.expect("logind leaves");
+        assert_eq!(wait(&mut locked, None).await, None, "logind gone: counted as locked");
     }
 
     struct FakeSystemd {

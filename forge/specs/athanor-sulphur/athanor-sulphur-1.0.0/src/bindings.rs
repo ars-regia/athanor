@@ -333,6 +333,13 @@ pub(crate) fn protected(mods: u8, syms: &[Keysym]) -> bool {
         })
 }
 
+/// The action of the key `handle` pressed with `modifiers` in the greeter's mode, which binds
+/// only the switches to a text console (doc_own_stack.md OS21): every other key, Super and
+/// the session's keys included, reaches the greeter.
+pub(crate) fn find_in_greeter(modifiers: &ModifiersState, handle: &KeysymHandle<'_>) -> Option<Action> {
+    terminal_switch(mask(modifiers), handle.modified_sym())
+}
+
 /// Ctrl+Alt+F1 to F12, which the keymap turns into XF86Switch_VT_1 to 12; a switch the keymap
 /// sends without Ctrl and Alt held switches nothing.
 fn terminal_switch(mods: u8, modified: Keysym) -> Option<Action> {

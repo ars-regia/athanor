@@ -127,6 +127,9 @@ struct Out {
     row: Option<Row>,
     /// The output's connector, whose active workspace the tiling switch changes.
     connector: Option<String>,
+    /// The bar's line across the output, whose centre anchors the pairing prompt when the
+    /// Bluetooth module is not drawn (BR3); `None` until the surface is first drawn.
+    line: Option<WidgetId>,
 }
 
 impl Out {
@@ -499,13 +502,14 @@ impl Bar {
         let preset = self.layout.preset();
         let mut ui = Ui::new(&tr("Bar"), self.look.bar.clone(), self.rtl);
         let connector = info.name.clone();
+        let line = ui.add(Ui::ROOT, athanor_sal::Kind::CenterBox);
         let mut out = Out {
             info,
             acts: Vec::new(),
             row: None,
             connector,
+            line: Some(line),
         };
-        let line = ui.add(Ui::ROOT, athanor_sal::Kind::CenterBox);
         let groups = order::groups(preset);
         let top = self.layout.panel() == PanelEdge::Top;
         for modules in [&groups.start, &groups.centre, &groups.end] {
@@ -580,7 +584,8 @@ impl Bar {
     }
 
     /// Opens the `kept` popover again from its button on the rebuilt surface, without telling
-    /// the module it closed; it closes, and the module is told, when the button is gone.
+    /// the module it closed; it closes, and the module is told, when the button is gone, but
+    /// for the Bluetooth popover, which moves to the centre of the bar ([`Bar::anchor`]).
     fn reopen_kept(&mut self, shell: &mut Shell, kept: Option<(SurfaceId, Module)>) {
         if let Some((surface, module)) = kept {
             match self.anchor(shell, surface, module) {
@@ -754,9 +759,13 @@ impl Bar {
     }
 
     /// The widget `module`'s popover opens from on `surface`: the one the module names, else
-    /// its button.
+    /// its button. The Bluetooth popover, which draws athanor-sessiond's pairing prompts, opens
+    /// from the centre of the bar when its button is not drawn (BR1, BR3).
     fn anchor(&self, shell: &Shell, surface: SurfaceId, module: Module) -> Option<WidgetId> {
-        let button = self.outs.get(&surface)?.button(Act::Popover(module))?;
+        let out = self.outs.get(&surface)?;
+        let Some(button) = out.button(Act::Popover(module)) else {
+            return out.line.filter(|_| module == Module::Bluetooth);
+        };
         let (_, drawn) = self.modules.iter().find(|(m, _)| *m == module)?;
         drawn.anchor(shell.ui(surface)?, button).or(Some(button))
     }
@@ -1137,6 +1146,7 @@ impl Application for Bar {
                     acts: Vec::new(),
                     row: None,
                     connector: output.name.clone(),
+                    line: None,
                 },
             );
         }

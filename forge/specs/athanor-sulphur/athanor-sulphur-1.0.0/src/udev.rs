@@ -413,10 +413,12 @@ fn backend_event(event: LibinputEvent) -> Option<InputEvent<LibinputInputBackend
     })
 }
 
-/// Starts the DRM backend in a new session of the seat, on the seat's primary GPU.
+/// Starts the DRM backend in a new session of the seat, on the seat's primary GPU, with the
+/// session's parts `plan` names.
 pub fn start(
     event_loop: &mut EventLoop<'static, State>,
     display: Display<State>,
+    plan: &[crate::Part],
 ) -> Result<State, Error> {
     let (mut session, notifier) = LibSeatSession::new()?;
     let seat = session.seat();
@@ -493,9 +495,16 @@ pub fn start(
     if !pass {
         state.no_filter_pass();
     }
-    state.session_calls = crate::session_calls::start(state.lock_epoch.clone());
-    state.keyboard_monitor.events = crate::keyboard_monitor::start(&event_loop.handle());
-    crate::eis::start(&event_loop.handle());
+    // None of them in the greeter's mode (doc_own_stack.md OS21).
+    if plan.contains(&crate::Part::SessionCalls) {
+        state.session_calls = crate::session_calls::start(state.lock_epoch.clone());
+    }
+    if plan.contains(&crate::Part::KeyboardMonitor) {
+        state.keyboard_monitor.events = crate::keyboard_monitor::start(&event_loop.handle());
+    }
+    if plan.contains(&crate::Part::Eis) {
+        crate::eis::start(&event_loop.handle());
+    }
     tracing::info!(gpu = %path.display(), %render_node, %seat, nvidia, "drawing on the GPU through KMS");
 
     crate::wl_drm::global(&dh, render_node, &dmabuf_formats);

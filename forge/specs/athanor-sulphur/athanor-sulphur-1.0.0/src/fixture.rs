@@ -1486,9 +1486,13 @@ const BAR_FILE: FileId = FileId { dev: 1, ino: 1 };
 /// The control center's executable file, as the compositor sees it.
 const CONTROL_CENTER_FILE: FileId = FileId { dev: 1, ino: 3 };
 
+/// The greeter's executable file, as the compositor sees it (`fixture/greeter.rs`).
+const GREETER_FILE: FileId = FileId { dev: 1, ino: 5 };
+
 /// The process at the other end of the fixture's sockets, which is the test's own, as whatever
 /// executable, file and cgroup the test sets: the pidfd is read as the compositor reads it. The
-/// compositor's file system holds the bar's and the control center's executables only.
+/// compositor's file system holds the bar's, the control center's and the greeter's executables
+/// only.
 struct Fake(
     Arc<Mutex<(&'static str, &'static str)>>,
     Arc<Mutex<FileId>>,
@@ -1515,6 +1519,8 @@ impl Process for Fake {
             Ok(BAR_FILE)
         } else if path == Path::new(CONTROL_CENTER.0) {
             Ok(CONTROL_CENTER_FILE)
+        } else if path == Path::new(crate::greeter_mode::GREETER) {
+            Ok(GREETER_FILE)
         } else {
             Err(std::io::ErrorKind::NotFound.into())
         }
@@ -6216,6 +6222,10 @@ mod marks;
 #[cfg(test)]
 mod reveal;
 
+// OS21 and decision 41: the greeter's mode, its admission, its globals and its keys.
+#[cfg(test)]
+mod greeter;
+
 // OS12: `xdg_toplevel.set_fullscreen`.
 #[cfg(test)]
 mod full_screen;
@@ -9503,6 +9513,14 @@ fn lock_session(run: &mut Running) -> (Local, ext_session_lock_v1::ExtSessionLoc
 fn lock_session_with_surface(
     run: &mut Running,
 ) -> (Local, ext_session_lock_v1::ExtSessionLockV1, wl_surface::WlSurface) {
+    lock_session_in(run, [0, 0, 0, 255])
+}
+
+/// `lock_session_with_surface`, its lock surface filled with `colour`'s bytes.
+fn lock_session_in(
+    run: &mut Running,
+    colour: [u8; 4],
+) -> (Local, ext_session_lock_v1::ExtSessionLockV1, wl_surface::WlSurface) {
     let focus = |state: &State| state.seat.get_keyboard().and_then(|k| k.current_focus());
     let mut locker = Local::connect(run, None);
     let compositor: wl_compositor::WlCompositor = locker.bind(4);
@@ -9520,7 +9538,7 @@ fn lock_session_with_surface(
     });
     let (serial, width, height) = locker.client.lock_configure.expect("a configure");
     lock_surface.ack_configure(serial);
-    let (buffer, _) = locker.buffer(&shm, width as i32, height as i32, [0, 0, 0, 255]);
+    let (buffer, _) = locker.buffer(&shm, width as i32, height as i32, colour);
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     let id = locker.id.clone().expect("a client the fixture inserted");

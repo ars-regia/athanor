@@ -4,7 +4,7 @@
 //! The layout document of stage 1 and its loading, for the bar, the dock and the chooser.
 //! It knows no toolkit.
 
-pub mod atomic;
+pub use athanor_unit::atomic;
 pub mod control_center;
 pub mod document;
 pub mod favorites;

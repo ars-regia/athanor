@@ -122,6 +122,9 @@ impl State {
         let filtered =
             keyboard.input_intercept(source, self, code, key_state, |state, modifiers, handle| {
                 let found = match key_state {
+                    KeyState::Pressed if state.greeter.is_some() => {
+                        bindings::find_in_greeter(modifiers, &handle)
+                    }
                     // The tiling keys are bound on a tiled workspace only (OS13).
                     KeyState::Pressed => bindings::find(
                         modifiers,
@@ -159,6 +162,7 @@ impl State {
                         if source == KeyboardSource::Physical {
                             state.super_tap = (state.super_tap.is_none()
                                 && state.lock.is_none()
+                                && state.greeter.is_none()
                                 && !inhibited
                                 && bindings::arms_super(modifiers, &handle))
                             .then_some(code);

@@ -26,7 +26,8 @@ pub struct Hints {
     /// The `resident` boolean; `false` when absent or not a `b`.
     pub resident: bool,
     /// The `desktop-entry` string, kept only when it is 1 to 255 ASCII letters, digits, `-`,
-    /// `_` or `.`, and does not start with `.`. Declared by the sender: never proof of who
+    /// `_` or `.`, not starting with `.` and with no `..`
+    /// (`athanor_layout::favorites::is_desktop_id_stem`). Declared by the sender: never proof of who
     /// sent the notification.
     pub desktop_entry: Option<String>,
     /// From `image-data`, else `image_data` (1.1), else `icon_data` (1.0).
@@ -73,7 +74,7 @@ impl<'de> Visitor<'de> for HintsVisitor {
                     hints.desktop_entry = map
                         .next_value::<Hint<&str>>()?
                         .0
-                        .filter(|id| is_desktop_id(id))
+                        .filter(|id| athanor_layout::favorites::is_desktop_id_stem(id))
                         .map(str::to_owned);
                 }
                 "image-data" | "image_data" | "icon_data" => {
@@ -177,18 +178,6 @@ impl<'de, T: Deserialize<'de> + Type> Visitor<'de> for HintVisitor<T> {
     }
 }
 
-/// Whether `id` may be a desktop file id such as `org.gnome.Nautilus`: 1 to 255 ASCII letters,
-/// digits, `-`, `_` or `.`, not starting with `.`. A trailing `.desktop` is not refused or
-/// stripped.
-fn is_desktop_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 255
-        && !id.starts_with('.')
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +221,15 @@ mod tests {
             ("desktop-entry", Variant::from("../evil")),
         ]));
         assert_eq!(hints, Hints::default());
+    }
+
+    #[test]
+    fn a_desktop_entry_that_is_not_a_desktop_id_is_dropped() {
+        let long = "a".repeat(256);
+        for bad in [".", "..", ".hidden", "a b", "caf\u{e9}", "", long.as_str()] {
+            let hints = decode(HashMap::from([("desktop-entry", Variant::from(bad))]));
+            assert_eq!(hints.desktop_entry, None, "{bad:?}");
+        }
     }
 
     #[test]

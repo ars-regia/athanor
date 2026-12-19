@@ -6,6 +6,7 @@
 //! and, with the `watchdog` feature, ping the manager's watchdog after a roundtrip on the bus.
 
 pub mod app_id;
+pub mod atomic;
 #[cfg(feature = "bus-caller")]
 pub mod bus_caller;
 pub mod crash_loop;

@@ -286,6 +286,7 @@ msgid "mouse;touchpad;trackpad;pointer;scrolling;tap;click;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:137
+#: src/pages/appearance.rs:108
 msgid "Appearance"
 msgstr ""
 
@@ -294,6 +295,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
+#: src/pages/wallpaper.rs:169 src/pages/wallpaper.rs:178
 msgid "Wallpaper"
 msgstr ""
 
@@ -302,6 +304,7 @@ msgid "wallpaper;background;picture;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:139
+#: src/pages/desktop.rs:201
 msgid "Desktop"
 msgstr ""
 
@@ -588,7 +591,7 @@ msgstr ""
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr ""
 
-#: src/pages/accessibility.rs:85
+#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr ""
 
@@ -715,6 +718,142 @@ msgstr ""
 msgid "Repeat rate"
 msgstr ""
 
+#: src/pages/appearance.rs:67
+msgid "Blue"
+msgstr ""
+
+#: src/pages/appearance.rs:68
+msgid "Teal"
+msgstr ""
+
+#: src/pages/appearance.rs:69
+msgid "Green"
+msgstr ""
+
+#: src/pages/appearance.rs:70
+msgid "Yellow"
+msgstr ""
+
+#: src/pages/appearance.rs:71
+msgid "Orange"
+msgstr ""
+
+#: src/pages/appearance.rs:72
+msgid "Red"
+msgstr ""
+
+#: src/pages/appearance.rs:73
+msgid "Pink"
+msgstr ""
+
+#: src/pages/appearance.rs:74
+msgid "Purple"
+msgstr ""
+
+#: src/pages/appearance.rs:75
+msgid "Slate"
+msgstr ""
+
+#: src/pages/appearance.rs:113
+msgid "Dark"
+msgstr ""
+
+#: src/pages/appearance.rs:113
+msgid "Light"
+msgstr ""
+
+#: src/pages/appearance.rs:117
+msgid "Colour scheme"
+msgstr ""
+
+#: src/pages/appearance.rs:131
+msgid "Stronger colours and outlines"
+msgstr ""
+
+#: src/pages/appearance.rs:135
+msgid "Accent colour"
+msgstr ""
+
+#: src/pages/desktop.rs:94
+msgid "Bar"
+msgstr ""
+
+#: src/pages/desktop.rs:94
+msgid "Essential"
+msgstr ""
+
+#: src/pages/desktop.rs:94
+msgid "Island"
+msgstr ""
+
+#: src/pages/desktop.rs:95
+msgid "Bottom"
+msgstr ""
+
+#: src/pages/desktop.rs:95
+msgid "Top"
+msgstr ""
+
+#: src/pages/desktop.rs:96
+msgid "Auto-hide"
+msgstr ""
+
+#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+msgid "None"
+msgstr ""
+
+#: src/pages/desktop.rs:96
+msgid "Visible"
+msgstr ""
+
+#: src/pages/desktop.rs:100
+msgid "Style"
+msgstr ""
+
+#: src/pages/desktop.rs:106
+msgid "Panel"
+msgstr ""
+
+#: src/pages/desktop.rs:114
+msgid "Dock"
+msgstr ""
+
+#: src/pages/desktop.rs:128 src/pages/desktop.rs:156
+msgid "Set by your administrator."
+msgstr ""
+
+#: src/pages/desktop.rs:151
+msgid "there is no configuration directory"
+msgstr ""
+
+#: src/pages/desktop.rs:161
+msgid "the layout file was written by a newer version of Athanor"
+msgstr ""
+
+#: src/pages/desktop.rs:209
+msgid "Layout"
+msgstr ""
+
+#: src/pages/desktop.rs:215
+msgid "Behaviour"
+msgstr ""
+
+#: src/pages/desktop.rs:226
+msgid "Highlight the active window"
+msgstr ""
+
+#: src/pages/desktop.rs:227
+msgid "Draw an outline round the window you are working in"
+msgstr ""
+
+#: src/pages/desktop.rs:238
+msgid "Hot corner"
+msgstr ""
+
+#: src/pages/desktop.rs:239
+msgid "Open the overview from the top corner of the screen"
+msgstr ""
+
 #: src/pages/keyboard.rs:239
 msgid "Layouts"
 msgstr ""
@@ -739,10 +878,6 @@ msgstr ""
 
 #: src/pages/keyboard.rs:287
 msgid "Add a layout"
-msgstr ""
-
-#: src/pages/keyboard.rs:304
-msgid "None"
 msgstr ""
 
 #: src/pages/keyboard.rs:305
@@ -842,7 +977,7 @@ msgstr ""
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:97
+#: src/pages/mod.rs:100
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1014,6 +1149,10 @@ msgstr ""
 #: src/pages/mouse.rs:337
 #, rust-format
 msgid "The input settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/wallpaper.rs:131
+msgid "Hearth"
 msgstr ""
 
 #: src/window.rs:87 src/window.rs:373

@@ -1,0 +1,3 @@
+# doc_launcher.md, LA12: the launcher is resident from login. A user opts out with
+# `systemctl --user mask athanor-launcher.service`.
+enable athanor-launcher.service

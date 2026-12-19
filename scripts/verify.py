@@ -3298,10 +3298,12 @@ def check_css():
 ALLOW_LIST = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients"
 GLOBALS_FILE = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/globals"
 LAYER_SHELL = "zwlr_layer_shell_v1"
-# Outside the list until it moves (doc_session.md revision 3, SN12; doc_own_stack.md section 6,
-# step 5): the greeter runs on cosmic-comp in greetd's own session, not under this compositor.
-# A line for it, or no spec installing it, ends the exemption with a failure.
+# Outside the list (doc_own_stack.md OS21 and decision 41): the greeter is granted the top layers
+# by the compositor's greeter mode, as its executable in greetd's own logind session scope, with no
+# line. A line for it, or no spec installing it, ends the exemption with a failure, and so does a
+# greeter mode that admits another executable (GREETER_MODE's constant GREETER).
 OUTSIDE_THE_LIST = {"/usr/bin/athanor-greeter-ui"}
+GREETER_MODE = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/greeter_mode.rs"
 # Upstream clients with a line (doc_session.md revision 4, SN12 and SN15): no spec under
 # forge/specs installs them and no crate of the tree builds them, so neither the executable nor
 # its interfaces can be derived here; their interfaces come from SN12's derivation run. Each
@@ -3777,8 +3779,8 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
         asks = ([f"the top or overlay layer ({layer})"] if layer else []) + \
             [f"{n} ({at})" for n, at in sorted(names.items())]
         if executable in outside and executable not in lines:
-            notes.append(f"{executable}: asks for {', '.join(asks)}, outside the list until it moves "
-                         "(doc_session.md SN12)")
+            notes.append(f"{executable}: asks for {', '.join(asks)}, outside the list: the greeter's mode "
+                         "grants it with no line (doc_own_stack.md decision 41)")
         elif executable not in lines:
             problems.append(f"{executable}: asks for {', '.join(asks)} and {ALLOW_LIST} has no line for it")
         else:
@@ -3821,6 +3823,12 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
         if executable not in installed:
             problems.append(f"{executable} is outside the list and installed by no spec under forge/specs: "
                             "remove it from OUTSIDE_THE_LIST")
+    if (root / GREETER_MODE).is_file():
+        admitted = re.findall(r'^pub const GREETER: &str = "([^"]*)";$', read(root / GREETER_MODE), re.M)
+        if len(admitted) != 1 or {admitted[0]} != set(outside):
+            problems.append(f"{GREETER_MODE}: the greeter's mode admits {admitted or 'no executable'} and "
+                            f"OUTSIDE_THE_LIST exempts {sorted(outside)}: both name the one executable "
+                            "(doc_own_stack.md decision 41)")
     return problems
 
 
@@ -5733,8 +5741,8 @@ SESSION_UNITS = {
     "athanor-lock.service": ("guard", True, "preset"),
     "athanor-polkit-agent.service": ("guard", True, "preset"),
     "athanor-wallpaper.service": ("surface", True, "preset"),
-    "athanor-launcher.service": ("surface", True, "activated"),
-    "athanor-library.service": ("surface", True, "activated"),
+    "athanor-launcher.service": ("surface", True, "preset"),
+    "athanor-library.service": ("surface", True, "preset"),
     "athanor-control-center.service": ("surface", True, "activated"),
     "athanor-settings.service": ("surface", True, "activated"),
     # Started with the session, where it holds the power key's inhibitor (doc_osd.md OD1, OD15,
@@ -5817,10 +5825,6 @@ SESSION_EXEMPT = {
         "SN13 step 1 does not list it",
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("athanor-launcher.service", ACTIVATED_INSTALL):
-        "enabled by hand until the switch (doc_launcher.md, LA12)",
-    ("athanor-library.service", ACTIVATED_INSTALL):
-        "enabled by hand until the switch (doc_launcher.md, LA12)",
     ("athanor-control-center.service", ACTIVATED_INSTALL):
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
     ("athanor-settings.service", f"RestartSec=200ms, {SURFACE_WANTS} 0.1"):
