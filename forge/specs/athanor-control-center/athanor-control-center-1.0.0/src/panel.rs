@@ -25,6 +25,7 @@ use crate::airplane::Rfkill;
 use crate::i18n::{tr, tr_with};
 use crate::icons::Icons;
 use crate::media::Media;
+use crate::night_light;
 
 /// The width of the panel, as GTK's `width-request` on it (CC4).
 pub const WIDTH: f32 = 360.0;
@@ -46,15 +47,17 @@ enum TileKind {
     Bluetooth,
     Airplane,
     Dark,
+    NightLight,
     Profile,
 }
 
 impl TileKind {
-    const ALL: [TileKind; 5] = [
+    const ALL: [TileKind; 6] = [
         TileKind::Wifi,
         TileKind::Bluetooth,
         TileKind::Airplane,
         TileKind::Dark,
+        TileKind::NightLight,
         TileKind::Profile,
     ];
 
@@ -64,6 +67,7 @@ impl TileKind {
             TileKind::Bluetooth => tr("Bluetooth"),
             TileKind::Airplane => tr("Airplane mode"),
             TileKind::Dark => tr("Dark mode"),
+            TileKind::NightLight => tr("Night light"),
             TileKind::Profile => tr("Power mode"),
         }
     }
@@ -74,7 +78,7 @@ impl TileKind {
             TileKind::Wifi => Some(Page::Network),
             TileKind::Bluetooth => Some(Page::Bluetooth),
             TileKind::Profile => Some(Page::Battery),
-            TileKind::Airplane | TileKind::Dark => None,
+            TileKind::Airplane | TileKind::Dark | TileKind::NightLight => None,
         }
     }
 }
@@ -141,6 +145,10 @@ pub struct Panel {
     rfkill: Option<Rc<Rfkill>>,
     /// Whether the theme is dark, as the compositor keeps it.
     dark: bool,
+    /// The night light tile, absent outside the own compositor and without its schema.
+    night_light: Option<night_light::Tile>,
+    /// What the tile showed at the last drawing: a tick compares it with the clock.
+    night_light_on: Cell<bool>,
     view: View,
     ids: Option<Ids>,
     /// The tiles the panel's view was built with.
@@ -197,6 +205,7 @@ fn tile_icon(kind: TileKind) -> &'static str {
         TileKind::Bluetooth => "bluetooth-symbolic",
         TileKind::Airplane => "airplane-mode-symbolic",
         TileKind::Dark => "weather-clear-night-symbolic",
+        TileKind::NightLight => "night-light-symbolic",
         TileKind::Profile => "power-profile-balanced-symbolic",
     }
 }
@@ -236,7 +245,12 @@ fn send<T>(tx: Option<&tokio::sync::mpsc::UnboundedSender<T>>, command: T) {
 impl Panel {
     /// `services` is `None` without the runtime of the models; the tiles that need one are then
     /// absent. `rfkill` is `None` where there is no `/dev/rfkill`.
-    pub fn new(services: Option<Services>, rfkill: Option<Rc<Rfkill>>, dark: bool) -> Panel {
+    pub fn new(
+        services: Option<Services>,
+        rfkill: Option<Rc<Rfkill>>,
+        dark: bool,
+        own_compositor: bool,
+    ) -> Panel {
         let states: Rc<RefCell<States>> = Rc::default();
         let changed = Rc::new(Cell::new(true));
         if let Some(services) = &services {
@@ -262,12 +276,17 @@ impl Panel {
             let changed = changed.clone();
             device.watch(move || changed.set(true));
         }
+        let night_light = own_compositor
+            .then(|| night_light::Tile::open(changed.clone()))
+            .flatten();
         Panel {
             services,
             states,
             changed,
             rfkill,
             dark,
+            night_light,
+            night_light_on: Cell::new(false),
             view: View::Panel,
             ids: None,
             built: Vec::new(),
@@ -328,6 +347,7 @@ impl Panel {
                 TileKind::Bluetooth => here.bluetooth,
                 TileKind::Airplane => self.rfkill.is_some(),
                 TileKind::Dark => true,
+                TileKind::NightLight => self.night_light.is_some(),
                 TileKind::Profile => here.power_profile,
             })
             .collect()
@@ -574,6 +594,12 @@ impl Panel {
 
     /// Draws the position of the track that plays; the surface calls it every second.
     pub fn tick(&self, ui: &mut Ui) {
+        // The schedule's edge and the end of a turn come with the clock, with no key changing.
+        if let Some(tile) = &self.night_light {
+            if tile.on() != self.night_light_on.get() {
+                self.changed.set(true);
+            }
+        }
         if self.view == View::Panel && self.media.ticking(ui) {
             self.media.tick(ui);
         }
@@ -616,6 +642,11 @@ impl Panel {
                     (on, on_off(on), tile_icon(kind))
                 }
                 TileKind::Dark => (self.dark, on_off(self.dark), tile_icon(kind)),
+                TileKind::NightLight => {
+                    let on = self.night_light.as_ref().is_some_and(night_light::Tile::on);
+                    self.night_light_on.set(on);
+                    (on, on_off(on), tile_icon(kind))
+                }
                 TileKind::Profile => {
                     let Some(profiles) = &states.battery.profiles else {
                         continue;
@@ -793,6 +824,13 @@ impl Panel {
                 self.changed.set(true);
             }
             TileKind::Dark => return Action::SetDark(on),
+            TileKind::NightLight => {
+                if let Some(Err(err)) = self.night_light.as_ref().map(night_light::Tile::press) {
+                    tracing::warn!(error = %err, "night light was not turned over");
+                }
+                // The tile follows the keys, not the press: after a refused write it stays.
+                self.changed.set(true);
+            }
             TileKind::Profile => {
                 let next = self
                     .states
