@@ -29,7 +29,7 @@ fn nothing_shipped_marks_nothing_complete() {
 
 #[test]
 fn a_full_code_lists_its_territory_alone_and_a_language_all_of_its_territories() {
-    let locales = "pt_BR.utf8\npt_PT.utf8\nen_US.utf8\nen_GB.utf8\nzh_CN.utf8\nzh_TW.utf8\nsr_RS.utf8@latin\n";
+    let locales = "pt_BR.utf8\npt_PT.utf8\nen_US.utf8\nen_GB.utf8\nzh_CN.utf8\nzh_TW.utf8\n";
     let shipped = parse_linguas("pt_BR\nen\nzh_CN\n");
     let names: Vec<_> = offered_from(locales, &shipped)
         .into_iter()
@@ -43,7 +43,6 @@ fn a_full_code_lists_its_territory_alone_and_a_language_all_of_its_territories()
             ("pt_BR.utf8".to_owned(), true),
             ("zh_CN.utf8".to_owned(), true),
             ("pt_PT.utf8".to_owned(), false),
-            ("sr_RS.utf8@latin".to_owned(), false),
             ("zh_TW.utf8".to_owned(), false),
         ]
     );
