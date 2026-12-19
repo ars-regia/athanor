@@ -3814,8 +3814,10 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
     if SETTINGS_CLIENT not in upstream and launch.is_file() and "fn keeps_main_socket" in read(launch):
         problems.append(f"{launch.relative_to(root)}: keeps_main_socket outlives {SETTINGS_CLIENT}: "
                         "remove it (doc_settings.md SE23)")
-    if SETTINGS in lines and (root / SETTINGS_ACTIVATION).is_file():
-        activated = re.findall(r"^SystemdService=(\S+)$", read(root / SETTINGS_ACTIVATION), re.M)
+    if SETTINGS in lines:
+        # Without the activation file no unit is named, and the line fails: never a silent pass.
+        activation = root / SETTINGS_ACTIVATION
+        activated = re.findall(r"^SystemdService=(\S+)$", read(activation), re.M) if activation.is_file() else []
         for line in lines[SETTINGS]:
             if [line[0]] != activated:
                 problems.append(f"{ALLOW_LIST}: the line of {SETTINGS} is for {line[0]} and {SETTINGS_ACTIVATION} "

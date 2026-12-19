@@ -899,6 +899,13 @@ class AllowList(unittest.TestCase):
         self.assertEqual(len(out), 1, out)
         self.assertIn("would match no Settings", out[0])
 
+    def test_a_settings_line_without_its_activation_file_fails(self):
+        self.settings("/usr/bin/athanor-settings athanor-settings.service zwlr_output_manager_v1\n")
+        (self.root / verify.SETTINGS_ACTIVATION).unlink()
+        out = self.problems()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("starts no unit", out[0])
+
     def test_the_output_manager_counts_only_for_a_target_that_connects_it(self):
         self.client()
         dep = '[dependencies]\nathanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client" }\n'
