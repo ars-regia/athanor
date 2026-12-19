@@ -277,13 +277,13 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 **OV17. Retiring cosmic-workspaces.** In one change at the switch (OV19, step 5):
 
-- remove `cosmic-workspaces` from `forge/config/packages.json#upstream_desktop`;
+- remove `cosmic-workspaces` from the `upstream_desktop` list of `forge/config/packages.json`;
 - point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs#Opener`, `#show_call`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
 - set the `WorkspaceOverview` entry of the `system_actions` file under `/usr/share/athanor/cosmic-defaults` (LN9's bullet "The `system_actions` file", the single owner by the ruling of 2026-10-05) to a `gdbus call` of `os.athanor.Overview1.Toggle`, written as LA8 writes the launcher's;
 - update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
 - enable `athanor-overview.service` by preset.
 
-The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the last step, the preset that enables `athanor-overview.service`, comes before the switch, in the change that builds the workspace indicator (OV12) and the hot corner (OV14), which act before any call and so need the process started with the session; the unit stays D-Bus-activated as well (OV2). The switch's change keeps the other steps.
+The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the last step, the preset that enables `athanor-overview.service`, comes before the switch, in the change that builds the workspace indicator (OV12) and the hot corner (OV14), which act before any call and so need the process started with the session; the unit stays D-Bus-activated as well (OV2). The switch's change keeps the other steps. *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the first step names the list without a symbol citation, since the change it orders leaves the list without the name; the third step is not taken while the overview runs under athanor-sulphur only, and COSMIC's stock Super+W command is kept out of the import (`os13-bindings.toml`, `[cosmic]`) until the fallback session leaves (#1602).
 
 **OV18. Tests.**
 
