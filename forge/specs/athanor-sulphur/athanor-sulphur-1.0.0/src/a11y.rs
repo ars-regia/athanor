@@ -5,6 +5,9 @@
 //! aids' requests and events are served here, and the aids themselves are `aids.rs` (AX11).
 //! Version 2 adds `set_reduced_motion`, which the bar sends from GNOME's `enable-animations`
 //! (AX9): it sets the bell's reduced-motion state, in memory only, false until a bar sends it.
+//! Version 3 adds night light's colour temperature (decision 37), which the bar sends from
+//! `org.athanor.desktop.night-light` and its schedule: a factor on each channel before the
+//! filter, drawn by the same pass, kept in memory only, 6500 K until a bar sends one.
 //!
 //! The magnifier scales each output's frame about a focal point, which follows the pointer as
 //! `accessibility_zoom`'s `view_moves` says, and the colour filter is one pass over the frame
@@ -19,6 +22,7 @@ use protocol::athanor_a11y_manager_v1::{
     self, ActiveState, Aid as WireAid, AthanorA11yManagerV1, Error, Filter, Modifier,
 };
 use smithay::desktop::{layer_map_for_output, WindowSurfaceType};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -26,6 +30,7 @@ use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New, R
 use smithay::utils::{IsAlive, Logical, Physical, Point, Rectangle, Size};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// The server side of the description, laid out as `wayland-protocols` lays out its own.
 #[allow(
@@ -93,6 +98,78 @@ pub struct A11y {
     pub filter_path: Option<PathBuf>,
     /// Every bound manager, which the keyboard aids' events also reach.
     pub(crate) managers: Vec<AthanorA11yManagerV1>,
+    /// Night light's colour temperature.
+    pub(crate) night: Night,
+    /// A timer redraws the outputs while the temperature moves.
+    night_ticking: bool,
+}
+
+/// Night light off: the image unchanged (decision 37).
+pub const NEUTRAL: u32 = 6500;
+/// The warmest temperature a manager may set.
+pub const WARMEST: u32 = 2500;
+/// How long a change of the temperature takes to draw, unless motion is reduced.
+const RAMP: Duration = Duration::from_secs(1);
+/// How often the outputs are redrawn while it moves.
+const RAMP_FRAME: Duration = Duration::from_millis(16);
+
+/// Night light's colour temperature, in kelvin: the one last set, and what is drawn on the way
+/// to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Night {
+    /// What a manager set last, and is told.
+    pub(crate) kelvin: u32,
+    /// What was drawn when it was set, and when: what is drawn moves from it to `kelvin` over
+    /// `RAMP`. None once there, or when the change was drawn at once.
+    pub(crate) ramp: Option<(f32, Instant)>,
+}
+
+impl Default for Night {
+    fn default() -> Self {
+        Self {
+            kelvin: NEUTRAL,
+            ramp: None,
+        }
+    }
+}
+
+impl Night {
+    /// The temperature drawn at `now`.
+    pub(crate) fn shown(&self, now: Instant) -> f32 {
+        let to = self.kelvin as f32;
+        match self.ramp {
+            Some((from, since)) => {
+                let done = now.saturating_duration_since(since).as_secs_f32() / RAMP.as_secs_f32();
+                from + (to - from) * done.min(1.0)
+            }
+            None => to,
+        }
+    }
+
+    /// Whether what is drawn at `now` is `kelvin`.
+    fn settled(&self, now: Instant) -> bool {
+        self.ramp
+            .is_none_or(|(_, since)| now.saturating_duration_since(since) >= RAMP)
+    }
+}
+
+/// The factor on each channel that draws white as a black body at `kelvin` looks next to one at
+/// 6500 K, in the encoded values a gamma ramp also scales: Tanner Helland's fit of the black body's
+/// colours, divided by its value at 6500 K, where red stays whole. Clamped to 2500 to 6500 K.
+pub fn warmth(kelvin: f32) -> [f32; 3] {
+    let fit = |kelvin: f32| {
+        let t = kelvin / 100.0;
+        let green = 99.470_8 * t.ln() - 161.119_57;
+        let blue = 138.517_73 * (t - 10.0).ln() - 305.044_8;
+        (green, blue)
+    };
+    let (green, blue) = fit(kelvin.clamp(WARMEST as f32, NEUTRAL as f32));
+    let (white_green, white_blue) = fit(NEUTRAL as f32);
+    [
+        1.0,
+        (green / white_green).clamp(0.0, 1.0),
+        (blue / white_blue).clamp(0.0, 1.0),
+    ]
 }
 
 impl Default for A11y {
@@ -108,6 +185,8 @@ impl Default for A11y {
             screen: ScreenFilter::default(),
             filter_path: None,
             managers: Vec::new(),
+            night: Night::default(),
+            night_ticking: false,
         }
     }
 }
@@ -117,7 +196,7 @@ pub struct A11yManagers;
 
 /// Offers the manager to the clients the allow-list grants it.
 pub fn global(dh: &DisplayHandle) {
-    dh.create_global::<State, AthanorA11yManagerV1, _>(2, A11yManagers);
+    dh.create_global::<State, AthanorA11yManagerV1, _>(3, A11yManagers);
 }
 
 impl GlobalDispatch2<AthanorA11yManagerV1, State> for A11yManagers {
@@ -132,6 +211,7 @@ impl GlobalDispatch2<AthanorA11yManagerV1, State> for A11yManagers {
         let manager = data_init.init(resource, A11yManagers);
         send_magnifier(&manager, state.a11y.level);
         send_screen_filter(&manager, &state.a11y.shown_filter());
+        send_night_light(&manager, state.a11y.shown_kelvin());
         // While the aids are quiet the event waits for the end of the quiet, which tells it.
         if let Some(notice) = state.aid_modifiers() {
             send_aid_notice(&manager, notice);
@@ -194,6 +274,13 @@ impl Dispatch2<AthanorA11yManagerV1, State> for A11yManagers {
                 WEnum::Value(active) => state.set_reduced_motion(on(active)),
                 WEnum::Unknown(_) => refuse("no such active_state"),
             },
+            Request::SetNightLight { temperature } => {
+                if (WARMEST..=NEUTRAL).contains(&temperature) {
+                    state.set_night_light(temperature);
+                } else {
+                    refuse(&format!("{temperature} K, outside {WARMEST} to {NEUTRAL}"));
+                }
+            }
             Request::SetStickyKeys { .. }
             | Request::SetAidGestures { .. }
             | Request::SetSlowKeys { .. }
@@ -233,6 +320,13 @@ fn send_magnifier(manager: &AthanorA11yManagerV1, level: f64) {
         ActiveState::Disabled
     };
     manager.magnifier(active, level);
+}
+
+/// Tells `manager` night light's temperature, from version 3.
+fn send_night_light(manager: &AthanorA11yManagerV1, kelvin: u32) {
+    if manager.version() >= 3 {
+        manager.night_light(kelvin);
+    }
 }
 
 fn send_screen_filter(manager: &AthanorA11yManagerV1, screen: &ScreenFilter) {
@@ -334,7 +428,7 @@ impl A11y {
             self.focus = None;
         }
         let pointer = focus.or(pointer);
-        let filter = Affine::of(&self.shown_filter());
+        let filter = Affine::warmed(&self.shown_filter(), self.shown_warmth(Instant::now()));
         Look {
             zoom: self.zoom_on(output, area, pointer),
             filter,
@@ -354,6 +448,24 @@ impl A11y {
             ScreenFilter::default()
         } else {
             self.screen.clone()
+        }
+    }
+
+    /// The temperature a manager is told: with no pass, 6500 K, whatever is set.
+    fn shown_kelvin(&self) -> u32 {
+        if self.no_pass {
+            NEUTRAL
+        } else {
+            self.night.kelvin
+        }
+    }
+
+    /// The temperature drawn at `now`.
+    fn shown_warmth(&self, now: Instant) -> f32 {
+        if self.no_pass {
+            NEUTRAL as f32
+        } else {
+            self.night.shown(now)
         }
     }
 
@@ -535,6 +647,74 @@ impl State {
     pub(crate) fn no_filter_pass(&mut self) {
         self.a11y.no_pass = true;
         self.filter_changed();
+        self.night_changed();
+    }
+
+    /// Night light's temperature, between `WARMEST` and `NEUTRAL`: drawn over `RAMP`, or at
+    /// once under reduced motion, and told to every manager. With no pass nothing is stored,
+    /// and every manager is told 6500 K.
+    pub(crate) fn set_night_light(&mut self, kelvin: u32) {
+        if !self.a11y.no_pass {
+            let now = Instant::now();
+            let from = self.a11y.night.shown(now);
+            self.a11y.night = Night {
+                kelvin,
+                ramp: (!self.bell.reduced_motion && from != kelvin as f32).then_some((from, now)),
+            };
+            self.night_ramp();
+            self.request_redraw();
+        }
+        self.night_changed();
+    }
+
+    /// Tells every manager of version 3 the temperature set.
+    fn night_changed(&self) {
+        let kelvin = self.a11y.shown_kelvin();
+        for manager in &self.a11y.managers {
+            send_night_light(manager, kelvin);
+        }
+    }
+
+    /// Redraws the outputs each `RAMP_FRAME` until the temperature drawn is the one set. A
+    /// change made while one moves goes on from where it is drawn, on the timer already running.
+    fn night_ramp(&mut self) {
+        if self.a11y.night.ramp.is_none() {
+            self.night_settled();
+            return;
+        }
+        if self.a11y.night_ticking {
+            return;
+        }
+        let timer = self.loop_handle.insert_source(
+            Timer::from_duration(RAMP_FRAME),
+            |_, _, state| {
+                state.request_redraw();
+                if !state.a11y.night.settled(Instant::now()) {
+                    return TimeoutAction::ToDuration(RAMP_FRAME);
+                }
+                state.a11y.night_ticking = false;
+                state.a11y.night.ramp = None;
+                state.night_settled();
+                TimeoutAction::Drop
+            },
+        );
+        match timer {
+            Ok(_) => self.a11y.night_ticking = true,
+            Err(error) => {
+                tracing::warn!(%error, "night light has no timer: the change is drawn at once");
+                self.a11y.night.ramp = None;
+                self.night_settled();
+            }
+        }
+    }
+
+    /// The temperature drawn is the one set: with neither it nor a filter left to draw, every
+    /// output's offscreen frame goes, as when the filter goes off.
+    fn night_settled(&self) {
+        let shown = self.a11y.shown_filter();
+        if Affine::warmed(&shown, self.a11y.shown_warmth(Instant::now())).is_none() {
+            self.space.outputs().for_each(crate::look::release);
+        }
     }
 
     /// Tells every manager what is shown. With no pass left, every output's offscreen frame
@@ -544,7 +724,7 @@ impl State {
         for manager in &self.a11y.managers {
             send_screen_filter(manager, &shown);
         }
-        if Affine::of(&shown).is_none() {
+        if Affine::warmed(&shown, self.a11y.shown_warmth(Instant::now())).is_none() {
             self.space.outputs().for_each(crate::look::release);
         }
     }
@@ -613,13 +793,28 @@ fn daltonized(seen: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 impl Affine {
     /// The pass of `screen`: its filter, then the inversion. A filter this version does not
     /// name is not drawn, and is kept in the file as it is.
+    #[cfg(test)]
     pub fn of(screen: &ScreenFilter) -> Option<Self> {
-        let matrix = match screen.filter.as_deref() {
+        Self::warmed(screen, NEUTRAL as f32)
+    }
+
+    /// The pass of `screen` with night light at `kelvin`: the temperature first, so that a
+    /// colour-blind filter corrects the image the user sees, then the filter, then the inversion
+    /// (decision 37). None when none of them changes the image.
+    pub fn warmed(screen: &ScreenFilter, kelvin: f32) -> Option<Self> {
+        let filter = match screen.filter.as_deref() {
             Some("Greyscale") => Some(GREYSCALE),
             Some("Protanopia") => Some(daltonized(PROTANOPIA)),
             Some("Deuteranopia") => Some(daltonized(DEUTERANOPIA)),
             Some("Tritanopia") => Some(daltonized(TRITANOPIA)),
             _ => None,
+        };
+        let [red, green, blue] = warmth(kelvin);
+        let warm = (kelvin < NEUTRAL as f32)
+            .then_some([[red, 0.0, 0.0], [0.0, green, 0.0], [0.0, 0.0, blue]]);
+        let matrix = match (filter, warm) {
+            (Some(filter), Some(warm)) => Some(product(filter, warm)),
+            (filter, warm) => filter.or(warm),
         };
         if !screen.inverted {
             return matrix.map(|matrix| Self {
@@ -738,6 +933,11 @@ mod tests {
         );
         let grey = Affine::of(&screen(false, Some("Greyscale"))).expect("greyscale");
         assert_eq!(grey.apply([255, 0, 0, 255]), [54, 54, 54, 255]);
+        assert_eq!(
+            Affine::warmed(&screen(false, None), NEUTRAL as f32),
+            None,
+            "6500 K draws nothing"
+        );
         // A grey is seen alike by every dichromacy, so daltonizing leaves it.
         for name in ["Protanopia", "Deuteranopia", "Tritanopia"] {
             let pass = Affine::of(&screen(false, Some(name))).expect(name);
@@ -749,5 +949,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Night light's temperature to the pass: white unchanged at 6500 K, red whole and blue
+    /// lowered most below it, warmer at each step down, and the factors of 2500 K at or below it.
+    #[test]
+    fn night_light_temperature_to_matrix() {
+        let none = ScreenFilter::default();
+        assert_eq!(warmth(NEUTRAL as f32), [1.0, 1.0, 1.0]);
+        let mut last = [1.0f32; 3];
+        for kelvin in (WARMEST..NEUTRAL).step_by(500).rev() {
+            let [red, green, blue] = warmth(kelvin as f32);
+            assert_eq!(red, 1.0, "{kelvin} K");
+            assert!(green < last[1] && blue < last[2] && blue < green, "{kelvin} K");
+            last = [red, green, blue];
+            let pass = Affine::warmed(&none, kelvin as f32).expect("a pass");
+            let white = pass.apply([255, 255, 255, 255]);
+            assert_eq!(white[0], 255, "{kelvin} K");
+            assert!(white[1] < 255 && white[2] < white[1], "{kelvin} K: {white:?}");
+        }
+        assert_eq!(warmth(1000.0), warmth(WARMEST as f32), "clamped");
+        let warmest = warmth(WARMEST as f32);
+        assert!((0.55..0.7).contains(&warmest[1]) && (0.2..0.35).contains(&warmest[2]));
+    }
+
+    /// The temperature comes first and the filter after it, so that greyscale greys the warmed
+    /// image; the inversion stays last.
+    #[test]
+    fn night_light_comes_before_the_filter_and_the_inversion_last() {
+        let screen = |inverted, name: Option<&str>| ScreenFilter {
+            inverted,
+            filter: name.map(String::from),
+        };
+        let kelvin = 3000.0;
+        let warm = Affine::warmed(&screen(false, None), kelvin).expect("warm");
+        let grey = Affine::of(&screen(false, Some("Greyscale"))).expect("grey");
+        let both = Affine::warmed(&screen(false, Some("Greyscale")), kelvin).expect("both");
+        let white = [255, 255, 255, 255];
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(near(both.apply(white), grey.apply(warm.apply(white))), "within rounding");
+        assert!(both.apply(white)[0] == both.apply(white)[2], "grey, not orange");
+        let inverted = Affine::warmed(&screen(true, None), kelvin).expect("inverted");
+        let [r, g, b, a] = warm.apply(white);
+        let expected = [255 - r, 255 - g, 255 - b, a];
+        assert!(near(inverted.apply(white), expected), "the warmed white, inverted");
+    }
+
+    /// A change is drawn over `RAMP`, from what was drawn when it was made.
+    #[test]
+    fn night_light_moves_over_a_second() {
+        let since = Instant::now();
+        let night = Night {
+            kelvin: WARMEST,
+            ramp: Some((NEUTRAL as f32, since)),
+        };
+        assert_eq!(night.shown(since), NEUTRAL as f32);
+        let half = night.shown(since + RAMP / 2);
+        assert!((half - 4500.0).abs() < 1.0, "{half}");
+        assert!(!night.settled(since + RAMP / 2));
+        assert_eq!(night.shown(since + RAMP * 2), WARMEST as f32);
+        assert!(night.settled(since + RAMP));
+        assert_eq!(Night::default().shown(since), NEUTRAL as f32);
     }
 }

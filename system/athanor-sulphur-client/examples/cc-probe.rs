@@ -52,6 +52,7 @@ fn event(event: &Event) -> Value {
         Event::AidGesture(aid) => json!({"aid_gesture": format!("{aid:?}")}),
         Event::AidOff(aid) => json!({"aid_off": format!("{aid:?}")}),
         Event::Touchpad(on) => json!({"touchpad": on}),
+        Event::NightLight(kelvin) => json!({"night_light": kelvin}),
     }
 }
 

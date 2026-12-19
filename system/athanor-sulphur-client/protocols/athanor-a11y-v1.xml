@@ -54,7 +54,7 @@
     version it knows.
   </description>
 
-  <interface name="athanor_a11y_manager_v1" version="2">
+  <interface name="athanor_a11y_manager_v1" version="3">
     <description summary="the accessibility features of the compositor">
       Switches the magnifier and the colour filters, configures the keyboard aids, and sends
       their state. When the manager is bound, the magnifier, screen_filter and modifiers events
@@ -219,6 +219,20 @@
       <arg name="active" type="uint" enum="active_state"/>
     </request>
 
+    <request name="set_night_light" since="3">
+      <description summary="the colour temperature every output is drawn at">
+        Sets night light's colour temperature, in kelvin, which every output is drawn at
+        (doc_own_stack.md decision 37): 6500, which leaves the image unchanged and is night
+        light off, down to 2500. The transform comes before the colour filter, and the
+        inversion after both; a screen capture is taken before it, and it stays while the
+        session is locked. A change is drawn over one second, or at once with reduced motion
+        enabled. A value outside 2500 to 6500 is the invalid_value error. The compositor does
+        not read the setting or its schedule and keeps the value in memory only: 6500 until a
+        client sends one. The last client's value stands.
+      </description>
+      <arg name="temperature" type="uint" summary="kelvin, 2500 to 6500"/>
+    </request>
+
     <event name="modifiers">
       <description summary="the latched and locked modifiers">
         The modifiers sticky keys holds latched and locked; a modifier absent is neither. Not
@@ -252,6 +266,15 @@
         or when the lock or the trusted prompt's focus ends if it happened then.
       </description>
       <arg name="aid" type="uint" enum="aid"/>
+    </event>
+
+    <event name="night_light" since="3">
+      <description summary="the colour temperature drawn">
+        The temperature last set, which every output is drawn at or moving to, in kelvin; sent
+        when the manager is bound and at each change. A compositor that cannot draw the colour
+        pass sends 6500, whatever was asked, and stores nothing it cannot show.
+      </description>
+      <arg name="temperature" type="uint" summary="kelvin, 2500 to 6500"/>
     </event>
   </interface>
 </protocol>
