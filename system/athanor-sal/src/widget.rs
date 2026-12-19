@@ -1461,7 +1461,7 @@ impl Ui {
 
     /// Whether `id` is a trusted password field ([`Ui::trusted_password`]); false for a widget
     /// this `Ui` does not hold.
-    pub(crate) fn is_trusted_field(&self, id: WidgetId) -> bool {
+    pub fn is_trusted_field(&self, id: WidgetId) -> bool {
         let kind = self.widgets.get(id).map(|w| &w.kind);
         matches!(kind, Some(Kind::Field(field)) if field.is_trusted())
     }

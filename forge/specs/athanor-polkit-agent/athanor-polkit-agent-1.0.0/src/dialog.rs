@@ -822,6 +822,17 @@ mod tests {
         assert!(matches!(again.widget(refused).kind, Kind::Alert(_)));
     }
 
+    /// D40 (LP17, #2093): both secret fields are Sal's trusted field, which refuses a value set
+    /// through AT-SPI (athanor-sal's `trusted_password_refuses_set_value`), so no process of
+    /// the user submits a password the person never typed.
+    #[test]
+    fn both_secret_fields_refuse_a_value_set_through_atspi() {
+        let (auth, widgets) = dialog(&view(&["ada"]), None);
+        assert!(auth.is_trusted_field(widgets.secret));
+        let (wifi, widgets) = network(&home(false), None);
+        assert!(wifi.is_trusted_field(widgets.secret));
+    }
+
     /// The network's name comes from the access point or any process of the user: a 300-
     /// character name with bidirectional overrides reaches the prompt as `network::request`
     /// bounds it, and the prompt shows that and nothing else.
