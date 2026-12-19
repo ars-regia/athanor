@@ -7376,6 +7376,8 @@ CITATION_FINDINGS_KEPT = {
     ("doc_notification_center.md", "system/athanor-sulphur-client/src/windows.rs", "#watch_windows",
      "zcosmic_toplevel_info_v1", 1):
         "the sentence names the protocol, which the file names only in a `use` line; the function binds it",
+    ("doc_overview.md", "forge/config/packages.json", "#upstream_desktop", "cosmic-workspaces", 1):
+        "OV17 orders the removal of the entry it cites, which left the list with #1587",
 }
 # Another project's file that a document cites by a path a tracked file also ends with, each
 # (document, path as written) with the project it belongs to: the path resolves to no file, sets no
