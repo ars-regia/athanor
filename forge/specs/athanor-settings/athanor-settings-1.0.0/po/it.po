@@ -358,7 +358,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr "accessibilità;lettore dello schermo;lente;ingrandimento;contrasto;testo grande;cursore;movimento;animazioni;tasti permanenti;tastiera a schermo;audio mono;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
-#: src/pages/region.rs:468
+#: src/pages/region.rs:476
 msgid "Language and Region"
 msgstr "Lingua e regione"
 
@@ -814,7 +814,7 @@ msgstr "Non è possibile leggere le impostazioni dell'ora: {}"
 msgid "Set the time automatically"
 msgstr "Imposta l'ora automaticamente"
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:506
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:514
 msgid "Asks for an administrator's password"
 msgstr "Richiede la password di un amministratore"
 
@@ -1252,69 +1252,74 @@ msgstr "1 minuto"
 msgid "{} minutes"
 msgstr "{} minuti"
 
-#: src/pages/region.rs:100
+#: src/pages/region.rs:98
 msgid "the user's id cannot be read"
 msgstr "non è possibile leggere l'identificativo dell'utente"
 
-#: src/pages/region.rs:117
+#: src/pages/region.rs:115
 msgid "AccountsService named no user"
 msgstr "AccountsService non ha indicato alcun utente"
 
-#: src/pages/region.rs:431
+#: src/pages/region.rs:439
 msgid "Complete"
 msgstr "Completa"
 
-#: src/pages/region.rs:433
+#: src/pages/region.rs:441
 msgid "Partial translation"
 msgstr "Traduzione parziale"
 
-#: src/pages/region.rs:476
+#: src/pages/region.rs:484
 #, rust-format
 msgid "The languages cannot be listed: {}"
 msgstr "Non è possibile elencare le lingue: {}"
 
-#: src/pages/region.rs:481
+#: src/pages/region.rs:489
 #, rust-format
 msgid "The language settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della lingua: {}"
 
-#: src/pages/region.rs:487 src/pages/region.rs:497
+#: src/pages/region.rs:495 src/pages/region.rs:505
 msgid "Language"
 msgstr "Lingua"
 
-#: src/pages/region.rs:491
+#: src/pages/region.rs:499
 msgid "The language of your programs"
 msgstr "La lingua dei tuoi programmi"
 
-#: src/pages/region.rs:503
+#: src/pages/region.rs:511
 msgid "Login screen and new users"
 msgstr "Schermata di accesso e nuovi utenti"
 
-#: src/pages/region.rs:513
+#: src/pages/region.rs:521
 msgid "System language"
 msgstr "Lingua di sistema"
 
-#: src/pages/region.rs:522 src/pages/region.rs:550
+#: src/pages/region.rs:530 src/pages/region.rs:558
 msgid "Formats"
 msgstr "Formati"
 
-#: src/pages/region.rs:534
+#: src/pages/region.rs:542
 msgid "Same as the language"
 msgstr "Come la lingua"
 
-#: src/pages/region.rs:547
+#: src/pages/region.rs:555
 msgid "Dates, numbers, currency and units"
 msgstr "Date, numeri, valuta e unità"
 
-#: src/pages/region.rs:559
+#: src/pages/region.rs:567
 msgid "Next login"
 msgstr "Prossimo accesso"
 
-#: src/pages/region.rs:565
+#: src/pages/region.rs:571
+#, rust-format
+msgid "Cannot log out: {}"
+msgstr "Impossibile uscire: {}"
+
+#: src/pages/region.rs:576
 msgid "Applies at your next login"
 msgstr "Si applica al prossimo accesso"
 
-#: src/pages/region.rs:567
+#: src/pages/region.rs:578
 msgid "Log Out"
 msgstr "Esci"
 

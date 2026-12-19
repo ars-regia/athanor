@@ -17,7 +17,7 @@ use athanor_settings_core::writes::handle;
 use glib::variant::ToVariant;
 
 use super::sysbus::{self, ACCOUNTS, ACCOUNTS_PATH, LOCALED, LOCALED_PATH};
-use super::{not_saved, Bind, Bound, Ctx, Notifier, Page, RowSpec};
+use super::{Bind, Bound, Ctx, Notifier, Page, RowSpec};
 use crate::gsettings::Store;
 use crate::i18n::tr;
 use crate::row;
@@ -53,8 +53,6 @@ struct State {
     languages: Option<Vec<String>>,
     /// localed's `LANG`, once read.
     system: Option<String>,
-    /// Every entry of localed's `Locale` (`LANG`, `LC_*`, `LANGUAGE`), which `SetLocale` replaces whole.
-    locale: Vec<String>,
     /// The languages `locale -a` lists, read off the main loop once.
     offered: Option<Result<Vec<Offered>, String>>,
     /// Why a read failed.
@@ -178,9 +176,9 @@ impl Region {
                 let mut state = state.borrow_mut();
                 match locale {
                     Ok(list) => {
-                        state.locale = list.get::<Vec<String>>().unwrap_or_default();
-                        state.system = state
-                            .locale
+                        state.system = list
+                            .get::<Vec<String>>()
+                            .unwrap_or_default()
                             .iter()
                             .find_map(|entry| entry.strip_prefix("LANG=").map(str::to_owned))
                             .or_else(|| Some(String::new()));
@@ -308,43 +306,47 @@ impl Region {
         });
     }
 
-    /// The system language, as an administrator: `SetLocale(["LANG=<locale>"], true)`.
+    /// The system language, as an administrator: `SetLocale` with `LANG` changed and every other
+    /// entry localed holds now, read just before the call. `SetLocale` replaces the whole set, and
+    /// `LC_*` or `LANGUAGE` may have changed since the page read them.
     fn set_system_language(&self, ctx: &Ctx, choice: String) {
         let (state, dirty) = (self.state.clone(), ctx.dirty.clone());
-        // SetLocale replaces the whole set: every entry read stays, and only LANG changes.
-        let mut entries: Vec<String> = state
-            .borrow()
-            .locale
-            .iter()
-            .filter(|entry| !entry.starts_with("LANG="))
-            .cloned()
-            .collect();
-        entries.insert(0, format!("LANG={choice}"));
         sysbus::system(&self.system_bus, move |bus| match bus {
             Ok(bus) => {
-                let language = choice.clone();
-                sysbus::call(
-                    &bus,
-                    LOCALED,
-                    LOCALED_PATH,
-                    LOCALED,
-                    "SetLocale",
-                    Some((entries.clone(), true).to_variant()),
-                    true,
-                    move |reply| {
-                        Self::answered(
-                            &state,
-                            &dirty,
-                            Control::SystemLanguage,
-                            reply.map(|_| ()),
-                            |state| {
-                                state.locale.retain(|entry| !entry.starts_with("LANG="));
-                                state.locale.insert(0, format!("LANG={language}"));
-                                state.system = Some(language);
-                            },
-                        );
-                    },
-                );
+                let sender = bus.clone();
+                sysbus::property(&bus, LOCALED, LOCALED_PATH, LOCALED, "Locale", move |held| {
+                    let held = match held {
+                        Ok(held) => held.get::<Vec<String>>().unwrap_or_default(),
+                        Err(error) => {
+                            Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {});
+                            return;
+                        }
+                    };
+                    let mut entries: Vec<String> = held
+                        .into_iter()
+                        .filter(|entry| !entry.starts_with("LANG="))
+                        .collect();
+                    entries.insert(0, format!("LANG={choice}"));
+                    let language = choice.clone();
+                    sysbus::call(
+                        &sender,
+                        LOCALED,
+                        LOCALED_PATH,
+                        LOCALED,
+                        "SetLocale",
+                        Some((entries, true).to_variant()),
+                        true,
+                        move |reply| {
+                            Self::answered(
+                                &state,
+                                &dirty,
+                                Control::SystemLanguage,
+                                reply.map(|_| ()),
+                                |state| state.system = Some(language),
+                            );
+                        },
+                    );
+                });
             }
             Err(error) => Self::answered(&state, &dirty, Control::SystemLanguage, Err(error), |_| {}),
         });
@@ -370,7 +372,13 @@ impl Region {
             let listed = gio::spawn_blocking(offered_languages)
                 .await
                 .map_err(|_| "the listing stopped".to_owned())
-                .and_then(|listed| listed.map_err(|error| error.to_string()));
+                .and_then(|listed| listed.map_err(|error| error.to_string()))
+                .map(|languages| {
+                    if let Some(error) = &languages.linguas {
+                        tracing::error!(%error, "LINGUAS is unreadable: every language is partial");
+                    }
+                    languages.offered
+                });
             state.borrow_mut().offered = Some(listed);
             notify.notify();
         });
@@ -524,7 +532,7 @@ impl Page for Region {
             if let Some(Ok(offered)) = &offered {
                 locales.extend(offered.iter().map(|each| each.locale.clone()));
             }
-            if !locales.contains(&region) {
+            if !locales.iter().any(|each| same_locale(each, &region)) {
                 locales.push(region.clone());
             }
             let labels: Vec<String> = locales
@@ -540,7 +548,7 @@ impl Page for Region {
             let items: Vec<&str> = labels.iter().map(String::as_str).collect();
             let selected = locales
                 .iter()
-                .position(|locale| *locale == region)
+                .position(|locale| same_locale(locale, &region))
                 .unwrap_or_default();
             let note = self
                 .bound
@@ -557,7 +565,10 @@ impl Page for Region {
 
         if changed {
             let group = Self::group(ctx, ui, body, &tr("Next login"));
-            let note = self.bound.error(Control::LogOut).map(not_saved);
+            let note = self
+                .bound
+                .error(Control::LogOut)
+                .map(|error| tr("Cannot log out: {}").replacen("{}", error, 1));
             let id = row::button(
                 ui,
                 group,
@@ -776,5 +787,42 @@ mod tests {
         pump(|| state.borrow().refused.is_some());
         harness.draw(&mut page);
         assert!(page.bound.error(Control::LogOut).is_some());
+        assert!(
+            harness.labels().iter().any(|label| label.starts_with("Cannot log out: ")),
+            "the row says it is the log-out that failed"
+        );
+    }
+
+    #[test]
+    fn the_system_language_keeps_what_localed_holds_when_it_is_set_not_when_it_was_read() {
+        let (mut page, fake, mut harness, _private) = ready("region-fresh");
+        *fake.locale.borrow_mut() = ["LANG=en_US.utf8", "LC_TIME=fr_FR.utf8"]
+            .map(str::to_owned)
+            .to_vec();
+        harness.choose(&mut page, "System language", 2);
+        pump(|| !calls(&fake, "SetLocale").is_empty());
+        assert_eq!(
+            *fake.locale.borrow(),
+            ["LANG=de_DE.utf8", "LC_TIME=fr_FR.utf8"],
+            "an entry changed after the page read is not overwritten"
+        );
+    }
+
+    #[test]
+    fn a_region_in_another_spelling_is_not_listed_twice() {
+        let (mut page, _fake, mut harness, private) = ready("region-formats");
+        let key = handle::<String>(PAGE, LOCALE_SCHEMA, "region").expect("the key");
+        page.store.write(&key, "it_IT.UTF-8".to_owned()).expect("written");
+        harness.draw(&mut page);
+        let (_, locales) = page
+            .choices
+            .iter()
+            .find(|(control, _)| *control == Control::Format)
+            .expect("the formats row");
+        assert_eq!(
+            locales.iter().filter(|each| same_locale(each, "it_IT.utf8")).count(),
+            1
+        );
+        drop(private);
     }
 }
