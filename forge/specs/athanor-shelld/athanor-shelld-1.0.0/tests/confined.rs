@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 use athanor_shelld::rules::{self, Group};
 use athanor_shelld::server::PRIVATE_PATH;
 use athanor_shelld::wire::WireNotification;
-use athanor_sulphur_client::keyboard;
 use athanor_sulphur_client::store::Store;
+use athanor_sulphur_client::{import, keyboard};
 use common::{applies, public, Bus, APP, BAR};
 use zbus::Proxy;
 
@@ -65,6 +65,8 @@ fn child() {
         .sub(keyboard::DIR)
         .dir_for_confinement()
         .expect("keyboard dir");
+    let record = "schema = 1\nfrom = \"cosmic\"\n[families]\nkeyboard = \"absent\"\n";
+    fs::write(bus.dir.join("store").join(import::RECORD), record).expect("the import's record");
     athanor_shelld::confine(&bus.dir.join("state"), &granted, &keyboard_dir)
         .expect("Landlock must be enforced, not skipped");
 
@@ -78,8 +80,16 @@ fn child() {
     assert!(seeded.expect("the seed beneath its grant"));
     assert!(keyboard_dir.join(keyboard::FILE).is_file());
     let store_dir = keyboard_dir.parent().expect("the store's directory");
-    let error = fs::write(store_dir.join("bindings.toml"), "x").expect_err("bindings.toml");
-    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+    // The store's root is read, for the import's record, and never written (2026-12-20).
+    let recorded = import::recorded(&Store::at(store_dir.to_owned()), "keyboard");
+    assert_eq!(
+        recorded.expect("the record beneath the read grant"),
+        Some("absent")
+    );
+    for name in ["bindings.toml", import::RECORD] {
+        let error = fs::write(store_dir.join(name), "x").expect_err(name);
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{name}: {error}");
+    }
 
     // /proc is not granted: nothing of another process, or of this one, is read there. A read
     // that succeeds is not printed: the environment can hold tokens.

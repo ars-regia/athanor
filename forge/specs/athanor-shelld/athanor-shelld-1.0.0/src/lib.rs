@@ -40,11 +40,12 @@ pub mod wire;
 use std::error::Error;
 use std::path::Path;
 
-/// Landlock (BR1, doc_notification_center.md NC3): reads beneath `/usr` and `/etc`, every access
-/// beneath `state_dir`, beneath `config_dir` and beneath `keyboard_dir`, the preference store's
-/// keyboard directory that LN9's seed writes ([`seed`]; ADR-0150 point 2, so never the other
-/// families' files), each held as `athanor_unit::dirs::owned_dir` checked it (#1052), nothing
-/// else. No `/proc`: a caller's unit comes from the bus and systemd
+/// Landlock (BR1, doc_notification_center.md NC3): reads beneath `/usr` and `/etc`, and beneath
+/// the preference store's root, `keyboard_dir`'s parent, where LN9's seed reads the import's
+/// record (maintainer decision, 2026-12-20); every access beneath `state_dir`, beneath
+/// `config_dir` and beneath `keyboard_dir`, the store's keyboard directory that the seed writes
+/// ([`seed`]; ADR-0150 point 2, so never the other families' files), each held as
+/// `athanor_unit::dirs::owned_dir` checked it (#1052), nothing else. No `/proc`: a caller's unit comes from the bus and systemd
 /// ([`sender`]). The caller has proved the process single-threaded
 /// (`athanor_unit::sandbox::ensure_single_threaded`).
 ///
@@ -56,16 +57,19 @@ use std::path::Path;
 /// # Errors
 ///
 /// When a directory is not one owned by this user or by root, is reached through a link that
-/// `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the kernel cannot
-/// create or enforce the ruleset. Every directory is checked before the ruleset is built, so a
-/// refusal confines nothing.
+/// `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; when `keyboard_dir` has no
+/// parent; or when the kernel cannot create or enforce the ruleset. Every directory is checked
+/// before the ruleset is built, so a refusal confines nothing.
 pub fn confine(
     state_dir: &Path,
     config_dir: &Path,
     keyboard_dir: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    let store = keyboard_dir
+        .parent()
+        .ok_or("the keyboard's directory has no parent: no store to read")?;
     athanor_unit::sandbox::restrict(
-        &[Path::new("/usr"), Path::new("/etc")],
+        &[Path::new("/usr"), Path::new("/etc"), store],
         &[
             athanor_unit::dirs::owned_dir(state_dir)?,
             athanor_unit::dirs::owned_dir(config_dir)?,
