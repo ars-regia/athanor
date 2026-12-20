@@ -171,18 +171,30 @@ class Console(unittest.TestCase):
         self.assertEqual(self.file("shell"), "")
 
     def test_etc_shells_is_read_as_getusershell_and_the_greeter_read_it(self):
-        # athanor-greeter-ui accounts.rs#login_shells: the word from the first `/` before any
-        # `#`, so a comment lists nothing and an indented line, CRLF included, lists its shell.
-        for shells, runs in (("# /bin/bash\n", False), ("  /bin/bash  # the default\r\n", True)):
-            with self.subTest(shells=shells):
-                (self.work / "shell").unlink(missing_ok=True)
+        # athanor-greeter-ui accounts.rs#login_shells: on each line, the word from the first
+        # `/` before any `#`.
+        cases = (
+            ("# /bin/bash\n", "/bin/bash", False),  # a comment lists nothing
+            ("  /bin/bash  # the default\n", "/bin/bash", True),  # indented, then a comment
+            ("/bin/bash\r\n", "/bin/bash", True),  # CRLF
+            ("/bin/bash \r\n", "/bin/bash", True),  # a blank, then CRLF
+            ("bin/bash\n", "/bin/bash", False),  # a relative path lists /bash
+            ("/opt/my shell\n", "/opt/my shell", False),  # the word ends at the blank
+            ("-/bin/bash\n", "/bin/bash", True),  # a leading dash is not part of the word
+            ("/bin/bashful\n", "/bin/bash", False),  # a longer name lists only itself
+            ("/bin/bash\n", "/bin/bas", False),  # and a prefix of it is not listed
+        )
+        for shells, field, runs in cases:
+            with self.subTest(shells=shells, field=field):
+                for name in ("shell", "journal"):
+                    (self.work / name).unlink(missing_ok=True)
                 (self.work / "shells").write_text(shells)
-                status, stderr = self.run_console(key=None if runs else b"x")
+                status, stderr = self.run_console(field, key=None if runs else b"x")
                 self.assertEqual(status, 0, stderr)
                 if runs:
                     self.assertTrue(self.wait_for("shell").startswith("-bash "))
                 else:
-                    self.assertIn("This account has no login shell (/bin/bash)", self.screen)
+                    self.assertIn(f"This account has no login shell ({field})", self.screen)
                     self.assertEqual(self.file("shell"), "")
 
     def test_a_listed_shell_that_cannot_be_run_is_logged_and_runs_nothing(self):
