@@ -2,8 +2,8 @@
 //! helpers and the greeter (doc_lock_and_prompts.md, LP2, LP8, LP18 step 4): the line protocol
 //! of polkit-agent-helper-1, its parser, the bounded buffers that hold answers and zeroise them,
 //! PAM's prompt kinds and the classification of a transaction's messages. The greeter keeps
-//! greetd's IPC as its transport and takes the prompt kinds, the refusal rule and the buffer. No toolkit type and no I/O policy (D34): the caller owns the
-//! stream.
+//! greetd's IPC as its transport and takes the prompt kinds, the refusal rule and the buffer. No
+//! toolkit type and no I/O policy (D34): the caller owns the stream.
 
 #![deny(unsafe_code)]
 
