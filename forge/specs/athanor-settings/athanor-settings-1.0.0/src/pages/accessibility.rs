@@ -246,7 +246,7 @@ impl Accessibility {
                 return;
             }
         };
-        let (min, max) = (*magnifier::INCREMENT.start(), *magnifier::INCREMENT.end());
+        let max = *magnifier::INCREMENT.end();
         let note = tr("How much each step zooms in, in percent");
         let added = row::slider(
             ui,
@@ -257,7 +257,7 @@ impl Accessibility {
             INCREMENT_STEP,
             f64::from(max),
             INCREMENT_STEP,
-            f64::from(stored.increment.clamp(min, max)).max(INCREMENT_STEP),
+            shown_increment(stored.increment),
         );
         if let Some(id) = added {
             self.bound.push(id, Control::Increment);
@@ -463,6 +463,17 @@ fn write_magnifier(change: impl FnOnce(&mut Magnifier)) -> Result<(), String> {
     magnifier::write(&stored).map_err(|error| error.to_string())
 }
 
+/// The slider's value for a stored zoom step: 0, which athanor-sulphur replaces with the default
+/// step (`magnifier_settings::State::load_zoom`), as that step, and any other held to the
+/// slider's range. Showing writes nothing: the file keeps its value until the slider moves.
+fn shown_increment(stored: u32) -> f64 {
+    let effective = match stored {
+        0 => Magnifier::default().increment,
+        other => other,
+    };
+    f64::from(effective.min(*magnifier::INCREMENT.end())).max(INCREMENT_STEP)
+}
+
 /// A slider's value as a zoom step, whole percent held to the writer's bound.
 fn increment(value: f64) -> u32 {
     let (min, max) = (*magnifier::INCREMENT.start(), *magnifier::INCREMENT.end());
@@ -537,6 +548,22 @@ mod tests {
         assert_eq!(increment(52.4), 52);
         assert_eq!(increment(900.0), 400);
         assert_eq!(increment(f64::NAN), 1);
+    }
+
+    #[test]
+    fn a_stored_zoom_step_is_shown_as_the_compositor_applies_it() {
+        assert_eq!(
+            shown_increment(0),
+            50.0,
+            "0 is the compositor's default step"
+        );
+        assert_eq!(
+            shown_increment(3),
+            INCREMENT_STEP,
+            "under the slider's least value"
+        );
+        assert_eq!(shown_increment(75), 75.0);
+        assert_eq!(shown_increment(900), 400.0, "the slider's greatest value");
     }
 
     #[test]
