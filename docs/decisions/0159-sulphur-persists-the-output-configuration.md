@@ -57,6 +57,11 @@ pull request that records this record, not decisions the maintainer took.
    OS14 applies it; a position beyond 2^24 pixels of the origin; no head enabled; or the file is
    larger than 64 KiB or does not parse. Sulphur never applies half of a record, as it takes a
    configuration whole or not at all (OS14).
+   *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that
+   records it; maintainer decision, 2026-12-20, #2156):* a set the file has no record of takes,
+   when it returns, the arrangement it last had in the same session, kept in memory when the set
+   of outputs changed away from it and never written, else today's defaults (`doc_own_stack.md`
+   OS14, as amended).
 4. **Settings keeps the revert.** The keep-or-revert dialog, its 15-second countdown and
    `$XDG_RUNTIME_DIR/athanor-settings/display-revert` stay as SE12 specifies them. Settings writes
    no output file; to revert it applies the previous configuration, which Sulphur persists as any

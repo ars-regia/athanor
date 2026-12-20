@@ -425,6 +425,25 @@ pub struct Store {
     pub(crate) path: Option<PathBuf>,
     /// The key of the set of outputs last seen, so that only a change of it reads the file.
     pub(crate) set: Option<Vec<Identity>>,
+    /// The arrangement each set had when the set of outputs last changed away from it, for this
+    /// session only and never written: a set the file has no record of takes it back when it
+    /// returns (OS14, #2156).
+    pub(crate) session: Vec<Record>,
+}
+
+/// Which of `kept`, the monitors whose workspaces are away, each with its connector's name, the
+/// monitor `identity` on `connector` is: one of the same identity on the same connector, else the
+/// first of the same identity. A monitor with no EDID is known by its connector (`Identity`), so
+/// another monitor's EDID on that connector is never it.
+pub fn returning(
+    kept: &[(&Identity, &str)],
+    identity: &Identity,
+    connector: &str,
+) -> Option<usize> {
+    let same = |(kept, _): &&(&Identity, &str)| *kept == identity;
+    kept.iter()
+        .position(|key| same(&key) && key.1 == connector)
+        .or_else(|| kept.iter().position(|key| same(&key)))
 }
 
 /// Names the file and applies its record of the outputs plugged in. A missing state root keeps
@@ -464,8 +483,27 @@ pub fn kept(mut records: Vec<Record>, record: Record) -> String {
 }
 
 impl State {
+    /// Keeps the arrangement of the outputs as they are now as the session's record of their set,
+    /// before the set changes (`remove_output`, `map_output`), so that the set takes it back when
+    /// it returns. Not in the greeter's mode, nor while a configuration is applied, whose steps
+    /// change the set one output at a time.
+    pub fn remember_outputs(&mut self) {
+        if self.output_management.store.path.is_none() || self.output_management.applying {
+            return;
+        }
+        let heads = self.heads();
+        if heads.is_empty() {
+            return;
+        }
+        let record = record_of(&heads);
+        let session = &mut self.output_management.store.session;
+        session.retain(|kept| kept.key() != record.key());
+        session.push(record);
+    }
+
     /// The set of outputs plugged in changed, or the compositor started: the file's record of
-    /// the new set is applied, whole or not at all. A set with no record keeps what it has.
+    /// the new set is applied, whole or not at all, else the arrangement the set last had in this
+    /// session (`remember_outputs`). A set with neither keeps what it has.
     pub fn restore_outputs(&mut self) {
         let Some(path) = self.output_management.store.path.clone() else {
             return;
@@ -489,19 +527,26 @@ impl State {
                 return;
             }
         };
-        let Some(record) = records
-            .iter()
-            .find(|record| record.key().into_iter().eq(key.iter()))
-        else {
-            tracing::info!(?path, "no output record of this set: the defaults stay");
-            return;
+        let of_set = |record: &&Record| record.key().into_iter().eq(key.iter());
+        let (planned, source) = match records.iter().find(of_set) {
+            Some(record) => (plans(record, &outputs), "the output record of this set"),
+            None => match self.output_management.store.session.iter().find(of_set) {
+                Some(record) => (
+                    plans(record, &outputs),
+                    "the session's arrangement of this set",
+                ),
+                None => {
+                    tracing::info!(?path, "no output record of this set: the defaults stay");
+                    return;
+                }
+            },
         };
-        let applied = plans(record, &outputs)
-            .and_then(|plans| self.apply_recorded(&plans).map_err(Refusal::Refused));
+        let applied =
+            planned.and_then(|plans| self.apply_recorded(&plans).map_err(Refusal::Refused));
         match applied {
-            Ok(()) => tracing::info!(?path, "the output record of this set is applied"),
+            Ok(()) => tracing::info!(?path, "{source} is applied"),
             Err(reason) => {
-                tracing::warn!(?path, %reason, "the output record of this set is refused: nothing changes");
+                tracing::warn!(?path, %reason, "{source} is refused: nothing changes");
             }
         }
     }
@@ -624,6 +669,40 @@ mod tests {
         );
         let no_edid = Identity::Connector("DEL".into());
         assert_ne!(no_edid, edid(""), "the kinds never compare equal");
+    }
+
+    /// A monitor that comes back on another connector is still itself (#2156).
+    #[test]
+    fn a_returning_monitor_is_known_by_its_edid_on_any_connector() {
+        let kept = [(&edid("7"), "DP-1")];
+        assert_eq!(returning(&kept, &edid("7"), "DP-2"), Some(0));
+        assert_eq!(returning(&kept, &edid("8"), "DP-1"), None, "another serial");
+    }
+
+    /// Of identical monitors (serial 0), the one on the same connector is it.
+    #[test]
+    fn a_returning_monitor_among_identical_ones_is_the_one_on_its_connector() {
+        let (first, second) = (edid("0"), edid("0"));
+        let kept = [(&first, "DP-1"), (&second, "DP-2")];
+        assert_eq!(returning(&kept, &edid("0"), "DP-2"), Some(1));
+        assert_eq!(
+            returning(&kept, &edid("0"), "HDMI-A-1"),
+            Some(0),
+            "else the first"
+        );
+    }
+
+    /// Another monitor on the connector is not it; one without an EDID is known by its
+    /// connector.
+    #[test]
+    fn a_returning_monitor_without_an_edid_is_known_by_its_connector() {
+        let bare = Identity::Connector("DP-1".into());
+        let kept = [(&bare, "DP-1")];
+        assert_eq!(returning(&kept, &edid("7"), "DP-1"), None, "another EDID");
+        let again = Identity::Connector("DP-1".into());
+        assert_eq!(returning(&kept, &again, "DP-1"), Some(0));
+        let elsewhere = Identity::Connector("DP-2".into());
+        assert_eq!(returning(&kept, &elsewhere, "DP-2"), None);
     }
 
     /// What is written is read back the same, quotes, newlines and table headers in a
