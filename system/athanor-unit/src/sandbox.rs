@@ -38,7 +38,8 @@ pub fn restrict(read: &[&Path], write: &[Checked]) -> Result<(), Box<dyn Error>>
 }
 
 /// `restrict`, and beneath each of `data` that exists, reading files and listing directories
-/// and nothing else: no file there is executed, nor mapped to run. For a tree the user writes,
+/// and nothing else: no file there is executed. Landlock does not mediate `mmap`, so a file read
+/// there can still be mapped executable by the process itself. For a tree the user writes,
 /// such as a client library's configuration, which the unit reads and never runs.
 pub fn restrict_with_data(
     read: &[&Path],
@@ -300,7 +301,10 @@ mod tests {
                 .open(&replace)
                 .expect("an unnamed file");
             denied(std::fs::create_dir(replace.join("sub")), "no directory");
-            denied(std::fs::create_dir(existing.join("sub")), "no directory in a subdirectory");
+            denied(
+                std::fs::create_dir(existing.join("sub")),
+                "no directory in a subdirectory",
+            );
             denied(
                 std::os::unix::fs::symlink("/etc", replace.join("link")),
                 "no link",
@@ -337,8 +341,7 @@ mod tests {
         std::fs::create_dir_all(&data).expect("mkdir");
         let program = data.join("true");
         std::fs::copy("/usr/bin/true", &program).expect("copy");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         // The control: outside Landlock the copy runs.
         assert!(std::process::Command::new(&program)
             .status()
@@ -357,12 +360,10 @@ mod tests {
                     .kind(),
                 std::io::ErrorKind::PermissionDenied
             );
-            assert!(
-                std::process::Command::new("/usr/bin/true")
-                    .status()
-                    .expect("a read grant still runs")
-                    .success()
-            );
+            assert!(std::process::Command::new("/usr/bin/true")
+                .status()
+                .expect("a read grant still runs")
+                .success());
         })
         .join()
         .expect("sandboxed thread");
