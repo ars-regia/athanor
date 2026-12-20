@@ -82,8 +82,11 @@ use smithay::wayland::drm_lease::{
 use smithay::wayland::drm_syncobj::{supports_syncobj_eventfd, DrmSyncobjState};
 use smithay::wayland::presentation::Refresh;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
+use smithay::reexports::drm::node::node_path;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// The formats tried for each output's swapchain, in order: 8 bits a channel.
@@ -413,11 +416,18 @@ fn backend_event(event: LibinputEvent) -> Option<InputEvent<LibinputInputBackend
     })
 }
 
-/// The node the renderer draws on: the device's render node, or the device itself when it has
-/// none, as simpledrm, the display left when no GPU driver loads, whose GBM Mesa serves through
-/// kms_swrast and llvmpipe (#1462). A render node that cannot be read is an error.
-fn drawing_node<N, E>(primary: N, render: Option<Result<N, E>>) -> Result<N, E> {
-    render.unwrap_or(Ok(primary))
+/// The path of the device's render node, from the lookup `found` of `drm::node::node_path`:
+/// none when the lookup finds no render node (`NotFound`), as for simpledrm, the display left
+/// when no GPU driver loads (#1462), and then the renderer draws on the primary node. Any other
+/// failure of the lookup, such as a sysfs entry that cannot be read, is an error, and the
+/// backend does not start. drm-0.14.1 also answers `NotFound` when sysfs names a render node
+/// that `/dev/dri` does not hold, which this cannot tell apart.
+fn render_path(found: io::Result<PathBuf>) -> io::Result<Option<PathBuf>> {
+    match found {
+        Ok(path) => Ok(Some(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Starts the DRM backend in a new session of the seat, on the seat's primary GPU, with the
@@ -431,13 +441,19 @@ pub fn start(
     let seat = session.seat();
     let path = primary_gpu(&seat)?.ok_or_else(|| format!("no GPU on {seat}"))?;
     let node = DrmNode::from_path(&path)?;
-    let render_node = drawing_node(node, node.node_with_type(NodeType::Render))?;
-    if render_node == node {
-        tracing::info!(
-            gpu = %path.display(),
-            "no render node: drawing on the primary node, in software"
-        );
-    }
+    let render = render_path(node_path(&node, NodeType::Render)).map_err(|error| {
+        format!("the render node of {} cannot be found: {error}", path.display())
+    })?;
+    let render_node = match render {
+        Some(render) => DrmNode::from_path(render)?,
+        None => {
+            tracing::info!(
+                gpu = %path.display(),
+                "the lookup found no render node: drawing on the primary node"
+            );
+            node
+        }
+    };
     let fd = session.open(
         &path,
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
@@ -2751,7 +2767,7 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        drawing_node, first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown,
+        first_fault, render_path, identity_of, kept_mode, kernel_refused, leftover, lock_shown,
         output_of, pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover,
         LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
@@ -3197,10 +3213,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_device_without_a_render_node_draws_on_its_primary_node() {
+    fn only_a_render_node_not_found_falls_back_to_the_primary_node() {
+        use std::io::{Error, ErrorKind};
+        use std::path::PathBuf;
+        let render = PathBuf::from("/dev/dri/renderD128");
+        assert_eq!(render_path(Ok(render.clone())).ok(), Some(Some(render)));
         // simpledrm registers only a primary node (#1462).
-        assert_eq!(drawing_node::<u32, ()>(0, None), Ok(0));
-        assert_eq!(drawing_node::<u32, ()>(0, Some(Ok(128))), Ok(128));
-        assert_eq!(drawing_node::<u32, &str>(0, Some(Err("unreadable"))), Err("unreadable"));
+        let missing = Error::new(ErrorKind::NotFound, "no render node");
+        assert_eq!(render_path(Err(missing)).ok(), Some(None));
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other, ErrorKind::Interrupted] {
+            let error = render_path(Err(Error::new(kind, "sysfs"))).err();
+            assert_eq!(error.map(|error| error.kind()), Some(kind), "{kind:?} stays an error");
+        }
     }
 }
