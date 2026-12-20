@@ -58,6 +58,7 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 
 %files
 %dir /usr/share/athanor-system-config
+/usr/share/athanor/i18n/LINGUAS
 %attr(0755,root,root) /usr/bin/athanor-session
 %attr(0755,root,root) /usr/bin/athanor-desktop
 %attr(0755,root,root) /usr/bin/athanor-greeter-session
@@ -104,6 +105,10 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %config(noreplace) %attr(0600,root,root) /etc/usbguard/rules.d/10-athanor-baseline.conf
 
 %changelog
+* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-80
+- Installs /usr/share/athanor/i18n/LINGUAS, the languages Athanor's own surfaces are translated into,
+  which athanor_i18n::shipped_languages reads (doc_languages.md LN16; #1617)
+
 * Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-79
 - Ships the GSettings schema org.athanor.desktop.night-light with enabled, temperature, from, to
   and until, which the bar reads and sends to athanor-sulphur as the colour transform

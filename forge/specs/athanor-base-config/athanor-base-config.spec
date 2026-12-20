@@ -140,6 +140,7 @@ fi
 /usr/lib/sysusers.d/*
 /usr/lib/udev/rules.d/*
 /usr/share/pixmaps/*
+/usr/share/polkit-1/rules.d/40-athanor-locale1.rules
 /usr/share/plymouth/themes/spinner/watermark.png
 
 %changelog
