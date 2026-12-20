@@ -3,8 +3,8 @@
 //! the quick menu and Settings write them, and the compositor keeps only the last it was sent.
 //! cosmic-comp's filter file is copied into them once, while `migrated` is false.
 
-use athanor_sulphur_client::ScreenFilter;
 use athanor_sulphur_client::accessibility::FilterError;
+use athanor_sulphur_client::ScreenFilter;
 use gio::prelude::*;
 
 /// The schema of the keys.
