@@ -429,7 +429,7 @@ area = "shell"
 status = "specified"
 spec = "doc_bar.md"
 item = "BR4"
-purpose = "The shell daemon: desktop notifications and the tray watcher"
+purpose = "The shell daemon: desktop notifications, the tray watcher and the keyboard seed (LN9)"
 
 [[component]]
 path = "forge/specs/athanor-system-config"
