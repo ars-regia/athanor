@@ -285,8 +285,8 @@ struct Head {
     failing: FailureLog,
     /// Something may have changed since the last draw (`request_redraw`).
     wanted: bool,
-    /// The earliest next draw: six tenths of a period after a VBlank, a period after a draw
-    /// that had nothing new to show.
+    /// The earliest next draw: six tenths of a period after a VBlank, and after a draw that had
+    /// nothing new to show the next point of that phase (`after_nothing_new`).
     not_before: Option<Instant>,
     /// Whether it is on: an output the power client turned off draws nothing (`power_output`).
     powered: bool,
@@ -1795,7 +1795,11 @@ impl State {
             let mut redraw = false;
             if let Backend::Drm(drm) = &mut self.backend {
                 if let Some(head) = drm.outputs.get_mut(&crtc) {
-                    head.not_before = Some(Instant::now() + period);
+                    if let Some(next) =
+                        after_nothing_new(head.not_before, period, Instant::now())
+                    {
+                        head.not_before = Some(next);
+                    }
                     head.failing.recovered(&head.output);
                     // Nothing new does not confirm a lock: only a frame drawn locked that
                     // reached the screen does, so the whole frame is drawn again.
@@ -2257,6 +2261,28 @@ fn pacing(
             not_before.saturating_duration_since(now)
         })
     })
+}
+
+/// The earliest next draw after a draw at `now` that had nothing new to show: the first point of
+/// the phase `not_before` holds, whole periods after it, at least half a period after `now`. A
+/// chain of such draws keeps the phase the last VBlank set, six tenths of a period after it, as
+/// anvil chains its frame target a period at a time; read from the clock after each draw, it
+/// would slide later by each draw's time and its timer's lateness, until a frame drawn late in a
+/// period missed its flip. Half a period keeps the output drawing at most once a refresh. With no
+/// phase yet, a period after `now`; nothing when the instant cannot be counted.
+fn after_nothing_new(not_before: Option<Instant>, period: Duration, now: Instant) -> Option<Instant> {
+    let Some(phase) = not_before else {
+        return now.checked_add(period);
+    };
+    let floor = now.checked_add(period.checked_div(2)?)?;
+    if phase >= floor {
+        return Some(phase);
+    }
+    let step = period.as_nanos().max(1);
+    let behind = floor.duration_since(phase).as_nanos();
+    let periods = behind.checked_add(step.saturating_sub(1))?.checked_div(step)?;
+    let ahead = u64::try_from(periods.checked_mul(step)?).ok()?;
+    phase.checked_add(Duration::from_nanos(ahead))
 }
 
 /// Draws the frame of `head`: the space, or the lock surface while `lock` holds the session,
@@ -2800,7 +2826,7 @@ impl DrmLeaseHandler for State {
 pub(crate) mod tests {
     use super::{
         first_fault, render_path, identity_of, kept_mode, kernel_refused, leftover, lock_shown,
-        output_of, pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover,
+        output_of, pacing, reset_may_fix, stays_lit, after_nothing_new, EdidFault, FailureLog, Frames, Leftover,
         LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
     use smithay::reexports::drm::control::property::Value;
@@ -2941,6 +2967,44 @@ pub(crate) mod tests {
             pacing(true, false, None, Some(now), now + period),
             Some(Duration::ZERO),
             "at once when that refresh is over"
+        );
+    }
+
+    /// After a draw with nothing new, the next draw keeps the phase the last VBlank set, however
+    /// late the draws run: whole periods after it, at least half a period after the draw and at
+    /// most a period and a half, so that the output still draws at most once a refresh.
+    #[test]
+    fn a_chain_of_empty_draws_keeps_its_phase() {
+        // 59.934 Hz, as `vblank` and `draw` compute the period.
+        let period = Duration::from_secs_f64(1_000.0 / f64::from(59_934));
+        let first = Instant::now() + period.mul_f64(0.6);
+        let on_phase = |next: Instant, drawn: Instant| {
+            assert_eq!(
+                (next - first).as_nanos() % period.as_nanos(),
+                0,
+                "whole periods after the VBlank's phase"
+            );
+            assert!(next >= drawn + period / 2, "at least half a period after the draw");
+            assert!(next <= drawn + period * 3 / 2, "at most a period and a half after it");
+        };
+        let mut not_before = first;
+        for _ in 0..20 {
+            // The timer fires 2 ms late and the draw takes 1 ms.
+            let drawn = not_before + Duration::from_millis(3);
+            let next = after_nothing_new(Some(not_before), period, drawn).expect("a next draw");
+            on_phase(next, drawn);
+            not_before = next;
+        }
+        for late in [0.99, 2.3] {
+            let drawn = first + period.mul_f64(late);
+            let next = after_nothing_new(Some(first), period, drawn).expect("a next draw");
+            on_phase(next, drawn);
+        }
+        let now = Instant::now();
+        assert_eq!(
+            after_nothing_new(None, period, now),
+            Some(now + period),
+            "with no phase yet, a period after the draw"
         );
     }
 
