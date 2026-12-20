@@ -38,7 +38,8 @@ pub const FILTERS: [&str; 5] = [
     "deuteranopia",
     "tritanopia",
 ];
-/// The step of the zoom step's slider, in percent.
+/// The step of the zoom step's slider, in percent, and its least value: the slider offers the
+/// multiples of 5 within the writer's bound.
 const INCREMENT_STEP: f64 = 5.0;
 
 /// The text sizes every surface is whole at (AX9).
@@ -253,7 +254,7 @@ impl Accessibility {
             ctx.look,
             &tr("Zoom step"),
             Some(&note),
-            f64::from(min),
+            INCREMENT_STEP,
             f64::from(max),
             INCREMENT_STEP,
             f64::from(stored.increment.clamp(min, max)),
