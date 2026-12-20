@@ -87,12 +87,15 @@ those links is #1380, not yet decided. The store must not depend on it.
    - `input.toml` and `windows.toml`, unchanged (decision 38);
    - `keyboard.toml`: the layouts with their variants, the rules, the model, the options and the
      key repeat delay and rate, the content of `xkb_config`; a file of its own rather than keys in
-     `input.toml`'s `[keyboard]` table, so that no file has two writer modules;
+     `input.toml`'s `[keyboard]` table, so that no file has two writer modules; *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19, #1828, #1829, #2134):* in a
+     directory of its own, `keyboard/`, so that shelld's seed is granted it alone (decision 38, as
+     amended on 2026-12-19);
    - `accessibility.toml`: the magnifier's behaviour, the content of `accessibility_zoom`: the
      increment, how the view follows, the mouse zoom shortcuts, and `show_overlay`, true by
      default (`doc_accessibility.md:29`), which Settings writes (`doc_settings.md:195`);
      `start_on_login` stays false and is not carried; the inversion and the filter stay in AX10's
-     keys;
+     keys; *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19, #1828, #1829, #2134):* Settings does not write `show_overlay`: the compositor draws no zoom overlay
+     (`doc_accessibility.md` AX10, as amended on 2026-12-19), and the key is imported and kept;
    - `bindings.toml`: the user's bindings, a key combination to an action or a command, and the
      user's commands for system actions, the content of `custom` and `system_actions`;
    - `appearance.toml`: what the compositor draws the focus outline with, the values
@@ -206,6 +209,8 @@ those links is #1380, not yet decided. The store must not depend on it.
      idle imports do; for it the bar gains a read grant on
      `$XDG_STATE_HOME/cosmic-comp/a11y_screen_filter.ron`, or on its nearest existing parent, as
      `athanor-idle` grants its store, and `athanor-sulphur-client` a parser of that RON file.
+     *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19 and 2026-12-20, #1828, #1829, #2134):* the bar gains no read grant: its Landlock restricts writes only, and its unit
+     reads the home under `ProtectHome=read-only`.
    - **shelld's keyboard seed** from localed (LN9) waits for the record. shelld opens the file
      monitor of point 5 on the store's directory first, or, while that directory does not exist,
      on its nearest existing ancestor, moving down as each level appears, and reads the record

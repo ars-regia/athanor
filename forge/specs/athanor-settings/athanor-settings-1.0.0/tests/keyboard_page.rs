@@ -1,5 +1,5 @@
 //! The Keyboard page (doc_settings.md SE15) against private stores (SE25): the user's
-//! `xkb_config` and `bindings.toml` under a configuration directory of the run, and a fake
+//! `keyboard.toml` and `bindings.toml` under a configuration directory of the run, and a fake
 //! `org.freedesktop.locale1` on a peer-to-peer D-Bus connection. The controls are driven as the
 //! keyboard and an assistive technology drive them, and what they write is read back from the
 //! files. The tests share one configuration directory, which the environment names once for
@@ -78,8 +78,15 @@ fn snapshot(config: &Path) -> std::collections::BTreeMap<PathBuf, String> {
         }
     }
     let mut out = std::collections::BTreeMap::new();
-    walk(&config.join("cosmic"), &mut out);
+    walk(config, &mut out);
     out
+}
+
+/// The keyboard's directory of the preference store, as its writer names it, made if missing.
+fn keyboard_dir() -> PathBuf {
+    keyboard::store()
+        .and_then(|store| store.dir_for_confinement())
+        .expect("the keyboard's directory")
 }
 
 /// The lines of the record that start with `field`, in every file of `snapshot`.
@@ -325,16 +332,16 @@ fn the_layouts_the_compose_key_and_the_repeat_are_written_through_the_client() {
     assert!(!window.dirty.take(), "every write succeeded");
 
     // A write the client refuses is shown on its row, and the control keeps what is stored.
-    // The configuration is a file for the moment, which no permission of the test's user
-    // decides: the client can neither read nor replace the record under it.
-    let cosmic = config.join("cosmic");
-    let kept = config.join("cosmic.kept");
+    // The keyboard's directory is a file for the moment, which no permission of the test's
+    // user decides: the client can neither lock nor replace the file under it.
+    let dir = keyboard_dir();
+    let kept = dir.with_extension("kept");
     ui = window.draw(&mut page);
-    std::fs::rename(&cosmic, &kept).expect("move");
-    std::fs::write(&cosmic, "not a directory").expect("a file in its place");
+    std::fs::rename(&dir, &kept).expect("move");
+    std::fs::write(&dir, "not a directory").expect("a file in its place");
     choose(&window, &mut page, &mut ui, "Compose key", "Menu");
-    std::fs::remove_file(&cosmic).expect("remove");
-    std::fs::rename(&kept, &cosmic).expect("restore");
+    std::fs::remove_file(&dir).expect("remove");
+    std::fs::rename(&kept, &dir).expect("restore");
     assert!(window.dirty.take(), "the refusal draws the page again");
     assert_eq!(snapshot(&config), written, "nothing was written");
     ui = window.draw(&mut page);
@@ -853,9 +860,7 @@ fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can(
         ..XkbLayouts::default()
     })
     .expect("the record");
-    let record = keyboard::dir()
-        .expect("a configuration home")
-        .join("xkb_config");
+    let record = keyboard_dir().join(keyboard::FILE);
     let good = std::fs::read_to_string(&record).expect("the record's text");
     let fake = fake_localed(&config);
     let mut page = Keyboard::new(Some(fake.client.clone()));
@@ -863,7 +868,7 @@ fn a_record_that_cannot_be_read_sends_nothing_and_leaves_no_refusal_once_it_can(
     let apply = button(&ui, "Apply");
 
     // Apply while the record cannot be read: nothing is sent, and the page says why.
-    std::fs::write(&record, "not a record").expect("break the record");
+    std::fs::write(&record, "schema = ").expect("break the record");
     page.event(&window.ctx(), &mut ui, &Event::Clicked(apply[0]));
     let ui = window.draw(&mut page);
     assert!(has_label(&ui, |text| text

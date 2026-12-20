@@ -4536,12 +4536,6 @@ def check_specs():
 COSMIC_ALLOWED = (
     "system/athanor-sulphur-client/",
     "forge/tools/calmo-cosmic-theme/",
-    # The own compositor reads cosmic-comp's keyboard layouts (doc_own_stack.md decision 27).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/xkb_config.rs",
-    # It reads and writes cosmic-comp's colour filter and reads its accessibility_zoom, so both
-    # sessions share one state, until cosmic-comp's session leaves the greeter
-    # (doc_own_stack.md decision 28, doc_accessibility.md AX10).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/screen_filter.rs",
 )
 BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")
 COSMIC_APPLICATION_ID = re.compile(r"com\.system76\.\w+\.desktop\b|app-athanor-com\.system76\.\w+(?:\*@|@[\w-]+)\.service\b")
@@ -4645,6 +4639,12 @@ STORE_NAMERS = {
         "the compositor's reader of bindings.toml (doc_own_stack.md, decision 38)",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/focus_theme.rs":
         "the compositor's reader of appearance.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/xkb_config.rs":
+        "the compositor's reader of keyboard.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/magnifier_settings.rs":
+        "the compositor's reader of accessibility.toml (doc_own_stack.md, decision 38)",
+    "forge/test/shell/rig.sh":
+        "the rig's seed of keyboard.toml for the compositor's scenes, written before the session as the import would (ADR-0150 P2)",
     "forge/specs/athanor-preferences-import/athanor-preferences-import-1.0.0/data/athanor-preferences-import.service":
         "ConfigurationDirectory= of the import's unit, which makes the directory (ADR-0150 point 6)",
     "forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service":

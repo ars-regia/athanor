@@ -162,13 +162,18 @@ pub(crate) fn store_transient(err: &Error) -> bool {
     }
 }
 
-/// The families the import knows: the keyboard and the magnifier come with their writer modules
-/// (ADR-0150 point 6; the plan's P2 and P3).
+/// The families the import knows (ADR-0150 point 6).
 const FAMILIES: &[Family] = &[
     ("bindings", |locked, cosmic, _| {
         crate::shortcuts::import(locked, cosmic)
     }),
     ("appearance", appearance),
+    ("keyboard", |locked, cosmic, _| {
+        crate::keyboard::import(locked, cosmic)
+    }),
+    ("accessibility", |locked, cosmic, _| {
+        crate::accessibility::import(locked, cosmic)
+    }),
 ];
 
 /// What a run did.
@@ -660,6 +665,327 @@ mod tests {
         fs::remove_file(&key).expect("remove");
         fs::write(&key, vec![b' '; 1024 * 1024]).expect("large");
         assert!(read().is_err(), "larger than the bound");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// Writes cosmic-config's `key` of cosmic-comp under the test's COSMIC directory.
+    fn comp(dir: &Path, key: &str, text: &str) -> PathBuf {
+        let path = crate::cosmic_config::component(&dir.join("cosmic"), "com.system76.CosmicComp")
+            .join(key);
+        fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        fs::write(&path, text).expect("the COSMIC key");
+        path
+    }
+
+    /// The store and the outcome of an import from the test's COSMIC directory.
+    fn import(dir: &Path) -> (Store, Result<Ran, Error>) {
+        let store = Store::at(dir.join("athanor/sulphur"));
+        let ran = run_from(&store, Some(&dir.join("cosmic")));
+        (store, ran)
+    }
+
+    fn outcome(store: &Store, family: &str) -> String {
+        let table: Table = toml::from_str(&record(store.dir())).expect("the record");
+        table["families"][family].as_str().unwrap_or_default().to_owned()
+    }
+
+    fn keyboard(store: &Store) -> Table {
+        let path = store.dir().join("keyboard/keyboard.toml");
+        toml::from_str(&fs::read_to_string(path).expect("keyboard.toml")).expect("TOML")
+    }
+
+    fn accessibility(store: &Store) -> Table {
+        let path = store.dir().join("accessibility.toml");
+        toml::from_str(&fs::read_to_string(path).expect("accessibility.toml")).expect("TOML")
+    }
+
+    /// The bytes and the modification time of `path`.
+    fn stamp(path: &Path) -> (Vec<u8>, std::time::SystemTime) {
+        let meta = fs::metadata(path).expect("metadata");
+        (fs::read(path).expect("read"), meta.modified().expect("mtime"))
+    }
+
+    /// Records of one, two and four layouts, as cosmic-settings writes them and in the rig's
+    /// one-line form, give `keyboard.toml` their seven fields.
+    #[test]
+    fn keyboard_one_two_and_four_layouts_are_imported_as_written() {
+        for (name, text, layout, variant, options) in [
+            (
+                "one",
+                "(\n    rules: \"\",\n    model: \"pc105\",\n    layout: \"us\",\n    variant: \"intl\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)",
+                "us",
+                "intl",
+                "",
+            ),
+            (
+                "two",
+                "(rules: \"\", model: \"pc105\", layout: \"us,it\", variant: \",\", options: None, repeat_delay: 600, repeat_rate: 25)",
+                "us,it",
+                ",",
+                "",
+            ),
+            (
+                "four",
+                "(\n    rules: \"evdev\",\n    model: \"pc104\",\n    layout: \"us,it,de,fr\",\n    variant: \"intl,,nodeadkeys,\",\n    options: Some(\"grp:alt_shift_toggle,compose:ralt\"),\n    repeat_delay: 300,\n    repeat_rate: 40,\n)",
+                "us,it,de,fr",
+                "intl,,nodeadkeys,",
+                "grp:alt_shift_toggle,compose:ralt",
+            ),
+        ] {
+            let dir = scratch(&format!("import-keyboard-{name}"));
+            comp(&dir, "xkb_config", text);
+            let (store, ran) = import(&dir);
+            assert!(matches!(ran, Ok(Ran::Recorded)), "{name}");
+            assert_eq!(outcome(&store, "keyboard"), "imported", "{name}");
+            let table = keyboard(&store);
+            assert_eq!(table["schema"].as_integer(), Some(1));
+            assert_eq!(table["layout"].as_str(), Some(layout), "{name}");
+            assert_eq!(table["variant"].as_str(), Some(variant), "{name}");
+            assert_eq!(table["options"].as_str(), Some(options), "{name}");
+            for key in ["rules", "model", "repeat_delay", "repeat_rate"] {
+                assert!(table.contains_key(key), "{name}: {key}");
+            }
+            fs::remove_dir_all(dir).expect("cleanup");
+        }
+    }
+
+    /// Of five layouts the first four are imported, each with its variant.
+    #[test]
+    fn keyboard_five_layouts_are_imported_as_four() {
+        let dir = scratch("import-keyboard-five");
+        comp(
+            &dir,
+            "xkb_config",
+            "(rules: \"\", model: \"\", layout: \"us,it,de,fr,es\", variant: \"intl,,,,\", options: None)",
+        );
+        let (store, _) = import(&dir);
+        assert_eq!(outcome(&store, "keyboard"), "imported");
+        let table = keyboard(&store);
+        assert_eq!(table["layout"].as_str(), Some("us,it,de,fr"));
+        assert_eq!(table["variant"].as_str(), Some("intl,,,"));
+        assert_eq!(table["repeat_delay"].as_integer(), Some(600));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A record that is not one of `XkbConfig` is refused, and no file is written.
+    #[test]
+    fn keyboard_a_malformed_record_is_refused_and_writes_no_file() {
+        for (at, text) in ["layout: \"us\"", "(layout: us)", "(repeat_delay: -1)"]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = scratch(&format!("import-keyboard-malformed-{at}"));
+            comp(&dir, "xkb_config", text);
+            let (store, ran) = import(&dir);
+            assert!(matches!(ran, Ok(Ran::Recorded)), "{text}");
+            assert_eq!(outcome(&store, "keyboard"), "refused", "{text}");
+            assert!(!store.dir().join("keyboard/keyboard.toml").exists(), "{text}");
+            fs::remove_dir_all(dir).expect("cleanup");
+        }
+    }
+
+    /// A user with no `xkb_config` is `absent`, and the keyboard's directory is not made.
+    #[test]
+    fn keyboard_no_record_is_absent_and_makes_nothing() {
+        let dir = scratch("import-keyboard-absent");
+        let (store, ran) = import(&dir);
+        assert!(matches!(ran, Ok(Ran::Recorded)));
+        assert_eq!(outcome(&store, "keyboard"), "absent");
+        assert!(!store.dir().join("keyboard").exists());
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A `keyboard.toml` that exists is kept, byte for byte and by modification time, whoever
+    /// wrote it; one the store's reader refuses makes the family `refused` and is left as it is.
+    #[test]
+    fn keyboard_an_existing_file_is_kept_and_a_refused_one_left() {
+        for (name, text, wanted) in [
+            ("kept", "schema = 1\nlayout = \"fr\"\n", "kept"),
+            ("refused", "layout = ", "refused"),
+        ] {
+            let dir = scratch(&format!("import-keyboard-{name}"));
+            comp(&dir, "xkb_config", "(layout: \"us\", variant: \"\")");
+            let file = dir.join("athanor/sulphur/keyboard/keyboard.toml");
+            fs::create_dir_all(file.parent().expect("parent")).expect("dirs");
+            fs::write(&file, text).expect("seed");
+            let before = stamp(&file);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let (store, _) = import(&dir);
+            assert_eq!(outcome(&store, "keyboard"), wanted);
+            assert_eq!(stamp(&file), before, "{name}");
+            fs::remove_dir_all(dir).expect("cleanup");
+        }
+    }
+
+    /// The user's `xkb_config` is read through a symbolic link, never written, moved or
+    /// removed (ADR-0150 point 8); a FIFO in its place is refused without blocking.
+    #[test]
+    fn keyboard_the_cosmic_record_is_followed_and_never_written() {
+        let dir = scratch("import-keyboard-source");
+        let real = dir.join("dotfiles-xkb_config");
+        fs::write(&real, "(layout: \"it\", variant: \"\")").expect("real");
+        let key = comp(&dir, "xkb_config", "");
+        fs::remove_file(&key).expect("remove");
+        std::os::unix::fs::symlink(&real, &key).expect("link");
+        let before = stamp(&real);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let (store, _) = import(&dir);
+        assert_eq!(keyboard(&store)["layout"].as_str(), Some("it"));
+        assert_eq!(stamp(&real), before);
+        assert!(fs::symlink_metadata(&key).expect("link").file_type().is_symlink());
+        let fifo = scratch("import-keyboard-fifo");
+        let key = comp(&fifo, "xkb_config", "");
+        fs::remove_file(&key).expect("remove");
+        let made = Command::new("mkfifo").arg(&key).status().expect("mkfifo");
+        assert!(made.success());
+        let (store, ran) = import(&fifo);
+        assert!(matches!(ran, Ok(Ran::Recorded)));
+        assert_eq!(outcome(&store, "keyboard"), "refused");
+        fs::remove_dir_all(dir).expect("cleanup");
+        fs::remove_dir_all(fifo).expect("cleanup");
+    }
+
+    /// Each `view_moves`, `show_overlay` false and an increment of 0 are imported as written,
+    /// `start_on_login` is not; the user's record is not touched.
+    #[test]
+    fn accessibility_the_zoom_record_is_imported_as_written() {
+        for (name, ours) in [
+            ("OnEdge", "on_edge"),
+            ("Centered", "centered"),
+            ("Continuously", "continuously"),
+        ] {
+            let dir = scratch(&format!("import-accessibility-{name}"));
+            let key = comp(
+                &dir,
+                "accessibility_zoom",
+                &format!("(\n    start_on_login: true,\n    show_overlay: false,\n    increment: 0,\n    view_moves: {name},\n    enable_mouse_zoom_shortcuts: false,\n)"),
+            );
+            let before = stamp(&key);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let (store, _) = import(&dir);
+            assert_eq!(outcome(&store, "accessibility"), "imported");
+            let table = accessibility(&store);
+            assert_eq!(table["schema"].as_integer(), Some(1));
+            assert_eq!(table["view_moves"].as_str(), Some(ours));
+            assert_eq!(table["show_overlay"].as_bool(), Some(false));
+            assert_eq!(table["increment"].as_integer(), Some(0));
+            assert_eq!(table["enable_mouse_zoom_shortcuts"].as_bool(), Some(false));
+            assert!(!table.contains_key("start_on_login"));
+            assert_eq!(stamp(&key), before);
+            fs::remove_dir_all(dir).expect("cleanup");
+        }
+    }
+
+    /// A record that is not one of `ZoomConfig` is refused and writes no file.
+    #[test]
+    fn accessibility_a_malformed_record_is_refused() {
+        let dir = scratch("import-accessibility-malformed");
+        comp(&dir, "accessibility_zoom", "(increment: fifty)");
+        let (store, _) = import(&dir);
+        assert_eq!(outcome(&store, "accessibility"), "refused");
+        assert!(!store.dir().join("accessibility.toml").exists());
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A record of unknown fields alone has nothing to import: refused, and no file is written,
+    /// not one holding the schema alone.
+    #[test]
+    fn accessibility_a_record_of_unknown_fields_is_refused() {
+        let dir = scratch("import-accessibility-unknown");
+        comp(&dir, "accessibility_zoom", "(foo: 1)");
+        let (store, _) = import(&dir);
+        assert_eq!(outcome(&store, "accessibility"), "refused");
+        assert!(!store.dir().join("accessibility.toml").exists());
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// No record is `absent`; a file that exists is kept as it is.
+    #[test]
+    fn accessibility_no_record_is_absent_and_a_file_is_kept() {
+        let dir = scratch("import-accessibility-absent");
+        let (store, _) = import(&dir);
+        assert_eq!(outcome(&store, "accessibility"), "absent");
+        assert!(!store.dir().join("accessibility.toml").exists());
+        fs::remove_dir_all(dir).expect("cleanup");
+        let dir = scratch("import-accessibility-kept");
+        comp(&dir, "accessibility_zoom", "(increment: 10)");
+        let file = dir.join("athanor/sulphur/accessibility.toml");
+        fs::create_dir_all(file.parent().expect("parent")).expect("dirs");
+        fs::write(&file, "schema = 1\nincrement = 75\n").expect("seed");
+        let before = stamp(&file);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let (store, _) = import(&dir);
+        assert_eq!(outcome(&store, "accessibility"), "kept");
+        assert_eq!(stamp(&file), before);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A record of an image without these families, with `bindings` and `appearance` alone,
+    /// is completed by importing the keyboard and the magnifier alone (ADR-0150 point 7).
+    #[test]
+    fn record_an_older_record_is_completed_with_the_new_families_alone() {
+        let dir = scratch("import-record-older");
+        comp(&dir, "xkb_config", "(layout: \"it\", variant: \"\")");
+        comp(&dir, "accessibility_zoom", "(increment: 10)");
+        let store = Store::at(dir.join("athanor/sulphur"));
+        fs::create_dir_all(store.dir()).expect("dirs");
+        fs::write(
+            store.dir().join(RECORD),
+            "schema = 1\nfrom = \"cosmic\"\n[families]\nbindings = \"kept\"\nappearance = \"absent\"\n",
+        )
+        .expect("the older record");
+        let (store, ran) = import(&dir);
+        assert!(matches!(ran, Ok(Ran::Recorded)));
+        assert_eq!(outcome(&store, "bindings"), "kept");
+        assert_eq!(outcome(&store, "appearance"), "absent");
+        assert_eq!(outcome(&store, "keyboard"), "imported");
+        assert_eq!(outcome(&store, "accessibility"), "imported");
+        assert_eq!(accessibility(&store)["increment"].as_integer(), Some(10));
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// An import stopped after the families' files and before the record, as the unit's timeout
+    /// would stop it, is completed at the next start, which keeps those files as they are.
+    #[test]
+    fn record_an_import_stopped_before_the_record_completes_next_time() {
+        let dir = scratch("import-record-stopped");
+        comp(&dir, "xkb_config", "(layout: \"it\", variant: \"\")");
+        comp(&dir, "accessibility_zoom", "(increment: 10)");
+        let (store, _) = import(&dir);
+        fs::remove_file(store.dir().join(RECORD)).expect("no record yet");
+        let files = [
+            store.dir().join("keyboard/keyboard.toml"),
+            store.dir().join("accessibility.toml"),
+        ];
+        let before: Vec<_> = files.iter().map(|file| stamp(file)).collect();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let (store, ran) = import(&dir);
+        assert!(matches!(ran, Ok(Ran::Recorded)));
+        assert_eq!(outcome(&store, "keyboard"), "kept");
+        assert_eq!(outcome(&store, "accessibility"), "kept");
+        let after: Vec<_> = files.iter().map(|file| stamp(file)).collect();
+        assert_eq!(after, before);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// With both sources imported, a second start reads and writes nothing.
+    #[test]
+    fn record_a_second_start_changes_nothing() {
+        let dir = scratch("import-record-second");
+        comp(&dir, "xkb_config", "(layout: \"it\", variant: \"\")");
+        comp(&dir, "accessibility_zoom", "(increment: 10)");
+        let (store, _) = import(&dir);
+        let files = [
+            store.dir().join(RECORD),
+            store.dir().join("keyboard/keyboard.toml"),
+            store.dir().join("accessibility.toml"),
+        ];
+        let before: Vec<_> = files.iter().map(|file| stamp(file)).collect();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let (_, ran) = import(&dir);
+        assert!(matches!(ran, Ok(Ran::Done)));
+        let after: Vec<_> = files.iter().map(|file| stamp(file)).collect();
+        assert_eq!(after, before);
         fs::remove_dir_all(dir).expect("cleanup");
     }
 }
