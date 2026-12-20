@@ -552,15 +552,30 @@ struct Commits {
     dmabuf: u64,
     syncobj: u64,
     gaps: Timing,
+    /// The gaps over two frames of the surface's output (`over_two_frames`), logged as
+    /// `over_two_frames`.
+    late: u64,
 }
 
-/// A count, a sum and a maximum of durations, and the number above two frames of 60 Hz.
+/// A count, a sum and a maximum of durations.
 #[derive(Default)]
 struct Timing {
     count: u64,
     total: Duration,
     max: Duration,
-    late: u64,
+}
+
+/// Whether `gap`, between two new buffers of a surface, is over two frames of its output: past
+/// two periods and a half of `period`, its output's refresh period, so that a gap of exactly two
+/// VBlanks is not over at any refresh (at 59.934 Hz it is 33.37 ms, over a fixed 60 Hz bound),
+/// and the jitter of a commit's time stays under half a period. A gap counts whether the client
+/// drew late or had nothing new to draw. With no period, on a surface no output shows, no gap
+/// counts.
+fn over_two_frames(gap: Duration, period: Option<Duration>) -> bool {
+    period
+        .and_then(|period| period.checked_mul(5))
+        .and_then(|five| five.checked_div(2))
+        .is_some_and(|limit| gap > limit)
 }
 
 impl Timing {
@@ -568,9 +583,6 @@ impl Timing {
         self.count += 1;
         self.total += value;
         self.max = self.max.max(value);
-        if value > Duration::from_micros(33_334) {
-            self.late += 1;
-        }
     }
 
     fn mean_ms(&self) -> f64 {
@@ -582,13 +594,25 @@ impl Timing {
 }
 
 impl FrameStats {
-    /// A commit of a new buffer on `surface`.
-    pub fn commit(&mut self, surface: ObjectId, pid: Option<i32>, dmabuf: bool, syncobj: bool) {
+    /// A commit of a new buffer on `surface`, shown on an output of refresh period `period`, or
+    /// on none.
+    pub fn commit(
+        &mut self,
+        surface: ObjectId,
+        pid: Option<i32>,
+        dmabuf: bool,
+        syncobj: bool,
+        period: Option<Duration>,
+    ) {
         let now = Instant::now();
         let commits = self.surfaces.entry(surface).or_default();
         commits.pid = pid;
         if let Some(last) = commits.last.replace(now) {
-            commits.gaps.add(now - last);
+            let gap = now - last;
+            commits.gaps.add(gap);
+            if over_two_frames(gap, period) {
+                commits.late = commits.late.saturating_add(1);
+            }
         }
         commits.dmabuf += u64::from(dmabuf);
         commits.syncobj += u64::from(syncobj);
@@ -616,7 +640,7 @@ impl FrameStats {
                 syncobj = commits.syncobj,
                 mean_ms = format!("{:.2}", commits.gaps.mean_ms()),
                 max_ms = format!("{:.2}", commits.gaps.max.as_secs_f64() * 1_000.0),
-                over_two_frames = commits.gaps.late,
+                over_two_frames = commits.late,
                 "frame times: a client's commits"
             );
             *commits = Commits {
@@ -660,7 +684,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::FrameStats;
+    use super::{over_two_frames, FrameStats};
     use smithay::reexports::wayland_server::backend::ObjectId;
     use std::time::Duration;
 
@@ -671,12 +695,10 @@ mod tests {
         stats.drew(Duration::from_millis(40));
         assert_eq!(stats.draws.count, 2);
         assert_eq!(stats.draws.max, Duration::from_millis(40));
-        // Only the draw above two frames of 60 Hz is late.
-        assert_eq!(stats.draws.late, 1);
         // One commit is no interval yet; the second is one.
-        stats.commit(ObjectId::null(), Some(7), true, false);
+        stats.commit(ObjectId::null(), Some(7), true, false, None);
         assert_eq!(stats.surfaces[&ObjectId::null()].gaps.count, 0);
-        stats.commit(ObjectId::null(), Some(7), true, true);
+        stats.commit(ObjectId::null(), Some(7), true, true, None);
         assert_eq!(stats.surfaces[&ObjectId::null()].gaps.count, 1);
 
         stats.report();
@@ -688,5 +710,26 @@ mod tests {
         // A surface with no new buffer for a whole period is forgotten.
         stats.report();
         assert!(stats.surfaces.is_empty());
+    }
+
+    /// A gap between new buffers is over two frames past two periods and a half of the
+    /// surface's output, whatever its refresh; a surface no output shows has no period to count
+    /// against.
+    #[test]
+    fn a_gap_is_over_two_frames_only_past_two_refreshes() {
+        // The period as `udev.rs` computes it from the mode's refresh in mHz.
+        let period = |refresh: i32| Some(Duration::from_secs_f64(1_000.0 / f64::from(refresh)));
+        let slow = period(59_934).expect("a period");
+        assert!(!over_two_frames(slow * 2, Some(slow)), "two VBlanks at 59.934 Hz");
+        assert!(over_two_frames(slow * 3, Some(slow)), "three VBlanks at 59.934 Hz");
+        assert!(
+            !over_two_frames(Duration::from_micros(33_400), period(60_000)),
+            "two VBlanks at 60 Hz"
+        );
+        assert!(
+            over_two_frames(Duration::from_millis(21), period(144_000)),
+            "three VBlanks at 144 Hz"
+        );
+        assert!(!over_two_frames(Duration::from_secs(1), None), "on no output");
     }
 }

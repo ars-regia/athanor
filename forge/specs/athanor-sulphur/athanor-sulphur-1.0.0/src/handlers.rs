@@ -375,7 +375,13 @@ impl State {
                 .client()
                 .and_then(|client| client.get_credentials(dh).ok())
                 .map(|peer| peer.pid);
-            stats.commit(surface.id(), pid, dmabuf.is_some(), acquire.is_some());
+            // The refresh of the output that last showed the surface, as `udev.rs` computes it.
+            let period = with_states(surface, |states| {
+                smithay::desktop::utils::surface_primary_scanout_output(surface, states)
+            })
+            .and_then(|output| output.current_mode())
+            .map(|mode| Duration::from_secs_f64(1_000.0 / f64::from(mode.refresh.max(1))));
+            stats.commit(surface.id(), pid, dmabuf.is_some(), acquire.is_some(), period);
         }
         if let Some(point) = acquire {
             match point.generate_blocker() {
