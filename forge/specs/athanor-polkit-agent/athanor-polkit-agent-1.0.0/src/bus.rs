@@ -8,10 +8,11 @@
 //! (D42): no cookie reaches the agent before then. Three connections, so that no reply is awaited
 //! on a connection whose messages the same task drains (issue #1035):
 //! - `serve` serves the object and sends the registration, since polkitd calls back the sender of
-//!   the registration; it subscribes to nothing;
+//!   the registration; it subscribes to nothing. NetworkManager's secret agent is served and
+//!   registered on it too, once polkitd has accepted the agent (`network`, LP12);
 //! - `query` asks logind and the bus;
-//! - `watch` receives `NameOwnerChanged` for polkitd's name and the session's
-//!   `PropertiesChanged`.
+//! - `watch` receives `NameOwnerChanged` for polkitd's and NetworkManager's names and the
+//!   session's `PropertiesChanged`.
 //!
 //! **Who may call the object** (plan, section 1, item 4; T4). polkit's bus policy lets only the
 //! user `polkitd` call the interface; the object checks too, on every call, that the sender is
@@ -57,6 +58,7 @@ use zbus::names::{ErrorName, OwnedUniqueName};
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, Message, OwnedVariant, Variant};
 
+use crate::network::{self, Network};
 use crate::queue::{Cookie, Request, MAX_DETAILS, MAX_IDENTITIES, MAX_TEXT_BYTES};
 
 /// The system bus socket, fixed: `Builder::system()` would honour `DBUS_SYSTEM_BUS_ADDRESS`,
@@ -110,6 +112,11 @@ pub enum Report {
     Begin(Begin),
     /// polkitd's `CancelAuthentication` of a request.
     Cancel(Cookie),
+    /// NetworkManager's `GetSecrets` (LP12, `network`).
+    Network(Network),
+    /// A network request no longer waits: NetworkManager cancelled it or left, or its time ran
+    /// out. Sent too for a request the main loop has already answered, which it no longer holds.
+    NetworkWithdrawn(u64),
     /// The thread ends; the agent exits non-zero.
     Fatal(Fatal),
 }
@@ -231,14 +238,23 @@ impl Bus {
 
 /// The main loop's side of the channel.
 #[derive(Clone)]
-struct Outbox {
+pub(crate) struct Outbox {
     reports: Sender<Report>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Outbox {
+    /// An outbox onto `reports` that wakes nothing, for a module's unit tests.
+    #[cfg(test)]
+    pub(crate) fn for_tests(reports: Sender<Report>) -> Self {
+        Self {
+            reports,
+            wake: Arc::new(|| {}),
+        }
+    }
+
     /// False once the main loop has gone.
-    fn send(&self, report: Report) -> bool {
+    pub(crate) fn send(&self, report: Report) -> bool {
         let sent = self.reports.send(report).is_ok();
         (self.wake)();
         sent
@@ -351,6 +367,14 @@ async fn run(
                 {
                     break;
                 }
+                // NetworkManager's secret agent, once the process is non-dumpable and after
+                // readiness, which it never delays; it ends with the thread (LP12).
+                tokio::spawn(network::follow(
+                    serve.clone(),
+                    query.clone(),
+                    watch.clone(),
+                    outbox.clone(),
+                ));
             }
             changed = next(&mut owners) => {
                 // A signal stream ends only with its connection.
@@ -436,7 +460,7 @@ async fn connect(builder: zbus::connection::Builder<'_>) -> Option<Connection> {
     }
 }
 
-async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
+pub(crate) async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
     poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await
 }
 

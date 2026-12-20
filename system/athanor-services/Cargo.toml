@@ -16,12 +16,12 @@ athanor-unit = { path = "../athanor-unit", features = ["bus-caller", "logind"] }
 libc = { workspace = true }
 # The PulseAudio protocol that pipewire-pulse serves, on libpulse's threaded main loop.
 libpulse-binding = { workspace = true }
-# The Serialize of a GetSecrets reply that borrows the password it owns (network.rs).
+# The bound of the generic call that carries a passphrase to UDisks2 (udisks.rs).
 serde = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 zbus = { workspace = true }
-# The password of a join or of a GetSecrets answer, overwritten as it drops (network.rs).
+# A disk's passphrase, overwritten as it drops (udisks.rs).
 zeroize = { workspace = true }
 
 [features]
