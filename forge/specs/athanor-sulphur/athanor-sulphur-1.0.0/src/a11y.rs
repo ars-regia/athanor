@@ -10,13 +10,13 @@
 //! filter, drawn by the same pass, kept in memory only, 6500 K until a bar sends one.
 //!
 //! The magnifier scales each output's frame about a focal point, which follows the pointer as
-//! `accessibility_zoom`'s `view_moves` says, and the colour filter is one pass over the frame
-//! (`look.rs`). The stored inversion and filter, and the magnifier's behaviour, are cosmic-comp's
-//! (`screen_filter.rs`).
+//! `accessibility.toml`'s `view_moves` says (`magnifier_settings.rs`), and the colour filter is
+//! one pass over the frame (`look.rs`). The inversion and the filter are kept in memory only, as
+//! the last client sent them, none before: their store is AX10's keys, which the bar relays.
 
 use crate::aids::{Aid, InvalidDelay, Notice, MAX_DELAY};
 use crate::identity::Privilege;
-use crate::screen_filter::{Movement, ScreenFilter, Zoom};
+use crate::magnifier_settings::{Movement, Zoom};
 use crate::state::{granted, State};
 use protocol::athanor_a11y_manager_v1::{
     self, ActiveState, Aid as WireAid, AthanorA11yManagerV1, Error, Filter, Modifier,
@@ -29,7 +29,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum};
 use smithay::utils::{IsAlive, Logical, Physical, Point, Rectangle, Size};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
-use std::path::PathBuf;
+
 use std::time::{Duration, Instant};
 
 /// The server side of the description, laid out as `wayland-protocols` lays out its own.
@@ -73,14 +73,22 @@ const FILTERS: [(Filter, &str); 4] = [
     (Filter::Tritanopia, "Tritanopia"),
 ];
 
-/// The magnifier, the colour filters, what the compositor reads of cosmic-comp's state for
-/// them, and the managers they are sent to.
+/// The inversion and the filter. The filter is kept by the name a client set, so that one this
+/// compositor does not draw stays when only the inversion changes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScreenFilter {
+    pub inverted: bool,
+    pub filter: Option<String>,
+}
+
+/// The magnifier, the colour filters, the magnifier's behaviour as the store gives it, and the
+/// managers they are sent to.
 pub struct A11y {
     /// The magnification: 1 is the magnifier off.
     pub level: f64,
     /// The last level above 1 in this session, which the magnifier is turned on at.
     last_level: Option<f64>,
-    /// cosmic-comp's `accessibility_zoom`, or its defaults.
+    /// `accessibility.toml`'s behaviour, or its defaults.
     pub zoom: Zoom,
     /// The output the view is magnified on, the point of it (logical, from its origin) that
     /// stays in place, and the level it was placed at.
@@ -92,10 +100,8 @@ pub struct A11y {
     pub(crate) pointing: bool,
     /// The renderer cannot draw the colour pass: its shader did not compile.
     no_pass: bool,
-    /// The inversion and the filter, as cosmic-comp stores them.
+    /// The inversion and the filter, as the last client sent them.
     pub screen: ScreenFilter,
-    /// Where they are stored, once the state root is known.
-    pub filter_path: Option<PathBuf>,
     /// Every bound manager, which the keyboard aids' events also reach.
     pub(crate) managers: Vec<AthanorA11yManagerV1>,
     /// Night light's colour temperature.
@@ -183,7 +189,6 @@ impl Default for A11y {
             pointing: false,
             no_pass: false,
             screen: ScreenFilter::default(),
-            filter_path: None,
             managers: Vec::new(),
             night: Night::default(),
             night_ticking: false,
@@ -622,9 +627,9 @@ impl State {
         self.request_redraw();
     }
 
-    /// Sets the inversion and the filter, `Filter::Unknown` keeping the current one, stores
-    /// them as cosmic-comp does, and sends them to every manager. A renderer that cannot draw
-    /// the pass changes nothing: what cannot be shown is not stored.
+    /// Sets the inversion and the filter, `Filter::Unknown` keeping the current one, and sends
+    /// them to every manager. A renderer that cannot draw the pass changes nothing: what cannot
+    /// be shown is not kept.
     fn set_screen_filter(&mut self, inverted: bool, filter: Filter) {
         if self.a11y.no_pass {
             self.filter_changed();
@@ -637,7 +642,6 @@ impl State {
                 .find(|(known, _)| *known == filter)
                 .map(|(_, name)| (*name).to_string());
         }
-        self.store_screen_filter();
         self.filter_changed();
         self.request_redraw();
     }

@@ -26,7 +26,7 @@ TimeoutStopSec=5s
 # script that waits on it.
 Slice=session.slice
 NoNewPrivileges=yes
-# The keymap comes from ~/.config/cosmic/com.system76.CosmicComp/v1/xkb_config: neither
+# The keymap comes from ~/.config/athanor/sulphur/keyboard/keyboard.toml: neither
 # ProtectHome=yes nor ProtectHome=tmpfs, read-only at most.
 # The X11 display's lock and socket are in /tmp, where X11 clients look for them: no
 # PrivateTmp=. The satellite's Wayland socket is in XDG_RUNTIME_DIR, which the user manager

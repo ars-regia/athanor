@@ -1,12 +1,13 @@
-//! AX10 (`a11y.rs`, `look.rs`, `screen_filter.rs`): the magnifier and the colour filters,
-//! switched through athanor-a11y-v1 and the keys, drawn on the outputs and not on captures, and
-//! stored where cosmic-comp stores them.
+//! AX10 (`a11y.rs`, `look.rs`, `magnifier_settings.rs`): the magnifier and the colour
+//! filters, switched through athanor-a11y-v1 and the keys, drawn on the outputs and not on
+//! captures, the filter kept in memory as the last client set it.
 
 use super::*;
 use crate::bindings::Action;
 use crate::look::holds_pass;
 use super::marks::{belled, hidden, outlined, ring, settled, widened};
-use crate::screen_filter::{filter_text, parse_filter, Movement, ScreenFilter};
+use crate::a11y::ScreenFilter;
+use crate::magnifier_settings::Movement;
 use athanor_a11y::athanor_a11y_manager_v1::{self, ActiveState, AthanorA11yManagerV1, Filter};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::pixman::PixmanRenderer;
@@ -182,16 +183,16 @@ fn the_magnifier_is_switched_and_stepped() {
     run.stop();
 }
 
-/// cosmic-comp's increment sets the step; an increment of 0 would never change the level and is
-/// 50.
+/// `accessibility.toml`'s increment sets the step; an increment of 0 would never change the
+/// level and is 50.
 #[test]
-fn the_step_is_cosmic_comps_increment() {
+fn the_step_is_the_magnifier_files_increment() {
     let dir = scratch("increment");
-    let path = dir.join("accessibility_zoom");
+    let path = dir.join("accessibility.toml");
     let record = |increment: u32| {
         format!(
-            "(start_on_login: false, show_overlay: true, increment: {increment}, \
-             view_moves: Continuously, enable_mouse_zoom_shortcuts: true)"
+            "schema = 1\nshow_overlay = true\nincrement = {increment}\n\
+             view_moves = \"continuously\"\nenable_mouse_zoom_shortcuts = true\n"
         )
     };
     let mut run = Running::start(None);
@@ -849,96 +850,43 @@ fn a_capture_has_neither_the_filter_nor_the_magnifier() {
     run.stop();
 }
 
-/// The inversion and the filter are read from cosmic-comp's file and written back to it in its
-/// format at each change; a filter this compositor does not name is sent as unknown, not drawn,
-/// and kept when only the inversion changes.
+/// No filter is on before a client sets one, the last one set is kept, a filter this
+/// compositor does not name is sent as unknown and not drawn, and kept when only the inversion
+/// changes; nothing is written to a file (AX10: the store is the bar's keys).
 #[test]
-fn the_filter_is_stored_as_cosmic_comp_stores_it() {
-    let dir = scratch("stored");
-    let path = dir.join("a11y_screen_filter.ron");
-    std::fs::write(
-        &path,
-        "(\n    inverted: true,\n    color_filter: Some(Greyscale),\n)",
-    )
-    .expect("cosmic-comp's file");
+fn the_filter_is_kept_as_last_set_and_none_before() {
     let mut run = Running::start(None);
-    run.state.load_screen_filter(path.clone());
+    assert_eq!(run.state.a11y.screen, ScreenFilter::default(), "none before");
     let mut bar = Local::connect(&mut run, None);
     let (manager, log) = manager(&mut bar, &mut run);
-    assert_eq!(
-        taken(&log)[1],
-        Seen::Filter(1, Filter::Greyscale as u32),
-        "read at start"
-    );
+    assert_eq!(taken(&log)[1], Seen::Filter(0, Filter::None as u32), "none at bind");
 
     manager.set_screen_filter(ActiveState::Disabled, Filter::Protanopia);
     bar.roundtrip(&mut run);
     assert_eq!(taken(&log), [Seen::Filter(0, Filter::Protanopia as u32)]);
-    let stored = std::fs::read_to_string(&path).expect("the file");
-    let expected = ScreenFilter {
-        inverted: false,
-        filter: Some("Protanopia".into()),
-    };
-    assert_eq!(stored, filter_text(&expected), "cosmic-comp's format");
-    assert_eq!(parse_filter(&stored).expect("readable"), expected);
-
-    std::fs::write(&path, "(inverted: false, color_filter: Some(Sepia))").expect("a newer name");
-    run.state.load_screen_filter(path.clone());
     let (_again, again) = self::manager(&mut bar, &mut run);
     assert_eq!(
         taken(&again)[1],
-        Seen::Filter(0, Filter::Unknown as u32),
-        "unknown"
+        Seen::Filter(0, Filter::Protanopia as u32),
+        "the last one set, to a new manager"
     );
+
+    run.state.a11y.screen.filter = Some("Sepia".into());
+    let (_newer, newer) = self::manager(&mut bar, &mut run);
+    assert_eq!(taken(&newer)[1], Seen::Filter(0, Filter::Unknown as u32), "unknown");
     assert!(
         crate::a11y::Affine::of(&run.state.a11y.screen).is_none(),
         "not drawn"
     );
     manager.set_screen_filter(ActiveState::Enabled, Filter::Unknown);
     bar.roundtrip(&mut run);
-    let stored = std::fs::read_to_string(&path).expect("the file");
     assert_eq!(
-        parse_filter(&stored).expect("readable"),
+        run.state.a11y.screen,
         ScreenFilter {
             inverted: true,
             filter: Some("Sepia".into()),
         },
         "the unknown filter kept"
-    );
-    run.stop();
-}
-
-/// A file that cannot be read changes nothing and is not written over until the user changes
-/// the filter.
-#[test]
-fn a_malformed_filter_file_is_left_alone() {
-    let dir = scratch("malformed");
-    let path = dir.join("a11y_screen_filter.ron");
-    std::fs::write(&path, "(inverted: maybe)").expect("a malformed file");
-    let mut run = Running::start(None);
-    run.state.load_screen_filter(path.clone());
-    assert_eq!(
-        run.state.a11y.screen,
-        ScreenFilter::default(),
-        "nothing changes"
-    );
-    run.state.zoom_step(true);
-    assert_eq!(
-        std::fs::read_to_string(&path).expect("the file"),
-        "(inverted: maybe)",
-        "not written"
-    );
-    let mut bar = Local::connect(&mut run, None);
-    let (manager, _log) = manager(&mut bar, &mut run);
-    manager.set_screen_filter(ActiveState::Enabled, Filter::Unknown);
-    bar.roundtrip(&mut run);
-    assert_eq!(
-        parse_filter(&std::fs::read_to_string(&path).expect("the file")).expect("readable"),
-        ScreenFilter {
-            inverted: true,
-            filter: None,
-        },
-        "written once the user changes it"
     );
     run.stop();
 }

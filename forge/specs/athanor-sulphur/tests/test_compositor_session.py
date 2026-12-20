@@ -316,8 +316,8 @@ class CompositorSession(unittest.TestCase):
 
     def test_the_magnifier_and_a_colour_filter_hand_nothing_off(self):
         # They are the compositor's own (doc_accessibility.md AX10, #864): the greeter's
-        # magnifier, the key on, a dconf database that cannot be read and cosmic-comp's
-        # filter file holding the inversion all start the session here.
+        # magnifier, the key on, a dconf database that cannot be read and the store's
+        # magnifier file all start the session here.
         self.stub(
             "gsettings",
             'case "$2 $3" in *screen-magnifier-enabled) echo true ;; *) echo false ;; esac',
@@ -326,9 +326,9 @@ class CompositorSession(unittest.TestCase):
         dconf.mkdir(parents=True)
         (dconf / "user").write_text("")
         (dconf / "user").chmod(0)
-        state = self.work / "home/.local/state/cosmic-comp"
-        state.mkdir(parents=True)
-        (state / "a11y_screen_filter.ron").write_text("(inverted: true, color_filter: None)")
+        store = self.work / "home/.config/athanor/sulphur"
+        store.mkdir(parents=True)
+        (store / "accessibility.toml").write_text('schema = 1\nview_moves = "centered"\n')
         status, stderr = self.run_session(ATHANOR_A11Y="screen-reader,magnifier")
         self.assertEqual(status, 0, stderr)
         self.assertFalse(self.handed_off(), self.journal())

@@ -5809,7 +5809,7 @@ fn a_virtual_keymap_leaves_the_layouts_alone() {
     run.stop();
 }
 
-/// A live change of `xkb_config` names the new layouts, also under a virtual keyboard's keymap,
+/// A live change of `keyboard.toml` names the new layouts, also under a virtual keyboard's keymap,
 /// which it replaces.
 #[test]
 fn a_live_change_names_the_layouts() {
@@ -5866,29 +5866,29 @@ fn version_1_is_not_sent_the_layouts() {
     run.stop();
 }
 
-/// An `xkb_config` path in a directory of the test's own.
+/// A `keyboard.toml` path in a directory of the test's own.
 fn xkb_file(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("athanor-xkb-{name}-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(&dir).expect("a directory");
-    dir.join("xkb_config")
+    dir.join("keyboard.toml")
 }
 
-/// Writes `text` to `file` as cosmic-config does: a rename into the directory.
+/// Writes `text` to `file` as the store does: a rename into the directory.
 fn write_raw(file: &Path, text: &str) {
     let tmp = file.with_extension("tmp");
     std::fs::write(&tmp, text).expect("write");
     std::fs::rename(&tmp, file).expect("rename");
 }
 
-/// Writes the record of the layouts `layout`, each with its default variant.
+/// Writes the file of the layouts `layout`, each with its default variant.
 fn write_xkb(file: &Path, layout: &str) {
     let variant = vec![""; layout.split(',').count()].join(",");
     write_raw(
         file,
         &format!(
-            "(rules: \"\", model: \"\", layout: \"{layout}\", variant: \"{variant}\", \
-             options: None, repeat_delay: 600, repeat_rate: 25)"
+            "schema = 1\nlayout = \"{layout}\"\nvariant = \"{variant}\"\n\
+             repeat_delay = 600\nrepeat_rate = 25\n"
         ),
     );
 }
@@ -6017,7 +6017,7 @@ fn a_malformed_file_keeps_the_last_keymap() {
     object.set_group(1);
     window.roundtrip(&mut run);
     let keymaps = window.client.keymaps;
-    write_raw(&file, "(rules: \"\", model: \"\", layout: \"de\"");
+    write_raw(&file, "schema = 1\nlayout = \"de");
     run.state.load_xkb_config(&file);
     std::fs::remove_file(&file).expect("removed");
     run.state.load_xkb_config(&file);
@@ -6035,19 +6035,17 @@ fn a_malformed_file_keeps_the_last_keymap() {
     run.stop();
 }
 
-/// More than four layouts are refused as a whole; four apply.
+/// Of more than four layouts the first four apply (LN9).
 #[test]
-fn more_than_four_layouts_are_refused() {
+fn of_more_than_four_layouts_the_first_four_apply() {
     let mut run = Running::start(None);
     let file = xkb_file("four");
-    write_xkb(&file, "us,it");
-    run.state.load_xkb_config(&file);
     write_xkb(&file, "us,it,de,fr,es");
     run.state.load_xkb_config(&file);
-    assert_eq!(layouts(&mut run.state).len(), 2, "five are refused");
-    write_xkb(&file, "us,it,de,fr");
-    run.state.load_xkb_config(&file);
-    assert_eq!(layouts(&mut run.state).len(), 4, "four apply");
+    assert_eq!(
+        layouts(&mut run.state),
+        ["English (US)", "Italian", "German", "French"]
+    );
     run.stop();
 }
 

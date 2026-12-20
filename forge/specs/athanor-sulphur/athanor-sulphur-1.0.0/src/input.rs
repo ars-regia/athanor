@@ -443,7 +443,7 @@ impl State {
 }
 
 impl State {
-    /// Super with the vertical scroll zooms, when cosmic-comp's accessibility_zoom enables the
+    /// Super with the vertical scroll zooms, when `accessibility.toml` enables the
     /// mouse shortcuts and the session is not locked, as cosmic-comp does: a wheel notch is
     /// five percent, a touchpad's or a knob's continuous amount one percent per unit, against
     /// the device's natural scrolling. Whether the scroll was taken, and not sent to a client.
