@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use athanor_shelld::seed::{self, Seeded};
 use athanor_sulphur_client::keyboard::{self, System};
+use athanor_sulphur_client::store::Store;
 use common::Bus;
 
 /// The record of the import, as the import writes it: a new file renamed into place.
@@ -168,6 +169,33 @@ async fn seed_asks_localed_again_a_bounded_number_of_times() {
         }
         fs::remove_dir_all(root).expect("cleanup");
     }
+}
+
+/// The store's lock held elsewhere through every attempt: the seed takes it `ATTEMPTS` times,
+/// then gives up with nothing written.
+#[tokio::test]
+async fn seed_gives_up_on_a_lock_held_elsewhere() {
+    let (root, store_dir) = scratch("locked");
+    fs::create_dir_all(&store_dir).expect("store");
+    record(&store_dir, "absent");
+    let keyboard_store = Store::at(store_dir.join(keyboard::DIR));
+    let _held = keyboard_store
+        .lock()
+        .expect("the lock, held by another writer");
+    let asked = Cell::new(0);
+    let counted = || {
+        asked.set(asked.get() + 1);
+        ready(Ok(system("it")))
+    };
+    let seeded = tokio::time::timeout(
+        Duration::from_secs(15),
+        seed::follow(&store_dir, counted, Duration::from_millis(10)),
+    );
+    let seeded = seeded.await.expect("within the bound").expect("seed");
+    assert_eq!(seeded, Seeded::NoSystem);
+    assert_eq!(asked.get(), seed::ATTEMPTS);
+    assert!(!file(&store_dir).exists());
+    fs::remove_dir_all(root).expect("cleanup");
 }
 
 /// shelld before the import: the record written after the watch is seen.
