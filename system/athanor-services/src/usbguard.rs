@@ -240,8 +240,9 @@ async fn run(
     };
 
     // logind emits a session's PropertiesChanged on the session's own path, so the match rule
-    // needs the path of the user's display session, the one the lock sets LockedHint on. Without it the list is still refreshed at
-    // start, on usbguard's return and on ListBlocked, but not on unlock.
+    // needs the path of the user's display session, the one the lock sets LockedHint on.
+    // Without it the list is still refreshed at start, on usbguard's return and on
+    // ListBlocked, but not on unlock.
     let session = match session_path(&connection).await {
         Ok(path) => Some(path),
         Err(err) => {

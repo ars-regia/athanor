@@ -71,8 +71,8 @@ async fn within<T>(
         .map_err(|_| zbus::Error::Failure(format!("no answer within {} s", limit.as_secs())))?
 }
 
-/// Whether the session is locked: logind's `LockedHint` of the caller's session, which the
-/// session's locker sets (M25).
+/// Whether the session is locked: logind's `LockedHint` of the user's display session
+/// (`display_session`), the session the lock sets it on (M25).
 pub async fn locked(buses: &Buses) -> zbus::Result<bool> {
     within(TIMEOUT, async {
         let connection = system(buses).await?;
