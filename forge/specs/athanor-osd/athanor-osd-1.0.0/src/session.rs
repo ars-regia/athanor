@@ -56,7 +56,7 @@ impl Session {
         Ok(Input::Dialog(Some(view), announce))
     }
 
-    /// Opens the headset dialog for `card` (OD19), dropped as [`Session::ask`] drops a call
+    /// The headset question for `card`, for the surfaces to show (OD19), dropped as [`Session::ask`] drops a call
     /// while the session is locked or its lock state is unknown.
     pub async fn headset(&self, card: u32) -> Result<Input, String> {
         unlocked(

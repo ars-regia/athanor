@@ -16,7 +16,8 @@ use tokio::sync::watch;
 /// No question this soon after the session started: a jack plugged at login is the person's
 /// setup, not a plug (cosmic-settings-daemon waits as long).
 pub const SETTLE: Duration = Duration::from_secs(1);
-/// How long `ConfirmHeadset` may take; the overlay answers once its dialog is open.
+/// How long `ConfirmHeadset` may take. The overlay answers once it has taken the question,
+/// before its surface shows the dialog, which it still drops while another dialog is open.
 pub const CALL: Duration = Duration::from_secs(5);
 
 /// Whether each card's combo jack offered both microphones at the last look.
@@ -63,7 +64,10 @@ pub async fn follow<F, Fut>(
         asked.sort_unstable();
         for card in asked {
             match confirm(card).await {
-                Ok(()) => tracing::info!(card, "asked what was plugged into the combo jack"),
+                Ok(()) => tracing::info!(
+                    card,
+                    "athanor-osd took the combo jack's question; it shows the dialog unless another is open"
+                ),
                 Err(error) => tracing::warn!(
                     card,
                     %error,

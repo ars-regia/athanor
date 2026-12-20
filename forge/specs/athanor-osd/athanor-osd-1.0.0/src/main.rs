@@ -451,6 +451,8 @@ async fn drive(
             },
             asked = headsets.recv() => match asked {
                 Some((card, reply)) => {
+                    // The caller hears Ok once the question goes to the surfaces, unlocked; the
+                    // surface still drops it while another dialog is open (`show_headset`).
                     let opened = session.headset(card).await;
                     let answer = opened.as_ref().map(|_| ()).map_err(Clone::clone);
                     to_surfaces = opened.ok();

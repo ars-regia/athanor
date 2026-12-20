@@ -48,7 +48,8 @@ pub const KEYS: usize = 16;
 /// The dialogs asked of the core at most, while it is behind.
 pub const ASKS: usize = 4;
 
-/// What the core answers a dialog's call: `Ok` once the dialog is open, else why it is not.
+/// What the core answers a dialog's call: `Ok` once the dialog is open, or for
+/// `ConfirmHeadset` once the surfaces have the question, else why it is not.
 pub type Opened = Result<(), String>;
 /// A dialog asked of the core, and where the core answers it.
 pub type Asked = (Ask, oneshot::Sender<Opened>);
@@ -158,7 +159,9 @@ impl Osd {
         self.key(Key::DismissOutputIdentifiers, &header);
     }
 
-    /// Asks what was plugged into `card`'s combo jack, and answers once the dialog is open.
+    /// Asks what was plugged into `card`'s combo jack. Answers Ok once the overlay has taken the
+    /// question while the session is unlocked, before its surface shows the dialog: the
+    /// surface still drops it, with a journal line of its own, while another dialog is open.
     async fn confirm_headset(
         &self,
         card: u32,
