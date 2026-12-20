@@ -26,12 +26,17 @@ calloop = { workspace = true }
 # `identity`: the passwd lookup through NSS;
 # `agent`: prctl(PR_SET_DUMPABLE); `confine`: RLIMIT_CORE.
 nix = { workspace = true, features = ["user", "process", "resource"] }
+# `network`: the `GetSecrets` arguments read without building their secrets, and the reply
+# that borrows the password it owns.
+serde = { workspace = true }
 # `bus`: the system bus thread's current-thread runtime, its select over the main loop's calls and
-# the bus's signals, and the oneshot each `BeginAuthentication` is answered from.
-tokio = { workspace = true, features = ["macros", "rt", "sync"] }
-# `bus`: the system bus, polkitd and logind (LP11).
+# the bus's signals, and the oneshot each `BeginAuthentication` is answered from; `network`: the
+# wait for the person's answer and the registration's back-off.
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# `bus`: the system bus, polkitd and logind (LP11); `network`: NetworkManager (LP12).
 zbus = { workspace = true }
-# `queue`: polkitd's cookie, the request's capability within the user, zeroized on drop.
+# `queue`: polkitd's cookie, the request's capability within the user, zeroized on drop;
+# `network`: the Wi-Fi password from the field to the `GetSecrets` reply.
 zeroize = { workspace = true }
 
 [dev-dependencies]
