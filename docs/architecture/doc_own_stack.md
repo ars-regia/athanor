@@ -446,7 +446,7 @@ output is handled as an unplugged one, and its head stays in output management, 
 disabled. A configuration is checked whole before anything is applied, a step the GPU refuses
 undoes the steps taken, and an applied one is sent to every manager with one `done`. A monitor
 whose modes change while it stays plugged in keeps its place, and its mode while it still offers it.
-*Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #2076, ADR-0159):* after each configuration it applies, Sulphur writes the last applied configuration of the set of outputs plugged in (each head's enabled state, mode, position, scale, transform and adaptive sync, keyed by the monitors' EDID identities, the connector's name where a monitor has none) to `$XDG_STATE_HOME/athanor-sulphur/outputs`, mode 0600, replaced by a rename, and reads it at start before the first frame and again when the set of outputs changes; a set with no record keeps the defaults, and a record naming a mode a monitor does not list (a custom mode of refresh 0 at the current size aside), a position beyond 2^24 pixels, no enabled head, or a file over 64 KiB or one it cannot parse, is refused whole and logged. In `--greeter` mode it neither reads nor writes the file (OS21). Identical monitors are told apart by the connector's name (ADR-0159). The keep-or-revert deadline stays in Settings (`doc_settings.md` SE12); a deadline held by the compositor is after 1.0 (ADR-0159, #2076).
+*Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #2076, ADR-0159):* after each configuration it applies, Sulphur writes the last applied configuration of the set of outputs plugged in (each head's enabled state, mode, position, scale, transform and adaptive sync, keyed by the monitors' EDID identities, the connector's name where a monitor has none) to `$XDG_STATE_HOME/athanor-sulphur/outputs`, mode 0600, replaced by a rename, and reads it at start before the first frame and again when the set of outputs changes; a set with no record keeps the defaults, and a record naming a mode a monitor does not list (a custom mode of refresh 0 at the current size aside), a position beyond 2^24 pixels, no enabled head, or a file over 64 KiB or one it cannot parse, is refused whole and logged. In `--greeter` mode it neither reads nor writes the file (OS21). Identical monitors are told apart by the connector's name (ADR-0159). The keep-or-revert deadline stays in Settings (`doc_settings.md` SE12); a deadline held by the compositor is after 1.0 (ADR-0159, #2076). *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-19, #1610):* Sulphur reads the file at start once its first scan of the outputs has built them, before the first client connects, not before its first frame, which that scan draws.
 For 1.0 (decision 20): fractional scale per output; damage tracked per output, so
 that an output redraws only what changed; on an output's removal, its layer surfaces closed and
 their clients told, and its windows moved to a remaining output; outputs of a second GPU recorded as
@@ -515,7 +515,13 @@ cosmic-comp session:
    the lock screen and the polkit agent once installed. Each difference has its cause and its issue
    in `athanor-differences.toml`, and a second set of goldens is recorded only when cosmic-comp
    leaves the image (OS9 plan, questions 1 and 2). The eight causes milestone C1 listed are tied to
-   cases there (C1 results, section 3).
+   cases there (C1 results, section 3). *Amended on 2026-12-19 (proposed, to be approved by the
+   maintainer with the pull request that records it; #2133):* an entry may bound its difference by
+   `regions`, rectangles in capture pixels, and `pixels`, the most differing pixels they hold, and
+   the entries of #1994 and #2128 to #2131 must; the report fails on a bounded case with more
+   differing pixels outside the regions of its entries than the tolerance of `compare.py` that an
+   unbounded case keeps, with more than an entry's `pixels` inside its regions, or with none
+   there (`forge/test/shell/golden_report.py#check_bounds`).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
    interactive widgets (7 under decision 28, the workspaces module hidden until the overview
@@ -1491,6 +1497,15 @@ compositor and that the own compositor did not yet offer:
       - `wl_drm`, standard. It names the render node that dmabuf feedback names, for older
         Mesa clients. It is written from Mesa's `wayland-drm.xml`, under its permissive licence, and not
         from cosmic-comp's code (OS3);
+        *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request
+        that records it, ADR-0145; #1462):* the DRM backend starts on a GPU without a render
+        node. When the device's sysfs directory, `/sys/dev/char/<major>:<minor>/device/drm`,
+        lists no `renderD*` entry, as for simpledrm when no GPU driver loads, it draws on the
+        primary node. A render node that sysfs lists and `/dev/dri` does not hold, a sysfs
+        directory that cannot be read and any other failure of the lookup stop the start
+        (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/udev.rs#render_path`).
+        On that node `wl_drm` is not offered, since it names only a render node, and dmabuf
+        feedback names the primary (card) node as its main device;
       - `wp_tearing_control_manager_v1`, standard. Its asynchronous page flip is first proposed
         to Smithay's DRM backend. A hint is honoured only when all of these hold:
         - the surface is full-screen and alone on its output;
@@ -1900,7 +1915,10 @@ compositor and that the own compositor did not yet offer:
     - **The tier.** The compositor measures the time it takes to render each output. A second
       private global, `athanor_material_v1`, is privileged by a grant on each shell surface's
       allow-list line and sends each output's tier: M0, M1 or M2. Software rendering is M0
-      without a measurement. A measurement that fails or does not finish is M0. Spike VL-S5,
+      without a measurement. *Amended on 2026-12-19 (proposed, to be approved by the maintainer
+      with the pull request that records it, ADR-0145; #1462):* a DRM backend drawing on a
+      primary node, which it does when the GPU has no render node, counts as software rendering
+      (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/material.rs#render_only`). A measurement that fails or does not finish is M0. Spike VL-S5,
       run on the laptop and the desktop, sets the measurement window and the thresholds. Until
       its results are recorded here, every output is M0, so the dock moves in M0.
       *Amended on 2026-11-11, with revision 4 of `doc_visual_language.md` (VL13):* the spike's

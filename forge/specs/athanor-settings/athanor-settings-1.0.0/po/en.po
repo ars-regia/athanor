@@ -251,6 +251,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr "bluetooth;pairing;headphones;wireless;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
+#: src/pages/displays.rs:846
 msgid "Displays"
 msgstr "Displays"
 
@@ -304,7 +305,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr "appearance;theme;dark;light;accent;colour;color;contrast;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
-#: src/pages/wallpaper.rs:190 src/pages/wallpaper.rs:199
+#: src/pages/wallpaper.rs:271 src/pages/wallpaper.rs:280
 msgid "Wallpaper"
 msgstr "Wallpaper"
 
@@ -339,6 +340,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;motion;animations;sticky keys;on-screen keyboard;mono audio;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
+#: src/pages/region.rs:489
 msgid "Language and Region"
 msgstr "Language and Region"
 
@@ -347,6 +349,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr "language;region;locale;formats;translation;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
+#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
 msgid "Date and Time"
 msgstr "Date and Time"
 
@@ -784,6 +787,47 @@ msgstr "Stronger colours and outlines"
 msgid "Accent colour"
 msgstr "Accent colour"
 
+#: src/pages/datetime.rs:231
+#, rust-format
+msgid "The time settings cannot be read: {}"
+msgstr "The time settings cannot be read: {}"
+
+#: src/pages/datetime.rs:240
+msgid "Set the time automatically"
+msgstr "Set the time automatically"
+
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:527
+msgid "Asks for an administrator's password"
+msgstr "Asks for an administrator's password"
+
+#: src/pages/datetime.rs:250
+msgid "Time zone"
+msgstr "Time zone"
+
+#: src/pages/datetime.rs:257
+msgid "Clock"
+msgstr "Clock"
+
+#: src/pages/datetime.rs:261
+msgid "24-hour"
+msgstr "24-hour"
+
+#: src/pages/datetime.rs:262
+msgid "12-hour"
+msgstr "12-hour"
+
+#: src/pages/datetime.rs:265
+msgid "Clock format"
+msgstr "Clock format"
+
+#: src/pages/datetime.rs:283
+msgid "Week numbers"
+msgstr "Week numbers"
+
+#: src/pages/datetime.rs:284
+msgid "Show the number of the week in the calendar"
+msgstr "Show the number of the week in the calendar"
+
 #: src/pages/desktop.rs:94
 msgid "Bar"
 msgstr "Bar"
@@ -808,7 +852,7 @@ msgstr "Top"
 msgid "Auto-hide"
 msgstr "Auto-hide"
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:668 src/pages/keyboard.rs:304
 msgid "None"
 msgstr "None"
 
@@ -863,6 +907,174 @@ msgstr "Hot corner"
 #: src/pages/desktop.rs:239
 msgid "Open the overview from the top corner of the screen"
 msgstr "Open the overview from the top corner of the screen"
+
+#: src/pages/displays.rs:167
+msgid "no connection to the compositor"
+msgstr "no connection to the compositor"
+
+#: src/pages/displays.rs:396 src/pages/displays.rs:449
+msgid "The previous settings could not be restored"
+msgstr "The previous settings could not be restored"
+
+#: src/pages/displays.rs:414
+msgid "The previous settings could not be restored: the displays changed meanwhile"
+msgstr "The previous settings could not be restored: the displays changed meanwhile"
+
+#: src/pages/displays.rs:420
+#, rust-format
+msgid "The previous settings could not be restored: {error}"
+msgstr "The previous settings could not be restored: {error}"
+
+#: src/pages/displays.rs:447
+msgid "The previous settings could not be restored: each display is at its preferred mode"
+msgstr "The previous settings could not be restored: each display is at its preferred mode"
+
+#: src/pages/displays.rs:550
+msgid "At least one display stays on"
+msgstr "At least one display stays on"
+
+#: src/pages/displays.rs:566
+msgid "Not applied: the display refused it"
+msgstr "Not applied: the display refused it"
+
+#: src/pages/displays.rs:567
+msgid "Not applied: the displays changed meanwhile"
+msgstr "Not applied: the displays changed meanwhile"
+
+#: src/pages/displays.rs:568
+#, rust-format
+msgid "Not applied: {error}"
+msgstr "Not applied: {error}"
+
+#: src/pages/displays.rs:607
+msgid "Use this display"
+msgstr "Use this display"
+
+#: src/pages/displays.rs:621
+#, rust-format
+msgid "{size} (recommended)"
+msgstr "{size} (recommended)"
+
+#: src/pages/displays.rs:636
+msgid "Resolution"
+msgstr "Resolution"
+
+#: src/pages/displays.rs:654
+msgid "Refresh rate"
+msgstr "Refresh rate"
+
+#: src/pages/displays.rs:665
+msgid "Scale"
+msgstr "Scale"
+
+#: src/pages/displays.rs:668
+msgid "180°"
+msgstr "180°"
+
+#: src/pages/displays.rs:668
+msgid "270°"
+msgstr "270°"
+
+#: src/pages/displays.rs:668
+msgid "90°"
+msgstr "90°"
+
+#: src/pages/displays.rs:674
+msgid "Rotation"
+msgstr "Rotation"
+
+#: src/pages/displays.rs:678
+msgid "Variable refresh rate"
+msgstr "Variable refresh rate"
+
+#: src/pages/displays.rs:748
+msgid "Automatic"
+msgstr "Automatic"
+
+#: src/pages/displays.rs:799
+#, rust-format
+msgid "left of {}"
+msgstr "left of {}"
+
+#: src/pages/displays.rs:800
+#, rust-format
+msgid "right of {}"
+msgstr "right of {}"
+
+#: src/pages/displays.rs:801
+#, rust-format
+msgid "above {}"
+msgstr "above {}"
+
+#: src/pages/displays.rs:802
+#, rust-format
+msgid "below {}"
+msgstr "below {}"
+
+#: src/pages/displays.rs:804
+msgid "at the bottom"
+msgstr "at the bottom"
+
+#: src/pages/displays.rs:804 src/pages/displays.rs:805
+msgid "at the centre"
+msgstr "at the centre"
+
+#: src/pages/displays.rs:804
+msgid "at the top"
+msgstr "at the top"
+
+#: src/pages/displays.rs:805
+msgid "at the left"
+msgstr "at the left"
+
+#: src/pages/displays.rs:805
+msgid "at the right"
+msgstr "at the right"
+
+#: src/pages/displays.rs:806
+msgid ", "
+msgstr ", "
+
+#: src/pages/displays.rs:807
+msgid "The display cannot move there"
+msgstr "The display cannot move there"
+
+#: src/pages/displays.rs:854
+msgid "Keep these display settings?"
+msgstr "Keep these display settings?"
+
+#: src/pages/displays.rs:860
+msgid "Revert"
+msgstr "Revert"
+
+#: src/pages/displays.rs:861
+msgid "Keep"
+msgstr "Keep"
+
+#: src/pages/displays.rs:872
+msgid "No display found"
+msgstr "No display found"
+
+#: src/pages/displays.rs:895
+msgid "Arrangement"
+msgstr "Arrangement"
+
+#: src/pages/displays.rs:902
+msgid "Hide numbers"
+msgstr "Hide numbers"
+
+#: src/pages/displays.rs:904
+msgid "Identify"
+msgstr "Identify"
+
+#: src/pages/displays.rs:906
+msgid "Identify displays"
+msgstr "Identify displays"
+
+#: src/pages/displays.rs:1081
+#, rust-format
+msgid "Reverting in {seconds} seconds"
+msgstr "Reverting in {seconds} seconds"
 
 #: src/pages/keyboard.rs:239
 msgid "Layouts"
@@ -987,7 +1199,7 @@ msgstr "{} can be reassigned, not removed"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "The keyboard settings cannot be read: {}"
 
-#: src/pages/mod.rs:102
+#: src/pages/mod.rs:106
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Not saved: {}"
@@ -1190,6 +1402,77 @@ msgstr "1 minute"
 msgid "{} minutes"
 msgstr "{} minutes"
 
+#: src/pages/region.rs:98
+msgid "the user's id cannot be read"
+msgstr "the user's id cannot be read"
+
+#: src/pages/region.rs:115
+msgid "AccountsService named no user"
+msgstr "AccountsService named no user"
+
+#: src/pages/region.rs:452
+msgid "Complete"
+msgstr "Complete"
+
+#: src/pages/region.rs:454
+msgid "Partial translation"
+msgstr "Partial translation"
+
+#: src/pages/region.rs:497
+#, rust-format
+msgid "The languages cannot be listed: {}"
+msgstr "The languages cannot be listed: {}"
+
+#: src/pages/region.rs:502
+#, rust-format
+msgid "The language settings cannot be read: {}"
+msgstr "The language settings cannot be read: {}"
+
+#: src/pages/region.rs:508 src/pages/region.rs:518
+msgid "Language"
+msgstr "Language"
+
+#: src/pages/region.rs:512
+msgid "The language of your programs"
+msgstr "The language of your programs"
+
+#: src/pages/region.rs:524
+msgid "Login screen and new users"
+msgstr "Login screen and new users"
+
+#: src/pages/region.rs:534
+msgid "System language"
+msgstr "System language"
+
+#: src/pages/region.rs:543 src/pages/region.rs:571
+msgid "Formats"
+msgstr "Formats"
+
+#: src/pages/region.rs:555
+msgid "Same as the language"
+msgstr "Same as the language"
+
+#: src/pages/region.rs:568
+msgid "Dates, numbers, currency and units"
+msgstr "Dates, numbers, currency and units"
+
+#: src/pages/region.rs:580
+msgid "Next login"
+msgstr "Next login"
+
+#: src/pages/region.rs:584
+#, rust-format
+msgid "Cannot log out: {}"
+msgstr "Cannot log out: {}"
+
+#: src/pages/region.rs:589
+msgid "Applies at your next login"
+msgstr "Applies at your next login"
+
+#: src/pages/region.rs:591
+msgid "Log Out"
+msgstr "Log Out"
+
 #: src/pages/sound.rs:175
 msgid "Devices"
 msgstr "Devices"
@@ -1220,31 +1503,35 @@ msgstr "Play a sound for alerts and other events"
 msgid "Sound theme"
 msgstr "Sound theme"
 
-#: src/pages/wallpaper.rs:136
+#: src/pages/wallpaper.rs:161
 msgid "Hearth"
 msgstr "Hearth"
 
-#: src/window.rs:87 src/window.rs:373
+#: src/pages/wallpaper.rs:230
+msgid "Same picture on every display"
+msgstr "Same picture on every display"
+
+#: src/window.rs:91 src/window.rs:377
 msgid "Settings"
 msgstr "Settings"
 
-#: src/window.rs:94
+#: src/window.rs:98
 msgid "Search settings"
 msgstr "Search settings"
 
-#: src/window.rs:95
+#: src/window.rs:99
 msgid "Pages"
 msgstr "Pages"
 
-#: src/window.rs:376 src/window.rs:377
+#: src/window.rs:380 src/window.rs:381
 msgid "Your account"
 msgstr "Your account"
 
-#: src/window.rs:383 src/window.rs:384 src/window.rs:388
+#: src/window.rs:387 src/window.rs:388 src/window.rs:392
 msgid "This device"
 msgstr "This device"
 
-#: src/window.rs:401
+#: src/window.rs:405
 msgid "Groups"
 msgstr "Groups"
 

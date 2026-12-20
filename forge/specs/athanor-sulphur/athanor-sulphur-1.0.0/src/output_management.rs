@@ -12,7 +12,8 @@
 //! applied configuration is announced to every manager once, each head as its output now is.
 //! Positions are taken as given, overlapping or apart; an output a configuration gives no
 //! position keeps its own, and one it enables again goes to the right of the others
-//! (maintainer decision, 2026-11-07).
+//! (maintainer decision, 2026-11-07). An applied configuration is stored as the record of its
+//! set of outputs, which `output_state` applies again at the next start (ADR-0159).
 
 use crate::identity::Privilege;
 use crate::input::{turn, RightsTheFrame};
@@ -68,6 +69,8 @@ pub struct OutputManagement {
     pub(crate) disabled: Vec<Output>,
     /// A configuration is being applied: the managers hear of it once, at the end.
     applying: bool,
+    /// Where the applied configurations are kept across a restart (ADR-0159).
+    pub(crate) store: crate::output_state::Store,
 }
 
 impl OutputManagement {
@@ -253,13 +256,13 @@ struct Head {
 
 /// The properties of a head that change while it lives.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Sent {
-    enabled: bool,
-    mode: Option<Mode>,
-    position: Point<i32, Logical>,
-    transform: wl_output::Transform,
-    scale: f64,
-    adaptive_sync: bool,
+pub(crate) struct Sent {
+    pub(crate) enabled: bool,
+    pub(crate) mode: Option<Mode>,
+    pub(crate) position: Point<i32, Logical>,
+    pub(crate) transform: wl_output::Transform,
+    pub(crate) scale: f64,
+    pub(crate) adaptive_sync: bool,
 }
 
 impl Sent {
@@ -291,8 +294,9 @@ struct Configuration {
 
 /// What a configuration head asks for. A custom mode with a refresh of 0 takes the refresh the
 /// output has at that size.
-struct Change {
-    head: ZwlrOutputConfigurationHeadV1,
+pub(crate) struct Change {
+    /// None for a record of the state file, which no client sent (`output_state`).
+    head: Option<ZwlrOutputConfigurationHeadV1>,
     mode: Option<Mode>,
     position: Option<Point<i32, Logical>>,
     transform: Option<wl_output::Transform>,
@@ -304,7 +308,7 @@ struct Change {
 }
 
 /// What a configuration asks of an output it enables, checked against what the output takes.
-struct Wanted {
+pub(crate) struct Wanted {
     mode: Mode,
     /// Where it asks the output to be, if anywhere.
     position: Option<Point<i32, Logical>>,
@@ -316,10 +320,20 @@ struct Wanted {
 
 /// What a configuration does to one output: what it is now, and what it is asked to be, or none
 /// to be disabled.
-struct Plan {
+pub(crate) struct Plan {
     output: Output,
     now: Sent,
     wanted: Option<Wanted>,
+}
+
+impl Plan {
+    pub(crate) fn new(output: Output, now: Sent, wanted: Option<Wanted>) -> Self {
+        Self {
+            output,
+            now,
+            wanted,
+        }
+    }
 }
 
 /// Offers the global to the clients the allow-list grants it.
@@ -497,7 +511,7 @@ impl Head {
 impl State {
     /// Every head with what it shows: the outputs of the space, then those a configuration
     /// disabled.
-    fn heads(&self) -> Vec<(Output, Sent)> {
+    pub(crate) fn heads(&self) -> Vec<(Output, Sent)> {
         let enabled = self.space.outputs().map(|output| (output, true));
         let disabled = self
             .output_management
@@ -651,8 +665,18 @@ impl State {
                 configuration.failed();
                 return;
             }
+            self.store_outputs();
         }
         configuration.succeeded();
+    }
+
+    /// Applies `plans`, a record of the state file checked against the outputs, as a client's
+    /// configuration is applied: whole, or not at all with the reason.
+    pub(crate) fn apply_recorded(&mut self, plans: &[Plan]) -> Result<(), String> {
+        let steps = steps(plans)?;
+        steps.iter().try_for_each(|step| self.backend_takes(step))?;
+        self.apply_plans(plans, &steps)
+            .inspect_err(|_| self.request_redraw())
     }
 
     /// Applies `plans`, every one checked already: first `steps`, what the backend does, which
@@ -729,10 +753,29 @@ impl State {
 }
 
 impl Change {
+    /// What a record of the state file asks of an output it enables: every property set.
+    pub(crate) fn recorded(
+        mode: Mode,
+        position: Point<i32, Logical>,
+        transform: wl_output::Transform,
+        scale: f64,
+        adaptive_sync: AdaptiveSyncState,
+    ) -> Self {
+        Self {
+            head: None,
+            mode: Some(mode),
+            position: Some(position),
+            transform: Some(transform),
+            scale: Some(scale),
+            adaptive_sync: Some(adaptive_sync),
+            mode_gone: false,
+        }
+    }
+
     /// What this asks of `output`, which has `now`, if the output takes it: a mode it offers, a
     /// scale the compositor takes and a transform, but on the nested output only the transform
     /// it has.
-    fn wanted(&self, output: &Output, now: Sent) -> Option<Wanted> {
+    pub(crate) fn wanted(&self, output: &Output, now: Sent) -> Option<Wanted> {
         if self.mode_gone {
             return None;
         }
@@ -877,7 +920,7 @@ impl Dispatch2<ZwlrOutputConfigurationV1, State> for Heads {
             return;
         }
         let change = id.map(|id| Change {
-            head: data_init.init(id, Heads),
+            head: Some(data_init.init(id, Heads)),
             mode: None,
             position: None,
             transform: None,
@@ -920,7 +963,7 @@ impl Dispatch2<ZwlrOutputConfigurationHeadV1, State> for Heads {
             .find_map(|(named, change)| {
                 change
                     .as_mut()
-                    .filter(|change| &change.head == resource)
+                    .filter(|change| change.head.as_ref() == Some(resource))
                     .map(|change| (named.clone(), change))
             })
         else {

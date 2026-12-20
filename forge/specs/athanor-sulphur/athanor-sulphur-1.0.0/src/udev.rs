@@ -82,8 +82,11 @@ use smithay::wayland::drm_lease::{
 use smithay::wayland::drm_syncobj::{supports_syncobj_eventfd, DrmSyncobjState};
 use smithay::wayland::presentation::Refresh;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
+use smithay::reexports::drm::node::node_path;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The formats tried for each output's swapchain, in order: 8 bits a channel.
@@ -231,35 +234,43 @@ pub(crate) fn output_of(
     seen: &mut HashSet<(connector::Handle, EdidFault)>,
     mode: Mode,
 ) -> Output {
-    let identity = identity_of(edid, name, connector, seen);
-    crate::state::build_output(
+    let read = identity_of(edid, name, connector, seen);
+    let identity = read
+        .clone()
+        .unwrap_or_else(|| crate::state::placeholder_identity("DRM"));
+    let output = crate::state::build_output(
         name,
         &identity,
         mode.size,
         mode.refresh,
         Transform::Normal,
         1.0,
-    )
+    );
+    // The state file keys a monitor by its EDID only when one was read (ADR-0159).
+    if read.is_some() {
+        output
+            .user_data()
+            .insert_if_missing(|| crate::output_state::EdidRead);
+    }
+    output
 }
 
-/// `edid` as an identity, or the placeholder.
+/// `edid` as an identity, or none when there is none or it is not valid.
 fn identity_of(
     edid: Option<&[u8]>,
     name: &str,
     connector: connector::Handle,
     seen: &mut HashSet<(connector::Handle, EdidFault)>,
-) -> athanor_edid::Identity {
-    let Some(edid) = edid else {
-        return crate::state::placeholder_identity("DRM");
-    };
-    athanor_edid::parse(edid).unwrap_or_else(|error| {
-        if first_fault(seen, connector, EdidFault::Invalid) {
-            tracing::warn!(%error, output = name, "the EDID of a monitor is not valid");
-        } else {
-            tracing::debug!(%error, output = name, "the EDID of a monitor is not valid");
-        }
-        crate::state::placeholder_identity("DRM")
-    })
+) -> Option<athanor_edid::Identity> {
+    athanor_edid::parse(edid?)
+        .inspect_err(|error| {
+            if first_fault(seen, connector, EdidFault::Invalid) {
+                tracing::warn!(%error, output = name, "the EDID of a monitor is not valid");
+            } else {
+                tracing::debug!(%error, output = name, "the EDID of a monitor is not valid");
+            }
+        })
+        .ok()
 }
 
 /// A monitor: the output and what draws it.
@@ -413,6 +424,36 @@ fn backend_event(event: LibinputEvent) -> Option<InputEvent<LibinputInputBackend
     })
 }
 
+/// The path of the device's render node, from the names `entries` read in its sysfs directory
+/// `sysfs` (`/sys/dev/char/<major>:<minor>/device/drm`) and the lookup `found` of
+/// `drm::node::node_path`. None only when sysfs lists no `renderD*` entry for the device, as for
+/// simpledrm, the display left when no GPU driver loads (#1462): the renderer then draws on the
+/// primary node, where Mesa is expected, not yet observed, to draw in software (kms_swrast,
+/// llvmpipe). A render node that sysfs lists and `/dev/dri` does not hold, as when the unit's
+/// view of /dev hides it or udev has not created it yet, a sysfs directory that cannot be read,
+/// and any other failure of the lookup are errors, and the backend does not start.
+fn render_path(
+    sysfs: &Path,
+    entries: io::Result<Vec<String>>,
+    found: io::Result<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let entries =
+        entries.map_err(|error| format!("{} cannot be read: {error}", sysfs.display()))?;
+    let listed = entries.iter().find(|name| name.starts_with("renderD"));
+    match (found, listed) {
+        (Ok(path), _) => Ok(Some(path)),
+        (Err(error), None) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        (Err(error), Some(name)) if error.kind() == io::ErrorKind::NotFound => Err(format!(
+            "{} lists the render node {name}, but /dev/dri/{name} is missing: {error}",
+            sysfs.display()
+        )),
+        (Err(error), _) => Err(format!(
+            "the render node in {} cannot be found: {error}",
+            sysfs.display()
+        )),
+    }
+}
+
 /// Starts the DRM backend in a new session of the seat, on the seat's primary GPU, with the
 /// session's parts `plan` names.
 pub fn start(
@@ -424,10 +465,25 @@ pub fn start(
     let seat = session.seat();
     let path = primary_gpu(&seat)?.ok_or_else(|| format!("no GPU on {seat}"))?;
     let node = DrmNode::from_path(&path)?;
-    let render_node = node
-        .node_with_type(NodeType::Render)
-        .transpose()?
-        .ok_or_else(|| format!("{} has no render node", path.display()))?;
+    let sysfs = PathBuf::from(format!(
+        "/sys/dev/char/{}:{}/device/drm",
+        node.major(),
+        node.minor()
+    ));
+    let entries = std::fs::read_dir(&sysfs).and_then(|dir| {
+        dir.map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect()
+    });
+    let render_node = match render_path(&sysfs, entries, node_path(&node, NodeType::Render))? {
+        Some(render) => DrmNode::from_path(render)?,
+        None => {
+            tracing::info!(
+                gpu = %path.display(),
+                "sysfs lists no render node: drawing on the primary node"
+            );
+            node
+        }
+    };
     let fd = session.open(
         &path,
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
@@ -958,6 +1014,8 @@ impl State {
         self.retry_leases();
         self.confirm_lock();
         self.retry_dark_monitors();
+        // The record of the new set, once the scan has set up every monitor (ADR-0159).
+        self.restore_outputs();
     }
 
     /// The monitors the scanner holds plugged in that no output shows: one that had no CRTC to
@@ -2741,9 +2799,9 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown, output_of,
-        pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover, LockFrames,
-        NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
+        first_fault, render_path, identity_of, kept_mode, kernel_refused, leftover, lock_shown,
+        output_of, pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover,
+        LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
     use smithay::reexports::drm::control::property::Value;
     use smithay::backend::drm::compositor::{FrameError, RenderFrameError};
@@ -2785,13 +2843,14 @@ pub(crate) mod tests {
         assert!(conn, "another connector");
         // identity_of records the fault it meets.
         let id = identity_of(Some(&[0u8; 5]), "DP-1", other, &mut seen);
-        assert_eq!(id.model, "DRM");
+        assert!(id.is_none());
         assert!(!first_fault(&mut seen, other, EdidFault::Invalid));
     }
 
     #[test]
     fn an_output_reports_the_identity_in_its_edid() {
-        let id = identity_of(Some(&dell()), "DP-1", handle(), &mut Default::default());
+        let id = identity_of(Some(&dell()), "DP-1", handle(), &mut Default::default())
+            .expect("an identity");
         assert_eq!(
             (id.make.as_str(), id.model.as_str(), id.serial.as_str()),
             ("DEL", "U2412M", "1")
@@ -2814,17 +2873,33 @@ pub(crate) mod tests {
         assert_eq!(output.current_mode(), Some(mode));
     }
 
+    /// The placeholder, and no mark of an EDID read: the state file knows such a monitor by its
+    /// connector (ADR-0159). A valid EDID marks the output.
     #[test]
     fn an_output_with_no_edid_or_a_bad_one_keeps_the_placeholder() {
+        let mode = smithay::output::Mode {
+            size: (1920, 1080).into(),
+            refresh: 60_000,
+        };
         let mut bad = dell();
         bad[127] = bad[127].wrapping_add(1);
         for edid in [None, Some(bad.as_slice()), Some(&[0u8; 7][..])] {
-            let id = identity_of(edid, "DP-1", handle(), &mut Default::default());
+            let output = output_of(edid, "DP-1", handle(), &mut Default::default(), mode);
+            let physical = output.physical_properties();
             assert_eq!(
-                (id.make.as_str(), id.model.as_str(), id.serial.as_str()),
+                (physical.make.as_str(), physical.model.as_str(), physical.serial_number.as_str()),
                 ("Athanor", "DRM", "")
             );
+            assert_eq!(
+                crate::output_state::Identity::of(&output),
+                crate::output_state::Identity::Connector("DP-1".into())
+            );
         }
+        let output = output_of(Some(&dell()), "DP-1", handle(), &mut Default::default(), mode);
+        assert!(matches!(
+            crate::output_state::Identity::of(&output),
+            crate::output_state::Identity::Edid { .. }
+        ));
     }
 
     #[test]
@@ -3184,5 +3259,32 @@ pub(crate) mod tests {
         assert!(log.worked(), "the recovery is logged");
         assert!(!log.worked());
         assert!(log.failed(), "a new run logs again");
+    }
+
+    #[test]
+    fn only_a_device_without_a_render_node_in_sysfs_draws_on_its_primary_node() {
+        use std::io::{Error, ErrorKind};
+        use std::path::{Path, PathBuf};
+        let sysfs = Path::new("/sys/dev/char/226:0/device/drm");
+        let names = |names: &[&str]| Ok(names.iter().map(|name| name.to_string()).collect());
+        let missing = || Err(Error::new(ErrorKind::NotFound, "not found"));
+        let render = PathBuf::from("/dev/dri/renderD128");
+        // A render node found is drawn on.
+        let found = render_path(sysfs, names(&["card0", "renderD128"]), Ok(render.clone()));
+        assert_eq!(found, Ok(Some(render)));
+        // simpledrm: sysfs lists only the primary node (#1462).
+        assert_eq!(render_path(sysfs, names(&["card0"]), missing()), Ok(None));
+        // Listed in sysfs and missing from /dev/dri: an error naming both paths.
+        let hidden = render_path(sysfs, names(&["card0", "renderD128"]), missing());
+        let hidden = hidden.err().unwrap_or_default();
+        assert!(hidden.contains("/sys/dev/char/226:0/device/drm"), "{hidden}");
+        assert!(hidden.contains("/dev/dri/renderD128"), "{hidden}");
+        // A sysfs directory that cannot be read, and any other failure of the lookup.
+        let unreadable = Err(Error::new(ErrorKind::PermissionDenied, "denied"));
+        assert!(render_path(sysfs, unreadable, missing()).is_err());
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other, ErrorKind::Interrupted] {
+            let failed = Err(Error::new(kind, "lookup"));
+            assert!(render_path(sysfs, names(&["card0"]), failed).is_err(), "{kind:?}");
+        }
     }
 }
