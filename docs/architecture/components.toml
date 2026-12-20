@@ -936,7 +936,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP2"
-purpose = "The authentication conversation of the lock and the polkit agent: polkit's line protocol, its parser and zeroising buffers"
+purpose = "The authentication conversation of the lock, the polkit agent and the greeter: polkit's line protocol, its parser, zeroising buffers, PAM's prompt kinds and the refusal rule"
 
 [[component]]
 path = "system/build-image.sh"
