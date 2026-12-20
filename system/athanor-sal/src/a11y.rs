@@ -371,8 +371,9 @@ pub fn node(ui: &Ui, id: WidgetId, scale: f64) -> Node {
             if !field.placeholder.is_empty() {
                 node.set_placeholder(field.placeholder.as_str());
             }
-            // A trusted password field takes only what is typed (Ui::trusted_password).
-            if !field.is_trusted() {
+            // A trusted password field and a typed field take only what is typed
+            // (Ui::trusted_password, Ui::typed_field).
+            if field.takes_assistive_value() {
                 node.add_action(Action::SetValue);
             }
             // Its edit menu, as GTK 4.24's entry says; AT-SPI receives it through the patched
@@ -810,7 +811,7 @@ impl Ui {
             (Action::SetValue, Some(ActionData::NumericValue(value))) => self
                 .set_value(id, *value)
                 .or_else(|| self.set_time_value(id, *value)),
-            (Action::SetValue, Some(ActionData::Value(_))) if self.is_trusted_field(id) => None,
+            (Action::SetValue, Some(ActionData::Value(_))) if self.refuses_set_value(id) => None,
             (Action::SetValue, Some(ActionData::Value(value))) => self.set_field_text(id, value),
             _ => None,
         }
@@ -1792,6 +1793,32 @@ mod tests {
         // The application still clears it.
         ui.set_field_text(field, "");
         assert_eq!(ui.password_text(field), Some(""));
+    }
+
+    /// A typed field shows what is typed, offers no SetValue and refuses one sent anyway, which
+    /// AT-SPI's SetTextContents sends too; the application still sets it (D40).
+    #[test]
+    fn a_typed_field_refuses_set_value() {
+        let mut ui = Ui::new("Authentication", Theme::default(), false);
+        let field = ui.typed_field(Ui::ROOT, "Answer");
+        let plain = ui.field(Ui::ROOT, "Other", "");
+        ui.layout();
+        ui.set_focus(Some(field));
+        ui.set_field_text(field, "123");
+        assert!(ui.refuses_set_value(field) && !ui.refuses_set_value(plain));
+        assert!(!node(&ui, field, 1.0).supports_action(Action::SetValue));
+        assert!(node(&ui, plain, 1.0).supports_action(Action::SetValue));
+        assert_eq!(node(&ui, field, 1.0).role(), Role::TextInput);
+        let set = |target| ActionRequest {
+            action: Action::SetValue,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node_id(target),
+            data: Some(ActionData::Value("guess".into())),
+        };
+        assert_eq!(ui.do_action(&set(field)), None);
+        assert_eq!(ui.field_text(field).as_deref(), Some("123"));
+        assert_eq!(ui.do_action(&set(plain)), Some(crate::Event::Edited(plain)));
+        assert_eq!(ui.field_text(plain).as_deref(), Some("guess"));
     }
 
     /// A trusted field holds its eye as an image inside it, as GTK's PasswordEntry its peek

@@ -1,12 +1,16 @@
-//! The agent's requests (doc_lock_and_prompts.md, LP11): one per `BeginAuthentication`, held in
-//! arrival order and keyed by polkitd's cookie. At most one is current, the one whose dialog is
-//! shown; while the session is locked none is, and the requests wait in order (LP11, "While
-//! locked"; "Requests in a row"). No I/O: the caller owns the bus, the helper and the screen.
+//! The agent's requests (doc_lock_and_prompts.md, LP11): one per `BeginAuthentication`, keyed by
+//! polkitd's cookie, and one per NetworkManager `GetSecrets` (LP12), keyed by the agent's own id,
+//! held together in arrival order. At most one is current, the one whose dialog is shown; while
+//! the session is locked none is, and the requests wait in order (LP11, "While locked";
+//! "Requests in a row"; LP12, "Queue and lock"). No I/O: the caller owns the bus, the helper and
+//! the screen.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
 use zeroize::Zeroizing;
+
+use crate::network::Secrets;
 
 /// polkitd's cookie for one request. Within the user it is the request's capability: whoever
 /// holds it can answer for it on the helper's socket, so it is zeroized when the request goes,
@@ -43,7 +47,54 @@ pub struct Request {
     pub identities: Vec<u32>,
 }
 
-/// The most requests held at once. polkitd sends one per action a program asks for, and a
+/// One request of the queue.
+#[derive(Debug)]
+pub enum Item {
+    /// polkitd's `BeginAuthentication`.
+    Polkit(Request),
+    /// NetworkManager's `GetSecrets`.
+    Network(Secrets),
+}
+
+impl Item {
+    /// The polkit request, if this is one.
+    #[must_use]
+    pub fn polkit(&self) -> Option<&Request> {
+        match self {
+            Item::Polkit(request) => Some(request),
+            Item::Network(_) => None,
+        }
+    }
+
+    /// The network request, if this is one.
+    #[must_use]
+    pub fn network(&self) -> Option<&Secrets> {
+        match self {
+            Item::Network(request) => Some(request),
+            Item::Polkit(_) => None,
+        }
+    }
+
+    /// What names the request in the queue.
+    #[must_use]
+    pub fn key(&self) -> Key<'_> {
+        match self {
+            Item::Polkit(request) => Key::Cookie(request.cookie.as_str()),
+            Item::Network(request) => Key::Network(request.id),
+        }
+    }
+}
+
+/// What names a request in the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key<'a> {
+    /// polkitd's cookie.
+    Cookie(&'a str),
+    /// The network request's id.
+    Network(u64),
+}
+
+/// The most requests held at once, polkit's and NetworkManager's together. polkitd sends one per action a program asks for, and a
 /// user answers them one at a time, so more than a few is a program asking in a loop; the bound
 /// keeps that within the unit's `MemoryMax=` (the agent's own choice, beyond the plan).
 pub const MAX_REQUESTS: usize = 16;
@@ -58,7 +109,7 @@ pub const MAX_IDENTITIES: usize = 32;
 /// error for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// A request already holds the cookie, so that a cookie names one request.
+    /// A request already holds the cookie, or the network id, so that a key names one request.
     HeldCookie,
     /// MAX_REQUESTS are held.
     Full,
@@ -71,13 +122,13 @@ pub enum Refused {
 /// lock hides its dialog.
 #[derive(Debug)]
 pub enum Removed {
-    Queued(Request),
-    Attempted(Request),
+    Queued(Item),
+    Attempted(Item),
 }
 
 #[derive(Debug)]
 pub struct Queue {
-    requests: VecDeque<Request>,
+    requests: VecDeque<Item>,
     locked: bool,
     /// Whether the front request has had an attempt: it has been current since it reached the
     /// front. A lock hides its dialog and keeps the attempt.
@@ -98,14 +149,15 @@ impl Queue {
 
     /// Adds a request behind the others, or refuses it: a cookie already held, a full queue,
     /// or a request over its bounds.
-    pub fn push(&mut self, request: Request) -> Result<(), Refused> {
-        if self.position(request.cookie.as_str()).is_some() {
+    pub fn push(&mut self, request: Item) -> Result<(), Refused> {
+        if self.position(request.key()).is_some() {
             return Err(Refused::HeldCookie);
         }
         if self.requests.len() >= MAX_REQUESTS {
             return Err(Refused::Full);
         }
-        if too_large(&request) {
+        // A network request is bounded before it reaches the queue (`network::request`).
+        if request.polkit().is_some_and(too_large) {
             return Err(Refused::TooLarge);
         }
         self.requests.push_back(request);
@@ -115,7 +167,7 @@ impl Queue {
 
     /// The request whose dialog is shown: the oldest, unless the session is locked.
     #[must_use]
-    pub fn current(&self) -> Option<&Request> {
+    pub fn current(&self) -> Option<&Item> {
         if self.locked {
             None
         } else {
@@ -126,7 +178,7 @@ impl Queue {
     /// logind's `LockedHint`, and the request whose dialog it hides or shows, if any. Locking
     /// does not drop the current request or end its attempt: it waits at the front, and is
     /// current again after unlock.
-    pub fn set_locked(&mut self, locked: bool) -> Option<&Request> {
+    pub fn set_locked(&mut self, locked: bool) -> Option<&Item> {
         if self.locked == locked {
             return None;
         }
@@ -135,10 +187,11 @@ impl Queue {
         self.requests.front()
     }
 
-    /// Takes the request of `cookie` out of the queue: on `CancelAuthentication`, or when its
-    /// attempt has ended. `None` when no request holds that cookie.
-    pub fn remove(&mut self, cookie: &str) -> Option<Removed> {
-        let at = self.position(cookie)?;
+    /// Takes the request of `key` out of the queue: on `CancelAuthentication`, when its attempt
+    /// has ended, or when a network request is answered or withdrawn, shown or not. `None` when
+    /// no request holds that key.
+    pub fn remove(&mut self, key: Key<'_>) -> Option<Removed> {
+        let at = self.position(key)?;
         let request = self.requests.remove(at)?;
         if at != 0 {
             return Some(Removed::Queued(request));
@@ -152,10 +205,8 @@ impl Queue {
         })
     }
 
-    fn position(&self, cookie: &str) -> Option<usize> {
-        self.requests
-            .iter()
-            .position(|r| r.cookie.as_str() == cookie)
+    fn position(&self, key: Key<'_>) -> Option<usize> {
+        self.requests.iter().position(|item| item.key() == key)
     }
 }
 
@@ -178,6 +229,7 @@ fn too_large(request: &Request) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::Security;
 
     fn request(cookie: &str) -> Request {
         Request {
@@ -190,14 +242,38 @@ mod tests {
         }
     }
 
+    fn item(cookie: &str) -> Item {
+        Item::Polkit(request(cookie))
+    }
+
+    fn network(id: u64) -> Item {
+        Item::Network(Secrets {
+            id,
+            network: "Home".to_owned(),
+            security: Security::Wpa,
+            retry: false,
+        })
+    }
+
+    fn cookie(item: &Item) -> &str {
+        item.polkit().map_or("", |r| r.cookie.as_str())
+    }
+
     fn current(queue: &Queue) -> Option<&str> {
-        queue.current().map(|r| r.cookie.as_str())
+        queue
+            .current()
+            .and_then(Item::polkit)
+            .map(|r| r.cookie.as_str())
+    }
+
+    fn remove(queue: &mut Queue, cookie: &str) -> Option<Removed> {
+        queue.remove(Key::Cookie(cookie))
     }
 
     fn unlocked(cookies: &[&str]) -> Queue {
         let mut queue = Queue::new(false);
         for cookie in cookies {
-            assert_eq!(queue.push(request(cookie)), Ok(()));
+            assert_eq!(queue.push(item(cookie)), Ok(()));
         }
         queue
     }
@@ -205,10 +281,10 @@ mod tests {
     #[test]
     fn requests_are_shown_one_at_a_time_in_arrival_order() {
         let mut queue = unlocked(&["a", "b", "c"]);
-        for cookie in ["a", "b", "c"] {
-            assert_eq!(current(&queue), Some(cookie));
+        for c in ["a", "b", "c"] {
+            assert_eq!(current(&queue), Some(c));
             assert!(
-                matches!(queue.remove(cookie), Some(Removed::Attempted(r)) if r.cookie.as_str() == cookie)
+                matches!(remove(&mut queue, c), Some(Removed::Attempted(r)) if cookie(&r) == c)
             );
         }
         assert_eq!(current(&queue), None);
@@ -217,9 +293,9 @@ mod tests {
     #[test]
     fn a_cancel_of_a_queued_request_removes_it_and_leaves_the_dialog() {
         let mut queue = unlocked(&["a", "b", "c"]);
-        assert!(matches!(queue.remove("b"), Some(Removed::Queued(r)) if r.cookie.as_str() == "b"));
+        assert!(matches!(remove(&mut queue, "b"), Some(Removed::Queued(r)) if cookie(&r) == "b"));
         assert_eq!(current(&queue), Some("a"));
-        assert!(queue.remove("a").is_some());
+        assert!(remove(&mut queue, "a").is_some());
         assert_eq!(current(&queue), Some("c"));
     }
 
@@ -227,7 +303,7 @@ mod tests {
     fn a_cancel_of_the_current_request_ends_it_and_shows_the_next() {
         let mut queue = unlocked(&["a", "b"]);
         assert!(
-            matches!(queue.remove("a"), Some(Removed::Attempted(r)) if r.cookie.as_str() == "a")
+            matches!(remove(&mut queue, "a"), Some(Removed::Attempted(r)) if cookie(&r) == "a")
         );
         assert_eq!(current(&queue), Some("b"));
     }
@@ -235,23 +311,23 @@ mod tests {
     #[test]
     fn an_unknown_cookie_removes_nothing() {
         let mut queue = unlocked(&["a"]);
-        assert!(queue.remove("z").is_none());
+        assert!(remove(&mut queue, "z").is_none());
         assert_eq!(current(&queue), Some("a"));
     }
 
     #[test]
     fn a_second_request_with_a_held_cookie_is_refused() {
         let mut queue = unlocked(&["a"]);
-        assert_eq!(queue.push(request("a")), Err(Refused::HeldCookie));
-        assert!(queue.remove("a").is_some());
-        assert!(queue.remove("a").is_none());
+        assert_eq!(queue.push(item("a")), Err(Refused::HeldCookie));
+        assert!(remove(&mut queue, "a").is_some());
+        assert!(remove(&mut queue, "a").is_none());
     }
 
     #[test]
     fn requests_wait_while_locked_and_appear_in_order_after_unlock() {
         let mut queue = Queue::new(true);
-        assert_eq!(queue.push(request("a")), Ok(()));
-        assert_eq!(queue.push(request("b")), Ok(()));
+        assert_eq!(queue.push(item("a")), Ok(()));
+        assert_eq!(queue.push(item("b")), Ok(()));
         assert_eq!(current(&queue), None);
         queue.set_locked(false);
         assert_eq!(current(&queue), Some("a"));
@@ -261,13 +337,11 @@ mod tests {
     fn locking_while_a_dialog_is_shown_hides_it_and_keeps_its_place() {
         let mut queue = unlocked(&["a", "b"]);
         assert_eq!(current(&queue), Some("a"));
-        let hidden = queue.set_locked(true).map(|r| r.cookie.as_str().to_owned());
+        let hidden = queue.set_locked(true).map(|r| cookie(r).to_owned());
         assert_eq!(hidden.as_deref(), Some("a"));
         assert_eq!(current(&queue), None);
         assert!(queue.set_locked(true).is_none());
-        let shown = queue
-            .set_locked(false)
-            .map(|r| r.cookie.as_str().to_owned());
+        let shown = queue.set_locked(false).map(|r| cookie(r).to_owned());
         assert_eq!(shown.as_deref(), Some("a"));
         assert_eq!(current(&queue), Some("a"));
     }
@@ -275,9 +349,9 @@ mod tests {
     #[test]
     fn a_cancel_of_a_request_never_shown_has_no_attempt_to_end() {
         let mut queue = Queue::new(true);
-        assert_eq!(queue.push(request("a")), Ok(()));
-        assert_eq!(queue.push(request("b")), Ok(()));
-        assert!(matches!(queue.remove("a"), Some(Removed::Queued(r)) if r.cookie.as_str() == "a"));
+        assert_eq!(queue.push(item("a")), Ok(()));
+        assert_eq!(queue.push(item("b")), Ok(()));
+        assert!(matches!(remove(&mut queue, "a"), Some(Removed::Queued(r)) if cookie(&r) == "a"));
         assert!(queue.set_locked(false).is_some());
         assert_eq!(current(&queue), Some("b"));
     }
@@ -288,19 +362,67 @@ mod tests {
         let mut queue = unlocked(&["a", "b"]);
         assert!(queue.set_locked(true).is_some());
         assert!(
-            matches!(queue.remove("a"), Some(Removed::Attempted(r)) if r.cookie.as_str() == "a")
+            matches!(remove(&mut queue, "a"), Some(Removed::Attempted(r)) if cookie(&r) == "a")
         );
         // "b" reached the front while locked: it has had no attempt yet.
-        assert!(matches!(queue.remove("b"), Some(Removed::Queued(_))));
+        assert!(matches!(remove(&mut queue, "b"), Some(Removed::Queued(_))));
     }
 
     #[test]
     fn the_queue_holds_max_requests_and_refuses_one_more() {
         let mut queue = Queue::new(false);
         for n in 0..MAX_REQUESTS {
-            assert_eq!(queue.push(request(&n.to_string())), Ok(()));
+            assert_eq!(queue.push(item(&n.to_string())), Ok(()));
         }
-        assert_eq!(queue.push(request("one-more")), Err(Refused::Full));
+        assert_eq!(queue.push(item("one-more")), Err(Refused::Full));
+    }
+
+    /// LP12: a network request counts against the 16, waits behind the polkit requests held,
+    /// and is not shown while locked.
+    #[test]
+    fn network_requests_share_the_limit_and_wait_in_order_behind_polkit() {
+        let mut queue = Queue::new(false);
+        for n in 0..MAX_REQUESTS - 1 {
+            assert_eq!(queue.push(item(&n.to_string())), Ok(()));
+        }
+        assert_eq!(queue.push(network(7)), Ok(()));
+        assert_eq!(queue.push(network(8)), Err(Refused::Full));
+        assert_eq!(queue.push(item("one-more")), Err(Refused::Full));
+        for n in 0..MAX_REQUESTS - 1 {
+            assert!(remove(&mut queue, &n.to_string()).is_some());
+        }
+        assert_eq!(
+            queue.current().and_then(Item::network).map(|n| n.id),
+            Some(7)
+        );
+        assert_eq!(queue.push(network(7)), Err(Refused::HeldCookie));
+        queue.set_locked(true);
+        assert!(queue.current().is_none(), "nothing is shown while locked");
+        queue.set_locked(false);
+        assert_eq!(
+            queue.current().and_then(Item::network).map(|n| n.id),
+            Some(7)
+        );
+    }
+
+    /// A network request withdrawn while the session is locked, at the front or behind it,
+    /// leaves the queue at once: it never blocks the requests behind it.
+    #[test]
+    fn a_network_request_withdrawn_while_locked_leaves_the_queue() {
+        let mut queue = Queue::new(true);
+        assert_eq!(queue.push(network(1)), Ok(()));
+        assert_eq!(queue.push(item("a")), Ok(()));
+        assert_eq!(queue.push(network(2)), Ok(()));
+        assert!(matches!(
+            queue.remove(Key::Network(2)),
+            Some(Removed::Queued(Item::Network(n))) if n.id == 2
+        ));
+        assert!(queue.remove(Key::Network(1)).is_some());
+        assert!(queue.remove(Key::Network(1)).is_none(), "removed once");
+        queue.set_locked(false);
+        assert_eq!(current(&queue), Some("a"));
+        // A cookie and a network id never name each other's request.
+        assert!(remove(&mut queue, "1").is_none());
     }
 
     #[test]
@@ -314,7 +436,7 @@ mod tests {
             r.identities = vec![1000; MAX_IDENTITIES];
             r
         };
-        assert_eq!(Queue::new(false).push(at_bound()), Ok(()));
+        assert_eq!(Queue::new(false).push(Item::Polkit(at_bound())), Ok(()));
         let past: [fn(&mut Request); 5] = [
             |r| r.message.push('m'),
             |r| r.action_id = "a".repeat(MAX_TEXT_BYTES + 1),
@@ -330,7 +452,10 @@ mod tests {
         for grow in past {
             let mut r = at_bound();
             grow(&mut r);
-            assert_eq!(Queue::new(false).push(r), Err(Refused::TooLarge));
+            assert_eq!(
+                Queue::new(false).push(Item::Polkit(r)),
+                Err(Refused::TooLarge)
+            );
         }
     }
 
