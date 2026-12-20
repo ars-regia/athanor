@@ -54,13 +54,14 @@ listed() {
         [ "$1" = /bin/sh ] || [ "$1" = /bin/csh ]
         return
     fi
-    awk -v shell="$1" '
+    # Through the environment: awk -v would read backslash escapes in the name.
+    LISTED_SHELL=$1 awk '
         {
             sub(/#.*/, "")
             start = index($0, "/")
             if (start == 0) next
             split(substr($0, start), word, /[ \t\r\v\f]+/)
-            if (word[1] == shell) { found = 1; exit }
+            if (word[1] == ENVIRON["LISTED_SHELL"]) { found = 1; exit }
         }
         END { exit !found }' /etc/shells
 }

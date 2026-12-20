@@ -52,7 +52,7 @@ class Console(unittest.TestCase):
         os.close(slave)
         (self.work / "tty7").symlink_to(self.slave_path)
         (self.work / "shells").write_text("/bin/bash\n/bin/sh\n")
-        self.stub("getent", 'echo "u:x:$(id -u):$(id -u)::/home/u:$SHELL_FIELD"')
+        self.stub("getent", 'printf "%s\\n" "u:x:$(id -u):$(id -u)::/home/u:$SHELL_FIELD"')
         self.stub(
             "systemd-cat",
             'p=info; while [ $# -gt 0 ]; do case $1 in -p) p=$2; shift 2 ;; *) shift ;; esac; done\n'
@@ -184,6 +184,13 @@ class Console(unittest.TestCase):
                 else:
                     self.assertIn("This account has no login shell (/bin/bash)", self.screen)
                     self.assertEqual(self.file("shell"), "")
+
+    def test_a_shell_name_with_a_backslash_escape_is_not_read_as_another(self):
+        # `/bin/s\150` is not /bin/sh, which /etc/shells lists.
+        status, stderr = self.run_console(shell_field="/bin/s\\150", key=b"x")
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("This account has no login shell (/bin/s\\150)", self.screen)
+        self.assertEqual(self.file("shell"), "")
 
     def test_without_etc_shells_only_glibc_s_defaults_are_login_shells(self):
         (self.work / "shells").unlink()
