@@ -186,9 +186,13 @@ where
     Fut: Future<Output = Result<System, String>>,
 {
     let keyboard_dir = root.join(keyboard::DIR);
-    let mut attempt = 1;
-    loop {
-        let failed = match system().await {
+    let mut failed = String::new();
+    for attempt in 1..=ATTEMPTS {
+        if attempt > 1 {
+            tracing::debug!(error = %failed, attempt, "the keyboard seed tries again");
+            tokio::time::sleep(retry).await;
+        }
+        failed = match system().await {
             Ok(system) if system.layout.is_empty() => {
                 tracing::info!("localed names no keyboard layout: nothing is seeded");
                 return Ok(Seeded::NoSystem);
@@ -207,14 +211,9 @@ where
             }
             Err(reason) => reason,
         };
-        if attempt == ATTEMPTS {
-            tracing::warn!(error = %failed, attempts = ATTEMPTS, "the keyboard seed gave up: keyboard.toml is not seeded in this session");
-            return Ok(Seeded::NoSystem);
-        }
-        tracing::debug!(error = %failed, attempt, "the keyboard seed tries again");
-        attempt += 1;
-        tokio::time::sleep(retry).await;
     }
+    tracing::warn!(error = %failed, attempts = ATTEMPTS, "the keyboard seed gave up: keyboard.toml is not seeded in this session");
+    Ok(Seeded::NoSystem)
 }
 
 /// The system's keyboard from localed's `X11Layout`, `X11Variant`, `X11Model` and `X11Options`,
