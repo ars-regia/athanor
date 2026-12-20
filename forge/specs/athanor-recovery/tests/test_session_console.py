@@ -221,6 +221,16 @@ class Console(unittest.TestCase):
                     self.file("journal"),
                 )
 
+    def test_a_listed_shell_whose_exec_fails_is_logged_and_ends_the_console(self):
+        # Executable, and its interpreter does not exist: the exec itself fails.
+        shell = self.work / "broken-shell"
+        shell.write_text("#!/nonexistent/interpreter\n")
+        shell.chmod(0o755)
+        (self.work / "shells").write_text(f"{shell}\n")
+        status, _ = self.run_console(shell_field=str(shell))
+        self.assertEqual(status, 1)
+        self.assertIn(f"err: the login shell {shell} could not be run", self.file("journal"))
+
     def test_a_shell_name_with_a_backslash_escape_is_not_read_as_another(self):
         # `/bin/s\150` is not /bin/sh, which /etc/shells lists.
         status, stderr = self.run_console(shell_field="/bin/s\\150", key=b"x")

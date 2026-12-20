@@ -122,8 +122,9 @@ log info "the recovery console runs $shell"
 # shells ignore it (SN17).
 export TMOUT=300
 # A dash before its name makes it a login shell, as login(1) runs it. execfail keeps the script
-# when the exec fails, so that the failure is logged.
+# when the exec fails, and the `||` keeps errexit from ending it before the failure is logged.
 shopt -s execfail
-exec -a "-${shell##*/}" "$shell"
-log err "the login shell $shell could not be run"
-exit 1
+exec -a "-${shell##*/}" "$shell" || {
+    log err "the login shell $shell could not be run"
+    exit 1
+}
