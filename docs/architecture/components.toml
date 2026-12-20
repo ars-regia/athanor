@@ -386,7 +386,7 @@ area = "signing-update"
 status = "specified"
 spec = "doc_recovery.md"
 item = "R1"
-purpose = "Text recovery console shown when the desktop does not start, and the console a session on the own compositor runs when it does not start (doc_session.md SN17)"
+purpose = "Text recovery console shown when the desktop does not start, and the spoken console a session on the own compositor runs when it does not start (doc_session.md SN17)"
 
 [[component]]
 path = "forge/specs/athanor-selinux"

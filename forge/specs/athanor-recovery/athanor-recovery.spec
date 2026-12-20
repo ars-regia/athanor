@@ -9,6 +9,8 @@ License:        GPL-3.0-or-later
 BuildArch:      noarch
 
 Requires:       systemd util-linux greetd athanor-update bash grep
+# The console of a session that did not start reads its message aloud (doc_session.md SN17).
+Requires:       gawk espeak-ng
 
 %description
 When greetd fails three times in a minute, the desktop does not start. This package
@@ -20,7 +22,7 @@ health check, the message says to restart instead. The package also enables gree
 units through its preset, and keeps greenboot's health check from holding back
 multi-user.target and graphical.target. It replaces a graphical kiosk, whose source is deleted.
 It also carries the console that a session on the own compositor runs when it does not start:
-the same message, the cause and where the journal holds it, then the user's shell
+the same message, the cause and where the journal holds it, read aloud, then the user's shell
 (doc_session.md SN17).
 
 %prep

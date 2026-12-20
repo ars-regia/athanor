@@ -1,8 +1,8 @@
-"""The recovery console of a session that did not start (doc_session.md SN17, #1506)
-(python3 -B -m unittest discover -s forge/specs/athanor-recovery/tests -v).
+"""The recovery console of a session that did not start (doc_session.md SN17, #1506) and its
+spoken message (#1462) (python3 -B -m unittest discover -s forge/specs/athanor-recovery/tests -v).
 
-The VT is a pseudo-terminal linked where the script looks for /dev/tty$XDG_VTNR; getent and
-systemd-cat are stand-ins that record what they get, and the shell is a real bash; the
+The VT is a pseudo-terminal linked where the script looks for /dev/tty$XDG_VTNR; getent,
+systemd-cat, espeak-ng and the login shell are stand-ins that record what they get; the
 message files are the shipped ones.
 """
 
@@ -20,6 +20,24 @@ SOURCES = PACKAGE / "SOURCES"
 SCRIPT = SOURCES / "usr/libexec/athanor-recovery/session-console"
 SHARE = SOURCES / "usr/share/athanor-recovery"
 CAUSE = "the session did not start (systemctl start exited 1; Result=timeout ExecMainStatus=0)"
+
+
+def paragraphs(text):
+    """The text's paragraphs, each a list of lines."""
+    return [p.splitlines() for p in text.strip("\n").split("\n\n") if p.strip()]
+
+
+def in_language(text, language):
+    """The lines a voice of `language` reads: half of each even paragraph of prose, the
+    English first, and the whole of an indented or odd one."""
+    lines = []
+    for p in paragraphs(text):
+        if p[0][:1] in (" ", "\t") or len(p) % 2:
+            lines += p
+        else:
+            half = len(p) // 2
+            lines += p[:half] if language == "en" else p[half:]
+    return lines
 
 
 class Console(unittest.TestCase):
@@ -40,6 +58,8 @@ class Console(unittest.TestCase):
             'p=info; while [ $# -gt 0 ]; do case $1 in -p) p=$2; shift 2 ;; *) shift ;; esac; done\n'
             'sed "s/^/$p: /" >> "$W/journal"',
         )
+        self.stub("espeak-ng", 'cat > "$W/spoken.tmp"; echo "$*" > "$W/voice"; '
+                  'mv "$W/spoken.tmp" "$W/spoken"; [ ! -e "$W/mute" ]')
         text = SCRIPT.read_text()
         for old, new in (
             ("/dev/tty", str(self.work / "tty")),
@@ -155,9 +175,37 @@ class Console(unittest.TestCase):
                 self.assertIn("err: ", self.file("journal"))
                 self.assertEqual(self.file("shell"), "")
 
+    def test_it_speaks_what_it_shows_in_the_user_s_language(self):
+        for lang, voice in (("it_IT.UTF-8", "it"), ("en_GB.UTF-8", "en"), ("", "en")):
+            with self.subTest(lang=lang):
+                for name in ("spoken", "voice"):
+                    (self.work / name).unlink(missing_ok=True)
+                self.run_console(LANG=lang)
+                spoken = self.wait_for("spoken").splitlines()
+                self.assertEqual(spoken, in_language(self.message(), voice))
+                self.assertEqual(self.wait_for("voice").split()[:2], ["-v", voice])
+                self.assertIn("    " + CAUSE, spoken)
+
+    def test_a_voice_that_fails_is_logged_and_the_shell_still_runs(self):
+        (self.work / "mute").write_text("")
+        self.run_console()
+        self.wait_for("shell")
+        for _ in range(50):
+            if "warning: the recovery message was not spoken" in self.file("journal"):
+                break
+            time.sleep(0.1)
+        self.assertIn("warning: the recovery message was not spoken", self.file("journal"))
 
 
 class Messages(unittest.TestCase):
+    def test_every_paragraph_of_prose_holds_as_many_italian_lines_as_english_ones(self):
+        # What the speech relies on to read one language (#1462).
+        for issue in sorted(SHARE.glob("*.issue")):
+            for p in paragraphs(issue.read_text()):
+                if p[0][:1] not in (" ", "\t"):
+                    with self.subTest(issue=issue.name, paragraph=p[0]):
+                        self.assertEqual(len(p) % 2, 0)
+
     def test_the_second_file_names_both_journals(self):
         text = (SHARE / "session-failed.issue").read_text()
         self.assertIn("journalctl -b -t athanor-sulphur-session", text)
