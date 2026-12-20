@@ -24,14 +24,17 @@
 //!   The program itself is beneath `/usr`, whose grant includes running it; it inherits these
 //!   grants and the TCP denial (maintainer decision, 2026-12-19, D-7).
 //!
-//! A tree that does not exist is not granted. Connecting to the buses and to the sound servers'
-//! sockets is not a filesystem access Landlock mediates.
+//! A tree that does not exist at start is not granted until the next start, and a line says so:
+//! a warning for `$XDG_RUNTIME_DIR/pulse`, which the sound server's socket unit makes before
+//! the session's services start, a notice for the configuration trees, which most users never
+//! make. Connecting to the buses and to the sound servers' sockets is not a filesystem access
+//! Landlock mediates.
 
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use athanor_unit::dirs::{private_dir, Checked};
+use athanor_unit::dirs::{not_granted, private_dir, Checked};
 use athanor_unit::sandbox;
 
 /// What the daemon reads and the directories it writes, held open as `private_dir` checked
@@ -67,7 +70,16 @@ pub fn daemon(
     let mut data: Vec<PathBuf> = ["pulse", "pipewire", "wireplumber"]
         .map(|dir| config.join(dir))
         .into();
-    data.push(runtime.join("pulse"));
+    let socket = runtime.join("pulse");
+    if !socket.is_dir() {
+        let error = not_granted(&socket, std::io::ErrorKind::NotFound.into());
+        tracing::warn!(%error, "libpulse's runtime directory is missing until the next start; mono audio's message and the headset question need it");
+    }
+    for tree in data.iter().filter(|tree| !tree.is_dir()) {
+        let error = not_granted(tree, std::io::ErrorKind::NotFound.into());
+        tracing::info!(%error, "the defaults of the image apply until the next start");
+    }
+    data.push(socket);
     Ok(Grants { read, data, write })
 }
 
