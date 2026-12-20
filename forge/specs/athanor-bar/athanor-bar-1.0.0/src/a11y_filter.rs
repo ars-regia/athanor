@@ -91,7 +91,8 @@ pub fn switch(
 /// that is not cosmic-comp's record, set `migrated` and change no key; a read the kernel
 /// failed changes nothing, so the next start tries again. Keys the user has set since, which
 /// only a start after such a failure can meet, are the user's: the file is not read and
-/// `migrated` is set.
+/// `migrated` is set. A copy whose second key cannot be written resets both keys, so that the
+/// first is not taken for the user's at the next start, which copies again.
 pub fn migrate(
     settings: &gio::Settings,
     cosmic: impl FnOnce() -> Result<Option<(bool, ScreenFilter)>, FilterError>,
@@ -113,7 +114,11 @@ pub fn migrate(
     match outcome {
         Ok(Some((inverted, filter))) => {
             if let Err(err) = write(settings, inverted, filter) {
-                tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it");
+                // No key held a user value before the copy, so the reset restores what was.
+                for key in [INVERSION, FILTER] {
+                    settings.reset(key);
+                }
+                tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it, tried again at the next start");
                 return;
             }
             tracing::info!(
@@ -180,6 +185,33 @@ mod tests {
         let source =
             gio::SettingsSchemaSource::from_directory(schemas(), None, false).expect("the source");
         settings(Some(&source), Some(backend)).expect("the keys")
+    }
+
+    /// The keys on a keyfile backend whose defaults directory locks the filter key, as an
+    /// administrator's lock does: writing the filter fails, the inversion does not.
+    fn keys_with_the_filter_locked() -> gio::Settings {
+        let dir = std::env::temp_dir().join(format!(
+            "athanor-bar-a11y-filter-locked-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("the defaults directory");
+        std::fs::write(
+            dir.join("locks"),
+            "/org/athanor/desktop/a11y/color-filter\n",
+        )
+        .expect("the locks");
+        let file = dir.join("keyfile");
+        let file = file.to_str().expect("a UTF-8 path");
+        // The public constructor takes no defaults directory; it registers the type.
+        let keyfile = gio::keyfile_settings_backend_new(file, "/", None);
+        let backend = glib::Object::builder_with_type(keyfile.type_())
+            .property("filename", file)
+            .property("root-path", "/")
+            .property("defaults-dir", dir.to_str().expect("a UTF-8 path"))
+            .build()
+            .downcast::<gio::SettingsBackend>()
+            .expect("a settings backend");
+        keys_on(&backend)
     }
 
     fn in_context(test: impl FnOnce(&glib::MainContext)) {
@@ -317,6 +349,23 @@ mod tests {
             migrate(&keys, || Ok(Some((false, ScreenFilter::Greyscale))));
             assert_eq!(read(&keys), (false, ScreenFilter::Greyscale));
             assert!(keys.boolean(MIGRATED));
+        });
+    }
+
+    #[test]
+    fn a11y_filter_a_copy_cut_short_sets_no_key_and_is_tried_again() {
+        in_context(|_| {
+            let keys = keys_with_the_filter_locked();
+            migrate(&keys, || Ok(Some((true, ScreenFilter::Greyscale))));
+            assert!(!keys.boolean(MIGRATED), "the next start copies again");
+            for key in [INVERSION, FILTER] {
+                assert_eq!(keys.user_value(key), None, "{key}: reset");
+            }
+            assert!(
+                write(&keys, true, ScreenFilter::Greyscale).is_err(),
+                "the second write fails"
+            );
+            assert!(keys.boolean(INVERSION), "after the first was written");
         });
     }
 
