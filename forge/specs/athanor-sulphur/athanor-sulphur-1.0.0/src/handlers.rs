@@ -1468,7 +1468,7 @@ impl XdgShellHandler for State {
             if let PopupKind::Xdg(surface) = &popup {
                 surface.send_popup_done();
             }
-            tracing::debug!(reason = "its window is not shown: dismissed", ?pid, %id, "a popup's grab is refused");
+            tracing::debug!(reason = "its window is not placed or not shown: dismissed", ?pid, %id, "a popup's grab is refused");
             return;
         }
         let (keyboard, pointer) = (seat.get_keyboard(), seat.get_pointer());
