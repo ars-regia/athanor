@@ -37,18 +37,27 @@ pub fn wpctl_args(on: bool) -> [&'static str; 4] {
 
 /// Runs `wpctl` for `on`; the error says how it failed.
 pub async fn wpctl(on: bool) -> Result<(), String> {
-    let child = tokio::process::Command::new(WPCTL)
-        .args(wpctl_args(on))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+    run(WPCTL, &wpctl_args(on)).await
+}
+
+/// Runs `program` with `args` and no shell, its three standard streams on pipes: the daemon's
+/// Landlock grants nothing beneath `/dev`, so a null stream, which the parent opens before the
+/// fork, would fail every start with `EACCES`. Its input is closed at once, and its output and
+/// error output are read to their end; the error says how it failed.
+pub async fn run(program: &str, args: &[&str]) -> Result<(), String> {
+    let mut child = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("cannot start {WPCTL}: {error}"))?;
+        .map_err(|error| format!("cannot start {program}: {error}"))?;
+    drop(child.stdin.take());
     let output = tokio::time::timeout(RUN, child.wait_with_output())
         .await
-        .map_err(|_| format!("{WPCTL} did not end within {RUN:?}"))?
-        .map_err(|error| format!("{WPCTL}: {error}"))?;
+        .map_err(|_| format!("{program} did not end within {RUN:?}"))?
+        .map_err(|error| format!("{program}: {error}"))?;
     if output.status.success() {
         return Ok(());
     }
@@ -57,7 +66,7 @@ pub async fn wpctl(on: bool) -> Result<(), String> {
         .chars()
         .take(ERROR_CHARS)
         .collect();
-    Err(format!("{WPCTL} exited with {}: {said}", output.status))
+    Err(format!("{program} exited with {}: {said}", output.status))
 }
 
 /// Applies the key's value now and at each change, once the audio model has settled, until
@@ -181,6 +190,44 @@ mod tests {
         }
         let set = set.lock().expect("calls").clone();
         (sent, set)
+    }
+
+    /// Under the daemon's own grants a program starts and ends, its streams on pipes; a null
+    /// stream, the control, is refused there.
+    #[test]
+    fn a_child_starts_under_the_daemons_grants() {
+        let base =
+            std::env::temp_dir().join(format!("athanor-sessiond-child-{}", std::process::id()));
+        let runtime = base.join("runtime");
+        std::fs::create_dir_all(runtime.join("pulse")).expect("mkdir");
+        let var = {
+            let (base, runtime) = (base.clone(), runtime.clone());
+            move |name: &str| match name {
+                "HOME" => Some(base.join("home").into_os_string()),
+                "XDG_RUNTIME_DIR" => Some(runtime.clone().into_os_string()),
+                _ => None,
+            }
+        };
+        let ran = std::thread::spawn(move || {
+            let grants = crate::confine::daemon(var, None).expect("grants");
+            grants.apply().expect("Landlock must be enforced, not skipped");
+            let null = std::process::Command::new("/usr/bin/true")
+                .stdin(Stdio::null())
+                .status()
+                .map(drop)
+                .map_err(|error| error.kind());
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let piped = runtime.block_on(super::run("/usr/bin/true", &["--ignored"]));
+            (null, piped)
+        })
+        .join()
+        .expect("sandboxed thread");
+        assert_eq!(ran.0, Err(std::io::ErrorKind::PermissionDenied), "the control");
+        assert_eq!(ran.1, Ok(()));
+        std::fs::remove_dir_all(base).expect("cleanup");
     }
 
     #[test]
