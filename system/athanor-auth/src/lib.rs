@@ -1,8 +1,9 @@
-//! The authentication conversation shared by the session lock, the polkit agent and their PAM
-//! helpers (doc_lock_and_prompts.md, LP2, LP8): the line protocol of polkit-agent-helper-1, its
-//! parser, the bounded buffers that hold answers and zeroise them, and the classification of
-//! a transaction's messages. No toolkit type and no I/O policy (D34): the caller owns the
-//! stream.
+//! The authentication conversation shared by the session lock, the polkit agent, their PAM
+//! helpers and the greeter (doc_lock_and_prompts.md, LP2, LP8, LP18 step 4): the line protocol
+//! of polkit-agent-helper-1, its parser, the bounded buffers that hold answers and zeroise them,
+//! PAM's prompt kinds and the classification of a transaction's messages. The greeter keeps
+//! greetd's IPC as its transport and takes the prompt kinds, the refusal rule and the buffer. No
+//! toolkit type and no I/O policy (D34): the caller owns the stream.
 
 #![deny(unsafe_code)]
 
@@ -100,8 +101,8 @@ pub enum Refusal {
     WrongPassword,
 }
 
-/// PAM's error text where PAM sent one, else [`Refusal::WrongPassword`] (LP6), as the greeter
-/// does (`athanor-greeter-ui` `auth.rs`, `refusal`).
+/// PAM's error text where PAM sent one, else [`Refusal::WrongPassword`] (LP6). The lock and the
+/// greeter both answer a refusal with it (LP18 step 4).
 pub fn refusal(errors: &[String]) -> Refusal {
     if errors.is_empty() {
         Refusal::WrongPassword

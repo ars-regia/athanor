@@ -68,6 +68,26 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// A frame serialised into a `Secret`, such as the greeter's request to greetd that carries the
+/// password: it stays in the one zeroised allocation and never grows past `MAX_LINE`.
+impl io::Write for Secret {
+    /// Appends the whole of `buf`, or refuses it whole with [`io::ErrorKind::OutOfMemory`] when
+    /// it does not fit, leaving what the buffer held unchanged.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let full = || io::Error::new(io::ErrorKind::OutOfMemory, Full);
+        let start = self.len;
+        let end = start.checked_add(buf.len()).ok_or_else(full)?;
+        let slot = self.bytes.get_mut(start..end).ok_or_else(full)?;
+        slot.copy_from_slice(buf);
+        self.len = end;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Why no line was read.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
@@ -343,5 +363,35 @@ mod tests {
             read_line_within(&mut reader, &mut secret, 4),
             Err(ReadError::TooLong)
         ));
+    }
+
+    #[test]
+    fn secret_write_takes_max_line_bytes_and_refuses_one_more() {
+        use std::io::Write;
+        let mut secret = Secret::new();
+        let before = secret.storage().as_ptr();
+        assert_eq!(
+            secret.write(&[b'x'; MAX_LINE]).expect("within the bound"),
+            MAX_LINE
+        );
+        let err = secret.write(b"x").expect_err("past the bound");
+        assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        assert_eq!(secret.len(), MAX_LINE);
+        assert_eq!(secret.storage().as_ptr(), before);
+    }
+
+    #[test]
+    fn secret_write_refuses_a_write_that_does_not_fit_whole() {
+        use std::io::Write;
+        let mut secret = Secret::new();
+        let err = secret
+            .write(&[b'x'; MAX_LINE + 1])
+            .expect_err("past the bound");
+        assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        assert!(secret.is_empty());
+        assert!(secret.storage().iter().all(|&b| b == 0));
+        secret.write_all(b"abc").expect("within the bound");
+        assert!(secret.write(&[b'y'; MAX_LINE - 2]).is_err());
+        assert_eq!(secret.as_bytes(), b"abc");
     }
 }
