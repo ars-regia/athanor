@@ -38,7 +38,7 @@ impl FakeSession {
     }
 }
 
-// ruleid: logind-proxy-outside-unit
+// ruleid: logind-user-proxy-outside-unit
 #[zbus::proxy(interface = "org.freedesktop.login1.User", default_service = "org.freedesktop.login1")]
 trait User {
     #[zbus(property)]
