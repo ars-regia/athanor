@@ -34,7 +34,10 @@ pub struct Away {
 /// left, and the place it was carried to, until the user moves it (`forget_away_place`, or a move
 /// that leaves it elsewhere than it was carried to, `away_place`).
 #[derive(Default)]
-struct AwayPlace(Cell<Option<(Point<i32, Logical>, Point<i32, Logical>)>>);
+struct AwayPlace(Cell<Option<(Place, Place)>>);
+
+/// A place in the space.
+type Place = Point<i32, Logical>;
 
 /// The place `window`, out of the space at `at`, keeps for its return, unless a drag or a resize
 /// left it elsewhere than it was carried to.
@@ -88,10 +91,10 @@ impl State {
         if ids
             .last()
             .is_some_and(|last| !used.contains(last) && !self.pinned.contains(last))
+            // The empty last one stays behind; if it was shown, an empty one is shown at the return.
+            && ids.pop() == shown
         {
-            if ids.pop() == shown {
-                shown = None;
-            }
+            shown = None;
         }
         if ids.is_empty() {
             return;
