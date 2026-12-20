@@ -185,6 +185,20 @@ class Console(unittest.TestCase):
                     self.assertIn("This account has no login shell (/bin/bash)", self.screen)
                     self.assertEqual(self.file("shell"), "")
 
+    def test_a_listed_shell_that_cannot_be_run_is_logged_and_runs_nothing(self):
+        (self.work / "not-executable").write_text("#!/bin/sh\n")
+        for shell in ("/nonexistent/shell", str(self.work / "not-executable")):
+            with self.subTest(shell=shell):
+                (self.work / "journal").unlink(missing_ok=True)
+                (self.work / "shells").write_text(f"{shell}\n")
+                status, stderr = self.run_console(shell_field=shell, key=b"x")
+                self.assertEqual(status, 0, stderr)
+                self.assertIn(f"This account has no login shell ({shell})", self.screen)
+                self.assertIn(
+                    f"err: the login shell {shell} is in {self.work / 'shells'} but cannot be run",
+                    self.file("journal"),
+                )
+
     def test_a_shell_name_with_a_backslash_escape_is_not_read_as_another(self):
         # `/bin/s\150` is not /bin/sh, which /etc/shells lists.
         status, stderr = self.run_console(shell_field="/bin/s\\150", key=b"x")

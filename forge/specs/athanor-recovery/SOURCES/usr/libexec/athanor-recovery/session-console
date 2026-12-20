@@ -96,7 +96,15 @@ else
     log err "the account of uid $(id -u) cannot be read"
     shell=unknown
 fi
+# A listed shell that cannot be run, removed or not executable, runs nothing either.
+runnable=1
 if ! listed "$shell"; then
+    runnable=0
+elif [ ! -f "$shell" ] || [ ! -x "$shell" ]; then
+    log err "the login shell $shell is in /etc/shells but cannot be run"
+    runnable=0
+fi
+if [ "$runnable" = 0 ]; then
     message+=$'\n\n'"This account has no login shell ($shell): press a key to return to the sign-in."
     message+=$'\n'"Questo account non ha una shell di accesso ($shell): premi un tasto per tornare all'accesso."
     printf '%s\n\n' "$message"
@@ -112,5 +120,9 @@ speak "$message" &
 log info "the recovery console runs $shell"
 # 5 minutes, the idle lock's figure (LP5): bash and zsh end at their prompt, fish ignores it.
 export TMOUT=300
-# A dash before its name makes it a login shell, as login(1) runs it.
+# A dash before its name makes it a login shell, as login(1) runs it. execfail keeps the script
+# when the exec fails, so that the failure is logged.
+shopt -s execfail
 exec -a "-${shell##*/}" "$shell"
+log err "the login shell $shell could not be run"
+exit 1
