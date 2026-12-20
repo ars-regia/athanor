@@ -6,8 +6,9 @@ Summary:        Athanor Settings
 License:        GPL-3.0-or-later
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel gettext
-# Inter, the interface font; pci.ids, which names the graphics adapter on the About page.
-Requires:       athanor-calmo hwdata
+# Inter, the interface font; pci.ids, which names the graphics adapter on the About page; the
+# list of translated languages, which the Language page reads (doc_languages.md LN16).
+Requires:       athanor-calmo hwdata athanor-system-config
 
 %description
 Settings, drawn with Sal on Sulphur (doc_settings.md): one window with a searchable sidebar,

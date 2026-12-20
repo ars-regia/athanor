@@ -46,6 +46,8 @@ const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.athanor.desktop.background";
 const IDLE: &str = "org.athanor.desktop.idle";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
+const LOCALE: &str = "org.gnome.system.locale";
+const CALENDAR: &str = "org.gnome.desktop.calendar";
 
 /// The delays of slow and bounce keys, in milliseconds (doc_accessibility.md AX11): Athanor's
 /// bound, since GNOME's schema has none, and the one the compositor refuses a value outside.
@@ -60,9 +62,26 @@ const fn entry(page: &'static str, schema: &'static str, key: &'static str, kind
     }
 }
 
+/// Language and Region (SE19): the region's formats, as LN7 reads them at the next login.
+const REGION: &[Entry] = &[entry("region", LOCALE, "region", Type::Str)];
+
+/// Date and Time (SE19): the clock's format and the calendar's week numbers.
+const DATETIME: &[Entry] = &[
+    entry("datetime", INTERFACE, "clock-format", Type::Str),
+    entry("datetime", CALENDAR, "show-weekdate", Type::Bool),
+];
+
 /// Every key Settings may write, one slice per page: a page that writes adds its slice and one
 /// line here, so that two pages never change the same lines.
-pub const TABLE: &[&[Entry]] = &[ACCESSIBILITY, DESKTOP, WALLPAPER, POWER, SOUND];
+pub const TABLE: &[&[Entry]] = &[
+    ACCESSIBILITY,
+    DESKTOP,
+    WALLPAPER,
+    POWER,
+    SOUND,
+    REGION,
+    DATETIME,
+];
 
 /// Accessibility: the GSettings keys of doc_accessibility.md AX2 whose schema is installed.
 const ACCESSIBILITY: &[Entry] = &[
@@ -323,6 +342,22 @@ pub fn keys_of(page: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_and_date_pages_write_the_keys_of_se19_and_no_others() {
+        assert_eq!(keys_of("region"), ["org.gnome.system.locale region"]);
+        let mut keys = keys_of("datetime");
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "org.gnome.desktop.calendar show-weekdate",
+                "org.gnome.desktop.interface clock-format"
+            ]
+        );
+        assert!(handle::<String>("region", "org.gnome.system.locale", "region").is_some());
+        assert!(handle::<bool>("datetime", "org.gnome.desktop.calendar", "show-weekdate").is_some());
+    }
 
     #[test]
     fn the_accessibility_page_writes_the_keys_of_ax2_and_no_others() {

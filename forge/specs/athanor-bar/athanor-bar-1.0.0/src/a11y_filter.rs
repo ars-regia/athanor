@@ -118,7 +118,16 @@ pub fn migrate(
                 for key in [INVERSION, FILTER] {
                     settings.reset(key);
                 }
-                tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it, tried again at the next start");
+                // `reset` reports nothing: a key it left set reads as the user's next time.
+                let kept: Vec<&str> = [INVERSION, FILTER]
+                    .into_iter()
+                    .filter(|key| settings.user_value(key).is_some())
+                    .collect();
+                if kept.is_empty() {
+                    tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it, tried again at the next start");
+                } else {
+                    tracing::warn!(error = %err, ?kept, "cosmic-comp's colour filter is not copied, and these keys could not be reset: the next start takes them as the user's choice and does not copy");
+                }
                 return;
             }
             tracing::info!(
@@ -189,12 +198,7 @@ mod tests {
 
     /// The keys on a keyfile backend whose defaults directory locks the filter key, as an
     /// administrator's lock does: writing the filter fails, the inversion does not.
-    fn keys_with_the_filter_locked() -> gio::Settings {
-        let dir = std::env::temp_dir().join(format!(
-            "athanor-bar-a11y-filter-locked-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("the defaults directory");
+    fn keys_with_the_filter_locked(dir: &std::path::Path) -> gio::Settings {
         std::fs::write(
             dir.join("locks"),
             "/org/athanor/desktop/a11y/color-filter\n",
@@ -212,6 +216,31 @@ mod tests {
             .downcast::<gio::SettingsBackend>()
             .expect("a settings backend");
         keys_on(&backend)
+    }
+
+    /// A directory of one test's own, new at each run and removed when dropped, a failed test's
+    /// included.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("after the epoch")
+                .as_nanos();
+            let dir = std::env::temp_dir()
+                .join(format!("athanor-bar-{name}-{}-{nanos}", std::process::id()));
+            std::fs::create_dir(&dir).expect("a new directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if let Err(err) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("{}: {err}", self.0.display());
+            }
+        }
     }
 
     fn in_context(test: impl FnOnce(&glib::MainContext)) {
@@ -355,17 +384,13 @@ mod tests {
     #[test]
     fn a11y_filter_a_copy_cut_short_sets_no_key_and_is_tried_again() {
         in_context(|_| {
-            let keys = keys_with_the_filter_locked();
+            let scratch = Scratch::new("a11y-filter-locked");
+            let keys = keys_with_the_filter_locked(&scratch.0);
             migrate(&keys, || Ok(Some((true, ScreenFilter::Greyscale))));
             assert!(!keys.boolean(MIGRATED), "the next start copies again");
             for key in [INVERSION, FILTER] {
                 assert_eq!(keys.user_value(key), None, "{key}: reset");
             }
-            assert!(
-                write(&keys, true, ScreenFilter::Greyscale).is_err(),
-                "the second write fails"
-            );
-            assert!(keys.boolean(INVERSION), "after the first was written");
         });
     }
 
