@@ -518,9 +518,10 @@ cosmic-comp session:
    cases there (C1 results, section 3). *Amended on 2026-12-19 (proposed, to be approved by the
    maintainer with the pull request that records it; #2133):* an entry may bound its difference by
    `regions`, rectangles in capture pixels, and `pixels`, the most differing pixels they hold, and
-   the entries of #1994 and #2128 to #2131 must; the report fails on a bounded case whose
-   differing pixels leave the regions of its entries, exceed an entry's `pixels`, or leave an
-   entry's regions empty (`forge/test/shell/golden_report.py#check_bounds`).
+   the entries of #1994 and #2128 to #2131 must; the report fails on a bounded case with more
+   differing pixels outside the regions of its entries than the tolerance of `compare.py` that an
+   unbounded case keeps, with more than an entry's `pixels` inside its regions, or with none
+   there (`forge/test/shell/golden_report.py#check_bounds`).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
    interactive widgets (7 under decision 28, the workspaces module hidden until the overview

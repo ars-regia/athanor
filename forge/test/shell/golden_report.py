@@ -10,8 +10,9 @@ cause that was fixed, or never held), and on an explanation without a cause or a
 difference never passes as tolerated noise. A case may have several explanations, one per cause.
 An explanation may bound its difference: `regions`, rectangles [x, y, width, height] in capture
 pixels, and `pixels`, the most differing pixels its regions hold. A case whose explanations are
-bounded fails on a differing pixel outside every region of its explanations, on an explanation
-whose regions hold more than its `pixels`, and on one whose regions hold none. Either every
+bounded fails on more differing pixels outside every region of its explanations than the case's
+tolerance (compare.py's, as for an unbounded case), on an explanation whose regions hold more than
+its `pixels`, and on one whose regions hold none. Either every
 explanation of a case is bounded or none is, and those of BOUNDED_ISSUES are.
 A differing case that draws a control decision 28 hides under the own compositor names it with
 that control's cause and issue (HIDDEN), and no case names a control it does not draw.
@@ -209,8 +210,11 @@ def check_bounds(r, entries):
         return [f"{r.case}: its explanations are bounded, and nothing measured its pixels against them"]
     outside, box, inside = r.bounds
     found = []
-    if outside:
-        found.append(f"{r.case}: {outside} pixel(s) differ outside every region of its explanations, within {box}")
+    # Outside its regions a bounded case keeps the tolerance an unbounded one has, compare.py's.
+    if outside > r.allowed:
+        found.append(
+            f"{r.case}: {outside} pixel(s) differ outside every region of its explanations (tolerance {r.allowed}), within {box}"
+        )
     for e, n in zip(entries, inside):
         named = f'"{e.get("cause")}" (#{e.get("issue")})'
         if n == 0:

@@ -106,10 +106,20 @@ class GoldenReportTest(unittest.TestCase):
         self.assertIn("1 differing, 1 explained", text)
 
     def test_a_difference_outside_its_bound_fails(self):
-        _, problems = gr.report([measured("a", 12, "4x3+40+40", (140,))], [BOUND])
+        _, problems = gr.report([measured("a", 65, "9x8+40+40", (140,))], [BOUND])
         self.assertEqual(len(problems), 1)
-        self.assertIn("12 pixel(s) differ outside every region", problems[0])
-        self.assertIn("4x3+40+40", problems[0])
+        self.assertIn("65 pixel(s) differ outside every region", problems[0])
+        self.assertIn("(tolerance 64), within 9x8+40+40", problems[0])
+
+    def test_a_bound_keeps_the_tolerance_outside_its_regions(self):
+        """Outside its regions a bounded case is held to compare.py's tolerance, as an unbounded
+        case is: its noise passes up to the tolerance, and one pixel more fails."""
+        allowed = gr.compare.TOLERANCE
+        _, problems = gr.report([measured("a", allowed, "8x8+40+40", (140,))], [BOUND])
+        self.assertEqual(problems, [])
+        _, problems = gr.report([measured("a", allowed + 1, "9x8+40+40", (140,))], [BOUND])
+        self.assertEqual(len(problems), 1)
+        self.assertIn(f"{allowed + 1} pixel(s) differ outside every region", problems[0])
 
     def test_a_count_over_its_bound_fails(self):
         _, problems = gr.report([measured("a", 0, "", (151,))], [BOUND])
@@ -465,7 +475,8 @@ class BoundMaskTest(unittest.TestCase):
             # A pixel counts for every entry whose regions hold it: the corner's second region
             # holds 4 of the badge's.
             self.assertEqual(gr.measure_bounds(mask, [badge, corner]), (0, "", (200, 25 + 4)))
-            _, problems = gr.report([gr.Result("launcher", "a", 225, 64, False, gr.measure_bounds(mask, [badge]))], [badge])
+            # A tolerance of 16, the dock's, is under the 25 pixels outside the badge.
+            _, problems = gr.report([gr.Result("launcher", "a", 225, 16, False, gr.measure_bounds(mask, [badge]))], [badge])
             self.assertEqual(len(problems), 1)
             self.assertIn("25 pixel(s) differ outside every region", problems[0])
 
