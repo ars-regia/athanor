@@ -418,7 +418,8 @@ fn backend_event(event: LibinputEvent) -> Option<InputEvent<LibinputInputBackend
 
 /// The path of the device's render node, from the lookup `found` of `drm::node::node_path`:
 /// none when the lookup finds no render node (`NotFound`), as for simpledrm, the display left
-/// when no GPU driver loads (#1462), and then the renderer draws on the primary node. Any other
+/// when no GPU driver loads (#1462), and then the renderer draws on the primary node, where
+/// Mesa is expected, not yet observed, to draw in software (kms_swrast, llvmpipe). Any other
 /// failure of the lookup, such as a sysfs entry that cannot be read, is an error, and the
 /// backend does not start. drm-0.14.1 also answers `NotFound` when sysfs names a render node
 /// that `/dev/dri` does not hold, which this cannot tell apart.
