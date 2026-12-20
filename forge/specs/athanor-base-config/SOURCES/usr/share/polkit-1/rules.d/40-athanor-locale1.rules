@@ -1,0 +1,10 @@
+// The system locale and keyboard are written through systemd-localed under localed's own
+// polkit actions, which ask an administrator (doc_languages.md LN5). Two COSMIC rules grant
+// both actions to wheel without authentication; this one sorts before them and keeps the
+// default, and stays after they leave so that no later package grants the actions silently.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.locale1.set-locale" ||
+        action.id == "org.freedesktop.locale1.set-keyboard") {
+        return polkit.Result.AUTH_ADMIN_KEEP;
+    }
+});

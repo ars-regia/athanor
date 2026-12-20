@@ -23,6 +23,7 @@ mod launch;
 pub mod magnifier;
 pub mod model;
 pub mod night_light;
+pub mod outputs;
 mod protocols;
 pub mod shortcuts;
 pub mod store;

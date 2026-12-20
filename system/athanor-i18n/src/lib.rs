@@ -614,6 +614,94 @@ pub fn utc_time_text(seconds: i64, format: &str) -> Option<String> {
 /// The longest text [`local_time_text`] gives, in bytes.
 pub const TIME_TEXT_MAX: usize = 256;
 
+/// Where the image installs the list of languages Athanor's own surfaces are translated into,
+/// one language code per line (`LINGUAS`, doc_languages.md LN16).
+pub const SHIPPED_LANGUAGES_FILE: &str = "/usr/share/athanor/i18n/LINGUAS";
+
+/// A language the person may choose, as `locale -a` names it, and whether Athanor's own
+/// surfaces are translated into it (doc_languages.md LN4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    /// The locale, as `locale -a` prints it, for example `it_IT.utf8`.
+    pub locale: String,
+    /// True when the language of the locale is in the shipped list: "Complete". False is
+    /// "Partial translation".
+    pub complete: bool,
+}
+
+/// The language codes of a `LINGUAS` text: one per line, blank lines and `#` comments skipped.
+pub fn parse_linguas(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The languages Athanor's own surfaces are translated into, from [`SHIPPED_LANGUAGES_FILE`].
+pub fn shipped_languages() -> std::io::Result<Vec<String>> {
+    std::fs::read_to_string(SHIPPED_LANGUAGES_FILE).map(|text| parse_linguas(&text))
+}
+
+/// Whether `shipped` lists the locale `name`: by its language (`pt` lists every `pt_*`) or by its
+/// language and territory (`pt_BR` lists `pt_BR` alone), the codeset and the modifier left out.
+fn is_shipped(name: &str, shipped: &[String]) -> bool {
+    let stem = name.split(['.', '@']).next().unwrap_or("");
+    let language = stem.split('_').next().unwrap_or("");
+    shipped.iter().any(|code| code == stem || code == language)
+}
+
+/// The UTF-8 locales of `locale -a` output, each marked complete when `shipped` lists it (a
+/// language such as `pt`, or a full code such as `pt_BR`); complete ones first, each group sorted by name. A
+/// locale that is not UTF-8, and the `C` and `POSIX` locales, are left out.
+pub fn offered_from(locale_list: &str, shipped: &[String]) -> Vec<Offered> {
+    let mut offered: Vec<Offered> = locale_list
+        .lines()
+        .map(str::trim)
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            let utf8 = lower.ends_with(".utf8") || lower.ends_with(".utf-8");
+            utf8 && !matches!(lower.split('.').next(), Some("c" | "posix"))
+        })
+        .map(|name| Offered {
+            complete: is_shipped(name, shipped),
+            locale: name.to_owned(),
+        })
+        .collect();
+    offered.sort_by(|a, b| b.complete.cmp(&a.complete).then_with(|| a.locale.cmp(&b.locale)));
+    offered.dedup();
+    offered
+}
+
+/// What [`offered_languages`] found.
+#[derive(Debug)]
+pub struct Languages {
+    /// The languages to offer.
+    pub offered: Vec<Offered>,
+    /// Why `LINGUAS` could not be read, when it exists but is unreadable: every language is then
+    /// partial, and the caller reports it. A `LINGUAS` that is absent is not an error.
+    pub linguas: Option<std::io::Error>,
+}
+
+/// The languages to offer, from `locale -a` and [`shipped_languages`] (doc_languages.md LN4). A
+/// `LINGUAS` that is missing or unreadable leaves every language partial: the list is still
+/// offered. This runs a process: callers keep it off their main loop.
+pub fn offered_languages() -> std::io::Result<Languages> {
+    let (shipped, linguas) = match shipped_languages() {
+        Ok(shipped) => (shipped, None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let output = std::process::Command::new("/usr/bin/locale").arg("-a").output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other("locale -a failed"));
+    }
+    Ok(Languages {
+        offered: offered_from(&String::from_utf8_lossy(&output.stdout), &shipped),
+        linguas,
+    })
+}
+
 fn time_text(seconds: i64, format: &str, local: bool) -> Option<String> {
     let format = CString::new(format).ok()?;
     let time = libc::time_t::try_from(seconds).ok()?;

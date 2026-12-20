@@ -95,6 +95,9 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # dev-dependency). The 0.3 series is generated against wayland-protocols 0.32.
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-scanner = "0.31"
+# The fake compositor of athanor-sulphur-client's output-management tests (a dev-dependency),
+# the version smithay already brings into the lock.
+wayland-server = "0.31"
 # The PulseAudio protocol that pipewire-pulse serves, on its threaded main loop (athanor-services).
 libpulse-binding = "2.30"
 

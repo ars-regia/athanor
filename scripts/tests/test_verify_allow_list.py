@@ -28,6 +28,7 @@ athanor_a11y_manager_v1 privileged
 athanor_workspace_tiling_manager_v1 privileged
 athanor_workspace_manager_v1 privileged
 athanor_toplevel_manager_v1 privileged
+zwlr_output_manager_v1 privileged
 """
 
 SPEC = """\
@@ -88,15 +89,15 @@ class AllowList(unittest.TestCase):
         `watch_keyboard_group`, the touchpad switch at the first `watch_touchpad`, the
         accessibility manager at the first `watch_accessibility`,
         the tiling manager at the first `watch_tiling`, the workspace manager at the first
-        `workspace_controls` and athanor-sulphur's toplevel manager at the first `watch_windows`,
-        as athanor-sulphur-client does."""
+        `workspace_controls`, athanor-sulphur's toplevel manager at the first `watch_windows`
+        and the output manager at `Outputs::connect`, as athanor-sulphur-client does."""
         self.write(
             f"{CLIENT}/Cargo.toml", '[package]\nname = "athanor-sulphur-client"\n'
         )
         self.write(
             f"{CLIENT}/src/lib.rs",
             "mod a11y;\nmod actions;\nmod capture;\nmod connection;\nmod keyboard_group;\n"
-            "mod touchpad;\nmod windows;\nmod workspace_controls;\nmod workspace_tiling;\nmod workspaces;\n"
+            "mod outputs;\nmod touchpad;\nmod windows;\nmod workspace_controls;\nmod workspace_tiling;\nmod workspaces;\n"
             "pub fn connect() {}\n",
         )
         self.write(f"{CLIENT}/src/connection.rs", "pub struct Client;\n")
@@ -142,6 +143,10 @@ class AllowList(unittest.TestCase):
             f"{CLIENT}/src/windows.rs",
             "use crate::protocols::toplevel_state::client::athanor_toplevel_manager_v1::"
             "AthanorToplevelManagerV1;\n",
+        )
+        self.write(
+            f"{CLIENT}/src/outputs.rs",
+            'fn connect() { Unavailable("zwlr_output_manager_v1") }\n',
         )
 
     def problems(self, upstream=None):
@@ -869,6 +874,47 @@ class AllowList(unittest.TestCase):
         self.write(f"{CLIENT}/src/launch.rs", "fn keeps_main_socket() {}\n")
         out = self.problems()
         self.assertTrue(any("keeps_main_socket outlives" in line for line in out), out)
+
+    def settings(self, line):
+        """Settings' package, its bus activation and `line` for it."""
+        self.package("athanor-settings", files={"src/main.rs": "fn main() {}\n"})
+        self.write(verify.SETTINGS_ACTIVATION, "[D-BUS Service]\nName=os.athanor.Settings1\n"
+                   "Exec=/bin/false\nSystemdService=athanor-settings.service\n")
+        self.lines(line)
+
+    def test_the_settings_line_names_its_activation_unit_and_the_output_manager(self):
+        self.settings("/usr/bin/athanor-settings athanor-settings.service zwlr_output_manager_v1\n")
+        self.assertEqual(self.problems(), [])
+
+    def test_a_settings_line_with_another_interface_fails(self):
+        self.settings("/usr/bin/athanor-settings athanor-settings.service zwlr_output_manager_v1 "
+                      "ext_foreign_toplevel_list_v1\n")
+        out = self.problems()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("not zwlr_output_manager_v1 alone", out[0])
+
+    def test_a_settings_line_for_another_unit_fails(self):
+        self.settings("/usr/bin/athanor-settings app-athanor-settings@.service zwlr_output_manager_v1\n")
+        out = self.problems()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("would match no Settings", out[0])
+
+    def test_a_settings_line_without_its_activation_file_fails(self):
+        self.settings("/usr/bin/athanor-settings athanor-settings.service zwlr_output_manager_v1\n")
+        (self.root / verify.SETTINGS_ACTIVATION).unlink()
+        out = self.problems()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("starts no unit", out[0])
+
+    def test_the_output_manager_counts_only_for_a_target_that_connects_it(self):
+        self.client()
+        dep = '[dependencies]\nathanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client" }\n'
+        self.package("athanor-bar", dep, {"src/main.rs": "fn main() { athanor_sulphur_client::connect(); }\n"})
+        self.lines("/usr/bin/athanor-bar athanor-bar.service ext_foreign_toplevel_list_v1\n")
+        self.assertEqual(self.problems(), [])
+        self.package("athanor-bar", dep, {"src/main.rs": "use athanor_sulphur_client::outputs::Outputs;\nfn main() { Outputs::connect(); }\n"})
+        out = self.problems()
+        self.assertTrue(any("binds zwlr_output_manager_v1" in line for line in out), out)
 
     def test_an_upstream_line_no_spec_installs_passes(self):
         self.package("athanor-bar", files={"src/main.rs": "fn main() {}\n"})

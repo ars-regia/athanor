@@ -22,7 +22,7 @@ athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 gio = { workspace = true }
 glib = { workspace = true }
-nix = { workspace = true, features = ["fs"] }
+nix = { workspace = true, features = ["fs", "time"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 

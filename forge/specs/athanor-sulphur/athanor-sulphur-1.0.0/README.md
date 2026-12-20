@@ -559,7 +559,12 @@ requires (OS4), are served by `src/keyboard_monitor.rs` (#863):
 Task 8 adds the DRM backend (`src/udev.rs`, after Smithay's `anvil`): on a console, in a logind
 session of the seat, it opens the seat's primary GPU through libseat, draws each connected
 monitor at its preferred mode through GBM and GLES, and reads the input devices through
-libinput.
+libinput. When sysfs lists no render node for the GPU, as for simpledrm when no GPU driver
+loads, the backend draws on the primary node, and its outputs are measured as software, tier M0
+(#1462). Mesa is expected to serve such a node in software, through kms_swrast and llvmpipe;
+that has not been observed yet, and the development VM's boot on simpledrm checks it (#2095). A
+render node that sysfs lists and `/dev/dri` does not hold, a sysfs directory that cannot be
+read, and any other failure of the lookup stop the start.
 
 ```
 athanor-sulphur --drm
