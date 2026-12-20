@@ -89,7 +89,9 @@ pub fn switch(
 /// Copies cosmic-comp's filter file into the keys once (ADR-0150 point 8, M3), while
 /// `migrated` is false. A file read sets the keys and then `migrated`; an absent file, and one
 /// that is not cosmic-comp's record, set `migrated` and change no key; a read the kernel
-/// failed changes nothing, so the next start tries again.
+/// failed changes nothing, so the next start tries again. Keys the user has set since, which
+/// only a start after such a failure can meet, are the user's: the file is not read and
+/// `migrated` is set.
 pub fn migrate(
     settings: &gio::Settings,
     cosmic: impl FnOnce() -> Result<Option<(bool, ScreenFilter)>, FilterError>,
@@ -97,7 +99,18 @@ pub fn migrate(
     if settings.boolean(MIGRATED) {
         return;
     }
-    match cosmic() {
+    let set_by_user = [INVERSION, FILTER]
+        .iter()
+        .any(|key| settings.user_value(key).is_some());
+    let outcome = if set_by_user {
+        tracing::info!(
+            "the colour filter's keys are already set: cosmic-comp's file is not copied"
+        );
+        Ok(None)
+    } else {
+        cosmic()
+    };
+    match outcome {
         Ok(Some((inverted, filter))) => {
             if let Err(err) = write(settings, inverted, filter) {
                 tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it");
@@ -109,12 +122,14 @@ pub fn migrate(
                 "cosmic-comp's colour filter is copied into the keys"
             );
         }
-        Ok(None) => tracing::info!("no colour filter of cosmic-comp to copy"),
+        Ok(None) if !set_by_user => tracing::info!("no colour filter of cosmic-comp to copy"),
+        Ok(None) => {}
         Err(err @ FilterError::Refused { .. }) => {
             tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied");
         }
         Err(err @ FilterError::Unreadable { .. }) => {
-            tracing::warn!(error = %err, "cosmic-comp's colour filter cannot be read: tried again at the next start");
+            // Once per start, as `migrate` runs once per start.
+            tracing::warn!(error = %err, "cosmic-comp's colour filter cannot be read: tried again at the next start, unless the keys are set by then");
             return;
         }
     }
@@ -274,10 +289,16 @@ mod tests {
         in_context(|_| {
             for (name, outcome) in [("absent", Ok(None)), ("refused", Err(refused()))] {
                 let keys = keys();
-                keys.set_boolean(INVERSION, true).expect("writable");
-                migrate(&keys, || outcome);
+                let mut asked = false;
+                migrate(&keys, || {
+                    asked = true;
+                    outcome
+                });
+                assert!(asked, "{name}");
                 assert!(keys.boolean(MIGRATED), "{name}");
-                assert_eq!(read(&keys), (true, ScreenFilter::None), "{name}");
+                for key in [INVERSION, FILTER] {
+                    assert_eq!(keys.user_value(key), None, "{name}: {key}");
+                }
             }
         });
     }
@@ -296,6 +317,38 @@ mod tests {
             migrate(&keys, || Ok(Some((false, ScreenFilter::Greyscale))));
             assert_eq!(read(&keys), (false, ScreenFilter::Greyscale));
             assert!(keys.boolean(MIGRATED));
+        });
+    }
+
+    #[test]
+    fn a11y_filter_keys_set_after_a_failed_read_are_kept() {
+        in_context(|_| {
+            let unreadable = || {
+                Err(FilterError::Unreadable {
+                    path: "a11y_screen_filter.ron".into(),
+                    source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                })
+            };
+            // Each key, and a key set back to its default value, is the user's.
+            for (key, value) in [
+                (INVERSION, true.to_variant()),
+                (FILTER, "protanopia".to_variant()),
+                (INVERSION, false.to_variant()),
+            ] {
+                let keys = keys();
+                migrate(&keys, unreadable);
+                keys.set_value(key, &value)
+                    .expect("the user's change between starts");
+                let chosen = read(&keys);
+                let mut asked = false;
+                migrate(&keys, || {
+                    asked = true;
+                    Ok(Some((true, ScreenFilter::Greyscale)))
+                });
+                assert!(!asked, "{key}: the file is not read");
+                assert_eq!(read(&keys), chosen, "{key}: the user's value stays");
+                assert!(keys.boolean(MIGRATED), "{key}: the copy is done");
+            }
         });
     }
 }
