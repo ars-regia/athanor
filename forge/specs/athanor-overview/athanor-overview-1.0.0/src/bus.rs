@@ -19,10 +19,10 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 
+use athanor_unit::logind::{self, counted, SessionProxy};
 use tokio::sync::mpsc::{error::TrySendError, Sender};
 use tokio::sync::{Mutex, OnceCell};
-use zbus::proxy::CacheProperties;
-use zbus::{connection, fdo, interface, Connection, OwnedObjectPath};
+use zbus::{connection, fdo, interface, Connection};
 
 /// The overview's bus name.
 pub const NAME: &str = "os.athanor.Overview1";
@@ -47,61 +47,15 @@ pub enum Call {
     ShowApplication(String),
 }
 
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.User",
-    default_service = "org.freedesktop.login1",
-    default_path = "/org/freedesktop/login1/user/self"
-)]
-trait User {
-    #[zbus(property)]
-    fn display(&self) -> zbus::Result<(String, OwnedObjectPath)>;
-}
-
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Session",
-    default_service = "org.freedesktop.login1"
-)]
-trait Session {
-    #[zbus(property)]
-    fn locked_hint(&self) -> zbus::Result<bool>;
-}
-
 /// The `LockedHint` of the user's display session, as athanor-switcher reads it, on a
 /// system-bus connection that serves nothing, connected at the first read. A connection that
 /// fails, or that a timeout drops while it is made, leaves `system` empty, and the next read
-/// connects again.
+/// connects again. A user with no display session has no lock to respect: not locked.
 async fn hint(system: &OnceCell<Connection>) -> zbus::Result<bool> {
     let system = system.get_or_try_init(Connection::system).await?;
-    let user = UserProxy::builder(system)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    let (id, path) = user.display().await?;
-    if id.is_empty() {
-        return Ok(false);
-    }
-    SessionProxy::builder(system)
-        .path(path)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?
-        .locked_hint()
-        .await
-}
-
-/// Whether a read of `LockedHint` counts as locked: `None` when it did not come in time. A
-/// failed or late read counts as locked and is logged at warn.
-fn counted(read: Option<zbus::Result<bool>>) -> bool {
-    match read {
-        Some(Ok(hint)) => hint,
-        Some(Err(error)) => {
-            tracing::warn!(%error, "cannot read the session's LockedHint; counted as locked");
-            true
-        }
-        None => {
-            tracing::warn!("the session's LockedHint did not come in time; counted as locked");
-            true
-        }
+    match logind::display_session(system).await? {
+        Some(path) => logind::locked_hint(system, path).await,
+        None => Ok(false),
     }
 }
 
@@ -226,16 +180,10 @@ impl Lock {
 pub async fn watch_lock(locks: Sender<Lock>) {
     let watched = async {
         let system = Connection::system().await?;
-        let user = UserProxy::builder(&system)
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await?;
-        let (id, path) = user.display().await?;
-        if id.is_empty() {
-            return Err(zbus::Error::Failure(
-                "the user has no display session".into(),
-            ));
-        }
+        let path = logind::display_session(&system)
+            .await?
+            .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))?;
+        // Cached, unlike `logind::session`: the changes come from the proxy's own stream.
         let session = SessionProxy::builder(&system).path(path).build().await?;
         let changes = session
             .receive_locked_hint_changed()

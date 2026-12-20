@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use athanor_unit::logind;
 use athanor_unit::text::{line, NAME_CHARS, SUMMARY_CHARS};
 use futures_util::StreamExt;
 use tokio::sync::watch;
@@ -17,15 +18,12 @@ use zbus::message::Type;
 use zbus::proxy::MethodFlags;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, Proxy};
 
-use crate::props::{self, Props, PROPERTIES};
+use crate::props::PROPERTIES;
 use crate::runtime::{Bus, Buses};
 
 const LOGIN1: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
-/// logind resolves `auto` to the caller's session.
-const SESSION_PATH: &str = "/org/freedesktop/login1/session/auto";
-const SESSION: &str = "org.freedesktop.login1.Session";
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
@@ -77,10 +75,18 @@ async fn within<T>(
 /// session's locker sets (M25).
 pub async fn locked(buses: &Buses) -> zbus::Result<bool> {
     within(TIMEOUT, async {
-        let proxy = Proxy::new(&system(buses).await?, LOGIN1, SESSION_PATH, SESSION).await?;
-        proxy.get_property::<bool>("LockedHint").await
+        let connection = system(buses).await?;
+        logind::locked_hint(&connection, display_session(&connection).await?).await
     })
     .await
+}
+
+/// The user's display session, the one the lock sets `LockedHint` on; an error when the user
+/// has none.
+async fn display_session(connection: &Connection) -> zbus::Result<OwnedObjectPath> {
+    logind::display_session(connection)
+        .await?
+        .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
 }
 
 /// The longest wait between two attempts to follow `LockedHint`.
@@ -113,12 +119,11 @@ pub fn follow_locked(
 }
 
 /// One run of [`follow_locked`]: logind emits a session's `PropertiesChanged` on the session's
-/// own path, never on the `auto` alias, so the path is asked first. Ends with every receiver,
-/// or with an error.
+/// own path, so the user's display session is asked first. Ends with every receiver, or with
+/// an error.
 async fn follow(buses: &Buses, tx: &watch::Sender<Option<bool>>) -> zbus::Result<()> {
     let connection = system(buses).await?;
-    let manager = Proxy::new(&connection, LOGIN1, MANAGER_PATH, MANAGER).await?;
-    let path: OwnedObjectPath = within(TIMEOUT, manager.call("GetSession", &("auto",))).await?;
+    let path = within(TIMEOUT, display_session(&connection)).await?;
     // Subscribed before the read, so no change falls between the two.
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -133,20 +138,13 @@ async fn follow(buses: &Buses, tx: &watch::Sender<Option<bool>>) -> zbus::Result
         .await?
         .receive_name_owner_changed_with_args(&[(0, LOGIN1)])
         .await?;
-    let read = connection.call_method(
-        Some(LOGIN1),
-        path.as_ref(),
-        Some(PROPERTIES),
-        "Get",
-        &(SESSION, "LockedHint"),
-    );
-    let value: zbus::zvariant::OwnedVariant = within(TIMEOUT, read).await?.body().deserialize()?;
-    tx.send_replace(Some(bool::try_from(value)?));
+    let read = logind::locked_hint(&connection, path);
+    tx.send_replace(Some(within(TIMEOUT, read).await?));
     loop {
         tokio::select! {
             message = signals.next() => match message {
                 Some(Ok(message)) => {
-                    if let Some(locked) = locked_change(&message) {
+                    if let Some(locked) = logind::locked_change(&message) {
                         tx.send_replace(Some(locked));
                     }
                 }
@@ -157,15 +155,6 @@ async fn follow(buses: &Buses, tx: &watch::Sender<Option<bool>>) -> zbus::Result
             () = tx.closed() => return Ok(()),
         }
     }
-}
-
-/// `LockedHint` in a session's `PropertiesChanged`, if the signal carries it.
-fn locked_change(message: &zbus::Message) -> Option<bool> {
-    let (interface, changed, _): (String, Props, Vec<String>) =
-        message.body().deserialize().ok()?;
-    (interface == SESSION)
-        .then(|| props::get_bool(&changed, "LockedHint"))
-        .flatten()
 }
 
 /// Every inhibitor logind holds, unfiltered: which ones a dialog lists is the dialog's rule.
@@ -332,17 +321,26 @@ mod tests {
                 .unwrap()
                 .push(format!("PowerOff({interactive})"));
         }
-
-        fn get_session(&self, id: String) -> zbus::fdo::Result<OwnedObjectPath> {
-            if id != "auto" {
-                return Err(zbus::fdo::Error::InvalidArgs(id));
-            }
-            Ok(OwnedObjectPath::try_from(REAL_SESSION).unwrap())
-        }
     }
 
-    /// The path `GetSession("auto")` answers.
+    /// The path of the user's display session.
     const REAL_SESSION: &str = "/org/freedesktop/login1/session/_31";
+    /// The user logind answers for the caller.
+    const USER_SELF: &str = "/org/freedesktop/login1/user/self";
+
+    /// The caller's user, whose `Display` is [`REAL_SESSION`].
+    struct FakeUser;
+
+    #[zbus::interface(name = "org.freedesktop.login1.User")]
+    impl FakeUser {
+        #[zbus(property)]
+        fn display(&self) -> (String, OwnedObjectPath) {
+            (
+                "_31".into(),
+                OwnedObjectPath::try_from(REAL_SESSION).unwrap(),
+            )
+        }
+    }
 
     struct FakeSession {
         locked: bool,
@@ -377,6 +375,7 @@ mod tests {
                     calls: Arc::default(),
                 },
             )
+            .serve_at(USER_SELF, FakeUser)
             .serve_at(REAL_SESSION, FakeSession { locked: false })
             .name(LOGIN1)
             .build()
@@ -429,7 +428,8 @@ mod tests {
                     calls: calls.clone(),
                 },
             )
-            .serve_at(SESSION_PATH, FakeSession { locked: true })
+            .serve_at(USER_SELF, FakeUser)
+            .serve_at(REAL_SESSION, FakeSession { locked: true })
             .name(LOGIN1)
             .build()
             .await

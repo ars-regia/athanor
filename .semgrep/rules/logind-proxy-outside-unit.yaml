@@ -1,0 +1,29 @@
+# #2060: logind's `Session` proxy and the session's `LockedHint` have one owner,
+# `athanor_unit::logind`. Whether the session is locked decides what the on-screen display, the
+# switcher, the overview, the polkit agent and USBGuard do while the screen is locked, and a fix
+# to the hint's handling that lands in one copy and not in another lets a surface act on a locked
+# screen. The rule also flags a new proxy of systemd's `org.freedesktop.systemd1.Manager`, which
+# the issue names beside it. No verify.py check reads which crate declares a D-Bus proxy.
+#
+# The rule reads the text, as a Rust macro's arguments are tokens to semgrep: a `zbus::proxy`
+# attribute whose arguments name either interface, over as many lines as rustfmt gives them.
+# A `zbus::interface` of the same name, a test's fake service, matches nothing.
+#
+# Excluded until their own change: athanor-lock's proxy, which also calls `SetLockedHint`
+# (the lock is a stop-and-ask area, ADR-0138, and its move waits for the maintainer), and
+# athanor-a11y's `systemd1.Manager` proxy, which athanor-unit does not own yet.
+rules:
+  - id: logind-proxy-outside-unit
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A zbus proxy of org.freedesktop.login1.Session or org.freedesktop.systemd1.Manager is
+      declared outside athanor-unit (#2060): use athanor_unit::logind (SessionProxy,
+      display_session, locked_hint, counted, locked_change).
+    paths:
+      exclude:
+        - /system/athanor-unit/
+        - /forge/specs/athanor-lock/
+        - /system/athanor-a11y/src/watch.rs
+    patterns:
+      - pattern-regex: '#\[\s*(?:zbus::)?proxy\s*\([^\]]*?interface\s*=\s*"org\.freedesktop\.(?:login1\.Session|systemd1\.Manager)"'

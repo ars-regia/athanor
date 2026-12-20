@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use athanor_unit::logind;
 use futures_util::StreamExt;
 use zbus::fdo::PropertiesProxy;
 use zbus::proxy::CacheProperties;
@@ -38,15 +39,6 @@ trait Manager {
 trait User {
     #[zbus(property)]
     fn display(&self) -> zbus::Result<(String, OwnedObjectPath)>;
-}
-
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Session",
-    default_service = "org.freedesktop.login1"
-)]
-trait Session {
-    #[zbus(property)]
-    fn locked_hint(&self) -> zbus::Result<bool>;
 }
 
 #[zbus::proxy(
@@ -125,12 +117,7 @@ impl System {
     pub async fn hint(&self) -> Hint {
         let read = async {
             let (_, path) = self.display().await?;
-            let session = SessionProxy::builder(&self.query)
-                .path(path)
-                .cache_properties(CacheProperties::No)
-                .build()
-                .await?;
-            within(ASK, session.locked_hint()).await
+            within(ASK, logind::locked_hint(&self.query, path)).await
         };
         match read.await {
             Ok(true) => Hint::Locked,

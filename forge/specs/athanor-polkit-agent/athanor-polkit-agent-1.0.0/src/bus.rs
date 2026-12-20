@@ -48,7 +48,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use athanor_bus_api::polkit::PolkitSubject;
-use athanor_unit::logind::our_session;
+use athanor_unit::logind::{our_session, SessionProxy};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use zbus::export::futures_core::Stream;
@@ -253,17 +253,6 @@ impl Drop for Guard {
         // The main loop may have gone first, when nothing is left to tell.
         self.0.send(Report::Fatal(Fatal::Ended));
     }
-}
-
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Session",
-    default_service = "org.freedesktop.login1"
-)]
-trait Session {
-    #[zbus(property)]
-    fn id(&self) -> zbus::Result<String>;
-    #[zbus(property)]
-    fn locked_hint(&self) -> zbus::Result<bool>;
 }
 
 /// The thread's work. `Some` is a fatal event to send before the guard's; `None` is a clean
