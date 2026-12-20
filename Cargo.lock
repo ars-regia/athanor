@@ -887,6 +887,7 @@ name = "athanor-shelld"
 version = "1.0.0"
 dependencies = [
  "athanor-layout",
+ "athanor-sulphur-client",
  "athanor-unit",
  "futures-util",
  "jiff 1.1.1",
