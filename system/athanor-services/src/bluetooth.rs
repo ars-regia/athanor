@@ -5,7 +5,7 @@
 //! they are sanitised and bounded here.
 //!
 //! The session's one default agent is the model of `athanor-sessiond`, the only process that
-//! sends [`BluetoothCommand::RegisterAgent`] (doc_session_daemons.md SD24); every other model
+//! sends `BluetoothCommand::RegisterAgent` (doc_session_daemons.md SD24); every other model
 //! registers none and never writes `Pairable`. The agent answers only the current owner of
 //! `org.bluez` (the mirror follows the owner across a BlueZ restart), and only about the
 //! device whose pairing the person started from the shell: every other request is rejected
