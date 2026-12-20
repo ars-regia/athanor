@@ -7,6 +7,9 @@ license = "GPL-3.0-only"
 description = "The Athanor greeter: one surface, one binary, the process that reads the password"
 
 [dependencies]
+# PAM's prompt kinds, the refusal rule and the zeroising request buffer, shared with the lock
+# (doc_lock_and_prompts.md D2, LP18 step 4).
+athanor-auth = { path = "../../../../system/athanor-auth" }
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-sal = { path = "../../../../system/athanor-sal" }
 # The palettes and the variants, without the GSettings part: the greeter reads no user setting.

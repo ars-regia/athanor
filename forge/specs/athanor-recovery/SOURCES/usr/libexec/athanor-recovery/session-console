@@ -1,0 +1,130 @@
+#!/usr/bin/bash
+# session-console <cause> - the recovery console of a session that did not start
+# (doc_session.md SN17), which athanor-sulphur-session runs in place of the session once
+# cosmic-comp's session has left the image. It runs as the signed-in user, in the session PAM
+# opened, on the VT logind names for it: it prints doc_recovery.md R3's message, then where the
+# session's journal holds the cause and the cause itself, speaks them in the user's language
+# (#1462), and runs the user's login shell, which ends after 5 minutes without input. Its end
+# ends greetd's session, and the greeter returns.
+set -euo pipefail
+
+TAG=athanor-sulphur-session
+SHARE=/usr/share/athanor-recovery
+
+# log <priority> <message>, as athanor-sulphur-session logs.
+log() {
+    if ! printf '%s\n' "$2" | systemd-cat -t "$TAG" -p "$1"; then
+        printf '%s: %s\n' "$TAG" "$2" >&2
+    fi
+}
+
+# spoken <en|it>: the lines of the text on stdin a voice of that language reads. Each paragraph
+# of prose holds the English lines, then as many Italian ones; an indented paragraph, a command
+# or the cause, and one with an odd number of lines, are read whole.
+spoken() {
+    awk -v lang="$1" 'BEGIN { RS = "" }
+        {
+            n = split($0, line, "\n")
+            from = 1
+            to = n
+            if (line[1] !~ /^[ \t]/ && n % 2 == 0) {
+                if (lang == "it") from = n / 2 + 1
+                else to = n / 2
+            }
+            for (i = from; i <= to; i++) print line[i]
+        }'
+}
+
+# speak <text>: reads the text aloud in the background, so the shell starts at once; a voice
+# that cannot speak is logged, and the console goes on.
+speak() {
+    local voice=en out
+    case ${LANG:-} in it*) voice=it ;; esac
+    if ! out=$(printf '%s\n' "$1" | spoken "$voice" | espeak-ng -v "$voice" --stdin 2>&1); then
+        log warning "the recovery message was not spoken: ${out:-espeak-ng failed}"
+    fi
+}
+
+# listed <shell>: whether /etc/shells lists the shell as getusershell(3) of glibc reads the
+# file, and as the greeter does (athanor-greeter-ui, accounts.rs#login_shells): on each line, the
+# word that starts at the first `/` before any `#`; a file that cannot be read gives glibc's
+# defaults, /bin/sh and /bin/csh. A file that fails while it is read lists nothing.
+listed() {
+    if [ ! -r /etc/shells ]; then
+        [ "$1" = /bin/sh ] || [ "$1" = /bin/csh ]
+        return
+    fi
+    # Through the environment: awk -v would read backslash escapes in the name.
+    LISTED_SHELL=$1 awk '
+        {
+            sub(/#.*/, "")
+            start = index($0, "/")
+            if (start == 0) next
+            split(substr($0, start), word, /[ \t\r\v\f]+/)
+            if (word[1] == ENVIRON["LISTED_SHELL"]) { found = 1; exit }
+        }
+        END { exit !found }' /etc/shells
+}
+
+cause=${1:?usage: session-console <cause>}
+
+# The VT, whatever descriptors greetd gave the session (section 4, question 14).
+if [ -z "${XDG_VTNR:-}" ]; then
+    log err "XDG_VTNR is not set: the recovery console has no VT"
+    exit 1
+fi
+vt=/dev/tty$XDG_VTNR
+if [ ! -c "$vt" ] || ! exec 0<>"$vt" 1>&0 2>&0; then
+    log err "$vt cannot be opened: no recovery console"
+    exit 1
+fi
+
+if message=$(cat "$SHARE/recovery.issue") && journal=$(cat "$SHARE/session-failed.issue"); then
+    message+=$'\n\n'"$journal"
+else
+    log err "the recovery message cannot be read"
+    message=$'The desktop did not start.\nIl desktop non si è avviato.'
+fi
+message+=$'\n\n'"    $cause"
+
+# The login shell: the seventh field of the account, /bin/sh when it is empty (passwd(5)). An
+# account that cannot be read has none, and runs nothing.
+if entry=$(getent passwd "$(id -u)"); then
+    shell=${entry##*:}
+    shell=${shell:-/bin/sh}
+else
+    log err "the account of uid $(id -u) cannot be read"
+    shell=unknown
+fi
+# A listed shell that cannot be run, removed or not executable, runs nothing either.
+runnable=1
+if ! listed "$shell"; then
+    runnable=0
+elif [ ! -f "$shell" ] || [ ! -x "$shell" ]; then
+    log err "the login shell $shell is in /etc/shells but cannot be run"
+    runnable=0
+fi
+if [ "$runnable" = 0 ]; then
+    message+=$'\n\n'"This account has no login shell ($shell): press a key to return to the sign-in."
+    message+=$'\n'"Questo account non ha una shell di accesso ($shell): premi un tasto per tornare all'accesso."
+    printf '%s\n\n' "$message"
+    speak "$message" &
+    if ! read -r -s -n 1 -t 300; then
+        log info "no key within 5 minutes: the recovery console ends"
+    fi
+    exit 0
+fi
+
+printf '%s\n\n' "$message"
+speak "$message" &
+log info "the recovery console runs $shell"
+# 5 minutes, the idle lock's figure (LP5): bash, zsh and the ksh family end at their prompt; other
+# shells ignore it (SN17).
+export TMOUT=300
+# A dash before its name makes it a login shell, as login(1) runs it. execfail keeps the script
+# when the exec fails, and the `||` keeps errexit from ending it before the failure is logged.
+shopt -s execfail
+exec -a "-${shell##*/}" "$shell" || {
+    log err "the login shell $shell could not be run"
+    exit 1
+}

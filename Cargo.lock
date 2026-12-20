@@ -537,6 +537,7 @@ dependencies = [
 name = "athanor-greeter-ui"
 version = "1.0.0"
 dependencies = [
+ "athanor-auth",
  "athanor-i18n",
  "athanor-sal",
  "athanor-style",

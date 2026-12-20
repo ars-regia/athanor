@@ -386,7 +386,7 @@ area = "signing-update"
 status = "specified"
 spec = "doc_recovery.md"
 item = "R1"
-purpose = "Text recovery console shown when the desktop does not start"
+purpose = "Text recovery console shown when the desktop does not start, and the spoken console a session on the own compositor runs when it does not start (doc_session.md SN17)"
 
 [[component]]
 path = "forge/specs/athanor-selinux"
@@ -721,7 +721,9 @@ purpose = "The applications row the bar and dock share: favourites, running wind
 path = "system/athanor-bus-api"
 kind = "crate"
 area = "security"
-status = "missing"
+status = "specified"
+spec = "doc_bus_api.md"
+item = "BA1"
 purpose = "The polkit subject check every system service uses"
 
 [[component]]
@@ -936,7 +938,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP2"
-purpose = "The authentication conversation of the lock and the polkit agent: polkit's line protocol, its parser and zeroising buffers"
+purpose = "The authentication conversation of the lock, the polkit agent and the greeter: polkit's line protocol, its parser, zeroising buffers, PAM's prompt kinds and the refusal rule"
 
 [[component]]
 path = "system/build-image.sh"

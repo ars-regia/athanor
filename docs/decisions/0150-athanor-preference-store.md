@@ -209,7 +209,7 @@ those links is #1380, not yet decided. The store must not depend on it.
      idle imports do; for it the bar gains a read grant on
      `$XDG_STATE_HOME/cosmic-comp/a11y_screen_filter.ron`, or on its nearest existing parent, as
      `athanor-idle` grants its store, and `athanor-sulphur-client` a parser of that RON file.
-     *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19, #1828, #1829, #2134):* the bar gains no read grant: its Landlock restricts writes only, and its unit
+     *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19 and 2026-12-20, #1828, #1829, #2134):* the bar gains no read grant: its Landlock restricts writes only, and its unit
      reads the home under `ProtectHome=read-only`.
    - **shelld's keyboard seed** from localed (LN9) waits for the record. shelld opens the file
      monitor of point 5 on the store's directory first, or, while that directory does not exist,
