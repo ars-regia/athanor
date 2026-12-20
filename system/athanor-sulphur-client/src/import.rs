@@ -245,6 +245,19 @@ fn families(store: &Store, record: &Table) -> Result<Table, Error> {
     Ok(families.clone())
 }
 
+/// The outcome the record gives `family`, one of `imported`, `absent`, `kept` and `refused`, for
+/// LN9's seed, which waits for the record (ADR-0150 point 6). `None` with no record, or with one
+/// that does not list the family. It takes no lock: the import replaces the record by a rename,
+/// so the read sees one whole version. A record the import would refuse is an error.
+pub fn recorded(store: &Store, family: &str) -> Result<Option<&'static str>, Error> {
+    let Some(record) = store.read(RECORD)? else {
+        return Ok(None);
+    };
+    let listed = families(store, &record)?;
+    let named = listed.get(family).and_then(Value::as_str);
+    Ok(OUTCOMES.into_iter().find(|outcome| Some(*outcome) == named))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -974,6 +987,33 @@ mod tests {
         assert!(matches!(ran, Ok(Ran::Done)));
         let after: Vec<_> = files.iter().map(|file| stamp(file)).collect();
         assert_eq!(after, before);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// The seed's read of the record: nothing before it, each family's outcome after, nothing
+    /// for a family it does not list, and a record the import would refuse is an error.
+    #[test]
+    fn record_recorded_gives_a_family_s_outcome() {
+        let dir = scratch("import-record-recorded");
+        let store = Store::at(dir.join("sulphur"));
+        assert!(matches!(recorded(&store, "keyboard"), Ok(None)));
+        fs::create_dir_all(store.dir()).expect("store");
+        fs::write(
+            store.dir().join(RECORD),
+            "schema = 1\nfrom = \"cosmic\"\n[families]\nkeyboard = \"refused\"\n",
+        )
+        .expect("record");
+        assert!(matches!(recorded(&store, "keyboard"), Ok(Some("refused"))));
+        assert!(matches!(recorded(&store, "accessibility"), Ok(None)));
+        fs::write(
+            store.dir().join(RECORD),
+            "schema = 1\nfrom = \"cosmic\"\n[families]\nkeyboard = \"maybe\"\n",
+        )
+        .expect("record");
+        assert!(matches!(
+            recorded(&store, "keyboard"),
+            Err(Error::Refused { .. })
+        ));
         fs::remove_dir_all(dir).expect("cleanup");
     }
 }
