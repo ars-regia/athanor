@@ -7,8 +7,7 @@
 //! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config`, except the
 //! delays of slow and bounce keys, which GNOME's schema leaves unbounded and AX11 bounds to
 //! [`KEY_DELAY`]. Keys whose
-//! schema is not shipped yet (`org.athanor.desktop.a11y`, `org.athanor.desktop.audio`) join the
-//! table with it.
+//! schema is not shipped yet (`org.athanor.desktop.audio`) join the table with it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -42,6 +41,7 @@ const A11Y: &str = "org.gnome.desktop.a11y";
 const A11Y_APPS: &str = "org.gnome.desktop.a11y.applications";
 const A11Y_IFACE: &str = "org.gnome.desktop.a11y.interface";
 const A11Y_KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
+const A11Y_FILTER: &str = "org.athanor.desktop.a11y";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.athanor.desktop.background";
 const IDLE: &str = "org.athanor.desktop.idle";
@@ -141,6 +141,10 @@ const ACCESSIBILITY: &[Entry] = &[
         "always-show-universal-access-status",
         Type::Bool,
     ),
+    // AX10: the inversion and the filter, which the bar relays to the compositor.
+    entry("accessibility", A11Y_FILTER, "color-inversion", Type::Bool),
+    // An enum of the schema: the page writes only its nicks.
+    entry("accessibility", A11Y_FILTER, "color-filter", Type::Str),
 ];
 
 /// Desktop: the hot corner (SE14).
@@ -325,6 +329,8 @@ mod tests {
         let mut keys = keys_of("accessibility");
         keys.sort();
         let mut ax2 = vec![
+            "org.athanor.desktop.a11y color-filter",
+            "org.athanor.desktop.a11y color-inversion",
             "org.gnome.desktop.a11y always-show-universal-access-status",
             "org.gnome.desktop.a11y.applications screen-keyboard-enabled",
             "org.gnome.desktop.a11y.applications screen-magnifier-enabled",
