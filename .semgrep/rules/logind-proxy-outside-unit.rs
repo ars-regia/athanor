@@ -61,6 +61,20 @@ async fn hand_built(connection: &Connection, path: OwnedObjectPath) -> zbus::Res
         .interface("org.freedesktop.login1.Session")?
         .build()
         .await?;
+    // ruleid: logind-proxy-outside-unit
+    let owned = zbus::Proxy::new_owned(
+        connection.clone(),
+        "org.freedesktop.login1",
+        path.clone(),
+        "org.freedesktop.login1.Session",
+    )
+    .await?;
+    // ruleid: logind-proxy-outside-unit
+    let typed = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(connection)
+        .path(path.clone())?
+        .interface("org.freedesktop.login1.Session")?
+        .build()
+        .await?;
     session.get_property("LockedHint").await
 }
 
