@@ -37,3 +37,43 @@ impl FakeSession {
         false
     }
 }
+
+// ruleid: logind-proxy-outside-unit
+#[zbus::proxy(interface = "org.freedesktop.login1.User", default_service = "org.freedesktop.login1")]
+trait User {
+    #[zbus(property)]
+    fn display(&self) -> zbus::Result<(String, OwnedObjectPath)>;
+}
+
+async fn hand_built(connection: &Connection, path: OwnedObjectPath) -> zbus::Result<bool> {
+    // ruleid: logind-proxy-outside-unit
+    let session = zbus::Proxy::new(
+        connection,
+        "org.freedesktop.login1",
+        path.clone(),
+        "org.freedesktop.login1.Session",
+    )
+    .await?;
+    // ruleid: logind-proxy-outside-unit
+    let built: zbus::Proxy<'_> = zbus::proxy::Builder::new(connection)
+        .destination("org.freedesktop.login1")?
+        .path(path)?
+        .interface("org.freedesktop.login1.Session")?
+        .build()
+        .await?;
+    session.get_property("LockedHint").await
+}
+
+async fn other(connection: &Connection) -> zbus::Result<()> {
+    // ok: logind-proxy-outside-unit
+    let manager = zbus::Proxy::new(
+        connection,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+    )
+    .await?;
+    // ok: logind-proxy-outside-unit
+    let rule = MatchRule::builder().interface("org.freedesktop.login1.Session")?.build();
+    Ok(())
+}
