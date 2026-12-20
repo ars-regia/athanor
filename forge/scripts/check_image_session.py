@@ -40,6 +40,7 @@ ran on the package's default configuration (#1948).
 import configparser
 import os
 import pathlib
+import shlex
 import stat
 import subprocess
 import sys
@@ -112,6 +113,9 @@ RETIRED = "cosmic-settings-daemon"
 RETIRED_UNIT = f"{RETIRED}.service"
 # The dependencies that start a unit with the one naming it.
 STARTING = {"Wants", "Requires", "Requisite", "BindsTo", "Upholds"}
+# The directories of links that do the same, and the lines of a unit that run a program.
+STARTING_DIRS = (".wants", ".requires", ".upholds")
+RUNNING = {"ExecStartPre", "ExecStart", "ExecStartPost"}
 # Where XDG autostart entries are.
 AUTOSTART = "etc/xdg/autostart"
 # The mono-audio key athanor-sessiond reads and applies (doc_accessibility.md AX19).
@@ -599,31 +603,63 @@ def problems(root):
 
 
 def key_values(path):
-    """The `key=value` lines of a unit, a drop-in, a D-Bus activation file or a desktop entry."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    pairs = []
+    """The `key=value` lines of a unit, a drop-in, a D-Bus activation file or a desktop entry,
+    a line ending in a backslash joined to the next as systemd joins it. Raises OSError when the
+    file cannot be read."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    pairs, held = [], ""
     for line in text.splitlines():
-        key, sep, value = line.partition("=")
-        if sep and not key.lstrip().startswith(("#", ";")):
+        if not held and line.lstrip().startswith(("#", ";")):
+            continue
+        if line.endswith("\\"):
+            held += line[:-1] + " "
+            continue
+        key, sep, value = (held + line).partition("=")
+        held = ""
+        if sep:
+            pairs.append((key.strip(), value.strip()))
+    if held:
+        key, sep, value = held.partition("=")
+        if sep:
             pairs.append((key.strip(), value.strip()))
     return pairs
 
 
 def runs_retired(command):
-    """Whether a command line runs the retired daemon, by path or by name."""
-    return any(os.path.basename(word) == RETIRED for word in command.split())
+    """Whether a command line runs the retired daemon, by path or by name: its words split as a
+    shell splits them, quotes removed and `;`, `&&` or `|` apart, and a word that is itself a
+    command line, such as the argument of `sh -c`, read the same way."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:  # an unclosed quote: the words as they stand
+        words = command.split()
+    return any(
+        os.path.basename(word) == RETIRED or (len(word.split()) > 1 and runs_retired(word))
+        for word in words
+    )
 
 
 def retired_problems(root):
     """What would start cosmic-settings-daemon, retired at SD22 step 8: its user unit, a
-    want or requirement of it (a line of a unit or a drop-in, or a link in a `.wants` or
-    `.requires` directory), a session D-Bus activation file naming its unit or running it, and
-    an autostart entry running it. A mask, a link to /dev/null, is no unit file."""
+    want or requirement of it (a line of a unit or a drop-in, or a link in a `.wants`,
+    `.requires` or `.upholds` directory), another unit that runs it, a session D-Bus
+    activation file naming its unit or running it, and an autostart entry running it. A mask,
+    a link to /dev/null, is no unit file. A file that cannot be read is a problem of its own:
+    what it would start is unknown."""
     why = f"{RETIRED} was retired at SD22 step 8"
     found = []
+
+    def pairs(path):
+        if path.is_symlink() and not path.exists():
+            return []  # a dangling link starts nothing
+        try:
+            return key_values(path)
+        except OSError as err:
+            found.append(f"/{path.relative_to(root)} cannot be read ({err.strerror or err}): whether it starts {RETIRED} is unknown")
+            return []
+
     for d in USER_UNITS:
         base = root / d
         if (base / RETIRED_UNIT).is_file():
@@ -632,15 +668,17 @@ def retired_problems(root):
             continue
         for path in sorted(base.rglob("*")):
             rel = path.relative_to(root)
-            if path.name == RETIRED_UNIT and path.parent.suffix in (".wants", ".requires"):
+            if path.name == RETIRED_UNIT and path.parent.suffix in STARTING_DIRS:
                 found.append(f"/{rel} pulls in {RETIRED_UNIT}: {why}")
             elif path.is_file() and not path.is_symlink():
-                for key, value in key_values(path):
+                for key, value in pairs(path):
                     if key in STARTING and RETIRED_UNIT in value.split():
                         found.append(f"/{rel} has {key}={RETIRED_UNIT}: {why}")
+                    elif key in RUNNING and path.name != RETIRED_UNIT and runs_retired(value):
+                        found.append(f"/{rel} runs {RETIRED} in {key}=: {why}")
     for d in SESSION_SERVICE_DIRS:
         for path in sorted((root / d).glob("*.service")):
-            for key, value in key_values(path):
+            for key, value in pairs(path):
                 if (key == "SystemdService" and value == RETIRED_UNIT) or (
                     key == "Exec" and runs_retired(value)
                 ):
@@ -650,7 +688,7 @@ def retired_problems(root):
     for path in sorted((root / AUTOSTART).glob("*.desktop")):
         if any(
             key in ("Exec", "TryExec") and runs_retired(value)
-            for key, value in key_values(path)
+            for key, value in pairs(path)
         ):
             found.append(f"/{path.relative_to(root)} starts {RETIRED} at login: {why}")
     return found

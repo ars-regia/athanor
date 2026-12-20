@@ -792,6 +792,39 @@ class ImageSession(unittest.TestCase):
         self.write(rel, "[Desktop Entry]\nType=Application\n# Exec=cosmic-settings-daemon\nExec=true\n")
         self.assertEqual(self.problems(), [], "a comment starts nothing")
 
+    def test_an_upholds_link_to_the_settings_daemon_fails(self):
+        d = self.root / "usr/lib/systemd/user/graphical-session.target.upholds"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "cosmic-settings-daemon.service").symlink_to("../cosmic-settings-daemon.service")
+        self.assertProblem("pulls in cosmic-settings-daemon.service")
+
+    def test_a_want_continued_onto_the_next_line_fails(self):
+        self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service \\\n  cosmic-settings-daemon.service\n")
+        self.assertProblem("has Wants=cosmic-settings-daemon.service")
+
+    def test_another_unit_that_runs_the_settings_daemon_fails(self):
+        self.write("usr/lib/systemd/user/settings.service", "[Service]\nExecStart=-/usr/bin/cosmic-settings-daemon\n")
+        self.assertProblem("runs cosmic-settings-daemon in ExecStart=")
+
+    def test_a_quoted_or_shell_wrapped_exec_of_the_settings_daemon_fails(self):
+        bus = "usr/share/dbus-1/services/x.service"
+        self.write(bus, '[D-BUS Service]\nName=x\nExec="/usr/bin/cosmic-settings-daemon"\n')
+        self.assertProblem("activates cosmic-settings-daemon on the bus")
+        (self.root / bus).unlink()
+        desktop = "etc/xdg/autostart/x.desktop"
+        for line in ('Exec=sh -c "sleep 1; exec cosmic-settings-daemon"',
+                     "Exec=/bin/bash -c 'true && /usr/bin/cosmic-settings-daemon --x'"):
+            self.write(desktop, f"[Desktop Entry]\nType=Application\n{line}\n")
+            self.assertProblem("starts cosmic-settings-daemon at login")
+        self.write(desktop, '[Desktop Entry]\nType=Application\nExec=sh -c "echo cosmic-settings-daemon-x"\n')
+        self.assertEqual(self.problems(), [], "another word")
+
+    def test_a_file_that_cannot_be_read_fails_with_its_name(self):
+        for rel in ("usr/share/dbus-1/services/x.service", "etc/xdg/autostart/x.desktop"):
+            (self.root / rel).mkdir(parents=True)
+            self.assertProblem(f"/{rel} cannot be read")
+            (self.root / rel).rmdir()
+
     def test_the_mono_audio_schema_is_present(self):
         (self.root / AUDIO_SCHEMA).unlink()
         self.assertProblem("mono audio has no key")
