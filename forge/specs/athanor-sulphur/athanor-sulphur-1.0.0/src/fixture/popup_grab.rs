@@ -27,7 +27,7 @@ fn a_grab_on_a_serial_the_client_was_not_sent_is_refused() {
     let mut run = Running::start(None);
     let (_window, mut dock, dock_surface, dock_layer, _) = keyboard_dock(&mut run);
     let unsent = SERIAL_COUNTER.next_serial();
-    let (_popup, _xdg, _surface) = open_popup(
+    let (_popup, _xdg, surface) = open_popup(
         &mut run,
         &mut dock,
         PopupParent::Layer(&dock_layer),
@@ -70,9 +70,11 @@ fn a_grab_on_a_serial_the_client_was_not_sent_is_refused() {
         line.contains(&format!("pid=Some({})", std::process::id())),
         "the dock client's pid, the test's own: {line}"
     );
+    // One connection: the client's and the server's protocol ids of the surface are equal.
+    let popup_id = format!("id=wl_surface@{}", surface.id().protocol_id());
     assert!(
-        line.contains("id=wl_surface@"),
-        "the popup's surface: {line}"
+        line.split_whitespace().any(|field| field == popup_id),
+        "the popup's own surface, {popup_id}: {line}"
     );
     run.stop();
 }
