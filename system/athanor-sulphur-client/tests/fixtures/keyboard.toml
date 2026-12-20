@@ -1,0 +1,12 @@
+# The keyboard family of the preference store (ADR-0150 point 2, doc_languages.md LN9), as
+# athanor_sulphur_client::keyboard and athanor-sulphur's src/xkb_config.rs both read it: five
+# layouts, of which each reader keeps the first four, and a key of a newer image.
+schema = 1
+rules = "evdev"
+model = "pc105"
+layout = "us,it,de,fr,es"
+variant = "intl,,nodeadkeys,,"
+options = "grp:alt_shift_toggle"
+repeat_delay = 300
+repeat_rate = 40
+future = "a key of a newer image"

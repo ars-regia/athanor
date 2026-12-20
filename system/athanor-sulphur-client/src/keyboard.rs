@@ -1,23 +1,34 @@
-//! The keyboard layouts of LN9's store, cosmic-comp's `xkb_config` (doc_languages.md LN9).
-//! Under cosmic-comp the store names the layouts: a `wl_keyboard.keymap` also brings every
+//! The keyboard layouts of LN9's store, `keyboard.toml` of the preference store, in a
+//! directory of its own (ADR-0150 point 2; doc_languages.md LN9), and cosmic-comp's
+//! `xkb_config`, which this module imports once and which still names cosmic-comp's keymap.
+//! Under cosmic-comp that record names the layouts: a `wl_keyboard.keymap` also brings every
 //! virtual keyboard's keymap, such as wtype's, to an unfocused client, and that keymap names
 //! no layout. Each name is the English `<description>` of `evdev.xml`, which is the
 //! `name[Group]` line of the layout's symbols and athanor-sulphur's `layouts` event.
-//! LN9's `write()` and `available()` are here for the Settings pages: `write` rewrites the
-//! fields it owns (layouts, variants, options, repeat) and keeps every other field of the
-//! record, `available` lists what `evdev.xml` offers.
+//! LN9's `read()`, `write()` and `available()` are here for the Settings pages: `write`
+//! rewrites the keys it owns (layouts, variants, options, repeat) and keeps every other key of
+//! the file, `available` lists what `evdev.xml` offers.
 
 use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gio::prelude::*;
+use toml::{Table, Value};
 
 use crate::connection::State;
 use crate::cosmic_config;
+use crate::store;
+
+/// The keyboard family's file of the preference store (`doc_own_stack.md` decision 38).
+pub const FILE: &str = "keyboard.toml";
+/// Its directory in the store, which holds its lock too: a process granted it alone, such as
+/// shelld for LN9's seed, cannot write the files of the other families (ADR-0150 point 2, as
+/// amended on 2026-12-19).
+pub const DIR: &str = "keyboard";
 
 const COMPONENT: &str = "com.system76.CosmicComp";
 const KEY: &str = "xkb_config";
@@ -40,12 +51,10 @@ const EVDEV_LIMIT: u64 = 4 * 1024 * 1024;
 pub const REPEAT_DELAY: RangeInclusive<u32> = 100..=3000;
 /// The repeat rate `write` accepts, in keys per second.
 pub const REPEAT_RATE: RangeInclusive<u32> = 1..=100;
-/// What `xkb_config` holds where it does not say (cosmic-comp-config's defaults, which
-/// athanor-sulphur's `parse` takes too).
+/// What `keyboard.toml` and `xkb_config` hold where they do not say (cosmic-comp-config's
+/// defaults, which athanor-sulphur takes too).
 const DEFAULT_DELAY: u32 = 600;
 const DEFAULT_RATE: u32 = 25;
-/// The record of an empty store: every field, as `ron::ser::to_string_pretty` writes them.
-const FRESH: &str = "(\n    rules: \"\",\n    model: \"\",\n    layout: \"\",\n    variant: \"\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)";
 
 /// The store's ordered layouts, and the other fields `write` owns.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,16 +120,29 @@ pub struct Malformed;
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("xkb_config cannot be read: {0}")]
-    /// The store cannot be read.
+    /// cosmic-comp's record cannot be read.
     Unreadable(#[from] std::io::Error),
     #[error(transparent)]
-    /// The store is not a record of `XkbConfig`.
+    /// cosmic-comp's record is not a record of `XkbConfig`.
     Malformed(#[from] Malformed),
+    #[error(transparent)]
+    /// `keyboard.toml` cannot be read, or the store has no place.
+    Store(#[from] store::Error),
 }
 
-/// The user's layouts: the user's store, else the system's default; none without either.
+/// The user's layouts, from `keyboard.toml`; none, and the default repeat, without it.
 pub fn read() -> Result<XkbLayouts, ReadError> {
-    Store::session().read().map(Option::unwrap_or_default)
+    Ok(read_in(&store()?)?.unwrap_or_default())
+}
+
+/// The keyboard's store: `keyboard/` of the preference store.
+pub fn store() -> Result<store::Store, store::Error> {
+    Ok(store::Store::from_env()?.sub(DIR))
+}
+
+/// `keyboard.toml` of `store`, `None` when it is absent.
+fn read_in(store: &store::Store) -> Result<Option<XkbLayouts>, store::Error> {
+    Ok(store.read(FILE)?.map(|table| from_table(&table)))
 }
 
 /// A layout or a variant of `evdev.xml`: its code and its description.
@@ -165,9 +187,12 @@ pub enum WriteError {
     #[error("a repeat rate of {0} per second is not from {min} to {max}", min = REPEAT_RATE.start(), max = REPEAT_RATE.end())]
     /// A repeat rate outside `REPEAT_RATE`.
     RepeatRate(u32),
-    #[error("evdev.xml or xkb_config cannot be used: {0}")]
-    /// The record or `evdev.xml` cannot be read, or the record cannot be written.
+    #[error("evdev.xml cannot be used: {0}")]
+    /// `evdev.xml` cannot be read.
     Io(#[from] io::Error),
+    #[error(transparent)]
+    /// `keyboard.toml` cannot be read or written, or the store has no place.
+    Store(#[from] store::Error),
 }
 
 /// The layouts and variants `evdev.xml` offers, in its order, with their descriptions
@@ -177,21 +202,239 @@ pub fn available() -> io::Result<Vec<AvailableLayout>> {
     Store::session().available()
 }
 
-/// Writes the layouts, their variants, the options and the repeat into the user's
-/// `xkb_config`, which cosmic-comp and athanor-sulphur read live. At most four layouts, each
-/// and each variant one of `available()`'s, each option one of `evdev.xml`'s, the repeat inside
-/// `REPEAT_DELAY` and `REPEAT_RATE`: anything else is refused and nothing is written. The
-/// record's other fields (`rules`, `model`, and any this module does not know) keep their
-/// bytes; without a user copy the record starts from the system's, else from an empty one.
+/// Writes the layouts, their variants, the options and the repeat into `keyboard.toml`, which
+/// athanor-sulphur reads live. At most four layouts, each and each variant one of
+/// `available()`'s, each option one of `evdev.xml`'s, the repeat inside `REPEAT_DELAY` and
+/// `REPEAT_RATE`: anything else is refused and nothing is written. The file's other keys
+/// (`rules`, `model`, and any this module does not know) keep their values, under the store's
+/// lock (ADR-0150 points 3 and 4).
 pub fn write(settings: &XkbLayouts) -> Result<(), WriteError> {
-    Store::session().write(settings)
+    write_in(&store()?, Path::new(EVDEV), settings)
 }
 
-/// The directory of the user's `xkb_config`, the only one `write` changes, which a caller
-/// confined with Landlock must be granted to replace a file in (doc_settings.md SE6); `None`
-/// without a configuration home.
-pub fn dir() -> Option<PathBuf> {
-    cosmic_config::user_dir().map(|user| cosmic_config::component(&user, COMPONENT))
+/// `write`, into `store`, checked against the `evdev.xml` at `evdev`. Only what differs from
+/// the file is checked: a value that is already stored is kept as it is.
+fn write_in(store: &store::Store, evdev: &Path, settings: &XkbLayouts) -> Result<(), WriteError> {
+    let count = settings.layouts.len();
+    if count > MAX_LAYOUTS {
+        return Err(WriteError::TooManyLayouts(count));
+    }
+    let held = store.lock()?;
+    let current = held
+        .read(FILE)?
+        .map(|table| from_table(&table))
+        .unwrap_or_default();
+    if settings.repeat_delay != current.repeat_delay
+        && !REPEAT_DELAY.contains(&settings.repeat_delay)
+    {
+        return Err(WriteError::RepeatDelay(settings.repeat_delay));
+    }
+    if settings.repeat_rate != current.repeat_rate
+        && !REPEAT_RATE.contains(&settings.repeat_rate)
+    {
+        return Err(WriteError::RepeatRate(settings.repeat_rate));
+    }
+    let evdev = cosmic_config::read_limited(evdev, EVDEV_LIMIT)?;
+    let offered = layouts_of(&evdev, &athanor_i18n::Catalog::empty());
+    for chosen in settings
+        .layouts
+        .iter()
+        .filter(|chosen| !current.layouts.contains(chosen))
+    {
+        let known = offered.iter().find(|offer| offer.name == chosen.layout);
+        let known = known.ok_or_else(|| WriteError::UnknownLayout(chosen.layout.clone()))?;
+        if !chosen.variant.is_empty() && !known.variants.iter().any(|v| v.name == chosen.variant)
+        {
+            return Err(WriteError::UnknownVariant {
+                layout: chosen.layout.clone(),
+                variant: chosen.variant.clone(),
+            });
+        }
+    }
+    let options = option_names(&evdev);
+    let stored: Vec<&str> = current.options.split(',').collect();
+    for option in settings
+        .options
+        .split(',')
+        .filter(|option| !option.is_empty())
+    {
+        if !stored.contains(&option) && !options.contains(&option) {
+            return Err(WriteError::UnknownOption(option.to_owned()));
+        }
+    }
+    held.update(FILE, |_, table| {
+        fill(table, settings);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Sets the keys `write` owns in `table`.
+fn fill(table: &mut Table, settings: &XkbLayouts) {
+    let join = |name: fn(&Layout) -> &str| {
+        settings
+            .layouts
+            .iter()
+            .map(name)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut set = |key: &str, value| {
+        table.insert(key.to_owned(), value);
+    };
+    set("layout", Value::String(join(|layout| &layout.layout)));
+    set("variant", Value::String(join(|layout| &layout.variant)));
+    set("options", Value::String(settings.options.clone()));
+    set("repeat_delay", Value::Integer(settings.repeat_delay.into()));
+    set("repeat_rate", Value::Integer(settings.repeat_rate.into()));
+}
+
+/// The keys of `keyboard.toml` that `write` owns. A key of another type, or a repeat that is
+/// not from 0 to `i32::MAX`, is skipped, logged, and its default taken (ADR-0150 point 5); of
+/// more than four layouts the first four are kept, as athanor-sulphur keeps them.
+fn from_table(table: &Table) -> XkbLayouts {
+    let text = |key: &str| match table.get(key) {
+        None => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => {
+            tracing::warn!("keyboard.toml: {key} is a {}, not a string: skipped", other.type_str());
+            String::new()
+        }
+    };
+    let number = |key: &str, default: u32| match table.get(key) {
+        None => default,
+        Some(Value::Integer(value)) => match u32::try_from(*value) {
+            Ok(value) if i32::try_from(value).is_ok() => value,
+            _ => {
+                tracing::warn!("keyboard.toml: {key} is not from 0 to {}: skipped", i32::MAX);
+                default
+            }
+        },
+        Some(other) => {
+            tracing::warn!("keyboard.toml: {key} is a {}, not an integer: skipped", other.type_str());
+            default
+        }
+    };
+    let mut layouts = layouts(&text("layout"), &text("variant"));
+    if layouts.len() > MAX_LAYOUTS {
+        tracing::warn!(
+            "keyboard.toml: {} layouts, the first {MAX_LAYOUTS} are kept",
+            layouts.len()
+        );
+        layouts.truncate(MAX_LAYOUTS);
+    }
+    XkbLayouts {
+        layouts,
+        options: text("options"),
+        repeat_delay: number("repeat_delay", DEFAULT_DELAY),
+        repeat_rate: number("repeat_rate", DEFAULT_RATE),
+    }
+}
+
+/// The layouts of a comma-separated `layout` list, each with its place in `variant`'s; a
+/// variant list shorter than the layouts leaves the rest at the layout's own.
+fn layouts(layout: &str, variant: &str) -> Vec<Layout> {
+    let mut variants = variant.split(',');
+    layout
+        .split(',')
+        .filter(|_| !layout.is_empty())
+        .map(|layout| Layout {
+            layout: layout.trim().to_owned(),
+            variant: variants.next().unwrap_or("").trim().to_owned(),
+        })
+        .collect()
+}
+
+/// The keyboard family of the import (ADR-0150 point 6): `keyboard.toml`, in its own directory,
+/// written once from the user's own `xkb_config`, its seven fields, of more than four layouts
+/// the first four. `kept` when the file exists (it is never overwritten), `refused` when it
+/// exists and the store's reader refuses it, or when the user's record is not one of
+/// `XkbConfig`, `absent` when the user has none.
+pub(crate) fn import(
+    locked: &store::Locked<'_>,
+    cosmic: Option<&Path>,
+) -> Result<&'static str, store::Error> {
+    let store = locked.store().sub(DIR);
+    // Nothing is created when there is nothing to import: the directory is made by the lock.
+    let present = fs::symlink_metadata(store.dir().join(FILE)).is_ok();
+    let pending = if present {
+        None
+    } else {
+        match cosmic_source(cosmic)? {
+            Ok(table) => Some(table),
+            Err(outcome) => return Ok(outcome),
+        }
+    };
+    let held = store.lock()?;
+    match (held.read(FILE), pending) {
+        (Ok(Some(_)), _) => Ok("kept"),
+        (Ok(None), Some(source)) => {
+            held.update(FILE, |_, table| {
+                table.extend(source);
+                Ok(())
+            })?;
+            Ok("imported")
+        }
+        (Ok(None), None) => Ok("absent"),
+        (Err(err), _) if crate::import::store_transient(&err) => Err(err),
+        (Err(err), _) => {
+            tracing::warn!(%err, "keyboard.toml cannot be read: the family is refused");
+            Ok("refused")
+        }
+    }
+}
+
+/// The keys of the user's `xkb_config` under `cosmic`, or the outcome that says why there are
+/// none; an error when the failure may pass, a read the kernel failed.
+fn cosmic_source(cosmic: Option<&Path>) -> Result<Result<Table, &'static str>, store::Error> {
+    let Some(cosmic) = cosmic else {
+        return Ok(Err("absent"));
+    };
+    let text = match cosmic_config::key(&[cosmic.to_owned()], COMPONENT, KEY) {
+        Ok(Some(text)) => text,
+        Ok(None) => return Ok(Err("absent")),
+        Err(source) if crate::import::transient(&source) => {
+            return Err(store::Error::Io {
+                path: cosmic_config::component(cosmic, COMPONENT).join(KEY),
+                source,
+            })
+        }
+        Err(err) => {
+            tracing::warn!(%err, "xkb_config cannot be read: the keyboard is refused");
+            return Ok(Err("refused"));
+        }
+    };
+    match cosmic_table(&text) {
+        Ok(table) => Ok(Ok(table)),
+        Err(Malformed) => {
+            tracing::warn!("xkb_config is not a record of XkbConfig: the keyboard is refused");
+            Ok(Err("refused"))
+        }
+    }
+}
+
+/// The seven keys of `keyboard.toml` from an `xkb_config` record, of more than four layouts the
+/// first four, logged.
+fn cosmic_table(text: &str) -> Result<Table, Malformed> {
+    let mut settings = parse_any(text)?;
+    if settings.layouts.len() > MAX_LAYOUTS {
+        tracing::warn!(
+            "xkb_config has {} layouts: the first {MAX_LAYOUTS} are imported",
+            settings.layouts.len()
+        );
+        settings.layouts.truncate(MAX_LAYOUTS);
+    }
+    let record = cosmic_config::record(text).map_err(|_| Malformed)?;
+    let mut table = Table::new();
+    for name in ["rules", "model"] {
+        let value = record
+            .value(text, name)
+            .map_or(Some(String::new()), unquote)
+            .ok_or(Malformed)?;
+        table.insert(name.to_owned(), Value::String(value));
+    }
+    fill(&mut table, &settings);
+    Ok(table)
 }
 
 /// What the store says of the layouts' names.
@@ -205,7 +448,8 @@ pub(crate) enum Names {
     Kept,
 }
 
-/// Where the store and the names are read.
+/// Where cosmic-comp's record and the names are read: under cosmic-comp, whose keymap that
+/// record makes, it names the layouts (`watch_keyboard_group`); it leaves with cosmic-comp.
 pub(crate) struct Store {
     /// cosmic-config's directories, the user's first where there is one.
     dirs: Vec<PathBuf>,
@@ -244,82 +488,6 @@ impl Store {
     fn available_in(&self, catalog: &athanor_i18n::Catalog) -> io::Result<Vec<AvailableLayout>> {
         let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
         Ok(layouts_of(&evdev, catalog))
-    }
-
-    fn write(&self, settings: &XkbLayouts) -> Result<(), WriteError> {
-        let count = settings.layouts.len();
-        if count > MAX_LAYOUTS {
-            return Err(WriteError::TooManyLayouts(count));
-        }
-        // Only what differs from the record is checked: a value that is already stored, which
-        // `read` took as it was, is kept as it is.
-        let current = self.read().ok().flatten().unwrap_or_default();
-        if settings.repeat_delay != current.repeat_delay
-            && !REPEAT_DELAY.contains(&settings.repeat_delay)
-        {
-            return Err(WriteError::RepeatDelay(settings.repeat_delay));
-        }
-        if settings.repeat_rate != current.repeat_rate
-            && !REPEAT_RATE.contains(&settings.repeat_rate)
-        {
-            return Err(WriteError::RepeatRate(settings.repeat_rate));
-        }
-        let evdev = cosmic_config::read_limited(&self.evdev, EVDEV_LIMIT)?;
-        let offered = layouts_of(&evdev, &athanor_i18n::Catalog::empty());
-        for chosen in settings
-            .layouts
-            .iter()
-            .filter(|chosen| !current.layouts.contains(chosen))
-        {
-            let known = offered.iter().find(|offer| offer.name == chosen.layout);
-            let known = known.ok_or_else(|| WriteError::UnknownLayout(chosen.layout.clone()))?;
-            if !chosen.variant.is_empty()
-                && !known.variants.iter().any(|v| v.name == chosen.variant)
-            {
-                return Err(WriteError::UnknownVariant {
-                    layout: chosen.layout.clone(),
-                    variant: chosen.variant.clone(),
-                });
-            }
-        }
-        let options = option_names(&evdev);
-        let stored: Vec<&str> = current.options.split(',').collect();
-        for option in settings
-            .options
-            .split(',')
-            .filter(|option| !option.is_empty())
-        {
-            if !stored.contains(&option) && !options.contains(&option) {
-                return Err(WriteError::UnknownOption(option.to_owned()));
-            }
-        }
-        let join = |name: fn(&Layout) -> &str| {
-            settings
-                .layouts
-                .iter()
-                .map(name)
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        let options = match settings.options.as_str() {
-            "" => "None".to_owned(),
-            options => format!("Some({})", quote(options)),
-        };
-        let values = [
-            ("layout", quote(&join(|layout| &layout.layout))),
-            ("variant", quote(&join(|layout| &layout.variant))),
-            ("options", options),
-            ("repeat_delay", settings.repeat_delay.to_string()),
-            ("repeat_rate", settings.repeat_rate.to_string()),
-        ];
-        Ok(cosmic_config::update_record(
-            &self.dirs,
-            self.changing.as_deref(),
-            COMPONENT,
-            KEY,
-            FRESH,
-            &values,
-        )?)
     }
 
     /// `None` without a store: cosmic-comp's keymap is then the one `XKB_DEFAULT_*` gives
@@ -427,12 +595,21 @@ impl State {
     }
 }
 
+/// The `layout`, `variant`, `options` and repeat fields of cosmic-config's record, at most
+/// `MAX_LAYOUTS` layouts, as cosmic-comp takes them.
+fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
+    let settings = parse_any(text)?;
+    if settings.layouts.len() > MAX_LAYOUTS {
+        return Err(Malformed);
+    }
+    Ok(settings)
+}
+
 /// The `layout`, `variant`, `options` and repeat fields of cosmic-config's record
 /// (`ron::ser::to_string_pretty` of cosmic-comp-config's `XkbConfig`, or the rig's one-line
-/// form), as athanor-sulphur's `xkb_config.rs` reads them; the other fields are skipped. A
-/// variant list shorter than the layouts leaves the rest at the layout's own, and a repeat
-/// that is absent is cosmic-comp's default.
-fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
+/// form), with every layout; the other fields are skipped. A repeat that is absent is
+/// cosmic-comp's default.
+fn parse_any(text: &str) -> Result<XkbLayouts, Malformed> {
     let record = cosmic_config::record(text).map_err(|_| Malformed)?;
     let field = |name| record.value(text, name);
     let layout = field("layout").and_then(unquote).ok_or(Malformed)?;
@@ -449,20 +626,8 @@ fn parse(text: &str) -> Result<XkbLayouts, Malformed> {
     };
     let number =
         |name, default| field(name).map_or(Ok(default), |raw| raw.parse().map_err(|_| Malformed));
-    let mut variants = variant.split(',');
-    let layouts: Vec<_> = layout
-        .split(',')
-        .filter(|_| !layout.is_empty())
-        .map(|layout| Layout {
-            layout: layout.trim().to_owned(),
-            variant: variants.next().unwrap_or("").trim().to_owned(),
-        })
-        .collect();
-    if layouts.len() > MAX_LAYOUTS {
-        return Err(Malformed);
-    }
     Ok(XkbLayouts {
-        layouts,
+        layouts: layouts(&layout, &variant),
         options,
         repeat_delay: number("repeat_delay", DEFAULT_DELAY)?,
         repeat_rate: number("repeat_rate", DEFAULT_RATE)?,
@@ -475,10 +640,6 @@ fn unquote(raw: &str) -> Option<String> {
     rest.is_empty().then_some(value)
 }
 
-/// `text` as the record writes a string.
-fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
 
 /// The layouts of `evdev.xml` and their variants, as `description` finds them one by one.
 fn layouts_of(evdev: &str, catalog: &athanor_i18n::Catalog) -> Vec<AvailableLayout> {
@@ -632,12 +793,6 @@ const TEST_EVDEV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_granted_directory_is_the_one_the_writer_changes() {
-        let written = Store::session().changing;
-        assert!(written.is_some(), "the test runs with a HOME");
-        assert_eq!(dir(), written.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_owned));
-    }
 
     const PRETTY: &str = "(\n    rules: \"\",\n    model: \"pc105\",\n    layout: \"us,it\",\n    variant: \"intl,\",\n    options: Some(\"grp:a,b\"),\n    repeat_delay: 600,\n    repeat_rate: 25,\n)";
 
@@ -866,10 +1021,6 @@ mod tests {
         }
     }
 
-    fn stored(store: &Store) -> String {
-        fs::read_to_string(store.changing()).expect("the user's copy")
-    }
-
     #[test]
     fn evdev_lists_its_layouts_variants_and_options() {
         let store = test_store("available", None);
@@ -953,145 +1104,126 @@ mod tests {
         assert_eq!(english[1].description, "Italian");
     }
 
-    /// The fields `write` owns change; `rules`, `model`, a field it does not know, the order
-    /// and the spacing stay byte for byte, and what it wrote reads back.
+    /// The keyboard's store of a test, beside its `evdev.xml`, empty, and the test's directory.
+    fn prefs(name: &str) -> (store::Store, PathBuf, PathBuf) {
+        let evdev = test_store(name, None).evdev;
+        let root = evdev.parent().expect("the test's directory").to_owned();
+        let _fresh = fs::remove_dir_all(root.join("athanor"));
+        let store = store::Store::at(root.join("athanor/sulphur")).sub(DIR);
+        (store, evdev, root)
+    }
+
+    fn file(store: &store::Store) -> String {
+        fs::read_to_string(store.dir().join(FILE)).expect("keyboard.toml")
+    }
+
+    fn seed(store: &store::Store, text: &str) {
+        fs::create_dir_all(store.dir()).expect("the store's directory");
+        fs::write(store.dir().join(FILE), text).expect("seed");
+    }
+
+    /// A write makes `keyboard.toml` with `schema = 1` and the keys it owns, in the keyboard's
+    /// own directory, writes nothing of COSMIC's, and reads back as it was written.
     #[test]
-    fn a_write_keeps_the_fields_it_does_not_own() {
-        let store = test_store(
-            "write",
-            Some("(\n    rules: \"evdev\",\n    model: \"pc105\",\n    layout: \"us\",\n    variant: \"\",\n    options: None,\n    future: Some((1, \"a,)\")),\n    repeat_delay: 600,\n    repeat_rate: 25,\n)"),
-        );
+    fn store_write_makes_keyboard_toml_with_schema_1() {
+        let (store, evdev, root) = prefs("store-make");
         let mut wanted = settings(&[("us", "intl"), ("it", "")]);
         wanted.repeat_delay = 250;
         wanted.repeat_rate = 40;
         wanted.set_compose(Some("ralt"));
-        store.write(&wanted).expect("write");
-        assert_eq!(
-            stored(&store),
-            "(\n    rules: \"evdev\",\n    model: \"pc105\",\n    layout: \"us,it\",\n    variant: \"intl,\",\n    options: Some(\"compose:ralt\"),\n    future: Some((1, \"a,)\")),\n    repeat_delay: 250,\n    repeat_rate: 40,\n)"
-        );
-        assert_eq!(parse(&stored(&store)).expect("read back"), wanted);
+        write_in(&store, &evdev, &wanted).expect("write");
+        let table: Table = toml::from_str(&file(&store)).expect("TOML");
+        assert_eq!(table["schema"].as_integer(), Some(1));
+        assert_eq!(table["layout"].as_str(), Some("us,it"));
+        assert_eq!(table["variant"].as_str(), Some("intl,"));
+        assert_eq!(table["options"].as_str(), Some("compose:ralt"));
+        assert_eq!(table["repeat_delay"].as_integer(), Some(250));
+        assert_eq!(table["repeat_rate"].as_integer(), Some(40));
+        assert!(store.dir().ends_with("athanor/sulphur/keyboard"));
+        assert!(!root.join("user").exists(), "nothing of COSMIC's is written");
+        assert_eq!(read_in(&store).expect("read"), Some(wanted.clone()));
         // Compose is cleared, another option stays.
         wanted.options = "grp:alt_shift_toggle,compose:caps".into();
         wanted.set_compose(None);
         assert_eq!(wanted.options, "grp:alt_shift_toggle");
         assert_eq!(wanted.compose(), None);
-        store.write(&wanted).expect("write");
-        assert!(stored(&store).contains("options: Some(\"grp:alt_shift_toggle\"),"));
+        write_in(&store, &evdev, &wanted).expect("write");
+        assert_eq!(read_in(&store).expect("read"), Some(wanted.clone()));
         wanted.set_compose(Some("caps"));
         assert_eq!(wanted.compose(), Some("caps"));
         wanted.options.clear();
-        store.write(&wanted).expect("write");
-        assert!(stored(&store).contains("options: None,"));
+        write_in(&store, &evdev, &wanted).expect("write");
+        assert_eq!(read_in(&store).expect("read").map(|read| read.options), Some(String::new()));
     }
 
-    /// A record that lacks a field the writer owns gets it, in either form of the record.
+    /// The keys a write does not own, `rules`, `model` and a key or table of a newer image, keep
+    /// their values (ADR-0150 point 3); a file of a newer schema is not written over.
     #[test]
-    fn a_write_adds_the_fields_a_record_lacks() {
-        let line = test_store("add-line", Some("(layout: \"us\", variant: \"\")"));
-        line.write(&settings(&[("it", "")])).expect("write");
-        assert_eq!(
-            stored(&line),
-            "(layout: \"it\", variant: \"\", options: None, repeat_delay: 600, repeat_rate: 25, rules: \"\", model: \"\")"
+    fn store_write_keeps_the_keys_it_does_not_own_and_refuses_a_newer_schema() {
+        let (store, evdev, _root) = prefs("store-keep");
+        seed(
+            &store,
+            "schema = 1\nrules = \"evdev\"\nmodel = \"pc105\"\nlayout = \"us\"\nfuture = 3\n[later]\nkey = \"a\"\n",
         );
-        let pretty = test_store("add-pretty", Some("(\n    layout: \"us\",\n)"));
-        pretty.write(&settings(&[("it", "")])).expect("write");
-        assert_eq!(
-            stored(&pretty),
-            "(\n    layout: \"it\",\n    variant: \"\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n    rules: \"\",\n    model: \"\",\n)"
-        );
-        let empty = test_store("add-empty", Some("()"));
-        empty.write(&settings(&[])).expect("write");
-        assert_eq!(
-            parse(&stored(&empty)).expect("read back"),
-            XkbLayouts::default()
-        );
-    }
-
-    /// athanor-sulphur's `parse` of `xkb_config.rs` refuses a record without `rules`, `model`,
-    /// `layout` or `variant`: a write onto a partial record adds what it lacks.
-    #[test]
-    fn a_written_record_has_every_field_sulphur_requires() {
-        for (name, record) in [("req-partial", "(layout: \"us\",)"), ("req-empty", "()")] {
-            let store = test_store(name, Some(record));
-            store.write(&settings(&[("us", "")])).expect("write");
-            let text = stored(&store);
-            let written = cosmic_config::record(&text).expect("a record");
-            for field in ["rules", "model", "layout", "variant"] {
-                assert!(written.value(&text, field).is_some(), "{record}: {field}");
-            }
-        }
-    }
-
-    /// A field named twice is refused, as athanor-sulphur's `once` refuses it.
-    #[test]
-    fn a_record_with_a_field_twice_is_not_written_over() {
-        let record = "(layout: \"us\", layout: \"it\", variant: \"\")";
-        let store = test_store("twice", Some(record));
+        write_in(&store, &evdev, &settings(&[("it", "")])).expect("write");
+        let table: Table = toml::from_str(&file(&store)).expect("TOML");
+        assert_eq!(table["rules"].as_str(), Some("evdev"));
+        assert_eq!(table["model"].as_str(), Some("pc105"));
+        assert_eq!(table["future"].as_integer(), Some(3));
+        assert_eq!(table["later"]["key"].as_str(), Some("a"));
+        assert_eq!(table["layout"].as_str(), Some("it"));
+        let newer = "schema = 2\nlayout = \"us\"\n";
+        seed(&store, newer);
         assert!(matches!(
-            store.write(&settings(&[("us", "")])),
-            Err(WriteError::Io(_))
+            write_in(&store, &evdev, &settings(&[("it", "")])),
+            Err(WriteError::Store(store::Error::Newer { found: 2, .. }))
         ));
-        assert_eq!(stored(&store), record);
+        assert_eq!(file(&store), newer);
     }
 
     /// What is stored and unchanged passes as it is; what is set is checked.
     #[test]
-    fn a_write_checks_only_what_it_changes() {
-        let record = "(rules: \"\", model: \"\", layout: \"foo\", variant: \"\", options: Some(\"grp:odd\"), repeat_delay: 50, repeat_rate: 25)";
-        let store = test_store("changes", Some(record));
-        let mut kept = parse(record).expect("read");
+    fn store_write_checks_only_what_it_changes() {
+        let (store, evdev, _root) = prefs("store-changes");
+        seed(
+            &store,
+            "schema = 1\nlayout = \"foo\"\nvariant = \"\"\noptions = \"grp:odd\"\nrepeat_delay = 50\n",
+        );
+        let mut kept = read_in(&store).expect("read").expect("a file");
         assert_eq!(kept.repeat_delay, 50);
         kept.set_compose(Some("ralt"));
-        store.write(&kept).expect("only compose changes");
-        assert_eq!(parse(&stored(&store)).expect("read back"), kept);
+        write_in(&store, &evdev, &kept).expect("only compose changes");
+        assert_eq!(read_in(&store).expect("read back"), Some(kept.clone()));
         kept.repeat_delay = 51;
         assert!(matches!(
-            store.write(&kept),
+            write_in(&store, &evdev, &kept),
             Err(WriteError::RepeatDelay(51))
         ));
         kept.repeat_delay = 50;
         kept.layouts.push(layout("xx", ""));
         assert!(matches!(
-            store.write(&kept),
+            write_in(&store, &evdev, &kept),
             Err(WriteError::UnknownLayout(_))
         ));
-        let fresh = test_store("changes-fresh", Some("(layout: \"us\", variant: \"\")"));
+        let (fresh, evdev, _root) = prefs("store-changes-fresh");
         let wanted = XkbLayouts {
             repeat_delay: 50,
             ..settings(&[("us", "")])
         };
         assert!(matches!(
-            fresh.write(&wanted),
+            write_in(&fresh, &evdev, &wanted),
             Err(WriteError::RepeatDelay(50))
         ));
+        assert!(!fresh.dir().join(FILE).exists());
     }
 
-    /// Without a copy anywhere the record is whole; with only a system one, the user's starts
-    /// from it.
+    /// Every refusal leaves the file as it was.
     #[test]
-    fn a_write_starts_from_the_system_copy_or_an_empty_record() {
-        let none = test_store("fresh", None);
-        none.write(&settings(&[("us", "intl")])).expect("write");
-        assert_eq!(
-            stored(&none),
-            "(\n    rules: \"\",\n    model: \"\",\n    layout: \"us\",\n    variant: \"intl\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)"
-        );
-        let system = test_store("from-system", None);
-        replace(
-            &cosmic_config::component(&system.dirs[1], COMPONENT).join(KEY),
-            "(rules: \"evdev\", model: \"pc104\", layout: \"it\", variant: \"\")",
-        );
-        system.write(&settings(&[("us", "")])).expect("write");
-        assert!(stored(&system).starts_with("(rules: \"evdev\", model: \"pc104\", layout: \"us\","));
-    }
-
-    /// Every refusal leaves the user's copy as it was.
-    #[test]
-    fn a_write_that_is_refused_changes_nothing() {
-        let record = "(layout: \"us\", variant: \"\")";
-        let store = test_store("refused", Some(record));
-        let refused = |wanted: XkbLayouts| store.write(&wanted).expect_err("refused");
+    fn store_write_that_is_refused_changes_nothing() {
+        let (store, evdev, _root) = prefs("store-refused");
+        let text = "schema = 1\nlayout = \"us\"\nvariant = \"\"\n";
+        seed(&store, text);
+        let refused = |wanted: XkbLayouts| write_in(&store, &evdev, &wanted).expect_err("refused");
         assert!(matches!(
             refused(settings(&[
                 ("us", ""),
@@ -1139,19 +1271,60 @@ mod tests {
                 "{options}"
             );
         }
-        assert_eq!(stored(&store), record);
-        // A copy that is not a record is not written over.
-        replace(&store.changing(), "layout: \"us\"");
+        assert_eq!(file(&store), text);
+        // A file that is not TOML is not written over.
+        seed(&store, "layout = ");
         assert!(matches!(
             refused(settings(&[("us", "")])),
-            WriteError::Io(_)
+            WriteError::Store(store::Error::Malformed { .. })
         ));
-        assert_eq!(stored(&store), "layout: \"us\"");
-        // Nor is a store that has no place.
-        let nowhere = Store {
-            changing: None,
-            ..test_store("refused", None)
-        };
-        assert!(nowhere.write(&settings(&[("us", "")])).is_err());
+        assert_eq!(file(&store), "layout = ");
+    }
+
+    /// A key of another type, or a repeat out of range, is skipped and takes its default; of
+    /// more than four layouts the first four are read, as athanor-sulphur reads them.
+    #[test]
+    fn store_read_skips_a_wrong_key_and_keeps_four_layouts() {
+        let (store, _evdev, _root) = prefs("store-read");
+        assert_eq!(read_in(&store).expect("absent"), None);
+        seed(&store, "schema = 1\n");
+        assert_eq!(read_in(&store).expect("read"), Some(XkbLayouts::default()));
+        seed(
+            &store,
+            "schema = 1\nlayout = \"us,it,us,it,us\"\nvariant = \"intl,,,,\"\nrepeat_delay = \"x\"\nrepeat_rate = -1\n",
+        );
+        let read = read_in(&store).expect("read").expect("a file");
+        assert_eq!(read.layouts.len(), 4);
+        assert_eq!(read.layouts[0], layout("us", "intl"));
+        assert_eq!((read.repeat_delay, read.repeat_rate), (DEFAULT_DELAY, DEFAULT_RATE));
+        seed(&store, "schema = 1\nlayout = 3\noptions = false\n");
+        assert_eq!(read_in(&store).expect("read"), Some(XkbLayouts::default()));
+        seed(&store, "schema = 2\n");
+        assert!(matches!(
+            read_in(&store),
+            Err(store::Error::Newer { found: 2, .. })
+        ));
+    }
+
+    /// A `keyboard.toml` that is a symbolic link is read, as Sulphur reads it, and not written
+    /// over, since the write's rename would replace the link with a file.
+    #[test]
+    fn store_a_symbolic_link_is_read_and_not_written_over() {
+        let (store, evdev, root) = prefs("store-link");
+        let target = root.join("dotfiles-keyboard.toml");
+        fs::write(&target, "schema = 1\nlayout = \"it\"\n").expect("target");
+        fs::create_dir_all(store.dir()).expect("directory");
+        std::os::unix::fs::symlink(&target, store.dir().join(FILE)).expect("link");
+        assert_eq!(
+            read_in(&store).expect("read").map(|read| read.layouts),
+            Some(vec![layout("it", "")])
+        );
+        assert!(matches!(
+            write_in(&store, &evdev, &settings(&[("us", "")])),
+            Err(WriteError::Store(store::Error::Link { .. }))
+        ));
+        let kept = fs::symlink_metadata(store.dir().join(FILE)).expect("link");
+        assert!(kept.file_type().is_symlink());
+        fs::remove_file(&target).expect("cleanup");
     }
 }

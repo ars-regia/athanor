@@ -1,0 +1,8 @@
+# The magnifier family of the preference store (ADR-0150 point 2, doc_accessibility.md AX10),
+# as athanor_sulphur_client::accessibility and athanor-sulphur's src/magnifier_settings.rs
+# both read it, with show_overlay, which no reader applies.
+schema = 1
+increment = 25
+view_moves = "on_edge"
+enable_mouse_zoom_shortcuts = false
+show_overlay = false
