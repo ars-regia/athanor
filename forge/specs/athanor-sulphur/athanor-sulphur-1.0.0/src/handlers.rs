@@ -1440,15 +1440,23 @@ impl XdgShellHandler for State {
     /// except one of a window the user cannot see, minimised, on an inactive workspace, not
     /// placed yet or drawing nothing, whose popup is dismissed.
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        // Each refusal is logged at debug, with its reason, the client's pid and the popup.
+        let (pid, id) = (
+            client_pid(&self.display_handle, surface.wl_surface()),
+            surface.wl_surface().id(),
+        );
         // While locked, the keyboard and the pointer stay with the lock surfaces.
         if self.lock.is_some() {
+            tracing::debug!(reason = "the session is locked", ?pid, %id, "a popup's grab is refused");
             return;
         }
         let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+            tracing::debug!(reason = "the seat is unknown", ?pid, %id, "a popup's grab is refused");
             return;
         };
         let popup = PopupKind::Xdg(surface);
         let Ok(root) = find_popup_root_surface(&popup) else {
+            tracing::debug!(reason = "the popup has no root", ?pid, %id, "a popup's grab is refused");
             return;
         };
         // A popup of a window the user cannot see, minimised, on an inactive workspace, not
@@ -1460,10 +1468,12 @@ impl XdgShellHandler for State {
             if let PopupKind::Xdg(surface) = &popup {
                 surface.send_popup_done();
             }
+            tracing::debug!(reason = "its window is not shown: dismissed", ?pid, %id, "a popup's grab is refused");
             return;
         }
         let (keyboard, pointer) = (seat.get_keyboard(), seat.get_pointer());
         let Some(client) = root.client().map(|client| client.id()) else {
+            tracing::debug!(reason = "the root has no client", ?pid, %id, "a popup's grab is refused");
             return;
         };
         let held = |focus: Option<WlSurface>| {
@@ -1476,6 +1486,12 @@ impl XdgShellHandler for State {
         let typed = self.grab_serials.typed(serial, &client)
             && keyboard.as_ref().is_some_and(|k| held(k.current_focus()));
         if !(clicked || typed) {
+            tracing::debug!(
+                reason = "the serial is not the client's last press or key while it holds the pointer or the keyboard",
+                ?pid,
+                %id,
+                "a popup's grab is refused"
+            );
             return;
         }
         // The grab's end hands the keyboard to the popups' root: the grab takes it only when the
@@ -1486,6 +1502,7 @@ impl XdgShellHandler for State {
                 .exclusive_layer()
                 .is_some_and(|surface| surface != root);
         let Ok(mut grab) = self.popups.grab_popup(root, popup, &seat, serial) else {
+            tracing::debug!(reason = "the popup manager refused it", ?pid, %id, "a popup's grab is refused");
             return;
         };
         if let Some(keyboard) = keyboard.filter(|_| takes_keyboard) {
@@ -1496,6 +1513,7 @@ impl XdgShellHandler for State {
                     || self.input_method_grabbed())
             {
                 grab.ungrab(PopupUngrabStrategy::All);
+                tracing::debug!(reason = "another grab holds the keyboard", ?pid, %id, "a popup's grab is refused");
                 return;
             }
             self.eis_focusing(grab.current_grab().as_ref());
@@ -1507,11 +1525,20 @@ impl XdgShellHandler for State {
             let previous = grab.previous_serial().unwrap_or_else(|| grab.serial());
             if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
                 grab.ungrab(PopupUngrabStrategy::All);
+                tracing::debug!(reason = "another grab holds the pointer", ?pid, %id, "a popup's grab is refused");
                 return;
             }
             pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
         }
     }
+}
+
+/// The pid of `surface`'s client: the log names a client by it, as the frame times do.
+fn client_pid(dh: &DisplayHandle, surface: &WlSurface) -> Option<i32> {
+    surface
+        .client()
+        .and_then(|client| client.get_credentials(dh).ok())
+        .map(|peer| peer.pid)
 }
 
 impl SeatHandler for State {

@@ -14279,6 +14279,8 @@ mod positions;
 // 2026-12-03).
 #[cfg(test)]
 mod active_output;
+#[cfg(test)]
+mod popup_grab;
 
 /// Switching the layout group is a right of its own (doc_osd.md OD12, as amended at OD17 step
 /// 3): a client granted the manager without `keyboard-group-set`, as athanor-osd's line is,
