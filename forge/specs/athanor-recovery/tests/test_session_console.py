@@ -48,8 +48,9 @@ class Console(unittest.TestCase):
         self.bin.mkdir()
         self.master, slave = os.openpty()
         self.addCleanup(os.close, self.master)
+        # Held open for the whole test, so the master never reads as hung up between runs.
+        self.addCleanup(os.close, slave)
         self.slave_path = os.ttyname(slave)
-        os.close(slave)
         (self.work / "tty7").symlink_to(self.slave_path)
         (self.work / "shells").write_text("/bin/bash\n/bin/sh\n")
         self.stub("getent", 'printf "%s\\n" "u:x:$(id -u):$(id -u)::/home/u:$SHELL_FIELD"')
