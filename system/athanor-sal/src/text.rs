@@ -312,6 +312,9 @@ pub struct TextField {
     /// Whether this is a trusted password field, which keeps no selection: its selection
     /// commands move the caret only.
     trusted: bool,
+    /// Whether the field takes what is typed only, though it shows it: an assistive
+    /// technology's SetValue is refused, as a trusted password field's ([`crate::Ui::typed_field`]).
+    typed_only: bool,
     /// Whether a trusted password field shows its characters in place of its masks
     /// ([`TextField::set_peek`]).
     peek: bool,
@@ -338,6 +341,7 @@ impl TextField {
             multiline: false,
             hidden: None,
             trusted: false,
+            typed_only: false,
             peek: false,
             rtl,
             placeholder: String::new(),
@@ -363,6 +367,20 @@ impl TextField {
     /// Whether this is a trusted password field.
     pub fn is_trusted(&self) -> bool {
         self.trusted
+    }
+
+    /// An empty field named `name` that shows what is typed and takes no value set through
+    /// AT-SPI (doc_lock_and_prompts.md, D40).
+    pub(crate) fn typed(name: &str, size: f32, rtl: bool) -> Self {
+        let mut field = Self::new(name, "", size, rtl);
+        field.typed_only = true;
+        field
+    }
+
+    /// Whether an assistive technology may set the field's value: not a trusted password
+    /// field's, nor a typed field's.
+    pub fn takes_assistive_value(&self) -> bool {
+        !self.trusted && !self.typed_only
     }
 
     /// Whether this is a password field.
