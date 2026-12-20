@@ -722,7 +722,7 @@ path = "system/athanor-bus-api"
 kind = "crate"
 area = "security"
 status = "missing"
-purpose = "The polkit subject check every system service uses"
+purpose = "The polkit subject check every system service uses, and the names of the shell's own D-Bus interfaces"
 
 [[component]]
 path = "system/athanor-sulphur-client"

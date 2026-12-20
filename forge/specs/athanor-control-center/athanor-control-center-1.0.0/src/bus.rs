@@ -9,8 +9,7 @@ use std::rc::Rc;
 use gio::glib;
 use gio::prelude::*;
 
-pub const NAME: &str = "os.athanor.ControlCenter1";
-pub const PATH: &str = "/os/athanor/ControlCenter1";
+pub use athanor_bus_api::control_center1::{NAME, PATH};
 /// What Super+C runs: a method call on the user bus, which starts the unit when it is down.
 pub const TOGGLE_COMMAND: &str =
     "busctl --user call os.athanor.ControlCenter1 /os/athanor/ControlCenter1 os.athanor.ControlCenter1 Toggle";
