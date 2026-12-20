@@ -69,14 +69,48 @@ pub async fn run(program: &str, args: &[&str]) -> Result<(), String> {
     Err(format!("{program} exited with {}: {said}", output.status))
 }
 
-/// Applies the key's value now and at each change, once the audio model has settled, until
-/// the key's thread ends: the message through `audio`, the setting through `set`. A failure
-/// is logged, and the next change tries again.
+/// The waits before `wpctl` is tried again after a failure, WirePlumber being perhaps not
+/// reachable yet: bounded, after which the next change of the key or the next return of the
+/// sound server tries again.
+pub const RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
+
+/// What the next application does.
+enum Next {
+    /// The message and the setting: the key changed, or the sound server returned.
+    Both,
+    /// The setting alone, which failed.
+    Setting,
+}
+
+/// Applies the key's value once the audio model has settled, then at each change of the key and
+/// each return of the sound server (a PipeWire or pipewire-pulse restart forgets the message),
+/// until the key's thread ends: the message through `audio`, the setting through `set`. A failed
+/// setting is tried again after each wait of [`RETRIES`], then at the next change or return.
 pub async fn follow<F, Fut>(
+    values: watch::Receiver<bool>,
+    model: watch::Receiver<AudioState>,
+    audio: mpsc::UnboundedSender<AudioCommand>,
+    set: F,
+) where
+    F: FnMut(bool) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    follow_with(values, model, audio, set, &RETRIES).await;
+}
+
+/// [`follow`] with the waits of its retries.
+async fn follow_with<F, Fut>(
     mut values: watch::Receiver<bool>,
     mut model: watch::Receiver<AudioState>,
     audio: mpsc::UnboundedSender<AudioCommand>,
     mut set: F,
+    retries: &[Duration],
 ) where
     F: FnMut(bool) -> Fut,
     Fut: Future<Output = Result<(), String>>,
@@ -86,22 +120,77 @@ pub async fn follow<F, Fut>(
         tracing::error!("the audio model ended; mono audio is not applied");
         return;
     }
+    let mut connection = model.borrow_and_update().connection;
+    let mut watching = true;
+    let mut on = *values.borrow_and_update();
+    let mut next = Next::Both;
+    let mut failures = 0usize;
     loop {
-        let on = *values.borrow_and_update();
-        if audio.send(AudioCommand::Mono(on)).is_err() {
+        if matches!(next, Next::Both) && audio.send(AudioCommand::Mono(on)).is_err() {
             tracing::error!(
                 on,
                 "the audio model ended; pipewire-pulse's mono output is not set"
             );
         }
-        match set(on).await {
-            Ok(()) => tracing::info!(on, "mono audio follows its key"),
-            Err(error) => {
-                tracing::error!(on, %error, "WirePlumber's mono setting is not applied; the next change tries again")
+        let retry = match set(on).await {
+            Ok(()) => {
+                tracing::info!(on, "mono audio follows its key");
+                None
             }
-        }
-        if values.changed().await.is_err() {
-            return;
+            Err(error) => {
+                let wait = retries.get(failures).copied();
+                failures = failures.saturating_add(1);
+                match wait {
+                    Some(wait) => {
+                        tracing::warn!(on, %error, ?wait, "WirePlumber's mono setting is not applied yet; it is tried again")
+                    }
+                    None => {
+                        tracing::error!(on, %error, "WirePlumber's mono setting is not applied; the next change or the sound server's return tries again")
+                    }
+                }
+                wait.and_then(|wait| tokio::time::Instant::now().checked_add(wait))
+            }
+        };
+        next = loop {
+            let (since, watched) = (connection, watching);
+            let returned = async {
+                if !watched {
+                    return std::future::pending().await;
+                }
+                model
+                    .wait_for(|state| state.settled && state.connection != since)
+                    .await
+                    .map(|state| state.connection)
+                    .ok()
+            };
+            let retried = async {
+                match retry {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                changed = values.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    on = *values.borrow_and_update();
+                    break Next::Both;
+                }
+                back = returned => match back {
+                    Some(now) => {
+                        connection = now;
+                        tracing::info!(on, "the sound server returned; mono audio is applied again");
+                        break Next::Both;
+                    }
+                    // The model ended: the key is still followed, its message refused.
+                    None => watching = false,
+                },
+                () = retried => break Next::Setting,
+            }
+        };
+        if matches!(next, Next::Both) {
+            failures = 0;
         }
     }
 }
@@ -210,7 +299,9 @@ mod tests {
         };
         let ran = std::thread::spawn(move || {
             let grants = crate::confine::daemon(var, None).expect("grants");
-            grants.apply().expect("Landlock must be enforced, not skipped");
+            grants
+                .apply()
+                .expect("Landlock must be enforced, not skipped");
             let null = std::process::Command::new("/usr/bin/true")
                 .stdin(Stdio::null())
                 .status()
@@ -225,7 +316,11 @@ mod tests {
         })
         .join()
         .expect("sandboxed thread");
-        assert_eq!(ran.0, Err(std::io::ErrorKind::PermissionDenied), "the control");
+        assert_eq!(
+            ran.0,
+            Err(std::io::ErrorKind::PermissionDenied),
+            "the control"
+        );
         assert_eq!(ran.1, Ok(()));
         std::fs::remove_dir_all(base).expect("cleanup");
     }
@@ -258,6 +353,140 @@ mod tests {
         let (sent, set) = run(vec![true, false, true], &[1]).await;
         assert_eq!(set, [true, false, true], "the failure ended nothing");
         assert_eq!(sent.len(), 3);
+    }
+
+    /// A follower on a model settled on connection 1 and a key already `true`, whose setting
+    /// fails at the calls `failing` names (counted from 1) and waits `retries` before each retry.
+    struct Followed {
+        key: watch::Sender<bool>,
+        model: Option<watch::Sender<AudioState>>,
+        commands: mpsc::UnboundedReceiver<AudioCommand>,
+        calls: Arc<Mutex<Vec<bool>>>,
+        follower: tokio::task::JoinHandle<()>,
+    }
+
+    fn followed(failing: fn(usize) -> bool, retries: &'static [Duration]) -> Followed {
+        let (key, values) = watch::channel(true);
+        let (model, state) = watch::channel(AudioState {
+            connection: 1,
+            ..settled()
+        });
+        let (audio, commands) = mpsc::unbounded_channel();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let set = move |on: bool| {
+            let seen = seen.clone();
+            async move {
+                let mut seen = seen.lock().expect("calls");
+                seen.push(on);
+                if failing(seen.len()) {
+                    Err("wpctl exited with 1".to_owned())
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        let follower = tokio::spawn(follow_with(values, state, audio, set, retries));
+        Followed {
+            key,
+            model: Some(model),
+            commands,
+            calls,
+            follower,
+        }
+    }
+
+    impl Followed {
+        /// Lets the follower run for `wait`, then the messages sent since the last look and
+        /// every setting asked so far.
+        async fn after(&mut self, wait: Duration) -> (Vec<AudioCommand>, Vec<bool>) {
+            tokio::time::sleep(wait).await;
+            let mut sent = Vec::new();
+            while let Ok(command) = self.commands.try_recv() {
+                sent.push(command);
+            }
+            (sent, self.calls.lock().expect("calls").clone())
+        }
+
+        async fn end(self) {
+            drop(self.key);
+            self.follower.await.expect("ends with the key");
+        }
+    }
+
+    const SHORT: [Duration; 5] = [Duration::from_millis(1); 5];
+    const SETTLE: Duration = Duration::from_millis(100);
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_sound_servers_return_applies_both_again() {
+        let mut run = followed(|_| false, &SHORT);
+        assert_eq!(
+            run.after(SETTLE).await,
+            (vec![AudioCommand::Mono(true)], vec![true])
+        );
+        let model = run.model.take().expect("model");
+        // A loss: empty, settled, the same connection; nothing is applied.
+        model.send_replace(AudioState {
+            connection: 1,
+            ..settled()
+        });
+        assert_eq!(run.after(SETTLE).await, (vec![], vec![true]));
+        model.send_modify(|state| state.connection = 2);
+        assert_eq!(
+            run.after(SETTLE).await,
+            (vec![AudioCommand::Mono(true)], vec![true, true]),
+            "the return"
+        );
+        run.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_setting_is_retried_five_times_then_waits_for_a_change() {
+        assert_eq!(
+            RETRIES.map(|wait| wait.as_secs()),
+            [1, 2, 4, 8, 16],
+            "the waits of the daemon"
+        );
+        let mut run = followed(|_| true, &SHORT);
+        assert_eq!(
+            run.after(SETTLE).await,
+            (vec![AudioCommand::Mono(true)], vec![true; 6]),
+            "the first call and five retries, the message once"
+        );
+        assert_eq!(run.after(SETTLE).await.1.len(), 6, "then nothing");
+        run.key.send_replace(false);
+        let (sent, calls) = run.after(SETTLE).await;
+        assert_eq!(sent, [AudioCommand::Mono(false)]);
+        assert_eq!(calls[6..], [false; 6], "a change starts the count again");
+        run.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_change_of_the_key_during_a_retry_wins() {
+        const LONG: [Duration; 1] = [Duration::from_secs(3600)];
+        let mut run = followed(|call| call == 1, &LONG);
+        assert_eq!(
+            run.after(SETTLE).await.1,
+            [true],
+            "waiting an hour to retry"
+        );
+        run.key.send_replace(false);
+        assert_eq!(
+            run.after(SETTLE).await,
+            (vec![AudioCommand::Mono(false)], vec![true, false]),
+            "the new value at once, not the old one's retry"
+        );
+        run.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_key_is_followed_after_the_model_ends() {
+        let mut run = followed(|_| false, &SHORT);
+        assert_eq!(run.after(SETTLE).await.1, [true]);
+        run.model = None;
+        run.key.send_replace(false);
+        assert_eq!(run.after(SETTLE).await.1, [true, false]);
+        run.end().await;
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -10,7 +10,7 @@
 //! while the server is healthy nothing retries.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self as events, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -200,6 +200,9 @@ pub struct AudioState {
     /// The server was reached and listed, or found away: the module shows what it will keep
     /// showing. Beyond the plan's fields, as in the other models.
     pub settled: bool,
+    /// Counts the times the server was reached; it changes when the server returns after a
+    /// loss, so a reader can apply again what the server forgot (mono audio's message).
+    pub connection: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -328,6 +331,8 @@ struct Shared {
     /// The server took a balance or a profile: the next refresh to begin is published even when
     /// it finds nothing changed, so a control the person moved goes back to what stands.
     answered: AtomicBool,
+    /// The times the server was reached, published as [`AudioState::connection`].
+    connections: AtomicU32,
     events: events::Sender<Event>,
 }
 
@@ -352,6 +357,7 @@ impl Shared {
             let next = AudioState {
                 refused: state.refused,
                 settled: true,
+                connection: state.connection,
                 ..AudioState::default()
             };
             let changed = *state != next;
@@ -398,6 +404,7 @@ impl Shared {
                 cards: done.cards,
                 refused: state.refused,
                 settled: true,
+                connection: self.connections.load(Ordering::Relaxed),
             };
             let changed = *state != next;
             *state = next;
@@ -918,6 +925,7 @@ fn session(inbox: &events::Receiver<Event>, shared: &Arc<Shared>) -> Outcome {
             Event::Context => match context.get_state() {
                 State::Ready if !ready => {
                     ready = true;
+                    shared.connections.fetch_add(1, Ordering::Relaxed);
                     // No autospawn, and the session starts the server: nothing here
                     // waits on its answer.
                     context.subscribe(
@@ -1064,6 +1072,7 @@ pub fn spawn(
         ports: Mutex::new(HashMap::new()),
         headset: Mutex::new(None),
         answered: AtomicBool::new(false),
+        connections: AtomicU32::new(0),
         events: tx.clone(),
     });
     if let Err(err) = thread::Builder::new()
@@ -1150,6 +1159,37 @@ mod tests {
         assert_eq!(backoff(u32::MAX), Duration::from_secs(30), "no overflow");
     }
 
+    /// A refresh publishes the connection it ran on, and the server's loss keeps it, so only a
+    /// return changes it.
+    #[test]
+    fn the_connection_count_changes_only_when_the_server_returns() {
+        let (state, rx) = watch::channel(AudioState::default());
+        let (events, _inbox) = events::channel();
+        let shared = Shared {
+            state,
+            gathering: Mutex::new(Gathering::default()),
+            volumes: Mutex::new(HashMap::new()),
+            ports: Mutex::new(HashMap::new()),
+            headset: Mutex::new(None),
+            answered: AtomicBool::new(false),
+            connections: AtomicU32::new(1),
+            events,
+        };
+        let refresh = || {
+            assert!(shared.begin());
+            for _ in 0..CALLS {
+                shared.finished_one();
+            }
+        };
+        refresh();
+        assert_eq!((rx.borrow().settled, rx.borrow().connection), (true, 1));
+        shared.publish_empty();
+        assert_eq!(rx.borrow().connection, 1, "the loss keeps it");
+        shared.connections.fetch_add(1, Ordering::Relaxed);
+        refresh();
+        assert_eq!(rx.borrow().connection, 2, "the return changes it");
+    }
+
     /// A new default sink announced while a refresh runs, its calls already past the
     /// default, is read by the refresh the first one's end asks for (#2009).
     #[test]
@@ -1163,6 +1203,7 @@ mod tests {
             ports: Mutex::new(HashMap::new()),
             headset: Mutex::new(None),
             answered: AtomicBool::new(false),
+            connections: AtomicU32::new(0),
             events,
         };
         let sinks = || {
@@ -1310,6 +1351,7 @@ mod tests {
             ports: Mutex::new(HashMap::new()),
             headset: Mutex::new(None),
             answered: AtomicBool::new(false),
+            connections: AtomicU32::new(0),
             events,
         };
         assert!(shared.begin());
@@ -1357,6 +1399,7 @@ mod tests {
             ports: Mutex::new(HashMap::new()),
             headset: Mutex::new(None),
             answered: AtomicBool::new(false),
+            connections: AtomicU32::new(0),
             events,
         });
         let refresh = |shared: &Shared| {
@@ -1397,6 +1440,7 @@ mod tests {
             ports: Mutex::new(HashMap::new()),
             headset: Mutex::new(None),
             answered: AtomicBool::new(false),
+            connections: AtomicU32::new(0),
             events,
         });
         let finish = |shared: &Shared| {
