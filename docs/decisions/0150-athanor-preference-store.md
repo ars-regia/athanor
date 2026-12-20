@@ -222,7 +222,8 @@ those links is #1380, not yet decided. The store must not depend on it.
      alone would not do, because it does not pull the import in, and a D-Bus activation of shelld
      can come first. An import that fails writes no record, so shelld seeds nothing in that
      session, and the next start imports. The import never has to tell a seeded file from a
-     user's. *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-19, #1828):* shelld runs no GLib loop, so its follow is an
+     user's. *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; from the audit of that pull request, #1828):* shelld links glib and gio through
+     `athanor-sulphur-client` but runs no GLib loop, so its follow is an
      inotify watch on its runtime's reactor, as its rules' watch is
      (`doc_notification_center.md` NC5), in place of point 5's `gio::FileMonitor`. The creation
      links a new file to the name, so it never replaces a file there, one written without the
