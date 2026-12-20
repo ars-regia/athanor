@@ -38,7 +38,13 @@ fn keyboard_and_magnifier_round_trip() {
     let root = scratch("environment");
     std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
     std::env::set_var("XDG_CONFIG_DIRS", root.join("system"));
-    let store = root.join("config/athanor/sulphur");
+    // The client names the store's directories, so this test does not.
+    let store = Store::from_env()
+        .and_then(|store| store.dir_for_confinement())
+        .expect("the store's directory");
+    let keyboard_dir = keyboard::store()
+        .and_then(|store| store.dir_for_confinement())
+        .expect("the keyboard's directory");
 
     let layouts = XkbLayouts {
         layouts: vec![
@@ -56,7 +62,7 @@ fn keyboard_and_magnifier_round_trip() {
         repeat_rate: 30,
     };
     keyboard::write(&layouts).expect("the client writes keyboard.toml");
-    let file = store.join(keyboard::DIR).join(keyboard::FILE);
+    let file = keyboard_dir.join(keyboard::FILE);
     let (read_back, warnings) =
         readers::keyboard(&read(&file)).expect("the compositor takes the client's keyboard.toml");
     assert_eq!(warnings, Vec::<String>::new());
