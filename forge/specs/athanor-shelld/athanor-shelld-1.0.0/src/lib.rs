@@ -47,8 +47,9 @@ use athanor_unit::dirs::{self, Checked};
 
 /// The two directories LN9's seed is granted ([`seed`]; maintainer decision, 2026-12-20): the
 /// preference store's root, read for the import's record, and its keyboard directory, written
-/// (ADR-0150 point 2, so never the other families' files). Each is held as
-/// `athanor_unit::dirs::owned_dir` checked it.
+/// (ADR-0150 point 2, so never the other families' files). The root is held as
+/// `athanor_unit::dirs::owned_dir` checked it, the keyboard's directory as
+/// `athanor_unit::dirs::own_dir` checked it.
 pub struct SeedDirs {
     /// The store's root, a dotfiles link resolved.
     root: PathBuf,
@@ -67,14 +68,15 @@ impl SeedDirs {
 
 /// The seed's directories of `store`: its root, made if absent and resolved as the store's other
 /// confined writers resolve it (a dotfiles tree may link it), and `keyboard/` beneath it, made if
-/// absent. The keyboard's directory must be a directory of this user's or root's, never a link,
-/// which `athanor_unit::dirs::owned_dir` refuses as NC3 does for the daemon's other directories.
+/// absent. The keyboard's directory must be a directory of this user's alone, never root's and
+/// never a link, as `athanor_unit::dirs::own_dir` checks it.
 ///
 /// # Errors
 ///
 /// When the root cannot be made or resolved (a dangling link, a read-only home), `keyboard/`
-/// cannot be made, is not a directory, is a link or is another user's. The daemon then runs
-/// without the seed (`main`): the seed is optional, notifications and the tray are not.
+/// cannot be made, is not a directory, is a link, or is root's or another user's. The daemon
+/// then runs without the seed (`main`): the seed is optional, notifications and the tray are
+/// not.
 pub fn seed_dirs(store: &Store) -> Result<SeedDirs, Box<dyn Error>> {
     let root = store.dir_for_confinement()?;
     let keyboard = root.join(keyboard::DIR);
@@ -86,7 +88,7 @@ pub fn seed_dirs(store: &Store) -> Result<SeedDirs, Box<dyn Error>> {
     }
     Ok(SeedDirs {
         read: dirs::owned_dir(&root)?,
-        write: dirs::owned_dir(&keyboard)?,
+        write: dirs::own_dir(&keyboard)?,
         root,
     })
 }
