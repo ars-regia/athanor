@@ -6,7 +6,8 @@ use crate::battery::{self, BatteryCommand, BatteryState};
 use crate::bluetooth::{self, BluetoothCommand, BluetoothState};
 use crate::media::{self, MediaCommand, MediaState};
 use crate::network::{self, NetworkCommand, NetworkState};
-use crate::{audio, Buses};
+use crate::audio::{self, ClientIdentity};
+use crate::Buses;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
@@ -52,7 +53,8 @@ pub struct Services {
 }
 
 impl Services {
-    /// Starts every model on `handle`'s runtime, sharing the one set of bus connections.
+    /// Starts every model on `handle`'s runtime, sharing the one set of bus connections. The
+    /// sound server knows the process as `identity`, which each program passes for itself.
     ///
     /// This registers no agent: NetworkManager's secret agent is athanor-polkit-agent's
     /// (doc_lock_and_prompts.md, LP12), which asks for every Wi-Fi password, and BlueZ's one
@@ -61,7 +63,12 @@ impl Services {
     /// `start` alone and its pages work. The Bluetooth model's pairing requests are dropped
     /// here: no agent of this process raises one. [`Services::register_bluetooth_guest_agent`]
     /// exists for the design that will let another process pair; nothing calls it.
-    pub fn start(handle: &Handle, buses: &Buses, backlight_root: PathBuf) -> Services {
+    pub fn start(
+        handle: &Handle,
+        buses: &Buses,
+        backlight_root: PathBuf,
+        identity: ClientIdentity,
+    ) -> Services {
         let battery = battery::spawn(
             handle,
             buses.clone(),
@@ -75,7 +82,7 @@ impl Services {
             battery,
             network: (network_state, network_commands),
             bluetooth: (bluetooth_state, bluetooth_commands),
-            audio: audio::spawn(handle),
+            audio: audio::spawn(handle, identity),
             media: media::spawn(handle, buses.clone()),
             backlight_root,
         }

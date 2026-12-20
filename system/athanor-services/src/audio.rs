@@ -263,7 +263,26 @@ struct Gathering {
     answered: bool,
 }
 
+/// Who the process is to the sound server, as `pactl list clients` and PipeWire's policy see it:
+/// each program that starts the model names itself, never the bar on another's behalf (#2074).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientIdentity {
+    /// The program's name, libpulse's `application.name`: `athanor-osd`.
+    pub name: &'static str,
+    /// Its reverse-DNS application id, `application.id`: `os.athanor.Osd`.
+    pub id: &'static str,
+}
+
+/// The client properties the context of `identity` carries.
+fn client_properties(identity: ClientIdentity) -> [(&'static str, &'static str); 2] {
+    [
+        (properties::APPLICATION_NAME, identity.name),
+        (properties::APPLICATION_ID, identity.id),
+    ]
+}
+
 struct Shared {
+    identity: ClientIdentity,
     state: watch::Sender<AudioState>,
     gathering: Mutex<Gathering>,
     /// The volumes of the last refresh, to scale or balance for a command.
@@ -778,16 +797,13 @@ fn session(inbox: &events::Receiver<Event>, shared: &Arc<Shared>) -> Outcome {
 /// A context connecting to the server, with its callbacks set; under the lock.
 fn connect(mainloop: &Mainloop, shared: &Arc<Shared>) -> Option<Context> {
     let mut proplist = Proplist::new()?;
-    if proplist
-        .set_str(properties::APPLICATION_NAME, "athanor-bar")
-        .is_err()
-        || proplist
-            .set_str(properties::APPLICATION_ID, "os.athanor.Bar")
-            .is_err()
-    {
-        tracing::error!("libpulse refused the bar's properties");
+    let identity = shared.identity;
+    for (key, value) in client_properties(identity) {
+        if proplist.set_str(key, value).is_err() {
+            tracing::error!(key, value, "libpulse refused the client's property");
+        }
     }
-    let mut context = Context::new_with_proplist(mainloop, "athanor-bar", &proplist)?;
+    let mut context = Context::new_with_proplist(mainloop, identity.name, &proplist)?;
     let events = shared.events.clone();
     context.set_state_callback(Some(Box::new(move || {
         events.send(Event::Context).ok();
@@ -855,11 +871,12 @@ impl Drop for ExitGuard {
     }
 }
 
-/// Starts the model: a thread of libpulse's own for the sound server, and a task on `handle`'s
-/// runtime that hands it the commands. The receiver ends when the model does; without a
+/// Starts the model: a thread of libpulse's own for the sound server, which connects as
+/// `identity`, and a task on `handle`'s runtime that hands it the commands. The receiver ends when the model does; without a
 /// sound server the state stays empty and settled, and the thread tries again.
 pub fn spawn(
     handle: &Handle,
+    identity: ClientIdentity,
 ) -> (
     watch::Receiver<AudioState>,
     mpsc::UnboundedSender<AudioCommand>,
@@ -868,6 +885,7 @@ pub fn spawn(
     let (commands, mut command_rx) = mpsc::unbounded_channel();
     let (tx, inbox) = events::channel();
     let shared = Arc::new(Shared {
+        identity,
         state,
         gathering: Mutex::new(Gathering::default()),
         volumes: Mutex::new(HashMap::new()),
@@ -899,6 +917,26 @@ mod tests {
     use tokio::runtime::Handle;
 
     use super::*;
+
+    const TEST_CLIENT: ClientIdentity = ClientIdentity {
+        name: "athanor-services-test",
+        id: "os.athanor.ServicesTest",
+    };
+
+    #[test]
+    fn the_context_names_the_process_that_started_the_model() {
+        let osd = ClientIdentity {
+            name: "athanor-osd",
+            id: "os.athanor.Osd",
+        };
+        assert_eq!(
+            client_properties(osd),
+            [
+                ("application.name", "athanor-osd"),
+                ("application.id", "os.athanor.Osd"),
+            ]
+        );
+    }
 
     #[test]
     fn volumes_round_trip_and_are_bounded() {
@@ -961,6 +999,7 @@ mod tests {
         let (state, rx) = watch::channel(AudioState::default());
         let (events, inbox) = events::channel();
         let shared = Shared {
+            identity: TEST_CLIENT,
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
@@ -1099,6 +1138,7 @@ mod tests {
         let (state, rx) = watch::channel(AudioState::default());
         let (events, _inbox) = events::channel();
         let shared = Shared {
+            identity: TEST_CLIENT,
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
@@ -1143,6 +1183,7 @@ mod tests {
         let (state, mut rx) = watch::channel(AudioState::default());
         let (events, inbox) = events::channel();
         let shared = Arc::new(Shared {
+            identity: TEST_CLIENT,
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
@@ -1177,6 +1218,7 @@ mod tests {
         let (state, mut rx) = watch::channel(AudioState::default());
         let (events, _inbox) = events::channel();
         let shared = Arc::new(Shared {
+            identity: TEST_CLIENT,
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
@@ -1246,7 +1288,7 @@ mod tests {
     async fn with_no_sound_server_the_state_is_empty_and_a_command_is_refused() {
         // Only this test reads it; a socket that does not exist fails the connection at once.
         std::env::set_var("PULSE_SERVER", "unix:/nonexistent/athanor-test-pulse");
-        let (mut states, commands) = spawn(&Handle::current());
+        let (mut states, commands) = spawn(&Handle::current(), TEST_CLIENT);
         let settled = tokio::time::timeout(
             Duration::from_secs(10),
             states.wait_for(|state| state.settled),

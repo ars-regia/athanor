@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use athanor_services::agents::{self, Request, Units};
+use athanor_services::audio::ClientIdentity;
 use athanor_services::{Bus, Buses};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -22,7 +23,7 @@ const PROMPTS: usize = 4;
 /// What `install` keeps until the first page asks for the models, and the models once it did.
 enum Models {
     Absent,
-    Installed(Handle, Buses, PathBuf),
+    Installed(Handle, Buses, PathBuf, ClientIdentity),
     Started(Handle, Buses, Services),
 }
 
@@ -31,10 +32,13 @@ thread_local! {
 }
 
 /// Keeps the handle of the runtime `main` started, with the one set of bus connections the
-/// models share, for the first page that needs a model. The models start then, not now.
-pub fn install(handle: Handle, backlight_root: PathBuf) {
+/// models share, for the first page that needs a model. The models start then, not now, and
+/// the sound server knows the process as `identity`.
+pub fn install(handle: Handle, backlight_root: PathBuf, identity: ClientIdentity) {
     let buses = Buses::new(handle.clone());
-    MODELS.with(|cell| cell.replace(Models::Installed(handle, buses, backlight_root)));
+    MODELS.with(|cell| {
+        cell.replace(Models::Installed(handle, buses, backlight_root, identity))
+    });
 }
 
 /// The models, started on the first call; `None` when the runtime could not start, and then
@@ -42,8 +46,8 @@ pub fn install(handle: Handle, backlight_root: PathBuf) {
 pub fn services() -> Option<Services> {
     MODELS.with(|cell| {
         let mut models = cell.borrow_mut();
-        if let Models::Installed(handle, buses, backlight_root) = &*models {
-            let started = Services::start(handle, buses, backlight_root.clone());
+        if let Models::Installed(handle, buses, backlight_root, identity) = &*models {
+            let started = Services::start(handle, buses, backlight_root.clone(), *identity);
             *models = Models::Started(handle.clone(), buses.clone(), started);
         }
         match &*models {

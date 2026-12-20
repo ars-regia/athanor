@@ -42,7 +42,7 @@ use athanor_osd::{bus, confine, i18n, link, rebind};
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
 use athanor_services::agents::{self, Units};
-use athanor_services::audio::{self, AudioCommand, AudioState};
+use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::logind;
 use athanor_services::media::{self, MediaCommand, MediaState};
@@ -135,7 +135,11 @@ fn main() -> ExitCode {
             pairing_answer_rx,
             pairing_views,
         ));
-        let (state, commands) = audio::spawn(&handle);
+        let identity = ClientIdentity {
+            name: "athanor-osd",
+            id: "os.athanor.Osd",
+        };
+        let (state, commands) = audio::spawn(&handle, identity);
         // The model registers no secret agent: Wi-Fi passwords are athanor-polkit-agent's (LP12).
         let (network, network_commands) = network::spawn(&handle, Buses::new(handle.clone()));
         let (media, media_commands) = media::spawn(&handle, Buses::new(handle.clone()));

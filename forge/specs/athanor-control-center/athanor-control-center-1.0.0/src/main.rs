@@ -21,6 +21,7 @@ use std::rc::Rc;
 use athanor_control_center::{grants, launch_dir, parse_mode, parse_page, theme_grants, Mode, RFKILL};
 use athanor_layout::loader::{self, Paths, Source};
 use athanor_sal::driver;
+use athanor_services::audio::ClientIdentity;
 use athanor_services::battery::BACKLIGHT_ROOT;
 use athanor_services::Runtime;
 use athanor_style::appearance::{Appearance, Watch};
@@ -152,8 +153,14 @@ fn main() -> ExitCode {
     }
     // After the confinement, which needs a single thread: the models decode
     // the services' replies on this runtime. Without it the tiles that need one are not built.
+    const IDENTITY: ClientIdentity = ClientIdentity {
+        name: "athanor-control-center",
+        id: "os.athanor.ControlCenter",
+    };
     match Runtime::start() {
-        Ok(runtime) => athanor_controls::bridge::install(runtime.handle().clone(), backlight_root()),
+        Ok(runtime) => {
+            athanor_controls::bridge::install(runtime.handle().clone(), backlight_root(), IDENTITY)
+        }
         Err(err) => tracing::error!(error = %err, "cannot start the runtime of the models"),
     }
     i18n::init();
