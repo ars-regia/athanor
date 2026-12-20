@@ -413,6 +413,13 @@ fn backend_event(event: LibinputEvent) -> Option<InputEvent<LibinputInputBackend
     })
 }
 
+/// The node the renderer draws on: the device's render node, or the device itself when it has
+/// none, as simpledrm, the display left when no GPU driver loads, whose GBM Mesa serves through
+/// kms_swrast and llvmpipe (#1462). A render node that cannot be read is an error.
+fn drawing_node<N, E>(primary: N, render: Option<Result<N, E>>) -> Result<N, E> {
+    render.unwrap_or(Ok(primary))
+}
+
 /// Starts the DRM backend in a new session of the seat, on the seat's primary GPU, with the
 /// session's parts `plan` names.
 pub fn start(
@@ -424,10 +431,13 @@ pub fn start(
     let seat = session.seat();
     let path = primary_gpu(&seat)?.ok_or_else(|| format!("no GPU on {seat}"))?;
     let node = DrmNode::from_path(&path)?;
-    let render_node = node
-        .node_with_type(NodeType::Render)
-        .transpose()?
-        .ok_or_else(|| format!("{} has no render node", path.display()))?;
+    let render_node = drawing_node(node, node.node_with_type(NodeType::Render))?;
+    if render_node == node {
+        tracing::info!(
+            gpu = %path.display(),
+            "no render node: drawing on the primary node, in software"
+        );
+    }
     let fd = session.open(
         &path,
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
@@ -2741,9 +2751,9 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown, output_of,
-        pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover, LockFrames,
-        NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
+        drawing_node, first_fault, identity_of, kept_mode, kernel_refused, leftover, lock_shown,
+        output_of, pacing, reset_may_fix, stays_lit, EdidFault, FailureLog, Frames, Leftover,
+        LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
     use smithay::reexports::drm::control::property::Value;
     use smithay::backend::drm::compositor::{FrameError, RenderFrameError};
@@ -3184,5 +3194,13 @@ pub(crate) mod tests {
         assert!(log.worked(), "the recovery is logged");
         assert!(!log.worked());
         assert!(log.failed(), "a new run logs again");
+    }
+
+    #[test]
+    fn a_device_without_a_render_node_draws_on_its_primary_node() {
+        // simpledrm registers only a primary node (#1462).
+        assert_eq!(drawing_node::<u32, ()>(0, None), Ok(0));
+        assert_eq!(drawing_node::<u32, ()>(0, Some(Ok(128))), Ok(128));
+        assert_eq!(drawing_node::<u32, &str>(0, Some(Err("unreadable"))), Err("unreadable"));
     }
 }

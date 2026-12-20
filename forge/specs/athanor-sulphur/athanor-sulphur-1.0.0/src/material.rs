@@ -12,7 +12,7 @@ use crate::identity::Privilege;
 use crate::state::{granted, State};
 use protocol::athanor_material_manager_v1::{self, AthanorMaterialManagerV1};
 use protocol::athanor_material_v1::{self, AthanorMaterialV1};
-use smithay::backend::drm::DrmNode;
+use smithay::backend::drm::{DrmNode, NodeType};
 use smithay::output::{Mode, Output};
 use smithay::reexports::calloop::channel;
 use smithay::reexports::calloop::generic::Generic;
@@ -527,12 +527,15 @@ impl State {
         }
     }
 
-    /// The render node that draws the outputs; none in software, or nested.
+    /// The render node that draws the outputs; none in software, a primary node without a
+    /// render node included (simpledrm, #1462), or nested.
     // ponytail: nested, the parent's GPU is not known, so a nested output stays M0.
     fn render_node(&self) -> Option<DrmNode> {
         match &self.backend {
             crate::state::Backend::Headless(headless) => headless.render_node(),
-            crate::state::Backend::Drm(drm) => Some(drm.render_node()),
+            crate::state::Backend::Drm(drm) => {
+                Some(drm.render_node()).filter(|node| node.ty() == NodeType::Render)
+            }
             crate::state::Backend::Nested(_) => None,
         }
     }
