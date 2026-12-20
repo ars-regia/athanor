@@ -70,10 +70,12 @@ fn a_grab_on_a_serial_the_client_was_not_sent_is_refused() {
         line.contains(&format!("pid=Some({})", std::process::id())),
         "the dock client's pid, the test's own: {line}"
     );
-    // One connection: the client's and the server's protocol ids of the surface are equal.
+    // One connection: the client's and the server's protocol ids of the surface are equal. The
+    // server's id prints its client after it, as `wl_surface@16[2]`.
     let popup_id = format!("id=wl_surface@{}", surface.id().protocol_id());
     assert!(
-        line.split_whitespace().any(|field| field == popup_id),
+        line.split_whitespace()
+            .any(|field| field.split('[').next() == Some(popup_id.as_str())),
         "the popup's own surface, {popup_id}: {line}"
     );
     run.stop();
