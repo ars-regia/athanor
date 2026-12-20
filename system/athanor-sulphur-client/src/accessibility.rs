@@ -201,9 +201,10 @@ fn from_table(table: &Table) -> Magnifier {
 /// from the user's own `accessibility_zoom`, its `increment`, `view_moves`,
 /// `enable_mouse_zoom_shortcuts` and `show_overlay`, never `start_on_login`, which the GNOME
 /// key replaces (AX10). An increment is imported as written, 0 included, which the compositor
-/// replaces when it reads it. `kept` when the file exists, `refused` when it exists and the
-/// store's reader refuses it or when the user's record is not one of `ZoomConfig`, `absent`
-/// when the user has none.
+/// replaces when it reads it. `kept` when the file exists; `refused`, writing nothing, when it
+/// exists and the store's reader refuses it, when the user's record cannot be read, is not a
+/// record, gives a known field twice or of another value, or has no field to import
+/// (`zoom_table`); `absent` when the user has none.
 pub(crate) fn import(
     locked: &store::Locked<'_>,
     cosmic: Option<&Path>,
@@ -250,7 +251,8 @@ pub(crate) fn import(
 
 /// The keys of `accessibility.toml` from cosmic-config's record of `ZoomConfig`, the fields it
 /// holds and no others. A field of an unknown name, which a later cosmic-comp may add, is
-/// dropped and logged; a known field of another value, or one given twice, refuses the record.
+/// dropped and logged; a known field of another value, or one given twice, refuses the record,
+/// and so does a record with no field to import, which would spend the import on nothing.
 fn zoom_table(text: &str) -> Result<Table, String> {
     let record = cosmic_config::record(text).map_err(|_| "not a record".to_owned())?;
     let mut table = Table::new();
@@ -279,6 +281,9 @@ fn zoom_table(text: &str) -> Result<Table, String> {
         if table.insert(field.name.to_owned(), value).is_some() {
             return Err(format!("{} is given twice", field.name));
         }
+    }
+    if table.is_empty() {
+        return Err("no field of ZoomConfig to import".to_owned());
     }
     Ok(table)
 }
@@ -522,7 +527,7 @@ mod tests {
     /// cosmic-comp's record, pretty or on one line, gives the keys of the file; each
     /// `view_moves`, `show_overlay` false and an increment of 0 come as written, and
     /// `start_on_login` and a field of an unknown name are dropped. A known field repeated or of
-    /// another value refuses the record.
+    /// another value refuses the record, and so does one with no field left to import.
     #[test]
     fn magnifier_the_cosmic_record_gives_the_keys_of_the_file() {
         for (name, ours) in [
@@ -551,6 +556,9 @@ mod tests {
             "(view_moves: Diagonal)",
             "(show_overlay: maybe)",
             "(increment: 1, increment: 2)",
+            "(foo: 1)",
+            "(start_on_login: true)",
+            "()",
         ] {
             assert!(zoom_table(refused).is_err(), "{refused}");
         }

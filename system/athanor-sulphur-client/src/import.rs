@@ -887,6 +887,18 @@ mod tests {
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
+    /// A record of unknown fields alone has nothing to import: refused, and no file is written,
+    /// not one holding the schema alone.
+    #[test]
+    fn accessibility_a_record_of_unknown_fields_is_refused() {
+        let dir = scratch("import-accessibility-unknown");
+        comp(&dir, "accessibility_zoom", "(foo: 1)");
+        let (store, _) = import(&dir);
+        assert_eq!(outcome(&store, "accessibility"), "refused");
+        assert!(!store.dir().join("accessibility.toml").exists());
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
     /// No record is `absent`; a file that exists is kept as it is.
     #[test]
     fn accessibility_no_record_is_absent_and_a_file_is_kept() {
