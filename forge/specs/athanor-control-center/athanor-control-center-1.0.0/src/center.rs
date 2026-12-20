@@ -369,10 +369,6 @@ impl Application for Center {
         let Some(surface) = self.shown.as_ref().map(|s| s.surface) else {
             return;
         };
-        if let Some(page) = self.panel.wanted() {
-            // NetworkManager asks for a password: the page shows its prompt (CC5).
-            self.show(shell, Some(page));
-        }
         let Some(ui) = shell.ui_mut(surface) else {
             return;
         };

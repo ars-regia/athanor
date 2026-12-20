@@ -8,6 +8,12 @@ case the count and the explanation from golden/athanor-differences.toml, or `une
 It fails on a difference without an explanation, on an explanation without a difference (a
 cause that was fixed, or never held), and on an explanation without a cause or an issue, so a
 difference never passes as tolerated noise. A case may have several explanations, one per cause.
+An explanation may bound its difference: `regions`, rectangles [x, y, width, height] in capture
+pixels, and `pixels`, the most differing pixels its regions hold. A case whose explanations are
+bounded fails on more differing pixels outside every region of its explanations than the case's
+tolerance (compare.py's, as for an unbounded case), on an explanation whose regions hold more than
+its `pixels`, and on one whose regions hold none. Either every
+explanation of a case is bounded or none is, and those of BOUNDED_ISSUES are.
 A differing case that draws a control decision 28 hides under the own compositor names it with
 that control's cause and issue (HIDDEN), and no case names a control it does not draw.
 
@@ -17,6 +23,8 @@ headless session as a rig unit (rig-privileged-clients), not in the greeter's mo
 """
 
 import argparse
+import re
+import subprocess
 import sys
 import tomllib
 from collections import namedtuple
@@ -54,8 +62,13 @@ NAMES = {
 BAR_PRESET_SURFACES = ("bar", "bar-shield")
 LAYOUTS = {case.tag: case for case in cases.layout_cases()}
 
-# differing is None when there is no capture to compare.
-Result = namedtuple("Result", "surface case differing allowed closed")
+# differing is None when there is no capture to compare. bounds, for a case whose explanations are
+# bounded, is (the pixels outside every region, their bounding box as WxH+X+Y, the pixels inside
+# the regions of each explanation in their order), and None when nothing measured them.
+Result = namedtuple("Result", "surface case differing allowed closed bounds", defaults=(None,))
+# The issues whose explanations bound their difference: a capture waived whole hid a regression
+# in the bar's workspaces module drawn beside them (#2133, the audit of #1588).
+BOUNDED_ISSUES = (1994, 2128, 2129, 2130, 2131)
 
 
 def toolkit(surface):
@@ -133,6 +146,31 @@ def check_hidden(results, by_case):
     return problems
 
 
+def valid_rect(rect):
+    return (
+        isinstance(rect, list)
+        and len(rect) == 4
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in rect)
+        and rect[0] >= 0
+        and rect[1] >= 0
+        and rect[2] >= 1
+        and rect[3] >= 1
+    )
+
+
+def bounded(entry):
+    """Whether the explanation carries a well-formed bound."""
+    regions, pixels = entry.get("regions"), entry.get("pixels")
+    return (
+        isinstance(regions, list)
+        and bool(regions)
+        and all(valid_rect(r) for r in regions)
+        and isinstance(pixels, int)
+        and not isinstance(pixels, bool)
+        and pixels >= 1
+    )
+
+
 def check_explanations(explanations):
     """The explanations by case, and what is wrong with their form."""
     by_case, problems = {}, []
@@ -150,7 +188,40 @@ def check_explanations(explanations):
             problems.append(f"{case}: the explanation has no cause")
         if not isinstance(issue, int) or isinstance(issue, bool) or issue < 1:
             problems.append(f"{case}: the explanation names no issue (a number from 1)")
+        if ("regions" in entry or "pixels" in entry) and not bounded(entry):
+            problems.append(
+                f"{case}: a bound takes regions, rectangles [x, y, width, height] from 1 px, and pixels, a number from 1"
+            )
+        elif issue in BOUNDED_ISSUES and not bounded(entry):
+            problems.append(f"{case}: an explanation of #{issue} bounds its difference with regions and pixels")
+    problems += [
+        f"{case}: bound every explanation of the case or none"
+        for case, entries in by_case.items()
+        if len({bounded(e) for e in entries}) > 1
+    ]
     return by_case, problems
+
+
+def check_bounds(r, entries):
+    """What is wrong with a differing case against the bounds of its explanations."""
+    if not all(bounded(e) for e in entries):
+        return []
+    if r.bounds is None:
+        return [f"{r.case}: its explanations are bounded, and nothing measured its pixels against them"]
+    outside, box, inside = r.bounds
+    found = []
+    # Outside its regions a bounded case keeps the tolerance an unbounded one has, compare.py's.
+    if outside > r.allowed:
+        found.append(
+            f"{r.case}: {outside} pixel(s) differ outside every region of its explanations (tolerance {r.allowed}), within {box}"
+        )
+    for e, n in zip(entries, inside):
+        named = f'"{e.get("cause")}" (#{e.get("issue")})'
+        if n == 0:
+            found.append(f"{r.case}: explained, but nothing differs in the regions of {named}; remove the entry")
+        elif n > e["pixels"]:
+            found.append(f"{r.case}: {n} pixel(s) differ in the regions of {named}, over its {e['pixels']}")
+    return found
 
 
 def report(results, explanations):
@@ -168,6 +239,7 @@ def report(results, explanations):
                 differing += 1
                 if r.case in by_case:
                     explained += 1
+                    problems += check_bounds(r, by_case[r.case])
                     note = "; ".join(
                         f"{e.get('cause', '')} (#{e.get('issue', '?')})" for e in by_case[r.case]
                     )
@@ -207,7 +279,43 @@ def report(results, explanations):
     return "\n".join(lines) + "\n", problems
 
 
-def measure(out, wanted, since):
+def magick(*args):
+    run = subprocess.run(["magick", *map(str, args)], capture_output=True, text=True, check=False)
+    if run.returncode != 0:
+        raise RuntimeError(run.stderr.strip())
+    return run.stdout
+
+
+def blacked(rects):
+    """The ImageMagick operations that fill `rects` with black."""
+    ops = ["-fill", "black"]
+    for x, y, w, h in rects:
+        ops += ["-draw", f"rectangle {x},{y} {x + w - 1},{y + h - 1}"]
+    return ops
+
+
+def white(mask, *ops):
+    """The white pixels of `mask` after the operations `ops`, counted as compare.py counts them."""
+    # -draw adds an alpha channel, which fx:mean would average in.
+    return compare.parse_count(magick(mask, *ops, "-alpha", "off", "-format", "%[fx:round(mean*w*h)]", "info:"))
+
+
+def measure_bounds(mask, entries):
+    """Result.bounds of the difference mask `mask` against the bounded explanations `entries`."""
+    every = [rect for e in entries for rect in e["regions"]]
+    outside, box = white(mask, *blacked(every)), ""
+    if outside:
+        # A black border keeps a difference on the frame's edge from being taken for background.
+        found = magick(mask, *blacked(every), "-alpha", "off", "-bordercolor", "black", "-border", "1", "-format", "%@", "info:")
+        w, h, x, y = map(int, re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", found.strip()).groups())
+        box = f"{w}x{h}+{x - 1}+{y - 1}"
+    total = white(mask)
+    return outside, box, tuple(total - white(mask, *blacked(e["regions"])) for e in entries)
+
+
+def measure(out, wanted, since, by_case=None):
+    """The results of the cases of `wanted`, measuring the bounds of the explanations of
+    `by_case` (check_explanations) that are bounded."""
     results = []
     for surface, tag in expected(wanted):
         golden = GOLDEN / surface / f"{tag}.png"
@@ -215,11 +323,15 @@ def measure(out, wanted, since):
             sys.exit(f"golden_report.py: no golden image {golden}")
         actual = out / f"{tag}.png"
         allowed = compare.tolerance(golden.parent, tag)
-        count = None
+        count = bounds = None
+        entries = (by_case or {}).get(tag, [])
         # An image older than the run is a capture of an earlier one.
         if actual.exists() and actual.stat().st_mtime >= since:
             try:
-                count = compare.differing_pixels(golden, actual, out / f"{tag}-diff.png")
+                diff = out / f"{tag}-diff.png"
+                count = compare.differing_pixels(golden, actual, diff)
+                if entries and all(bounded(e) for e in entries):
+                    bounds = measure_bounds(diff, entries)
             except RuntimeError as error:
                 print(f"golden_report.py: {tag}: {error}", file=sys.stderr)
         log = out / f"{tag}-compositor.log"
@@ -229,7 +341,7 @@ def measure(out, wanted, since):
             and log.stat().st_mtime >= since
             and CLOSED in log.read_text(encoding="utf-8", errors="replace")
         )
-        results.append(Result(surface, tag, count, allowed, closed))
+        results.append(Result(surface, tag, count, allowed, closed, bounds))
     return results
 
 
@@ -253,7 +365,7 @@ def main(argv):
         print(f"golden_report.py: not a surface of the report: {' '.join(unknown)}", file=sys.stderr)
         return 2
     explanations = tomllib.loads(args.explanations.read_text(encoding="utf-8")).get("difference", [])
-    results = measure(args.out, wanted, args.since)
+    results = measure(args.out, wanted, args.since, check_explanations(explanations)[0])
     if args.surface:
         # A run of some surfaces judges only the explanations of its own cases.
         ran = {r.case for r in results}

@@ -136,9 +136,8 @@ fn main() -> ExitCode {
             pairing_views,
         ));
         let (state, commands) = audio::spawn(&handle);
-        // The secret agent stays the bar's: the overlay never sends `RegisterAgent`, so no
-        // password prompt reaches the dropped receiver.
-        let (network, network_commands, _) = network::spawn(&handle, Buses::new(handle.clone()));
+        // The model registers no secret agent: Wi-Fi passwords are athanor-polkit-agent's (LP12).
+        let (network, network_commands) = network::spawn(&handle, Buses::new(handle.clone()));
         let (media, media_commands) = media::spawn(&handle, Buses::new(handle.clone()));
         let lights = battery::spawn(
             &handle,

@@ -21,6 +21,7 @@ pub mod accessibility;
 pub mod appearance;
 pub mod datetime;
 pub mod desktop;
+pub mod displays;
 pub mod keyboard;
 pub mod mouse;
 pub mod power;
@@ -274,6 +275,10 @@ pub const PAGES: &[PageDef] = &[
         new: power::new,
     },
     PageDef {
+        id: "displays",
+        new: displays::new,
+    },
+    PageDef {
         id: "region",
         new: region::new,
     },
@@ -317,7 +322,6 @@ pub(crate) mod test_harness {
             let (bluetooth_tx, _) = mpsc::unbounded_channel();
             let (_media, media_rx) = watch::channel(Default::default());
             let (media_tx, _) = mpsc::unbounded_channel();
-            let (_prompts, prompts_rx) = mpsc::channel(1);
             Models {
                 services: Services {
                     battery: (battery_rx, battery_tx),
@@ -326,7 +330,6 @@ pub(crate) mod test_harness {
                     audio: (audio_rx, audio_tx),
                     media: (media_rx, media_tx),
                     backlight_root: std::path::PathBuf::from("/nonexistent"),
-                    password_prompts: Rc::new(RefCell::new(Some(prompts_rx))),
                 },
                 audio,
                 audio_commands,

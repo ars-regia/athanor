@@ -3314,6 +3314,11 @@ UPSTREAM = {"/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.
 PACKAGES_JSON = "forge/config/packages.json"
 # Settings keeps the main socket for this client's sake, and no longer than it stays upstream.
 SETTINGS_CLIENT = "/usr/bin/cosmic-randr"
+# Settings' line (doc_settings.md SE6): the unit its bus activation names, since Settings runs in
+# no other (SE4), and the output manager alone (#1610, D6).
+SETTINGS = "/usr/bin/athanor-settings"
+SETTINGS_ACTIVATION = "forge/specs/athanor-settings/athanor-settings-1.0.0/data/os.athanor.Settings1.service"
+SETTINGS_GRANTS = ["zwlr_output_manager_v1"]
 # The compositor serves those globals and the layers, and enforces the list: no client to check.
 # Its installed path and its bin target both, so that another binary installed there is checked.
 SERVER = ("athanor-sulphur", "/usr/bin/athanor-sulphur")
@@ -3376,6 +3381,9 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
              "system/athanor-sulphur-client/src/windows.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_windows\b|::\s*watch_windows\b(?!\s*::)")),
+             "system/athanor-sulphur-client/src/outputs.rs":
+             ("system/athanor-sulphur-client",
+              re.compile(r"\bOutputs\s*::\s*connect(?:_to)?\b(?!\s*::)")),
              "system/athanor-sulphur-client/src/workspaces.rs":
              ("system/athanor-sulphur-client",
               (re.compile(r"\bClient\b"), re.compile(r"::\s*connect(?:_wayland)?\b(?!\s*::)")))}
@@ -3383,7 +3391,8 @@ CLIENT_CRATE = "system/athanor-sulphur-client"
 # Where athanor-sulphur-client names the privileged globals it binds at connect, at the
 # first capture, at the first capture of the outputs, at the first window action, at the first watch of the keyboard group, at the
 # first watch of the touchpad switch, at the first watch of the accessibility state, at the first watch of the tiling, at the first
-# control of the workspaces and at the first watch of the windows. Each names at least one, or the check no longer sees what the client binds.
+# control of the workspaces, at the first watch of the windows and at the connection of the output manager. Each names at least one, or
+# the check no longer sees what the client binds.
 CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/capture.rs": "at the first capture",
                 "system/athanor-sulphur-client/src/capture/outputs.rs":
@@ -3400,7 +3409,9 @@ CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/workspace_controls.rs":
                 "at the first control of the workspaces",
                 "system/athanor-sulphur-client/src/windows.rs":
-                "at the first watch of the windows"}
+                "at the first watch of the windows",
+                "system/athanor-sulphur-client/src/outputs.rs":
+                "at the connection of the output manager"}
 # The classes of data/globals, as the compositor's fixture reads them (`classified`).
 CLASSES = ("standard", "unconfined", "layer-gated", "privileged")
 
@@ -3803,6 +3814,17 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
     if SETTINGS_CLIENT not in upstream and launch.is_file() and "fn keeps_main_socket" in read(launch):
         problems.append(f"{launch.relative_to(root)}: keeps_main_socket outlives {SETTINGS_CLIENT}: "
                         "remove it (doc_settings.md SE23)")
+    if SETTINGS in lines:
+        # Without the activation file no unit is named, and the line fails: never a silent pass.
+        activation = root / SETTINGS_ACTIVATION
+        activated = re.findall(r"^SystemdService=(\S+)$", read(activation), re.M) if activation.is_file() else []
+        for line in lines[SETTINGS]:
+            if [line[0]] != activated:
+                problems.append(f"{ALLOW_LIST}: the line of {SETTINGS} is for {line[0]} and {SETTINGS_ACTIVATION} "
+                                f"starts {activated or 'no unit'}: the grant would match no Settings (#1610, D6)")
+            if line[1:] != SETTINGS_GRANTS:
+                problems.append(f"{ALLOW_LIST}: the line of {SETTINGS} grants {' '.join(line[1:]) or 'nothing'}, "
+                                f"not {' '.join(SETTINGS_GRANTS)} alone (doc_settings.md SE6)")
     for executable, unit in sorted(upstream.items()):
         if executable not in lines:
             problems.append(f"{executable} is upstream and has no line in {ALLOW_LIST}: "

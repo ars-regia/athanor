@@ -1,19 +1,25 @@
 //! Wallpaper (doc_settings.md SE13): the hearth and the images of `/usr/share/backgrounds` in
 //! Sal's grid (SL8), one for all outputs, written to `org.athanor.desktop.background` through
 //! the table of SE7. The user's own images are not offered in 1.0 (ADR-0151, decision 4).
-//! Absent, as their writer or source does not exist (maintainer decision, 2026-12-18): the
-//! rows of `per-output`, since Settings has no list of the outputs' connectors until the
-//! output-management client of the Displays page, and the accent "from the wallpaper", whose
-//! extraction of the colour is not written (VL3, `appearance.rs`). Thumbnails are the PNGs Sal
-//! decodes; a WebP is a tile with its name alone.
+//! With "Same picture on every display" off, one row per enabled output, from the outputs the
+//! Displays page follows (`displays::Model`, D3 and D4 of #1610), writes that output's entry of
+//! `per-output`, keyed by its connector's name (`doc_session_daemons.md` SD3); an output with no
+//! entry shows `picture`, and an unplugged one keeps its entry. Absent, as its writer does not
+//! exist (maintainer decision, 2026-12-18): the accent "from the wallpaper", whose extraction of
+//! the colour is not written (VL3, `appearance.rs`). Thumbnails are the PNGs Sal decodes; a WebP
+//! is a tile with its name alone.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use athanor_controls::sal::Turn;
 use athanor_sal::{Event, Image, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::handle;
 use athanor_style::appearance::Appearance;
 
+use super::displays::{output_name, Model};
 use super::{not_saved, Bind, Bound, Ctx, Page};
 use crate::gsettings::Store;
 use crate::i18n::tr;
@@ -59,12 +65,27 @@ pub fn new() -> Box<dyn Page> {
 
 /// The page on the images of `root` and the keys of `store`.
 pub fn on(root: PathBuf, store: Store) -> Box<dyn Page> {
-    Box::new(Wallpaper {
+    Box::new(with_outputs(root, store, Model::shared()))
+}
+
+/// The page on the images of `root`, the keys of `store` and the outputs of `outputs`.
+pub fn with_outputs(root: PathBuf, store: Store, outputs: Rc<Model>) -> Wallpaper {
+    Wallpaper {
         root,
         store,
         items: None,
         bound: Bound::default(),
-    })
+        outputs,
+        rows: Vec::new(),
+        seen: 0,
+    }
+}
+
+/// A control beside the grid: the switch, or an output's row by its connector's name.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Same,
+    Output(String),
 }
 
 /// The page of SE13's Wallpaper half.
@@ -74,6 +95,10 @@ pub struct Wallpaper {
     /// The tiles, listed when the page is first drawn and again when it is left.
     items: Option<Vec<Item>>,
     bound: Bound<Pick>,
+    outputs: Rc<Model>,
+    rows: Vec<(WidgetId, Row)>,
+    /// The outputs' generation the rows were drawn from: a plugged or unplugged output draws them again.
+    seen: u64,
 }
 
 /// How a person reads a file's name: no extension, words apart, a capital.
@@ -171,6 +196,61 @@ impl Wallpaper {
         Ok(())
     }
 
+    /// Writes `same-on-all`.
+    fn write_same(&self, on: bool) -> Result<(), String> {
+        let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all")
+            .ok_or_else(|| "same-on-all is not in the table".to_owned())?;
+        self.store
+            .write(&same, on)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Writes `value` as the picture of the output on `connector`, the other outputs' entries
+    /// kept, those of outputs unplugged among them.
+    fn write_output(&self, connector: &str, value: &str) -> Result<(), String> {
+        let per_output = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .ok_or_else(|| "per-output is not in the table".to_owned())?;
+        let mut map = self
+            .store
+            .read(&per_output)
+            .map_err(|error| error.to_string())?;
+        map.insert(connector.to_owned(), value.to_owned());
+        self.store
+            .write(&per_output, map)
+            .map_err(|error| error.to_string())
+    }
+
+    /// With "the same on all" off, a row per enabled output: the tiles' pictures, the output's
+    /// own entry chosen, else `picture`.
+    fn draw_outputs(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId, current: Option<&str>) {
+        self.seen = self.outputs.generation();
+        let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all")
+            .and_then(|same| self.store.read(&same).ok())
+            .unwrap_or(true);
+        let title = tr("Same picture on every display");
+        let id = row::switch(ui, body, &title, None, same);
+        self.rows.push((id, Row::Same));
+        if same {
+            return;
+        }
+        let per_output = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .and_then(|map| self.store.read(&map).ok())
+            .unwrap_or_default();
+        let items = self.items.as_deref().unwrap_or_default();
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        let heads = self.outputs.heads();
+        for head in heads.iter().filter(|head| head.enabled) {
+            let shown = per_output.get(&head.name).map(String::as_str).or(current);
+            let at = items
+                .iter()
+                .position(|item| Some(item.value.as_str()) == shown)
+                .unwrap_or(0);
+            let title = format!("{} ({})", output_name(head), head.name);
+            let id = row::drop_down(ui, body, ctx.look, &title, None, &names, at);
+            self.rows.push((id, Row::Output(head.name.clone())));
+        }
+    }
+
     /// Whether `value` is the picture shown on every output already.
     fn is_current(&self, value: &str) -> bool {
         let picture = handle::<String>(PAGE, BACKGROUND, "picture")
@@ -184,6 +264,7 @@ impl Wallpaper {
 impl Page for Wallpaper {
     fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
         self.bound.clear_controls();
+        self.rows.clear();
         let title = ctx
             .registry
             .page(PAGE)
@@ -210,13 +291,48 @@ impl Page for Wallpaper {
                 let _unchanged = ui.select_row(tile);
             }
         }
+        self.draw_outputs(ctx, ui, body, current.as_deref());
         if let Some(error) = self.bound.error(Pick(0)) {
             let note = ui.add(body, Kind::Label(not_saved(error)));
             ctx.look.note(ui, note);
         }
     }
 
-    fn event(&mut self, ctx: &Ctx, _ui: &mut Ui, event: &Event) {
+    fn event(&mut self, ctx: &Ctx, ui: &mut Ui, event: &Event) {
+        let row = match *event {
+            Event::Toggled(id) | Event::Changed(id) => self
+                .rows
+                .iter()
+                .find(|(widget, _)| *widget == id)
+                .map(|(_, row)| (id, row.clone())),
+            _ => None,
+        };
+        if let Some((id, row)) = row {
+            let written = match row {
+                Row::Same => self.write_same(ui.is_active(id)),
+                Row::Output(connector) => {
+                    let value = ui
+                        .chosen(id)
+                        .and_then(|at| self.items.as_ref()?.get(at))
+                        .map(|item| item.value.clone());
+                    match value {
+                        Some(value) => self.write_output(&connector, &value),
+                        None => return,
+                    }
+                }
+            };
+            match written {
+                Ok(()) => {
+                    self.bound.saved();
+                }
+                Err(error) => {
+                    tracing::error!(%error, "cannot write the wallpaper");
+                    self.bound.refuse(Pick(0), error);
+                }
+            }
+            ctx.dirty.notify();
+            return;
+        }
         let Event::Selected(id) = *event else {
             return;
         };
@@ -245,6 +361,14 @@ impl Page for Wallpaper {
         }
         // Drawn again from the store, so the selection is the picture that holds.
         ctx.dirty.notify();
+    }
+
+    fn turn(&mut self, _ctx: &Ctx, _ui: &mut Ui) -> Turn {
+        if !self.rows.is_empty() && self.outputs.generation() != self.seen {
+            Turn::Rebuild
+        } else {
+            Turn::Unchanged
+        }
     }
 
     fn leave(&mut self) {
@@ -299,9 +423,9 @@ mod tests {
     #[test]
     fn a_pick_writes_the_picture_for_every_output_and_nothing_else() {
         let (root, private) = tree("wallpaper-pick");
-        let mut page = on(root.clone(), private.store());
+        let mut page = with_outputs(root.clone(), private.store(), Model::new(None));
         let mut harness = Harness::new();
-        harness.draw(page.as_mut());
+        harness.draw(&mut page);
         let labels = harness.labels();
         assert_eq!(
             labels,
@@ -309,7 +433,7 @@ mod tests {
         );
         // Per-output was once set, and the page is for one picture for all.
         let keyfile = private.dir().join("keyfile");
-        harness.select(page.as_mut(), "Flight dark");
+        harness.select(&mut page, "Flight dark");
         let text = fs::read_to_string(&keyfile).expect("the keyfile");
         let path = root.join("fedora/flight_dark.webp");
         assert!(
@@ -334,10 +458,10 @@ mod tests {
         seed.write(&picture, path.to_str().expect("UTF-8").to_owned())
             .expect("seed");
         seed.write(&same, false).expect("seed");
-        let mut page = on(root, private.store());
+        let mut page = with_outputs(root, private.store(), Model::new(None));
         let mut harness = Harness::new();
-        harness.draw(page.as_mut());
-        harness.select(page.as_mut(), "Flight dark");
+        harness.draw(&mut page);
+        harness.select(&mut page, "Flight dark");
         assert_eq!(private.store().read(&same), Ok(true));
     }
 
@@ -360,16 +484,156 @@ mod tests {
         fs::write(root.join("fedora/flight_dark.webp"), b"a picture").expect("a file");
         let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all").expect("in the table");
         private.store().write(&same, false).expect("seed");
-        let mut page = on(root, private.store());
+        let mut page = with_outputs(root, private.store(), Model::new(None));
         let mut harness = Harness::new();
-        harness.draw(page.as_mut());
-        harness.select(page.as_mut(), "Flight dark");
-        harness.draw(page.as_mut());
+        harness.draw(&mut page);
+        harness.select(&mut page, "Flight dark");
+        harness.draw(&mut page);
         let labels = harness.labels();
         assert!(
             labels.iter().any(|text| text.starts_with("Not saved: ")),
             "{labels:?}"
         );
         assert_eq!(private.store().read(&same), Ok(false), "put back");
+    }
+
+    use crate::pages::displays::Link;
+    use athanor_sulphur_client::outputs::{Configuration, Head, Mode, Outcome, Transform};
+
+    /// Outputs that never change.
+    struct Fixed(Vec<Head>);
+
+    impl Link for Fixed {
+        fn heads(&self) -> Vec<Head> {
+            self.0.clone()
+        }
+
+        fn apply(&mut self, _: &Configuration) -> Result<Outcome, String> {
+            Ok(Outcome::Failed)
+        }
+
+        fn dispatch(&mut self) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    fn head(name: &str, model: &str, enabled: bool) -> Head {
+        Head {
+            name: name.into(),
+            description: String::new(),
+            make: "DEL".into(),
+            model: model.into(),
+            serial: String::new(),
+            enabled,
+            modes: vec![Mode {
+                width: 1920,
+                height: 1080,
+                refresh: 60_000,
+                preferred: true,
+            }],
+            current: Some(0),
+            x: 0,
+            y: 0,
+            scale: 1.0,
+            transform: Transform::Normal,
+            adaptive_sync: None,
+        }
+    }
+
+    /// The page with "the same on all" off, over two enabled outputs and a disabled one, with
+    /// an entry for an output no longer plugged in.
+    fn per_output_page(name: &str) -> (Wallpaper, PathBuf, testing::Private) {
+        let (root, private) = tree(name);
+        let seed = private.store();
+        let same = handle::<bool>(PAGE, BACKGROUND, "same-on-all").expect("in the table");
+        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .expect("in the table");
+        seed.write(&same, false).expect("seed");
+        seed.write(
+            &map,
+            BTreeMap::from([("DP-9".to_owned(), HEARTH.to_owned())]),
+        )
+        .expect("seed");
+        let picture = handle::<String>(PAGE, BACKGROUND, "picture").expect("in the table");
+        let mermaid = root.join("fedora/mermaid_light.webp").display().to_string();
+        seed.write(&picture, mermaid).expect("seed");
+        let outputs = Model::new(Some(Box::new(Fixed(vec![
+            head("eDP-1", "Panel", true),
+            head("HDMI-A-1", "U2720Q", true),
+            head("DP-2", "Off", false),
+        ]))));
+        let page = with_outputs(root.clone(), private.store(), outputs);
+        (page, root, private)
+    }
+
+    #[test]
+    fn per_output_writes() {
+        let (mut page, root, private) = per_output_page("wallpaper-per-output");
+        let keyfile = private.dir().join("keyfile");
+        let before = fs::read_to_string(&keyfile).expect("the keyfile");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        let rows = harness.drop_downs();
+        assert_eq!(
+            rows,
+            ["DEL Panel (eDP-1)", "DEL U2720Q (HDMI-A-1)"],
+            "enabled outputs only"
+        );
+        harness.choose(&mut page, "DEL U2720Q (HDMI-A-1)", 1);
+        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .expect("in the table");
+        let flight = root.join("fedora/flight_dark.webp").display().to_string();
+        assert_eq!(
+            private.store().read(&map),
+            Ok(BTreeMap::from([
+                ("DP-9".to_owned(), HEARTH.to_owned()),
+                ("HDMI-A-1".to_owned(), flight),
+            ])),
+            "the other outputs' entries kept"
+        );
+        let picture = handle::<String>(PAGE, BACKGROUND, "picture").expect("in the table");
+        let mermaid = root.join("fedora/mermaid_light.webp").display().to_string();
+        assert_eq!(
+            private.store().read(&picture),
+            Ok(mermaid),
+            "picture unchanged"
+        );
+        let after = fs::read_to_string(&keyfile).expect("the keyfile");
+        let changed: Vec<&str> = after
+            .lines()
+            .filter(|line| !before.lines().any(|was| was == *line))
+            .collect();
+        assert!(
+            changed.iter().all(|line| line.starts_with("per-output")),
+            "{changed:?}"
+        );
+    }
+
+    #[test]
+    fn per_output_rules() {
+        let (mut page, _root, private) = per_output_page("wallpaper-per-output-rules");
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        // An output with no entry shows `picture`.
+        let shown = harness.ui.chosen(harness.drop_down("DEL Panel (eDP-1)"));
+        assert_eq!(shown, Some(2), "Mermaid light, the third tile");
+        // "The same on all" on: the rows go, and nothing writes per-output.
+        harness.toggle(&mut page, "Same picture on every display", true);
+        assert!(
+            harness.drop_downs().is_empty(),
+            "{:?}",
+            harness.drop_downs()
+        );
+        let map = handle::<BTreeMap<String, String>>(PAGE, BACKGROUND, "per-output")
+            .expect("in the table");
+        assert_eq!(
+            private.store().read(&map),
+            Ok(BTreeMap::from([("DP-9".to_owned(), HEARTH.to_owned())])),
+            "the unplugged output keeps its entry"
+        );
+        // A change of the outputs draws the rows again.
+        assert_eq!(harness.turn(&mut page), Turn::Unchanged);
+        let _refused = page.outputs.apply(&Configuration { heads: Vec::new() });
+        assert_eq!(harness.turn(&mut page), Turn::Rebuild);
     }
 }
