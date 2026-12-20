@@ -47,7 +47,29 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
     replace_with(path, text, None)
 }
 
+/// Creates `path` with `text` in one step, and never replaces what is at its name: the
+/// temporary is linked to `path` (`link(2)`, which fails when the name exists, a dangling
+/// symbolic link included) and then removed, and the directory synced. `Ok(false)` when
+/// something was at `path`, which is left as it was.
+pub fn create_atomically(path: &Path, text: &str) -> io::Result<bool> {
+    match place(path, text, None, true) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(err) => return Err(err),
+    }
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        sync_dir(dir)?;
+    }
+    Ok(true)
+}
+
 fn replace_with(path: &Path, text: &str, mode: Option<u32>) -> io::Result<()> {
+    place(path, text, mode, false)
+}
+
+/// Writes a new temporary beside `path` and renames it over `path`, or, with `link`, links it
+/// to `path` and removes it.
+fn place(path: &Path, text: &str, mode: Option<u32>, link: bool) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path
         .file_name()
@@ -79,7 +101,12 @@ fn replace_with(path: &Path, text: &str, mode: Option<u32>) -> io::Result<()> {
         }
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        fs::rename(&temporary, path)
+        if link {
+            fs::hard_link(&temporary, path)?;
+            fs::remove_file(&temporary)
+        } else {
+            fs::rename(&temporary, path)
+        }
     })();
     if written.is_err() {
         // The rename did not happen, and the open above succeeded: the temporary is ours
@@ -152,6 +179,26 @@ mod tests {
         assert_eq!(synced, Some((dir.clone(), true)));
         let failed = write_with(&path, "y", None, |_| Err(io::Error::other("no sync")));
         assert!(failed.is_err());
+    }
+
+    #[test]
+    fn a_creation_never_replaces_what_is_at_the_name_and_leaves_no_temporary() {
+        let dir = scratch("create");
+        let path = dir.join("state");
+        assert!(create_atomically(&path, "first").expect("creates"));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "first");
+        assert!(!create_atomically(&path, "second").expect("kept"));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "first");
+        let dangling = dir.join("dangling");
+        std::os::unix::fs::symlink(dir.join("absent"), &dangling).expect("link");
+        assert!(!create_atomically(&dangling, "x").expect("a link is kept"));
+        assert!(!dir.join("absent").exists(), "the link is not followed");
+        let mut names: Vec<_> = fs::read_dir(&dir)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["dangling", "state"]);
     }
 
     #[test]
