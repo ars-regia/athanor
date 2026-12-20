@@ -42,6 +42,9 @@ fn a_frame_of_4096_bytes_is_sent_whole() {
     });
     let request = answer_of_frame(BOUND);
     let sent = send_request(&mut greeter, &request);
+    // Closed before the join: a send that failed leaves the peer at the end of the stream, so the
+    // test fails at once instead of waiting on a frame that never comes.
+    drop(greeter);
     let frame = peer.join().expect("the peer");
     assert!(matches!(sent, Ok(Response::Success)), "{sent:?}");
     assert_eq!(frame.len(), BOUND);
