@@ -721,7 +721,9 @@ purpose = "The applications row the bar and dock share: favourites, running wind
 path = "system/athanor-bus-api"
 kind = "crate"
 area = "security"
-status = "missing"
+status = "specified"
+spec = "doc_bus_api.md"
+item = "BA1"
 purpose = "The polkit subject check every system service uses"
 
 [[component]]
