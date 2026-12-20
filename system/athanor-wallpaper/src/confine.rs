@@ -27,7 +27,7 @@ use athanor_unit::sandbox;
 /// configuration and data directories lie beneath the home, and those of the data directories
 /// beneath `/usr`, so only a directory set outside them adds a tree.
 pub fn reads(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
-    let env = sandbox::Env::from_vars(var);
+    let env = dirs::Env::from_vars(var);
     let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
     read.extend(env.home);
     read.extend(env.config);

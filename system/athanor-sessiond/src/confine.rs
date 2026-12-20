@@ -18,7 +18,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use athanor_unit::dirs::{private_dir, Checked};
+use athanor_unit::dirs::{self, private_dir, Checked};
 use athanor_unit::sandbox;
 
 /// What the daemon reads and the directories it writes, held open as `private_dir` checked
@@ -37,7 +37,7 @@ pub fn daemon(
     schemas: Option<&Path>,
 ) -> Result<Grants, Box<dyn Error>> {
     // Its schema and data directories are not read: the environment never widens the grants.
-    let env = sandbox::Env::from_vars(var);
+    let env = dirs::Env::from_vars(var);
     let runtime = env
         .runtime
         .ok_or("XDG_RUNTIME_DIR is not an absolute path")?;

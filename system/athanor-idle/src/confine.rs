@@ -58,10 +58,10 @@ impl Grants {
         power_page: Option<&Path>,
         var: impl Fn(&str) -> Option<OsString>,
     ) -> Grants {
-        let env = sandbox::Env::from_vars(var);
-        let mut read = sandbox::reads(&env.config, &["dconf"]);
+        let env = dirs::Env::from_vars(var);
+        let mut read = dirs::reads(&env.config, &["dconf"]);
         read.extend(env.schema_dirs.iter().cloned());
-        read.extend(sandbox::reads(env.data_trees(), &["glib-2.0/schemas"]));
+        read.extend(dirs::reads(env.data_trees(), &["glib-2.0/schemas"]));
         // `<config>/cosmic/com.system76.CosmicIdle/v1`, or the nearest of its two parents.
         if let Some(store) = power_page {
             read.extend(
@@ -73,7 +73,7 @@ impl Grants {
             );
         }
         Grants {
-            read: sandbox::beside_system(read),
+            read: dirs::beside_system(read),
             write,
         }
     }

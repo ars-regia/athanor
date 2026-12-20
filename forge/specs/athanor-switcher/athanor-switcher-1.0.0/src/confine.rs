@@ -47,15 +47,15 @@ impl Grants {
     /// `GSETTINGS_SCHEMA_DIR`: the switcher reads its appearance from dconf's database through
     /// `athanor_style::dconf`, never through a GSettings schema.
     pub fn new(write: Vec<Checked>, var: impl Fn(&str) -> Option<OsString>) -> Grants {
-        let env = sandbox::Env::from_vars(var);
-        let mut read = sandbox::reads(&env.config, &["dconf", "fontconfig"]);
-        read.extend(sandbox::reads(&env.home, &[".fonts", ".icons"]));
-        read.extend(sandbox::reads(
+        let env = dirs::Env::from_vars(var);
+        let mut read = dirs::reads(&env.config, &["dconf", "fontconfig"]);
+        read.extend(dirs::reads(&env.home, &[".fonts", ".icons"]));
+        read.extend(dirs::reads(
             env.data_trees(),
             &["applications", "fonts", "icons", "glib-2.0/schemas"],
         ));
         Grants {
-            read: sandbox::beside_system(read),
+            read: dirs::beside_system(read),
             write,
         }
     }
