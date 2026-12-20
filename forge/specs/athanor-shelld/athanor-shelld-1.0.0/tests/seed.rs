@@ -1,10 +1,11 @@
 //! LN9's seed of `keyboard.toml` (ADR-0150 point 6): it waits for the import's record, seeds only
-//! when the record lists the keyboard as `absent` or `refused`, keeps a file that is there, and
-//! follows the store's directory from its nearest existing ancestor. localed is read from a fake
-//! on a private bus.
+//! when the record lists the keyboard as `absent` or `refused`, keeps a file that is there, tries
+//! a localed that does not answer a bounded number of times, and follows the store's root from
+//! its nearest existing ancestor. localed is read from a fake on a private bus.
 
 mod common;
 
+use std::cell::Cell;
 use std::fs;
 use std::future::{ready, Ready};
 use std::path::{Path, PathBuf};
@@ -22,59 +23,64 @@ fn record(store_dir: &Path, keyboard: &str) {
     fs::rename(&swap, store_dir.join("import.toml")).expect("rename");
 }
 
-/// A new, empty directory for one test, and its keyboard's directory, not made.
+/// A new, empty directory for one test, and the store's root beneath it, not made.
 fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let root =
         std::env::temp_dir().join(format!("athanor-shelld-seed-{name}-{}", std::process::id()));
     // A test's directory of an earlier run, if any.
     let _gone = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("scratch");
-    let keyboard_dir = root.join("store").join(keyboard::DIR);
-    (root, keyboard_dir)
+    let store_dir = root.join("store");
+    (root, store_dir)
 }
 
-/// A localed that names `layout`, with no variant.
-fn localed(layout: &str) -> impl FnOnce() -> Ready<Option<System>> {
-    let system = System {
+/// The system's keyboard: `layout`, with no variant.
+fn system(layout: &str) -> System {
+    System {
         layout: layout.to_owned(),
         model: "pc105".to_owned(),
         ..System::default()
-    };
-    move || ready(Some(system))
+    }
 }
 
-fn file(keyboard_dir: &Path) -> PathBuf {
-    keyboard_dir.join(keyboard::FILE)
+/// A localed that names `layout`.
+fn localed(layout: &str) -> impl FnMut() -> Ready<Result<System, String>> {
+    let system = system(layout);
+    move || ready(Ok(system.clone()))
 }
 
-async fn follow(keyboard_dir: &Path, layout: &str) -> Seeded {
+fn file(store_dir: &Path) -> PathBuf {
+    store_dir.join(keyboard::DIR).join(keyboard::FILE)
+}
+
+async fn follow(store_dir: &Path, layout: &str) -> Seeded {
     let seeded = tokio::time::timeout(
         Duration::from_secs(5),
-        seed::follow(keyboard_dir, localed(layout)),
+        seed::follow(store_dir, localed(layout), Duration::ZERO),
     );
     seeded.await.expect("within the bound").expect("seed")
 }
 
 #[tokio::test]
 async fn seed_without_a_record_writes_nothing_and_keeps_following() {
-    let (root, keyboard_dir) = scratch("no-record");
-    fs::create_dir_all(&keyboard_dir).expect("store");
+    let (root, store_dir) = scratch("no-record");
+    fs::create_dir_all(&store_dir).expect("store");
     let waited = tokio::time::timeout(
         Duration::from_millis(300),
-        seed::follow(&keyboard_dir, localed("it")),
+        seed::follow(&store_dir, localed("it"), Duration::ZERO),
     );
     assert!(waited.await.is_err(), "still following");
-    assert!(!file(&keyboard_dir).exists());
+    assert!(!file(&store_dir).exists());
     fs::remove_dir_all(root).expect("cleanup");
 }
 
 #[tokio::test]
 async fn seed_with_the_keyboard_absent_creates_the_file_from_localed() {
-    let (root, keyboard_dir) = scratch("absent");
-    fs::create_dir_all(root.join("store")).expect("store");
-    record(&root.join("store"), "absent");
-    assert_eq!(follow(&keyboard_dir, "it,us").await, Seeded::Written);
-    let text = fs::read_to_string(file(&keyboard_dir)).expect("keyboard.toml");
+    let (root, store_dir) = scratch("absent");
+    fs::create_dir_all(&store_dir).expect("store");
+    record(&store_dir, "absent");
+    assert_eq!(follow(&store_dir, "it,us").await, Seeded::Written);
+    let text = fs::read_to_string(file(&store_dir)).expect("keyboard.toml");
     assert!(text.contains("layout = \"it,us\""), "{text}");
     assert!(text.contains("model = \"pc105\""), "{text}");
     fs::remove_dir_all(root).expect("cleanup");
@@ -82,16 +88,13 @@ async fn seed_with_the_keyboard_absent_creates_the_file_from_localed() {
 
 #[tokio::test]
 async fn seed_with_the_keyboard_refused_creates_the_file_once() {
-    let (root, keyboard_dir) = scratch("refused");
-    fs::create_dir_all(root.join("store")).expect("store");
-    record(&root.join("store"), "refused");
-    assert_eq!(follow(&keyboard_dir, "de").await, Seeded::Written);
-    let written = fs::read(file(&keyboard_dir)).expect("keyboard.toml");
-    assert_eq!(follow(&keyboard_dir, "fr").await, Seeded::Kept);
-    assert_eq!(
-        fs::read(file(&keyboard_dir)).expect("keyboard.toml"),
-        written
-    );
+    let (root, store_dir) = scratch("refused");
+    fs::create_dir_all(&store_dir).expect("store");
+    record(&store_dir, "refused");
+    assert_eq!(follow(&store_dir, "de").await, Seeded::Written);
+    let written = fs::read(file(&store_dir)).expect("keyboard.toml");
+    assert_eq!(follow(&store_dir, "fr").await, Seeded::Kept);
+    assert_eq!(fs::read(file(&store_dir)).expect("keyboard.toml"), written);
     fs::remove_dir_all(root).expect("cleanup");
 }
 
@@ -100,67 +103,99 @@ async fn seed_with_the_keyboard_refused_creates_the_file_once() {
 #[tokio::test]
 async fn seed_with_the_keyboard_imported_or_kept_writes_nothing() {
     for outcome in ["imported", "kept"] {
-        let (root, keyboard_dir) = scratch(outcome);
-        fs::create_dir_all(root.join("store")).expect("store");
-        record(&root.join("store"), outcome);
-        let seeded = seed::follow(&keyboard_dir, || ready(None))
+        let (root, store_dir) = scratch(outcome);
+        fs::create_dir_all(&store_dir).expect("store");
+        record(&store_dir, outcome);
+        let silent = || ready(Err::<System, _>("no localed".to_owned()));
+        let seeded = seed::follow(&store_dir, silent, Duration::ZERO)
             .await
             .expect("seed");
         assert_eq!(seeded, Seeded::Imported, "{outcome}");
-        assert!(!file(&keyboard_dir).exists(), "{outcome}");
+        assert!(!file(&store_dir).exists(), "{outcome}");
         fs::remove_dir_all(root).expect("cleanup");
     }
 }
 
 #[tokio::test]
 async fn seed_keeps_a_file_already_present() {
-    let (root, keyboard_dir) = scratch("present");
-    fs::create_dir_all(&keyboard_dir).expect("store");
-    fs::write(file(&keyboard_dir), "schema = 1\nlayout = \"es\"\n").expect("a user's file");
-    record(&root.join("store"), "absent");
-    assert_eq!(follow(&keyboard_dir, "it").await, Seeded::Kept);
-    let kept = fs::read_to_string(file(&keyboard_dir)).expect("keyboard.toml");
+    let (root, store_dir) = scratch("present");
+    fs::create_dir_all(store_dir.join(keyboard::DIR)).expect("store");
+    fs::write(file(&store_dir), "schema = 1\nlayout = \"es\"\n").expect("a user's file");
+    record(&store_dir, "absent");
+    assert_eq!(follow(&store_dir, "it").await, Seeded::Kept);
+    let kept = fs::read_to_string(file(&store_dir)).expect("keyboard.toml");
     assert_eq!(kept, "schema = 1\nlayout = \"es\"\n");
     fs::remove_dir_all(root).expect("cleanup");
 }
 
 #[tokio::test]
 async fn seed_with_no_layout_from_localed_writes_nothing() {
-    let (root, keyboard_dir) = scratch("no-layout");
-    fs::create_dir_all(root.join("store")).expect("store");
-    record(&root.join("store"), "absent");
-    assert_eq!(follow(&keyboard_dir, "").await, Seeded::NoSystem);
-    assert!(!file(&keyboard_dir).exists());
+    let (root, store_dir) = scratch("no-layout");
+    fs::create_dir_all(&store_dir).expect("store");
+    record(&store_dir, "absent");
+    assert_eq!(follow(&store_dir, "").await, Seeded::NoSystem);
+    assert!(!file(&store_dir).exists());
     fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// A localed that does not answer is asked again, up to `ATTEMPTS` times: one that answers at
+/// the last attempt is seeded, one that never answers is given up on with nothing written.
+#[tokio::test]
+async fn seed_asks_localed_again_a_bounded_number_of_times() {
+    for answers_at in [seed::ATTEMPTS, seed::ATTEMPTS + 1] {
+        let (root, store_dir) = scratch(&format!("retry-{answers_at}"));
+        fs::create_dir_all(&store_dir).expect("store");
+        record(&store_dir, "absent");
+        let asked = Cell::new(0);
+        let flaky = || {
+            asked.set(asked.get() + 1);
+            ready(if asked.get() < answers_at {
+                Err("localed did not answer in time".to_owned())
+            } else {
+                Ok(system("it"))
+            })
+        };
+        let seeded = seed::follow(&store_dir, flaky, Duration::from_millis(10))
+            .await
+            .expect("seed");
+        assert_eq!(asked.get(), seed::ATTEMPTS, "answers at {answers_at}");
+        if answers_at == seed::ATTEMPTS {
+            assert_eq!(seeded, Seeded::Written);
+            assert!(file(&store_dir).is_file());
+        } else {
+            assert_eq!(seeded, Seeded::NoSystem);
+            assert!(!file(&store_dir).exists());
+        }
+        fs::remove_dir_all(root).expect("cleanup");
+    }
 }
 
 /// shelld before the import: the record written after the watch is seen.
 #[tokio::test]
 async fn seed_waits_for_a_record_written_after_it_starts() {
-    let (root, keyboard_dir) = scratch("later");
-    fs::create_dir_all(&keyboard_dir).expect("store");
+    let (root, store_dir) = scratch("later");
+    fs::create_dir_all(&store_dir).expect("store");
     let following = tokio::spawn({
-        let keyboard_dir = keyboard_dir.clone();
-        async move { follow(&keyboard_dir, "it").await }
+        let store_dir = store_dir.clone();
+        async move { follow(&store_dir, "it").await }
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!following.is_finished(), "waiting for the record");
-    record(&root.join("store"), "absent");
+    record(&store_dir, "absent");
     assert_eq!(following.await.expect("task"), Seeded::Written);
-    assert!(file(&keyboard_dir).is_file());
+    assert!(file(&store_dir).is_file());
     fs::remove_dir_all(root).expect("cleanup");
 }
 
-/// The store's directory absent at start: the watch starts on the nearest ancestor and moves
-/// down as each level appears.
+/// The store's root absent at start: the watch starts on the nearest ancestor and moves down as
+/// each level appears.
 #[tokio::test]
 async fn seed_moves_its_watch_down_as_the_directories_appear() {
-    let (root, keyboard_dir) = scratch("down");
+    let (root, _) = scratch("down");
     let store_dir = root.join("config/store");
-    let keyboard_dir = store_dir.join(keyboard_dir.file_name().expect("name"));
     let following = tokio::spawn({
-        let keyboard_dir = keyboard_dir.clone();
-        async move { follow(&keyboard_dir, "it").await }
+        let store_dir = store_dir.clone();
+        async move { follow(&store_dir, "it").await }
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
     fs::create_dir(root.join("config")).expect("config");
@@ -170,7 +205,7 @@ async fn seed_moves_its_watch_down_as_the_directories_appear() {
     assert!(!following.is_finished(), "waiting for the record");
     record(&store_dir, "refused");
     assert_eq!(following.await.expect("task"), Seeded::Written);
-    assert!(file(&keyboard_dir).is_file());
+    assert!(file(&store_dir).is_file());
     fs::remove_dir_all(root).expect("cleanup");
 }
 
@@ -200,9 +235,8 @@ impl Locale1 {
 #[tokio::test]
 async fn seed_reads_localed_s_keyboard_and_nothing_without_it() {
     let bus = Bus::start("seed-localed");
-    assert_eq!(
-        seed::localed(Some(bus.address.clone())).await,
-        None,
+    assert!(
+        seed::localed(Some(bus.address.clone())).await.is_err(),
         "no localed"
     );
     let _localed = bus
@@ -215,7 +249,7 @@ async fn seed_reads_localed_s_keyboard_and_nothing_without_it() {
     let read = seed::localed(Some(bus.address.clone())).await;
     assert_eq!(
         read,
-        Some(System {
+        Ok(System {
             layout: "it,us".into(),
             variant: ",intl".into(),
             model: "pc105".into(),

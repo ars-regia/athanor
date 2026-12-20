@@ -1,13 +1,14 @@
 //! LN9's seed of `keyboard.toml` from systemd-localed (`doc_languages.md` LN9; ADR-0150 point 6).
 //!
-//! The seed waits for the import's record. It watches the store's directory, or while that is
-//! absent its nearest existing ancestor, moving down as each level appears, and reads the
-//! record after each change, so a record written between the watch and the read is not missed.
-//! Once the record lists the keyboard as `absent` or `refused`, it reads the system's keyboard
-//! from localed and creates `keyboard.toml` through `athanor_sulphur_client::keyboard::seed`,
-//! which checks the file's absence under the store's lock. Once the record lists another
-//! outcome, or the file is made or found, it stops. With no record it follows until the daemon
-//! stops: the import failed, and the next session imports.
+//! The seed waits for the import's record. It watches the store's root, or while that is absent
+//! its nearest existing ancestor, moving down as each level appears, and reads the record after
+//! each change, so a record written between the watch and the read is not missed. Once the
+//! record lists the keyboard as `absent` or `refused`, it reads the system's keyboard from
+//! localed and creates `keyboard.toml` through `athanor_sulphur_client::keyboard::seed`, which
+//! never replaces a file at its name. A localed that does not answer, or a store's lock held
+//! elsewhere, is tried [`ATTEMPTS`] times, then the seed gives up for the session with one
+//! warning. Once the record lists another outcome, or the file is made or found, it stops. With
+//! no record it follows until the daemon stops: the import failed, and the next session imports.
 //!
 //! ADR-0150 point 5 names a `gio::FileMonitor` for the follow; the daemon runs no GLib loop, so
 //! the watch is inotify on the runtime's reactor, as the rules' is ([`crate::rules::Watch`]).
@@ -15,9 +16,10 @@
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use athanor_sulphur_client::keyboard::{self, System};
-use athanor_sulphur_client::{import, store::Store};
+use athanor_sulphur_client::{import, store};
 use nix::errno::Errno;
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
 use zbus::proxy::CacheProperties;
@@ -30,6 +32,12 @@ const FAMILY: &str = "keyboard";
 
 /// localed's name, which is also its interface's.
 const LOCALE1: &str = "org.freedesktop.locale1";
+
+/// How many times the seed asks localed and takes the store's lock before it gives up.
+pub const ATTEMPTS: u32 = 3;
+
+/// Between two attempts.
+pub const RETRY: Duration = Duration::from_secs(3);
 
 /// What a watched directory reports: a level or the record made, moved in or written, and the
 /// directory itself removed or moved away. Removing it also sends `IN_IGNORED`.
@@ -54,14 +62,16 @@ pub enum Seeded {
     Kept,
     /// The record lists the keyboard as imported or kept: there is nothing to seed.
     Imported,
-    /// localed was not read, or names no layout: nothing is written.
+    /// localed was not read, or names no layout, or the store's lock stayed held: nothing is
+    /// written.
     NoSystem,
 }
 
-/// The seed into `keyboard_dir`, the keyboard's directory of the store, reading localed on the
-/// system bus at `system_address`, or the system's own; its end logged.
-pub async fn run(keyboard_dir: PathBuf, system_address: Option<String>) {
-    match follow(&keyboard_dir, || localed(system_address)).await {
+/// The seed into the keyboard's directory of the store at `root`, reading localed on the system
+/// bus at `system_address`, or the system's own; its end logged.
+pub async fn run(root: PathBuf, system_address: Option<String>) {
+    let ask = || localed(system_address.clone());
+    match follow(&root, ask, RETRY).await {
         Ok(Seeded::Written) => tracing::info!("keyboard.toml seeded from localed (LN9)"),
         Ok(Seeded::Kept) => tracing::info!("keyboard.toml was there and is kept: nothing seeded"),
         Ok(Seeded::Imported) => {
@@ -75,30 +85,26 @@ pub async fn run(keyboard_dir: PathBuf, system_address: Option<String>) {
     }
 }
 
-/// Waits for the record of the store that holds `keyboard_dir`, then seeds `keyboard.toml` in
-/// it from `system` when the record lists the keyboard as `absent` or `refused` (module docs).
-/// `system` is asked at most once, and only then.
+/// Waits for the record of the store at `root`, then seeds `keyboard.toml` in its keyboard's
+/// directory from `system` when the record lists the keyboard as `absent` or `refused` (module
+/// docs). `system` is asked only then, at most [`ATTEMPTS`] times, `retry` apart.
 ///
 /// # Errors
 ///
 /// When inotify cannot be set up or read, a directory cannot be watched, or the seed's write
-/// fails.
-pub async fn follow<F, Fut>(keyboard_dir: &Path, system: F) -> io::Result<Seeded>
+/// fails other than on a lock held elsewhere.
+pub async fn follow<F, Fut>(root: &Path, system: F, retry: Duration) -> io::Result<Seeded>
 where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Option<System>>,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<System, String>>,
 {
-    let store_dir = keyboard_dir
-        .parent()
-        .ok_or_else(|| io::Error::other("the keyboard's directory has no parent"))?;
-    let record = Store::at(store_dir.to_owned());
     let inotify = fd::register(Inotify::init(
         InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC,
     )?)?;
     let mut watched: Option<(WatchDescriptor, PathBuf)> = None;
     let mut warned = false;
     loop {
-        let nearest = nearest(store_dir);
+        let nearest = nearest(root);
         if watched.as_ref().map(|(_, at)| at.as_path()) != Some(nearest) {
             if let Some((old, _)) = watched.take() {
                 forget(&inotify, old);
@@ -112,9 +118,9 @@ where
             // A level made before the watch was set is found by looking again.
             continue;
         }
-        if nearest == store_dir {
-            match import::recorded(&record, FAMILY) {
-                Ok(Some("absent" | "refused")) => return create(keyboard_dir, system).await,
+        if nearest == root {
+            match recorded(root).await? {
+                Ok(Some("absent" | "refused")) => return create(root, system, retry).await,
                 Ok(Some(_)) => return Ok(Seeded::Imported),
                 Ok(None) => {}
                 Err(err) if !warned => {
@@ -147,6 +153,14 @@ where
     }
 }
 
+/// The keyboard's outcome in the record of the store at `root`, read off the runtime's thread.
+async fn recorded(root: &Path) -> io::Result<Result<Option<&'static str>, store::Error>> {
+    let record = store::Store::at(root.to_owned());
+    tokio::task::spawn_blocking(move || import::recorded(&record, FAMILY))
+        .await
+        .map_err(io::Error::other)
+}
+
 /// The nearest of `dir` and its ancestors that is a directory; `/` at worst.
 fn nearest(dir: &Path) -> &Path {
     dir.ancestors()
@@ -162,32 +176,55 @@ fn forget(inotify: &tokio::io::unix::AsyncFd<Owned<Inotify>>, wd: WatchDescripto
     }
 }
 
-/// Creates `keyboard.toml` in `keyboard_dir` from `system`'s answer, off the runtime's thread,
-/// since the store's lock is waited for by polling (`athanor_sulphur_client::store::LOCK_BOUND`).
-async fn create<F, Fut>(keyboard_dir: &Path, system: F) -> io::Result<Seeded>
+/// Creates `keyboard.toml` in the keyboard's directory of the store at `root` from `system`'s
+/// answer, off the runtime's thread, since the store's lock is waited for by polling
+/// (`athanor_sulphur_client::store::LOCK_BOUND`). A failed answer or a lock held elsewhere is
+/// tried again, `retry` later, up to [`ATTEMPTS`] times, then the last reason is logged once.
+async fn create<F, Fut>(root: &Path, mut system: F, retry: Duration) -> io::Result<Seeded>
 where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Option<System>>,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<System, String>>,
 {
-    let Some(system) = system().await else {
-        return Ok(Seeded::NoSystem);
-    };
-    if system.layout.is_empty() {
-        tracing::info!("localed names no keyboard layout: nothing is seeded");
-        return Ok(Seeded::NoSystem);
+    let keyboard_dir = root.join(keyboard::DIR);
+    let mut attempt = 1;
+    loop {
+        let failed = match system().await {
+            Ok(system) if system.layout.is_empty() => {
+                tracing::info!("localed names no keyboard layout: nothing is seeded");
+                return Ok(Seeded::NoSystem);
+            }
+            Ok(system) => {
+                let store = store::Store::at(keyboard_dir.clone());
+                let made = tokio::task::spawn_blocking(move || keyboard::seed(&store, &system))
+                    .await
+                    .map_err(io::Error::other)?;
+                match made {
+                    Ok(true) => return Ok(Seeded::Written),
+                    Ok(false) => return Ok(Seeded::Kept),
+                    Err(err @ store::Error::Locked { .. }) => err.to_string(),
+                    Err(err) => return Err(io::Error::other(err)),
+                }
+            }
+            Err(reason) => reason,
+        };
+        if attempt == ATTEMPTS {
+            tracing::warn!(error = %failed, attempts = ATTEMPTS, "the keyboard seed gave up: keyboard.toml is not seeded in this session");
+            return Ok(Seeded::NoSystem);
+        }
+        tracing::debug!(error = %failed, attempt, "the keyboard seed tries again");
+        attempt += 1;
+        tokio::time::sleep(retry).await;
     }
-    let store = Store::at(keyboard_dir.to_owned());
-    let made = tokio::task::spawn_blocking(move || keyboard::seed(&store, &system))
-        .await
-        .map_err(io::Error::other)?
-        .map_err(io::Error::other)?;
-    Ok(if made { Seeded::Written } else { Seeded::Kept })
 }
 
 /// The system's keyboard from localed's `X11Layout`, `X11Variant`, `X11Model` and `X11Options`,
-/// on the system bus at `address`, or the system's own, within [`sender::ASK`]; `None`, logged,
-/// when localed does not answer.
-pub async fn localed(address: Option<String>) -> Option<System> {
+/// on the system bus at `address`, or the system's own, within [`sender::ASK`].
+///
+/// # Errors
+///
+/// Why localed did not answer: no system bus, no localed, a property missing, or the bound
+/// passed.
+pub async fn localed(address: Option<String>) -> Result<System, String> {
     let asked = sender::bounded(async {
         let system = sender::connect(address.as_deref())
             .await
@@ -217,11 +254,5 @@ pub async fn localed(address: Option<String>) -> Option<System> {
         })
     })
     .await;
-    match asked {
-        Ok(system) => Some(system),
-        Err(err) => {
-            tracing::warn!(error = %err, "cannot read the system's keyboard from localed: nothing is seeded");
-            None
-        }
-    }
+    asked.map_err(|err| format!("cannot read the system's keyboard from localed: {err}"))
 }

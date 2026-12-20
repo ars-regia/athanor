@@ -224,7 +224,10 @@ those links is #1380, not yet decided. The store must not depend on it.
      session, and the next start imports. The import never has to tell a seeded file from a
      user's. *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-19, #1828):* shelld runs no GLib loop, so its follow is an
      inotify watch on its runtime's reactor, as its rules' watch is
-     (`doc_notification_center.md` NC5), in place of point 5's `gio::FileMonitor`.
+     (`doc_notification_center.md` NC5), in place of point 5's `gio::FileMonitor`. The creation
+     links a new file to the name, so it never replaces a file there, one written without the
+     lock included; a localed that does not answer, or a lock held elsewhere, is tried three
+     times, three seconds apart, before the seed gives up for the session with one warning.
    Not taken: the import run by shelld, or by the compositor (Q4, options 2 and 3); cosmic-comp's
    input and workspace keys imported into decision 38's files when absent (Q6, option 1); the
    colour filter not imported (Q7, option 2); the import telling a seeded `keyboard.toml` from a
