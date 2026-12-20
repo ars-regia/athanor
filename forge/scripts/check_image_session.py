@@ -106,8 +106,14 @@ HELPER_SOCKET = "polkit-agent-helper.socket"
 HELPER_SERVICE = "polkit-agent-helper@.service"
 TALLY_DIR = "/run/faillock"
 # Retired at SD22 step 8 (doc_session_daemons.md): its roles are athanor-sessiond's and
-# athanor-osd's. Its RPM stays while cosmic-settings requires it, but no unit starts it.
-RETIRED_UNIT = "cosmic-settings-daemon.service"
+# athanor-osd's. Its RPM stays while cosmic-settings requires it, but nothing starts it: no
+# unit, no want or requirement of one, no D-Bus activation and no autostart entry.
+RETIRED = "cosmic-settings-daemon"
+RETIRED_UNIT = f"{RETIRED}.service"
+# The dependencies that start a unit with the one naming it.
+STARTING = {"Wants", "Requires", "Requisite", "BindsTo", "Upholds"}
+# Where XDG autostart entries are.
+AUTOSTART = "etc/xdg/autostart"
 # The mono-audio key athanor-sessiond reads and applies (doc_accessibility.md AX19).
 AUDIO_SCHEMA = "usr/share/glib-2.0/schemas/org.athanor.desktop.audio.gschema.xml"
 # What %t expands to in a user unit: the user's runtime directory, any user's.
@@ -574,12 +580,7 @@ def problems(root):
         "no polkit prompt can authenticate",
         "pam_faillock fails every polkit prompt once the user has a tally (#144)",
     )
-    found += [
-        f"/{d}/{RETIRED_UNIT} is present: cosmic-settings-daemon was retired at SD22 step 8"
-        for d in USER_UNITS
-        # A link to /dev/null, a mask, is no file.
-        if (root / d / RETIRED_UNIT).is_file()
-    ]
+    found += retired_problems(root)
     if not (root / AUDIO_SCHEMA).is_file():
         found.append(f"/{AUDIO_SCHEMA} is missing: mono audio has no key")
     found += portal_problems(root)
@@ -594,6 +595,64 @@ def problems(root):
         found.append(
             f"{GREETER_DAEMON} is enabled: Athanor's greeter is greetd's, not COSMIC's"
         )
+    return found
+
+
+def key_values(path):
+    """The `key=value` lines of a unit, a drop-in, a D-Bus activation file or a desktop entry."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    pairs = []
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.lstrip().startswith(("#", ";")):
+            pairs.append((key.strip(), value.strip()))
+    return pairs
+
+
+def runs_retired(command):
+    """Whether a command line runs the retired daemon, by path or by name."""
+    return any(os.path.basename(word) == RETIRED for word in command.split())
+
+
+def retired_problems(root):
+    """What would start cosmic-settings-daemon, retired at SD22 step 8: its user unit, a
+    want or requirement of it (a line of a unit or a drop-in, or a link in a `.wants` or
+    `.requires` directory), a session D-Bus activation file naming its unit or running it, and
+    an autostart entry running it. A mask, a link to /dev/null, is no unit file."""
+    why = f"{RETIRED} was retired at SD22 step 8"
+    found = []
+    for d in USER_UNITS:
+        base = root / d
+        if (base / RETIRED_UNIT).is_file():
+            found.append(f"/{d}/{RETIRED_UNIT} is present: {why}")
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            rel = path.relative_to(root)
+            if path.name == RETIRED_UNIT and path.parent.suffix in (".wants", ".requires"):
+                found.append(f"/{rel} pulls in {RETIRED_UNIT}: {why}")
+            elif path.is_file() and not path.is_symlink():
+                for key, value in key_values(path):
+                    if key in STARTING and RETIRED_UNIT in value.split():
+                        found.append(f"/{rel} has {key}={RETIRED_UNIT}: {why}")
+    for d in SESSION_SERVICE_DIRS:
+        for path in sorted((root / d).glob("*.service")):
+            for key, value in key_values(path):
+                if (key == "SystemdService" and value == RETIRED_UNIT) or (
+                    key == "Exec" and runs_retired(value)
+                ):
+                    found.append(
+                        f"/{path.relative_to(root)} activates {RETIRED} on the bus: {why}"
+                    )
+    for path in sorted((root / AUTOSTART).glob("*.desktop")):
+        if any(
+            key in ("Exec", "TryExec") and runs_retired(value)
+            for key, value in key_values(path)
+        ):
+            found.append(f"/{path.relative_to(root)} starts {RETIRED} at login: {why}")
     return found
 
 

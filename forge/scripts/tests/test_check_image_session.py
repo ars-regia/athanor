@@ -762,6 +762,36 @@ class ImageSession(unittest.TestCase):
         (self.root / "etc/systemd/user/cosmic-settings-daemon.service").symlink_to("/dev/null")
         self.assertEqual(self.problems(), [], "a mask starts nothing")
 
+    def test_a_want_of_the_settings_daemon_fails(self):
+        self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service cosmic-settings-daemon.service\n")
+        self.assertProblem("has Wants=cosmic-settings-daemon.service")
+
+    def test_a_requirement_in_a_drop_in_fails(self):
+        self.write("etc/systemd/user/extra.target.d/x.conf", "[Unit]\nRequires=cosmic-settings-daemon.service\n")
+        self.assertProblem("has Requires=cosmic-settings-daemon.service")
+
+    def test_a_wants_link_to_the_settings_daemon_fails(self):
+        d = self.root / "etc/systemd/user/graphical-session.target.wants"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "cosmic-settings-daemon.service").symlink_to("/usr/lib/systemd/user/cosmic-settings-daemon.service")
+        self.assertProblem("pulls in cosmic-settings-daemon.service")
+
+    def test_a_bus_activation_of_the_settings_daemon_fails(self):
+        rel = "usr/share/dbus-1/services/com.system76.CosmicSettingsDaemon.service"
+        self.write(rel, "[D-BUS Service]\nName=com.system76.CosmicSettingsDaemon\nExec=/usr/bin/cosmic-settings-daemon\n")
+        self.assertProblem("activates cosmic-settings-daemon on the bus")
+        self.write(rel, "[D-BUS Service]\nName=x\nExec=/bin/false\nSystemdService=cosmic-settings-daemon.service\n")
+        self.assertProblem("activates cosmic-settings-daemon on the bus")
+        self.write(rel, "[D-BUS Service]\nName=x\nExec=/usr/bin/cosmic-settings-daemon-helper\n")
+        self.assertEqual(self.problems(), [], "another program")
+
+    def test_an_autostart_entry_of_the_settings_daemon_fails(self):
+        rel = "etc/xdg/autostart/cosmic-settings-daemon.desktop"
+        self.write(rel, "[Desktop Entry]\nType=Application\nExec=env A=1 cosmic-settings-daemon\n")
+        self.assertProblem("starts cosmic-settings-daemon at login")
+        self.write(rel, "[Desktop Entry]\nType=Application\n# Exec=cosmic-settings-daemon\nExec=true\n")
+        self.assertEqual(self.problems(), [], "a comment starts nothing")
+
     def test_the_mono_audio_schema_is_present(self):
         (self.root / AUDIO_SCHEMA).unlink()
         self.assertProblem("mono audio has no key")
