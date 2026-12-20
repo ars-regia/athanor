@@ -613,6 +613,50 @@ fn a_host_that_leaves_passes_on_the_workspaces_it_took() {
     run.stop();
 }
 
+/// The session's positions of a set were taken under the scales of then: after a scale changed
+/// under a larger set they are stale, and the outputs stay where the gap's closing left them,
+/// edge to edge (audit r2).
+#[test]
+fn stale_session_positions_leave_the_outputs_edge_to_edge() {
+    let file = std::env::temp_dir().join(format!(
+        "sulphur-return-stale-{}/athanor-sulphur/outputs",
+        std::process::id()
+    ));
+    let _stale = std::fs::remove_dir_all(file.parent().and_then(Path::parent).expect("a dir"));
+    let mut run = Running::start(None);
+    run.state.output_management.store.path = Some(file.clone());
+    run.state.restore_outputs();
+    let third = plug(&mut run, "headless-2", (800, 600, 1.0));
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
+    let narrow = (OUTPUTS[0].width as f64 / 2.0).round() as i32;
+    let middle = (OUTPUTS[1].width as f64 / OUTPUTS[1].scale).round() as i32;
+    let mut control_center = Local::control_center(&mut run);
+    let (manager, serial) = control_center.output_manager(&mut run);
+    let set = control_center.configure_each(&mut run, &manager, serial, |config, seen, qh| {
+        let head = config.enable_head(&seen.head, qh, ());
+        match seen.name.as_str() {
+            "headless-0" => {
+                head.set_scale(2.0);
+                head.set_position(0, 0);
+            }
+            "headless-1" => head.set_position(narrow, 0),
+            _ => head.set_position(narrow + middle, 0),
+        }
+    });
+    assert_eq!(set, "succeeded");
+    let right = geometry(&run, &first).size.w;
+    assert_eq!(geometry(&run, &second).loc.x, right, "edge to edge");
+    unplug(&mut run, &third);
+    run.state.restore_outputs();
+    assert_eq!(
+        geometry(&run, &second).loc,
+        Point::from((right, 0)),
+        "still edge to edge"
+    );
+    run.stop();
+    let _done = std::fs::remove_dir_all(file.parent().and_then(Path::parent).expect("a dir"));
+}
+
 /// D4b: an output below the first, unplugged, moves nothing: the second, right of the first
 /// and not in the removed one's row, keeps its place.
 #[test]

@@ -503,8 +503,9 @@ impl State {
 
     /// The set of outputs plugged in changed, or the compositor started: the file's record of
     /// the new set is applied, whole or not at all, else the positions the set last had in this
-    /// session (`remember_outputs`), each output keeping its mode, scale, turn and state. A set with
-    /// neither keeps what it has.
+    /// session (`remember_outputs`), each output keeping its mode, scale, turn and state, and only
+    /// while those are the ones the positions were taken under. A set with neither keeps what it
+    /// has.
     pub fn restore_outputs(&mut self) {
         let Some(path) = self.output_management.store.path.clone() else {
             return;
@@ -535,6 +536,20 @@ impl State {
                 Some(record) => {
                     // Positions only: a mode, scale or turn set since stays as it is now.
                     let mut now = record_of(&self.heads());
+                    // Logical positions hold only under the modes, scales and turns they were
+                    // taken with: stale, they would open a gap or overlap two outputs.
+                    let current = now.heads.iter().zip(&record.heads).all(|(head, kept)| {
+                        head.mode == kept.mode
+                            && head.scale == kept.scale
+                            && head.transform == kept.transform
+                    });
+                    if !current {
+                        tracing::info!(
+                            ?path,
+                            "the session's arrangement of this set is stale: the outputs stay"
+                        );
+                        return;
+                    }
                     for (head, kept) in now.heads.iter_mut().zip(&record.heads) {
                         head.position = kept.position;
                     }

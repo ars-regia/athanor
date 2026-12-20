@@ -61,7 +61,9 @@ pull request that records this record, not decisions the maintainer took.
    records it; maintainer decision, 2026-12-20, #2156):* a set the file has no record of takes,
    when it returns, the arrangement it last had in the same session, its outputs' positions
    only, kept in memory when the set of outputs changed away from it and never written; each
-   output keeps the mode, scale, transform and state it has. A set with neither keeps today's
+   output keeps the mode, scale, transform and state it has, and the positions apply only when
+   the outputs' modes, scales and transforms are unchanged since they were kept, else the outputs
+   stay where they are. A set with neither keeps today's
    defaults (`doc_own_stack.md` OS14, as amended).
 4. **Settings keeps the revert.** The keep-or-revert dialog, its 15-second countdown and
    `$XDG_RUNTIME_DIR/athanor-settings/display-revert` stay as SE12 specifies them. Settings writes
