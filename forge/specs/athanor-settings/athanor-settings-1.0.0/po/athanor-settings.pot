@@ -349,6 +349,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
+#: src/pages/region.rs:489
 msgid "Language and Region"
 msgstr ""
 
@@ -357,6 +358,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
+#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
 msgid "Date and Time"
 msgstr ""
 
@@ -794,6 +796,47 @@ msgstr ""
 msgid "Accent colour"
 msgstr ""
 
+#: src/pages/datetime.rs:231
+#, rust-format
+msgid "The time settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/datetime.rs:240
+msgid "Set the time automatically"
+msgstr ""
+
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:527
+msgid "Asks for an administrator's password"
+msgstr ""
+
+#: src/pages/datetime.rs:250
+msgid "Time zone"
+msgstr ""
+
+#: src/pages/datetime.rs:257
+msgid "Clock"
+msgstr ""
+
+#: src/pages/datetime.rs:261
+msgid "24-hour"
+msgstr ""
+
+#: src/pages/datetime.rs:262
+msgid "12-hour"
+msgstr ""
+
+#: src/pages/datetime.rs:265
+msgid "Clock format"
+msgstr ""
+
+#: src/pages/datetime.rs:283
+msgid "Week numbers"
+msgstr ""
+
+#: src/pages/datetime.rs:284
+msgid "Show the number of the week in the calendar"
+msgstr ""
+
 #: src/pages/desktop.rs:94
 msgid "Bar"
 msgstr ""
@@ -1165,7 +1208,7 @@ msgstr ""
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:103
+#: src/pages/mod.rs:106
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1368,6 +1411,77 @@ msgstr ""
 msgid "{} minutes"
 msgstr ""
 
+#: src/pages/region.rs:98
+msgid "the user's id cannot be read"
+msgstr ""
+
+#: src/pages/region.rs:115
+msgid "AccountsService named no user"
+msgstr ""
+
+#: src/pages/region.rs:452
+msgid "Complete"
+msgstr ""
+
+#: src/pages/region.rs:454
+msgid "Partial translation"
+msgstr ""
+
+#: src/pages/region.rs:497
+#, rust-format
+msgid "The languages cannot be listed: {}"
+msgstr ""
+
+#: src/pages/region.rs:502
+#, rust-format
+msgid "The language settings cannot be read: {}"
+msgstr ""
+
+#: src/pages/region.rs:508 src/pages/region.rs:518
+msgid "Language"
+msgstr ""
+
+#: src/pages/region.rs:512
+msgid "The language of your programs"
+msgstr ""
+
+#: src/pages/region.rs:524
+msgid "Login screen and new users"
+msgstr ""
+
+#: src/pages/region.rs:534
+msgid "System language"
+msgstr ""
+
+#: src/pages/region.rs:543 src/pages/region.rs:571
+msgid "Formats"
+msgstr ""
+
+#: src/pages/region.rs:555
+msgid "Same as the language"
+msgstr ""
+
+#: src/pages/region.rs:568
+msgid "Dates, numbers, currency and units"
+msgstr ""
+
+#: src/pages/region.rs:580
+msgid "Next login"
+msgstr ""
+
+#: src/pages/region.rs:584
+#, rust-format
+msgid "Cannot log out: {}"
+msgstr ""
+
+#: src/pages/region.rs:589
+msgid "Applies at your next login"
+msgstr ""
+
+#: src/pages/region.rs:591
+msgid "Log Out"
+msgstr ""
+
 #: src/pages/sound.rs:175
 msgid "Devices"
 msgstr ""
@@ -1406,26 +1520,26 @@ msgstr ""
 msgid "Same picture on every display"
 msgstr ""
 
-#: src/window.rs:87 src/window.rs:373
+#: src/window.rs:91 src/window.rs:377
 msgid "Settings"
 msgstr ""
 
-#: src/window.rs:94
+#: src/window.rs:98
 msgid "Search settings"
 msgstr ""
 
-#: src/window.rs:95
+#: src/window.rs:99
 msgid "Pages"
 msgstr ""
 
-#: src/window.rs:376 src/window.rs:377
+#: src/window.rs:380 src/window.rs:381
 msgid "Your account"
 msgstr ""
 
-#: src/window.rs:383 src/window.rs:384 src/window.rs:388
+#: src/window.rs:387 src/window.rs:388 src/window.rs:392
 msgid "This device"
 msgstr ""
 
-#: src/window.rs:401
+#: src/window.rs:405
 msgid "Groups"
 msgstr ""
