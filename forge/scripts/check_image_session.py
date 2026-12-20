@@ -604,12 +604,13 @@ def problems(root):
 
 def key_values(path):
     """The `key=value` lines of a unit, a drop-in, a D-Bus activation file or a desktop entry,
-    a line ending in a backslash joined to the next as systemd joins it. Raises OSError when the
-    file cannot be read."""
+    a line ending in a backslash joined to the next as systemd joins it. A comment line is
+    skipped, inside a continuation too, where the continued line joins what follows it
+    (systemd.syntax(7)). Raises OSError when the file cannot be read."""
     text = path.read_text(encoding="utf-8", errors="replace")
     pairs, held = [], ""
     for line in text.splitlines():
-        if not held and line.lstrip().startswith(("#", ";")):
+        if line.lstrip().startswith(("#", ";")):
             continue
         if line.endswith("\\"):
             held += line[:-1] + " "

@@ -802,6 +802,17 @@ class ImageSession(unittest.TestCase):
         self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service \\\n  cosmic-settings-daemon.service\n")
         self.assertProblem("has Wants=cosmic-settings-daemon.service")
 
+    def test_a_comment_inside_a_continuation_is_skipped_and_the_line_joins_what_follows(self):
+        # systemd.syntax(7): systemd reads this as Wants=a.service cosmic-settings-daemon.service.
+        self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service \\\n# note\n  cosmic-settings-daemon.service\n")
+        self.assertProblem("has Wants=cosmic-settings-daemon.service")
+
+    def test_a_dangling_link_in_a_starting_directory_passes(self):
+        d = self.root / "usr/lib/systemd/user/default.target.wants"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "gone.service").symlink_to("/usr/lib/systemd/user/gone.service")
+        self.assertEqual(self.problems(), [], "a dangling link starts nothing")
+
     def test_another_unit_that_runs_the_settings_daemon_fails(self):
         self.write("usr/lib/systemd/user/settings.service", "[Service]\nExecStart=-/usr/bin/cosmic-settings-daemon\n")
         self.assertProblem("runs cosmic-settings-daemon in ExecStart=")
