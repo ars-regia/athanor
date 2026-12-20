@@ -51,7 +51,7 @@ class Console(unittest.TestCase):
         self.slave_path = os.ttyname(slave)
         os.close(slave)
         (self.work / "tty7").symlink_to(self.slave_path)
-        (self.work / "shells").write_text("/bin/bash\n")
+        (self.work / "shells").write_text("/bin/bash\n/bin/sh\n")
         self.stub("getent", 'echo "u:x:$(id -u):$(id -u)::/home/u:$SHELL_FIELD"')
         self.stub(
             "systemd-cat",
@@ -65,7 +65,6 @@ class Console(unittest.TestCase):
             ("/dev/tty", str(self.work / "tty")),
             ("/usr/share/athanor-recovery", str(SHARE)),
             ("/etc/shells", str(self.work / "shells")),
-            ("${shell:-/bin/sh}", "${shell:-/bin/bash}"),
         ):
             self.assertIn(old, text)
             text = text.replace(old, new)
@@ -79,8 +78,8 @@ class Console(unittest.TestCase):
         path.chmod(0o755)
 
     def run_console(self, shell_field="/bin/bash", key=None, **extra):
-        """Runs the console; `key` is typed on the VT a second later, and by default the
-        shell is a real bash, which is told to record how it runs and to exit."""
+        """Runs the console; `key` is typed on the VT once the cause shows there, and by
+        default the shell is a real bash, which is told to record how it runs and to exit."""
         if key is None:
             key = (b'printf "%s %s %s\\n" "$0" "$TMOUT" "$(readlink /proc/$$/fd/0)"'
                    b' > "$W/shell"; exit\n')
@@ -97,23 +96,30 @@ class Console(unittest.TestCase):
             [str(self.script), CAUSE], env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
-        time.sleep(1)
+        self.screen = self.read_vt(until=CAUSE, process=process)
         if process.poll() is None:
             os.write(self.master, key)
         _, stderr = process.communicate(timeout=30)
-        self.screen = self.read_vt()
+        self.screen += self.read_vt()
         return process.returncode, stderr
 
-    def read_vt(self):
-        data = b""
-        while select.select([self.master], [], [], 0.5)[0]:
-            try:
-                chunk = os.read(self.master, 4096)
-            except OSError:
+    def read_vt(self, until=None, process=None):
+        """What the VT shows, within 10 s: until `until` shows or `process` has ended, or,
+        without `until`, until the VT has been quiet for half a second."""
+        data, deadline = b"", time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if select.select([self.master], [], [], 0.1 if until else 0.5)[0]:
+                try:
+                    chunk = os.read(self.master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                data += chunk
+                if until and until.encode() in data:
+                    break
+            elif not until or (process and process.poll() is not None):
                 break
-            if not chunk:
-                break
-            data += chunk
         return data.decode().replace("\r\n", "\n")
 
     def file(self, name):
@@ -150,7 +156,12 @@ class Console(unittest.TestCase):
 
     def test_an_empty_shell_field_runs_bin_sh(self):
         self.run_console(shell_field="")
-        self.assertTrue(self.wait_for("shell").startswith("-bash "))
+        self.assertTrue(self.wait_for("shell").startswith("-sh "))
+
+    def test_leaving_the_shell_ends_the_script_with_its_status(self):
+        # The shell replaces the script, so greetd's session ends with it.
+        status, stderr = self.run_console(key=b"exit 3\n")
+        self.assertEqual(status, 3, stderr)
 
     def test_a_shell_not_in_etc_shells_runs_nothing_and_waits_for_a_key(self):
         status, stderr = self.run_console(shell_field="/usr/sbin/nologin", key=b"x")
@@ -192,12 +203,14 @@ class Console(unittest.TestCase):
         self.assertEqual(self.file("shell"), "")
 
     def test_without_xdg_vtnr_or_its_vt_it_logs_and_ends(self):
-        for vtnr in ("", "9"):
+        (self.work / "tty8").write_text("not a terminal\n")
+        for vtnr in ("", "9", "8"):
             with self.subTest(vtnr=vtnr):
                 status, _ = self.run_console(XDG_VTNR=vtnr)
                 self.assertEqual(status, 1)
                 self.assertIn("err: ", self.file("journal"))
                 self.assertEqual(self.file("shell"), "")
+        self.assertEqual((self.work / "tty8").read_text(), "not a terminal\n")
 
     def test_it_speaks_what_it_shows_in_the_user_s_language(self):
         for lang, voice in (("it_IT.UTF-8", "it"), ("en_GB.UTF-8", "en"), ("", "en")):
