@@ -11,9 +11,14 @@
 //!   dconf's profile and system databases, the locale.
 //! - The user's dconf database, `$XDG_CONFIG_HOME/dconf`, which GSettings reads directly; its
 //!   writes go to dconf's service on the bus.
+//!
+//! Four trees the user can write are data: their files are read and their directories listed,
+//! and nothing beneath them is executed (`sandbox::restrict_with_data`; maintainer decision,
+//! 2026-12-20, reads only):
+//!
 //! - For the audio model (SD15): libpulse's `$XDG_CONFIG_HOME/pulse` (its cookie and
 //!   `client.conf`) and `$XDG_RUNTIME_DIR/pulse`, whose owner and mode libpulse checks by opening
-//!   it before it tries the socket inside, as `athanor-osd` is granted them (#2015).
+//!   it before it tries the socket inside, as `athanor-osd` reads them (#2015).
 //! - For `wpctl`, the one program the daemon starts (SD15, mono audio): the user's PipeWire and
 //!   WirePlumber configuration, `$XDG_CONFIG_HOME/pipewire` and `$XDG_CONFIG_HOME/wireplumber`.
 //!   The program itself is beneath `/usr`, whose grant includes running it; it inherits these
@@ -34,6 +39,8 @@ use athanor_unit::sandbox;
 #[derive(Debug)]
 pub struct Grants {
     pub read: Vec<PathBuf>,
+    /// Read and listed, never executed: the trees the user writes.
+    pub data: Vec<PathBuf>,
     pub write: Vec<Checked>,
 }
 
@@ -55,11 +62,13 @@ pub fn daemon(
         Ok(dconf) => write.push(dconf),
         Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
     }
-    let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
-    read.extend(["dconf", "pulse", "pipewire", "wireplumber"].map(|dir| config.join(dir)));
-    read.push(runtime.join("pulse"));
+    let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into(), config.join("dconf")];
     read.extend(schemas.map(Path::to_path_buf));
-    Ok(Grants { read, write })
+    let mut data: Vec<PathBuf> = ["pulse", "pipewire", "wireplumber"]
+        .map(|dir| config.join(dir))
+        .into();
+    data.push(runtime.join("pulse"));
+    Ok(Grants { read, data, write })
 }
 
 impl Grants {
@@ -67,7 +76,8 @@ impl Grants {
     /// process single-threaded (`sandbox::ensure_single_threaded`).
     pub fn apply(&self) -> Result<(), Box<dyn Error>> {
         let read: Vec<&Path> = self.read.iter().map(PathBuf::as_path).collect();
-        sandbox::restrict(&read, &self.write)?;
+        let data: Vec<&Path> = self.data.iter().map(PathBuf::as_path).collect();
+        sandbox::restrict_with_data(&read, &data, &self.write)?;
         sandbox::deny_tcp()
     }
 }
@@ -116,11 +126,17 @@ mod tests {
                 PathBuf::from("/usr"),
                 PathBuf::from("/etc"),
                 base.join("home/.config/dconf"),
+            ]
+        );
+        assert_eq!(
+            grants.data,
+            [
                 base.join("home/.config/pulse"),
                 base.join("home/.config/pipewire"),
                 base.join("home/.config/wireplumber"),
                 runtime.join("pulse"),
-            ]
+            ],
+            "the trees the user writes are data, never executed"
         );
         assert!(
             !base.join("home/.local/state").exists(),
