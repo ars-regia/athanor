@@ -501,11 +501,20 @@ atspi_variant() { # atspi_variant <seed dir> [ring]: the appearance and text sca
     if [ "$contrast" = true ]; then variant_env+=(ATSPI_HIGH_CONTRAST=1); fi
 }
 
-seed_bar() { # seed_bar <dir> <preset> <panel> <dock or -> <light|dark>
-    seed_layout "$1" "$2" "$3" "$4"
-    mkdir -p "$1/cosmic/com.system76.CosmicComp/v1"
+# Two keyboard layouts, us and it, so the input source shows: keyboard.toml of the preference
+# store for athanor-sulphur (ADR-0150 P2), and cosmic-comp's own record for cosmic-comp, which
+# reads no other.
+seed_keyboard() { # seed_keyboard <configuration dir>
+    mkdir -p "$1/athanor/sulphur/keyboard" "$1/cosmic/com.system76.CosmicComp/v1"
+    printf 'schema = 1\nmodel = "pc105"\nlayout = "us,it"\nvariant = ","\nrepeat_delay = 600\nrepeat_rate = 25\n' \
+        > "$1/athanor/sulphur/keyboard/keyboard.toml"
     printf '(rules: "", model: "pc105", layout: "us,it", variant: ",", options: None, repeat_delay: 600, repeat_rate: 25)' \
         > "$1/cosmic/com.system76.CosmicComp/v1/xkb_config"
+}
+
+seed_bar() { # seed_bar <dir> <preset> <panel> <dock or -> <light|dark>
+    seed_layout "$1" "$2" "$3" "$4"
+    seed_keyboard "$1"
     seed_scheme "$1" "$5"
     printf 'schema = 1\nfavorites = ["com.system76.CosmicSettings.desktop"]\n' > "$1/athanor/bar/favorites.toml"
 }
@@ -1550,10 +1559,8 @@ compositor-e2e)
     if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
         require athanor-sulphur build-compositor
     fi
-    # cosmic-comp reads the keyboard layouts from its configuration: two, so the switch shows.
-    seed=$out/compositor-e2e-seed/cosmic/com.system76.CosmicComp/v1
-    mkdir -p "$seed"
-    printf '(rules: "", model: "pc105", layout: "us,it", variant: ",", options: None, repeat_delay: 600, repeat_rate: 25)' > "$seed/xkb_config"
+    # The keyboard layouts from the configuration: two, so the switch shows.
+    seed_keyboard "$out/compositor-e2e-seed"
     in_rig "$(rig_image)" env RIG_CONFIG_SEED=/out/compositor-e2e-seed \
         RIG_HOLD="python3 /repo/forge/test/shell/compositor_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 compositor-e2e -- \
@@ -2118,9 +2125,7 @@ orca)
             exit 2
         fi
         require athanor-lock build-lock
-        seed=$out/seed-orca-lock/cosmic/com.system76.CosmicComp/v1
-        mkdir -p "$seed"
-        printf '(rules: "", model: "pc105", layout: "us,it", variant: ",", options: None, repeat_delay: 600, repeat_rate: 25)' > "$seed/xkb_config"
+        seed_keyboard "$out/seed-orca-lock"
         in_rig "$(rig_image)" "${lock_account[@]}" env "${lang[@]}" RIG_SETTLE=6 RIG_NESTED=1 \
             RIG_CONFIG_SEED=/out/seed-orca-lock \
             RIG_HOLD="python3 -B /repo/forge/test/shell/orca_lock.py /out/$transcript" \
@@ -2537,9 +2542,7 @@ lock-e2e)
     # The steps that type: Sulphur nested in sway, whose keys it reads from its winit backend as
     # physical, as it does not read a virtual keyboard's while locked. Two layouts, us and it,
     # for the chip and Super+Space (LP14).
-    seed=$out/lock-e2e-seed/cosmic/com.system76.CosmicComp/v1
-    mkdir -p "$seed"
-    printf '(rules: "", model: "pc105", layout: "us,it", variant: ",", options: None, repeat_delay: 600, repeat_rate: 25)' > "$seed/xkb_config"
+    seed_keyboard "$out/lock-e2e-seed"
     RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 RIG_NESTED=1 \
         RIG_CONFIG_SEED=/out/lock-e2e-seed RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-e2e-nested -- sleep 600
