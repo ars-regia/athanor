@@ -1,5 +1,7 @@
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -24,6 +26,12 @@ def hidden_entries(surface, case):
 
 
 GOOD = {"case": "a", "cause": "the clear colour", "issue": 591}
+BOUND = {"case": "a", "cause": "the badge", "issue": 591, "regions": [[10, 10, 20, 10]], "pixels": 150}
+
+
+def measured(case, outside, box, inside, differing=200):
+    """A differing case of the launcher whose bounds were measured."""
+    return gr.Result("launcher", case, differing, 64, False, (outside, box, inside))
 
 
 class GoldenReportTest(unittest.TestCase):
@@ -91,6 +99,82 @@ class GoldenReportTest(unittest.TestCase):
     def test_an_explanation_twice_fails(self):
         _, problems = gr.report([result("a", 100)], [GOOD, GOOD])
         self.assertEqual(len(problems), 1)
+
+    def test_a_difference_within_its_bound_passes(self):
+        text, problems = gr.report([measured("a", 0, "", (140,))], [BOUND])
+        self.assertEqual(problems, [])
+        self.assertIn("1 differing, 1 explained", text)
+
+    def test_a_difference_outside_its_bound_fails(self):
+        _, problems = gr.report([measured("a", 65, "9x8+40+40", (140,))], [BOUND])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("65 pixel(s) differ outside every region", problems[0])
+        self.assertIn("(tolerance 64), within 9x8+40+40", problems[0])
+
+    def test_a_bound_keeps_the_tolerance_outside_its_regions(self):
+        """Outside its regions a bounded case is held to compare.py's tolerance, as an unbounded
+        case is: its noise passes up to the tolerance, and one pixel more fails."""
+        allowed = gr.compare.TOLERANCE
+        _, problems = gr.report([measured("a", allowed, "8x8+40+40", (140,))], [BOUND])
+        self.assertEqual(problems, [])
+        _, problems = gr.report([measured("a", allowed + 1, "9x8+40+40", (140,))], [BOUND])
+        self.assertEqual(len(problems), 1)
+        self.assertIn(f"{allowed + 1} pixel(s) differ outside every region", problems[0])
+
+    def test_a_count_over_its_bound_fails(self):
+        _, problems = gr.report([measured("a", 0, "", (151,))], [BOUND])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("151 pixel(s) differ in the regions of", problems[0])
+        self.assertIn("over its 150", problems[0])
+
+    def test_a_bound_whose_regions_hold_nothing_fails(self):
+        other = dict(BOUND, cause="the sheet", regions=[[50, 50, 5, 5]])
+        _, problems = gr.report([measured("a", 0, "", (140, 0))], [BOUND, other])
+        self.assertEqual(len(problems), 1)
+        self.assertIn('"the sheet" (#591); remove the entry', problems[0])
+
+    def test_a_case_bounds_every_explanation_or_none(self):
+        other = {"case": "a", "cause": "shadows", "issue": 592}
+        _, problems = gr.report([measured("a", 0, "", (140,))], [BOUND, other])
+        self.assertEqual(problems, ["a: bound every explanation of the case or none"])
+
+    def test_a_malformed_bound_fails(self):
+        for change in (
+            {"pixels": None},
+            {"regions": None},
+            {"regions": []},
+            {"regions": [[10, 10, 0, 10]]},
+            {"regions": [[-1, 10, 20, 10]]},
+            {"regions": [[10, 10, 20]]},
+            {"regions": [[10, 10, True, 10]]},
+            {"regions": [10, 10, 20, 10]},
+            {"pixels": 0},
+            {"pixels": True},
+            {"pixels": "150"},
+        ):
+            entry = {k: v for k, v in dict(BOUND, **change).items() if v is not None}
+            _, problems = gr.check_explanations([entry])
+            self.assertEqual(len(problems), 1, change)
+            self.assertIn("a bound takes regions", problems[0])
+
+    def test_a_bounded_case_left_unmeasured_fails(self):
+        _, problems = gr.report([result("a", 200)], [BOUND])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("nothing measured", problems[0])
+
+    def test_the_bounded_issues_must_carry_a_bound(self):
+        for issue in gr.BOUNDED_ISSUES:
+            _, problems = gr.check_explanations([dict(GOOD, issue=issue)])
+            self.assertEqual(problems, [f"a: an explanation of #{issue} bounds its difference with regions and pixels"])
+            self.assertEqual(gr.check_explanations([dict(BOUND, issue=issue)])[1], [])
+
+    def test_the_committed_bounds_cover_the_bounded_issues(self):
+        import tomllib
+
+        entries = tomllib.loads(gr.EXPLANATIONS.read_text(encoding="utf-8")).get("difference", [])
+        held = [e for e in entries if e.get("issue") in gr.BOUNDED_ISSUES]
+        self.assertTrue(held)
+        self.assertEqual([e["case"] for e in held if not gr.bounded(e)], [])
 
     def test_the_toolkits_tolerance_applies(self):
         self.assertTrue(gr.differs(result("a", 17, allowed=16)))
@@ -353,8 +437,15 @@ class GoldenReportTest(unittest.TestCase):
         # Each case with an entry differs: it must name every control it draws and hides. A case
         # without one matches its golden.
         listed = {e.get("case") for e in entries}
+        by_case = gr.check_explanations(entries)[0]
+
+        def bounds(tag):
+            # A bounded case is taken to differ exactly as its bounds allow.
+            held = by_case.get(tag, [])
+            return (0, "", tuple(e["pixels"] for e in held)) if held and all(map(gr.bounded, held)) else None
+
         results = [
-            gr.Result(s, t, 10**6 if t in listed else 0, 64, False) for s, t in gr.expected(gr.surfaces())
+            gr.Result(s, t, 10**6 if t in listed else 0, 64, False, bounds(t)) for s, t in gr.expected(gr.surfaces())
         ]
         self.assertEqual(gr.report(results, entries)[1], [])
 
@@ -365,6 +456,29 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(gr.exemptions("bar", "-", "it"), {})
         self.assertEqual(gr.exemptions(None, "visible", "it"), {"Spazi di lavoro": dock_ws})
         self.assertEqual(gr.exemptions(None, "-", "en"), {})
+
+
+# Required in the rig, where `rig.sh golden-report` measures the bounds: there a missing magick
+# fails instead of skipping.
+@unittest.skipUnless(shutil.which("magick") or os.environ.get("ATHANOR_REQUIRE_MAGICK") == "1",
+                     "golden_report.py measures bounds with ImageMagick 7's magick")
+class BoundMaskTest(unittest.TestCase):
+    def test_the_bound_counts_the_mask_inside_and_outside_its_regions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mask = Path(tmp) / "a-diff.png"
+            # 200 differing pixels at +10+10, and 25 at +60+40, on a 100x60 mask.
+            subprocess.run(["magick", "-size", "100x60", "xc:black", "-fill", "white",
+                            "-draw", "rectangle 10,10 29,19", "-draw", "rectangle 60,40 64,44", str(mask)], check=True)
+            badge = dict(BOUND, regions=[[8, 8, 24, 14]], pixels=220)
+            self.assertEqual(gr.measure_bounds(mask, [badge]), (25, "5x5+60+40", (200,)))
+            corner = dict(BOUND, cause="the corner", regions=[[58, 38, 10, 10], [0, 0, 12, 12]])
+            # A pixel counts for every entry whose regions hold it: the corner's second region
+            # holds 4 of the badge's.
+            self.assertEqual(gr.measure_bounds(mask, [badge, corner]), (0, "", (200, 25 + 4)))
+            # A tolerance of 16, the dock's, is under the 25 pixels outside the badge.
+            _, problems = gr.report([gr.Result("launcher", "a", 225, 16, False, gr.measure_bounds(mask, [badge]))], [badge])
+            self.assertEqual(len(problems), 1)
+            self.assertIn("25 pixel(s) differ outside every region", problems[0])
 
 
 # The CI run's trust environment must not reach the scripts under test (#1257).
