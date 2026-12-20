@@ -569,8 +569,9 @@ struct Timing {
 /// two periods and a half of `period`, its output's refresh period, so that a gap of exactly two
 /// VBlanks is not over at any refresh (at 59.934 Hz it is 33.37 ms, over a fixed 60 Hz bound),
 /// and the jitter of a commit's time stays under half a period. A gap counts whether the client
-/// drew late or had nothing new to draw. With no period, on a surface no output shows, no gap
-/// counts.
+/// drew late or had nothing new to draw. With no period, on a surface whose primary output
+/// Smithay has cleared, no gap counts. Smithay clears it only when a frame of that output is
+/// composed without the surface, so a surface that left the space can keep its last output.
 fn over_two_frames(gap: Duration, period: Option<Duration>) -> bool {
     period
         .and_then(|period| period.checked_mul(5))
