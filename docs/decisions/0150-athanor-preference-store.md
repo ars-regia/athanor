@@ -222,7 +222,13 @@ those links is #1380, not yet decided. The store must not depend on it.
      alone would not do, because it does not pull the import in, and a D-Bus activation of shelld
      can come first. An import that fails writes no record, so shelld seeds nothing in that
      session, and the next start imports. The import never has to tell a seeded file from a
-     user's.
+     user's. *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; from the audit of that pull request, #1828):* shelld links glib and gio through
+     `athanor-sulphur-client` but runs no GLib loop, so its follow is an
+     inotify watch on its runtime's reactor, as its rules' watch is
+     (`doc_notification_center.md` NC5), in place of point 5's `gio::FileMonitor`. The creation
+     links a new file to the name, so it never replaces a file there, one written without the
+     lock included; a localed that does not answer, or a lock held elsewhere, is tried three
+     times, three seconds apart, before the seed gives up for the session with one warning.
    Not taken: the import run by shelld, or by the compositor (Q4, options 2 and 3); cosmic-comp's
    input and workspace keys imported into decision 38's files when absent (Q6, option 1); the
    colour filter not imported (Q7, option 2); the import telling a seeded `keyboard.toml` from a

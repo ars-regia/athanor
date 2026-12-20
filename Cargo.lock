@@ -894,6 +894,7 @@ version = "1.0.0"
 dependencies = [
  "athanor-bus-api",
  "athanor-layout",
+ "athanor-sulphur-client",
  "athanor-unit",
  "futures-util",
  "jiff 1.1.1",

@@ -140,6 +140,50 @@ pub fn store() -> Result<store::Store, store::Error> {
     Ok(store::Store::from_env()?.sub(DIR))
 }
 
+/// The system's keyboard, as systemd-localed's `X11Layout`, `X11Variant`, `X11Model` and
+/// `X11Options` hold it: comma-separated lists, empty where unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct System {
+    /// `X11Layout`.
+    pub layout: String,
+    /// `X11Variant`.
+    pub variant: String,
+    /// `X11Model`.
+    pub model: String,
+    /// `X11Options`.
+    pub options: String,
+}
+
+/// LN9's seed (ADR-0150 point 6): `keyboard.toml` of `store`, the keyboard's directory, made
+/// from the system's keyboard, of more than four layouts the first four, logged, with the
+/// default repeat. A creation only, under the store's lock and by a link that never replaces
+/// what is at the file's name (`Locked::create`), so a file Settings or the import wrote
+/// meanwhile, one a writer made without the lock, or anything else at its name, is kept.
+/// `Ok(true)` when it wrote the file, `Ok(false)` when one was there. As the import does, it
+/// checks no name against `evdev.xml`: a keymap athanor-sulphur cannot compile leaves its last
+/// good one.
+pub fn seed(store: &store::Store, system: &System) -> Result<bool, store::Error> {
+    let mut layouts = layouts(&system.layout, &system.variant);
+    if layouts.len() > MAX_LAYOUTS {
+        tracing::warn!(
+            "localed has {} layouts: the first {MAX_LAYOUTS} are seeded",
+            layouts.len()
+        );
+        layouts.truncate(MAX_LAYOUTS);
+    }
+    let settings = XkbLayouts {
+        layouts,
+        options: system.options.clone(),
+        ..XkbLayouts::default()
+    };
+    let mut table = Table::new();
+    table.insert("schema".to_owned(), Value::Integer(store::SCHEMA));
+    table.insert("rules".to_owned(), Value::String(String::new()));
+    table.insert("model".to_owned(), Value::String(system.model.clone()));
+    fill(&mut table, &settings);
+    store.lock()?.create(FILE, &table)
+}
+
 /// `keyboard.toml` of `store`, `None` when it is absent.
 fn read_in(store: &store::Store) -> Result<Option<XkbLayouts>, store::Error> {
     Ok(store.read(FILE)?.map(|table| from_table(&table)))
@@ -1325,6 +1369,49 @@ mod tests {
         ));
         let kept = fs::symlink_metadata(store.dir().join(FILE)).expect("link");
         assert!(kept.file_type().is_symlink());
+        fs::remove_file(&target).expect("cleanup");
+    }
+
+    fn system(layout: &str, variant: &str) -> System {
+        System {
+            layout: layout.into(),
+            variant: variant.into(),
+            model: "pc105".into(),
+            options: "grp:alt_shift_toggle".into(),
+        }
+    }
+
+    /// The seed writes the system's keyboard once, with the default repeat and the first four
+    /// of five layouts, and keeps a file that is there, a link included, byte for byte.
+    #[test]
+    fn seed_creates_the_file_once_and_keeps_one_that_is_there() {
+        let (store, _evdev, root) = prefs("seed-once");
+        let five = system("it,us,de,fr,es", "nodeadkeys,intl");
+        assert!(super::seed(&store, &five).expect("seed"));
+        let table: Table = toml::from_str(&file(&store)).expect("TOML");
+        assert_eq!(table["schema"].as_integer(), Some(1));
+        assert_eq!(table["rules"].as_str(), Some(""));
+        assert_eq!(table["model"].as_str(), Some("pc105"));
+        assert_eq!(table["layout"].as_str(), Some("it,us,de,fr"));
+        assert_eq!(table["variant"].as_str(), Some("nodeadkeys,intl,,"));
+        assert_eq!(table["options"].as_str(), Some("grp:alt_shift_toggle"));
+        assert_eq!(
+            table["repeat_delay"].as_integer(),
+            Some(DEFAULT_DELAY.into())
+        );
+        assert_eq!(table["repeat_rate"].as_integer(), Some(DEFAULT_RATE.into()));
+        let written = file(&store);
+        assert!(!super::seed(&store, &system("us", "")).expect("seed again"));
+        assert_eq!(file(&store), written, "a file that is there is kept");
+        fs::remove_file(store.dir().join(FILE)).expect("remove");
+        let target = root.join("dotfiles-seed.toml");
+        fs::write(&target, "schema = 1\nlayout = \"de\"\n").expect("target");
+        std::os::unix::fs::symlink(&target, store.dir().join(FILE)).expect("link");
+        assert!(!super::seed(&store, &system("us", "")).expect("a link"));
+        assert_eq!(
+            fs::read_to_string(&target).expect("read"),
+            "schema = 1\nlayout = \"de\"\n"
+        );
         fs::remove_file(&target).expect("cleanup");
     }
 }
