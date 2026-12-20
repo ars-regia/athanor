@@ -104,7 +104,7 @@ msgstr "Play"
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1303
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:1115
+#: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -154,7 +154,6 @@ msgid "Nearby devices"
 msgstr "Nearby devices"
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
-#: ../../../../system/athanor-controls/src/sal/network.rs:430
 msgid "Cancel"
 msgstr "Cancel"
 
@@ -183,62 +182,45 @@ msgstr "Pairing with {device}"
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Type this code on {device}, then press Enter there."
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1397
+#: ../../../../system/athanor-controls/src/sal/network.rs:120
+#: ../../../../system/athanor-controls/src/sal/network.rs:842
 #, rust-format
 msgid "{network}, connected"
 msgstr "{network}, connected"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:227
+#: ../../../../system/athanor-controls/src/sal/network.rs:121
 #, rust-format
 msgid "{network}, connecting"
 msgstr "{network}, connecting"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:228
+#: ../../../../system/athanor-controls/src/sal/network.rs:122
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr "{network}, needs Settings"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:229
+#: ../../../../system/athanor-controls/src/sal/network.rs:123
 #, rust-format
 msgid "{network}, secured"
 msgstr "{network}, secured"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:376
+#: ../../../../system/athanor-controls/src/sal/network.rs:232
 #: ../../../../system/athanor-settings-core/src/registry.rs:130
 msgid "Network"
 msgstr "Network"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:380
+#: ../../../../system/athanor-controls/src/sal/network.rs:236
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:387
+#: ../../../../system/athanor-controls/src/sal/network.rs:243
 msgid "Airplane mode"
 msgstr "Airplane mode"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:420
-msgid "The password was not accepted. Try again."
-msgstr "The password was not accepted. Try again."
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:423
-msgid "Password"
-msgstr "Password"
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:431
-msgid "Connect"
-msgstr "Connect"
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:712
-#, rust-format
-msgid "Password for {network}"
-msgstr "Password for {network}"
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:729
+#: ../../../../system/athanor-controls/src/sal/network.rs:427
 msgid "Wired: connected"
 msgstr "Wired: connected"
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:730
+#: ../../../../system/athanor-controls/src/sal/network.rs:428
 msgid "Wired: not connected"
 msgstr "Wired: not connected"
 
@@ -269,7 +251,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr "bluetooth;pairing;headphones;wireless;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:829
+#: src/pages/displays.rs:846
 msgid "Displays"
 msgstr "Displays"
 
@@ -827,7 +809,7 @@ msgstr "Top"
 msgid "Auto-hide"
 msgstr "Auto-hide"
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:662 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:668 src/pages/keyboard.rs:304
 msgid "None"
 msgstr "None"
 
@@ -883,170 +865,170 @@ msgstr "Hot corner"
 msgid "Open the overview from the top corner of the screen"
 msgstr "Open the overview from the top corner of the screen"
 
-#: src/pages/displays.rs:161
+#: src/pages/displays.rs:167
 msgid "no connection to the compositor"
 msgstr "no connection to the compositor"
 
-#: src/pages/displays.rs:390 src/pages/displays.rs:443
+#: src/pages/displays.rs:396 src/pages/displays.rs:449
 msgid "The previous settings could not be restored"
 msgstr "The previous settings could not be restored"
 
-#: src/pages/displays.rs:408
+#: src/pages/displays.rs:414
 msgid "The previous settings could not be restored: the displays changed meanwhile"
 msgstr "The previous settings could not be restored: the displays changed meanwhile"
 
-#: src/pages/displays.rs:414
+#: src/pages/displays.rs:420
 #, rust-format
 msgid "The previous settings could not be restored: {error}"
 msgstr "The previous settings could not be restored: {error}"
 
-#: src/pages/displays.rs:441
+#: src/pages/displays.rs:447
 msgid "The previous settings could not be restored: each display is at its preferred mode"
 msgstr "The previous settings could not be restored: each display is at its preferred mode"
 
-#: src/pages/displays.rs:544
+#: src/pages/displays.rs:550
 msgid "At least one display stays on"
 msgstr "At least one display stays on"
 
-#: src/pages/displays.rs:560
+#: src/pages/displays.rs:566
 msgid "Not applied: the display refused it"
 msgstr "Not applied: the display refused it"
 
-#: src/pages/displays.rs:561
+#: src/pages/displays.rs:567
 msgid "Not applied: the displays changed meanwhile"
 msgstr "Not applied: the displays changed meanwhile"
 
-#: src/pages/displays.rs:562
+#: src/pages/displays.rs:568
 #, rust-format
 msgid "Not applied: {error}"
 msgstr "Not applied: {error}"
 
-#: src/pages/displays.rs:601
+#: src/pages/displays.rs:607
 msgid "Use this display"
 msgstr "Use this display"
 
-#: src/pages/displays.rs:615
+#: src/pages/displays.rs:621
 #, rust-format
 msgid "{size} (recommended)"
 msgstr "{size} (recommended)"
 
-#: src/pages/displays.rs:630
+#: src/pages/displays.rs:636
 msgid "Resolution"
 msgstr "Resolution"
 
-#: src/pages/displays.rs:648
+#: src/pages/displays.rs:654
 msgid "Refresh rate"
 msgstr "Refresh rate"
 
-#: src/pages/displays.rs:659
+#: src/pages/displays.rs:665
 msgid "Scale"
 msgstr "Scale"
 
-#: src/pages/displays.rs:662
+#: src/pages/displays.rs:668
 msgid "180°"
 msgstr "180°"
 
-#: src/pages/displays.rs:662
+#: src/pages/displays.rs:668
 msgid "270°"
 msgstr "270°"
 
-#: src/pages/displays.rs:662
+#: src/pages/displays.rs:668
 msgid "90°"
 msgstr "90°"
 
-#: src/pages/displays.rs:668
+#: src/pages/displays.rs:674
 msgid "Rotation"
 msgstr "Rotation"
 
-#: src/pages/displays.rs:672
+#: src/pages/displays.rs:678
 msgid "Variable refresh rate"
 msgstr "Variable refresh rate"
 
-#: src/pages/displays.rs:742
+#: src/pages/displays.rs:748
 msgid "Automatic"
 msgstr "Automatic"
 
-#: src/pages/displays.rs:782
+#: src/pages/displays.rs:799
 #, rust-format
 msgid "left of {}"
 msgstr "left of {}"
 
-#: src/pages/displays.rs:783
+#: src/pages/displays.rs:800
 #, rust-format
 msgid "right of {}"
 msgstr "right of {}"
 
-#: src/pages/displays.rs:784
+#: src/pages/displays.rs:801
 #, rust-format
 msgid "above {}"
 msgstr "above {}"
 
-#: src/pages/displays.rs:785
+#: src/pages/displays.rs:802
 #, rust-format
 msgid "below {}"
 msgstr "below {}"
 
-#: src/pages/displays.rs:787
+#: src/pages/displays.rs:804
 msgid "at the bottom"
 msgstr "at the bottom"
 
-#: src/pages/displays.rs:787 src/pages/displays.rs:788
+#: src/pages/displays.rs:804 src/pages/displays.rs:805
 msgid "at the centre"
 msgstr "at the centre"
 
-#: src/pages/displays.rs:787
+#: src/pages/displays.rs:804
 msgid "at the top"
 msgstr "at the top"
 
-#: src/pages/displays.rs:788
+#: src/pages/displays.rs:805
 msgid "at the left"
 msgstr "at the left"
 
-#: src/pages/displays.rs:788
+#: src/pages/displays.rs:805
 msgid "at the right"
 msgstr "at the right"
 
-#: src/pages/displays.rs:789
+#: src/pages/displays.rs:806
 msgid ", "
 msgstr ", "
 
-#: src/pages/displays.rs:790
+#: src/pages/displays.rs:807
 msgid "The display cannot move there"
 msgstr "The display cannot move there"
 
-#: src/pages/displays.rs:837
+#: src/pages/displays.rs:854
 msgid "Keep these display settings?"
 msgstr "Keep these display settings?"
 
-#: src/pages/displays.rs:843
+#: src/pages/displays.rs:860
 msgid "Revert"
 msgstr "Revert"
 
-#: src/pages/displays.rs:844
+#: src/pages/displays.rs:861
 msgid "Keep"
 msgstr "Keep"
 
-#: src/pages/displays.rs:855
+#: src/pages/displays.rs:872
 msgid "No display found"
 msgstr "No display found"
 
-#: src/pages/displays.rs:878
+#: src/pages/displays.rs:895
 msgid "Arrangement"
 msgstr "Arrangement"
 
-#: src/pages/displays.rs:885
+#: src/pages/displays.rs:902
 msgid "Hide numbers"
 msgstr "Hide numbers"
 
-#: src/pages/displays.rs:887
+#: src/pages/displays.rs:904
 msgid "Identify"
 msgstr "Identify"
 
-#: src/pages/displays.rs:889
+#: src/pages/displays.rs:906
 msgid "Identify displays"
 msgstr "Identify displays"
 
-#: src/pages/displays.rs:1058
+#: src/pages/displays.rs:1081
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr "Reverting in {seconds} seconds"
@@ -1438,6 +1420,19 @@ msgstr "This device"
 #: src/window.rs:401
 msgid "Groups"
 msgstr "Groups"
+
+#~ msgid "The password was not accepted. Try again."
+#~ msgstr "The password was not accepted. Try again."
+
+#~ msgid "Password"
+#~ msgstr "Password"
+
+#~ msgid "Connect"
+#~ msgstr "Connect"
+
+#, rust-format
+#~ msgid "Password for {network}"
+#~ msgstr "Password for {network}"
 
 #~ msgid "The last update was refused by the policy"
 #~ msgstr "The last update was refused by the policy"

@@ -113,7 +113,7 @@ msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/audio.rs:1303
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
-#: ../../../../system/athanor-controls/src/sal/network.rs:1115
+#: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:121
 msgid "The action did not complete."
@@ -163,7 +163,6 @@ msgid "Nearby devices"
 msgstr ""
 
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:399
-#: ../../../../system/athanor-controls/src/sal/network.rs:430
 msgid "Cancel"
 msgstr ""
 
@@ -192,62 +191,45 @@ msgstr ""
 msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:226
-#: ../../../../system/athanor-controls/src/sal/network.rs:1397
+#: ../../../../system/athanor-controls/src/sal/network.rs:120
+#: ../../../../system/athanor-controls/src/sal/network.rs:842
 #, rust-format
 msgid "{network}, connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:227
+#: ../../../../system/athanor-controls/src/sal/network.rs:121
 #, rust-format
 msgid "{network}, connecting"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:228
+#: ../../../../system/athanor-controls/src/sal/network.rs:122
 #, rust-format
 msgid "{network}, needs Settings"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:229
+#: ../../../../system/athanor-controls/src/sal/network.rs:123
 #, rust-format
 msgid "{network}, secured"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:376
+#: ../../../../system/athanor-controls/src/sal/network.rs:232
 #: ../../../../system/athanor-settings-core/src/registry.rs:130
 msgid "Network"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:380
+#: ../../../../system/athanor-controls/src/sal/network.rs:236
 msgid "Wi-Fi"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:387
+#: ../../../../system/athanor-controls/src/sal/network.rs:243
 msgid "Airplane mode"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:420
-msgid "The password was not accepted. Try again."
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:423
-msgid "Password"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:431
-msgid "Connect"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:712
-#, rust-format
-msgid "Password for {network}"
-msgstr ""
-
-#: ../../../../system/athanor-controls/src/sal/network.rs:729
+#: ../../../../system/athanor-controls/src/sal/network.rs:427
 msgid "Wired: connected"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/network.rs:730
+#: ../../../../system/athanor-controls/src/sal/network.rs:428
 msgid "Wired: not connected"
 msgstr ""
 
@@ -278,7 +260,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:829
+#: src/pages/displays.rs:846
 msgid "Displays"
 msgstr ""
 
@@ -836,7 +818,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:662 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:668 src/pages/keyboard.rs:304
 msgid "None"
 msgstr ""
 
@@ -892,170 +874,170 @@ msgstr ""
 msgid "Open the overview from the top corner of the screen"
 msgstr ""
 
-#: src/pages/displays.rs:161
+#: src/pages/displays.rs:167
 msgid "no connection to the compositor"
 msgstr ""
 
-#: src/pages/displays.rs:390 src/pages/displays.rs:443
+#: src/pages/displays.rs:396 src/pages/displays.rs:449
 msgid "The previous settings could not be restored"
 msgstr ""
 
-#: src/pages/displays.rs:408
+#: src/pages/displays.rs:414
 msgid "The previous settings could not be restored: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:414
+#: src/pages/displays.rs:420
 #, rust-format
 msgid "The previous settings could not be restored: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:441
+#: src/pages/displays.rs:447
 msgid "The previous settings could not be restored: each display is at its preferred mode"
 msgstr ""
 
-#: src/pages/displays.rs:544
+#: src/pages/displays.rs:550
 msgid "At least one display stays on"
 msgstr ""
 
-#: src/pages/displays.rs:560
+#: src/pages/displays.rs:566
 msgid "Not applied: the display refused it"
 msgstr ""
 
-#: src/pages/displays.rs:561
+#: src/pages/displays.rs:567
 msgid "Not applied: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:562
+#: src/pages/displays.rs:568
 #, rust-format
 msgid "Not applied: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:601
+#: src/pages/displays.rs:607
 msgid "Use this display"
 msgstr ""
 
-#: src/pages/displays.rs:615
+#: src/pages/displays.rs:621
 #, rust-format
 msgid "{size} (recommended)"
 msgstr ""
 
-#: src/pages/displays.rs:630
+#: src/pages/displays.rs:636
 msgid "Resolution"
 msgstr ""
 
-#: src/pages/displays.rs:648
+#: src/pages/displays.rs:654
 msgid "Refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:659
+#: src/pages/displays.rs:665
 msgid "Scale"
 msgstr ""
 
-#: src/pages/displays.rs:662
+#: src/pages/displays.rs:668
 msgid "180°"
 msgstr ""
 
-#: src/pages/displays.rs:662
+#: src/pages/displays.rs:668
 msgid "270°"
 msgstr ""
 
-#: src/pages/displays.rs:662
+#: src/pages/displays.rs:668
 msgid "90°"
 msgstr ""
 
-#: src/pages/displays.rs:668
+#: src/pages/displays.rs:674
 msgid "Rotation"
 msgstr ""
 
-#: src/pages/displays.rs:672
+#: src/pages/displays.rs:678
 msgid "Variable refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:742
+#: src/pages/displays.rs:748
 msgid "Automatic"
 msgstr ""
 
-#: src/pages/displays.rs:782
+#: src/pages/displays.rs:799
 #, rust-format
 msgid "left of {}"
 msgstr ""
 
-#: src/pages/displays.rs:783
+#: src/pages/displays.rs:800
 #, rust-format
 msgid "right of {}"
 msgstr ""
 
-#: src/pages/displays.rs:784
+#: src/pages/displays.rs:801
 #, rust-format
 msgid "above {}"
 msgstr ""
 
-#: src/pages/displays.rs:785
+#: src/pages/displays.rs:802
 #, rust-format
 msgid "below {}"
 msgstr ""
 
-#: src/pages/displays.rs:787
+#: src/pages/displays.rs:804
 msgid "at the bottom"
 msgstr ""
 
-#: src/pages/displays.rs:787 src/pages/displays.rs:788
+#: src/pages/displays.rs:804 src/pages/displays.rs:805
 msgid "at the centre"
 msgstr ""
 
-#: src/pages/displays.rs:787
+#: src/pages/displays.rs:804
 msgid "at the top"
 msgstr ""
 
-#: src/pages/displays.rs:788
+#: src/pages/displays.rs:805
 msgid "at the left"
 msgstr ""
 
-#: src/pages/displays.rs:788
+#: src/pages/displays.rs:805
 msgid "at the right"
 msgstr ""
 
-#: src/pages/displays.rs:789
+#: src/pages/displays.rs:806
 msgid ", "
 msgstr ""
 
-#: src/pages/displays.rs:790
+#: src/pages/displays.rs:807
 msgid "The display cannot move there"
 msgstr ""
 
-#: src/pages/displays.rs:837
+#: src/pages/displays.rs:854
 msgid "Keep these display settings?"
 msgstr ""
 
-#: src/pages/displays.rs:843
+#: src/pages/displays.rs:860
 msgid "Revert"
 msgstr ""
 
-#: src/pages/displays.rs:844
+#: src/pages/displays.rs:861
 msgid "Keep"
 msgstr ""
 
-#: src/pages/displays.rs:855
+#: src/pages/displays.rs:872
 msgid "No display found"
 msgstr ""
 
-#: src/pages/displays.rs:878
+#: src/pages/displays.rs:895
 msgid "Arrangement"
 msgstr ""
 
-#: src/pages/displays.rs:885
+#: src/pages/displays.rs:902
 msgid "Hide numbers"
 msgstr ""
 
-#: src/pages/displays.rs:887
+#: src/pages/displays.rs:904
 msgid "Identify"
 msgstr ""
 
-#: src/pages/displays.rs:889
+#: src/pages/displays.rs:906
 msgid "Identify displays"
 msgstr ""
 
-#: src/pages/displays.rs:1058
+#: src/pages/displays.rs:1081
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr ""
