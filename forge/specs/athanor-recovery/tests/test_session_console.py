@@ -237,11 +237,17 @@ class Console(unittest.TestCase):
 
     def test_without_xdg_vtnr_or_its_vt_it_logs_and_ends(self):
         (self.work / "tty8").write_text("not a terminal\n")
-        for vtnr in ("", "9", "8"):
+        tty = self.work / "tty"
+        for vtnr, logged in (
+            ("", "err: XDG_VTNR is not set: the recovery console has no VT"),
+            ("9", f"err: {tty}9 cannot be opened: no recovery console"),
+            ("8", f"err: {tty}8 cannot be opened: no recovery console"),
+        ):
             with self.subTest(vtnr=vtnr):
+                (self.work / "journal").unlink(missing_ok=True)
                 status, _ = self.run_console(XDG_VTNR=vtnr)
                 self.assertEqual(status, 1)
-                self.assertIn("err: ", self.file("journal"))
+                self.assertEqual(self.file("journal").splitlines(), [logged])
                 self.assertEqual(self.file("shell"), "")
         self.assertEqual((self.work / "tty8").read_text(), "not a terminal\n")
 
