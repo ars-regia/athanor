@@ -140,12 +140,6 @@ pub fn store() -> Result<store::Store, store::Error> {
     Ok(store::Store::from_env()?.sub(DIR))
 }
 
-/// Creates the keyboard's directory if it is absent and returns its canonical path, a link
-/// resolved: the one directory athanor-shelld is granted for LN9's seed (ADR-0150 point 2).
-pub fn confinement_dir() -> Result<PathBuf, store::Error> {
-    store()?.dir_for_confinement()
-}
-
 /// The system's keyboard, as systemd-localed's `X11Layout`, `X11Variant`, `X11Model` and
 /// `X11Options` hold it: comma-separated lists, empty where unset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -162,19 +156,13 @@ pub struct System {
 
 /// LN9's seed (ADR-0150 point 6): `keyboard.toml` of `store`, the keyboard's directory, made
 /// from the system's keyboard, of more than four layouts the first four, logged, with the
-/// default repeat. A creation only: the file's absence is checked under the store's lock, so a
-/// file Settings or the import wrote meanwhile, or anything else at its name, is kept.
+/// default repeat. A creation only, under the store's lock and by a link that never replaces
+/// what is at the file's name (`Locked::create`), so a file Settings or the import wrote
+/// meanwhile, one a writer made without the lock, or anything else at its name, is kept.
 /// `Ok(true)` when it wrote the file, `Ok(false)` when one was there. As the import does, it
 /// checks no name against `evdev.xml`: a keymap athanor-sulphur cannot compile leaves its last
 /// good one.
 pub fn seed(store: &store::Store, system: &System) -> Result<bool, store::Error> {
-    let held = store.lock()?;
-    let path = store.dir().join(FILE);
-    match fs::symlink_metadata(&path) {
-        Ok(_) => return Ok(false),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(source) => return Err(store::Error::Io { path, source }),
-    }
     let mut layouts = layouts(&system.layout, &system.variant);
     if layouts.len() > MAX_LAYOUTS {
         tracing::warn!(
@@ -188,13 +176,12 @@ pub fn seed(store: &store::Store, system: &System) -> Result<bool, store::Error>
         options: system.options.clone(),
         ..XkbLayouts::default()
     };
-    held.update(FILE, |_, table| {
-        table.insert("rules".to_owned(), Value::String(String::new()));
-        table.insert("model".to_owned(), Value::String(system.model.clone()));
-        fill(table, &settings);
-        Ok(())
-    })?;
-    Ok(true)
+    let mut table = Table::new();
+    table.insert("schema".to_owned(), Value::Integer(store::SCHEMA));
+    table.insert("rules".to_owned(), Value::String(String::new()));
+    table.insert("model".to_owned(), Value::String(system.model.clone()));
+    fill(&mut table, &settings);
+    store.lock()?.create(FILE, &table)
 }
 
 /// `keyboard.toml` of `store`, `None` when it is absent.
