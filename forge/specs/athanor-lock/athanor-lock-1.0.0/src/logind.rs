@@ -38,7 +38,7 @@ use athanor_services::{battery, network};
 use athanor_trust_state::{
     state_reply, Badge, STATE_METHOD, UPDATE_INTERFACE, UPDATE_NAME, UPDATE_PATH,
 };
-use athanor_unit::logind::our_session;
+use athanor_unit::logind::{our_session, session};
 use calloop::ping::Ping;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -153,16 +153,6 @@ trait Manager {
     fn power_off(&self, interactive: bool) -> zbus::Result<()>;
 }
 
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Session",
-    default_service = "org.freedesktop.login1"
-)]
-trait Session {
-    #[zbus(property)]
-    fn locked_hint(&self) -> zbus::Result<bool>;
-    fn set_locked_hint(&self, locked: bool) -> zbus::Result<()>;
-}
-
 /// Starts the logind thread on the bus at `address`, [`SYSTEM_BUS`] outside the tests. Every
 /// report goes on `reports`, followed by `ping`. The main loop's calls go on the sender
 /// returned; dropping it ends the thread.
@@ -258,11 +248,7 @@ async fn run(
         .cache_properties(CacheProperties::No)
         .build()
         .await?;
-    let watched = SessionProxy::builder(&watch)
-        .path(path.clone())
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
+    let watched = session(&watch, path.clone()).await?;
     // One stream in the order logind sent them: the machine's rules depend on it (a `Lock`
     // after an `Unlock` cancels it), and three streams polled side by side can swap two.
     let mut signals = ordered_stream::join(
@@ -274,11 +260,7 @@ async fn run(
     )
     .into_stream();
 
-    let session = SessionProxy::builder(&query)
-        .path(path)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
+    let session = session(&query, path).await?;
     let manager = ManagerProxy::builder(&query)
         .cache_properties(CacheProperties::No)
         .build()

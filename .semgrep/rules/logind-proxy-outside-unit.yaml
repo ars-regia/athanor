@@ -9,9 +9,7 @@
 # attribute whose arguments name either interface, over as many lines as rustfmt gives them.
 # A `zbus::interface` of the same name, a test's fake service, matches nothing.
 #
-# Excluded until their own change: athanor-lock's proxy, which also calls `SetLockedHint`
-# (the lock is a stop-and-ask area, ADR-0138, and its move waits for the maintainer), and
-# athanor-a11y's `systemd1.Manager` proxy, which athanor-unit does not own yet.
+# Excluded: athanor-a11y's `systemd1.Manager` proxy, which athanor-unit does not own yet.
 rules:
   - id: logind-proxy-outside-unit
     languages: [rust]
@@ -23,7 +21,6 @@ rules:
     paths:
       exclude:
         - /system/athanor-unit/
-        - /forge/specs/athanor-lock/
         - /system/athanor-a11y/src/watch.rs
     patterns:
       - pattern-regex: '#\[\s*(?:zbus::)?proxy\s*\([^\]]*?interface\s*=\s*"org\.freedesktop\.(?:login1\.Session|systemd1\.Manager)"'

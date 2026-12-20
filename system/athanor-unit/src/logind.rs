@@ -22,7 +22,8 @@ trait User {
     fn display(&self) -> zbus::Result<(String, OwnedObjectPath)>;
 }
 
-/// A logind session, `org.freedesktop.login1.Session`: the properties its readers use.
+/// A logind session, `org.freedesktop.login1.Session`: the properties its readers use, and the
+/// lock's `SetLockedHint`.
 #[zbus::proxy(
     interface = "org.freedesktop.login1.Session",
     default_service = "org.freedesktop.login1"
@@ -40,6 +41,8 @@ pub trait Session {
     /// `LockedHint`: whether the session's locker says it is locked.
     #[zbus(property)]
     fn locked_hint(&self) -> zbus::Result<bool>;
+    /// `SetLockedHint`: the lock sets the hint when it locks and unlocks (LP3).
+    fn set_locked_hint(&self, locked: bool) -> zbus::Result<()>;
 }
 
 /// The proxy of the session at `path` on `query`, uncached: each read asks logind.
