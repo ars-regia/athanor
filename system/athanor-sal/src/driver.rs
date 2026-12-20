@@ -1379,14 +1379,20 @@ impl Shell {
         let (w, h) = logical_size(&ui);
         let positioner = XdgPositioner::new(xdg_shell)?;
         // A menu replaced by another from the same button gives the button the focus back only
-        // to open again: its ring stays hidden if it was, as no key asked for it (AX8, #2128).
-        let reopened_quietly = self
-            .popup
-            .is_some_and(|open| open.menu && open.parent == parent && open.anchor == anchor)
-            && (from.ui.focus() != Some(anchor) || from.ui.quiet_focus == Some(anchor));
+        // to open again: its ring stays hidden when no key showed one, with no focus on the
+        // surface or a quiet one on the button (AX8, #2128). A ring a key showed stays shown.
+        let ringless = match from.ui.focus() {
+            None => true,
+            Some(focus) => focus == anchor && from.ui.quiet_focus == Some(anchor),
+        };
+        let reopened_quietly = ringless
+            && self
+                .popup
+                .is_some_and(|open| open.menu && open.parent == parent && open.anchor == anchor);
         self.close_popup();
         if reopened_quietly {
-            if let Some(from) = self.get_mut(parent) {
+            // An anchor that takes no focus, as a bar's line, got none back: nothing to hide.
+            if let Some(from) = self.get_mut(parent).filter(|s| s.ui.focus() == Some(anchor)) {
                 from.ui.focus_quietly(anchor);
             }
         }
@@ -6795,12 +6801,29 @@ mod tests {
         Ok(())
     }
 
-    /// A menu opened with no key, as the bar's popover the captures ask for, then replaced by
-    /// another from the same button, as a popover whose rows changed: the button the focus
-    /// passes through in between shows no ring. A ring a key had shown stays (AX8, #2128).
+    /// A menu replaced by another from the same anchor, as a bar's popover whose rows changed:
+    /// the button the focus passes through in between shows no ring when no key showed one,
+    /// with no focus on the bar, as at the captures' opening, or a click's quiet focus on the
+    /// button. A ring a key showed, on the button or on another control, stays shown; an anchor
+    /// that takes no focus, as the bar's line, leaves another control's quiet focus quiet
+    /// (AX8, #2128).
     #[test]
     fn a_reopened_popup_keeps_its_buttons_ring_hidden() -> Result<(), Error> {
-        for keyed in [false, true] {
+        #[derive(Clone, Copy, Debug)]
+        enum Case {
+            NoFocus,
+            ClickedButton,
+            KeyedButton,
+            KeyedOther,
+            LineAfterClickedOther,
+        }
+        for case in [
+            Case::NoFocus,
+            Case::ClickedButton,
+            Case::KeyedButton,
+            Case::KeyedOther,
+            Case::LineAfterClickedOther,
+        ] {
             let (client, server) = UnixStream::pair()?;
             let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
             let thread = compositor(server, offered);
@@ -6819,11 +6842,30 @@ mod tests {
                 actions,
             )?;
             let mut bar = Ui::new("Bar", Theme::default(), false);
-            let button = bar.add(Ui::ROOT, Kind::Button("Power".into()));
+            let line = bar.add(Ui::ROOT, Kind::CenterBox);
+            let other = bar.add(line, Kind::Button("Clock".into()));
+            let button = bar.add(line, Kind::Button("Power".into()));
             bar.set_has_popup(button, true);
-            if keyed {
-                bar.set_focus(Some(button));
-            }
+            let (anchor, focus) = match case {
+                Case::NoFocus => (button, button),
+                Case::ClickedButton => {
+                    bar.focus_quietly(button);
+                    (button, button)
+                }
+                Case::KeyedButton => {
+                    bar.set_focus(Some(button));
+                    (button, button)
+                }
+                Case::KeyedOther => {
+                    bar.set_focus(Some(other));
+                    (button, button)
+                }
+                Case::LineAfterClickedOther => {
+                    bar.focus_quietly(other);
+                    (line, other)
+                }
+            };
+            let ringed = matches!(case, Case::KeyedButton | Case::KeyedOther);
             let id = app.shell.open_window(bar, "bar")?;
             let menu = || {
                 let mut menu = Ui::new("Power", Theme::default(), false);
@@ -6831,12 +6873,12 @@ mod tests {
                 menu.add(list, Kind::MenuItem("Lock".into()));
                 menu
             };
-            app.shell.show_popup(id, button, None, menu(), Side::Bottom, true)?;
-            app.shell.show_popup(id, button, None, menu(), Side::Bottom, true)?;
-            let ringed = app.shell.ui(id).is_some_and(|ui| {
-                ui.focus() == Some(button) && ui.quiet_focus != Some(button)
-            });
-            assert_eq!(ringed, keyed, "the button's ring after the reopen, keyed: {keyed}");
+            app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            let ui = app.shell.ui(id).ok_or("the bar's surface")?;
+            assert_eq!(ui.focus(), Some(focus), "{case:?}: the focus after the reopen");
+            let shown = ui.quiet_focus != Some(focus);
+            assert_eq!(shown, ringed, "{case:?}: the ring after the reopen");
             queue.roundtrip(&mut app)?;
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
