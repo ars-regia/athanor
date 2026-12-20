@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The colour inversion and filter (doc_accessibility.md, AX10; ADR-0150 P3). The bar sends these
+  keys to athanor-sulphur at its start and at each change, and copies cosmic-comp's filter file
+  into them once, while `migrated` is false; the bar's quick menu and Settings' Accessibility
+  page write them.
+-->
+<schemalist>
+  <enum id="org.athanor.desktop.a11y.ColorFilter">
+    <value nick="none" value="0"/>
+    <value nick="greyscale" value="1"/>
+    <value nick="protanopia" value="2"/>
+    <value nick="deuteranopia" value="3"/>
+    <value nick="tritanopia" value="4"/>
+  </enum>
+  <schema id="org.athanor.desktop.a11y" path="/org/athanor/desktop/a11y/">
+    <key name="color-inversion" type="b">
+      <default>false</default>
+      <summary>Inverted colours</summary>
+      <description>Whether the compositor inverts the colours of every output.</description>
+    </key>
+    <key name="color-filter" enum="org.athanor.desktop.a11y.ColorFilter">
+      <default>'none'</default>
+      <summary>Colour filter</summary>
+      <description>The filter the compositor draws over every output, for colour blindness or in greys.</description>
+    </key>
+    <key name="migrated" type="b">
+      <default>false</default>
+      <summary>cosmic-comp's filter copied</summary>
+      <description>Set once the bar has copied cosmic-comp's colour filter file into these keys, or found none to copy.</description>
+    </key>
+  </schema>
+</schemalist>
