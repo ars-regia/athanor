@@ -33,7 +33,14 @@ tracing = { workspace = true }
 wayland-client = { workspace = true }
 # `unstable` for zxdg_output_v1, the outputs' logical place in a screenshot (doc_portal.md, PT8).
 wayland-protocols = { workspace = true, features = ["unstable"] }
+# wlr-output-management, which Settings' Displays page applies through (`outputs.rs`).
+wayland-protocols-wlr = { workspace = true }
 wayland-scanner = { workspace = true }
+
+[dev-dependencies]
+# A fake zwlr_output_manager_v1 for `tests/outputs.rs`.
+wayland-protocols-wlr = { workspace = true, features = ["server"] }
+wayland-server = { workspace = true }
 
 [[example]]
 name = "cc-launch"

@@ -104,13 +104,20 @@ fn typing_cancels_the_previous_generation() {
                 })
                 .await;
                 assert!(killed, "the first qalc was killed");
-                gio::glib::timeout_future(Duration::from_millis(900)).await;
+                // The engine shows an answer within DEBOUNCE + DEADLINE or never: wait for it, not
+                // for a fixed time that a loaded machine can outlast.
+                let answered =
+                    wait_until(DEBOUNCE + 2 * DEADLINE, || seen.borrow().len() == 1).await;
+                assert!(answered, "an answer was shown: {:?}", seen.borrow());
                 assert_eq!(
                     *seen.borrow(),
                     ["4"],
                     "only the second query's answer was shown"
                 );
-                assert!(live_qalc().is_empty());
+                assert!(
+                    wait_until(DEADLINE / 2, || live_qalc().is_empty()).await,
+                    "no qalc is left"
+                );
             })
         })
         .expect("a fresh context is free");

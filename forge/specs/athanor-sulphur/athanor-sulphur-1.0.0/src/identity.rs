@@ -979,7 +979,7 @@ mod tests {
     /// window switcher, which lists and activates windows (doc_overview.md, OV26); the overview,
     /// which also captures them and controls and captures the workspaces (OV31, OV32); last the
     /// lock.
-    const SHELL_CLIENTS: [(&str, &str, &[&str]); 13] = [
+    const SHELL_CLIENTS: [(&str, &str, &[&str]); 14] = [
         (
             "athanor-bar",
             "athanor-bar.service",
@@ -1054,6 +1054,11 @@ mod tests {
         (
             "cosmic-randr",
             "app-athanor-com.system76.CosmicSettings*@.service",
+            &["zwlr_output_manager_v1"],
+        ),
+        (
+            "athanor-settings",
+            "athanor-settings.service",
             &["zwlr_output_manager_v1"],
         ),
         (

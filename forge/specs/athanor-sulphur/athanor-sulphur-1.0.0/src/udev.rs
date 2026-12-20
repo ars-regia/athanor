@@ -231,35 +231,43 @@ pub(crate) fn output_of(
     seen: &mut HashSet<(connector::Handle, EdidFault)>,
     mode: Mode,
 ) -> Output {
-    let identity = identity_of(edid, name, connector, seen);
-    crate::state::build_output(
+    let read = identity_of(edid, name, connector, seen);
+    let identity = read
+        .clone()
+        .unwrap_or_else(|| crate::state::placeholder_identity("DRM"));
+    let output = crate::state::build_output(
         name,
         &identity,
         mode.size,
         mode.refresh,
         Transform::Normal,
         1.0,
-    )
+    );
+    // The state file keys a monitor by its EDID only when one was read (ADR-0159).
+    if read.is_some() {
+        output
+            .user_data()
+            .insert_if_missing(|| crate::output_state::EdidRead);
+    }
+    output
 }
 
-/// `edid` as an identity, or the placeholder.
+/// `edid` as an identity, or none when there is none or it is not valid.
 fn identity_of(
     edid: Option<&[u8]>,
     name: &str,
     connector: connector::Handle,
     seen: &mut HashSet<(connector::Handle, EdidFault)>,
-) -> athanor_edid::Identity {
-    let Some(edid) = edid else {
-        return crate::state::placeholder_identity("DRM");
-    };
-    athanor_edid::parse(edid).unwrap_or_else(|error| {
-        if first_fault(seen, connector, EdidFault::Invalid) {
-            tracing::warn!(%error, output = name, "the EDID of a monitor is not valid");
-        } else {
-            tracing::debug!(%error, output = name, "the EDID of a monitor is not valid");
-        }
-        crate::state::placeholder_identity("DRM")
-    })
+) -> Option<athanor_edid::Identity> {
+    athanor_edid::parse(edid?)
+        .inspect_err(|error| {
+            if first_fault(seen, connector, EdidFault::Invalid) {
+                tracing::warn!(%error, output = name, "the EDID of a monitor is not valid");
+            } else {
+                tracing::debug!(%error, output = name, "the EDID of a monitor is not valid");
+            }
+        })
+        .ok()
 }
 
 /// A monitor: the output and what draws it.
@@ -958,6 +966,8 @@ impl State {
         self.retry_leases();
         self.confirm_lock();
         self.retry_dark_monitors();
+        // The record of the new set, once the scan has set up every monitor (ADR-0159).
+        self.restore_outputs();
     }
 
     /// The monitors the scanner holds plugged in that no output shows: one that had no CRTC to
@@ -2785,13 +2795,14 @@ pub(crate) mod tests {
         assert!(conn, "another connector");
         // identity_of records the fault it meets.
         let id = identity_of(Some(&[0u8; 5]), "DP-1", other, &mut seen);
-        assert_eq!(id.model, "DRM");
+        assert!(id.is_none());
         assert!(!first_fault(&mut seen, other, EdidFault::Invalid));
     }
 
     #[test]
     fn an_output_reports_the_identity_in_its_edid() {
-        let id = identity_of(Some(&dell()), "DP-1", handle(), &mut Default::default());
+        let id = identity_of(Some(&dell()), "DP-1", handle(), &mut Default::default())
+            .expect("an identity");
         assert_eq!(
             (id.make.as_str(), id.model.as_str(), id.serial.as_str()),
             ("DEL", "U2412M", "1")
@@ -2814,17 +2825,33 @@ pub(crate) mod tests {
         assert_eq!(output.current_mode(), Some(mode));
     }
 
+    /// The placeholder, and no mark of an EDID read: the state file knows such a monitor by its
+    /// connector (ADR-0159). A valid EDID marks the output.
     #[test]
     fn an_output_with_no_edid_or_a_bad_one_keeps_the_placeholder() {
+        let mode = smithay::output::Mode {
+            size: (1920, 1080).into(),
+            refresh: 60_000,
+        };
         let mut bad = dell();
         bad[127] = bad[127].wrapping_add(1);
         for edid in [None, Some(bad.as_slice()), Some(&[0u8; 7][..])] {
-            let id = identity_of(edid, "DP-1", handle(), &mut Default::default());
+            let output = output_of(edid, "DP-1", handle(), &mut Default::default(), mode);
+            let physical = output.physical_properties();
             assert_eq!(
-                (id.make.as_str(), id.model.as_str(), id.serial.as_str()),
+                (physical.make.as_str(), physical.model.as_str(), physical.serial_number.as_str()),
                 ("Athanor", "DRM", "")
             );
+            assert_eq!(
+                crate::output_state::Identity::of(&output),
+                crate::output_state::Identity::Connector("DP-1".into())
+            );
         }
+        let output = output_of(Some(&dell()), "DP-1", handle(), &mut Default::default(), mode);
+        assert!(matches!(
+            crate::output_state::Identity::of(&output),
+            crate::output_state::Identity::Edid { .. }
+        ));
     }
 
     #[test]

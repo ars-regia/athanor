@@ -23,6 +23,7 @@ mod keymap;
 mod launch;
 pub mod model;
 pub mod night_light;
+pub mod outputs;
 mod protocols;
 pub mod shortcuts;
 pub mod store;

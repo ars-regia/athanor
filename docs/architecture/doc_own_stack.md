@@ -446,7 +446,7 @@ output is handled as an unplugged one, and its head stays in output management, 
 disabled. A configuration is checked whole before anything is applied, a step the GPU refuses
 undoes the steps taken, and an applied one is sent to every manager with one `done`. A monitor
 whose modes change while it stays plugged in keeps its place, and its mode while it still offers it.
-*Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #2076, ADR-0159):* after each configuration it applies, Sulphur writes the last applied configuration of the set of outputs plugged in (each head's enabled state, mode, position, scale, transform and adaptive sync, keyed by the monitors' EDID identities, the connector's name where a monitor has none) to `$XDG_STATE_HOME/athanor-sulphur/outputs`, mode 0600, replaced by a rename, and reads it at start before the first frame and again when the set of outputs changes; a set with no record keeps the defaults, and a record naming a mode a monitor does not list (a custom mode of refresh 0 at the current size aside), a position beyond 2^24 pixels, no enabled head, or a file over 64 KiB or one it cannot parse, is refused whole and logged. In `--greeter` mode it neither reads nor writes the file (OS21). Identical monitors are told apart by the connector's name (ADR-0159). The keep-or-revert deadline stays in Settings (`doc_settings.md` SE12); a deadline held by the compositor is after 1.0 (ADR-0159, #2076).
+*Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18, #2076, ADR-0159):* after each configuration it applies, Sulphur writes the last applied configuration of the set of outputs plugged in (each head's enabled state, mode, position, scale, transform and adaptive sync, keyed by the monitors' EDID identities, the connector's name where a monitor has none) to `$XDG_STATE_HOME/athanor-sulphur/outputs`, mode 0600, replaced by a rename, and reads it at start before the first frame and again when the set of outputs changes; a set with no record keeps the defaults, and a record naming a mode a monitor does not list (a custom mode of refresh 0 at the current size aside), a position beyond 2^24 pixels, no enabled head, or a file over 64 KiB or one it cannot parse, is refused whole and logged. In `--greeter` mode it neither reads nor writes the file (OS21). Identical monitors are told apart by the connector's name (ADR-0159). The keep-or-revert deadline stays in Settings (`doc_settings.md` SE12); a deadline held by the compositor is after 1.0 (ADR-0159, #2076). *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-19, #1610):* Sulphur reads the file at start once its first scan of the outputs has built them, before the first client connects, not before its first frame, which that scan draws.
 For 1.0 (decision 20): fractional scale per output; damage tracked per output, so
 that an output redraws only what changed; on an output's removal, its layer surfaces closed and
 their clients told, and its windows moved to a remaining output; outputs of a second GPU recorded as
@@ -515,7 +515,13 @@ cosmic-comp session:
    the lock screen and the polkit agent once installed. Each difference has its cause and its issue
    in `athanor-differences.toml`, and a second set of goldens is recorded only when cosmic-comp
    leaves the image (OS9 plan, questions 1 and 2). The eight causes milestone C1 listed are tied to
-   cases there (C1 results, section 3).
+   cases there (C1 results, section 3). *Amended on 2026-12-19 (proposed, to be approved by the
+   maintainer with the pull request that records it; #2133):* an entry may bound its difference by
+   `regions`, rectangles in capture pixels, and `pixels`, the most differing pixels they hold, and
+   the entries of #1994 and #2128 to #2131 must; the report fails on a bounded case with more
+   differing pixels outside the regions of its entries than the tolerance of `compare.py` that an
+   unbounded case keeps, with more than an entry's `pixels` inside its regions, or with none
+   there (`forge/test/shell/golden_report.py#check_bounds`).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
    interactive widgets (7 under decision 28, the workspaces module hidden until the overview

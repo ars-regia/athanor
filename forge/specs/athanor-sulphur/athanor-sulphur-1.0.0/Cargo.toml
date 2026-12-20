@@ -7,7 +7,8 @@ license = "GPL-3.0-or-later"
 description = "Athanor's Wayland compositor on Smithay (doc_own_stack.md, milestone C1)"
 
 [features]
-# `fuzz::run`, the entry of the protocol fuzz target, for athanor-fuzz-entries (issue #1172).
+# `fuzz::run`, the entry of the protocol fuzz target, and `readers`, the readers of the files
+# Settings writes, for athanor-fuzz-entries (issues #1172 and #2070).
 fuzz = []
 
 [dependencies]

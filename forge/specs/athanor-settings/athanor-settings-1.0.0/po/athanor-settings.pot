@@ -260,6 +260,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
+#: src/pages/displays.rs:846
 msgid "Displays"
 msgstr ""
 
@@ -313,7 +314,7 @@ msgid "appearance;theme;dark;light;accent;colour;color;contrast;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:138
-#: src/pages/wallpaper.rs:190 src/pages/wallpaper.rs:199
+#: src/pages/wallpaper.rs:271 src/pages/wallpaper.rs:280
 msgid "Wallpaper"
 msgstr ""
 
@@ -877,7 +878,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:668 src/pages/keyboard.rs:304
 msgid "None"
 msgstr ""
 
@@ -931,6 +932,174 @@ msgstr ""
 
 #: src/pages/desktop.rs:239
 msgid "Open the overview from the top corner of the screen"
+msgstr ""
+
+#: src/pages/displays.rs:167
+msgid "no connection to the compositor"
+msgstr ""
+
+#: src/pages/displays.rs:396 src/pages/displays.rs:449
+msgid "The previous settings could not be restored"
+msgstr ""
+
+#: src/pages/displays.rs:414
+msgid "The previous settings could not be restored: the displays changed meanwhile"
+msgstr ""
+
+#: src/pages/displays.rs:420
+#, rust-format
+msgid "The previous settings could not be restored: {error}"
+msgstr ""
+
+#: src/pages/displays.rs:447
+msgid "The previous settings could not be restored: each display is at its preferred mode"
+msgstr ""
+
+#: src/pages/displays.rs:550
+msgid "At least one display stays on"
+msgstr ""
+
+#: src/pages/displays.rs:566
+msgid "Not applied: the display refused it"
+msgstr ""
+
+#: src/pages/displays.rs:567
+msgid "Not applied: the displays changed meanwhile"
+msgstr ""
+
+#: src/pages/displays.rs:568
+#, rust-format
+msgid "Not applied: {error}"
+msgstr ""
+
+#: src/pages/displays.rs:607
+msgid "Use this display"
+msgstr ""
+
+#: src/pages/displays.rs:621
+#, rust-format
+msgid "{size} (recommended)"
+msgstr ""
+
+#: src/pages/displays.rs:636
+msgid "Resolution"
+msgstr ""
+
+#: src/pages/displays.rs:654
+msgid "Refresh rate"
+msgstr ""
+
+#: src/pages/displays.rs:665
+msgid "Scale"
+msgstr ""
+
+#: src/pages/displays.rs:668
+msgid "180°"
+msgstr ""
+
+#: src/pages/displays.rs:668
+msgid "270°"
+msgstr ""
+
+#: src/pages/displays.rs:668
+msgid "90°"
+msgstr ""
+
+#: src/pages/displays.rs:674
+msgid "Rotation"
+msgstr ""
+
+#: src/pages/displays.rs:678
+msgid "Variable refresh rate"
+msgstr ""
+
+#: src/pages/displays.rs:748
+msgid "Automatic"
+msgstr ""
+
+#: src/pages/displays.rs:799
+#, rust-format
+msgid "left of {}"
+msgstr ""
+
+#: src/pages/displays.rs:800
+#, rust-format
+msgid "right of {}"
+msgstr ""
+
+#: src/pages/displays.rs:801
+#, rust-format
+msgid "above {}"
+msgstr ""
+
+#: src/pages/displays.rs:802
+#, rust-format
+msgid "below {}"
+msgstr ""
+
+#: src/pages/displays.rs:804
+msgid "at the bottom"
+msgstr ""
+
+#: src/pages/displays.rs:804 src/pages/displays.rs:805
+msgid "at the centre"
+msgstr ""
+
+#: src/pages/displays.rs:804
+msgid "at the top"
+msgstr ""
+
+#: src/pages/displays.rs:805
+msgid "at the left"
+msgstr ""
+
+#: src/pages/displays.rs:805
+msgid "at the right"
+msgstr ""
+
+#: src/pages/displays.rs:806
+msgid ", "
+msgstr ""
+
+#: src/pages/displays.rs:807
+msgid "The display cannot move there"
+msgstr ""
+
+#: src/pages/displays.rs:854
+msgid "Keep these display settings?"
+msgstr ""
+
+#: src/pages/displays.rs:860
+msgid "Revert"
+msgstr ""
+
+#: src/pages/displays.rs:861
+msgid "Keep"
+msgstr ""
+
+#: src/pages/displays.rs:872
+msgid "No display found"
+msgstr ""
+
+#: src/pages/displays.rs:895
+msgid "Arrangement"
+msgstr ""
+
+#: src/pages/displays.rs:902
+msgid "Hide numbers"
+msgstr ""
+
+#: src/pages/displays.rs:904
+msgid "Identify"
+msgstr ""
+
+#: src/pages/displays.rs:906
+msgid "Identify displays"
+msgstr ""
+
+#: src/pages/displays.rs:1081
+#, rust-format
+msgid "Reverting in {seconds} seconds"
 msgstr ""
 
 #: src/pages/keyboard.rs:239
@@ -1056,7 +1225,7 @@ msgstr ""
 msgid "The keyboard settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/mod.rs:102
+#: src/pages/mod.rs:103
 #, rust-format
 msgid "Not saved: {}"
 msgstr ""
@@ -1289,8 +1458,12 @@ msgstr ""
 msgid "Sound theme"
 msgstr ""
 
-#: src/pages/wallpaper.rs:136
+#: src/pages/wallpaper.rs:161
 msgid "Hearth"
+msgstr ""
+
+#: src/pages/wallpaper.rs:230
+msgid "Same picture on every display"
 msgstr ""
 
 #: src/window.rs:87 src/window.rs:373

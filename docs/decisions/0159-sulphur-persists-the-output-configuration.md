@@ -41,6 +41,9 @@ pull request that records this record, not decisions the maintainer took.
    replaced by a rename of a temporary file in the same directory; read before the first frame;
    one record per set of outputs, holding for each head its enabled state, mode, position, scale,
    transform and adaptive sync.
+   *Amended on 2026-12-19 by the maintainer (#1610):* the file is read once Sulphur's first scan
+   of the outputs has built them, before the first client connects, not before the first frame,
+   which that scan draws (`doc_own_stack.md` OS14, as amended).
 2. **The key of a set** (*design*). Each monitor is identified by its EDID's manufacturer, product
    and serial. A monitor with no EDID is identified by its connector's name, as a distinct kind of
    identity, so that it can never equal an EDID's. The set is a multiset of identities: identical
