@@ -240,10 +240,11 @@ fn layer(layout: Layout, depth: i32) -> LayerOptions {
     options
 }
 
-/// Lays `ui` out at least `width` wide, the width its surface was configured with, and
-/// returns its height.
-fn laid_out(ui: &mut Ui, width: f32) -> f32 {
-    ui.min_width = width;
+/// Lays `ui`, a surface's new content, out across the width the compositor configured for
+/// the surface, which `current`, the content it replaces, holds as its least width; at its
+/// own width when the surface has none yet. Returns its height.
+fn laid_out(ui: &mut Ui, current: Option<&Ui>) -> f32 {
+    ui.min_width = current.map_or(0.0, |current| current.min_width);
     ui.layout().1
 }
 
@@ -542,8 +543,7 @@ impl Bar {
         }
         // Laid out across the width the compositor configured, which the surface keeps: a
         // popover opened in this turn is placed against its button in this layout (#2130).
-        let configured = shell.ui(id).map_or(0.0, |current| current.min_width);
-        let height = laid_out(&mut ui, configured);
+        let height = laid_out(&mut ui, shell.ui(id));
         let options = layer(self.layout, height.ceil() as i32);
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the bar surface");
@@ -1449,12 +1449,17 @@ mod tests {
             (ui, end)
         };
         let right = |ui: &Ui, id| ui.widget(id).rect.x + ui.widget(id).rect.w;
+        // The surface as the compositor configured it: the driver keeps the width as its
+        // content's least width.
+        let (mut current, _) = bar();
+        current.min_width = 1264.0;
         let (mut natural, end) = bar();
-        let natural_height = laid_out(&mut natural, 0.0);
+        let natural_height = laid_out(&mut natural, None);
         assert!(right(&natural, end) < 1264.0 - 100.0, "the natural width is narrower");
-        let (mut configured, end) = bar();
-        let height = laid_out(&mut configured, 1264.0);
-        assert!((right(&configured, end) - 1264.0).abs() < 1.0, "the end button at the end");
+        let (mut rebuilt, end) = bar();
+        let height = laid_out(&mut rebuilt, Some(&current));
+        assert_eq!(rebuilt.min_width, 1264.0, "the configured width carried to the new content");
+        assert!((right(&rebuilt, end) - 1264.0).abs() < 1.0, "the end button at the end");
         assert_eq!(height, natural_height, "the width leaves the height, the layer's depth");
     }
 }
