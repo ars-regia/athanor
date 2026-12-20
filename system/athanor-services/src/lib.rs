@@ -19,7 +19,8 @@ pub mod audio;
 pub mod battery;
 #[cfg(feature = "bluetooth")]
 pub mod bluetooth;
-#[cfg(all(test, feature = "bluetooth"))]
+#[cfg(feature = "bluetooth")]
+#[cfg(test)]
 mod fake_bluez;
 #[cfg(feature = "logind")]
 pub mod logind;
