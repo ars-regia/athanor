@@ -86,7 +86,7 @@ use smithay::reexports::drm::node::node_path;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The formats tried for each output's swapchain, in order: 8 bits a channel.
@@ -416,18 +416,33 @@ fn backend_event(event: LibinputEvent) -> Option<InputEvent<LibinputInputBackend
     })
 }
 
-/// The path of the device's render node, from the lookup `found` of `drm::node::node_path`:
-/// none when the lookup finds no render node (`NotFound`), as for simpledrm, the display left
-/// when no GPU driver loads (#1462), and then the renderer draws on the primary node, where
-/// Mesa is expected, not yet observed, to draw in software (kms_swrast, llvmpipe). Any other
-/// failure of the lookup, such as a sysfs entry that cannot be read, is an error, and the
-/// backend does not start. drm-0.14.1 also answers `NotFound` when sysfs names a render node
-/// that `/dev/dri` does not hold, which this cannot tell apart.
-fn render_path(found: io::Result<PathBuf>) -> io::Result<Option<PathBuf>> {
-    match found {
-        Ok(path) => Ok(Some(path)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+/// The path of the device's render node, from the names `entries` read in its sysfs directory
+/// `sysfs` (`/sys/dev/char/<major>:<minor>/device/drm`) and the lookup `found` of
+/// `drm::node::node_path`. None only when sysfs lists no `renderD*` entry for the device, as for
+/// simpledrm, the display left when no GPU driver loads (#1462): the renderer then draws on the
+/// primary node, where Mesa is expected, not yet observed, to draw in software (kms_swrast,
+/// llvmpipe). A render node that sysfs lists and `/dev/dri` does not hold, as when the unit's
+/// view of /dev hides it or udev has not created it yet, a sysfs directory that cannot be read,
+/// and any other failure of the lookup are errors, and the backend does not start.
+fn render_path(
+    sysfs: &Path,
+    entries: io::Result<Vec<String>>,
+    found: io::Result<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let entries =
+        entries.map_err(|error| format!("{} cannot be read: {error}", sysfs.display()))?;
+    let listed = entries.iter().find(|name| name.starts_with("renderD"));
+    match (found, listed) {
+        (Ok(path), _) => Ok(Some(path)),
+        (Err(error), None) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        (Err(error), Some(name)) if error.kind() == io::ErrorKind::NotFound => Err(format!(
+            "{} lists the render node {name}, but /dev/dri/{name} is missing: {error}",
+            sysfs.display()
+        )),
+        (Err(error), _) => Err(format!(
+            "the render node in {} cannot be found: {error}",
+            sysfs.display()
+        )),
     }
 }
 
@@ -442,15 +457,21 @@ pub fn start(
     let seat = session.seat();
     let path = primary_gpu(&seat)?.ok_or_else(|| format!("no GPU on {seat}"))?;
     let node = DrmNode::from_path(&path)?;
-    let render = render_path(node_path(&node, NodeType::Render)).map_err(|error| {
-        format!("the render node of {} cannot be found: {error}", path.display())
-    })?;
-    let render_node = match render {
+    let sysfs = PathBuf::from(format!(
+        "/sys/dev/char/{}:{}/device/drm",
+        node.major(),
+        node.minor()
+    ));
+    let entries = std::fs::read_dir(&sysfs).and_then(|dir| {
+        dir.map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect()
+    });
+    let render_node = match render_path(&sysfs, entries, node_path(&node, NodeType::Render))? {
         Some(render) => DrmNode::from_path(render)?,
         None => {
             tracing::info!(
                 gpu = %path.display(),
-                "the lookup found no render node: drawing on the primary node"
+                "sysfs lists no render node: drawing on the primary node"
             );
             node
         }
@@ -3214,17 +3235,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_render_node_not_found_falls_back_to_the_primary_node() {
+    fn only_a_device_without_a_render_node_in_sysfs_draws_on_its_primary_node() {
         use std::io::{Error, ErrorKind};
-        use std::path::PathBuf;
+        use std::path::{Path, PathBuf};
+        let sysfs = Path::new("/sys/dev/char/226:0/device/drm");
+        let names = |names: &[&str]| Ok(names.iter().map(|name| name.to_string()).collect());
+        let missing = || Err(Error::new(ErrorKind::NotFound, "not found"));
         let render = PathBuf::from("/dev/dri/renderD128");
-        assert_eq!(render_path(Ok(render.clone())).ok(), Some(Some(render)));
-        // simpledrm registers only a primary node (#1462).
-        let missing = Error::new(ErrorKind::NotFound, "no render node");
-        assert_eq!(render_path(Err(missing)).ok(), Some(None));
+        // A render node found is drawn on.
+        let found = render_path(sysfs, names(&["card0", "renderD128"]), Ok(render.clone()));
+        assert_eq!(found, Ok(Some(render)));
+        // simpledrm: sysfs lists only the primary node (#1462).
+        assert_eq!(render_path(sysfs, names(&["card0"]), missing()), Ok(None));
+        // Listed in sysfs and missing from /dev/dri: an error naming both paths.
+        let hidden = render_path(sysfs, names(&["card0", "renderD128"]), missing());
+        let hidden = hidden.err().unwrap_or_default();
+        assert!(hidden.contains("/sys/dev/char/226:0/device/drm"), "{hidden}");
+        assert!(hidden.contains("/dev/dri/renderD128"), "{hidden}");
+        // A sysfs directory that cannot be read, and any other failure of the lookup.
+        let unreadable = Err(Error::new(ErrorKind::PermissionDenied, "denied"));
+        assert!(render_path(sysfs, unreadable, missing()).is_err());
         for kind in [ErrorKind::PermissionDenied, ErrorKind::Other, ErrorKind::Interrupted] {
-            let error = render_path(Err(Error::new(kind, "sysfs"))).err();
-            assert_eq!(error.map(|error| error.kind()), Some(kind), "{kind:?} stays an error");
+            let failed = Err(Error::new(kind, "lookup"));
+            assert!(render_path(sysfs, names(&["card0"]), failed).is_err(), "{kind:?}");
         }
     }
 }

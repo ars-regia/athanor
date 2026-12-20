@@ -1493,9 +1493,11 @@ compositor and that the own compositor did not yet offer:
         from cosmic-comp's code (OS3);
         *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request
         that records it, ADR-0145; #1462):* the DRM backend starts on a GPU without a render
-        node. When the lookup of the primary GPU's render node finds none (`NotFound`), as for
-        simpledrm when no GPU driver loads, it draws on the primary node; any other failure of
-        the lookup stops the start (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/udev.rs#render_path`).
+        node. When the device's sysfs directory, `/sys/dev/char/<major>:<minor>/device/drm`,
+        lists no `renderD*` entry, as for simpledrm when no GPU driver loads, it draws on the
+        primary node. A render node that sysfs lists and `/dev/dri` does not hold, a sysfs
+        directory that cannot be read and any other failure of the lookup stop the start
+        (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/udev.rs#render_path`).
         On that node `wl_drm` is not offered, since it names only a render node, and dmabuf
         feedback names the primary (card) node as its main device;
       - `wp_tearing_control_manager_v1`, standard. Its asynchronous page flip is first proposed
