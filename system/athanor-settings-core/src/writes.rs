@@ -7,8 +7,8 @@
 //! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config`, except the
 //! delays of slow and bounce keys, which GNOME's schema leaves unbounded and AX11 bounds to
 //! [`KEY_DELAY`]. Keys whose
-//! schema is not shipped yet (`org.athanor.desktop.a11y`, `org.athanor.desktop.audio`) join the
-//! table with it.
+//! schema is not shipped yet (`org.athanor.desktop.a11y`) join the table with it; mono audio's,
+//! `org.athanor.desktop.audio`, ships with athanor-sessiond and joins with its Accessibility row.
 
 use std::collections::BTreeMap;
 use std::fmt;

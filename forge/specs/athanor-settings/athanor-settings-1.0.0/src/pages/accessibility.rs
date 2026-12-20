@@ -2,7 +2,8 @@
 //! written to the key its consumers read, through the table of SE7 alone. Rows whose writer or
 //! schema is not shipped yet are absent (maintainer decision, 2026-12-09): the magnifier's
 //! behaviour and the colour filters, which wait for the preference store's magnifier step
-//! (#1829), and mono audio (AX19), whose schema `org.athanor.desktop.audio` is not installed.
+//! (#1829), and mono audio (AX19), whose schema `org.athanor.desktop.audio` athanor-sessiond
+//! ships while its row is not written yet.
 //! High contrast goes through the apply function of doc_visual_language.md VL4, as the bar's
 //! row does, so that the compositor's outline follows it.
 

@@ -10,8 +10,8 @@
 //! while the server is healthy nothing retries.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{self as events, RecvTimeoutError};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self as events, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,14 +19,18 @@ use std::time::{Duration, Instant};
 use athanor_unit::text::{line, NAME_CHARS};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::channelmap::Map;
-use libpulse_binding::context::introspect::{CardInfo, SinkInputInfo};
+use libpulse_binding::context::introspect::{CardInfo, CardPortInfo, SinkInputInfo};
 use libpulse_binding::context::subscribe::{Facility, InterestMaskSet};
 use libpulse_binding::context::{Context, FlagSet, State};
+use libpulse_binding::def::{DevicePortType, PortAvailable};
+use libpulse_binding::direction::FlagSet as Direction;
 use libpulse_binding::mainloop::threaded::Mainloop;
 use libpulse_binding::proplist::{properties, Proplist};
 use libpulse_binding::volume::{ChannelVolumes, Volume};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
+
+use crate::headset::{self, Choice, Plan};
 
 /// The sound server's 100 %, `PA_VOLUME_NORM`.
 pub const NORMAL: u32 = 0x10000;
@@ -38,6 +42,8 @@ pub const MAX_DEVICES: usize = 16;
 pub const MAX_STREAMS: usize = 32;
 /// The most profiles the model lists for one card.
 pub const MAX_PROFILES: usize = 64;
+/// The most ports the model lists for one card.
+pub const MAX_PORTS: usize = 32;
 /// The introspection calls of one refresh: the two defaults, sinks, sources, streams and cards.
 const CALLS: u8 = 6;
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -135,6 +141,38 @@ pub struct Card {
     pub profiles: Vec<Profile>,
     /// The name of the active profile.
     pub active: Option<String>,
+    /// The card's ports, for the combo jack's question ([`headset`]).
+    pub ports: Vec<Port>,
+}
+
+/// What a port is for, as the server types it; only the kinds the combo jack's question reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortKind {
+    /// An output for headphones.
+    Headphones,
+    /// A headset's microphone.
+    Headset,
+    /// Any other microphone.
+    Mic,
+    /// Every other kind.
+    Other,
+}
+
+/// One port of a card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Port {
+    /// The sound server's name, to select it.
+    pub name: String,
+    /// An input, else an output.
+    pub input: bool,
+    /// What the port is for.
+    pub kind: PortKind,
+    /// Plugged in, or of unknown state: not reported unplugged.
+    pub available: bool,
+    /// The ports whose availability the server can only report together, a combo jack's.
+    pub group: Option<String>,
+    /// The profiles that carry the port, from the highest priority down.
+    pub profiles: Vec<String>,
 }
 
 /// The device the module controls: the default one, else the first.
@@ -213,6 +251,18 @@ pub enum AudioCommand {
         /// The profile's [`Profile::name`].
         profile: String,
     },
+    /// What was plugged into a card's combo jack (doc_session_daemons.md SD15): the ports
+    /// [`headset::plan`] selects, after the profile that carries them when the active one does
+    /// not. Refused for a card with nothing plugged into such a jack.
+    Headset {
+        /// The card's [`Card::index`].
+        card: u32,
+        /// What the person said was plugged in.
+        choice: Choice,
+    },
+    /// Mono output (doc_accessibility.md AX19): pipewire-pulse's `force-mono-output` message,
+    /// which mixes what its clients play down to one channel.
+    Mono(bool),
 }
 
 /// The wait before reconnection number `attempt`, counted from 0: one second, doubling to
@@ -258,6 +308,8 @@ struct Gathering {
     streams: Vec<Stream>,
     cards: Vec<Card>,
     volumes: HashMap<Target, Levels>,
+    /// The ports each device carries.
+    ports: HashMap<Target, Vec<String>>,
     /// It began after the server took a balance or a profile, so it reads what that left and
     /// is published whatever it finds ([`Shared::answer`]).
     answered: bool,
@@ -268,6 +320,11 @@ struct Shared {
     gathering: Mutex<Gathering>,
     /// The volumes of the last refresh, to scale or balance for a command.
     volumes: Mutex<HashMap<Target, Levels>>,
+    /// The ports each device carried at the last refresh, to select one on its device.
+    ports: Mutex<HashMap<Target, Vec<String>>>,
+    /// A headset choice waiting for the profile it asked of its card: the card, the choice and
+    /// the profile. Carried out again once the server has answered the profile.
+    headset: Mutex<Option<(u32, Choice, String)>>,
     /// The server took a balance or a profile: the next refresh to begin is published even when
     /// it finds nothing changed, so a control the person moved goes back to what stands.
     answered: AtomicBool,
@@ -289,6 +346,8 @@ impl Shared {
     fn publish_empty(&self) {
         *locked(&self.gathering) = Gathering::default();
         locked(&self.volumes).clear();
+        locked(&self.ports).clear();
+        *locked(&self.headset) = None;
         self.state.send_if_modified(|state| {
             let next = AudioState {
                 refused: state.refused,
@@ -327,6 +386,7 @@ impl Shared {
         let done = std::mem::take(&mut *gathering);
         drop(gathering);
         *locked(&self.volumes) = done.volumes;
+        *locked(&self.ports) = done.ports;
         let answered = done.answered;
         self.state.send_if_modified(|state| {
             let next = AudioState {
@@ -345,6 +405,20 @@ impl Shared {
         });
         if done.stale {
             self.events.send(Event::Changed).ok();
+        }
+        // The profile a headset choice asked for is active: the ports follow, on what this
+        // refresh read.
+        let pending = locked(&self.headset).clone();
+        if let Some((card, choice, profile)) = pending {
+            let active = self.state.borrow().cards.iter().any(|known| {
+                known.index == card && known.active.as_deref() == Some(profile.as_str())
+            });
+            if active {
+                *locked(&self.headset) = None;
+                self.events
+                    .send(Event::Command(AudioCommand::Headset { card, choice }))
+                    .ok();
+            }
         }
     }
 
@@ -446,6 +520,37 @@ fn card(info: &CardInfo) -> Option<Card> {
         ),
         profiles,
         active: active.map(str::to_owned),
+        ports: info.ports.iter().filter_map(port).take(MAX_PORTS).collect(),
+    })
+}
+
+/// A card's port with a name: its kind, whether it is plugged in, its availability group and
+/// the profiles that carry it, the highest priority first. Names come from the server and are
+/// only passed back to it.
+fn port(info: &CardPortInfo) -> Option<Port> {
+    let name = info.name.as_deref()?;
+    let mut profiles: Vec<_> = info.profiles.iter().collect();
+    profiles.sort_by_key(|profile| std::cmp::Reverse(profile.priority));
+    Some(Port {
+        name: name.to_owned(),
+        input: info.direction.contains(Direction::INPUT),
+        kind: match info.r#type {
+            DevicePortType::Headphones => PortKind::Headphones,
+            DevicePortType::Headset => PortKind::Headset,
+            DevicePortType::Mic => PortKind::Mic,
+            _ => PortKind::Other,
+        },
+        available: info.available != PortAvailable::No,
+        group: info
+            .availability_group
+            .as_deref()
+            .filter(|group| !group.is_empty())
+            .map(str::to_owned),
+        profiles: profiles
+            .iter()
+            .filter_map(|profile| profile.name.as_deref().map(str::to_owned))
+            .take(MAX_PROFILES)
+            .collect(),
     })
 }
 
@@ -488,6 +593,11 @@ fn refresh(shared: &Arc<Shared>, context: &Context) {
                     gathering
                         .volumes
                         .insert(Target::Device(true, name.to_owned()), levels);
+                    let ports = info.ports.iter().filter_map(|p| p.name.as_deref());
+                    gathering.ports.insert(
+                        Target::Device(true, name.to_owned()),
+                        ports.take(MAX_PORTS).map(str::to_owned).collect(),
+                    );
                 }
             }
         }
@@ -511,6 +621,11 @@ fn refresh(shared: &Arc<Shared>, context: &Context) {
                     gathering
                         .volumes
                         .insert(Target::Device(false, name.to_owned()), levels);
+                    let ports = info.ports.iter().filter_map(|p| p.name.as_deref());
+                    gathering.ports.insert(
+                        Target::Device(false, name.to_owned()),
+                        ports.take(MAX_PORTS).map(str::to_owned).collect(),
+                    );
                 }
             }
         }
@@ -599,12 +714,71 @@ fn set_device_volume(
 }
 
 /// Whether the server's answer to `command` is followed by a refresh published whatever it
-/// finds ([`Shared::answer`]): a balance or a profile can change nothing the server reports.
+/// finds ([`Shared::answer`]): a balance, a profile or a port can change nothing the server
+/// reports, and a headset choice's profile is followed by its ports.
 fn answers(command: &AudioCommand) -> bool {
     matches!(
         command,
-        AudioCommand::Balance { .. } | AudioCommand::Profile { .. }
+        AudioCommand::Balance { .. } | AudioCommand::Profile { .. } | AudioCommand::Headset { .. }
     )
+}
+
+/// The device of `card` that carries `port`, among `ports`, an input's or an output's.
+fn carrier(
+    state: &AudioState,
+    ports: &HashMap<Target, Vec<String>>,
+    card: u32,
+    (input, port): (bool, &str),
+) -> Option<String> {
+    let devices = if input { &state.inputs } else { &state.outputs };
+    devices
+        .iter()
+        .filter(|device| device.card == Some(card))
+        .find(|device| {
+            ports
+                .get(&Target::Device(!input, device.name.clone()))
+                .is_some_and(|carried| carried.iter().any(|name| name == port))
+        })
+        .map(|device| device.name.clone())
+}
+
+/// Carries out a headset choice on a ready context, under the lock: the ports, or the profile
+/// that carries them first ([`headset::plan`]).
+fn choose_headset(
+    shared: &Arc<Shared>,
+    context: &Context,
+    (card, choice): (u32, Choice),
+    done: impl Fn(&'static str) -> Box<dyn FnMut(bool)>,
+) {
+    let state = shared.state.borrow().clone();
+    let Some(known) = state.cards.iter().find(|known| known.index == card) else {
+        return shared.refuse("a headset choice for a card that is not known");
+    };
+    let ports = locked(&shared.ports).clone();
+    let planned = headset::plan(known, choice, |input, port| {
+        carrier(&state, &ports, card, (input, port))
+    });
+    match planned {
+        Err(why) => shared.refuse(why),
+        Ok(Plan::Profile(profile)) => {
+            *locked(&shared.headset) = Some((card, choice, profile.clone()));
+            context.introspect().set_card_profile_by_name(
+                &known.name,
+                &profile,
+                Some(done("headset profile")),
+            );
+        }
+        Ok(Plan::Ports { output, input }) => {
+            *locked(&shared.headset) = None;
+            let mut introspect = context.introspect();
+            if let Some((sink, port)) = output {
+                introspect.set_sink_port_by_name(&sink, &port, Some(done("headphones port")));
+            }
+            if let Some((source, port)) = input {
+                introspect.set_source_port_by_name(&source, &port, Some(done("microphone port")));
+            }
+        }
+    }
 }
 
 /// Carries out `command` on a ready context, under the lock. A refusal is counted, either now
@@ -684,6 +858,22 @@ fn execute(shared: &Arc<Shared>, context: &mut Context, command: AudioCommand) {
             } else {
                 context.set_default_source(&name, done);
             }
+        }
+        AudioCommand::Headset { card, choice } => {
+            choose_headset(shared, context, (card, choice), callback);
+        }
+        AudioCommand::Mono(on) => {
+            let at = shared.clone();
+            context.introspect().send_message_to_object(
+                "/core",
+                "pipewire-pulse:force-mono-output",
+                if on { "true" } else { "false" },
+                move |ok, _| {
+                    if !ok {
+                        at.refuse("mono output");
+                    }
+                },
+            );
         }
     }
 }
@@ -871,6 +1061,8 @@ pub fn spawn(
         state,
         gathering: Mutex::new(Gathering::default()),
         volumes: Mutex::new(HashMap::new()),
+        ports: Mutex::new(HashMap::new()),
+        headset: Mutex::new(None),
         answered: AtomicBool::new(false),
         events: tx.clone(),
     });
@@ -904,7 +1096,11 @@ mod tests {
     fn volumes_round_trip_and_are_bounded() {
         assert_eq!(percent(NORMAL), 100.0);
         assert_eq!(percent(NORMAL / 2), 50.0);
-        assert_eq!(percent(NORMAL * 3 / 2), 150.0, "amplified, as CC5 lets it be");
+        assert_eq!(
+            percent(NORMAL * 3 / 2),
+            150.0,
+            "amplified, as CC5 lets it be"
+        );
         assert_eq!(percent(NORMAL * 2), 150.0, "beyond the opt-in's ceiling");
         assert_eq!(raw(100.0), NORMAL);
         assert_eq!(raw(150.0), NORMAL * 3 / 2);
@@ -964,6 +1160,8 @@ mod tests {
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
+            ports: Mutex::new(HashMap::new()),
+            headset: Mutex::new(None),
             answered: AtomicBool::new(false),
             events,
         };
@@ -992,7 +1190,10 @@ mod tests {
         assert!(inbox.try_recv().is_err(), "nothing else was held");
         let state = rx.borrow();
         assert_eq!(state.default_output.as_deref(), Some("headphones"));
-        assert_eq!(chosen(&state.outputs, state.default_output.as_deref()), Some(1));
+        assert_eq!(
+            chosen(&state.outputs, state.default_output.as_deref()),
+            Some(1)
+        );
     }
 
     fn stereo(left: u32, right: u32) -> Levels {
@@ -1065,7 +1266,10 @@ mod tests {
         assert!(listed(&role(Some("music")), true, true));
         assert!(!listed(&role(Some("event")), true, true), "an event sound");
         assert!(!listed(&role(Some("music")), false, true), "no volume");
-        assert!(!listed(&role(Some("music")), true, false), "set only by its client");
+        assert!(
+            !listed(&role(Some("music")), true, false),
+            "set only by its client"
+        );
     }
 
     #[test]
@@ -1081,6 +1285,7 @@ mod tests {
                 label: "Built-in Audio".into(),
                 profiles: vec![profile("output:analog-stereo"), profile("off")],
                 active: Some("output:analog-stereo".into()),
+                ports: Vec::new(),
             }],
             ..AudioState::default()
         };
@@ -1102,6 +1307,8 @@ mod tests {
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
+            ports: Mutex::new(HashMap::new()),
+            headset: Mutex::new(None),
             answered: AtomicBool::new(false),
             events,
         };
@@ -1118,6 +1325,7 @@ mod tests {
             label: "Built-in Audio".into(),
             profiles: Vec::new(),
             active: None,
+            ports: Vec::new(),
         };
         {
             let mut gathering = locked(&shared.gathering);
@@ -1146,6 +1354,8 @@ mod tests {
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
+            ports: Mutex::new(HashMap::new()),
+            headset: Mutex::new(None),
             answered: AtomicBool::new(false),
             events,
         });
@@ -1167,7 +1377,11 @@ mod tests {
         refresh(&shared);
         assert!(!rx.has_changed().expect("open"), "once");
         (shared.answer("card profile"))(false);
-        assert_eq!(rx.borrow_and_update().refused, 1, "a refusal is counted as before");
+        assert_eq!(
+            rx.borrow_and_update().refused,
+            1,
+            "a refusal is counted as before"
+        );
     }
 
     /// A refresh that began before the server took a balance may have read before it: it is
@@ -1180,6 +1394,8 @@ mod tests {
             state,
             gathering: Mutex::new(Gathering::default()),
             volumes: Mutex::new(HashMap::new()),
+            ports: Mutex::new(HashMap::new()),
+            headset: Mutex::new(None),
             answered: AtomicBool::new(false),
             events,
         });
@@ -1200,7 +1416,7 @@ mod tests {
         assert!(rx.has_changed().expect("open"), "begun after it");
     }
 
-    /// Only a balance and a profile are answered with a forced refresh.
+    /// Only a balance, a profile and a headset choice are answered with a forced refresh.
     #[test]
     fn a_balance_and_a_profile_are_answered() {
         let name = || "speakers".to_owned();
@@ -1213,6 +1429,10 @@ mod tests {
             AudioCommand::Profile {
                 card: "pci".into(),
                 profile: "off".into(),
+            },
+            AudioCommand::Headset {
+                card: 3,
+                choice: Choice::Headset,
             },
         ];
         let not = [
@@ -1235,9 +1455,62 @@ mod tests {
                 percent: 50,
             },
             AudioCommand::StreamMute { index: 7, on: true },
+            AudioCommand::Mono(true),
         ];
         assert!(answered.iter().all(answers));
         assert!(!not.iter().any(answers));
+    }
+
+    /// A port is selected on the device of its card that carries it, never on another card's
+    /// device or on one of its own that does not carry it.
+    #[test]
+    fn a_port_is_selected_on_the_device_that_carries_it() {
+        let device = |name: &str, card: u32| Device {
+            name: name.into(),
+            label: name.into(),
+            percent: 50.0,
+            muted: false,
+            balance: None,
+            card: Some(card),
+        };
+        let state = AudioState {
+            outputs: vec![device("hdmi", 3), device("other", 4), device("analog", 3)],
+            inputs: vec![device("mic", 3)],
+            ..AudioState::default()
+        };
+        let ports = HashMap::from([
+            (
+                Target::Device(true, "hdmi".into()),
+                vec!["hdmi-output-0".into()],
+            ),
+            (
+                Target::Device(true, "other".into()),
+                vec!["analog-output-headphones".into()],
+            ),
+            (
+                Target::Device(true, "analog".into()),
+                vec!["analog-output-headphones".into()],
+            ),
+            (
+                Target::Device(false, "mic".into()),
+                vec!["analog-input-headset-mic".into()],
+            ),
+        ]);
+        let found = |input, port| carrier(&state, &ports, 3, (input, port));
+        assert_eq!(
+            found(false, "analog-output-headphones").as_deref(),
+            Some("analog")
+        );
+        assert_eq!(
+            found(true, "analog-input-headset-mic").as_deref(),
+            Some("mic")
+        );
+        assert_eq!(
+            found(true, "analog-output-headphones"),
+            None,
+            "an output is no input"
+        );
+        assert_eq!(found(false, "spdif"), None);
     }
 
     /// With no server to reach, the model settles on the empty state, refuses what it is
@@ -1294,6 +1567,11 @@ mod tests {
                 card: "x".into(),
                 profile: "off".into(),
             },
+            AudioCommand::Headset {
+                card: 0,
+                choice: Choice::Headphones,
+            },
+            AudioCommand::Mono(true),
         ]
         .into_iter()
         .zip(2..)

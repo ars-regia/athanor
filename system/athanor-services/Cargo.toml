@@ -14,7 +14,10 @@ futures-util = { workspace = true }
 athanor-unit = { path = "../athanor-unit", features = ["bus-caller"] }
 libc = { workspace = true }
 # The PulseAudio protocol that pipewire-pulse serves, on libpulse's threaded main loop.
-libpulse-binding = { workspace = true }
+# `pa_v15`: a port's type and availability group, which tell a combo jack (headset.rs), and the
+# message API of pipewire-pulse's mono output (doc_session_daemons.md SD15); Fedora's libpulse is
+# newer than 15.
+libpulse-binding = { workspace = true, features = ["pa_v15"] }
 # The bound of the generic call that carries a passphrase to UDisks2 (udisks.rs).
 serde = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

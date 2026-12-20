@@ -4,6 +4,7 @@
 pub mod bus;
 pub mod confine;
 pub mod dialog;
+pub mod headset;
 pub mod i18n;
 pub mod identify;
 pub mod link;

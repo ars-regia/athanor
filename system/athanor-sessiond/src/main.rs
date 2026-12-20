@@ -1,19 +1,30 @@
 //! `athanor-sessiond` (`doc_session_daemons.md` SD1): confines itself, tells systemd it is
-//! ready, hosts the session's Bluetooth agent (SD24), resets COSMIC's appearance values (SD16)
-//! and runs until the session stops it.
+//! ready, hosts the session's Bluetooth agent (SD24), resets COSMIC's appearance values (SD16),
+//! raises the battery notices (SD14), asks what was plugged into a combo jack and applies mono
+//! audio (SD15), and runs until the session stops it.
 
 use std::env;
 use std::error::Error;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Instant;
 
+use athanor_i18n::Catalog;
 use athanor_services::agents::{Units, ANSWER};
+use athanor_services::audio::{self, AudioCommand, AudioState};
 use athanor_services::bluetooth::{self, BluetoothCommand};
 use athanor_services::mirror::{self, Source};
 use athanor_services::{logind, Bus, Buses};
-use athanor_sessiond::{agents, appearance, confine};
+use athanor_sessiond::{agents, appearance, bus, confine, headset, mono};
 use athanor_unit::{journal, notify, sandbox};
 use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
+
+/// The catalog of the battery notices' text.
+const DOMAIN: &str = "athanor-sessiond";
+/// `athanor-osd`'s interface, which draws the headset dialog (doc_osd.md OD19).
+const OSD: &str = "os.athanor.Osd1";
+const OSD_PATH: &str = "/os/athanor/Osd1";
 
 /// Landlock while the process has one thread (SD17), with the grants of `confine`.
 fn confine_self(grants: &confine::Grants) -> Result<(), Box<dyn Error>> {
@@ -77,13 +88,92 @@ async fn bluetooth_agent(connection: zbus::Connection) -> String {
     }
 }
 
-/// The watchdog, the session's Bluetooth agent and the reset, then nothing until the session
-/// stops the unit. The battery notices (SD14, `athanor_sessiond::bus::run`) start at SD22 step
-/// 8 (S3), when cosmic-settings-daemon and its own notices leave, so that one process notifies
-/// at a time (NC13; maintainer decision, 2026-11-07). The daemon's connection to the session
-/// bus serves the watchdog's roundtrip (doc_session.md SN6) and `os.athanor.Agents1`; without
-/// it the manager would end the daemon for want of a ping, so a failed or closed connection is
-/// a failed run. An agent that stops is started again in the daemon (`agents::supervise`).
+/// The battery notices (SD14) until UPower's mirror or the signals end; returns why. An end
+/// is a failed run, and the restart reads the battery state again (SD18).
+async fn battery_notices() -> String {
+    let handle = Handle::current();
+    let system = match Buses::new(handle.clone()).connection(Bus::System).await {
+        Ok(system) => system,
+        Err(err) => return format!("no system bus for UPower: {err}"),
+    };
+    // Signals on one connection, calls on another that subscribes to nothing (#1035).
+    let connections = async {
+        let signals = zbus::Connection::session().await?;
+        let query = zbus::Connection::session().await?;
+        Ok::<_, zbus::Error>((signals, query))
+    };
+    let (signals, query) = match connections.await {
+        Ok(connections) => connections,
+        Err(err) => return format!("no session bus for the notices: {err}"),
+    };
+    let catalog = Catalog::load(DOMAIN).unwrap_or_else(|(path, err)| {
+        tracing::error!(path = %path.display(), %err, "the notices' translations are unavailable");
+        Catalog::empty()
+    });
+    match bus::run(&handle, system, &signals, &query, &catalog).await {
+        Ok(()) => "the battery notices ended".into(),
+        Err(err) => format!("the battery notices stopped: {err}"),
+    }
+}
+
+/// Asks `athanor-osd` what was plugged into a combo jack (SD15), on a connection that serves
+/// nothing, so a slow overlay holds no other call (#1035). Ends with the audio model.
+async fn headset_questions(audio: watch::Receiver<AudioState>, started: Instant) {
+    let connection = match zbus::Connection::session().await {
+        Ok(connection) => connection,
+        Err(err) => {
+            tracing::error!(%err, "no session bus to ask about a combo jack; nothing is asked");
+            return;
+        }
+    };
+    headset::follow(audio, started, |card| {
+        let connection = connection.clone();
+        async move {
+            let body = (card,);
+            let call = connection.call_method(
+                Some(OSD),
+                OSD_PATH,
+                Some(OSD),
+                "ConfirmHeadset",
+                &body,
+            );
+            match tokio::time::timeout(headset::CALL, call).await {
+                Ok(Ok(_)) => Ok(()),
+                Ok(Err(err)) => Err(err.to_string()),
+                Err(_) => Err(format!("no answer within {:?}", headset::CALL)),
+            }
+        }
+    })
+    .await;
+    tracing::error!("the audio model ended; no combo jack is followed");
+}
+
+/// Mono audio (SD15, AX19): the key on a thread of its own, applied once the audio model has
+/// settled.
+async fn mono_audio(model: watch::Receiver<AudioState>, commands: mpsc::UnboundedSender<AudioCommand>) {
+    let values = match mono::values().await {
+        Ok(Ok(values)) => values,
+        Ok(Err(why)) => {
+            tracing::error!(%why, "mono audio is not followed");
+            return;
+        }
+        Err(_) => {
+            tracing::error!("mono audio's thread ended before it read the key");
+            return;
+        }
+    };
+    mono::follow(values, model, commands, mono::wpctl).await;
+    tracing::error!("mono audio's key is no longer followed");
+}
+
+/// The watchdog, the session's Bluetooth agent, the battery notices, the combo jack's question
+/// and mono audio, and the reset, until the session stops the unit. The notices start now that
+/// cosmic-settings-daemon has left (SD22 step 8), so one process notifies at a time (NC13;
+/// maintainer decision, 2026-11-07). The daemon's connection to the session bus serves the
+/// watchdog's roundtrip (doc_session.md SN6) and `os.athanor.Agents1`; without it the manager
+/// would end the daemon for want of a ping, so a failed or closed connection is a failed run,
+/// and so is the end of the notices. An agent that stops is started again in the daemon
+/// (`agents::supervise`); the audio tasks log their end and the rest keeps running.
 async fn serve() -> ExitCode {
     let connection = match zbus::Connection::session().await {
         Ok(connection) => connection,
@@ -93,11 +183,22 @@ async fn serve() -> ExitCode {
         }
     };
     athanor_unit::watchdog::spawn(&connection);
+    let started = Instant::now();
     let agent = tokio::spawn(agents::supervise(connection, bluetooth_agent));
+    let notices = tokio::spawn(battery_notices());
+    let (model, commands) = audio::spawn(&Handle::current());
+    tokio::spawn(headset_questions(model.clone(), started));
+    tokio::spawn(mono_audio(model, commands));
     reset_appearance().await;
-    match agent.await {
-        Ok(()) => tracing::error!("the connection to the session bus closed"),
-        Err(err) => tracing::error!(%err, "the session's Bluetooth agent's task ended"),
+    tokio::select! {
+        ended = agent => match ended {
+            Ok(()) => tracing::error!("the connection to the session bus closed"),
+            Err(err) => tracing::error!(%err, "the session's Bluetooth agent's task ended"),
+        },
+        ended = notices => match ended {
+            Ok(why) => tracing::error!(%why, "the battery notices ended"),
+            Err(err) => tracing::error!(%err, "the battery notices' task ended"),
+        },
     }
     ExitCode::FAILURE
 }

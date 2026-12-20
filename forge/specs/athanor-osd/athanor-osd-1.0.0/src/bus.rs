@@ -3,8 +3,10 @@
 //! `KeyboardBrightnessUp`, `KeyboardBrightnessDown`, `CycleKeyboardBrightness`,
 //! `ToggleAirplane`, `ToggleTouchpad`, `PlayPause`, `Next`, `Previous`, and the dialogs of
 //! OD18, `AskLogOut`, `AskRestart` and `AskPowerOff`, and those of OD19's monitor
-//! identification, `IdentifyOutputs` and `DismissOutputIdentifiers`. Any peer on
-//! the session bus may call; more than
+//! identification, `IdentifyOutputs` and `DismissOutputIdentifiers`, and its headset dialog,
+//! `ConfirmHeadset`, which only athanor-sessiond.service may call, since the dialog takes the
+//! keyboard ([`sessiond`]). Any other method is open to any peer on
+//! the session bus; more than
 //! [`logic::RATE_LIMIT`] calls a second from one sender are dropped, and each caller is logged
 //! once by its unique name and user. A key's method only hands its key
 //! to the core and returns: it awaits nothing, on any connection. The core's queue holds
@@ -16,9 +18,12 @@
 //! on a channel, never a reply on a connection.
 
 use std::collections::HashSet;
+use std::fmt::Debug;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use athanor_services::agents::{self, Admit as AdmitUnit, Units};
+use athanor_unit::bus_caller::Service;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{error::TrySendError, Sender};
 use tokio::sync::oneshot;
@@ -47,10 +52,17 @@ pub const ASKS: usize = 4;
 pub type Opened = Result<(), String>;
 /// A dialog asked of the core, and where the core answers it.
 pub type Asked = (Ask, oneshot::Sender<Opened>);
+/// The headset dialog asked of the core for a card, and where the core answers it (OD19).
+pub type Headset = (u32, oneshot::Sender<Opened>);
+/// The one service admitted to call `ConfirmHeadset` (OD19, doc_session_daemons.md SD15).
+const CONFIRMS: &[Service<'static>] = &[agents::SESSIOND];
 
 struct Osd {
     keys: Sender<Key>,
     asks: Sender<Asked>,
+    headsets: Sender<Headset>,
+    /// Who calls `ConfirmHeadset`, asked on `query`.
+    units: Units,
     admission: Mutex<Admission>,
     /// Serves nothing, subscribes to nothing and owns no name: the caller checks ask the bus
     /// on it, so a reply is never awaited on the connection that serves (issue #1035).
@@ -145,6 +157,18 @@ impl Osd {
     fn dismiss_output_identifiers(&self, #[zbus(header)] header: Header<'_>) {
         self.key(Key::DismissOutputIdentifiers, &header);
     }
+
+    /// Asks what was plugged into `card`'s combo jack, and answers once the dialog is open.
+    async fn confirm_headset(
+        &self,
+        card: u32,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header)?;
+        sessiond(&self.units, header.sender().map(|sender| sender.as_str())).await?;
+        let answer = offer(&self.headsets, card)?;
+        reply(answer.await)
+    }
 }
 
 impl Osd {
@@ -203,19 +227,40 @@ impl Osd {
     }
 }
 
+/// Admits `sender` only as the main process of athanor-sessiond.service (OD19,
+/// doc_session_daemons.md SD15), by its unit and its executable beneath `/usr`, as
+/// `athanor_unit::bus_caller::admit` checks them. Why a caller is refused stays in the journal.
+async fn sessiond(units: &impl AdmitUnit, sender: Option<&str>) -> fdo::Result<()> {
+    let Some(sender) = sender else {
+        return Err(fdo::Error::AccessDenied("a call with no sender".into()));
+    };
+    match units.admit(sender, CONFIRMS).await {
+        Ok(_) => Ok(()),
+        Err(why) => {
+            tracing::warn!(%sender, %why, "ConfirmHeadset refused: the caller is not athanor-sessiond.service");
+            Err(fdo::Error::AccessDenied(
+                "ConfirmHeadset is athanor-sessiond's".into(),
+            ))
+        }
+    }
+}
+
 /// Hands `ask` to the core without waiting: a full queue or a stopped core is an error the
 /// caller sees, never a call dropped in silence.
-fn offer(asks: &Sender<Asked>, ask: Ask) -> fdo::Result<oneshot::Receiver<Opened>> {
+fn offer<T: Debug>(
+    asks: &Sender<(T, oneshot::Sender<Opened>)>,
+    ask: T,
+) -> fdo::Result<oneshot::Receiver<Opened>> {
     let (answer, answered) = oneshot::channel();
     match asks.try_send((ask, answer)) {
         Ok(()) => Ok(answered),
-        Err(TrySendError::Full(_)) => {
+        Err(TrySendError::Full((ask, _))) => {
             tracing::warn!(?ask, limit = ASKS, "the core is behind; the dialog's call is refused");
             Err(fdo::Error::LimitsExceeded(
                 "the overlay is behind; the dialog was not asked".into(),
             ))
         }
-        Err(TrySendError::Closed(_)) => {
+        Err(TrySendError::Closed((ask, _))) => {
             tracing::error!(?ask, "the overlay's core stopped; the dialog's call is refused");
             Err(fdo::Error::Failed("the overlay's core stopped".into()))
         }
@@ -286,11 +331,17 @@ async fn log_caller(query: Connection, sender: OwnedUniqueName) {
 /// Serves `os.athanor.Osd1` on the session bus and takes its name, which a second instance
 /// cannot (`zbus::Error::NameTaken`). The returned connections must live as long as the
 /// service.
-pub async fn serve(keys: Sender<Key>, asks: Sender<Asked>) -> zbus::Result<(Connection, Connection)> {
+pub async fn serve(
+    keys: Sender<Key>,
+    asks: Sender<Asked>,
+    headsets: Sender<Headset>,
+) -> zbus::Result<(Connection, Connection)> {
     let query = connection::Builder::session().build().await?;
     let osd = Osd {
         keys,
         asks,
+        headsets,
+        units: Units::new(&query).await?,
         admission: Mutex::new(Admission::default()),
         query: query.clone(),
         runtime: Handle::current(),
@@ -365,5 +416,41 @@ mod tests {
             offer(&asks, Ask::Restart),
             Err(fdo::Error::Failed(_))
         ));
+    }
+
+    /// Admits one peer, and only when asked for athanor-sessiond.service alone.
+    struct Sessiond(&'static str);
+
+    impl AdmitUnit for Sessiond {
+        async fn admit(
+            &self,
+            peer: &str,
+            services: &'static [Service<'static>],
+        ) -> Result<Service<'static>, String> {
+            let only = matches!(services, [one] if one.unit == "athanor-sessiond.service" && one.exec == "/usr/bin/athanor-sessiond");
+            if only && peer == self.0 {
+                Ok(services[0])
+            } else {
+                Err(format!("{peer} is not the main process of the service"))
+            }
+        }
+    }
+
+    /// OD19: a caller of another unit or executable, or with no sender, is refused, and no
+    /// dialog is asked of the core.
+    #[tokio::test(flavor = "current_thread")]
+    async fn confirm_headset_is_admitted_only_from_athanor_sessiond() {
+        let units = Sessiond(":1.7");
+        assert!(sessiond(&units, Some(":1.7")).await.is_ok());
+        for refused in [Some(":1.8"), None] {
+            assert!(matches!(
+                sessiond(&units, refused).await,
+                Err(fdo::Error::AccessDenied(_))
+            ));
+        }
+        let (headsets, mut rx) = tokio::sync::mpsc::channel::<Headset>(1);
+        let answered = offer(&headsets, 3);
+        assert!(answered.is_ok());
+        assert!(matches!(rx.try_recv(), Ok((3, _))), "the card reaches the core");
     }
 }

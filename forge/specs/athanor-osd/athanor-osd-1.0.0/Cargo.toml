@@ -16,7 +16,8 @@ athanor-sal = { path = "../../../../system/athanor-sal" }
 athanor-services = { path = "../../../../system/athanor-services" }
 athanor-style = { path = "../../../../system/athanor-style", default-features = false, features = ["dconf"] }
 athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop"] }
-athanor-unit = { path = "../../../../system/athanor-unit" }
+# `bus-caller`: the admission of `ConfirmHeadset`'s caller (doc_osd.md OD19, src/bus.rs).
+athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-caller"] }
 glib = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }

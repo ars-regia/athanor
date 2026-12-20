@@ -14,6 +14,7 @@ pub mod battery;
 pub mod bluetooth;
 #[cfg(test)]
 mod fake_bluez;
+pub mod headset;
 pub mod logind;
 pub mod media;
 pub mod mirror;

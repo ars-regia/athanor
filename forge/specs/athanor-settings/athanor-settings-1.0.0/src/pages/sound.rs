@@ -518,6 +518,7 @@ mod tests {
                     },
                 ],
                 active: Some("stereo".to_owned()),
+                ports: Vec::new(),
             }],
             settled: true,
             ..AudioState::default()

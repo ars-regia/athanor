@@ -105,9 +105,11 @@ HELPER = "usr/lib/polkit-1/polkit-agent-helper-1"
 HELPER_SOCKET = "polkit-agent-helper.socket"
 HELPER_SERVICE = "polkit-agent-helper@.service"
 TALLY_DIR = "/run/faillock"
-# cosmic-settings-daemon binds $XDG_RUNTIME_DIR/com.system76.CosmicSettings, the varlink socket
-# of its audio service; the volume keys call that service (#144).
-SETTINGS_DAEMON = "cosmic-settings-daemon.service"
+# Retired at SD22 step 8 (doc_session_daemons.md): its roles are athanor-sessiond's and
+# athanor-osd's. Its RPM stays while cosmic-settings requires it, but no unit starts it.
+RETIRED_UNIT = "cosmic-settings-daemon.service"
+# The mono-audio key athanor-sessiond reads and applies (doc_accessibility.md AX19).
+AUDIO_SCHEMA = "usr/share/glib-2.0/schemas/org.athanor.desktop.audio.gschema.xml"
 # What %t expands to in a user unit: the user's runtime directory, any user's.
 USER_RUNTIME_DIR = "/run/user/UID"
 # xdg-desktop-portal reads athanor-portals.conf for XDG_CURRENT_DESKTOP=Athanor:COSMIC
@@ -572,16 +574,14 @@ def problems(root):
         "no polkit prompt can authenticate",
         "pam_faillock fails every polkit prompt once the user has a tally (#144)",
     )
-    found += writable_problems(
-        root,
-        USER_UNITS,
-        SETTINGS_DAEMON,
-        USER_RUNTIME_DIR,
-        USER_RUNTIME_DIR,
-        "the volume keys do nothing",
-        "the daemon cannot bind its audio service's socket there, and the volume "
-        "keys do nothing (#144)",
-    )
+    found += [
+        f"/{d}/{RETIRED_UNIT} is present: cosmic-settings-daemon was retired at SD22 step 8"
+        for d in USER_UNITS
+        # A link to /dev/null, a mask, is no file.
+        if (root / d / RETIRED_UNIT).is_file()
+    ]
+    if not (root / AUDIO_SCHEMA).is_file():
+        found.append(f"/{AUDIO_SCHEMA} is missing: mono audio has no key")
     found += portal_problems(root)
     enabled = enabled_units(root)
     if HELPER_SOCKET not in enabled:

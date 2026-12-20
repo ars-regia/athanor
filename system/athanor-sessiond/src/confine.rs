@@ -11,8 +11,16 @@
 //!   dconf's profile and system databases, the locale.
 //! - The user's dconf database, `$XDG_CONFIG_HOME/dconf`, which GSettings reads directly; its
 //!   writes go to dconf's service on the bus.
+//! - For the audio model (SD15): libpulse's `$XDG_CONFIG_HOME/pulse` (its cookie and
+//!   `client.conf`) and `$XDG_RUNTIME_DIR/pulse`, whose owner and mode libpulse checks by opening
+//!   it before it tries the socket inside, as `athanor-osd` is granted them (#2015).
+//! - For `wpctl`, the one program the daemon starts (SD15, mono audio): the user's PipeWire and
+//!   WirePlumber configuration, `$XDG_CONFIG_HOME/pipewire` and `$XDG_CONFIG_HOME/wireplumber`.
+//!   The program itself is beneath `/usr`, whose grant includes running it; it inherits these
+//!   grants and the TCP denial (maintainer decision, 2026-12-19, D-7).
 //!
-//! Connecting to the buses is not a filesystem access Landlock mediates.
+//! A tree that does not exist is not granted. Connecting to the buses and to the sound servers'
+//! sockets is not a filesystem access Landlock mediates.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -47,7 +55,9 @@ pub fn daemon(
         Ok(dconf) => write.push(dconf),
         Err(error) => tracing::warn!(%error, "dconf's runtime directory is not granted"),
     }
-    let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into(), config.join("dconf")];
+    let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
+    read.extend(["dconf", "pulse", "pipewire", "wireplumber"].map(|dir| config.join(dir)));
+    read.push(runtime.join("pulse"));
     read.extend(schemas.map(Path::to_path_buf));
     Ok(Grants { read, write })
 }
@@ -106,6 +116,10 @@ mod tests {
                 PathBuf::from("/usr"),
                 PathBuf::from("/etc"),
                 base.join("home/.config/dconf"),
+                base.join("home/.config/pulse"),
+                base.join("home/.config/pipewire"),
+                base.join("home/.config/wireplumber"),
+                runtime.join("pulse"),
             ]
         );
         assert!(

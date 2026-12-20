@@ -1,6 +1,7 @@
 //! The end-of-session dialogs on the Tokio side (doc_osd.md OD18): a call is dropped while the
 //! session is locked (M25), the dialog opens with what logind says, counts down, and its answer
-//! ends the session through athanor-services' logind module. The rules are `dialog.rs`'s.
+//! ends the session through athanor-services' logind module. The rules are `dialog.rs`'s. The
+//! headset dialog's call is dropped while locked alike (OD19); the surface runs the rest.
 
 use std::time::Instant;
 
@@ -33,17 +34,7 @@ impl Session {
     /// error says which, for the caller's reply, and logind's own error stays in the journal
     /// (OD4: the reply reveals no more than the screen).
     pub async fn ask(&mut self, ask: Ask) -> Result<Input, String> {
-        match logind::locked(&self.buses).await {
-            Ok(false) => {}
-            Ok(true) => {
-                tracing::info!(?ask, "the session is locked; the call is dropped");
-                return Err("the session is locked".into());
-            }
-            Err(error) => {
-                tracing::warn!(%error, ?ask, "the lock state is unknown; the call is dropped");
-                return Err("the session's lock state is unknown".into());
-            }
-        }
+        unlocked(logind::locked(&self.buses).await, &format!("{ask:?}"))?;
         let mut facts = Facts::default();
         if ask != Ask::LogOut {
             match logind::inhibitors(&self.buses).await {
@@ -63,6 +54,16 @@ impl Session {
         let view = dialog.view(now);
         self.dialog = Some(dialog);
         Ok(Input::Dialog(Some(view), announce))
+    }
+
+    /// Opens the headset dialog for `card` (OD19), dropped as [`Session::ask`] drops a call
+    /// while the session is locked or its lock state is unknown.
+    pub async fn headset(&self, card: u32) -> Result<Input, String> {
+        unlocked(
+            logind::locked(&self.buses).await,
+            &format!("ConfirmHeadset({card})"),
+        )?;
+        Ok(Input::Headset(card))
     }
 
     /// The countdown's second: the view again, the last call's announcement, or at zero the
@@ -95,5 +96,40 @@ impl Session {
                 tracing::error!(%error, ?end, "the session could not end");
             }
         });
+    }
+}
+
+/// Whether a dialog's call goes on, from logind's lock state: dropped, with one journal line,
+/// while the session is locked and when logind cannot tell (M25, OD19). The error is the
+/// caller's reply, and logind's own error stays in the journal (OD4).
+fn unlocked<E: std::fmt::Display>(locked: Result<bool, E>, call: &str) -> Result<(), String> {
+    match locked {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            tracing::info!(call, "the session is locked; the call is dropped");
+            Err("the session is locked".into())
+        }
+        Err(error) => {
+            tracing::warn!(%error, call, "the lock state is unknown; the call is dropped");
+            Err("the session's lock state is unknown".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirm_headset_while_locked_is_dropped_with_one_journal_line() {
+        assert_eq!(unlocked(Ok::<_, String>(false), "ConfirmHeadset(3)"), Ok(()));
+        assert_eq!(
+            unlocked(Ok::<_, String>(true), "ConfirmHeadset(3)"),
+            Err("the session is locked".into())
+        );
+        assert_eq!(
+            unlocked(Err("logind is gone"), "ConfirmHeadset(3)"),
+            Err("the session's lock state is unknown".into())
+        );
     }
 }
