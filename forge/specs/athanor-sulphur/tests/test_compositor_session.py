@@ -1,9 +1,10 @@
 """athanor-sulphur-session: the session on the own compositor, and its hand-off of the
-sign-in to cosmic-comp's session (doc_session.md revision 4, SN14 and SN15)
+sign-in to cosmic-comp's session (doc_session.md revision 4, SN14 and SN15), or, once that
+session has left the image, to the recovery console (SN17)
 (python3 -B -m unittest discover -s forge/specs/athanor-sulphur/tests -v).
 
-systemctl, systemd-cat, loginctl, busctl, gsettings, the compositor, the USBGuard hook and
-athanor-session are stand-ins that record their arguments; the script's absolute paths are
+systemctl, systemd-cat, loginctl, busctl, gsettings, the compositor, the USBGuard hook,
+athanor-session and the recovery console are stand-ins that record their arguments; the script's absolute paths are
 rewritten to them. The reader of the import list and the list are the real ones, from
 athanor-system-config. Since LP18 step 3 the script supervises nothing: the lock is a guard
 unit of the session (doc_session.md, SN9).
@@ -26,6 +27,7 @@ SCRIPT = (
 READER = "/usr/libexec/athanor/session-import-names"
 ENVIRONMENT = "/usr/libexec/athanor/session-environment"
 IMPORT_LIST = "/usr/share/athanor-system-config/session-import"
+CONSOLE = "/usr/libexec/athanor-recovery/session-console"
 CONFIG_SOURCES = SPECS / "athanor-system-config/SOURCES"
 # SN2's list, read as the reader reads it, for the shipped file has neither blanks nor CRLF.
 NAMES = [
@@ -99,12 +101,16 @@ class CompositorSession(unittest.TestCase):
         self.stub("gsettings", "echo false")
         self.stub("athanor-usbguard-hook", "")
         self.stub("athanor-session", 'echo "$XDG_SESSION_TYPE" > "$W/handed-off"')
+        # The signals the console inherits ignored, from its own status.
+        self.stub("session-console", 'grep "^SigIgn:" /proc/$$/status > "$W/console-sigign"')
         text = SCRIPT.read_text()
         for path in (READER, ENVIRONMENT, IMPORT_LIST):
             self.assertIn(path, text)
             text = text.replace(path, str(CONFIG_SOURCES / path.lstrip("/")))
         for name in ("athanor-session", "athanor-usbguard-hook"):
             text = text.replace(f"/usr/bin/{name}", str(self.bin / name))
+        self.assertIn(CONSOLE, text)
+        text = text.replace(CONSOLE, str(self.bin / "session-console"))
         self.text = text
         self.script = self.work / "athanor-sulphur-session"
         self.script.write_text(text)
@@ -359,6 +365,58 @@ class CompositorSession(unittest.TestCase):
         )
         self.assertFalse(any("start --wait" in c for c in self.calls()))
         self.assert_cleaned_up()
+
+    def without_cosmic_comp_s_session(self):
+        """The image after #1602: no athanor-session, so a hand-off runs the console."""
+        (self.bin / "athanor-session").unlink()
+
+    def console_runs(self):
+        return [c for c in self.calls() if c.startswith("session-console")]
+
+    def test_without_cosmic_comp_s_session_each_failure_runs_the_recovery_console(self):
+        # SN17: every case of SN14's hand-off, after the exit handler, with the cause logged.
+        cases = [
+            ("start", "fail", "the session did not start (systemctl start exited 1;"
+             " Result=exit-code ExecMainStatus=1)"),
+            ("busctl-fails", "ok", "busctl get-property org.freedesktop.locale1 X11Layout failed"),
+            ("loginctl", "ok",
+             "the session class cannot be read from logind (XDG_SESSION_ID=3)"),
+            ("athanor-usbguard-hook", "ok", "athanor-usbguard-hook unlock failed"),
+        ]
+        for fault, start, cause in cases:
+            with self.subTest(fault=fault):
+                self.setUp()
+                self.without_cosmic_comp_s_session()
+                if fault in ("loginctl", "athanor-usbguard-hook"):
+                    self.stub(fault, "exit 1")
+                elif fault != "start":
+                    (self.work / fault).write_text("")
+                status, stderr = self.run_session(start=start)
+                self.assertEqual(status, 0, stderr)
+                self.assertFalse(self.handed_off())
+                runs = self.console_runs()
+                self.assertEqual(len(runs), 1, self.calls())
+                self.assertIn(cause, runs[0])
+                self.assertIn(f"{cause}; starting the recovery console", self.journal())
+                calls = self.calls()
+                self.assertLess(calls.index(UNSET), calls.index(runs[0]))
+                # The traps are reset: neither HUP nor TERM reaches the console ignored.
+                ignored = int((self.work / "console-sigign").read_text().split()[1], 16)
+                self.assertFalse(ignored & (1 << (signal.SIGHUP - 1)))
+                self.assertFalse(ignored & (1 << (signal.SIGTERM - 1)))
+
+    def test_without_cosmic_comp_s_session_a_session_that_started_runs_no_console(self):
+        self.without_cosmic_comp_s_session()
+        status, stderr = self.run_session()
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual(self.console_runs(), [])
+
+    def test_without_cosmic_comp_s_session_a_failed_step_1_returns_to_the_greeter(self):
+        self.without_cosmic_comp_s_session()
+        (self.work / "stop-fails").write_text("")
+        status, _ = self.run_session()
+        self.assertNotEqual(status, 0)
+        self.assertEqual(self.console_runs(), [])
 
     def test_a_failed_cleanup_of_the_previous_session_ends_the_sign_in(self):
         (self.work / "stop-fails").write_text("")

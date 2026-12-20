@@ -4,7 +4,8 @@ These rules add to the root `AGENTS.md`. `system/README.md` describes the image,
 pipeline and installation; the image is specified in
 `docs/architecture/doc_system_image.md`.
 
-- **Stop and ask** before editing `athanor-bus-api/src/polkit.rs`, `keys/`, `secureboot/`,
+- **Stop and ask** before editing `athanor-bus-api/` (the whole crate,
+  `docs/architecture/doc_bus_api.md` section 4, choice 2), `keys/`, `secureboot/`,
   `secureboot-pin.sha256`, `sign-images.sh`, `promote.sh`, `promote-*.sh`, PAM, the greeter's
   login path or token validation. `Containerfile` and `build-image.sh` are reviewed by their
   code owner (`.github/CODEOWNERS`).
