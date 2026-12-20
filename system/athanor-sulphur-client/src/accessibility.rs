@@ -249,7 +249,8 @@ pub(crate) fn import(
 }
 
 /// The keys of `accessibility.toml` from cosmic-config's record of `ZoomConfig`, the fields it
-/// holds and no others; a field of an unknown name or value refuses the record.
+/// holds and no others. A field of an unknown name, which a later cosmic-comp may add, is
+/// dropped and logged; a known field of another value, or one given twice, refuses the record.
 fn zoom_table(text: &str) -> Result<Table, String> {
     let record = cosmic_config::record(text).map_err(|_| "not a record".to_owned())?;
     let mut table = Table::new();
@@ -270,7 +271,10 @@ fn zoom_table(text: &str) -> Result<Table, String> {
             "view_moves" => Movement::cosmic(raw)
                 .map(|movement| Value::String(movement.name().to_owned()))
                 .ok_or_else(|| format!("view_moves: {raw} is not a ZoomMovement"))?,
-            other => return Err(format!("{other} is not a field of ZoomConfig")),
+            other => {
+                tracing::warn!("{KEY}: {other} is not a field of ZoomConfig: not imported");
+                continue;
+            }
         };
         if table.insert(field.name.to_owned(), value).is_some() {
             return Err(format!("{} is given twice", field.name));
@@ -517,8 +521,8 @@ mod tests {
 
     /// cosmic-comp's record, pretty or on one line, gives the keys of the file; each
     /// `view_moves`, `show_overlay` false and an increment of 0 come as written, and
-    /// `start_on_login` is dropped. A field that is unknown, repeated or of another value
-    /// refuses the record.
+    /// `start_on_login` and a field of an unknown name are dropped. A known field repeated or of
+    /// another value refuses the record.
     #[test]
     fn magnifier_the_cosmic_record_gives_the_keys_of_the_file() {
         for (name, ours) in [
@@ -538,12 +542,14 @@ mod tests {
         }
         let line = zoom_table("(increment: 25, view_moves: Centered)").expect("one line");
         assert_eq!(line.len(), 2);
+        let later = zoom_table("(increment: 25, future: Some(1))").expect("an unknown field");
+        assert_eq!(later.len(), 1);
+        assert_eq!(later["increment"].as_integer(), Some(25));
         for refused in [
             "increment: 25",
             "(increment: -1)",
             "(view_moves: Diagonal)",
             "(show_overlay: maybe)",
-            "(future: 1)",
             "(increment: 1, increment: 2)",
         ] {
             assert!(zoom_table(refused).is_err(), "{refused}");
