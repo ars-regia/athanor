@@ -528,6 +528,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "toml",
  "tracing",
  "zbus 6.2.1",
 ]
@@ -965,7 +966,9 @@ dependencies = [
  "tracing",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]

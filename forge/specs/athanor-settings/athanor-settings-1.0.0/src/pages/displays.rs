@@ -1,0 +1,1699 @@
+//! Displays (doc_settings.md SE12): each output's enable, resolution, refresh rate, scale,
+//! rotation and variable refresh, and the arrangement of SL7, applied whole through Sulphur's
+//! wlr-output-management (`athanor_sulphur_client::outputs`); keep or revert after a change the
+//! person may not see; and Identify, through `os.athanor.Osd1` (OD19). Sulphur persists what it
+//! applies (ADR-0159): this page writes no output file, only the revert state of SE12 in
+//! `$XDG_RUNTIME_DIR/athanor-settings/display-revert`.
+//!
+//! Absent (maintainer decision, 2026-12-19, D1 and D2 of #1610): mirroring, night light, the
+//! brightness of external monitors and the display mode, whose rows wait on spike SE-S2 and on
+//! the control center's Display page (CC5). `displays/mode` still opens this page (SE4).
+//!
+//! [`Model`] is the outputs as Settings holds them, one connection fed by the compositor's events
+//! and shared with the Wallpaper page's per-output rows (D4).
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
+
+use athanor_controls::sal::Turn;
+use athanor_sal::{ArrangementText, Event, Kind, OutputRect, Ui, WidgetId};
+use athanor_settings_core::revert::{Answer, Decision, Pending, FILE};
+use athanor_sulphur_client::outputs::{Configuration, Head, Outcome, Outputs, Transform};
+
+use super::{Ctx, Page};
+use crate::i18n::tr;
+use crate::row;
+
+const PAGE: &str = "displays";
+/// The scales offered, as Sulphur takes them (1 to 4, `output_management.rs#SCALES`).
+const SCALES: [f64; 13] = [
+    1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0,
+];
+/// The rotations offered: the four turns, no mirror.
+const ROTATIONS: [Transform; 4] = [
+    Transform::Normal,
+    Transform::Rotate90,
+    Transform::Rotate180,
+    Transform::Rotate270,
+];
+/// The height of the page's viewport, as the Power page's.
+// shortcut: a fixed viewport, until Settings' window takes its height from the compositor
+// (SL3); a taller window still scrolls the page in 440 px.
+const VIEW_HEIGHT: f32 = 440.0;
+
+/// What the page needs of the compositor: the heads, a configuration's apply, and the events.
+pub trait Link {
+    /// The heads as of the last `done`.
+    fn heads(&self) -> Vec<Head>;
+    /// Applies `configuration`, whole or not at all.
+    fn apply(&mut self, configuration: &Configuration) -> Result<Outcome, String>;
+    /// Reads the compositor's events; whether the heads changed, or why they can no longer be
+    /// read.
+    fn dispatch(&mut self) -> Result<bool, String>;
+}
+
+impl Link for Outputs {
+    fn heads(&self) -> Vec<Head> {
+        self.list().to_vec()
+    }
+
+    fn apply(&mut self, configuration: &Configuration) -> Result<Outcome, String> {
+        Outputs::apply(self, configuration).map_err(|error| error.to_string())
+    }
+
+    fn dispatch(&mut self) -> Result<bool, String> {
+        Outputs::dispatch(self).map_err(|error| error.to_string())
+    }
+}
+
+/// The outputs as Settings holds them, shared by the Displays and Wallpaper pages (D4).
+pub struct Model {
+    link: RefCell<Option<Box<dyn Link>>>,
+    /// Bumped at each change of the heads, so a page knows to draw again.
+    generation: Cell<u64>,
+    /// No connection was tried yet: the first reader makes it.
+    lazy: Cell<bool>,
+}
+
+thread_local! {
+    static SHARED: Rc<Model> = Rc::new(Model {
+        link: RefCell::new(None),
+        generation: Cell::new(0),
+        lazy: Cell::new(true),
+    });
+}
+
+impl Model {
+    /// A model on `link`, or with no outputs.
+    pub fn new(link: Option<Box<dyn Link>>) -> Rc<Self> {
+        Rc::new(Self {
+            link: RefCell::new(link),
+            generation: Cell::new(0),
+            lazy: Cell::new(false),
+        })
+    }
+
+    /// The process's model, connected at its first use to the compositor `WAYLAND_DISPLAY`
+    /// names and followed from GLib's main context.
+    pub fn shared() -> Rc<Self> {
+        SHARED.with(Rc::clone)
+    }
+
+    fn connect(self: &Rc<Self>) {
+        if !self.lazy.replace(false) {
+            return;
+        }
+        let outputs = match Outputs::connect() {
+            Ok(outputs) => outputs,
+            Err(error) => {
+                tracing::warn!(%error, "no outputs: the Displays page lists none");
+                return;
+            }
+        };
+        let model: Weak<Self> = Rc::downgrade(self);
+        // shortcut: glib 0.22 has no unix fd source without the glib-unix crate, so the events
+        // are read twice a second; watch `Outputs::fd` once a page needs them sooner.
+        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            match model.upgrade() {
+                Some(model) if model.poll() => glib::ControlFlow::Continue,
+                _ => glib::ControlFlow::Break,
+            }
+        });
+        *self.link.borrow_mut() = Some(Box::new(outputs));
+    }
+
+    /// Reads the compositor's events; whether they can still be read. A connection that fails
+    /// is logged once and dropped: the heads are none until the next reader connects again.
+    pub fn poll(&self) -> bool {
+        let read = self.link.borrow_mut().as_mut().map(|link| link.dispatch());
+        match read {
+            Some(Ok(false)) => true,
+            Some(Ok(true)) => {
+                self.generation.set(self.generation.get().wrapping_add(1));
+                true
+            }
+            Some(Err(error)) => {
+                tracing::warn!(%error, "the outputs are no longer followed: connecting again");
+                *self.link.borrow_mut() = None;
+                self.lazy.set(true);
+                self.generation.set(self.generation.get().wrapping_add(1));
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// The heads, connecting first if no one has.
+    pub fn heads(self: &Rc<Self>) -> Vec<Head> {
+        self.connect();
+        self.link
+            .borrow()
+            .as_ref()
+            .map(|link| link.heads())
+            .unwrap_or_default()
+    }
+
+    /// A count that changes whenever the heads do.
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    /// Applies `configuration`; the heads it leaves are read at once.
+    pub fn apply(self: &Rc<Self>, configuration: &Configuration) -> Result<Outcome, String> {
+        self.connect();
+        let applied = match self.link.borrow_mut().as_mut() {
+            Some(link) => link.apply(configuration),
+            None => Err(tr("no connection to the compositor")),
+        };
+        self.generation.set(self.generation.get().wrapping_add(1));
+        applied
+    }
+}
+
+/// `os.athanor.Osd1`'s monitor identification (OD19).
+pub trait Osd {
+    /// Whether the name has an owner: without one the button is absent.
+    fn present(&self) -> bool;
+    /// `IdentifyOutputs` when `show`, else `DismissOutputIdentifiers`.
+    fn identify(&self, show: bool);
+}
+
+/// The session bus's `os.athanor.Osd1`, its owner followed.
+struct BusOsd {
+    bus: Option<gio::DBusConnection>,
+    owned: Rc<Cell<bool>>,
+    _watch: Option<gio::WatcherId>,
+}
+
+const OSD: &str = "os.athanor.Osd1";
+
+impl BusOsd {
+    fn new() -> Self {
+        let owned = Rc::new(Cell::new(false));
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .inspect_err(|error| tracing::warn!(%error, "no session bus: Identify is absent"))
+            .ok();
+        let watch = bus.as_ref().map(|bus| {
+            let (appeared, vanished) = (owned.clone(), owned.clone());
+            gio::bus_watch_name_on_connection(
+                bus,
+                OSD,
+                gio::BusNameWatcherFlags::NONE,
+                move |_, _, _| appeared.set(true),
+                move |_, _| vanished.set(false),
+            )
+        });
+        Self {
+            bus,
+            owned,
+            _watch: watch,
+        }
+    }
+}
+
+impl Osd for BusOsd {
+    fn present(&self) -> bool {
+        self.owned.get()
+    }
+
+    fn identify(&self, show: bool) {
+        let Some(bus) = &self.bus else {
+            return;
+        };
+        let method = if show {
+            "IdentifyOutputs"
+        } else {
+            "DismissOutputIdentifiers"
+        };
+        bus.call(
+            Some(OSD),
+            "/os/athanor/Osd1",
+            OSD,
+            method,
+            None,
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            move |answer| {
+                if let Err(error) = answer {
+                    tracing::warn!(%error, method, "the on-screen display did not answer");
+                }
+            },
+        );
+    }
+}
+
+/// Milliseconds of CLOCK_BOOTTIME, which does not stop in suspend and is the same across a
+/// restart of Settings (`revert.rs`).
+fn boot_ms() -> u64 {
+    nix::time::clock_gettime(nix::time::ClockId::CLOCK_BOOTTIME).map_or(0, |now| {
+        let secs = u64::try_from(now.tv_sec()).unwrap_or(0);
+        let ms = u64::try_from(now.tv_nsec()).unwrap_or(0) / 1_000_000;
+        secs.saturating_mul(1000).saturating_add(ms)
+    })
+}
+
+/// `$XDG_RUNTIME_DIR/athanor-settings/display-revert`, when the runtime directory is absolute.
+fn revert_file() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("athanor-settings").join(FILE))
+}
+
+/// The keep-or-revert state (SE12), shared by the page and the timer that reverts it at its
+/// deadline while the page is not shown.
+pub struct Keeper {
+    model: Rc<Model>,
+    file: Option<PathBuf>,
+    clock: Rc<dyn Fn() -> u64>,
+    pending: Option<Pending>,
+    /// What the page says of the last revert, if it did not go as asked.
+    said: Option<String>,
+}
+
+impl Keeper {
+    /// Keeps its state in `file`, which a restarted Settings finds: a pending apply in it
+    /// reverts at its deadline, or at once when that has passed; one that does not decode is
+    /// removed, logged.
+    pub fn new(model: Rc<Model>, file: Option<PathBuf>, clock: Rc<dyn Fn() -> u64>) -> Self {
+        let pending = file.as_deref().and_then(|file| {
+            let text = std::fs::read_to_string(file).ok()?;
+            let found = Pending::decode(&text);
+            if found.is_none() {
+                tracing::warn!(?file, "the display revert state does not decode: removed");
+                remove(file);
+            }
+            found
+        });
+        Self {
+            model,
+            file,
+            clock,
+            pending,
+            said: None,
+        }
+    }
+
+    /// Whether an apply waits for its answer.
+    pub fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The seconds left, while an apply waits.
+    fn seconds_left(&self) -> Option<u64> {
+        let pending = self.pending.as_ref()?;
+        let left = pending.deadline_ms.saturating_sub((self.clock)());
+        Some(left.div_ceil(1000))
+    }
+
+    /// Applies `next` over `previous`, the file written first, and waits for the answer.
+    /// A trial already pending keeps the configuration from before it: the page's alert is not
+    /// modal, and Revert goes back there, never to a trial that was not kept. A second trial
+    /// restarts the countdown.
+    fn begin(&mut self, previous: &Configuration, next: &Configuration) -> Result<Outcome, String> {
+        let before = self
+            .pending
+            .as_ref()
+            .map_or_else(|| previous.text(), |pending| pending.previous.clone());
+        let pending = Pending::begin(before, (self.clock)());
+        if let Err(error) = self.write(&pending) {
+            // Without the file a crash would leave the trial: nothing is applied.
+            return Err(error.to_string());
+        }
+        let outcome = self.model.apply(next);
+        if outcome == Ok(Outcome::Applied) {
+            self.pending = Some(pending);
+        } else {
+            self.keep_file();
+        }
+        outcome
+    }
+
+    /// Writes `pending` to the revert file, 0600, by a rename.
+    fn write(&self, pending: &Pending) -> std::io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        file.parent()
+            .ok_or_else(|| std::io::Error::other("no directory"))
+            .and_then(std::fs::create_dir_all)
+            .and_then(|()| {
+                athanor_unit::atomic::write_atomically_mode(file, &pending.encode(), 0o600)
+            })
+    }
+
+    /// After a trial that was not applied: the file holds the trial still pending, if any, so
+    /// that a crash still reverts it, and is gone otherwise.
+    fn keep_file(&self) {
+        match &self.pending {
+            Some(pending) => {
+                if let Err(error) = self.write(pending) {
+                    tracing::warn!(%error, "the display revert state could not be written back");
+                }
+            }
+            None => {
+                if let Some(file) = &self.file {
+                    remove(file);
+                }
+            }
+        }
+    }
+
+    /// The person's answer, or the countdown's: what the page does next. Whether anything
+    /// changed.
+    pub fn tick(&mut self, answer: Option<Answer>) -> bool {
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        match pending.decide((self.clock)(), answer) {
+            Decision::Wait(_) => false,
+            Decision::Keep => {
+                self.end();
+                true
+            }
+            Decision::Revert(previous) => {
+                self.end();
+                self.revert(&previous);
+                true
+            }
+        }
+    }
+
+    fn end(&mut self) {
+        self.pending = None;
+        if let Some(file) = &self.file {
+            remove(file);
+        }
+    }
+
+    /// Applies `previous`; when that fails, the preferred mode of every head once, and says so.
+    fn revert(&mut self, previous: &str) {
+        let Some(previous) = Configuration::parse(previous) else {
+            tracing::warn!("the previous display configuration does not parse");
+            self.said = Some(tr("The previous settings could not be restored"));
+            return;
+        };
+        let mut applied = self.model.apply(&previous);
+        if applied == Ok(Outcome::Cancelled) {
+            // The outputs changed under the serial it was made on: once more, on the new one.
+            self.model.poll();
+            applied = self.model.apply(&previous);
+        }
+        self.said = match applied {
+            Ok(Outcome::Applied) => None,
+            // Only a refusal by the compositor falls back: a reset to the preferred modes is
+            // applied, and persisted, for nothing less.
+            Ok(Outcome::Failed) => {
+                tracing::warn!("the previous display configuration was refused");
+                Some(self.preferred())
+            }
+            Ok(Outcome::Cancelled) => Some(tr(
+                "The previous settings could not be restored: the displays changed meanwhile",
+            )),
+            // Such as a head of the previous configuration unplugged: nothing is changed.
+            Err(error) => {
+                tracing::warn!(%error, "the previous display configuration could not be applied");
+                Some(
+                    tr("The previous settings could not be restored: {error}")
+                        .replace("{error}", &error),
+                )
+            }
+        };
+    }
+
+    /// Each head at its preferred mode, scale 1 and no rotation, applied once: what the page
+    /// says of it.
+    fn preferred(&mut self) -> String {
+        let heads = self.model.heads();
+        let mut preferred = Configuration::of(&heads);
+        for (config, head) in preferred.heads.iter_mut().zip(&heads) {
+            let mode = head
+                .modes
+                .iter()
+                .find(|mode| mode.preferred)
+                .or(head.modes.first());
+            if let Some(mode) = mode {
+                config.enabled = true;
+                config.mode = Some((mode.width, mode.height, mode.refresh));
+                config.scale = 1.0;
+                config.transform = Transform::Normal;
+            }
+        }
+        match self.model.apply(&preferred) {
+            Ok(Outcome::Applied) => tr(
+                "The previous settings could not be restored: each display is at its preferred mode",
+            ),
+            _ => tr("The previous settings could not be restored"),
+        }
+    }
+}
+
+fn remove(file: &Path) {
+    if let Err(error) = std::fs::remove_file(file) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(%error, ?file, "the display revert state could not be removed");
+        }
+    }
+}
+
+/// What a control of the page changes.
+#[derive(Clone, Debug, PartialEq)]
+enum Control {
+    Enable(String),
+    Resolution(String),
+    Refresh(String),
+    Scale(String),
+    Rotation(String),
+    VariableRefresh(String),
+    Arrangement,
+    Identify,
+    Keep,
+    Revert,
+}
+
+/// The Displays page, on the process's outputs and session bus.
+pub fn new() -> Box<dyn Page> {
+    let model = Model::shared();
+    let file = revert_file();
+    // A pending apply left by a Settings that stopped connects at once, to revert on time.
+    if file.as_deref().is_some_and(Path::exists) {
+        let _heads = model.heads();
+    }
+    let keeper = Rc::new(RefCell::new(Keeper::new(
+        model.clone(),
+        file,
+        Rc::new(boot_ms),
+    )));
+    if keeper.borrow().waiting() {
+        count_down(&keeper);
+    }
+    Box::new(Displays::with(model, Box::new(BusOsd::new()), keeper))
+}
+
+/// The page of SE12.
+pub struct Displays {
+    model: Rc<Model>,
+    osd: Box<dyn Osd>,
+    keeper: Rc<RefCell<Keeper>>,
+    controls: Vec<(WidgetId, Control)>,
+    /// The heads as drawn, in the arrangement's order for its positions.
+    drawn: Vec<Head>,
+    arranged: Vec<String>,
+    seen: u64,
+    /// The countdown's label, updated each second without a rebuild.
+    countdown: Option<WidgetId>,
+    /// The numbers are shown.
+    identifying: bool,
+    /// What the last change came to, on the row of its output.
+    note: Option<(String, String)>,
+    /// Starts the countdown of a trial: [`count_down`], which the tests, run with no main
+    /// context of their own, replace by turns of their clock.
+    arm: fn(&Rc<RefCell<Keeper>>),
+}
+
+impl Displays {
+    /// The page on `model`, `osd` and `keeper`.
+    pub fn with(model: Rc<Model>, osd: Box<dyn Osd>, keeper: Rc<RefCell<Keeper>>) -> Self {
+        Self {
+            model,
+            osd,
+            keeper,
+            controls: Vec::new(),
+            drawn: Vec::new(),
+            arranged: Vec::new(),
+            seen: 0,
+            countdown: None,
+            identifying: false,
+            note: None,
+            arm: count_down,
+        }
+    }
+
+    fn control(&self, id: WidgetId) -> Option<Control> {
+        self.controls
+            .iter()
+            .find(|(widget, _)| *widget == id)
+            .map(|(_, control)| control.clone())
+    }
+
+    fn push(&mut self, id: WidgetId, control: Control) {
+        self.controls.push((id, control));
+    }
+
+    /// Applies `next`. A change the person may not see asks to keep it; one that leaves no
+    /// output on is refused before it is sent.
+    fn apply(&mut self, name: &str, next: Configuration) {
+        if !next.heads.iter().any(|head| head.enabled) {
+            self.note = Some((name.to_owned(), tr("At least one display stays on")));
+            return;
+        }
+        let previous = Configuration::of(&self.drawn);
+        let outcome = if asks_to_keep(&previous, &next) {
+            let counting = self.keeper.borrow().waiting();
+            let outcome = self.keeper.borrow_mut().begin(&previous, &next);
+            if !counting && self.keeper.borrow().waiting() {
+                (self.arm)(&self.keeper);
+            }
+            outcome
+        } else {
+            self.model.apply(&next)
+        };
+        self.note = match outcome {
+            Ok(Outcome::Applied) => None,
+            Ok(Outcome::Failed) => Some(tr("Not applied: the display refused it")),
+            Ok(Outcome::Cancelled) => Some(tr("Not applied: the displays changed meanwhile")),
+            Err(error) => Some(tr("Not applied: {error}").replace("{error}", &error)),
+        }
+        .map(|said| (name.to_owned(), said));
+    }
+
+    /// The configuration drawn, with `change` made to the head `name`.
+    fn changed(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut athanor_sulphur_client::outputs::HeadConfig, &Head),
+    ) -> Option<Configuration> {
+        let mut next = Configuration::of(&self.drawn);
+        let head = self.drawn.iter().find(|head| head.name == name)?;
+        change(next.head_mut(name)?, head);
+        Some(next)
+    }
+
+    fn draw_output(
+        &mut self,
+        ctx: &Ctx,
+        ui: &mut Ui,
+        body: WidgetId,
+        head: &Head,
+        number: Option<u32>,
+    ) {
+        let title = match number {
+            Some(number) => format!("{number}. {}", output_name(head)),
+            None => output_name(head),
+        };
+        let group = ui.add(body, Kind::Group(title.clone()));
+        row::heading(ui, group, ctx.look, &title);
+        if let Some((_, said)) = self.note.as_ref().filter(|(at, _)| *at == head.name) {
+            let note = ui.add(group, Kind::Label(said.clone()));
+            ctx.look.note(ui, note);
+        }
+        let name = head.name.clone();
+        let on = row::switch(
+            ui,
+            group,
+            &tr("Use this display"),
+            Some(&head.name),
+            head.enabled,
+        );
+        self.push(on, Control::Enable(name.clone()));
+        let Some(current) = head.mode() else {
+            return;
+        };
+        let sizes = sizes(head);
+        let size_items: Vec<String> = sizes
+            .iter()
+            .map(|&(w, h, preferred)| {
+                let size = format!("{w} × {h}");
+                if preferred {
+                    tr("{size} (recommended)").replace("{size}", &size)
+                } else {
+                    size
+                }
+            })
+            .collect();
+        let size_items: Vec<&str> = size_items.iter().map(String::as_str).collect();
+        let at = sizes
+            .iter()
+            .position(|&(w, h, _)| (w, h) == (current.width, current.height))
+            .unwrap_or(0);
+        let id = row::drop_down(
+            ui,
+            group,
+            ctx.look,
+            &tr("Resolution"),
+            None,
+            &size_items,
+            at,
+        );
+        self.push(id, Control::Resolution(name.clone()));
+
+        let rates = rates(head, current.width, current.height);
+        let rate_items: Vec<String> = rates.iter().map(|&refresh| hertz(refresh)).collect();
+        let rate_items: Vec<&str> = rate_items.iter().map(String::as_str).collect();
+        let at = rates
+            .iter()
+            .position(|&r| r == current.refresh)
+            .unwrap_or(0);
+        let id = row::drop_down(
+            ui,
+            group,
+            ctx.look,
+            &tr("Refresh rate"),
+            None,
+            &rate_items,
+            at,
+        );
+        self.push(id, Control::Refresh(name.clone()));
+
+        let scales = scales(head.scale);
+        let scale_items: Vec<String> = scales.iter().map(|&s| percent(s)).collect();
+        let scale_items: Vec<&str> = scale_items.iter().map(String::as_str).collect();
+        let at = scales.iter().position(|&s| s == head.scale).unwrap_or(0);
+        let id = row::drop_down(ui, group, ctx.look, &tr("Scale"), None, &scale_items, at);
+        self.push(id, Control::Scale(name.clone()));
+
+        let turns = [tr("None"), tr("90°"), tr("180°"), tr("270°")];
+        let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
+        let at = ROTATIONS
+            .iter()
+            .position(|&t| t == head.transform)
+            .unwrap_or(0);
+        let id = row::drop_down(ui, group, ctx.look, &tr("Rotation"), None, &turns, at);
+        self.push(id, Control::Rotation(name.clone()));
+
+        if let Some(sync) = head.adaptive_sync {
+            let id = row::switch(ui, group, &tr("Variable refresh rate"), None, sync);
+            self.push(id, Control::VariableRefresh(name));
+        }
+    }
+}
+
+/// How a head is named to the person: its make and model, else its description.
+pub fn output_name(head: &Head) -> String {
+    let named = format!("{} {}", head.make, head.model);
+    if named.trim().is_empty() {
+        head.description.clone()
+    } else {
+        named.trim().to_owned()
+    }
+}
+
+/// The number Identify shows on each enabled output: the connector names in order, from 1,
+/// as `athanor-osd`'s `identify::numbers` gives them (OD19).
+pub fn numbers(heads: &[Head]) -> Vec<(String, u32)> {
+    let mut names: Vec<&str> = heads
+        .iter()
+        .filter(|head| head.enabled)
+        .map(|head| head.name.as_str())
+        .collect();
+    names.sort_unstable();
+    names
+        .into_iter()
+        .zip(1u32..)
+        .map(|(name, number)| (name.to_owned(), number))
+        .collect()
+}
+
+/// The sizes of `head`'s modes, in the order it lists them, each once, the preferred marked.
+fn sizes(head: &Head) -> Vec<(i32, i32, bool)> {
+    let mut sizes: Vec<(i32, i32, bool)> = Vec::new();
+    for mode in &head.modes {
+        match sizes
+            .iter_mut()
+            .find(|(w, h, _)| (*w, *h) == (mode.width, mode.height))
+        {
+            Some(size) => size.2 |= mode.preferred,
+            None => sizes.push((mode.width, mode.height, mode.preferred)),
+        }
+    }
+    sizes
+}
+
+/// The refresh rates `head` lists at a size.
+fn rates(head: &Head, width: i32, height: i32) -> Vec<i32> {
+    head.modes
+        .iter()
+        .filter(|mode| (mode.width, mode.height) == (width, height))
+        .map(|mode| mode.refresh)
+        .collect()
+}
+
+/// The mode of `head` at a size: its preferred one there, else the fastest.
+fn mode_at(head: &Head, width: i32, height: i32) -> Option<(i32, i32, i32)> {
+    let at = || {
+        head.modes
+            .iter()
+            .filter(|m| (m.width, m.height) == (width, height))
+    };
+    at().find(|m| m.preferred)
+        .or_else(|| at().max_by_key(|m| m.refresh))
+        .map(|m| (m.width, m.height, m.refresh))
+}
+
+fn hertz(refresh_mhz: i32) -> String {
+    if refresh_mhz <= 0 {
+        return tr("Automatic");
+    }
+    format!("{:.2} Hz", f64::from(refresh_mhz) / 1000.0)
+}
+
+fn percent(scale: f64) -> String {
+    format!("{:.0} %", scale * 100.0)
+}
+
+/// [`SCALES`], with `current` among them when it is another.
+fn scales(current: f64) -> Vec<f64> {
+    let mut scales = SCALES.to_vec();
+    if !scales.contains(&current) {
+        scales.push(current);
+        scales.sort_by(f64::total_cmp);
+    }
+    scales
+}
+
+/// Whether going from `previous` to `next` changes what the person may not see again: a
+/// resolution, a refresh rate, a scale, a rotation or the outputs on (SE12).
+fn asks_to_keep(previous: &Configuration, next: &Configuration) -> bool {
+    previous.heads.iter().any(|was| {
+        next.heads
+            .iter()
+            .find(|now| now.name == was.name)
+            .is_none_or(|now| {
+                was.enabled != now.enabled
+                    || (now.enabled
+                        && (was.mode != now.mode
+                            || was.scale != now.scale
+                            || was.transform != now.transform))
+            })
+    })
+}
+
+/// The right edge of the enabled heads, in logical pixels: 0 with none.
+fn right_of_enabled(heads: &[Head]) -> i32 {
+    heads
+        .iter()
+        .filter(|head| head.enabled)
+        .filter_map(|head| rect(head, String::new()))
+        .map(|area| area.x.saturating_add(area.width))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The words of the arrangement's descriptions (SL7).
+fn arrangement_text() -> ArrangementText {
+    ArrangementText {
+        sides: [
+            tr("left of {}"),
+            tr("right of {}"),
+            tr("above {}"),
+            tr("below {}"),
+        ],
+        beside: [tr("at the top"), tr("at the centre"), tr("at the bottom")],
+        stacked: [tr("at the left"), tr("at the centre"), tr("at the right")],
+        join: tr(", "),
+        refused: tr("The display cannot move there"),
+    }
+}
+
+/// An enabled head as the arrangement draws it: its size after its scale and turn.
+fn rect(head: &Head, label: String) -> Option<OutputRect> {
+    let mode = head.mode()?;
+    let scale = if head.scale > 0.0 { head.scale } else { 1.0 };
+    let (w, h) = if head.transform.quarter() {
+        (mode.height, mode.width)
+    } else {
+        (mode.width, mode.height)
+    };
+    // A mode is at most 65535 pixels a side (DRM's u16) and the scale at least 1, so the cast
+    // keeps the value; a head with no side is not drawn.
+    let side = |side: i32| {
+        let side = (f64::from(side) / scale).round();
+        (1.0..=f64::from(i32::MAX))
+            .contains(&side)
+            .then_some(side as i32)
+    };
+    Some(OutputRect {
+        label,
+        x: head.x,
+        y: head.y,
+        width: side(w)?,
+        height: side(h)?,
+    })
+}
+
+impl Page for Displays {
+    fn draw(&mut self, ctx: &Ctx, ui: &mut Ui, column: WidgetId) {
+        self.controls.clear();
+        self.countdown = None;
+        self.drawn = self.model.heads();
+        self.seen = self.model.generation();
+        let title = ctx
+            .registry
+            .page(PAGE)
+            .map_or_else(|| tr("Displays"), |page| page.title.clone());
+        let title = ui.add(column, Kind::Label(title));
+        ctx.look.title(ui, title);
+        let view = ui.scroll(column, VIEW_HEIGHT);
+        let body = row::column(ui, view);
+
+        let left = self.keeper.borrow().seconds_left();
+        if let Some(left) = left {
+            let question = tr("Keep these display settings?");
+            let alert = ui.alert(body, &question);
+            row::heading(ui, alert, ctx.look, &question);
+            let label = ui.add(alert, Kind::Label(countdown(left)));
+            self.countdown = Some(label);
+            let buttons = ui.add(alert, Kind::Row);
+            let revert = ui.add(buttons, Kind::Button(tr("Revert")));
+            let keep = ui.add(buttons, Kind::Button(tr("Keep")));
+            self.push(revert, Control::Revert);
+            self.push(keep, Control::Keep);
+            ui.layout();
+            ui.set_focus(Some(revert));
+        }
+        if let Some(said) = self.keeper.borrow().said.clone() {
+            let note = ui.add(body, Kind::Label(said));
+            ctx.look.note(ui, note);
+        }
+        if self.drawn.is_empty() {
+            ui.add(body, Kind::Label(tr("No display found")));
+            return;
+        }
+        let numbers = numbers(&self.drawn);
+        let number = |name: &str| {
+            numbers
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, number)| *number)
+        };
+        let enabled: Vec<&Head> = self.drawn.iter().filter(|head| head.enabled).collect();
+        let rects: Vec<OutputRect> = enabled
+            .iter()
+            .filter_map(|head| {
+                rect(
+                    head,
+                    number(&head.name).map_or_else(String::new, |n| n.to_string()),
+                )
+            })
+            .collect();
+        if rects.len() == enabled.len() {
+            self.arranged = enabled.iter().map(|head| head.name.clone()).collect();
+            if let Some(id) =
+                ui.output_arrangement(body, &tr("Arrangement"), &rects, &arrangement_text())
+            {
+                self.push(id, Control::Arrangement);
+            }
+        }
+        if self.osd.present() {
+            let label = if self.identifying {
+                tr("Hide numbers")
+            } else {
+                tr("Identify")
+            };
+            let id = row::button(ui, body, ctx.look, &tr("Identify displays"), None, &label);
+            self.push(id, Control::Identify);
+        }
+        let heads = self.drawn.clone();
+        for head in &heads {
+            self.draw_output(ctx, ui, body, head, number(&head.name));
+        }
+    }
+
+    fn event(&mut self, ctx: &Ctx, ui: &mut Ui, event: &Event) {
+        let (id, control) = match *event {
+            Event::Escape if self.keeper.borrow().waiting() => {
+                self.keeper.borrow_mut().tick(Some(Answer::Revert));
+                ctx.dirty.notify();
+                return;
+            }
+            Event::Clicked(id) | Event::Toggled(id) | Event::Changed(id) => {
+                match self.control(id) {
+                    Some(control) => (id, control),
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        let next = match control {
+            Control::Keep | Control::Revert => {
+                let answer = if control == Control::Keep {
+                    Answer::Keep
+                } else {
+                    Answer::Revert
+                };
+                self.keeper.borrow_mut().tick(Some(answer));
+                ctx.dirty.notify();
+                return;
+            }
+            Control::Identify => {
+                self.identifying = !self.identifying;
+                self.osd.identify(self.identifying);
+                ctx.dirty.notify();
+                return;
+            }
+            Control::Arrangement => {
+                let positions = ui.output_positions(id);
+                let mut next = Configuration::of(&self.drawn);
+                for (name, (x, y)) in self.arranged.iter().zip(positions) {
+                    if let Some(head) = next.head_mut(name) {
+                        (head.x, head.y) = (x, y);
+                    }
+                }
+                self.arranged
+                    .first()
+                    .cloned()
+                    .map(|name| (name, Some(next)))
+            }
+            Control::Enable(name) => {
+                let on = ui.is_active(id);
+                let right = right_of_enabled(&self.drawn);
+                let next = self.changed(&name, |config, head| {
+                    config.enabled = on;
+                    if on && !head.enabled {
+                        // A disabled head reports no position: placed where it overlaps
+                        // nothing, right of the enabled heads, as Sulphur places a new output.
+                        (config.x, config.y) = (right, 0);
+                    }
+                    if on && config.mode.is_none() {
+                        config.mode = head
+                            .modes
+                            .iter()
+                            .find(|m| m.preferred)
+                            .or(head.modes.first())
+                            .map(|m| (m.width, m.height, m.refresh));
+                    }
+                });
+                Some((name, next))
+            }
+            Control::Resolution(name) => {
+                let chosen = ui.chosen(id);
+                let next = self.changed(&name, |config, head| {
+                    if let Some((w, h, _)) = chosen.and_then(|at| sizes(head).get(at).copied()) {
+                        config.mode = mode_at(head, w, h);
+                    }
+                });
+                Some((name, next))
+            }
+            Control::Refresh(name) => {
+                let chosen = ui.chosen(id);
+                let next = self.changed(&name, |config, head| {
+                    if let Some((w, h, _)) = config.mode {
+                        if let Some(refresh) =
+                            chosen.and_then(|at| rates(head, w, h).get(at).copied())
+                        {
+                            config.mode = Some((w, h, refresh));
+                        }
+                    }
+                });
+                Some((name, next))
+            }
+            Control::Scale(name) => {
+                let chosen = ui.chosen(id);
+                let next = self.changed(&name, |config, head| {
+                    if let Some(scale) = chosen.and_then(|at| scales(head.scale).get(at).copied()) {
+                        config.scale = scale;
+                    }
+                });
+                Some((name, next))
+            }
+            Control::Rotation(name) => {
+                let chosen = ui.chosen(id);
+                let next = self.changed(&name, |config, _| {
+                    if let Some(turn) = chosen.and_then(|at| ROTATIONS.get(at).copied()) {
+                        config.transform = turn;
+                    }
+                });
+                Some((name, next))
+            }
+            Control::VariableRefresh(name) => {
+                let on = ui.is_active(id);
+                let next = self.changed(&name, |config, _| config.adaptive_sync = Some(on));
+                Some((name, next))
+            }
+        };
+        if let Some((name, Some(next))) = next {
+            if next != Configuration::of(&self.drawn) {
+                self.apply(&name, next);
+            }
+        }
+        // Drawn again from the outputs: a refused change shows what holds.
+        ctx.dirty.notify();
+    }
+
+    fn turn(&mut self, _ctx: &Ctx, ui: &mut Ui) -> Turn {
+        let mut keeper = self.keeper.borrow_mut();
+        if keeper.tick(None) {
+            return Turn::Rebuild;
+        }
+        let left = keeper.seconds_left();
+        drop(keeper);
+        if self.model.generation() != self.seen {
+            return Turn::Rebuild;
+        }
+        match (self.countdown, left) {
+            (Some(label), Some(left)) => {
+                let _shown = ui.set_text(label, &countdown(left));
+                Turn::Updated
+            }
+            (None, Some(_)) | (Some(_), None) => Turn::Rebuild,
+            (None, None) => Turn::Unchanged,
+        }
+    }
+
+    fn leave(&mut self) {
+        if self.identifying {
+            self.identifying = false;
+            self.osd.identify(false);
+        }
+    }
+}
+
+/// Ticks `keeper` each second until its apply is answered. The timer holds it, so the deadline
+/// reverts with the page not shown or the window closed; each tick also wakes the loop, whose
+/// turn updates the countdown shown.
+fn count_down(keeper: &Rc<RefCell<Keeper>>) {
+    let keeper = Rc::clone(keeper);
+    glib::timeout_add_seconds_local(1, move || {
+        let mut held = keeper.borrow_mut();
+        held.tick(None);
+        if held.waiting() {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+fn countdown(seconds: u64) -> String {
+    tr("Reverting in {seconds} seconds").replace("{seconds}", &seconds.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use athanor_sulphur_client::outputs::Mode;
+
+    use super::*;
+    use crate::pages::test_harness::Harness;
+
+    fn mode(width: i32, height: i32, refresh: i32, preferred: bool) -> Mode {
+        Mode {
+            width,
+            height,
+            refresh,
+            preferred,
+        }
+    }
+
+    fn head(name: &str, x: i32) -> Head {
+        Head {
+            name: name.into(),
+            description: format!("{name} monitor"),
+            make: "DEL".into(),
+            model: name.into(),
+            serial: String::new(),
+            enabled: true,
+            modes: vec![
+                mode(1920, 1080, 60_000, true),
+                mode(1920, 1080, 50_000, false),
+                mode(1280, 720, 60_000, false),
+            ],
+            current: Some(0),
+            x,
+            y: 0,
+            scale: 1.0,
+            transform: Transform::Normal,
+            adaptive_sync: Some(false),
+        }
+    }
+
+    /// The compositor as the tests play it: its heads, the configurations sent, and the
+    /// answers it gives in turn (applied when none is queued).
+    #[derive(Default)]
+    struct Fake {
+        heads: Vec<Head>,
+        sent: Vec<Configuration>,
+        answers: VecDeque<Outcome>,
+        /// Applies that are refused before anything is sent, as the client refuses one naming a
+        /// head no longer plugged in.
+        refusals: usize,
+        /// The connection's next read fails so.
+        broken: Option<String>,
+        /// A file that must exist when a configuration is sent, and whether it did each time.
+        watched: Option<(PathBuf, Vec<bool>)>,
+    }
+
+    struct FakeLink(Rc<RefCell<Fake>>);
+
+    impl Link for FakeLink {
+        fn heads(&self) -> Vec<Head> {
+            self.0.borrow().heads.clone()
+        }
+
+        fn apply(&mut self, configuration: &Configuration) -> Result<Outcome, String> {
+            let mut fake = self.0.borrow_mut();
+            if fake.refusals > 0 {
+                fake.refusals -= 1;
+                return Err("eDP-1 is not a head".into());
+            }
+            if let Some((file, seen)) = &mut fake.watched {
+                let exists = file.exists();
+                seen.push(exists);
+            }
+            fake.sent.push(configuration.clone());
+            let answer = fake.answers.pop_front().unwrap_or(Outcome::Applied);
+            if answer == Outcome::Applied {
+                for head in &mut fake.heads {
+                    let Some(wanted) = configuration.heads.iter().find(|h| h.name == head.name)
+                    else {
+                        continue;
+                    };
+                    head.enabled = wanted.enabled;
+                    head.current = wanted.mode.and_then(|(w, h, r)| {
+                        head.modes
+                            .iter()
+                            .position(|m| (m.width, m.height, m.refresh) == (w, h, r))
+                    });
+                    (head.x, head.y) = (wanted.x, wanted.y);
+                    head.scale = wanted.scale;
+                    head.transform = wanted.transform;
+                    head.adaptive_sync = wanted.adaptive_sync;
+                }
+            }
+            Ok(answer)
+        }
+
+        fn dispatch(&mut self) -> Result<bool, String> {
+            match self.0.borrow_mut().broken.take() {
+                Some(error) => Err(error),
+                None => Ok(false),
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeOsd {
+        present: bool,
+        calls: Rc<RefCell<Vec<bool>>>,
+    }
+
+    impl Osd for FakeOsd {
+        fn present(&self) -> bool {
+            self.present
+        }
+
+        fn identify(&self, show: bool) {
+            self.calls.borrow_mut().push(show);
+        }
+    }
+
+    /// A directory of the test's own, removed first.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("settings-displays-{name}-{}", std::process::id()));
+        let _stale = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    /// Every widget, level by level from the root.
+    fn widgets(ui: &Ui) -> Vec<WidgetId> {
+        let mut all = vec![Ui::ROOT];
+        let mut at = 0;
+        while let Some(&id) = all.get(at) {
+            all.extend(&ui.widget(id).children);
+            at += 1;
+        }
+        all
+    }
+
+    /// The button labelled `label`.
+    fn button(ui: &Ui, label: &str) -> Option<WidgetId> {
+        widgets(ui)
+            .into_iter()
+            .find(|&id| matches!(&ui.widget(id).kind, Kind::Button(text) if text == label))
+    }
+
+    struct Rig {
+        fake: Rc<RefCell<Fake>>,
+        clock: Rc<Cell<u64>>,
+        file: PathBuf,
+        page: Displays,
+        harness: Harness,
+        calls: Rc<RefCell<Vec<bool>>>,
+    }
+
+    fn rig(name: &str, heads: Vec<Head>, osd: bool) -> Rig {
+        let fake = Rc::new(RefCell::new(Fake {
+            heads,
+            ..Fake::default()
+        }));
+        let model = Model::new(Some(Box::new(FakeLink(fake.clone()))));
+        let clock = Rc::new(Cell::new(1_000_000));
+        let file = scratch(name).join("athanor-settings").join(FILE);
+        let at = clock.clone();
+        let keeper = Keeper::new(model.clone(), Some(file.clone()), Rc::new(move || at.get()));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let osd = FakeOsd {
+            present: osd,
+            calls: calls.clone(),
+        };
+        let mut page = Displays::with(model, Box::new(osd), Rc::new(RefCell::new(keeper)));
+        page.arm = |_| {};
+        let mut harness = Harness::new();
+        harness.draw(&mut page);
+        Rig {
+            fake,
+            clock,
+            file,
+            page,
+            harness,
+            calls,
+        }
+    }
+
+    impl Rig {
+        fn click(&mut self, label: &str) {
+            let id =
+                button(&self.harness.ui, label).unwrap_or_else(|| panic!("no button {label:?}"));
+            self.harness.event(&mut self.page, &Event::Clicked(id));
+            self.redraw();
+        }
+
+        fn redraw(&mut self) {
+            if self.harness.dirty.take() {
+                self.harness.draw(&mut self.page);
+            }
+        }
+
+        fn has_button(&self, label: &str) -> bool {
+            button(&self.harness.ui, label).is_some()
+        }
+
+        fn last_sent(&self) -> Configuration {
+            self.fake
+                .borrow()
+                .sent
+                .last()
+                .cloned()
+                .expect("a configuration sent")
+        }
+    }
+
+    #[test]
+    fn listed_and_empty() {
+        assert!(crate::pages::built(PAGE), "one line of PAGES");
+        let mut rig = rig("empty", Vec::new(), true);
+        assert!(rig
+            .harness
+            .labels()
+            .contains(&"No display found".to_owned()));
+        assert!(!rig.has_button("Identify"), "nothing to identify");
+        rig.harness.turn(&mut rig.page);
+    }
+
+    #[test]
+    fn rows_apply() {
+        let mut rig = rig(
+            "rows",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            false,
+        );
+        assert_eq!(
+            rig.harness.drop_downs(),
+            ["Resolution", "Refresh rate", "Scale", "Rotation"].repeat(2)
+        );
+        let labels = rig.harness.labels();
+        // OD19 numbers by connector name, bytewise: "HDMI-A-1" sorts before "eDP-1".
+        assert!(labels.contains(&"2. DEL eDP-1".to_owned()), "{labels:?}");
+        // Variable refresh: no question asked, the whole configuration sent.
+        rig.harness
+            .toggle(&mut rig.page, "Variable refresh rate", true);
+        let sent = rig.last_sent();
+        assert_eq!(sent.heads.len(), 2, "every head named");
+        assert_eq!(sent.heads[0].adaptive_sync, Some(true));
+        assert!(!rig.page.keeper.borrow().waiting());
+        // Scale 150 %: applied, then kept.
+        let at = SCALES.iter().position(|&s| s == 1.5).expect("offered");
+        rig.harness.choose(&mut rig.page, "Scale", at);
+        assert_eq!(rig.last_sent().heads[0].scale, 1.5);
+        assert!(rig.page.keeper.borrow().waiting());
+        rig.click("Keep");
+        assert!(!rig.page.keeper.borrow().waiting());
+        assert_eq!(rig.fake.borrow().heads[0].scale, 1.5);
+        // The resolution's own refresh rates; the arrangement drawn at the scaled size.
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        assert_eq!(rig.last_sent().heads[0].mode, Some((1280, 720, 60_000)));
+        rig.click("Keep");
+        rig.harness.choose(&mut rig.page, "Rotation", 1);
+        assert_eq!(rig.last_sent().heads[0].transform, Transform::Rotate90);
+        rig.click("Keep");
+        assert_eq!(rig.fake.borrow().sent.len(), 4);
+    }
+
+    #[test]
+    fn apply_refused() {
+        let mut rig = rig("refused", vec![head("eDP-1", 0)], false);
+        for (outcome, said) in [
+            (Outcome::Failed, "Not applied: the display refused it"),
+            (
+                Outcome::Cancelled,
+                "Not applied: the displays changed meanwhile",
+            ),
+        ] {
+            rig.fake.borrow_mut().answers.push_back(outcome);
+            rig.harness.choose(&mut rig.page, "Refresh rate", 1);
+            assert!(rig.harness.labels().contains(&said.to_owned()));
+            let shown = rig.harness.ui.chosen(rig.harness.drop_down("Refresh rate"));
+            assert_eq!(shown, Some(0), "the control shows what holds");
+            assert!(!rig.page.keeper.borrow().waiting());
+            assert!(!rig.file.exists(), "no revert state left");
+        }
+    }
+
+    #[test]
+    fn last_output_stays() {
+        let mut rig = rig("last", vec![head("eDP-1", 0)], false);
+        rig.harness.toggle(&mut rig.page, "Use this display", false);
+        assert!(rig.fake.borrow().sent.is_empty(), "nothing sent");
+        assert!(rig
+            .harness
+            .labels()
+            .contains(&"At least one display stays on".to_owned()));
+        assert!(rig
+            .harness
+            .ui
+            .is_active(rig.harness.switch("Use this display")));
+    }
+
+    #[test]
+    fn absent_rows() {
+        let rig = rig(
+            "absent",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            true,
+        );
+        let mut words = rig.harness.labels();
+        words.extend(rig.harness.drop_downs());
+        for absent in ["Mirror", "Night light", "Display mode", "Brightness"] {
+            assert!(
+                !words.iter().any(|word| word.contains(absent)),
+                "{absent} in {words:?}"
+            );
+        }
+        let target = crate::window::resolve(&rig.harness.registry, "displays/mode");
+        assert_eq!(target.page(), Some(PAGE), "the section opens the page");
+    }
+
+    #[test]
+    fn keep_or_revert_dialog() {
+        let mut rig = rig(
+            "dialog",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            false,
+        );
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        let labels = rig.harness.labels();
+        assert!(
+            labels.contains(&"Keep these display settings?".to_owned()),
+            "{labels:?}"
+        );
+        assert!(
+            labels.contains(&"Reverting in 15 seconds".to_owned()),
+            "{labels:?}"
+        );
+        let focus = rig.harness.ui.focus().expect("a focus");
+        assert!(
+            matches!(&rig.harness.ui.widget(focus).kind, Kind::Button(text) if text == "Revert")
+        );
+        rig.clock.set(rig.clock.get() + 4_000);
+        assert_eq!(rig.harness.turn(&mut rig.page), Turn::Updated);
+        assert!(rig
+            .harness
+            .labels()
+            .contains(&"Reverting in 11 seconds".to_owned()));
+        // Escape reverts: the configuration of before is sent again.
+        rig.harness.event(&mut rig.page, &Event::Escape);
+        rig.redraw();
+        assert_eq!(rig.last_sent(), before);
+        assert!(!rig
+            .harness
+            .labels()
+            .contains(&"Keep these display settings?".to_owned()));
+        // A position alone asks nothing.
+        let mut moved = before.clone();
+        moved.heads[1].x = 1280;
+        rig.page.apply("HDMI-A-1", moved);
+        assert!(!rig.page.keeper.borrow().waiting());
+        // The countdown's end reverts as Revert does.
+        rig.harness.draw(&mut rig.page);
+        rig.harness.choose(&mut rig.page, "Scale", 4);
+        let kept = rig.fake.borrow().sent.len();
+        rig.clock.set(rig.clock.get() + 15_000);
+        assert_eq!(rig.harness.turn(&mut rig.page), Turn::Rebuild);
+        assert_eq!(rig.fake.borrow().sent.len(), kept + 1, "the previous sent");
+        assert_eq!(rig.fake.borrow().heads[0].scale, 1.0);
+    }
+
+    #[test]
+    fn revert_file_before_apply() {
+        let mut rig = rig("file", vec![head("eDP-1", 0)], false);
+        rig.fake.borrow_mut().watched = Some((rig.file.clone(), Vec::new()));
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        let text = std::fs::read_to_string(&rig.file).expect("written before the apply");
+        let pending = Pending::decode(&text).expect("a pending apply");
+        assert_eq!(pending.deadline_ms, rig.clock.get() + 15_000);
+        assert_eq!(
+            Configuration::parse(&pending.previous),
+            Some(Configuration::of(&[head("eDP-1", 0)]))
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&rig.file)
+            .expect("the file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        rig.click("Revert");
+        assert!(!rig.file.exists(), "removed at the answer");
+        let seen = rig.fake.borrow_mut().watched.take().expect("watched").1;
+        assert_eq!(
+            seen,
+            [true, false],
+            "there at the trial, gone at the revert"
+        );
+
+        // A Settings restarted before the deadline reverts at it; one after, at once.
+        let model = Model::new(Some(Box::new(FakeLink(rig.fake.clone()))));
+        for (late, waits) in [(4_000u64, true), (20_000, false)] {
+            let pending = Pending::begin(Configuration::of(&[head("eDP-1", 0)]).text(), 1_000);
+            std::fs::create_dir_all(rig.file.parent().expect("dir")).expect("dir");
+            std::fs::write(&rig.file, pending.encode()).expect("left by a crash");
+            let now = Rc::new(Cell::new(1_000 + late));
+            let at = now.clone();
+            let mut keeper = Keeper::new(
+                model.clone(),
+                Some(rig.file.clone()),
+                Rc::new(move || at.get()),
+            );
+            assert!(keeper.waiting());
+            let sent = rig.fake.borrow().sent.len();
+            assert_eq!(!keeper.tick(None), waits);
+            if waits {
+                now.set(16_000);
+                assert!(keeper.tick(None), "reverted at the deadline");
+            }
+            assert_eq!(rig.fake.borrow().sent.len(), sent + 1);
+            assert!(!rig.file.exists());
+        }
+        // A file that does not decode is removed.
+        std::fs::write(&rig.file, "soon\n").expect("torn");
+        let keeper = Keeper::new(model, Some(rig.file.clone()), Rc::new(|| 0));
+        assert!(!keeper.waiting());
+        assert!(!rig.file.exists(), "removed");
+    }
+
+    /// A second trial during the countdown reverts to the configuration from before the first,
+    /// and one that fails leaves the first trial's revert state on disk.
+    #[test]
+    fn a_second_trial_reverts_to_before_the_first() {
+        let mut rig = rig("second-trial", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        let first = Pending::decode(&std::fs::read_to_string(&rig.file).expect("written"))
+            .expect("the first trial");
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        assert!(
+            rig.page.keeper.borrow().waiting(),
+            "the first trial still waits"
+        );
+        let kept = Pending::decode(&std::fs::read_to_string(&rig.file).expect("kept"))
+            .expect("the first trial's state");
+        assert_eq!(kept, first, "the failed trial leaves the first one's file");
+        rig.harness.choose(&mut rig.page, "Scale", 3);
+        assert_eq!(
+            Configuration::parse(
+                &rig.page
+                    .keeper
+                    .borrow()
+                    .pending
+                    .as_ref()
+                    .expect("pending")
+                    .previous
+            ),
+            Some(before.clone()),
+        );
+        rig.click("Revert");
+        assert_eq!(rig.last_sent(), before, "back to before the first trial");
+        assert!(!rig.file.exists());
+    }
+
+    /// A stale serial is tried once more; an apply refused before anything is sent changes
+    /// nothing and is said; neither resets the heads to their preferred modes.
+    #[test]
+    fn revert_falls_back_only_on_a_refusal() {
+        let mut rig = rig("revert-cancelled", vec![head("eDP-1", 0)], false);
+        let before = Configuration::of(&rig.fake.borrow().heads);
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.fake.borrow_mut().answers.push_back(Outcome::Cancelled);
+        rig.click("Revert");
+        let sent = rig.fake.borrow().sent.clone();
+        assert_eq!(
+            sent.len(),
+            3,
+            "trial, cancelled revert, revert on the new serial"
+        );
+        assert_eq!(sent[1..], [before.clone(), before.clone()]);
+        assert_eq!(rig.fake.borrow().heads[0].scale, 1.0);
+
+        rig.harness.choose(&mut rig.page, "Scale", 2);
+        rig.fake.borrow_mut().refusals = 1;
+        rig.click("Revert");
+        assert_eq!(rig.fake.borrow().sent.len(), 4, "nothing more sent");
+        assert_eq!(
+            rig.fake.borrow().heads[0].scale,
+            1.5,
+            "the trial stays, unchanged"
+        );
+        let said = "The previous settings could not be restored: eDP-1 is not a head";
+        assert!(rig.harness.labels().contains(&said.to_owned()));
+    }
+
+    /// A head enabled from off is placed right of the enabled ones, not at the origin they
+    /// cover; a connection that fails is dropped once, and the model asks to connect again.
+    #[test]
+    fn an_enabled_head_goes_right_of_the_others() {
+        let mut off = head("HDMI-A-1", 0);
+        off.enabled = false;
+        off.current = None;
+        let mut panel = head("eDP-1", 0);
+        panel.scale = 1.25;
+        let mut rig = rig("enable-placed", vec![panel, off], false);
+        let switch = widgets(&rig.harness.ui)
+            .into_iter()
+            .filter(|&id| {
+                matches!(&rig.harness.ui.widget(id).kind,
+                    Kind::Switch { label, .. } if label == "Use this display")
+            })
+            .nth(1)
+            .expect("the second output's switch");
+        let event = rig
+            .harness
+            .ui
+            .set_active(switch, true)
+            .expect("the switch changed");
+        rig.harness.event(&mut rig.page, &event);
+        let sent = rig.last_sent();
+        let hdmi = sent
+            .heads
+            .iter()
+            .find(|head| head.name == "HDMI-A-1")
+            .expect("named");
+        assert!(hdmi.enabled);
+        assert_eq!((hdmi.x, hdmi.y), (1536, 0), "right of 1920 px at 125 %");
+
+        let model = rig.page.model.clone();
+        rig.fake.borrow_mut().broken = Some("the compositor went".into());
+        assert!(!model.poll(), "the timer stops");
+        assert!(model.lazy.get(), "the next reader connects again");
+        assert!(!model.poll(), "nothing left to read");
+    }
+
+    #[test]
+    fn revert_fails() {
+        let mut rig = rig("revert-fails", vec![head("eDP-1", 0)], false);
+        rig.harness.choose(&mut rig.page, "Resolution", 1);
+        // The previous mode is gone: the revert fails, the preferred modes are tried once.
+        rig.fake.borrow_mut().answers.push_back(Outcome::Failed);
+        rig.click("Revert");
+        let sent = rig.fake.borrow().sent.clone();
+        assert_eq!(sent.len(), 3, "trial, revert, preferred: no loop");
+        assert_eq!(sent[2].heads[0].mode, Some((1920, 1080, 60_000)));
+        let said =
+            "The previous settings could not be restored: each display is at its preferred mode";
+        assert!(rig.harness.labels().contains(&said.to_owned()));
+    }
+
+    /// Settings keeps no output file: the state, configuration and data homes stand for the
+    /// whole of the user's directories, and only the revert state, in the runtime directory,
+    /// is ever written, and removed at the answer.
+    #[test]
+    fn writes_no_output_file() {
+        fn tree(dir: &Path) -> Vec<PathBuf> {
+            let mut found = Vec::new();
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    found.extend(tree(&path));
+                }
+                found.push(path);
+            }
+            found.sort();
+            found
+        }
+        let mut rig = rig(
+            "no-file",
+            vec![head("eDP-1", 0), head("HDMI-A-1", 1920)],
+            false,
+        );
+        let root = rig
+            .file
+            .parent()
+            .and_then(Path::parent)
+            .expect("the test's root")
+            .to_path_buf();
+        for home in ["state", "config", "data", "athanor-settings"] {
+            std::fs::create_dir_all(root.join(home)).expect("a home");
+        }
+        let before = tree(&root);
+        rig.harness.choose(&mut rig.page, "Scale", 3);
+        rig.click("Keep");
+        rig.harness.choose(&mut rig.page, "Scale", 0);
+        rig.click("Revert");
+        rig.harness
+            .toggle(&mut rig.page, "Variable refresh rate", true);
+        assert_eq!(tree(&root), before);
+    }
+
+    #[test]
+    fn identify_calls() {
+        let mut rig = rig(
+            "identify",
+            vec![head("HDMI-A-1", 1920), head("eDP-1", 0)],
+            true,
+        );
+        rig.click("Identify");
+        rig.click("Hide numbers");
+        rig.click("Identify");
+        rig.page.leave();
+        assert_eq!(*rig.calls.borrow(), [true, false, true, false]);
+        // The arrangement's numbers are OD19's: connector names in order, from 1.
+        assert_eq!(
+            numbers(&rig.fake.borrow().heads),
+            [("HDMI-A-1".to_owned(), 1), ("eDP-1".to_owned(), 2)]
+        );
+        let labels = rig.harness.labels();
+        assert!(labels.contains(&"1. DEL HDMI-A-1".to_owned()), "{labels:?}");
+        let absent = rig_absent_osd();
+        assert!(!absent.has_button("Identify"));
+    }
+
+    fn rig_absent_osd() -> Rig {
+        rig("identify-absent", vec![head("eDP-1", 0)], false)
+    }
+}

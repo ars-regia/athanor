@@ -6238,6 +6238,10 @@ mod dock_overlap;
 #[cfg(test)]
 mod material;
 
+// ADR-0159 and OS14: the output configuration kept across a restart (`output_state.rs`).
+#[cfg(test)]
+mod outputs;
+
 // Decision 32: the overview's workspaces, their windows and a workspace's capture source
 // (athanor-workspace-v1, `workspace_manager.rs`).
 #[cfg(test)]
