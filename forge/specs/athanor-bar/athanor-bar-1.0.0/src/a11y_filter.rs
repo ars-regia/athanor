@@ -3,13 +3,17 @@
 //! the quick menu and Settings write them, and the compositor keeps only the last it was sent.
 //! cosmic-comp's filter file is copied into them once, while `migrated` is false.
 
-use athanor_sulphur_client::accessibility::FilterError;
 use athanor_sulphur_client::ScreenFilter;
+use athanor_sulphur_client::accessibility::FilterError;
 use gio::prelude::*;
 
+/// The schema of the keys.
 pub const SCHEMA: &str = "org.athanor.desktop.a11y";
+/// Whether the screen's colours are inverted.
 pub const INVERSION: &str = "color-inversion";
+/// The colour filter's nick, `none` for no filter.
 pub const FILTER: &str = "color-filter";
+/// Whether cosmic-comp's filter file has been copied into the keys, or found absent or refused.
 pub const MIGRATED: &str = "migrated";
 
 /// Each filter a user can choose, with its nick in the schema's enum.

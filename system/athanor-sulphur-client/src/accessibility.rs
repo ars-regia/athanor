@@ -227,7 +227,7 @@ pub(crate) fn import(
             return Err(Error::Io {
                 path: cosmic_config::component(cosmic, COMPONENT).join(KEY),
                 source,
-            })
+            });
         }
         Err(err) => {
             tracing::warn!(%err, "{KEY} cannot be read: the magnifier is refused");
@@ -284,11 +284,21 @@ fn zoom_table(text: &str) -> Result<Table, String> {
 pub enum FilterError {
     #[error("{}: {source}", path.display())]
     /// A read the kernel failed, which a later start may not meet: try again then.
-    Unreadable { path: PathBuf, source: io::Error },
+    Unreadable {
+        /// The file.
+        path: PathBuf,
+        /// The kernel's error.
+        source: io::Error,
+    },
     #[error("{}: {reason}", path.display())]
     /// Not a regular file, larger than its bound, not UTF-8 or not cosmic-comp's record: a
     /// later start meets it again.
-    Refused { path: PathBuf, reason: String },
+    Refused {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 /// cosmic-comp's colour inversion and filter, `$XDG_STATE_HOME/cosmic-comp/
@@ -310,13 +320,13 @@ fn cosmic_screen_filter_at(path: &Path) -> Result<Option<(bool, ScreenFilter)>, 
             return Err(FilterError::Unreadable {
                 path: path.to_owned(),
                 source,
-            })
+            });
         }
         Err(err) => {
             return Err(FilterError::Refused {
                 path: path.to_owned(),
                 reason: err.to_string(),
-            })
+            });
         }
     };
     let refused = |reason: String| FilterError::Refused {
@@ -516,7 +526,9 @@ mod tests {
             ("Centered", "centered"),
             ("Continuously", "continuously"),
         ] {
-            let text = format!("(\n    start_on_login: true,\n    show_overlay: false,\n    increment: 0,\n    view_moves: {name},\n    enable_mouse_zoom_shortcuts: false,\n)");
+            let text = format!(
+                "(\n    start_on_login: true,\n    show_overlay: false,\n    increment: 0,\n    view_moves: {name},\n    enable_mouse_zoom_shortcuts: false,\n)"
+            );
             let table = zoom_table(&text).expect("a record");
             assert_eq!(table["view_moves"].as_str(), Some(ours));
             assert_eq!(table["show_overlay"].as_bool(), Some(false));
