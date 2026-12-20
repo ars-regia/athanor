@@ -100,6 +100,40 @@ pub fn restrict_writes_and_replace(
     Ok(())
 }
 
+/// `restrict`, and beneath each directory `read_dirs` holds open, reading files and listing
+/// directories and nothing else: no file there is executed, nothing is made, renamed or removed.
+/// A grant is a `dirs::Checked` descriptor, as for `write`, so the directory read is the one
+/// `dirs` checked. For a tree the user writes that a daemon reads and never runs, such as the
+/// preference store's root, which athanor-shelld reads for the import's record.
+pub fn restrict_with_read_dirs(
+    read: &[&Path],
+    read_dirs: &[Checked],
+    write: &[Checked],
+) -> Result<(), Box<dyn Error>> {
+    let all = AccessFs::from_all(ABI::V1);
+    let mut ruleset = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(all)?
+        .create()?;
+    for path in read.iter().filter(|path| path.exists()) {
+        ruleset = ruleset.add_rule(PathBeneath::new(
+            PathFd::new(path)?,
+            AccessFs::from_read(ABI::V1),
+        ))?;
+    }
+    for dir in read_dirs {
+        ruleset = ruleset.add_rule(PathBeneath::new(
+            dir.as_fd(),
+            AccessFs::ReadFile | AccessFs::ReadDir,
+        ))?;
+    }
+    for dir in write {
+        ruleset = ruleset.add_rule(PathBeneath::new(dir.as_fd(), all))?;
+    }
+    ruleset.restrict_self()?;
+    Ok(())
+}
+
 /// Denies binding and connecting TCP sockets to the calling thread and every thread and
 /// process it starts afterwards (Landlock ABI 4). Unix sockets are not affected. Landlock
 /// does not mediate UDP, raw or ICMP sockets: the unit's `RestrictAddressFamilies` closes those,
