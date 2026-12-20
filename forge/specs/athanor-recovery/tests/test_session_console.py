@@ -80,10 +80,15 @@ class Console(unittest.TestCase):
 
     def run_console(self, shell_field="/bin/bash", key=None, **extra):
         """Runs the console; `key` is typed on the VT once the cause shows there, and by
-        default the shell is a real bash, which is told to record how it runs and to exit."""
+        default the shell is a real one, which is told to record how it was started and to
+        exit. A login shell reads the host's /etc/profile, whose path no test can move, so
+        what it records comes from /proc, as it was at the exec: its argv[0], its TMOUT, its
+        standard input and its pid, none of which a profile changes."""
         if key is None:
-            key = (b'printf "%s %s %s\\n" "$0" "$TMOUT" "$(readlink /proc/$$/fd/0)"'
-                   b' > "$W/shell"; exit\n')
+            key = (b'printf "%s %s %s %s\\n" "$(tr \'\\0\' \'\\n\' </proc/$$/cmdline | head -n 1)"'
+                   b' "$(tr \'\\0\' \'\\n\' </proc/$$/environ | grep \'^TMOUT=\')"'
+                   b' "$(readlink /proc/$$/fd/0)" "$$" > ' + str(self.work / "shell").encode()
+                   + b'; exit\n')
         env = {
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "HOME": str(self.work),
@@ -97,6 +102,7 @@ class Console(unittest.TestCase):
             [str(self.script), CAUSE], env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
+        self.pid = process.pid
         self.screen = self.read_vt(until=CAUSE, process=process)
         if process.poll() is None:
             os.write(self.master, key)
@@ -150,19 +156,22 @@ class Console(unittest.TestCase):
 
     def test_it_runs_the_login_shell_as_a_login_shell_on_the_vt_with_tmout_300(self):
         self.run_console()
-        argv0, tmout, stdin = self.wait_for("shell").split()
+        argv0, tmout, stdin, pid = self.wait_for("shell").split()
         self.assertEqual(argv0, "-bash")
-        self.assertEqual(tmout, "300")
+        self.assertEqual(tmout, "TMOUT=300")
         self.assertEqual(stdin, self.slave_path)
+        self.assertEqual(int(pid), self.pid)
 
     def test_an_empty_shell_field_runs_bin_sh(self):
         self.run_console(shell_field="")
         self.assertTrue(self.wait_for("shell").startswith("-sh "))
 
     def test_leaving_the_shell_ends_the_script_with_its_status(self):
-        # The shell replaces the script, so greetd's session ends with it.
-        status, stderr = self.run_console(key=b"exit 3\n")
+        # The shell replaces the script, with its pid, so greetd's session ends with it.
+        pid = self.work / "pid"
+        status, stderr = self.run_console(key=b"echo $$ > " + str(pid).encode() + b"; exit 3\n")
         self.assertEqual(status, 3, stderr)
+        self.assertEqual(int(pid.read_text()), self.pid)
 
     def test_a_shell_not_in_etc_shells_runs_nothing_and_waits_for_a_key(self):
         status, stderr = self.run_console(shell_field="/usr/sbin/nologin", key=b"x")
