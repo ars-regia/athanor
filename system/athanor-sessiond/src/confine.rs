@@ -24,10 +24,10 @@
 //!   The program itself is beneath `/usr`, whose grant includes running it; it inherits these
 //!   grants and the TCP denial (maintainer decision, 2026-12-19, D-7).
 //!
-//! A tree that does not exist at start is not granted until the next start, and a line says so:
-//! a warning for `$XDG_RUNTIME_DIR/pulse`, which the sound server's socket unit makes before
-//! the session's services start, a notice for the configuration trees, which most users never
-//! make. Connecting to the buses and to the sound servers' sockets is not a filesystem access
+//! A tree that is not a directory at start, links followed, is not granted until the next start,
+//! and a line says why: a warning for `$XDG_RUNTIME_DIR/pulse`, which the sound server's socket
+//! unit makes before the session's services start, a notice for a configuration tree that does
+//! not exist, which most users never make, and a warning for one that is not a directory. Connecting to the buses and to the sound servers' sockets is not a filesystem access
 //! Landlock mediates.
 
 use std::error::Error;
@@ -67,20 +67,34 @@ pub fn daemon(
     }
     let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into(), config.join("dconf")];
     read.extend(schemas.map(Path::to_path_buf));
-    let mut data: Vec<PathBuf> = ["pulse", "pipewire", "wireplumber"]
-        .map(|dir| config.join(dir))
-        .into();
     let socket = runtime.join("pulse");
-    if !socket.is_dir() {
-        let error = not_granted(&socket, std::io::ErrorKind::NotFound.into());
-        tracing::warn!(%error, "libpulse's runtime directory is missing until the next start; mono audio's message and the headset question need it");
+    let trees = ["pulse", "pipewire", "wireplumber"].map(|dir| config.join(dir));
+    let mut data = Vec::new();
+    for tree in trees.into_iter().chain([socket.clone()]) {
+        match refused_tree(&tree) {
+            None => data.push(tree),
+            Some(error) if tree == socket => {
+                tracing::warn!(%error, "libpulse's runtime directory is not granted until the next start; mono audio's message and the headset question need it")
+            }
+            Some(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tracing::info!(%error, "the defaults of the image apply until the next start")
+            }
+            Some(error) => {
+                tracing::warn!(%error, "a configuration tree that is not a directory is skipped until the next start")
+            }
+        }
     }
-    for tree in data.iter().filter(|tree| !tree.is_dir()) {
-        let error = not_granted(tree, std::io::ErrorKind::NotFound.into());
-        tracing::info!(%error, "the defaults of the image apply until the next start");
-    }
-    data.push(socket);
     Ok(Grants { read, data, write })
+}
+
+/// Why `tree` is not granted as data, or `None` when it is a directory, links followed: the test
+/// `sandbox::restrict_with_data` applies as well, whose directory rights a file would refuse.
+fn refused_tree(tree: &Path) -> Option<std::io::Error> {
+    match tree.metadata() {
+        Ok(meta) if meta.is_dir() => None,
+        Ok(_) => Some(not_granted(tree, std::io::ErrorKind::NotADirectory.into())),
+        Err(error) => Some(not_granted(tree, error)),
+    }
 }
 
 impl Grants {
@@ -114,6 +128,10 @@ mod tests {
             std::env::temp_dir().join(format!("athanor-sessiond-grants-{}", std::process::id()));
         let runtime = base.join("runtime");
         std::fs::create_dir_all(runtime.join("dconf")).expect("mkdir");
+        std::fs::create_dir_all(runtime.join("pulse")).expect("mkdir");
+        for tree in ["pulse", "pipewire", "wireplumber"] {
+            std::fs::create_dir_all(base.join("home/.config").join(tree)).expect("mkdir");
+        }
         let var = |name: &str| {
             let value = match name {
                 "HOME" => base.join("home"),
@@ -170,5 +188,58 @@ mod tests {
             unset.expect_err("no runtime directory").to_string(),
             "XDG_RUNTIME_DIR is not an absolute path"
         );
+    }
+
+    /// A regular file where a data tree goes gets no rule: the ruleset still applies, and the
+    /// refusal says it is not a directory, not that it is missing.
+    #[test]
+    fn a_file_in_place_of_a_data_tree_is_skipped_and_said_so() {
+        let base =
+            std::env::temp_dir().join(format!("athanor-sessiond-file-tree-{}", std::process::id()));
+        let (config, runtime) = (base.join("config"), base.join("runtime"));
+        std::fs::create_dir_all(runtime.join("pulse")).expect("mkdir");
+        std::fs::create_dir_all(config.join("pipewire")).expect("mkdir");
+        std::fs::create_dir_all(&config).expect("mkdir");
+        std::fs::write(config.join("pulse"), b"not a directory").expect("write");
+        std::os::unix::fs::symlink(config.join("pulse"), config.join("wireplumber"))
+            .expect("a link to the file");
+
+        let refused = refused_tree(&config.join("pulse")).expect("refused");
+        assert_eq!(refused.kind(), std::io::ErrorKind::NotADirectory);
+        assert!(
+            refused
+                .to_string()
+                .ends_with("is not granted: not a directory"),
+            "{refused}"
+        );
+        let linked = refused_tree(&config.join("wireplumber")).expect("refused");
+        assert_eq!(
+            linked.kind(),
+            std::io::ErrorKind::NotADirectory,
+            "the link is followed"
+        );
+        assert_eq!(
+            refused_tree(&config.join("missing")).map(|error| error.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
+
+        let var = {
+            let (config, runtime) = (config.clone(), runtime.clone());
+            move |name: &str| match name {
+                "XDG_CONFIG_HOME" => Some(config.clone().into_os_string()),
+                "XDG_RUNTIME_DIR" => Some(runtime.clone().into_os_string()),
+                _ => None,
+            }
+        };
+        let grants = daemon(var, None).expect("grants");
+        assert_eq!(
+            grants.data,
+            [config.join("pipewire"), runtime.join("pulse")]
+        );
+        let applied = std::thread::spawn(move || grants.apply().map_err(|error| error.to_string()))
+            .join()
+            .expect("sandboxed thread");
+        assert_eq!(applied, Ok(()), "no rule for the file, no failure");
+        std::fs::remove_dir_all(&base).expect("cleanup");
     }
 }

@@ -37,7 +37,8 @@ pub fn restrict(read: &[&Path], write: &[Checked]) -> Result<(), Box<dyn Error>>
     restrict_with_data(read, &[], write)
 }
 
-/// `restrict`, and beneath each of `data` that exists, reading files and listing directories
+/// `restrict`, and beneath each of `data` that is a directory, links followed (a file would
+/// refuse the right to list, and the whole ruleset with it), reading files and listing directories
 /// and nothing else: no file there is executed. Landlock does not mediate `mmap`, so a file read
 /// there can still be mapped executable by the process itself. For a tree the user writes,
 /// such as a client library's configuration, which the unit reads and never runs.
@@ -57,7 +58,7 @@ pub fn restrict_with_data(
             AccessFs::from_read(ABI::V1),
         ))?;
     }
-    for path in data.iter().filter(|path| path.exists()) {
+    for path in data.iter().filter(|path| path.is_dir()) {
         ruleset = ruleset.add_rule(PathBeneath::new(
             PathFd::new(path)?,
             AccessFs::ReadFile | AccessFs::ReadDir,
