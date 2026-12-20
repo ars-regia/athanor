@@ -339,7 +339,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
-#: src/pages/accessibility.rs:245
+#: src/pages/accessibility.rs:340
 msgid "Accessibility"
 msgstr ""
 
@@ -586,155 +586,215 @@ msgstr ""
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr ""
 
-#: src/pages/accessibility.rs:77
+#: src/pages/accessibility.rs:97
 msgid "Always show the accessibility menu"
 msgstr ""
 
-#: src/pages/accessibility.rs:78
+#: src/pages/accessibility.rs:98
 msgid "Keep the menu in the bar when no aid is on"
 msgstr ""
 
-#: src/pages/accessibility.rs:80
+#: src/pages/accessibility.rs:100
 msgid "Read the screen aloud"
 msgstr ""
 
-#: src/pages/accessibility.rs:80
+#: src/pages/accessibility.rs:100
 msgid "Screen reader"
 msgstr ""
 
-#: src/pages/accessibility.rs:82
+#: src/pages/accessibility.rs:102
 msgid "Magnifier"
 msgstr ""
 
-#: src/pages/accessibility.rs:83
+#: src/pages/accessibility.rs:103
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr ""
 
-#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
+#: src/pages/accessibility.rs:106
+msgid "Zoom with the mouse"
+msgstr ""
+
+#: src/pages/accessibility.rs:107
+msgid "Super and the scroll wheel zoom in and out"
+msgstr ""
+
+#: src/pages/accessibility.rs:109
+msgid "Invert colours"
+msgstr ""
+
+#: src/pages/accessibility.rs:110 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr ""
 
-#: src/pages/accessibility.rs:86
+#: src/pages/accessibility.rs:111
 msgid "Nothing moves, blinks or slides"
 msgstr ""
 
-#: src/pages/accessibility.rs:86
+#: src/pages/accessibility.rs:111
 msgid "Reduce motion"
 msgstr ""
 
-#: src/pages/accessibility.rs:88
+#: src/pages/accessibility.rs:113
 msgid "Status shapes"
 msgstr ""
 
-#: src/pages/accessibility.rs:89
+#: src/pages/accessibility.rs:114
 msgid "Show a state with a shape as well as a colour"
 msgstr ""
 
-#: src/pages/accessibility.rs:92
+#: src/pages/accessibility.rs:117
 msgid "On-screen keyboard"
 msgstr ""
 
-#: src/pages/accessibility.rs:93
+#: src/pages/accessibility.rs:118
 msgid "Type with a keyboard on screen"
 msgstr ""
 
-#: src/pages/accessibility.rs:96
+#: src/pages/accessibility.rs:121
 msgid "Sticky keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:97
+#: src/pages/accessibility.rs:122
 msgid "Press the keys of a shortcut one at a time"
 msgstr ""
 
-#: src/pages/accessibility.rs:100
+#: src/pages/accessibility.rs:125
 msgid "Slow keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:101
+#: src/pages/accessibility.rs:126
 msgid "A key types only once it has been held"
 msgstr ""
 
-#: src/pages/accessibility.rs:103
+#: src/pages/accessibility.rs:128
 msgid "Bounce keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:103
+#: src/pages/accessibility.rs:128
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:339
+#: src/pages/accessibility.rs:249
+msgid "How much each step zooms in, in percent"
+msgstr ""
+
+#: src/pages/accessibility.rs:254
+msgid "Zoom step"
+msgstr ""
+
+#: src/pages/accessibility.rs:272
+msgid "Magnified view"
+msgstr ""
+
+#: src/pages/accessibility.rs:289
+msgid "Colour filter"
+msgstr ""
+
+#: src/pages/accessibility.rs:303 src/pages/keyboard.rs:339
 msgid "In milliseconds"
 msgstr ""
 
-#: src/pages/accessibility.rs:253
+#: src/pages/accessibility.rs:348
 msgid "Seeing"
 msgstr ""
 
-#: src/pages/accessibility.rs:258 src/pages/accessibility.rs:270
+#: src/pages/accessibility.rs:356 src/pages/accessibility.rs:368
 #: src/pages/mouse.rs:204
 msgid "Default"
 msgstr ""
 
-#: src/pages/accessibility.rs:258 src/pages/accessibility.rs:272
+#: src/pages/accessibility.rs:356 src/pages/accessibility.rs:370
 msgid "Large"
 msgstr ""
 
-#: src/pages/accessibility.rs:258 src/pages/accessibility.rs:273
+#: src/pages/accessibility.rs:356 src/pages/accessibility.rs:371
 msgid "Larger"
 msgstr ""
 
-#: src/pages/accessibility.rs:262
+#: src/pages/accessibility.rs:360
 msgid "Text size"
 msgstr ""
 
-#: src/pages/accessibility.rs:271
+#: src/pages/accessibility.rs:369
 msgid "Medium"
 msgstr ""
 
-#: src/pages/accessibility.rs:274
+#: src/pages/accessibility.rs:372
 msgid "Largest"
 msgstr ""
 
-#: src/pages/accessibility.rs:280
+#: src/pages/accessibility.rs:378
 msgid "Cursor size"
 msgstr ""
 
-#: src/pages/accessibility.rs:281
+#: src/pages/accessibility.rs:379
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr ""
 
-#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:295
+#: src/pages/accessibility.rs:387 src/pages/keyboard.rs:295
 msgid "Typing"
 msgstr ""
 
-#: src/pages/accessibility.rs:293
+#: src/pages/accessibility.rs:391
 msgid "Slow keys delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:300
+#: src/pages/accessibility.rs:398
 msgid "Bounce keys delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:305
+#: src/pages/accessibility.rs:403
 msgid "Set on the Keyboard page"
 msgstr ""
 
-#: src/pages/accessibility.rs:306
+#: src/pages/accessibility.rs:404
 #, rust-format
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:345
+#: src/pages/accessibility.rs:405 src/pages/keyboard.rs:345
 msgid "Repeat delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:308
+#: src/pages/accessibility.rs:406
 #, rust-format
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
+#: src/pages/accessibility.rs:407 src/pages/keyboard.rs:365
 msgid "Repeat rate"
+msgstr ""
+
+#: src/pages/accessibility.rs:475
+msgid "Moves when the pointer reaches its edge"
+msgstr ""
+
+#: src/pages/accessibility.rs:476
+msgid "Keeps the pointer in the middle"
+msgstr ""
+
+#: src/pages/accessibility.rs:477
+msgid "Moves with the pointer"
+msgstr ""
+
+#: src/pages/accessibility.rs:483
+msgid "Greyscale"
+msgstr ""
+
+#: src/pages/accessibility.rs:484
+msgid "Red-green (protanopia)"
+msgstr ""
+
+#: src/pages/accessibility.rs:485
+msgid "Green-red (deuteranopia)"
+msgstr ""
+
+#: src/pages/accessibility.rs:486
+msgid "Blue-yellow (tritanopia)"
+msgstr ""
+
+#: src/pages/accessibility.rs:487
+msgid "No colour filter"
 msgstr ""
 
 #: src/pages/appearance.rs:67
