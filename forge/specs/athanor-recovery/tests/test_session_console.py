@@ -159,6 +159,30 @@ class Console(unittest.TestCase):
         self.assertIn("Questo account non ha una shell di accesso", self.screen)
         self.assertEqual(self.file("shell"), "")
 
+    def test_etc_shells_is_read_as_getusershell_and_the_greeter_read_it(self):
+        # athanor-greeter-ui accounts.rs#login_shells: the word from the first `/` before any
+        # `#`, so a comment lists nothing and an indented line, CRLF included, lists its shell.
+        for shells, runs in (("# /bin/bash\n", False), ("  /bin/bash  # the default\r\n", True)):
+            with self.subTest(shells=shells):
+                (self.work / "shell").unlink(missing_ok=True)
+                (self.work / "shells").write_text(shells)
+                status, stderr = self.run_console(key=None if runs else b"x")
+                self.assertEqual(status, 0, stderr)
+                if runs:
+                    self.assertTrue(self.wait_for("shell").startswith("-bash "))
+                else:
+                    self.assertIn("This account has no login shell (/bin/bash)", self.screen)
+                    self.assertEqual(self.file("shell"), "")
+
+    def test_without_etc_shells_only_glibc_s_defaults_are_login_shells(self):
+        (self.work / "shells").unlink()
+        status, stderr = self.run_console(key=b"x")
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("This account has no login shell (/bin/bash)", self.screen)
+        status, stderr = self.run_console(shell_field="/bin/sh")
+        self.assertEqual(status, 0, stderr)
+        self.assertTrue(self.wait_for("shell").startswith("-sh "))
+
     def test_an_account_that_cannot_be_read_runs_no_shell(self):
         self.stub("getent", "exit 2")
         status, stderr = self.run_console(key=b"x")

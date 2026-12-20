@@ -45,6 +45,26 @@ speak() {
     fi
 }
 
+# listed <shell>: whether /etc/shells lists the shell as getusershell(3) of glibc reads the
+# file, and as the greeter does (athanor-greeter-ui, accounts.rs#login_shells): on each line, the
+# word that starts at the first `/` before any `#`; a file that cannot be read gives glibc's
+# defaults, /bin/sh and /bin/csh. A file that fails while it is read lists nothing.
+listed() {
+    if [ ! -r /etc/shells ]; then
+        [ "$1" = /bin/sh ] || [ "$1" = /bin/csh ]
+        return
+    fi
+    awk -v shell="$1" '
+        {
+            sub(/#.*/, "")
+            start = index($0, "/")
+            if (start == 0) next
+            split(substr($0, start), word, /[ \t\r\v\f]+/)
+            if (word[1] == shell) { found = 1; exit }
+        }
+        END { exit !found }' /etc/shells
+}
+
 cause=${1:?usage: session-console <cause>}
 
 # The VT, whatever descriptors greetd gave the session (section 4, question 14).
@@ -75,7 +95,7 @@ else
     log err "the account of uid $(id -u) cannot be read"
     shell=unknown
 fi
-if ! grep -Fqx -- "$shell" /etc/shells; then
+if ! listed "$shell"; then
     message+=$'\n\n'"This account has no login shell ($shell): press a key to return to the sign-in."
     message+=$'\n'"Questo account non ha una shell di accesso ($shell): premi un tasto per tornare all'accesso."
     printf '%s\n\n' "$message"
