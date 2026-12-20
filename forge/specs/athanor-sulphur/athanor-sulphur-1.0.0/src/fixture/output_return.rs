@@ -558,6 +558,61 @@ fn a_window_dragged_while_away_comes_back_where_it_is() {
     run.stop();
 }
 
+/// A monitor that showed its empty last workspace when it left shows an empty one again when it
+/// comes back, not its first (audit r1, finding 4).
+#[test]
+fn a_monitor_that_showed_its_empty_workspace_shows_one_again() {
+    let mut run = Running::start(None);
+    let scene = scene(&mut run);
+    run.state.pinned.retain(|id| *id != scene.w3);
+    run.state.workspaces_changed();
+    let last = *workspaces_of(&run, 1)
+        .last()
+        .expect("an empty last workspace");
+    assert!(run.state.activate_workspace(last));
+    unplug(&mut run, &scene.second);
+    let back = plug_second(&mut run);
+    let list = run.state.workspaces(&back).to_vec();
+    assert_eq!(list[..2], [scene.w1, scene.w2]);
+    assert_eq!(
+        run.state.active_workspace(&back),
+        list.last().copied(),
+        "an empty desktop"
+    );
+    run.stop();
+}
+
+/// The output that took the workspaces of another leaves in turn: each set goes on to the next
+/// output, and each monitor that returns takes back its own only.
+#[test]
+fn a_host_that_leaves_passes_on_the_workspaces_it_took() {
+    let mut run = Running::start(None);
+    let scene = scene(&mut run);
+    let third = plug(&mut run, "headless-2", (800, 600, 1.0));
+    let (fixture, _) = fixture_window(&run);
+    let own = run.state.workspace_of(&fixture).expect("on a workspace");
+    unplug(&mut run, &scene.second);
+    unplug(&mut run, &scene.first);
+    let list = run.state.workspaces(&third).to_vec();
+    for id in [own, scene.w1, scene.w2, scene.w3] {
+        assert!(list.contains(&id), "on the third output");
+    }
+    let back = plug_second(&mut run);
+    assert_eq!(
+        run.state.workspaces(&back)[..3],
+        [scene.w1, scene.w2, scene.w3]
+    );
+    assert_eq!(run.state.output_of_workspace(own), Some(third.clone()));
+    let first = plug(
+        &mut run,
+        "headless-0",
+        (OUTPUTS[0].width, OUTPUTS[0].height, OUTPUTS[0].scale),
+    );
+    assert_eq!(run.state.output_of_workspace(own), Some(first));
+    assert!(!run.state.workspaces(&third).contains(&scene.w1));
+    run.stop();
+}
+
 /// D4b: an output below the first, unplugged, moves nothing: the second, right of the first
 /// and not in the removed one's row, keeps its place.
 #[test]

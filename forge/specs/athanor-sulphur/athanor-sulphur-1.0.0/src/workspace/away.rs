@@ -23,7 +23,7 @@ pub struct Away {
     connector: String,
     /// Its workspaces that left with it, in their order on it.
     ids: Vec<WorkspaceId>,
-    /// The one it showed.
+    /// The one it showed, `None` when it showed its empty last one, which stayed behind.
     shown: Option<WorkspaceId>,
     /// The one the first output showed when they joined it, shown there again if that output
     /// shows one of them when they go back.
@@ -82,14 +82,16 @@ impl State {
             return;
         };
         let strip = self.workspaces.remove(index);
-        let shown = strip.active_id();
+        let mut shown = strip.active_id();
         let mut ids = strip.list;
         let used: Vec<WorkspaceId> = self.windows().filter_map(on).collect();
         if ids
             .last()
             .is_some_and(|last| !used.contains(last) && !self.pinned.contains(last))
         {
-            ids.pop();
+            if ids.pop() == shown {
+                shown = None;
+            }
         }
         if ids.is_empty() {
             return;
@@ -222,10 +224,12 @@ impl State {
             }
         }
         self.waiting.retain(|id| !list.contains(id));
-        let active = back
-            .and_then(|away| away.shown)
-            .and_then(|shown| list.iter().position(|id| *id == shown))
-            .unwrap_or(0);
+        let active = match back.map(|away| away.shown) {
+            // It showed its empty last one: the new one, pushed next.
+            Some(None) => list.len(),
+            Some(Some(shown)) => list.iter().position(|id| *id == shown).unwrap_or(0),
+            None => 0,
+        };
         self.next_workspace += 1;
         list.push(WorkspaceId(self.next_workspace));
         shows.extend(list.get(active).copied());
