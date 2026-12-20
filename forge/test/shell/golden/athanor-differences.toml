@@ -1939,15 +1939,15 @@ reason = "the page takes Sal's theme metrics and type steps, the control padding
 surface = "bar-network"
 item = 7
 what = "the password field has no button that shows the password, and Connect is not the accent's filled button"
-state = "recorded"
-reason = "athanor-sal's password field has no peek toggle and its button no suggested style; the page is the control center's (#1165), so the change is athanor-sal's for both surfaces"
+state = "closed"
+reason = "the page has no password field and answers no request: athanor-polkit-agent hosts the secret agent and asks for every Wi-Fi password (doc_lock_and_prompts.md, LP12; #2067)"
 
 [[gtk-difference]]
 surface = "bar-network"
 item = 8
 what = "a change of the appearance while the password page is open cancels NetworkManager's request"
-state = "recorded"
-reason = "the bar builds a popover again on a change of the appearance, and a page whose widgets are dropped answers the request it showed with a cancel, so that no request waits on a page nobody sees; GTK restyled the open page in place"
+state = "closed"
+reason = "the page has no password field and answers no request: athanor-polkit-agent hosts the secret agent and asks for every Wi-Fi password (doc_lock_and_prompts.md, LP12; #2067)"
 
 [[gtk-difference]]
 surface = "bar-bluetooth"

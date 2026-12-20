@@ -1,7 +1,7 @@
 //! The bar's network (doc_bar.md, BR3), as the GTK bar's `ui/network.rs` was: a button with the
 //! model's icon, hidden until NetworkManager's first state, and athanor-controls' network page
-//! in its popover, which opens by itself when NetworkManager asks for a password. The bar owns
-//! the session's one secret agent.
+//! in its popover. The bar asks for no password and registers no secret agent: the session's
+//! is athanor-polkit-agent's (doc_bar.md, BR3; doc_lock_and_prompts.md, LP12).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,8 +28,6 @@ pub fn new(_start: &Start) -> Option<Box<dyn Module>> {
         tracing::warn!("no runtime for the models; the network module is hidden");
         return None;
     };
-    // The bar owns the one secret agent of the session (doc_control_center.md).
-    services.register_network_agent();
     let state = Rc::new(RefCell::new(None));
     let followed = state.clone();
     bridge::follow(
@@ -50,15 +48,6 @@ impl Network {
     fn icon(&self) -> Option<&'static str> {
         self.state.borrow().as_ref().map(network::icon)
     }
-
-    /// Closes the popover once the page is done: a password sent, cancelled or withdrawn.
-    fn reply(&mut self) -> Reply {
-        if self.page.wants_close() {
-            Reply::Close
-        } else {
-            Reply::Stay
-        }
-    }
 }
 
 impl Module for Network {
@@ -76,7 +65,8 @@ impl Module for Network {
     }
 
     fn open(&mut self, cx: &mut Cx) -> Option<Ui> {
-        let (mut ui, frame) = look::popover(&tr("Network"), controls::rows(cx.theme), cx.rtl, cx.top);
+        let (mut ui, frame) =
+            look::popover(&tr("Network"), controls::rows(cx.theme), cx.rtl, cx.top);
         let mut drawn_with = controls::look(cx.icons, cx.scale, cx.rtl, cx.secondary);
         self.page.build(&mut ui, frame, &mut drawn_with);
         Some(ui)
@@ -84,17 +74,13 @@ impl Module for Network {
 
     fn event(&mut self, _cx: &mut Cx, ui: &mut Ui, event: Event) -> Reply {
         self.page.event(ui, &event);
-        self.reply()
+        Reply::Stay
     }
 
     fn refresh(&mut self, _cx: &mut Cx, ui: &mut Ui) -> Reply {
         let size = ui.size();
         let turn = self.page.turn(ui);
-        controls::after_turn(turn, || ui.layout() != size, || self.reply())
-    }
-
-    fn wants_open(&mut self) -> bool {
-        self.page.wants_open()
+        controls::after_turn(turn, || ui.layout() != size, || Reply::Stay)
     }
 
     fn changed(&self) -> bool {
@@ -102,7 +88,7 @@ impl Module for Network {
     }
 
     fn closed(&mut self) {
-        // The popover's widgets went with it: a password request it showed is cancelled.
+        // The popover's widgets went with it.
         self.page.dropped();
     }
 }

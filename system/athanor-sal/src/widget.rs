@@ -1305,6 +1305,19 @@ impl Ui {
         self.add(parent, Kind::Field(Box::new(field)))
     }
 
+    /// Adds an empty text field named `name` that shows what is typed, as [`Ui::field`], and
+    /// refuses an assistive technology's SetValue, as [`Ui::trusted_password`]: an answer an
+    /// authentication prompt shows, such as a one-time code, is typed by the person and set by
+    /// no other process (doc_lock_and_prompts.md, D40). [`Ui::set_field_text`] still sets it.
+    ///
+    /// # Panics
+    ///
+    /// When `parent` names no widget of this `Ui`.
+    pub fn typed_field(&mut self, parent: WidgetId, name: &str) -> WidgetId {
+        let field = TextField::typed(name, self.theme.font_size, self.rtl);
+        self.add(parent, Kind::Field(Box::new(field)))
+    }
+
     /// Adds an empty password field named `name` for assistive technologies, as GTK's
     /// `PasswordEntry` (doc_accessibility.md, AX4): it shows one mask for each character typed,
     /// and AT-SPI reads it as password text holding only the masks. Nothing is copied, cut or
@@ -1464,6 +1477,14 @@ impl Ui {
     pub(crate) fn is_trusted_field(&self, id: WidgetId) -> bool {
         let kind = self.widgets.get(id).map(|w| &w.kind);
         matches!(kind, Some(Kind::Field(field)) if field.is_trusted())
+    }
+
+    /// Whether field `id` refuses a value set through AT-SPI: a trusted password field
+    /// ([`Ui::trusted_password`]) or a typed field ([`Ui::typed_field`]); false for any other
+    /// widget, and for one this `Ui` does not hold.
+    pub fn refuses_set_value(&self, id: WidgetId) -> bool {
+        let kind = self.widgets.get(id).map(|w| &w.kind);
+        matches!(kind, Some(Kind::Field(field)) if !field.takes_assistive_value())
     }
 
     /// What was typed in the password field `id`, or `None` if it is not one. Every other read

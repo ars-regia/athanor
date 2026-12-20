@@ -26,6 +26,12 @@
 //!
 //! **While locked** nothing is current (T5): a shown dialog closes and its attempt ends, and the
 //! request waits at the front until the session is unlocked.
+//!
+//! **A network request** (LP12) joins the same queue. Its prompt is a dialog of its own
+//! (`dialog::network`) on the same dimmed overlays; Connect, or Enter in the field once the
+//! network accepts what it holds, sends the password to the bus thread in a `Zeroizing` buffer
+//! and clears the field; Escape or Cancel answers `UserCanceled`. A request the bus thread
+//! withdraws leaves the queue wherever it is, and its prompt closes if it was shown.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -35,11 +41,12 @@ use athanor_unit::notify;
 use calloop::ping::Ping;
 
 use crate::bus::{Answer, Bus, Reply, Report};
-use crate::dialog::{self, Prompt, View, Widgets};
+use crate::dialog::{self, NetworkWidgets, Prompt, View, Widgets};
 use crate::helper::{self, AnswerError, Attempt, Event as HelperEvent, Outcome};
 use crate::i18n::tr;
 use crate::identity::{self, Identity};
-use crate::queue::{Cookie, Queue};
+use crate::network::{self, Secrets, Security};
+use crate::queue::{Cookie, Item, Key, Queue};
 use crate::source::Watch;
 
 /// The icon theme the action's icon is looked up in, `hicolor` after it.
@@ -54,6 +61,8 @@ const ICON_SCALE: u16 = 2;
 /// The fallback icon shipped with the crate (plan, section 3.5): `data/authentication.svg`
 /// rasterised at 96 px.
 const FALLBACK: &[u8] = include_bytes!("../data/authentication.png");
+/// The network prompt's icon, from the theme alone (LP12).
+const NETWORK_ICON: &str = "network-wireless-encrypted";
 
 /// When Enter's text goes to the helper (plan, section 3.4): to the prompt that waits, or to
 /// the next one when Enter came before it; never to a prompt that comes after an answer was
@@ -113,6 +122,14 @@ struct Shown {
     failed: bool,
 }
 
+/// The prompt of the current network request.
+struct Asked {
+    dialog: Option<SurfaceId>,
+    dims: Vec<SurfaceId>,
+    widgets: NetworkWidgets,
+    security: Security,
+}
+
 /// The agent's state on the main loop.
 pub struct Agent {
     reports: Receiver<Report>,
@@ -125,7 +142,10 @@ pub struct Agent {
     queue: Queue,
     /// The answer polkitd waits for, by request.
     replies: Vec<(Cookie, Reply)>,
+    /// The answer NetworkManager waits for, by request.
+    network_replies: Vec<(u64, network::Reply)>,
     shown: Option<Shown>,
+    asked: Option<Asked>,
     registered: bool,
     /// The session's user, preselected among the identities.
     uid: u32,
@@ -148,7 +168,9 @@ impl Agent {
             // Locked until logind's hint is read (plan, section 3.3).
             queue: Queue::new(true),
             replies: Vec::new(),
+            network_replies: Vec::new(),
             shown: None,
+            asked: None,
             registered: false,
             uid: nix::unistd::getuid().as_raw(),
             socket: PathBuf::from(helper::SOCKET),
@@ -180,7 +202,7 @@ impl Agent {
             }
             Report::Begin(begin) => {
                 let cookie = Cookie::new(begin.request.cookie.as_str().to_owned());
-                match self.queue.push(begin.request) {
+                match self.queue.push(Item::Polkit(begin.request)) {
                     Ok(()) => self.replies.push((cookie, begin.reply)),
                     Err(refused) => {
                         eprintln!("<4>athanor-polkit-agent: a request refused: {refused:?}");
@@ -189,16 +211,35 @@ impl Agent {
                 }
             }
             Report::Cancel(cookie) => {
-                let current = self
-                    .queue
-                    .current()
-                    .is_some_and(|request| request.cookie.as_str() == cookie.as_str());
+                let current = self.is_current(Key::Cookie(cookie.as_str()));
                 // A cookie the queue no longer holds names a request that has already ended.
-                if self.queue.remove(cookie.as_str()).is_some() {
+                if self.queue.remove(Key::Cookie(cookie.as_str())).is_some() {
                     if current {
                         self.close(shell);
                     }
                     self.answer(&cookie, Answer::Cancelled);
+                }
+            }
+            Report::Network(asked) => {
+                let id = asked.request.id;
+                match self.queue.push(Item::Network(asked.request)) {
+                    Ok(()) => self.network_replies.push((id, asked.reply)),
+                    // The reply dropped answers `NoSecrets`.
+                    Err(refused) => {
+                        eprintln!(
+                            "<4>athanor-polkit-agent: a network request refused: {refused:?}"
+                        );
+                    }
+                }
+            }
+            Report::NetworkWithdrawn(id) => {
+                let current = self.is_current(Key::Network(id));
+                // An id the queue no longer holds names a request already answered.
+                if self.queue.remove(Key::Network(id)).is_some() {
+                    if current {
+                        self.close(shell);
+                    }
+                    self.network_replies.retain(|(held, _)| *held != id);
                 }
             }
             Report::Fatal(fatal) => {
@@ -223,22 +264,60 @@ impl Agent {
         }
     }
 
+    /// Whether the request of `key` is the current one.
+    fn is_current(&self, key: Key<'_>) -> bool {
+        self.queue.current().is_some_and(|item| item.key() == key)
+    }
+
     /// Ends the current request with `answer`, and closes its dialog.
     fn finish(&mut self, shell: &mut Shell, answer: Answer) {
         self.close(shell);
         let Some(cookie) = self
             .queue
             .current()
+            .and_then(Item::polkit)
             .map(|request| Cookie::new(request.cookie.as_str().to_owned()))
         else {
             return;
         };
-        self.queue.remove(cookie.as_str());
+        self.queue.remove(Key::Cookie(cookie.as_str()));
         self.answer(&cookie, answer);
     }
 
-    /// Closes the dialog and its overlays, and ends its attempt.
+    /// Ends the current network request with `answer`, `None` for `NoSecrets`, and closes its
+    /// prompt.
+    fn finish_network(&mut self, shell: &mut Shell, answer: Option<network::Answer>) {
+        self.close(shell);
+        let Some(id) = self.queue.current().and_then(Item::network).map(|n| n.id) else {
+            return;
+        };
+        self.queue.remove(Key::Network(id));
+        if let Some(at) = self
+            .network_replies
+            .iter()
+            .position(|(held, _)| *held == id)
+        {
+            let (_, reply) = self.network_replies.swap_remove(at);
+            if let Some(answer) = answer {
+                if !reply.send(answer) {
+                    eprintln!(
+                        "<4>athanor-polkit-agent: NetworkManager no longer waits for a request's answer"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Closes the dialog or the network prompt, their overlays, and the dialog's attempt.
     fn close(&mut self, shell: &mut Shell) {
+        if let Some(asked) = self.asked.take() {
+            if let Some(dialog) = asked.dialog {
+                shell.close(dialog);
+            }
+            for dim in asked.dims {
+                shell.close(dim);
+            }
+        }
         if let Some(shown) = self.shown.take() {
             if shown.attempt.is_some() {
                 self.watch.release();
@@ -254,9 +333,15 @@ impl Agent {
 
     /// Shows the current request, if one is current and none is shown.
     fn show(&mut self, shell: &mut Shell) {
-        while self.shown.is_none() {
-            let Some(request) = self.queue.current() else {
-                return;
+        while self.shown.is_none() && self.asked.is_none() {
+            let request = match self.queue.current() {
+                None => return,
+                Some(Item::Network(request)) => {
+                    let request = request.clone();
+                    self.ask(shell, &request);
+                    continue;
+                }
+                Some(Item::Polkit(request)) => request,
             };
             let Some(choice) = identity::choose(&request.identities, self.uid, identity::nss_name)
             else {
@@ -311,20 +396,91 @@ impl Agent {
         }
     }
 
+    /// Shows the prompt of network request `request`, or answers it `NoSecrets` when it cannot
+    /// be shown.
+    fn ask(&mut self, shell: &mut Shell, request: &Secrets) {
+        // Never the authentication icon: the prompt looks unlike the authentication dialog.
+        let (mut ui, widgets) = dialog::network(request, self.themed(NETWORK_ICON));
+        widgets.layout(
+            &mut ui,
+            shell
+                .keyboard_layout()
+                .as_ref()
+                .map(|(_, name)| name.as_str()),
+        );
+        let dims = dims(shell);
+        match shell.open_layer(ui, dialog::dialog_options(), None) {
+            Ok(dialog) => {
+                self.asked = Some(Asked {
+                    dialog: Some(dialog),
+                    dims,
+                    widgets,
+                    security: request.security,
+                });
+            }
+            Err(error) => {
+                eprintln!("<3>athanor-polkit-agent: cannot open the network prompt: {error}");
+                for dim in dims {
+                    shell.close(dim);
+                }
+                self.finish_network(shell, None);
+            }
+        }
+    }
+
+    /// A press of Connect, or Enter in the field: the password, when the network accepts it.
+    fn connect(&mut self, shell: &mut Shell) {
+        let Some(asked) = &self.asked else {
+            return;
+        };
+        let Some(ui) = asked.dialog.and_then(|dialog| shell.ui_mut(dialog)) else {
+            return;
+        };
+        if let Some(password) = asked.widgets.take(ui, asked.security) {
+            self.finish_network(shell, Some(network::Answer::Password(password)));
+        }
+    }
+
+    /// An event on the network prompt.
+    fn network_event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        let Some(asked) = &self.asked else {
+            return;
+        };
+        let (widgets, security) = (asked.widgets, asked.security);
+        match event {
+            Event::Escape => self.finish_network(shell, Some(network::Answer::Cancelled)),
+            Event::Clicked(id) if id == widgets.cancel => {
+                self.finish_network(shell, Some(network::Answer::Cancelled));
+            }
+            Event::Clicked(id) if id == widgets.connect => self.connect(shell),
+            Event::Activated(id) if id == widgets.secret => self.connect(shell),
+            Event::Edited(id) if id == widgets.secret => {
+                if let Some(ui) = shell.ui_mut(surface) {
+                    widgets.edited(ui, security);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The icon `name` from the theme, by name only.
+    fn themed(&self, name: &str) -> Option<Image> {
+        let px = dialog::ICON_SIZE.saturating_mul(ICON_SCALE);
+        self.icons
+            .lookup(name, dialog::ICON_SIZE, ICON_SCALE)
+            .and_then(|path| Image::from_file(&path, px).ok())
+    }
+
     /// The action's icon from the theme, by name only, or the one shipped with the crate.
     fn icon(&self, name: &str) -> Option<Image> {
-        let px = dialog::ICON_SIZE.saturating_mul(ICON_SCALE);
-        let themed = self
-            .icons
-            .lookup(name, dialog::ICON_SIZE, ICON_SCALE)
-            .and_then(|path| Image::from_file(&path, px).ok());
-        themed.or_else(|| match Image::from_png(FALLBACK) {
-            Ok(image) => Some(image),
-            Err(error) => {
-                eprintln!("<4>athanor-polkit-agent: the shipped icon cannot be read: {error}");
-                None
-            }
-        })
+        self.themed(name)
+            .or_else(|| match Image::from_png(FALLBACK) {
+                Ok(image) => Some(image),
+                Err(error) => {
+                    eprintln!("<4>athanor-polkit-agent: the shipped icon cannot be read: {error}");
+                    None
+                }
+            })
     }
 
     /// Connects a new attempt for the chosen identity, in place of any before it.
@@ -340,9 +496,10 @@ impl Agent {
             shown.widgets.info(ui, "");
             shown.widgets.error(ui, "");
         }
-        let (Some(identity), Some(request)) =
-            (shown.identities.get(shown.selected), self.queue.current())
-        else {
+        let (Some(identity), Some(request)) = (
+            shown.identities.get(shown.selected),
+            self.queue.current().and_then(Item::polkit),
+        ) else {
             return;
         };
         let attempt = Attempt::connect(&self.socket, &identity.name, &request.cookie)
@@ -507,6 +664,13 @@ impl Application for Agent {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        if self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.dialog == Some(surface))
+        {
+            return self.network_event(shell, surface, event);
+        }
         let Some(shown) = &self.shown else {
             return;
         };
@@ -546,8 +710,18 @@ impl Application for Agent {
     }
 
     /// The compositor closed the dialog, as Sulphur does for a client its allow-list does not
-    /// grant the overlay layer, or its output left: the request fails.
+    /// grant the overlay layer, or its output left: the request fails, a network one with
+    /// `NoSecrets`.
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
+        if let Some(asked) = &mut self.asked {
+            asked.dims.retain(|&dim| dim != surface);
+            if asked.dialog == Some(surface) {
+                asked.dialog = None;
+                eprintln!("<3>athanor-polkit-agent: the compositor closed the network prompt");
+                self.finish_network(shell, None);
+            }
+            return;
+        }
         let Some(shown) = &mut self.shown else {
             return;
         };
@@ -561,11 +735,15 @@ impl Application for Agent {
 
     fn layout_changed(&mut self, shell: &mut Shell) {
         let layout = shell.keyboard_layout();
+        let name = layout.as_ref().map(|(_, name)| name.as_str());
         if let Some(shown) = &self.shown {
             if let Some(ui) = shown.dialog.and_then(|dialog| shell.ui_mut(dialog)) {
-                shown
-                    .widgets
-                    .layout(ui, layout.as_ref().map(|(_, name)| name.as_str()));
+                shown.widgets.layout(ui, name);
+            }
+        }
+        if let Some(asked) = &self.asked {
+            if let Some(ui) = asked.dialog.and_then(|dialog| shell.ui_mut(dialog)) {
+                asked.widgets.layout(ui, name);
             }
         }
     }

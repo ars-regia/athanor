@@ -712,6 +712,7 @@ dependencies = [
  "athanor-unit",
  "calloop",
  "nix 0.32.0",
+ "serde",
  "tokio",
  "zbus 6.2.1",
  "zeroize",
