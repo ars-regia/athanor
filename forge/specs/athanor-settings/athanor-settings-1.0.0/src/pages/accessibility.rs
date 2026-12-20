@@ -257,7 +257,7 @@ impl Accessibility {
             INCREMENT_STEP,
             f64::from(max),
             INCREMENT_STEP,
-            f64::from(stored.increment.clamp(min, max)),
+            f64::from(stored.increment.clamp(min, max)).max(INCREMENT_STEP),
         );
         if let Some(id) = added {
             self.bound.push(id, Control::Increment);
