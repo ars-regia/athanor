@@ -134,7 +134,12 @@ where
             Err(err) => return Err(err.into()),
         };
         drop(ready);
-        if events.iter().any(|event| event.mask.intersects(GONE)) {
+        // Only the current watch's end counts: ending an old one sends its own `IN_IGNORED`.
+        let current = watched.as_ref().map(|(wd, _)| *wd);
+        let gone = |event: &nix::sys::inotify::InotifyEvent| {
+            Some(event.wd) == current && event.mask.intersects(GONE)
+        };
+        if events.iter().any(gone) {
             if let Some((old, _)) = watched.take() {
                 forget(&inotify, old);
             }
@@ -189,9 +194,8 @@ pub async fn localed(address: Option<String>) -> Option<System> {
             .map_err(|err| format!("no system bus: {err}"))?;
         let proxy = zbus::proxy::Builder::<zbus::Proxy<'static>>::new(&system)
             .destination(LOCALE1)
-            .and_then(|builder| builder.path("/org/freedesktop/locale1"))
-            .and_then(|builder| builder.interface(LOCALE1))
-            .map_err(|err| err.to_string())?
+            .path("/org/freedesktop/locale1")
+            .interface(LOCALE1)
             .cache_properties(CacheProperties::No)
             .build()
             .await

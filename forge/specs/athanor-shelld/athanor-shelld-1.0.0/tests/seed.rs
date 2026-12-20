@@ -208,9 +208,7 @@ async fn seed_reads_localed_s_keyboard_and_nothing_without_it() {
     let _localed = bus
         .builder()
         .name("org.freedesktop.locale1")
-        .expect("name")
         .serve_at("/org/freedesktop/locale1", Locale1)
-        .expect("serve")
         .build()
         .await
         .expect("fake localed");
