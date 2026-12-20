@@ -134,8 +134,11 @@ pub(crate) mod fake {
     use std::rc::Rc;
     use std::sync::{Mutex, MutexGuard};
 
+    use athanor_bus_api::osd1;
+
     use super::*;
 
+    /// Every interface but `os.athanor.Osd1`'s, whose name `node` takes from athanor-bus-api.
     const XML: &str = r#"<node>
 <interface name="org.freedesktop.Accounts"><method name="FindUserById">
 <arg type="x" direction="in"/><arg type="o" direction="out"/></method></interface>
@@ -150,7 +153,7 @@ pub(crate) mod fake {
 <method name="ListTimezones"><arg type="as" direction="out"/></method>
 <property name="NTP" type="b" access="read"/><property name="Timezone" type="s" access="read"/>
 </interface>
-<interface name="os.athanor.Osd1"><method name="AskLogOut"/></interface></node>"#;
+"#;
 
     /// One call as the fake saw it: the method, its arguments as text, and whether the caller
     /// allowed an interactive authorisation.
@@ -207,7 +210,11 @@ pub(crate) mod fake {
         let ntp = Rc::new(Cell::new(true));
         let timezone = Rc::new(RefCell::new("Europe/Rome".to_owned()));
         let served: Rc<RefCell<Vec<gio::DBusConnection>>> = Rc::default();
-        let node = gio::DBusNodeInfo::for_xml(XML).expect("xml");
+        let node = gio::DBusNodeInfo::for_xml(&format!(
+            r#"{XML}<interface name="{}"><method name="AskLogOut"/></interface></node>"#,
+            osd1::INTERFACE
+        ))
+        .expect("xml");
         let uid = own_uid().expect("a uid");
         let user = format!("{ACCOUNTS_PATH}/User{uid}");
         {
@@ -221,7 +228,7 @@ pub(crate) mod fake {
                     (user.clone(), "org.freedesktop.Accounts.User"),
                     (LOCALED_PATH.to_owned(), LOCALED),
                     (TIMEDATED_PATH.to_owned(), TIMEDATED),
-                    ("/os/athanor/Osd1".to_owned(), "os.athanor.Osd1"),
+                    (osd1::PATH.to_owned(), osd1::INTERFACE),
                 ];
                 for (path, interface) in objects {
                     let info = node.lookup_interface(interface).expect("the interface");

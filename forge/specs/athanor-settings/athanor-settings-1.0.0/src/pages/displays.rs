@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
+use athanor_bus_api::osd1;
 use athanor_controls::sal::Turn;
 use athanor_sal::{ArrangementText, Event, Kind, OutputRect, Ui, WidgetId};
 use athanor_settings_core::revert::{Answer, Decision, Pending, FILE};
@@ -186,8 +187,6 @@ struct BusOsd {
     _watch: Option<gio::WatcherId>,
 }
 
-const OSD: &str = "os.athanor.Osd1";
-
 impl BusOsd {
     fn new() -> Self {
         let owned = Rc::new(Cell::new(false));
@@ -198,7 +197,7 @@ impl BusOsd {
             let (appeared, vanished) = (owned.clone(), owned.clone());
             gio::bus_watch_name_on_connection(
                 bus,
-                OSD,
+                osd1::NAME,
                 gio::BusNameWatcherFlags::NONE,
                 move |_, _, _| appeared.set(true),
                 move |_, _| vanished.set(false),
@@ -227,9 +226,9 @@ impl Osd for BusOsd {
             "DismissOutputIdentifiers"
         };
         bus.call(
-            Some(OSD),
-            "/os/athanor/Osd1",
-            OSD,
+            Some(osd1::NAME),
+            osd1::PATH,
+            osd1::INTERFACE,
             method,
             None,
             None,

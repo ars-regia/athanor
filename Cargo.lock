@@ -858,6 +858,7 @@ dependencies = [
 name = "athanor-settings"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-controls",
  "athanor-i18n",
  "athanor-layout",
