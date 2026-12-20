@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::Duration;
+
+use athanor_bus_api::{control_center1, osd1};
 use zbus::Variant;
 
 /// A method of the session bus without arguments, and how a key's request for it is queued.
@@ -50,9 +52,9 @@ pub(crate) const LIBRARY: Call = Call {
 /// Super+C: the control center opens, or closes when open (CC9,
 /// `athanor-control-center-1.0.0/src/bus.rs`).
 pub(crate) const CONTROL_CENTER: Call = Call {
-    destination: "os.athanor.ControlCenter1",
-    path: "/os/athanor/ControlCenter1",
-    interface: "os.athanor.ControlCenter1",
+    destination: control_center1::NAME,
+    path: control_center1::PATH,
+    interface: control_center1::INTERFACE,
     method: "Toggle",
     while_locked: false,
     coalesce: true,
@@ -95,9 +97,9 @@ pub(crate) struct Command {
 /// presses are five steps (OD6).
 const fn osd(method: &'static str, while_locked: bool, coalesce: bool) -> Call {
     Call {
-        destination: "os.athanor.Osd1",
-        path: "/os/athanor/Osd1",
-        interface: "os.athanor.Osd1",
+        destination: osd1::NAME,
+        path: osd1::PATH,
+        interface: osd1::INTERFACE,
         method,
         while_locked,
         coalesce,
@@ -575,7 +577,8 @@ mod tests {
     }
 
     /// The keys' calls of `os.athanor.Osd1` name what athanor-osd serves (doc_osd.md OD3, OD4):
-    /// its name, path and interface, and a method for each.
+    /// its name and path, both taken from `athanor_bus_api::osd1`, its interface, and a method
+    /// for each.
     #[test]
     fn the_osd_calls_are_its_programs() {
         let osd = include_str!("../../../athanor-osd/athanor-osd-1.0.0/src/bus.rs");
@@ -596,10 +599,14 @@ mod tests {
             (&CYCLE_KEYBOARD_BRIGHTNESS, "cycle_keyboard_brightness"),
             (&AIRPLANE, "toggle_airplane"),
         ];
+        assert!(osd.contains("pub use athanor_bus_api::osd1::{NAME, PATH};"));
         for (call, function) in calls {
+            assert_eq!(
+                (call.destination, call.path),
+                (osd1::NAME, osd1::PATH),
+                "{call:?}"
+            );
             for needle in [
-                format!("NAME: &str = \"{}\"", call.destination),
-                format!("PATH: &str = \"{}\"", call.path),
                 format!("#[interface(name = \"{}\")]", call.interface),
                 format!("fn {function}(&self"),
             ] {

@@ -12,6 +12,7 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 [dependencies]
 athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false, features = ["calloop"] }
 athanor-controls = { path = "../../../../system/athanor-controls", default-features = false, features = ["sal"] }
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
 athanor-sal = { path = "../../../../system/athanor-sal" }

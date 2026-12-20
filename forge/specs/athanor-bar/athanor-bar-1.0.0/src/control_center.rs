@@ -6,8 +6,7 @@ use glib::Variant;
 
 use crate::props::{self, Change};
 
-pub const NAME: &str = "os.athanor.ControlCenter1";
-pub const PATH: &str = "/os/athanor/ControlCenter1";
+pub use athanor_bus_api::control_center1::{NAME, PATH};
 
 /// `Open` in the `GetAll` reply of the interface.
 pub fn open_in_get_all(reply: &Variant) -> Option<bool> {

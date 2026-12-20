@@ -106,52 +106,22 @@ pub fn backlights(backlight_root: &Path, leds_root: &Path) -> Backlights {
     }
 }
 
-/// `name` as an absolute path, or `None`.
-fn absolute(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
-    var(name).map(PathBuf::from).filter(|p| p.is_absolute())
-}
-
-/// The absolute entries of the colon-separated list `name`.
-fn list(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Vec<PathBuf> {
-    var(name)
-        .map(|value| {
-            std::env::split_paths(&value)
-                .filter(|p| p.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 impl Grants {
     /// From the environment as `var` reads it and the write directories `write`.
     pub fn new(write: Vec<Checked>, var: impl Fn(&str) -> Option<OsString>) -> Grants {
-        let home = absolute(&var, "HOME");
-        let config =
-            absolute(&var, "XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
-        let data = absolute(&var, "XDG_DATA_HOME")
-            .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
-        let mut data_dirs = list(&var, "XDG_DATA_DIRS");
-        if data_dirs.is_empty() {
-            data_dirs = vec!["/usr/local/share".into(), "/usr/share".into()];
+        let env = dirs::Env::from_vars(var);
+        let mut read = dirs::reads(&env.config, &["dconf", "fontconfig", "pulse"]);
+        read.extend(dirs::reads(&env.home, &[".fonts", ".icons"]));
+        read.extend(dirs::reads(&env.runtime, &["pulse"]));
+        read.extend(env.schema_dirs.iter().cloned());
+        read.extend(dirs::reads(
+            env.data_trees(),
+            &["fonts", "icons", "glib-2.0/schemas"],
+        ));
+        Grants {
+            read: dirs::beside_system(read),
+            write,
         }
-
-        let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
-        if let Some(config) = &config {
-            read.extend(["dconf", "fontconfig", "pulse"].map(|d| config.join(d)));
-        }
-        if let Some(home) = &home {
-            read.extend([".fonts", ".icons"].map(|d| home.join(d)));
-        }
-        if let Some(runtime) = absolute(&var, "XDG_RUNTIME_DIR") {
-            read.push(runtime.join("pulse"));
-        }
-        read.extend(list(&var, "GSETTINGS_SCHEMA_DIR"));
-        for dir in data.iter().chain(&data_dirs) {
-            read.extend(["fonts", "icons", "glib-2.0/schemas"].map(|d| dir.join(d)));
-        }
-        read.retain(|p| !p.starts_with("/usr") || p == Path::new("/usr"));
-        read.dedup();
-        Grants { read, write }
     }
 
     /// Restricts the calling thread and those it starts afterwards, and denies TCP. The
@@ -244,7 +214,11 @@ mod tests {
             granted("cache"),
         ];
         std::fs::remove_dir_all(&base).ok();
-        assert_eq!(found, [1, 1, 2, 1], "a link, mode 0755, created private, not named for the unit");
+        assert_eq!(
+            found,
+            [1, 1, 2, 1],
+            "a link, mode 0755, created private, not named for the unit"
+        );
     }
 
     #[test]

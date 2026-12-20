@@ -23,30 +23,17 @@ use std::path::{Path, PathBuf};
 use athanor_unit::dirs::{self, Checked};
 use athanor_unit::sandbox;
 
-/// `name` as an absolute path, or `None`.
-fn absolute(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
-    var(name).map(PathBuf::from).filter(|p| p.is_absolute())
-}
-
-/// The absolute entries of the colon-separated list `name`.
-fn list(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Vec<PathBuf> {
-    var(name)
-        .map(|value| {
-            std::env::split_paths(&value)
-                .filter(|p| p.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The trees the daemon reads, from the environment as `var` reads it.
+/// The trees the daemon reads, from the environment as `var` reads it. The fallbacks of the
+/// configuration and data directories lie beneath the home, and those of the data directories
+/// beneath `/usr`, so only a directory set outside them adds a tree.
 pub fn reads(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let env = dirs::Env::from_vars(var);
     let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
-    read.extend(absolute(&var, "HOME"));
-    read.extend(absolute(&var, "XDG_CONFIG_HOME"));
-    read.extend(absolute(&var, "XDG_DATA_HOME"));
-    read.extend(list(&var, "GSETTINGS_SCHEMA_DIR"));
-    read.extend(list(&var, "XDG_DATA_DIRS"));
+    read.extend(env.home);
+    read.extend(env.config);
+    read.extend(env.data);
+    read.extend(env.schema_dirs);
+    read.extend(env.data_dirs);
     // A tree beneath another one adds nothing.
     let all = read.clone();
     read.retain(|p| !all.iter().any(|q| q != p && p.starts_with(q)));

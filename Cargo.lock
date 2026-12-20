@@ -426,6 +426,7 @@ name = "athanor-bar"
 version = "1.0.0"
 dependencies = [
  "athanor-apps",
+ "athanor-bus-api",
  "athanor-controls",
  "athanor-i18n",
  "athanor-layout",
@@ -455,6 +456,7 @@ dependencies = [
 name = "athanor-control-center"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-controls",
  "athanor-i18n",
  "athanor-layout",
@@ -670,6 +672,7 @@ dependencies = [
 name = "athanor-osd"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-i18n",
  "athanor-sal",
  "athanor-services",
@@ -840,6 +843,7 @@ dependencies = [
 name = "athanor-sessiond"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-i18n",
  "athanor-services",
  "athanor-unit",
@@ -855,6 +859,7 @@ dependencies = [
 name = "athanor-settings"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-controls",
  "athanor-i18n",
  "athanor-layout",
@@ -887,6 +892,7 @@ dependencies = [
 name = "athanor-shelld"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-layout",
  "athanor-unit",
  "futures-util",
@@ -922,6 +928,7 @@ dependencies = [
 name = "athanor-sulphur"
 version = "1.0.0"
 dependencies = [
+ "athanor-bus-api",
  "athanor-edid",
  "athanor-i18n",
  "athanor-idle",

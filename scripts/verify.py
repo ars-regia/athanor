@@ -7002,21 +7002,26 @@ BUS_API_DENIED_DEPS = ("x25519-dalek", "ed25519-dalek", "ring", "rand_core", "ze
 BUS_API_DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
+# The polkit client, and one module per own D-Bus interface whose names it holds (#2079).
+BUS_API_MODULES = ("lib.rs", "polkit.rs", "control_center1.rs", "notifications1.rs", "osd1.rs")
+
+
 def bus_api_residue(root):
     """The mesh and post-quantum residue ADR-0103 D10 deletes from athanor-bus-api.
 
-    Only lib.rs and polkit.rs may exist under src/, deliberately: the crate is the shared
-    polkit client and nothing else (ADR-0103 D10). Any other file in the crate, tests/ and
-    build.rs included, is searched for mesh identifiers (case-insensitive), and every
-    dependency table of Cargo.toml (target-specific ones too) is checked against a deny-list."""
+    Only the files of BUS_API_MODULES may exist under src/, deliberately: the crate is the
+    shared polkit client (ADR-0103 D10) and the names of the shell's own D-Bus interfaces
+    (#2079), and nothing else. Every file in the crate, tests/ and build.rs included, is
+    searched for mesh identifiers (case-insensitive), and every dependency table of Cargo.toml
+    (target-specific ones too) is checked against a deny-list."""
     crate = root / "system" / "athanor-bus-api"
     problems = []
     for f in sorted(crate.rglob("*.rs")):
         rel = f.relative_to(root)
-        if f.parent == crate / "src" and f.name in ("lib.rs", "polkit.rs"):
+        if f.parent == crate / "src" and f.name in BUS_API_MODULES:
             pass
         elif f.parent == crate / "src" or "src" in f.relative_to(crate).parts:
-            problems.append(f"{rel}: module outside lib.rs and polkit.rs (ADR-0103 D10)")
+            problems.append(f"{rel}: module outside {', '.join(BUS_API_MODULES)} (ADR-0103 D10, #2079)")
         for m in sorted({m.group(0) for m in BUS_API_MESH_IDENT.finditer(f.read_text())}):
             problems.append(f"{rel}: {m} is mesh or post-quantum residue (ADR-0103 D10)")
     manifest = crate / "Cargo.toml"

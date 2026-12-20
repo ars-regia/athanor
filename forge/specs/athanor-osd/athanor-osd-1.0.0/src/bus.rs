@@ -30,8 +30,7 @@ use zbus::{connection, interface, Connection};
 use crate::dialog::Ask;
 use crate::logic::{self, Admit, Key, Rate};
 
-pub const NAME: &str = "os.athanor.Osd1";
-pub const PATH: &str = "/os/athanor/Osd1";
+pub use athanor_bus_api::osd1::{NAME, PATH};
 
 /// The bus's answer to the credentials of a caller, at most.
 const ASK: Duration = Duration::from_secs(2);

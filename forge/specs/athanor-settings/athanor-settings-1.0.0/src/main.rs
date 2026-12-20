@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use athanor_sal::driver;
+use athanor_services::audio::ClientIdentity;
 use athanor_services::battery::BACKLIGHT_ROOT;
 use athanor_services::Runtime;
 use athanor_settings::window::{self, First, Settings};
@@ -190,6 +191,10 @@ fn main() -> ExitCode {
         Ok(runtime) => athanor_controls::bridge::install(
             runtime.handle().clone(),
             PathBuf::from(BACKLIGHT_ROOT),
+            ClientIdentity {
+                name: "athanor-settings",
+                id: window::APP_ID,
+            },
         ),
         Err(err) => tracing::error!(error = %err, "cannot start the runtime of the models"),
     }

@@ -29,7 +29,7 @@ pub const NOTIFICATIONS_NAME: &str = "org.freedesktop.Notifications";
 /// The object of `org.freedesktop.Notifications`.
 pub const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 /// The object of `os.athanor.Notifications1`.
-pub const PRIVATE_PATH: &str = "/os/athanor/Notifications1";
+pub const PRIVATE_PATH: &str = athanor_bus_api::notifications1::PATH;
 /// The well-known name of the StatusNotifier watcher.
 pub const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 /// The object of `org.kde.StatusNotifierWatcher`.

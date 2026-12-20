@@ -7,6 +7,7 @@
 //! not ask in its place ([`Asked::Unknown`]).
 
 use crate::power::{self, Action};
+use athanor_bus_api::osd1;
 use gio::prelude::*;
 
 const TIMEOUT_MS: i32 = 5000;
@@ -43,9 +44,6 @@ async fn call(
         .await
 }
 
-const OSD: &str = "os.athanor.Osd1";
-const OSD_PATH: &str = "/os/athanor/Osd1";
-
 /// Opens athanor-osd's dialog for `action`, which asks and then acts (doc_osd.md OD18); the
 /// bus starts athanor-osd when it is down. A refusal, as when its unit is past its start limit
 /// (OD13) or the session is locked (OD18), leaves the asking to the menu; see [`Asked`].
@@ -57,9 +55,16 @@ pub async fn ask_osd(action: Action) -> Asked {
         );
         return Asked::Refused;
     };
-    let answer = call(gio::BusType::Session, OSD, OSD_PATH, OSD, method, None)
-        .await
-        .map(|_| ());
+    let answer = call(
+        gio::BusType::Session,
+        osd1::NAME,
+        osd1::PATH,
+        osd1::INTERFACE,
+        method,
+        None,
+    )
+    .await
+    .map(|_| ());
     let asked = asked(&answer);
     if let Err(error) = &answer {
         match asked {

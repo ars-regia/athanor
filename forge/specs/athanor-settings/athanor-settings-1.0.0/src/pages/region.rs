@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use athanor_bus_api::osd1;
 use athanor_i18n::{offered_languages, Offered};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::handle;
@@ -396,9 +397,9 @@ impl Region {
         sysbus::session(&self.session_bus, move |bus| match bus {
             Ok(bus) => sysbus::call(
                 &bus,
-                "os.athanor.Osd1",
-                "/os/athanor/Osd1",
-                "os.athanor.Osd1",
+                osd1::NAME,
+                osd1::PATH,
+                osd1::INTERFACE,
                 "AskLogOut",
                 None,
                 false,

@@ -4,7 +4,7 @@
 athanor-a11y 0
 athanor-apps 34
 athanor-auth 30
-athanor-bar 171
+athanor-bar 169
 athanor-bus-api 3
 athanor-control-center 37
 athanor-controls 10
@@ -18,7 +18,7 @@ athanor-launcher 32
 athanor-layout 107
 athanor-library 19
 athanor-lock 20
-athanor-osd 59
+athanor-osd 57
 athanor-overview 0
 athanor-polkit-agent 17
 athanor-portal 33

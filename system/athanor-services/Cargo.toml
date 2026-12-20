@@ -9,21 +9,42 @@ authors = ["Athanor Forge <forge@athanor.os>"]
 [dependencies]
 # StreamExt over zbus's signal streams, as athanor-shelld uses it.
 futures-util = { workspace = true }
-# `bus_caller`: the admission of `os.athanor.Agents1`'s callers and of its owner by a pairing
-# surface (doc_session_daemons.md SD24, the `agents` module).
-athanor-unit = { path = "../athanor-unit", features = ["bus-caller"] }
+# Every model but `battery` makes other processes' text safe with it; its `bus-caller` and
+# `logind` features come with this crate's `agents`, `logind` and `usbguard` features, below.
+athanor-unit = { path = "../athanor-unit", optional = true }
 libc = { workspace = true }
 # The PulseAudio protocol that pipewire-pulse serves, on libpulse's threaded main loop.
-libpulse-binding = { workspace = true }
+libpulse-binding = { workspace = true, optional = true }
 # The bound of the generic call that carries a passphrase to UDisks2 (udisks.rs).
-serde = { workspace = true }
+serde = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 zbus = { workspace = true }
 # A disk's passphrase, overwritten as it drops (udisks.rs).
-zeroize = { workspace = true }
+zeroize = { workspace = true, optional = true }
 
 [features]
+# A feature per model (#2075), each on by default. A process that needs only some models leaves
+# the rest unlinked with `default-features = false`: athanor-lock, the authentication surface,
+# takes `network` and `battery` alone, so neither libpulse nor the agents are in it.
+default = ["agents", "audio", "battery", "bluetooth", "logind", "media", "network", "udisks", "usbguard"]
+# `os.athanor.Agents1` and the pairing surface's side of it (the `agents` module): the admission
+# of its callers and of its owner (doc_session_daemons.md SD24); with `bluetooth`, the BlueZ
+# pairing agent that athanor-sessiond registers.
+agents = ["dep:athanor-unit", "athanor-unit/bus-caller"]
+# The sound server, through libpulse (the `audio` module).
+audio = ["dep:athanor-unit", "dep:libpulse-binding"]
+battery = []
+# BlueZ: the adapter, its devices and pairing. The pairing agent needs `agents` too.
+bluetooth = ["dep:athanor-unit"]
+# The session's end, its inhibitors and its `LockedHint` (the `logind` module, #2060).
+logind = ["dep:athanor-unit", "athanor-unit/logind"]
+media = ["dep:athanor-unit"]
+network = ["dep:athanor-unit"]
+# The disks, whose passphrases are serialized and overwritten as they drop.
+udisks = ["dep:athanor-unit", "dep:serde", "dep:zeroize"]
+# USBGuard, which follows the session's `LockedHint` (#2060).
+usbguard = ["dep:athanor-unit", "athanor-unit/logind"]
 # Services::detached, models with no bus and no sound server, for the tests of the surfaces
 # that show the pages.
 testing = []

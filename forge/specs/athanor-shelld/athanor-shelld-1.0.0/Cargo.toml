@@ -7,6 +7,7 @@ description = "The shell's headless daemon: desktop notifications and the Status
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 [dependencies]
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-caller", "watchdog"] }
 futures-util = { workspace = true }

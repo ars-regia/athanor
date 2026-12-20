@@ -2,11 +2,12 @@
 
 use std::path::PathBuf;
 
+use crate::audio::{self, ClientIdentity};
 use crate::battery::{self, BatteryCommand, BatteryState};
 use crate::bluetooth::{self, BluetoothCommand, BluetoothState};
 use crate::media::{self, MediaCommand, MediaState};
 use crate::network::{self, NetworkCommand, NetworkState};
-use crate::{audio, Buses};
+use crate::Buses;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
@@ -52,16 +53,22 @@ pub struct Services {
 }
 
 impl Services {
-    /// Starts every model on `handle`'s runtime, sharing the one set of bus connections.
+    /// Starts every model on `handle`'s runtime, sharing the one set of bus connections. The
+    /// sound server knows the process as `identity`, which each program passes for itself.
     ///
     /// This registers no agent: NetworkManager's secret agent is athanor-polkit-agent's
     /// (doc_lock_and_prompts.md, LP12), which asks for every Wi-Fi password, and BlueZ's one
     /// default pairing agent is athanor-sessiond's (doc_session_daemons.md, SD24), whose
     /// `os.athanor.Agents1` a page asks to pair a device. A surface that reuses the pages calls
     /// `start` alone and its pages work. The Bluetooth model's pairing requests are dropped
-    /// here: no agent of this process raises one. [`Services::register_bluetooth_guest_agent`]
+    /// here: no agent of this process raises one. `Services::register_bluetooth_guest_agent`
     /// exists for the design that will let another process pair; nothing calls it.
-    pub fn start(handle: &Handle, buses: &Buses, backlight_root: PathBuf) -> Services {
+    pub fn start(
+        handle: &Handle,
+        buses: &Buses,
+        backlight_root: PathBuf,
+        identity: ClientIdentity,
+    ) -> Services {
         let battery = battery::spawn(
             handle,
             buses.clone(),
@@ -75,7 +82,7 @@ impl Services {
             battery,
             network: (network_state, network_commands),
             bluetooth: (bluetooth_state, bluetooth_commands),
-            audio: audio::spawn(handle),
+            audio: audio::spawn(handle, identity),
             media: media::spawn(handle, buses.clone()),
             backlight_root,
         }
@@ -114,6 +121,7 @@ impl Services {
     /// Registers the BlueZ pairing agent without asking to be the default, and leaves the
     /// adapter's `Pairable` alone. For a process other than athanor-sessiond: BlueZ routes a
     /// pairing to the agent of the process that started it.
+    #[cfg(feature = "agents")]
     pub fn register_bluetooth_guest_agent(&self) {
         self.bluetooth
             .1
