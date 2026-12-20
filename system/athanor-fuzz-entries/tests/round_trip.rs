@@ -1,8 +1,8 @@
 //! The files Settings writes through athanor-sulphur-client, read back by the compositor's own
-//! readers (issue #2070): `xkb_config` and `accessibility_zoom` of the cosmic directory, and the
-//! store families `bindings.toml`, `input.toml` and `windows.toml`. Each is written with the
-//! client's writer and must be taken whole by athanor-sulphur's reader, with the values written
-//! and no warning, so that either side changing alone fails here.
+//! readers (issue #2070): the preference store's families `keyboard.toml`, `accessibility.toml`,
+//! `bindings.toml`, `input.toml` and `windows.toml`. Each is written with the client's writer and
+//! must be taken whole by athanor-sulphur's reader, with the values written and no warning, so
+//! that either side changing alone fails here.
 //!
 //! The writer and the reader of each file are separate code until one schema crate serves both;
 //! this test goes when that crate, the preference store's of issue #2072 (ADR-0150), exists.
@@ -11,9 +11,9 @@
 use std::path::{Path, PathBuf};
 
 use athanor_sulphur::readers;
+use athanor_sulphur_client::accessibility::{self, Magnifier, Movement};
 use athanor_sulphur_client::input::{self, Section};
 use athanor_sulphur_client::keyboard::{self, Layout, XkbLayouts};
-use athanor_sulphur_client::magnifier::{self, Magnifier, Movement};
 use athanor_sulphur_client::store::Store;
 use athanor_sulphur_client::{shortcuts, window_management};
 use toml::{Table, Value};
@@ -30,15 +30,15 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
-/// The cosmic files: the one test that sets the configuration directories, which both the
-/// client's writers and nothing else of this binary read.
+/// The families whose writers find the store through the environment: the one test that sets
+/// the configuration directories, which both the client's writers and nothing else of this
+/// binary read.
 #[test]
-fn cosmic_files_round_trip() {
-    let root = scratch("cosmic");
+fn keyboard_and_magnifier_round_trip() {
+    let root = scratch("environment");
     std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
     std::env::set_var("XDG_CONFIG_DIRS", root.join("system"));
-    // The compositor's component, where the magnifier writes as well.
-    let component = keyboard::dir().expect("XDG_CONFIG_HOME is set");
+    let store = root.join("config/athanor/sulphur");
 
     let layouts = XkbLayouts {
         layouts: vec![
@@ -55,23 +55,26 @@ fn cosmic_files_round_trip() {
         repeat_delay: 400,
         repeat_rate: 30,
     };
-    keyboard::write(&layouts).expect("the client writes xkb_config");
-    let read_back = readers::xkb_config(&read(&component.join("xkb_config")))
-        .expect("the compositor takes the client's xkb_config");
+    keyboard::write(&layouts).expect("the client writes keyboard.toml");
+    let file = store.join(keyboard::DIR).join(keyboard::FILE);
+    let (read_back, warnings) =
+        readers::keyboard(&read(&file)).expect("the compositor takes the client's keyboard.toml");
+    assert_eq!(warnings, Vec::<String>::new());
     for written in ["us,it", "intl", "grp:alt_shift_toggle", "400", "30"] {
         assert!(read_back.contains(written), "{written} not in {read_back}");
     }
 
+    // Each field away from the compositor's default, so that a field it skips shows.
     let zoom = Magnifier {
-        increment: 50,
+        increment: 75,
         movement: Movement::Centered,
-        show_overlay: false,
+        mouse_shortcuts: false,
     };
-    magnifier::write(&zoom).expect("the client writes accessibility_zoom");
-    let read_back = readers::accessibility_zoom(&read(&component.join("accessibility_zoom")))
-        .expect("the compositor takes the client's accessibility_zoom");
-    // The compositor reads no overlay switch: the increment and the movement are its fields.
-    for written in ["50", "Centered"] {
+    accessibility::write(&zoom).expect("the client writes accessibility.toml");
+    let (read_back, warnings) = readers::accessibility(&read(&store.join(accessibility::FILE)))
+        .expect("the compositor takes the client's accessibility.toml");
+    assert_eq!(warnings, Vec::<String>::new());
+    for written in ["increment: 75", "moves: Centered", "mouse_shortcuts: false"] {
         assert!(read_back.contains(written), "{written} not in {read_back}");
     }
 }
