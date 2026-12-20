@@ -36,9 +36,7 @@ thread_local! {
 /// the sound server knows the process as `identity`.
 pub fn install(handle: Handle, backlight_root: PathBuf, identity: ClientIdentity) {
     let buses = Buses::new(handle.clone());
-    MODELS.with(|cell| {
-        cell.replace(Models::Installed(handle, buses, backlight_root, identity))
-    });
+    MODELS.with(|cell| cell.replace(Models::Installed(handle, buses, backlight_root, identity)));
 }
 
 /// The models, started on the first call; `None` when the runtime could not start, and then

@@ -601,7 +601,11 @@ mod tests {
         ];
         assert!(osd.contains("pub use athanor_bus_api::osd1::{NAME, PATH};"));
         for (call, function) in calls {
-            assert_eq!((call.destination, call.path), (osd1::NAME, osd1::PATH), "{call:?}");
+            assert_eq!(
+                (call.destination, call.path),
+                (osd1::NAME, osd1::PATH),
+                "{call:?}"
+            );
             for needle in [
                 format!("#[interface(name = \"{}\")]", call.interface),
                 format!("fn {function}(&self"),

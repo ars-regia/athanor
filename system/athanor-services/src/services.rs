@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
+use crate::audio::{self, ClientIdentity};
 use crate::battery::{self, BatteryCommand, BatteryState};
 use crate::bluetooth::{self, BluetoothCommand, BluetoothState};
 use crate::media::{self, MediaCommand, MediaState};
 use crate::network::{self, NetworkCommand, NetworkState};
-use crate::audio::{self, ClientIdentity};
 use crate::Buses;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
