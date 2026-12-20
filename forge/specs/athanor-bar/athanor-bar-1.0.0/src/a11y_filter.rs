@@ -118,7 +118,16 @@ pub fn migrate(
                 for key in [INVERSION, FILTER] {
                     settings.reset(key);
                 }
-                tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it, tried again at the next start");
+                // `reset` reports nothing: a key it left set reads as the user's next time.
+                let kept: Vec<&str> = [INVERSION, FILTER]
+                    .into_iter()
+                    .filter(|key| settings.user_value(key).is_some())
+                    .collect();
+                if kept.is_empty() {
+                    tracing::warn!(error = %err, "cosmic-comp's colour filter is not copied: the keys refused it, tried again at the next start");
+                } else {
+                    tracing::warn!(error = %err, ?kept, "cosmic-comp's colour filter is not copied, and these keys could not be reset: the next start takes them as the user's choice and does not copy");
+                }
                 return;
             }
             tracing::info!(
