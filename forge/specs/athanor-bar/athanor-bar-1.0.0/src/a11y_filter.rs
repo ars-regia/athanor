@@ -91,8 +91,9 @@ pub fn switch(
 /// that is not cosmic-comp's record, set `migrated` and change no key; a read the kernel
 /// failed changes nothing, so the next start tries again. Keys the user has set since, which
 /// only a start after such a failure can meet, are the user's: the file is not read and
-/// `migrated` is set. A copy whose second key cannot be written resets both keys, so that the
-/// first is not taken for the user's at the next start, which copies again.
+/// `migrated` is set. A copy of which either write fails resets both keys and leaves
+/// `migrated` false, so the next start copies again; a key the reset leaves set is logged by
+/// name, and the next start takes it as the user's choice.
 pub fn migrate(
     settings: &gio::Settings,
     cosmic: impl FnOnce() -> Result<Option<(bool, ScreenFilter)>, FilterError>,
