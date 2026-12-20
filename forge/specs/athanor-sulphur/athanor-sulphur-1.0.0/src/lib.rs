@@ -26,6 +26,9 @@ mod foreign;
 // The protocol fuzz target's entry (issue #1172), for athanor-fuzz-entries.
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
+// The readers of the files Settings writes (issue #2070), for athanor-fuzz-entries.
+#[cfg(feature = "fuzz")]
+pub mod readers;
 mod gestures;
 mod grabs;
 mod greeter_mode;
@@ -45,6 +48,7 @@ mod marks;
 mod material;
 mod origin;
 mod output_management;
+mod output_state;
 mod output_power;
 mod pacing;
 mod ready;
@@ -115,6 +119,8 @@ enum Part {
     InputSettings,
     WindowSettings,
     UserBindings,
+    /// The output configuration kept across a restart (ADR-0159), read and written.
+    OutputState,
     /// `identity::ALLOW_LIST`, read once.
     AllowList,
     /// The origin check of the allow-list's lines (OS4, #1560).
@@ -141,6 +147,7 @@ const SESSION: &[Part] = &[
     Part::InputSettings,
     Part::WindowSettings,
     Part::UserBindings,
+    Part::OutputState,
     Part::AllowList,
     Part::Origin,
     Part::SessionCalls,
@@ -314,6 +321,10 @@ pub fn run() -> Result<(), Error> {
     }
     if plan.contains(&Part::UserBindings) {
         user_bindings::start(&mut state, &handle);
+    }
+    // The outputs as they were last applied to this set of monitors, before the first client.
+    if plan.contains(&Part::OutputState) {
+        output_state::start(&mut state);
     }
     // The workspace slide's direction, read from the bar's catalog before the first frame.
     workspace::slide::settle_direction();
@@ -512,6 +523,7 @@ mod tests {
             Part::InputSettings,
             Part::WindowSettings,
             Part::UserBindings,
+            Part::OutputState,
             Part::FocusTheme,
             Part::ScreenFilter,
             Part::AllowList,
@@ -521,7 +533,7 @@ mod tests {
                 assert!(plan(&session).contains(&part), "{part:?} not in {session:?}");
             }
         }
-        assert_eq!(SESSION.len(), 14);
+        assert_eq!(SESSION.len(), 15);
     }
 
     #[test]

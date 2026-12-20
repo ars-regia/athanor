@@ -2,6 +2,7 @@ src/pages/about.rs
 src/pages/accessibility.rs
 src/pages/appearance.rs
 src/pages/desktop.rs
+src/pages/displays.rs
 src/pages/keyboard.rs
 src/pages/mod.rs
 src/pages/mouse.rs
