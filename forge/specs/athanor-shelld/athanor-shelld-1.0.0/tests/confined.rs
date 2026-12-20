@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 use athanor_shelld::rules::{self, Group};
 use athanor_shelld::server::PRIVATE_PATH;
 use athanor_shelld::wire::WireNotification;
+use athanor_sulphur_client::keyboard;
+use athanor_sulphur_client::store::Store;
 use common::{applies, public, Bus, APP, BAR};
 use zbus::Proxy;
 
@@ -58,8 +60,26 @@ fn child() {
     let granted = bus.config_dir();
     fs::create_dir_all(&granted).expect("config dir");
     let _daemon = runtime.block_on(bus.daemon(BAR));
-    athanor_shelld::confine(&bus.dir.join("state"), &granted)
+    let store = Store::at(bus.dir.join("store"));
+    let keyboard_dir = store
+        .sub(keyboard::DIR)
+        .dir_for_confinement()
+        .expect("keyboard dir");
+    athanor_shelld::confine(&bus.dir.join("state"), &granted, &keyboard_dir)
         .expect("Landlock must be enforced, not skipped");
+
+    // LN9's seed writes the keyboard's file beneath its grant, and no other file of the store
+    // (ADR-0150 point 2, TM3).
+    let system = keyboard::System {
+        layout: "it".into(),
+        ..keyboard::System::default()
+    };
+    let seeded = keyboard::seed(&Store::at(keyboard_dir.clone()), &system);
+    assert!(seeded.expect("the seed beneath its grant"));
+    assert!(keyboard_dir.join(keyboard::FILE).is_file());
+    let store_dir = keyboard_dir.parent().expect("the store's directory");
+    let error = fs::write(store_dir.join("bindings.toml"), "x").expect_err("bindings.toml");
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
 
     // /proc is not granted: nothing of another process, or of this one, is read there. A read
     // that succeeds is not printed: the environment can hold tokens.
@@ -141,7 +161,9 @@ fn apps_child() {
     let apps = granted.join("apps");
     fs::create_dir_all(&apps).expect("config dir");
     let _daemon = runtime.block_on(bus.daemon(APP));
-    athanor_shelld::confine(&bus.dir.join("state"), &granted)
+    let keyboard_dir = bus.dir.join("keyboard");
+    fs::create_dir_all(&keyboard_dir).expect("keyboard dir");
+    athanor_shelld::confine(&bus.dir.join("state"), &granted, &keyboard_dir)
         .expect("Landlock must be enforced, not skipped");
     runtime.block_on(async {
         let public = public(&bus.client().await).await;
@@ -173,7 +195,7 @@ fn a_configuration_directory_through_a_user_s_link_is_refused_and_named() {
     // Run as root (the shell rig), a holder root alone writes has its links followed: writable by
     // its group, it is no longer root's alone, as a user's own directory never is.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o770)).expect("chmod");
-    let error = athanor_shelld::confine(&state, &link.join("athanor/notifications"))
+    let error = athanor_shelld::confine(&state, &link.join("athanor/notifications"), &state)
         .expect_err("a link in a directory the user writes");
     let shown = error.to_string();
     // Test teardown: a directory already gone is fine.

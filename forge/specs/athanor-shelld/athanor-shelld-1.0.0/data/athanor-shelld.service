@@ -57,7 +57,9 @@ RestrictAddressFamilies=AF_UNIX
 # The daemon pings the watchdog every 15 s, each time after a roundtrip on its own bus
 # connection, so a loop or a connection that hangs ends it, and Restart= above restarts it (doc_session.md, SN6).
 WatchdogSec=30s
-ConfigurationDirectory=athanor/notifications
+# The notification rules (NC5), and the preference store's keyboard directory alone, which
+# LN9's seed writes; never the store's other files (ADR-0150 point 2).
+ConfigurationDirectory=athanor/notifications athanor/sulphur/keyboard
 UMask=0077
 
 [Install]

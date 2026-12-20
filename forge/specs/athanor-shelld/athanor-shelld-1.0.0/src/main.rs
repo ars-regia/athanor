@@ -83,10 +83,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    // The unit's ConfigurationDirectory= makes it; made here too for a run by hand. A dotfiles
+    // tree may link the store: the grant names the directory it leads to.
+    let keyboard_dir = match athanor_sulphur_client::keyboard::confinement_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            tracing::error!(error = %err, "cannot create the preference store's keyboard directory");
+            return ExitCode::FAILURE;
+        }
+    };
     // Before any thread exists: the runtime below starts none, but zbus and tokio must be
     // confined from their first instruction.
-    let confined =
-        sandbox::ensure_single_threaded().and_then(|()| athanor_shelld::confine(&state_dir, &config_dir));
+    let confined = sandbox::ensure_single_threaded()
+        .and_then(|()| athanor_shelld::confine(&state_dir, &config_dir, &keyboard_dir));
     if let Err(err) = confined {
         tracing::error!(error = %err, "cannot confine the daemon with Landlock");
         return ExitCode::FAILURE;
@@ -101,15 +110,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(serve(state_dir, config_dir))
+    runtime.block_on(serve(state_dir, config_dir, keyboard_dir))
 }
 
 /// Serves both names on the session bus, reports ready to systemd, starts the watchdog on the
-/// serving connection, then waits until the daemon must stop ([`server::Running::stop`]).
+/// serving connection and LN9's keyboard seed into `keyboard_dir` ([`athanor_shelld::seed`]),
+/// then waits until the daemon must stop ([`server::Running::stop`]).
 /// Returns `ExitCode::FAILURE` when the daemon cannot start (`server::start`, a name already
 /// owned included), cannot report ready, or must stop, so that systemd starts it again
 /// (`Restart=on-failure`); the system bus address is the fixed one (`system_address: None`).
-async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
+async fn serve(state_dir: PathBuf, config_dir: PathBuf, keyboard_dir: PathBuf) -> ExitCode {
     let builder = zbus::connection::Builder::session();
     let query = zbus::connection::Builder::session();
     let running = match server::start(
@@ -135,6 +145,8 @@ async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
     }
     // On the connection that owns the names, from this runtime's one thread (doc_session.md SN6).
     athanor_unit::watchdog::spawn(&running.connection);
+    // Its own task: a localed that never answers, or a record that never comes, holds nothing.
+    tokio::spawn(athanor_shelld::seed::run(keyboard_dir, None));
     tracing::info!("serving org.freedesktop.Notifications and org.kde.StatusNotifierWatcher");
     match running.stop.await {
         // Logged where it was decided.

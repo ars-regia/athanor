@@ -24,6 +24,8 @@ pub mod image;
 pub mod notifications;
 /// The rules and settings of notifications, their files and the decision they make (NC5).
 pub mod rules;
+/// LN9's seed of the preference store's `keyboard.toml` from systemd-localed.
+pub mod seed;
 /// The admission of callers of `os.athanor.Notifications1`: the bar's unit only.
 pub mod sender;
 /// Builds the connections, serves the objects and requests the names.
@@ -39,8 +41,10 @@ use std::error::Error;
 use std::path::Path;
 
 /// Landlock (BR1, doc_notification_center.md NC3): reads beneath `/usr` and `/etc`, every access
-/// beneath `state_dir` and beneath `config_dir`, each held as `athanor_unit::dirs::owned_dir`
-/// checked it (#1052), nothing else. No `/proc`: a caller's unit comes from the bus and systemd
+/// beneath `state_dir`, beneath `config_dir` and beneath `keyboard_dir`, the preference store's
+/// keyboard directory that LN9's seed writes ([`seed`]; ADR-0150 point 2, so never the other
+/// families' files), each held as `athanor_unit::dirs::owned_dir` checked it (#1052), nothing
+/// else. No `/proc`: a caller's unit comes from the bus and systemd
 /// ([`sender`]). The caller has proved the process single-threaded
 /// (`athanor_unit::sandbox::ensure_single_threaded`).
 ///
@@ -51,16 +55,21 @@ use std::path::Path;
 ///
 /// # Errors
 ///
-/// When `state_dir` or `config_dir` is not a directory owned by this user or by root, is reached
-/// through a link that `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the
-/// kernel cannot create or enforce the ruleset. Both directories are checked before the ruleset
-/// is built, so a refusal confines nothing.
-pub fn confine(state_dir: &Path, config_dir: &Path) -> Result<(), Box<dyn Error>> {
+/// When a directory is not one owned by this user or by root, is reached through a link that
+/// `athanor_unit::dirs::owned_dir` refuses, or cannot be opened; or when the kernel cannot
+/// create or enforce the ruleset. Every directory is checked before the ruleset is built, so a
+/// refusal confines nothing.
+pub fn confine(
+    state_dir: &Path,
+    config_dir: &Path,
+    keyboard_dir: &Path,
+) -> Result<(), Box<dyn Error>> {
     athanor_unit::sandbox::restrict(
         &[Path::new("/usr"), Path::new("/etc")],
         &[
             athanor_unit::dirs::owned_dir(state_dir)?,
             athanor_unit::dirs::owned_dir(config_dir)?,
+            athanor_unit::dirs::owned_dir(keyboard_dir)?,
         ],
     )
 }
