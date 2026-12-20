@@ -845,8 +845,9 @@ impl State {
     }
 
     /// Closes the gap the output that showed `gone` leaves in its row: each output at or right of
-    /// its right edge whose height overlaps its own moves left by its width, at its height, unless
-    /// one would then cover an output that stays, and then nothing moves. Not while a configuration is
+    /// its right edge whose height overlaps its own moves left by its width, at its height, with
+    /// each output right of that edge that hangs from one that moves, unless one would then cover
+    /// an output that stays, and then nothing moves. Not while a configuration is
     /// applied, which places the outputs it names and leaves the others where they are (OS14); a
     /// record of the set left, applied after, places them as it says (`restore_outputs`).
     fn close_gap(&mut self, gone: Rectangle<i32, Logical>) {
@@ -861,11 +862,34 @@ impl State {
                 && area.loc.y < bottom
                 && gone.loc.y < area.loc.y.saturating_add(area.size.h)
         };
-        let (moving, staying): (Vec<_>, Vec<_>) = self
+        let (mut moving, mut staying): (Vec<_>, Vec<_>) = self
             .space
             .outputs()
             .filter_map(|output| Some((output.clone(), self.space.output_geometry(output)?)))
             .partition(|(_, area)| in_row(area));
+        // Whether `a` and `b` share a stretch of an edge, not a corner only.
+        let touch = |a: &Rectangle<i32, Logical>, b: &Rectangle<i32, Logical>| {
+            let a_right = a.loc.x.saturating_add(a.size.w);
+            let a_bottom = a.loc.y.saturating_add(a.size.h);
+            let b_right = b.loc.x.saturating_add(b.size.w);
+            let b_bottom = b.loc.y.saturating_add(b.size.h);
+            let across = a.loc.y < b_bottom && b.loc.y < a_bottom;
+            let along = a.loc.x < b_right && b.loc.x < a_right;
+            (across && (a_right == b.loc.x || b_right == a.loc.x))
+                || (along && (a_bottom == b.loc.y || b_bottom == a.loc.y))
+        };
+        // An output right of the gap that hangs from one that moves goes with it, so that it is
+        // not left touching the row at a corner only.
+        loop {
+            let (hanging, rest): (Vec<_>, Vec<_>) = staying.into_iter().partition(|(_, area)| {
+                area.loc.x >= edge && moving.iter().any(|(_, mover)| touch(mover, area))
+            });
+            staying = rest;
+            if hanging.is_empty() {
+                break;
+            }
+            moving.extend(hanging);
+        }
         let moved: Vec<(Output, Rectangle<i32, Logical>)> = moving
             .into_iter()
             .map(|(output, mut area)| {

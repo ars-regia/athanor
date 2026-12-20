@@ -492,6 +492,50 @@ fn the_sessions_arrangement_keeps_a_scale_and_turn_set_since() {
     let _done = std::fs::remove_dir_all(file.parent().and_then(Path::parent).expect("a dir"));
 }
 
+/// An output hanging below one that closes the gap moves with it, so that it is not left
+/// touching the row at a corner only (audit r1, finding 2).
+#[test]
+fn an_output_below_a_moved_one_moves_with_it() {
+    let mut run = Running::start(None);
+    let (first, second) = (output_at(&run, 0), output_at(&run, 1));
+    let gone = geometry(&run, &second);
+    let right = gone.loc.x + gone.size.w;
+    let row = plug(&mut run, "headless-2", (800, 600, 1.5));
+    let hanging = plug(&mut run, "headless-3", (800, 600, 1.5));
+    run.state.place_output(&row, Point::from((right, 0)));
+    let below = geometry(&run, &row).size.h;
+    run.state
+        .place_output(&hanging, Point::from((right, below)));
+    unplug(&mut run, &second);
+    assert_eq!(geometry(&run, &row).loc, Point::from((gone.loc.x, 0)));
+    assert_eq!(
+        geometry(&run, &hanging).loc,
+        Point::from((gone.loc.x, below)),
+        "it moves with the output it hangs from"
+    );
+    assert_eq!(geometry(&run, &first).loc, Point::from((0, 0)));
+    run.stop();
+}
+
+/// A row that would cover an output that stays, closing, keeps its gap: nothing moves.
+#[test]
+fn a_gap_that_cannot_close_without_covering_an_output_stays() {
+    let mut run = Running::start(None);
+    let second = output_at(&run, 1);
+    let gone = geometry(&run, &second);
+    let right = gone.loc.x + gone.size.w;
+    let row = plug(&mut run, "headless-2", (800, 600, 1.0));
+    let under = plug(&mut run, "headless-3", (800, 600, 1.5));
+    run.state.place_output(&row, Point::from((right, 0)));
+    run.state
+        .place_output(&under, Point::from((gone.loc.x, gone.size.h)));
+    let (kept_row, kept_under) = (geometry(&run, &row), geometry(&run, &under));
+    unplug(&mut run, &second);
+    assert_eq!(geometry(&run, &row), kept_row, "the row keeps its gap");
+    assert_eq!(geometry(&run, &under), kept_under);
+    run.stop();
+}
+
 /// D4b: an output below the first, unplugged, moves nothing: the second, right of the first
 /// and not in the removed one's row, keeps its place.
 #[test]
