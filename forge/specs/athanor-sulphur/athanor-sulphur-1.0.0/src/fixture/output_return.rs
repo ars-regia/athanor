@@ -448,6 +448,50 @@ fn a_disabled_output_enabled_again_takes_back_its_workspaces() {
     run.stop();
 }
 
+/// The session's arrangement of a set is its positions only: a scale and a turn set since, under
+/// a larger set, stay when the set comes back to it (audit r1, finding 1).
+#[test]
+fn the_sessions_arrangement_keeps_a_scale_and_turn_set_since() {
+    let file = std::env::temp_dir().join(format!(
+        "sulphur-return-scale-{}/athanor-sulphur/outputs",
+        std::process::id()
+    ));
+    let _stale = std::fs::remove_dir_all(file.parent().and_then(Path::parent).expect("a dir"));
+    let mut run = Running::start(None);
+    run.state.output_management.store.path = Some(file.clone());
+    run.state.restore_outputs();
+    let first = output_at(&run, 0);
+    let second = output_at(&run, 1);
+    unplug(&mut run, &second);
+    run.state.restore_outputs();
+    let _second = plug_second(&mut run);
+    let mut control_center = Local::control_center(&mut run);
+    let (manager, serial) = control_center.output_manager(&mut run);
+    let set = control_center.configure_each(&mut run, &manager, serial, |config, seen, qh| {
+        let head = config.enable_head(&seen.head, qh, ());
+        if seen.name == "headless-0" {
+            head.set_scale(2.0);
+            head.set_transform(wl_output::Transform::_90);
+        }
+    });
+    assert_eq!(set, "succeeded");
+    let second = output_at(&run, 1);
+    unplug(&mut run, &second);
+    run.state.restore_outputs();
+    assert_eq!(
+        first.current_scale().fractional_scale(),
+        2.0,
+        "the scale stays"
+    );
+    assert_eq!(
+        first.current_transform(),
+        smithay::utils::Transform::_90,
+        "the turn stays"
+    );
+    run.stop();
+    let _done = std::fs::remove_dir_all(file.parent().and_then(Path::parent).expect("a dir"));
+}
+
 /// D4b: an output below the first, unplugged, moves nothing: the second, right of the first
 /// and not in the removed one's row, keeps its place.
 #[test]

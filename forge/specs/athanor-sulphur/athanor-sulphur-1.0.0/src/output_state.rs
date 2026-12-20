@@ -425,9 +425,9 @@ pub struct Store {
     pub(crate) path: Option<PathBuf>,
     /// The key of the set of outputs last seen, so that only a change of it reads the file.
     pub(crate) set: Option<Vec<Identity>>,
-    /// The arrangement each set had when the set of outputs last changed away from it, for this
-    /// session only and never written: a set the file has no record of takes it back when it
-    /// returns (OS14, #2156).
+    /// The record each set had when the set of outputs last changed away from it, for this
+    /// session only and never written: a set the file has no record of takes back its positions,
+    /// and only those, when it returns (OS14, #2156).
     pub(crate) session: Vec<Record>,
 }
 
@@ -502,8 +502,9 @@ impl State {
     }
 
     /// The set of outputs plugged in changed, or the compositor started: the file's record of
-    /// the new set is applied, whole or not at all, else the arrangement the set last had in this
-    /// session (`remember_outputs`). A set with neither keeps what it has.
+    /// the new set is applied, whole or not at all, else the positions the set last had in this
+    /// session (`remember_outputs`), each output keeping its mode, scale, turn and state. A set with
+    /// neither keeps what it has.
     pub fn restore_outputs(&mut self) {
         let Some(path) = self.output_management.store.path.clone() else {
             return;
@@ -531,10 +532,17 @@ impl State {
         let (planned, source) = match records.iter().find(of_set) {
             Some(record) => (plans(record, &outputs), "the output record of this set"),
             None => match self.output_management.store.session.iter().find(of_set) {
-                Some(record) => (
-                    plans(record, &outputs),
-                    "the session's arrangement of this set",
-                ),
+                Some(record) => {
+                    // Positions only: a mode, scale or turn set since stays as it is now.
+                    let mut now = record_of(&self.heads());
+                    for (head, kept) in now.heads.iter_mut().zip(&record.heads) {
+                        head.position = kept.position;
+                    }
+                    (
+                        plans(&now, &outputs),
+                        "the session's arrangement of this set",
+                    )
+                }
                 None => {
                     tracing::info!(?path, "no output record of this set: the defaults stay");
                     return;
