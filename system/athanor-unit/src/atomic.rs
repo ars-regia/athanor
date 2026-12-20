@@ -50,7 +50,14 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
 /// Creates `path` with `text` in one step, and never replaces what is at its name: the
 /// temporary is linked to `path` (`link(2)`, which fails when the name exists, a dangling
 /// symbolic link included) and then removed, and the directory synced. `Ok(false)` when
-/// something was at `path`, which is left as it was.
+/// something was at `path`, which is left as it was. Once the link is made the file exists, so
+/// a temporary that cannot be removed or a directory that cannot be synced after it is logged
+/// as a warning and the result is still `Ok(true)`.
+///
+/// # Errors
+///
+/// When the temporary cannot be written or linked. There is no fallback on a filesystem
+/// without hard links: the creation fails there, and the caller reports it.
 pub fn create_atomically(path: &Path, text: &str) -> io::Result<bool> {
     match place(path, text, None, true) {
         Ok(()) => {}
@@ -58,7 +65,9 @@ pub fn create_atomically(path: &Path, text: &str) -> io::Result<bool> {
         Err(err) => return Err(err),
     }
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        sync_dir(dir)?;
+        if let Err(error) = sync_dir(dir) {
+            tracing::warn!(%error, path = %path.display(), "created, but its directory is not synced");
+        }
     }
     Ok(true)
 }
@@ -103,7 +112,11 @@ fn place(path: &Path, text: &str, mode: Option<u32>, link: bool) -> io::Result<(
         file.sync_all()?;
         if link {
             fs::hard_link(&temporary, path)?;
-            fs::remove_file(&temporary)
+            // The file exists from here: a temporary left behind is logged, not an error.
+            if let Err(error) = fs::remove_file(&temporary) {
+                tracing::warn!(%error, temporary = %temporary.display(), "created, but its temporary is left behind");
+            }
+            Ok(())
         } else {
             fs::rename(&temporary, path)
         }
