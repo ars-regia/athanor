@@ -31,15 +31,29 @@ pub struct Away {
 }
 
 /// Where a window that left with its output comes back: its place relative to that output's top
-/// left, until the user moves it (`forget_away_place`).
+/// left, and the place it was carried to, until the user moves it (`forget_away_place`, or a move
+/// that leaves it elsewhere than it was carried to, `away_place`).
 #[derive(Default)]
-struct AwayPlace(Cell<Option<Point<i32, Logical>>>);
+struct AwayPlace(Cell<Option<(Point<i32, Logical>, Point<i32, Logical>)>>);
 
-fn away_place(window: &Window) -> Option<Point<i32, Logical>> {
+/// The place `window`, out of the space at `at`, keeps for its return, unless a drag or a resize
+/// left it elsewhere than it was carried to.
+fn away_place(window: &Window, at: Point<i32, Logical>) -> Option<Point<i32, Logical>> {
     window
         .user_data()
         .get::<AwayPlace>()
         .and_then(|kept| kept.0.get())
+        .filter(|(_, carried)| *carried == at)
+        .map(|(place, _)| place)
+}
+
+/// Keeps `place` for `window`'s return, while it stays at `carried`.
+fn keep_away_place(window: &Window, place: Point<i32, Logical>, carried: Point<i32, Logical>) {
+    window
+        .user_data()
+        .get_or_insert(AwayPlace::default)
+        .0
+        .set(Some((place, carried)));
 }
 
 /// Forgets where `window` comes back: the user moved it, to another place or another workspace,
@@ -88,12 +102,8 @@ impl State {
             .collect();
         self.park(&leaving);
         for (window, at) in self.parked.iter().chain(&self.minimised) {
-            if on(window).is_some_and(|id| ids.contains(&id)) && away_place(window).is_none() {
-                window
-                    .user_data()
-                    .get_or_insert(AwayPlace::default)
-                    .0
-                    .set(Some(offset(*at, origin)));
+            if on(window).is_some_and(|id| ids.contains(&id)) && away_place(window, *at).is_none() {
+                keep_away_place(window, offset(*at, origin), *at);
             }
         }
         // Workspaces that came from another output keep their own monitor.
@@ -241,9 +251,13 @@ impl State {
             let Some(id) = on(window).filter(|id| ids.contains(id)) else {
                 continue;
             };
-            let place = away_place(window).or_else(|| from(id).map(|from| offset(*at, from)));
+            let kept = away_place(window, *at);
+            let place = kept.or_else(|| from(id).map(|from| offset(*at, from)));
             if let Some(place) = place {
                 *at = moved(to, place);
+            }
+            if let Some(kept) = kept {
+                keep_away_place(window, kept, *at);
             }
         }
     }

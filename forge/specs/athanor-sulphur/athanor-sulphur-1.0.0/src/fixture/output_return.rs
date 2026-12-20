@@ -536,6 +536,28 @@ fn a_gap_that_cannot_close_without_covering_an_output_stays() {
     run.stop();
 }
 
+/// A window moved while away by a path that does not settle it, a drag or an edge resize, comes
+/// back where it is then, not at the place it kept (audit r1, finding 3).
+#[test]
+fn a_window_dragged_while_away_comes_back_where_it_is() {
+    let mut run = Running::start(None);
+    let scene = scene(&mut run);
+    unplug(&mut run, &scene.second);
+    assert!(run.state.activate_workspace(scene.w1));
+    let b = scene.floating[1].clone();
+    let origin = geometry(&run, &scene.first).loc;
+    run.state
+        .space
+        .relocate_element(&b, origin + Point::from((70, 80)));
+    let back = plug_second(&mut run);
+    assert_eq!(
+        place_on(&run, &b, &back),
+        Point::from((70, 80)),
+        "its new place"
+    );
+    run.stop();
+}
+
 /// D4b: an output below the first, unplugged, moves nothing: the second, right of the first
 /// and not in the removed one's row, keeps its place.
 #[test]
