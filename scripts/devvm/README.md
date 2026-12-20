@@ -180,11 +180,11 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   (run twice, the second time after `edit`). The script's header gives both runs. It signs
   accounts in at the greeter itself; the exit trap removes the devices and the account it added.
 - `session-acceptance.sh [stage...]` checks the other two criteria of #144 and the
-  libadwaita criterion of #157 in the real session. `volume`: cosmic-settings-daemon is active with its varlink socket bound, the
-  image binds the volume keys to the system action, the session's cosmic-comp keeps its key
+  libadwaita criterion of #157 in the real session. `volume`: athanor-osd is active and the retired
+  cosmic-settings-daemon is not, the image binds the volume keys to the system action, the session's cosmic-comp keeps its key
   bindings (`--keep-shortcuts`, #510), and on a null sink the script makes with `pactl`
   (the VM has no sound device) three volume-up presses raise and three volume-down presses
-  lower the volume `wpctl` reads, with no "panicked" in the daemon's journal. `portal`:
+  lower the volume `wpctl` reads, with no "panicked" in athanor-osd's journal. `portal`:
   Flatpak org.gnome.TextEditor (installed from Flathub on the first run), its host access
   dropped by a user override that the cleanup resets (the stage refuses to start over an
   existing one), opens a file of the home directory through the file chooser, which the
