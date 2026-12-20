@@ -20,6 +20,7 @@ pub mod battery;
 #[cfg(feature = "bluetooth")]
 pub mod bluetooth;
 #[cfg(feature = "bluetooth")]
+#[cfg(feature = "agents")]
 #[cfg(test)]
 mod fake_bluez;
 #[cfg(feature = "logind")]

@@ -35,8 +35,11 @@ use athanor_unit::text::{line, NAME_CHARS};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::time::timeout;
+#[cfg(feature = "agents")]
 use zbus::message::Header;
-use zbus::{Connection, DBusError, Proxy};
+#[cfg(feature = "agents")]
+use zbus::DBusError;
+use zbus::{Connection, Proxy};
 use zbus::{ObjectPath, Variant};
 
 use crate::mirror::{self, Snapshot, Source, TIMEOUT};
@@ -56,6 +59,7 @@ pub const AGENT_PATH: &str = "/os/athanor/SessionDaemon/BluezAgent";
 /// The shell shows a passkey and asks yes or no; it never types one.
 pub const CAPABILITY: &str = "DisplayYesNo";
 pub const MAX_DEVICES: usize = 16;
+#[cfg(feature = "agents")]
 const MAX_CODE_CHARS: usize = 16;
 /// How long a request waits for the person: inside BlueZ's own 60 s, so BlueZ hears
 /// `Canceled` from the agent rather than giving up on it.
@@ -231,6 +235,7 @@ pub enum BluetoothCommand {
     /// Registers the model's pairing agent with BlueZ as the default, now and again with every
     /// new owner of it. BlueZ lets one agent be the default, so the process that owns the
     /// pairing requests sends this and no other: a model that never gets it registers nothing.
+    #[cfg(feature = "agents")]
     RegisterAgent,
     /// Registers the model's pairing agent with BlueZ without asking to be the default, for a
     /// second process that pairs devices the person picked in its own surface. BlueZ routes
@@ -238,6 +243,7 @@ pub enum BluetoothCommand {
     /// agent stays `athanor-sessiond`'s. A model that got this command never writes the
     /// adapter's `Pairable`: that stays with the process that owns the default agent, and an
     /// outgoing `Pair` does not need it.
+    #[cfg(feature = "agents")]
     RegisterGuestAgent,
     Power(bool),
     /// Other devices may find this adapter.
@@ -311,6 +317,7 @@ struct Shared {
     abandoned: AtomicBool,
     cancel: Notify,
     /// A request is waiting for the person.
+    #[cfg(feature = "agents")]
     busy: AtomicBool,
     /// The model is a guest (`RegisterGuestAgent`): it never writes the adapter's `Pairable`.
     guest: AtomicBool,
@@ -323,6 +330,12 @@ struct Shared {
 }
 
 impl Shared {
+    /// Whether the model was told to register an agent, as the default's owner or as a guest.
+    #[cfg(feature = "agents")]
+    fn registers(&self) -> bool {
+        self.owner.load(Ordering::SeqCst) || self.guest.load(Ordering::SeqCst)
+    }
+
     fn pairing(&self) -> Option<String> {
         self.pairing.lock().ok().and_then(|pairing| pairing.clone())
     }
@@ -358,14 +371,17 @@ impl Shared {
 }
 
 /// Clears `busy` however the request ends.
+#[cfg(feature = "agents")]
 struct Busy<'a>(&'a AtomicBool);
 
+#[cfg(feature = "agents")]
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
 }
 
+#[cfg(feature = "agents")]
 #[derive(Debug, DBusError)]
 #[zbus(prefix = "org.bluez.Error", impl_display = true)]
 enum AgentError {
@@ -375,17 +391,20 @@ enum AgentError {
     Canceled(String),
 }
 
+#[cfg(feature = "agents")]
 fn rejected(why: &str) -> AgentError {
     AgentError::Rejected(why.to_owned())
 }
 
 /// `org.bluez.Agent1`, served on the system connection.
+#[cfg(feature = "agents")]
 struct Agent {
     bluez: watch::Receiver<Snapshot>,
     shared: Arc<Shared>,
     timeout: Duration,
 }
 
+#[cfg(feature = "agents")]
 impl Agent {
     /// Only the unique name that owns `org.bluez` now may call the agent.
     fn require_bluez(&self, header: &Header<'_>, method: &str) -> Result<(), AgentError> {
@@ -454,6 +473,7 @@ impl Agent {
     }
 }
 
+#[cfg(feature = "agents")]
 #[zbus::interface(name = "org.bluez.Agent1")]
 impl Agent {
     fn release(&self, #[zbus(header)] header: Header<'_>) -> Result<(), AgentError> {
@@ -618,6 +638,7 @@ enum Job {
     /// Sets the adapter's `Pairable`, so that it is on only while the shell pairs.
     Pairable(bool),
     /// `RegisterAgent` and, for the default agent, `RequestDefaultAgent`, to this unique name.
+    #[cfg(feature = "agents")]
     Register(String, bool),
 }
 
@@ -649,13 +670,15 @@ async fn run(
     state: watch::Sender<Option<BluetoothState>>,
     mut commands: mpsc::UnboundedReceiver<BluetoothCommand>,
     requests: mpsc::Sender<PairingRequest>,
-    reply_timeout: Duration,
+    // Read only by the agent, which builds with `agents`.
+    #[allow(unused_variables)] reply_timeout: Duration,
 ) {
     let mut bluez = mirror::spawn(handle, connection.clone(), BLUEZ, Source::Managed(ROOT));
     let shared = Arc::new(Shared {
         pairing: Mutex::new(None),
         abandoned: AtomicBool::new(false),
         cancel: Notify::new(),
+        #[cfg(feature = "agents")]
         busy: AtomicBool::new(false),
         guest: AtomicBool::new(false),
         owner: AtomicBool::new(false),
@@ -664,6 +687,7 @@ async fn run(
     });
     // Exported at the first registration, so a model that registers none serves no agent; the
     // exit guard below removes it when the model ends.
+    #[cfg(feature = "agents")]
     let mut agent = Some(Agent {
         bluez: bluez.clone(),
         shared: shared.clone(),
@@ -674,8 +698,8 @@ async fn run(
     let mut running: Option<(Job, Running)> = None;
     let mut seen = 0;
     let mut was_powered = false;
-    // Whether `RegisterAgent` came, and the generation of the owner the agent was queued for.
-    let mut registering = false;
+    // The generation of BlueZ's owner the agent was queued for.
+    #[cfg(feature = "agents")]
     let mut registered_for: Option<u64> = None;
     let mut had_adapter = false;
     let mut discovery = false;
@@ -700,15 +724,15 @@ async fn run(
                 pairable_tried = None;
             }
             command = commands.recv() => match command {
+                #[cfg(feature = "agents")]
                 Some(BluetoothCommand::RegisterAgent) => {
                     shared.owner.store(true, Ordering::SeqCst);
                     export(&connection, agent.take()).await;
-                    registering = true;
                 }
+                #[cfg(feature = "agents")]
                 Some(BluetoothCommand::RegisterGuestAgent) => {
                     shared.guest.store(true, Ordering::SeqCst);
                     export(&connection, agent.take()).await;
-                    registering = true;
                 }
                 Some(command) => {
                     // A pairing waits for the person for minutes: whatever would queue
@@ -771,13 +795,9 @@ async fn run(
                 }
             }
         }
-        let (current, owner, generation) = {
+        let (current, generation) = {
             let snapshot = bluez.borrow();
-            (
-                state_of(&snapshot),
-                snapshot.owner.clone(),
-                snapshot.generation,
-            )
+            (state_of(&snapshot), snapshot.generation)
         };
         if generation != seen {
             seen = generation;
@@ -785,10 +805,25 @@ async fn run(
             shared.withdraw();
             shared.set_pairing(None);
             was_powered = false;
-            waiting.retain(|job| !matches!(job, Job::Register(..) | Job::Pairable(_)));
-            registered_for = None;
+            waiting.retain(|job| !matches!(job, Job::Pairable(_)));
+            #[cfg(feature = "agents")]
+            {
+                waiting.retain(|job| !matches!(job, Job::Register(..)));
+                registered_for = None;
+            }
         }
-        if registering && registered_for != Some(seen) {
+        // Whether `RegisterAgent` or `RegisterGuestAgent` came: the model registers with every
+        // new owner of BlueZ. The owner is read with the generation, from one snapshot; one that
+        // changed since is registered with at the wake its change brings.
+        #[cfg(feature = "agents")]
+        if shared.registers() && registered_for != Some(seen) {
+            let owner = {
+                let snapshot = bluez.borrow();
+                snapshot
+                    .owner
+                    .clone()
+                    .filter(|_| snapshot.generation == seen)
+            };
             if let Some(owner) = owner {
                 registered_for = Some(seen);
                 waiting.push_back(Job::Register(owner, !shared.guest.load(Ordering::SeqCst)));
@@ -815,7 +850,7 @@ async fn run(
         // was not told yet, or is a guest, leaves `Pairable` to the agent's owner.
         if running.is_none()
             && waiting.is_empty()
-            && registering
+            && shared.owner.load(Ordering::SeqCst)
             && !shared.guest.load(Ordering::SeqCst)
         {
             let wanted = shared.pairing().is_some();
@@ -903,6 +938,7 @@ impl Drop for ExitGuard {
         let adapter = self.adapter.take();
         self.handle.spawn(async move {
             // Nothing to remove when the agent never was served.
+            #[cfg(feature = "agents")]
             connection.object_server().remove::<Agent, _>(AGENT_PATH).await.ok();
             let Some(adapter) = adapter.filter(|_| !guest) else { return };
             let set = async {
@@ -973,6 +1009,7 @@ async fn execute(context: Context, job: Job) -> zbus::Result<()> {
     match job {
         Job::Command(command) => command_of(&context, command).await,
         Job::Pairable(on) => context.set_adapter("Pairable", on).await,
+        #[cfg(feature = "agents")]
         Job::Register(owner, default) => register(&context.connection, &owner, default).await,
     }
 }
@@ -980,9 +1017,9 @@ async fn execute(context: Context, job: Job) -> zbus::Result<()> {
 async fn command_of(context: &Context, command: BluetoothCommand) -> zbus::Result<()> {
     match command {
         // Taken by the model's loop, which never queues them.
-        BluetoothCommand::RegisterAgent
-        | BluetoothCommand::RegisterGuestAgent
-        | BluetoothCommand::CancelPairing(_) => Ok(()),
+        #[cfg(feature = "agents")]
+        BluetoothCommand::RegisterAgent | BluetoothCommand::RegisterGuestAgent => Ok(()),
+        BluetoothCommand::CancelPairing(_) => Ok(()),
         BluetoothCommand::Power(on) => context.set_adapter("Powered", on).await,
         BluetoothCommand::Discoverable(on) => context.set_adapter("Discoverable", on).await,
         BluetoothCommand::Discovery(on) => {
@@ -1074,6 +1111,7 @@ async fn pair(context: &Context, device: &str) -> zbus::Result<()> {
 }
 
 /// Serves `agent` at [`AGENT_PATH`]; `None` once it is served.
+#[cfg(feature = "agents")]
 async fn export(connection: &Connection, agent: Option<Agent>) {
     let Some(agent) = agent else { return };
     if let Err(err) = connection.object_server().at(AGENT_PATH, agent).await {
@@ -1082,6 +1120,7 @@ async fn export(connection: &Connection, agent: Option<Agent>) {
 }
 
 /// `RegisterAgent`, then `RequestDefaultAgent` when `default`, to this owner.
+#[cfg(feature = "agents")]
 async fn register(connection: &Connection, owner: &str, default: bool) -> zbus::Result<()> {
     let proxy = Proxy::new(connection, owner, AGENT_MANAGER_PATH, AGENT_MANAGER).await?;
     let path = ObjectPath::try_from(AGENT_PATH)?;
@@ -1099,7 +1138,9 @@ async fn register(connection: &Connection, owner: &str, default: bool) -> zbus::
         .map(|_| ())
 }
 
+// The bus tests drive the model through its agent, so the module needs it.
 #[cfg(test)]
+#[cfg(feature = "agents")]
 mod tests {
     use std::time::Duration;
 

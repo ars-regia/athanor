@@ -61,7 +61,7 @@ impl Services {
     /// default pairing agent is athanor-sessiond's (doc_session_daemons.md, SD24), whose
     /// `os.athanor.Agents1` a page asks to pair a device. A surface that reuses the pages calls
     /// `start` alone and its pages work. The Bluetooth model's pairing requests are dropped
-    /// here: no agent of this process raises one. [`Services::register_bluetooth_guest_agent`]
+    /// here: no agent of this process raises one. `Services::register_bluetooth_guest_agent`
     /// exists for the design that will let another process pair; nothing calls it.
     pub fn start(
         handle: &Handle,
@@ -121,6 +121,7 @@ impl Services {
     /// Registers the BlueZ pairing agent without asking to be the default, and leaves the
     /// adapter's `Pairable` alone. For a process other than athanor-sessiond: BlueZ routes a
     /// pairing to the agent of the process that started it.
+    #[cfg(feature = "agents")]
     pub fn register_bluetooth_guest_agent(&self) {
         self.bluetooth
             .1

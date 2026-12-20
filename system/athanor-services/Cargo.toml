@@ -29,12 +29,13 @@ zeroize = { workspace = true, optional = true }
 # takes `network` and `battery` alone, so neither libpulse nor the agents are in it.
 default = ["agents", "audio", "battery", "bluetooth", "logind", "media", "network", "udisks", "usbguard"]
 # `os.athanor.Agents1` and the pairing surface's side of it (the `agents` module): the admission
-# of its callers and of its owner (doc_session_daemons.md SD24).
+# of its callers and of its owner (doc_session_daemons.md SD24); with `bluetooth`, the BlueZ
+# pairing agent that athanor-sessiond registers.
 agents = ["dep:athanor-unit", "athanor-unit/bus-caller"]
 # The sound server, through libpulse (the `audio` module).
 audio = ["dep:athanor-unit", "dep:libpulse-binding"]
 battery = []
-# BlueZ, with the session's pairing agent that athanor-sessiond registers (SD24).
+# BlueZ: the adapter, its devices and pairing. The pairing agent needs `agents` too.
 bluetooth = ["dep:athanor-unit"]
 # The session's end, its inhibitors and its `LockedHint` (the `logind` module, #2060).
 logind = ["dep:athanor-unit", "athanor-unit/logind"]
