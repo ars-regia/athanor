@@ -1491,6 +1491,13 @@ compositor and that the own compositor did not yet offer:
       - `wl_drm`, standard. It names the render node that dmabuf feedback names, for older
         Mesa clients. It is written from Mesa's `wayland-drm.xml`, under its permissive licence, and not
         from cosmic-comp's code (OS3);
+        *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request
+        that records it, ADR-0145; #1462):* the DRM backend starts on a GPU without a render
+        node. When the lookup of the primary GPU's render node finds none (`NotFound`), as for
+        simpledrm when no GPU driver loads, it draws on the primary node; any other failure of
+        the lookup stops the start (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/udev.rs#render_path`).
+        On that node `wl_drm` is not offered, since it names only a render node, and dmabuf
+        feedback names the primary (card) node as its main device;
       - `wp_tearing_control_manager_v1`, standard. Its asynchronous page flip is first proposed
         to Smithay's DRM backend. A hint is honoured only when all of these hold:
         - the surface is full-screen and alone on its output;
@@ -1900,7 +1907,10 @@ compositor and that the own compositor did not yet offer:
     - **The tier.** The compositor measures the time it takes to render each output. A second
       private global, `athanor_material_v1`, is privileged by a grant on each shell surface's
       allow-list line and sends each output's tier: M0, M1 or M2. Software rendering is M0
-      without a measurement. A measurement that fails or does not finish is M0. Spike VL-S5,
+      without a measurement. *Amended on 2026-12-19 (proposed, to be approved by the maintainer
+      with the pull request that records it, ADR-0145; #1462):* a DRM backend drawing on a
+      primary node, which it does when the GPU has no render node, counts as software rendering
+      (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/material.rs#render_only`). A measurement that fails or does not finish is M0. Spike VL-S5,
       run on the laptop and the desktop, sets the measurement window and the thresholds. Until
       its results are recorded here, every output is M0, so the dock moves in M0.
       *Amended on 2026-11-11, with revision 4 of `doc_visual_language.md` (VL13):* the spike's
