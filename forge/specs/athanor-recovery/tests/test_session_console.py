@@ -106,7 +106,13 @@ class Console(unittest.TestCase):
         self.screen = self.read_vt(until=CAUSE, process=process)
         if process.poll() is None:
             os.write(self.master, key)
-        _, stderr = process.communicate(timeout=30)
+        try:
+            _, stderr = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # No orphan keeps the pseudo-terminal.
+            process.kill()
+            process.communicate()
+            raise
         self.screen += self.read_vt()
         return process.returncode, stderr
 
