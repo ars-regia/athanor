@@ -1,0 +1,168 @@
+"""The recovery console of a session that did not start (doc_session.md SN17, #1506)
+(python3 -B -m unittest discover -s forge/specs/athanor-recovery/tests -v).
+
+The VT is a pseudo-terminal linked where the script looks for /dev/tty$XDG_VTNR; getent and
+systemd-cat are stand-ins that record what they get, and the shell is a real bash; the
+message files are the shipped ones.
+"""
+
+import os
+import pathlib
+import select
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+PACKAGE = pathlib.Path(__file__).resolve().parents[1]
+SOURCES = PACKAGE / "SOURCES"
+SCRIPT = SOURCES / "usr/libexec/athanor-recovery/session-console"
+SHARE = SOURCES / "usr/share/athanor-recovery"
+CAUSE = "the session did not start (systemctl start exited 1; Result=timeout ExecMainStatus=0)"
+
+
+class Console(unittest.TestCase):
+    def setUp(self):
+        self.work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work)
+        self.bin = self.work / "bin"
+        self.bin.mkdir()
+        self.master, slave = os.openpty()
+        self.addCleanup(os.close, self.master)
+        self.slave_path = os.ttyname(slave)
+        os.close(slave)
+        (self.work / "tty7").symlink_to(self.slave_path)
+        (self.work / "shells").write_text("/bin/bash\n")
+        self.stub("getent", 'echo "u:x:$(id -u):$(id -u)::/home/u:$SHELL_FIELD"')
+        self.stub(
+            "systemd-cat",
+            'p=info; while [ $# -gt 0 ]; do case $1 in -p) p=$2; shift 2 ;; *) shift ;; esac; done\n'
+            'sed "s/^/$p: /" >> "$W/journal"',
+        )
+        text = SCRIPT.read_text()
+        for old, new in (
+            ("/dev/tty", str(self.work / "tty")),
+            ("/usr/share/athanor-recovery", str(SHARE)),
+            ("/etc/shells", str(self.work / "shells")),
+            ("${shell:-/bin/sh}", "${shell:-/bin/bash}"),
+        ):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        self.script = self.work / "session-console"
+        self.script.write_text(text)
+        self.script.chmod(0o755)
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.write_text(f'#!/bin/sh\nW="{self.work}"\n{body}\n')
+        path.chmod(0o755)
+
+    def run_console(self, shell_field="/bin/bash", key=None, **extra):
+        """Runs the console; `key` is typed on the VT a second later, and by default the
+        shell is a real bash, which is told to record how it runs and to exit."""
+        if key is None:
+            key = (b'printf "%s %s %s\\n" "$0" "$TMOUT" "$(readlink /proc/$$/fd/0)"'
+                   b' > "$W/shell"; exit\n')
+        env = {
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "HOME": str(self.work),
+            "W": str(self.work),
+            "XDG_VTNR": "7",
+            "LANG": "en_US.UTF-8",
+            "SHELL_FIELD": shell_field,
+            **extra,
+        }
+        process = subprocess.Popen(
+            [str(self.script), CAUSE], env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        time.sleep(1)
+        if process.poll() is None:
+            os.write(self.master, key)
+        _, stderr = process.communicate(timeout=30)
+        self.screen = self.read_vt()
+        return process.returncode, stderr
+
+    def read_vt(self):
+        data = b""
+        while select.select([self.master], [], [], 0.5)[0]:
+            try:
+                chunk = os.read(self.master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            data += chunk
+        return data.decode().replace("\r\n", "\n")
+
+    def file(self, name):
+        path = self.work / name
+        return path.read_text() if path.exists() else ""
+
+    def wait_for(self, name):
+        for _ in range(50):
+            if (self.work / name).exists():
+                return self.file(name)
+            time.sleep(0.1)
+        self.fail(f"{name} never appeared")
+
+    def message(self):
+        return ((SHARE / "recovery.issue").read_text().rstrip("\n") + "\n\n"
+                + (SHARE / "session-failed.issue").read_text().rstrip("\n")
+                + "\n\n    " + CAUSE)
+
+    def test_it_prints_r3_s_message_then_the_journal_and_the_cause_on_the_vt(self):
+        status, stderr = self.run_console()
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(self.message(), self.screen)
+        recovery = self.screen.index("sudo athanor-update go-back")
+        journal = self.screen.index("journalctl --user -b -u athanor-sulphur.service")
+        self.assertLess(recovery, journal)
+        self.assertLess(journal, self.screen.index(CAUSE))
+
+    def test_it_runs_the_login_shell_as_a_login_shell_on_the_vt_with_tmout_300(self):
+        self.run_console()
+        argv0, tmout, stdin = self.wait_for("shell").split()
+        self.assertEqual(argv0, "-bash")
+        self.assertEqual(tmout, "300")
+        self.assertEqual(stdin, self.slave_path)
+
+    def test_an_empty_shell_field_runs_bin_sh(self):
+        self.run_console(shell_field="")
+        self.assertTrue(self.wait_for("shell").startswith("-bash "))
+
+    def test_a_shell_not_in_etc_shells_runs_nothing_and_waits_for_a_key(self):
+        status, stderr = self.run_console(shell_field="/usr/sbin/nologin", key=b"x")
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("This account has no login shell (/usr/sbin/nologin)", self.screen)
+        self.assertIn("Questo account non ha una shell di accesso", self.screen)
+        self.assertEqual(self.file("shell"), "")
+
+    def test_an_account_that_cannot_be_read_runs_no_shell(self):
+        self.stub("getent", "exit 2")
+        status, stderr = self.run_console(key=b"x")
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("This account has no login shell (unknown)", self.screen)
+        self.assertIn("err: the account of uid", self.file("journal"))
+        self.assertEqual(self.file("shell"), "")
+
+    def test_without_xdg_vtnr_or_its_vt_it_logs_and_ends(self):
+        for vtnr in ("", "9"):
+            with self.subTest(vtnr=vtnr):
+                status, _ = self.run_console(XDG_VTNR=vtnr)
+                self.assertEqual(status, 1)
+                self.assertIn("err: ", self.file("journal"))
+                self.assertEqual(self.file("shell"), "")
+
+
+
+class Messages(unittest.TestCase):
+    def test_the_second_file_names_both_journals(self):
+        text = (SHARE / "session-failed.issue").read_text()
+        self.assertIn("journalctl -b -t athanor-sulphur-session", text)
+        self.assertIn("journalctl --user -b -u athanor-sulphur.service", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

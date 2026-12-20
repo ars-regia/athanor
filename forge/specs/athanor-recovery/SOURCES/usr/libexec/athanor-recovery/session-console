@@ -1,0 +1,66 @@
+#!/usr/bin/bash
+# session-console <cause> - the recovery console of a session that did not start
+# (doc_session.md SN17), which athanor-sulphur-session runs in place of the session once
+# cosmic-comp's session has left the image. It runs as the signed-in user, in the session PAM
+# opened, on the VT logind names for it: it prints doc_recovery.md R3's message, then where the
+# session's journal holds the cause and the cause itself, and runs the user's login shell,
+# which ends after 5 minutes without input. Its end ends greetd's session, and the greeter
+# returns.
+set -euo pipefail
+
+TAG=athanor-sulphur-session
+SHARE=/usr/share/athanor-recovery
+
+# log <priority> <message>, as athanor-sulphur-session logs.
+log() {
+    if ! printf '%s\n' "$2" | systemd-cat -t "$TAG" -p "$1"; then
+        printf '%s: %s\n' "$TAG" "$2" >&2
+    fi
+}
+
+cause=${1:?usage: session-console <cause>}
+
+# The VT, whatever descriptors greetd gave the session (section 4, question 14).
+if [ -z "${XDG_VTNR:-}" ]; then
+    log err "XDG_VTNR is not set: the recovery console has no VT"
+    exit 1
+fi
+vt=/dev/tty$XDG_VTNR
+if [ ! -c "$vt" ] || ! exec 0<>"$vt" 1>&0 2>&0; then
+    log err "$vt cannot be opened: no recovery console"
+    exit 1
+fi
+
+if message=$(cat "$SHARE/recovery.issue") && journal=$(cat "$SHARE/session-failed.issue"); then
+    message+=$'\n\n'"$journal"
+else
+    log err "the recovery message cannot be read"
+    message=$'The desktop did not start.\nIl desktop non si è avviato.'
+fi
+message+=$'\n\n'"    $cause"
+
+# The login shell: the seventh field of the account, /bin/sh when it is empty (passwd(5)). An
+# account that cannot be read has none, and runs nothing.
+if entry=$(getent passwd "$(id -u)"); then
+    shell=${entry##*:}
+    shell=${shell:-/bin/sh}
+else
+    log err "the account of uid $(id -u) cannot be read"
+    shell=unknown
+fi
+if ! grep -Fqx -- "$shell" /etc/shells; then
+    message+=$'\n\n'"This account has no login shell ($shell): press a key to return to the sign-in."
+    message+=$'\n'"Questo account non ha una shell di accesso ($shell): premi un tasto per tornare all'accesso."
+    printf '%s\n\n' "$message"
+    if ! read -r -s -n 1 -t 300; then
+        log info "no key within 5 minutes: the recovery console ends"
+    fi
+    exit 0
+fi
+
+printf '%s\n\n' "$message"
+log info "the recovery console runs $shell"
+# 5 minutes, the idle lock's figure (LP5): bash and zsh end at their prompt, fish ignores it.
+export TMOUT=300
+# A dash before its name makes it a login shell, as login(1) runs it.
+exec -a "-${shell##*/}" "$shell"
