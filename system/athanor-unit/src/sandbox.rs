@@ -346,6 +346,58 @@ mod tests {
     }
 
     #[test]
+    fn a_read_dir_grant_reads_and_lists_and_runs_and_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let data = std::env::temp_dir().join(format!(
+            "athanor-unit-landlock-read-dir-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&data).expect("mkdir");
+        let program = data.join("true");
+        std::fs::copy("/usr/bin/true", &program).expect("copy");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // The control: outside Landlock the copy runs.
+        assert!(std::process::Command::new(&program)
+            .status()
+            .expect("runs unconfined")
+            .success());
+        let path = data.clone();
+        std::thread::spawn(move || {
+            let read = crate::dirs::owned_dir(&path).expect("open");
+            restrict_with_read_dirs(&[Path::new("/usr")], &[read], &[])
+                .expect("Landlock must be enforced, not skipped");
+            assert!(std::fs::read(path.join("true")).is_ok(), "read");
+            assert!(std::fs::read_dir(&path).is_ok(), "listed");
+            assert_eq!(
+                std::process::Command::new(path.join("true"))
+                    .status()
+                    .expect_err("not executed")
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            for (what, done) in [
+                ("mkdir", std::fs::create_dir(path.join("made"))),
+                (
+                    "rename",
+                    std::fs::rename(path.join("true"), path.join("renamed")),
+                ),
+                ("remove", std::fs::remove_file(path.join("true"))),
+            ] {
+                let error = done.expect_err(what);
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{what}");
+            }
+            assert!(std::process::Command::new("/usr/bin/true")
+                .status()
+                .expect("a read grant still runs")
+                .success());
+        })
+        .join()
+        .expect("sandboxed thread");
+        std::fs::remove_dir_all(data).expect("cleanup");
+    }
+
+    #[test]
     fn a_second_thread_fails_the_single_thread_check() {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let other = std::thread::spawn(move || wait.recv());
