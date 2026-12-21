@@ -986,7 +986,8 @@ impl Shell {
     /// `set_layer`: close the surface and open another; and for widgets that cannot be laid out
     /// at the surface's scale. Takes effect at once: the driver commits the new state, with
     /// the size of the widgets, without waiting for a frame, which the compositor may hold back
-    /// from a covered surface. The widgets are drawn again at the next frame.
+    /// from a covered surface. The widgets are drawn again at the next frame, or, along an axis
+    /// newly stretched, once the compositor has given its length.
     pub fn set_layer(&mut self, id: SurfaceId, options: &LayerOptions) -> Result<(), Error> {
         // What can refuse comes before any request, the region's included: a request sent stays
         // pending, and the next commit, of this call or not, would apply it.
@@ -1028,6 +1029,12 @@ impl Shell {
         layer.set_margin(top, right, bottom, left);
         layer.set_exclusive_zone(options.exclusive_zone);
         layer.set_keyboard_interactivity(options.keyboard);
+        // Along an axis newly stretched the length is the compositor's to give: until its
+        // configure, a draw would show the widgets at their own size in the output's corner.
+        // shortcut: a surface that already has the very length it is stretched to may get no
+        // configure and would wait for ever; no caller does it. Compare the lengths when one can.
+        let waits = (stretch.0 && !surface.stretch.0) || (stretch.1 && !surface.stretch.1);
+        surface.configured &= !waits;
         surface.stretch = stretch;
         surface.span = span_after(surface.span, stretch, (0, 0));
         surface.request_size();
@@ -1302,11 +1309,13 @@ impl Shell {
 
     /// Opens `ui` as a menu in a popup of the surface `parent`, on `side` of its widget `anchor`,
     /// and closes the popup open before: one is open at a time, as GTK's popovers, so `parent`
-    /// is a window or a layer surface, never a popup. A refused request leaves the open popup
-    /// open. The menu takes the pointer and the keyboard, and its first item the focus; while it
-    /// is open, `anchor` reads as expanded if it has a popup ([`Ui::set_has_popup`]). It closes
-    /// at Escape, at a press outside it, when the compositor dismisses it or at
-    /// [`Shell::close_popup`], and the focus then returns to `anchor`. It is drawn at its first configure.
+    /// is a window or a layer surface, never a popup. A menu that replaces one of `parent` which
+    /// grabbed the input takes its place in the same popup, with its [`SurfaceId`] and its grab.
+    /// A refused request leaves the open popup open. The menu takes the pointer and the keyboard,
+    /// and its first item the focus; while it is open, `anchor` reads as expanded if it has a
+    /// popup ([`Ui::set_has_popup`]). It closes at Escape, at a press outside it, when the
+    /// compositor dismisses it or at [`Shell::close_popup`], and the focus then returns to
+    /// `anchor`. It is drawn at its first configure.
     pub fn open_popup(
         &mut self,
         parent: SurfaceId,
@@ -1314,7 +1323,13 @@ impl Shell {
         ui: Ui,
         side: Side,
     ) -> Result<SurfaceId, Error> {
-        self.show_popup(parent, anchor, None, ui, side, true)
+        let held = self.popup.filter(|open| open.grabs).map(|open| open.surface);
+        let asks = self.seat.is_some() && self.grab.serial().is_some();
+        let id = self.show_popup(parent, anchor, None, ui, side, true)?;
+        if let Some(open) = &mut self.popup {
+            open.grabs = asks || held == Some(id);
+        }
+        Ok(id)
     }
 
     /// Ends the run with `error`, which [`run`] returns once the turn is over.
@@ -1389,19 +1404,36 @@ impl Shell {
             && self
                 .popup
                 .is_some_and(|open| open.menu && open.parent == parent && open.anchor == anchor);
-        self.close_popup();
+        // A menu that grabbed the input keeps its popup and takes the new widgets: the grab goes
+        // with the popup, and a menu rebuilt once the click is over has no press to grab with
+        // again (#2169). xdg_popup.reposition is for a mapped popup, one drawn.
+        // shortcut: a compositor whose xdg_wm_base is older than version 3 cannot move a popup:
+        // the menu opens anew there, and grabs only while an input is under way. Drop the check
+        // when none is that old.
+        let kept = self.popup.filter(|open| {
+            let movable = |s: &Surface| match &s.shown {
+                Shown::Popup(popup) => {
+                    s.id == open.surface && s.drawn && popup.xdg_popup().version() >= 3
+                }
+                _ => false,
+            };
+            menu && open.grabs && open.parent == parent && self.surfaces.iter().any(movable)
+        });
+        match kept {
+            Some(open) => {
+                self.popup = None;
+                if let Some(from) = self.get_mut(parent) {
+                    open.closed(&mut from.ui);
+                }
+            }
+            None => self.close_popup(),
+        }
         if reopened_quietly {
             // An anchor that takes no focus, as a bar's line, got none back: nothing to hide.
             if let Some(from) = self.get_mut(parent).filter(|s| s.ui.focus() == Some(anchor)) {
                 from.ui.focus_quietly(anchor);
             }
         }
-        let xdg_shell = self.xdg_shell.as_ref().ok_or(NO_XDG_SHELL)?;
-        let from = self
-            .surfaces
-            .iter()
-            .find(|s| s.id == parent)
-            .ok_or_else(|| format!("no open surface {parent:?}"))?;
         positioner.set_size(w as i32, h as i32);
         // The widget's bounds in whole pixels of its surface, grown for a tooltip.
         let pad = if menu { 0.0 } else { TOOLTIP_PADDING };
@@ -1431,24 +1463,11 @@ impl Shell {
         positioner.set_anchor(edge);
         positioner.set_gravity(gravity);
         positioner.set_constraint_adjustment(adjust);
-        let (wl, fractional) = self.new_surface();
-        let of = match &from.shown {
-            Shown::Window(window) => Some(window.xdg_surface()),
-            _ => None,
+        let new = match kept {
+            Some(_) => None,
+            None => Some(self.new_popup(parent, &positioner, menu)?),
         };
-        let popup = Popup::from_surface(of, &positioner, &self.qh, wl, xdg_shell)?;
-        if let Shown::Layer(layer) = &from.shown {
-            layer.get_popup(popup.xdg_popup());
-        }
-        // A menu grabs the input with the press or the key that opened it, before its first
-        // commit: the compositor then dismisses it at a press in another client. A menu opened
-        // with no input under way, as by an assistive technology, grabs nothing.
-        if menu {
-            if let (Some(seat), Some(serial)) = (&self.seat, self.grab.serial()) {
-                popup.xdg_popup().grab(seat, serial);
-            }
-        }
-        let id = SurfaceId(self.next);
+        let id = kept.map_or(SurfaceId(self.next), |open| open.surface);
         let from = self
             .get_mut(parent)
             .ok_or_else(|| format!("no open surface {parent:?}"))?;
@@ -1464,9 +1483,15 @@ impl Shell {
                 ui.focus_quietly(focus);
             }
         }
-        // A tooltip takes no pointer: it never stands between the pointer and its widget.
-        let input = (!menu).then(Vec::new);
-        match self.adopt(ui, Shown::Popup(popup), fractional, input, (false, false)) {
+        let shown = match new {
+            Some((popup, fractional)) => {
+                // A tooltip takes no pointer: it never stands between the pointer and its widget.
+                let input = (!menu).then(Vec::new);
+                self.adopt(ui, Shown::Popup(popup), fractional, input, (false, false))
+            }
+            None => self.refill(id, ui, &positioner),
+        };
+        match shown {
             Ok(id) => {
                 self.popup = Some(open);
                 // A menu takes the keys: a Space held elsewhere activates nothing at its release.
@@ -1482,6 +1507,62 @@ impl Shell {
                 Err(error)
             }
         }
+    }
+
+    /// Puts `ui` in the open popup `id` in place of its widgets, and asks the compositor to
+    /// place it by `positioner`: the popup stays, with its grab and its accessible window. It
+    /// draws the new widgets once the compositor has answered with its place.
+    fn refill(
+        &mut self,
+        id: SurfaceId,
+        mut ui: Ui,
+        positioner: &XdgPositioner,
+    ) -> Result<SurfaceId, Error> {
+        let surface = self.get_mut(id).ok_or_else(|| format!("no open surface {id:?}"))?;
+        let Shown::Popup(popup) = &surface.shown else {
+            return Err(format!("{id:?} is no popup").into());
+        };
+        popup.reposition(positioner, 0);
+        surface.size = logical_size(&ui);
+        ui.carry_offer(&surface.ui);
+        surface.ui = ui;
+        surface.motion = None;
+        surface.configured = false;
+        Ok(id)
+    }
+
+    /// A new popup of the surface `parent`, placed by `positioner`, with its fractional scale. A
+    /// menu grabs the input, when one is under way.
+    fn new_popup(
+        &self,
+        parent: SurfaceId,
+        positioner: &XdgPositioner,
+        menu: bool,
+    ) -> Result<(Popup, Option<(WpFractionalScaleV1, WpViewport)>), Error> {
+        let xdg_shell = self.xdg_shell.as_ref().ok_or(NO_XDG_SHELL)?;
+        let from = self
+            .surfaces
+            .iter()
+            .find(|s| s.id == parent)
+            .ok_or_else(|| format!("no open surface {parent:?}"))?;
+        let (wl, fractional) = self.new_surface();
+        let of = match &from.shown {
+            Shown::Window(window) => Some(window.xdg_surface()),
+            _ => None,
+        };
+        let popup = Popup::from_surface(of, positioner, &self.qh, wl, xdg_shell)?;
+        if let Shown::Layer(layer) = &from.shown {
+            layer.get_popup(popup.xdg_popup());
+        }
+        // A menu grabs the input with the press or the key that opened it, before its first
+        // commit: the compositor then dismisses it at a press in another client. A menu opened
+        // with no input under way, as by an assistive technology, grabs nothing.
+        if menu {
+            if let (Some(seat), Some(serial)) = (&self.seat, self.grab.serial()) {
+                popup.xdg_popup().grab(seat, serial);
+            }
+        }
+        Ok((popup, fractional))
     }
 
     /// A new wl_surface, with its fractional scale and viewport when the compositor offers both.
@@ -3273,19 +3354,22 @@ impl App {
     }
 
     /// A button pressed on `id`. A press outside the open menu closes it and goes no further,
-    /// as with GTK's popovers; a press on a window's title bar outside its buttons moves it.
+    /// as with GTK's popovers, except on another control of a menu bar ([`Ui::menu_bar`]); a
+    /// press on a window's title bar outside its buttons moves it.
     fn pointer_pressed(&mut self, id: SurfaceId, (x, y): (f32, f32), button: u32, serial: u32) {
         self.shell.drop_space_holds();
         self.shell.grab.pressed(serial);
         self.shell.input_surface = Some(id);
         self.hide_tooltip();
-        if self
-            .shell
-            .popup
-            .is_some_and(|p| p.dismissed_by(Dismiss::Press(id)))
-        {
+        if let Some(open) = self.shell.popup.filter(|p| p.dismissed_by(Dismiss::Press(id))) {
+            let next = open.parent == id
+                && self.shell.ui(id).is_some_and(|ui| {
+                    ui.menu_bar && ui.hit(x, y).is_some_and(|on| on != open.anchor)
+                });
             self.close_popup();
-            return;
+            if !next {
+                return;
+            }
         }
         let button = match button {
             BTN_LEFT => PointerButton::Primary,
@@ -3838,8 +3922,8 @@ impl PopupHandler for App {
         popup: &Popup,
         configure: PopupConfigure,
     ) {
-        // ponytail: the popup keeps its widgets' size and the place the compositor gave it; a
-        // menu whose items change while it is open would need a reposition.
+        // The popup keeps its widgets' size: the place is the compositor's, at its opening and
+        // after each `Shell::refill`.
         let Some(id) = self.shell.find(popup.wl_surface()).map(|surface| surface.id) else {
             return;
         };
@@ -4107,10 +4191,12 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => self.point_tooltip(None),
                 _ => {}
             }
-            // A parent a dialog blocks takes nothing but the pointer leaving it.
+            // A parent a dialog blocks takes nothing but the pointer leaving it, nor does a menu
+            // that waits for its place, whose new widgets are not the ones shown yet.
             let leaving = matches!(event.kind, PointerEventKind::Leave { .. });
-            let open = self.shell.find(&event.surface).map(|s| s.id);
-            let blocked = !leaving && open.is_some_and(|id| self.shell.dialogs.blocked(id));
+            let open = self.shell.find(&event.surface).map(|s| (s.id, s.configured));
+            let blocked = !leaving
+                && open.is_some_and(|(id, placed)| !placed || self.shell.dialogs.blocked(id));
             if let Some(surface) = self.shell.find(&event.surface).filter(|_| !blocked) {
                 let id = surface.id;
                 let at = (event.position.0 as f32, event.position.1 as f32);
@@ -6806,7 +6892,7 @@ mod tests {
     /// with no focus on the bar, as at the captures' opening, or a click's quiet focus on the
     /// button. A ring a key showed, on the button or on another control, stays shown; an anchor
     /// that takes no focus, as the bar's line, leaves another control's quiet focus quiet
-    /// (AX8, #2128).
+    /// (AX8, #2128). The same whether the menu keeps its popup (#2169) or opens anew.
     #[test]
     fn a_reopened_popup_keeps_its_buttons_ring_hidden() -> Result<(), Error> {
         #[derive(Clone, Copy, Debug)]
@@ -6817,15 +6903,16 @@ mod tests {
             KeyedOther,
             LineAfterClickedOther,
         }
-        for case in [
+        let cases = [
             Case::NoFocus,
             Case::ClickedButton,
             Case::KeyedButton,
             Case::KeyedOther,
             Case::LineAfterClickedOther,
-        ] {
+        ];
+        for (case, kept) in cases.into_iter().flat_map(|case| [(case, false), (case, true)]) {
             let (client, server) = UnixStream::pair()?;
-            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 1)];
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3)];
             let thread = compositor(server, offered);
             let conn = Connection::from_socket(client)?;
             let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
@@ -6873,18 +6960,202 @@ mod tests {
                 menu.add(list, Kind::MenuItem("Lock".into()));
                 menu
             };
-            app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
-            app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            let first = app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            app.shell.popup.as_mut().ok_or("the menu")?.grabs = kept;
+            app.shell.get_mut(first).ok_or("the menu")?.drawn = true;
+            let second = app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
+            assert_eq!(first == second, kept, "{case:?}: the popup after the reopen");
             let ui = app.shell.ui(id).ok_or("the bar's surface")?;
-            assert_eq!(ui.focus(), Some(focus), "{case:?}: the focus after the reopen");
+            assert_eq!(ui.focus(), Some(focus), "{case:?}, {kept}: the focus after the reopen");
             let shown = ui.quiet_focus != Some(focus);
-            assert_eq!(shown, ringed, "{case:?}: the ring after the reopen");
+            assert_eq!(shown, ringed, "{case:?}, {kept}: the ring after the reopen");
+            assert_eq!(ui.is_expanded(button), anchor == button, "{case:?}, {kept}: expanded");
             queue.roundtrip(&mut app)?;
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
             drop(conn);
             thread.join().map_err(|_| "the compositor's thread panicked")??;
         }
+        Ok(())
+    }
+
+    /// #2169: a menu a press opened keeps its popup, and so its grab, each time another replaces
+    /// it once the press is over: the popup is asked to move, not destroyed, and waits for its
+    /// place. One opened with no press opens anew, and so does any not drawn yet, or where the
+    /// compositor cannot move a popup (xdg_wm_base before version 3).
+    #[test]
+    fn a_replaced_menu_keeps_the_grab_of_the_press_that_opened_it() -> Result<(), Error> {
+        const OLD: &[(&str, u32)] =
+            &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 2), ("wl_seat", 1)];
+        const NEW: &[(&str, u32)] =
+            &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3), ("wl_seat", 1)];
+        // The requests on the first popup: destroy 0, grab 1, reposition 2.
+        for (offered, pressed, drawn, asked) in [
+            (NEW, true, true, &[1, 2, 2, 0][..]),
+            (NEW, true, false, &[1, 0]),
+            (NEW, false, true, &[0]),
+            (OLD, true, true, &[1, 0]),
+        ] {
+            let kept = asked.contains(&2);
+            let (client, server) = UnixStream::pair()?;
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let mut app = new_app(
+                Box::new(Idle),
+                &conn,
+                &globals,
+                &qh,
+                event_loop.handle(),
+                false,
+                actions,
+            )?;
+            queue.roundtrip(&mut app)?;
+            assert!(app.shell.seat.is_some(), "the seat a grab names");
+            let mut bar = Ui::new("Bar", Theme::default(), false);
+            let button = bar.add(Ui::ROOT, Kind::Button("Accessibility".into()));
+            bar.set_has_popup(button, true);
+            let id = app.shell.open_window(bar, "bar")?;
+            let menu = |title: &str| {
+                let mut menu = Ui::new(title, Theme::default(), false);
+                let list = menu.add(Ui::ROOT, Kind::Menu);
+                menu.add(list, Kind::MenuItem("High contrast".into()));
+                menu
+            };
+            if pressed {
+                app.shell.grab.pressed(7);
+            }
+            let first = app.shell.open_popup(id, button, menu("first"), Side::Bottom)?;
+            app.shell.grab.released();
+            let menu_surface = app.shell.get_mut(first).ok_or("the menu")?;
+            (menu_surface.configured, menu_surface.drawn) = (drawn, drawn);
+            let Shown::Popup(popup) = &menu_surface.shown else {
+                return Err("the menu is a popup".into());
+            };
+            let popup = popup.xdg_popup().id().protocol_id();
+            for title in ["second", "third"] {
+                let next = app.shell.open_popup(id, button, menu(title), Side::Bottom)?;
+                assert_eq!(next == first, kept, "{offered:?}, {pressed}, {drawn}: {title}");
+                let open = app.shell.get_mut(next).ok_or("the menu")?;
+                assert_eq!(open.ui.title, title);
+                assert!(!open.configured, "{title} waits for its place");
+            }
+            assert_eq!(app.shell.surfaces.len(), 2, "the window and one menu");
+            app.shell.close_popup();
+            assert_eq!(app.shell.surfaces.len(), 1, "the menu closes");
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            let requests = thread.join().map_err(|_| "the compositor's thread panicked")??;
+            let on_popup = requests.iter().filter(|(object, ..)| *object == popup);
+            let on_popup: Vec<u16> = on_popup.map(|(_, opcode, _)| *opcode).collect();
+            assert_eq!(on_popup, asked, "{offered:?}, {pressed}, {drawn}");
+        }
+        Ok(())
+    }
+
+    /// With a menu open on a menu bar, a press on another control closes it and clicks that
+    /// control; on the menu's own button, beside the controls, or on any other surface, it only
+    /// closes it.
+    #[test]
+    fn a_press_on_a_menu_bar_goes_from_one_menu_to_the_next() -> Result<(), Error> {
+        for (menu_bar, on, clicks) in [
+            (true, Some("Sound"), true),
+            (true, Some("Power"), false),
+            (true, None, false),
+            (false, Some("Sound"), false),
+        ] {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let handle = event_loop.handle();
+            let mut app = new_app(Box::new(Idle), &conn, &globals, &qh, handle, false, actions)?;
+            let mut bar = Ui::new("Bar", Theme::default(), false);
+            bar.menu_bar = menu_bar;
+            let power = bar.add(Ui::ROOT, Kind::Button("Power".into()));
+            let sound = bar.add(Ui::ROOT, Kind::Button("Sound".into()));
+            bar.layout();
+            let rect = match on {
+                Some("Power") => bar.widget(power).rect,
+                Some(_) => bar.widget(sound).rect,
+                None => Rect { x: -9.0, y: -9.0, w: 0.0, h: 0.0 },
+            };
+            let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            let id = app.shell.open_window(bar, "bar")?;
+            let mut menu = Ui::new("Power", Theme::default(), false);
+            let list = menu.add(Ui::ROOT, Kind::Menu);
+            menu.add(list, Kind::MenuItem("Lock".into()));
+            app.shell.open_popup(id, power, menu, Side::Bottom)?;
+            app.pointer_pressed(id, at, BTN_LEFT, 7);
+            assert!(app.shell.popup.is_none(), "{menu_bar}, {on:?}: the menu closes");
+            let ui = app.shell.ui_mut(id).ok_or("the bar")?;
+            let clicked = ui.pointer_release(at.0, at.1, PointerButton::Primary);
+            let expected = clicks.then_some(Event::Clicked(sound));
+            assert_eq!(clicked, expected, "{menu_bar}, {on:?}");
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
+        }
+        Ok(())
+    }
+
+    /// #2174: a surface hidden at 1x1 that a layer change stretches over its output waits for the
+    /// length the compositor gives it: drawn at once, its widgets would show for a frame at
+    /// their own size in the output's corner. A later change that keeps it stretched, as of the
+    /// keyboard's mode, waits for nothing: no configure answers it.
+    #[test]
+    fn a_layer_surface_newly_stretched_waits_for_its_length() -> Result<(), Error> {
+        const OFFERED: &[(&str, u32)] =
+            &[("wl_compositor", 4), ("wl_shm", 1), ("zwlr_layer_shell_v1", 4)];
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor(server, OFFERED);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let handle = event_loop.handle();
+        let mut app = new_app(Box::new(Idle), &conn, &globals, &qh, handle, false, actions)?;
+        queue.roundtrip(&mut app)?;
+        let hidden = || LayerOptions::new(Layer::Background);
+        let shown = LayerOptions {
+            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            ..LayerOptions::new(Layer::Overlay)
+        };
+        let ui = Ui::new("Panel", Theme::default(), false);
+        let id = app.shell.open_layer(ui, hidden(), None)?;
+        app.shell.get_mut(id).ok_or("the panel")?.configured = true;
+
+        app.shell.set_layer(id, &shown)?;
+        app.changed(id, None);
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(!panel.configured && !panel.drawn, "drawn before its length came");
+
+        panel.configured = true;
+        app.changed(id, None);
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(panel.drawn, "not drawn once its length has come");
+        app.shell.set_layer(id, &shown)?;
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(panel.configured, "waits for a configure that does not come");
+        app.shell.set_layer(id, &hidden())?;
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(panel.configured, "a surface no longer stretched has its own size");
+
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 

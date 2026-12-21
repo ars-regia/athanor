@@ -77,7 +77,7 @@
 #   rig.sh toolkit-space    athanor-sal activates at Space's release, once while held, from wtype's keyboard, read on the accessibility bus (#1578; run build-toolkit first)
 #   rig.sh toolkit-foreign  athanor-sal's xdg-foreign under athanor-sulphur: a window's handle exported, a dialog of another client on it takes the keyboard as its child where one on an unknown handle does not, stays open when the parent closes, and a handle of 257 bytes is refused (SL9; run build-compositor and build-toolkit first)
 #   rig.sh toolkit-a11y     athanor-sal's root roles, radios, announcements and a surface out of the AT-SPI tree, read on the accessibility bus (Sal's S2; run build-toolkit first)
-#   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation (run build-toolkit first)
+#   rig.sh toolkit-popup    athanor-sal's tooltip and menu popups of a layer surface under headless sway: placement, grab, dismissal, keys and activation; under athanor-sulphur, the grab of a menu whose items change (run build-compositor and build-toolkit first)
 #   rig.sh toolkit-window   athanor-sal's windows opened and closed at run time under headless sway, and a run that outlives its last window; by default a window's close ends the run; an open window raised with an xdg-activation token; Settings' window closed and opened again in its process (SL1, SL2; run build-toolkit first)
 #   rig.sh launcher-e2e     athanor-launcher in seven scenes, confined: READY, calculator, toggle, show time, memory, frozen provider, hostile names, no localsearch, accessible tree, a command and a refused one;
 #                           RIG_COMPOSITOR=athanor runs them under athanor-sulphur, the launcher as its unit (run build-compositor first)
@@ -2608,11 +2608,21 @@ toolkit-a11y)
                  && exec /out/bin/athanor-sal-a11y"
     ;;
 toolkit-popup)
+    require athanor-sulphur build-compositor
     # The dock plan, task 4: a menu and a tooltip in xdg-popups of a layer surface, under sway's
     # headless backend with a virtual pointer and wtype's keyboard.
     require athanor-sal-popup build-toolkit
     require athanor-sal-pointer build-toolkit
     in_rig "$(rig_image)" env XDG_RUNTIME_DIR=/run/user/1000 python3 /repo/forge/test/shell/toolkit_popup_check.py
+    # #2169: a menu whose items change keeps the grab of the click that opened it, under
+    # athanor-sulphur nested in sway, whose virtual pointer it reads as a mouse, beside a
+    # window of another client (toolkit_popup_grab_check.py).
+    RIG_COMPOSITOR=athanor in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=4 RIG_NESTED=1 \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/toolkit_popup_grab_check.py" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-popup-grab -- \
+        bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
+                 && { WAYLAND_DEBUG=client python3 /repo/forge/test/shell/cc_window.py 1 2> /out/toolkit-popup-grab-window.log & } \
+                 && WAYLAND_DEBUG=1 exec /out/bin/athanor-sal-popup"
     ;;
 chooser-e2e)
     # The bar and the dock as in a session, the chooser beside them; the check presses a
