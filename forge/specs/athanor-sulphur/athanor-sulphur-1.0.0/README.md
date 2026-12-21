@@ -444,8 +444,8 @@ client.
 interfaces each uses (`doc_session.md`, SN12); the test
 `every_shipped_shell_client_on_the_upper_layers_or_privileged_globals_has_its_line` fails when
 a crate under `forge/specs` draws on the top or overlay layer, or connects to the compositor's
-globals, without a line. The greeter is outside the list while it runs on cosmic-comp. The
-fixture grants its clients every privileged global but the output manager as the bar, and the
+globals, without a line. The greeter is outside the list: the greeter's
+mode grants it the top layers (`src/greeter_mode.rs`). The fixture grants its clients every privileged global but the output manager as the bar, and the
 output manager to its control center (`FIXTURE_ALLOW_LIST`). No client is granted `ext_session_lock_manager_v1` there: no locker
 can lock the session until one is added.
 

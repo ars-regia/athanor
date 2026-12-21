@@ -11,7 +11,7 @@
 #
 #   volume  athanor-osd runs, and cosmic-settings-daemon, retired at doc_session_daemons.md SD22
 #           step 8, does not; athanor-sulphur calls athanor-osd's VolumeUp on
-#           XF86AudioRaiseVolume (doc_osd.md OD3), so,
+#           XF86AudioRaiseVolume (doc_osd.md OD3), so
 #           on a null sink made in the guest with pactl (the VM has no sound device) and set
 #           as the default at 40 %, three presses of the volume-up key raise the volume that
 #           `wpctl get-volume @DEFAULT_AUDIO_SINK@` reads and three of volume-down lower it
