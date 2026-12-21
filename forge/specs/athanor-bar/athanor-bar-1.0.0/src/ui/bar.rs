@@ -559,6 +559,8 @@ impl Bar {
                 .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
         });
         ui.carry_focus(current, kept);
+        // A rebuild put off while a popover was open runs at the press that closes it.
+        ui.carry_press(current);
         *current = ui;
         self.outs.insert(id, out);
     }

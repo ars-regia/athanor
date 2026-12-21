@@ -2618,6 +2618,17 @@ impl Ui {
         self.space_held = old.space_held.and(self.focus);
     }
 
+    /// Carries the primary button's press under way on `old`'s focus, which a press moves to its
+    /// control, to this rebuilt surface's focus, after [`Ui::carry_focus`]: the release clicks
+    /// the counterpart. For a surface drawn again in place, which the release still reaches.
+    pub fn carry_press(&mut self, old: &Ui) {
+        self.press = old
+            .press
+            .filter(|press| old.focus == Some(press.widget))
+            .zip(self.focus)
+            .map(|(press, widget)| Press { widget, ..press });
+    }
+
     /// Moves the focus to `to`. A field that loses it ends its input method's composition: the
     /// input method sends a preedit only for the focused field, so another would stay shown.
     fn move_focus(&mut self, to: Option<WidgetId>) {
@@ -4737,6 +4748,35 @@ mod tests {
         assert_eq!(space(&mut ui), None);
         assert!(ui.is_visible(menu) && !ui.is_visible(page));
         assert_eq!(ui.focus(), Some(item));
+    }
+
+    /// A bar drawn again between a press and its release clicks the control the press was on; a
+    /// press beside the controls stays none.
+    #[test]
+    fn a_rebuilt_surface_keeps_the_press_under_way() {
+        let build = |before: &[&str]| {
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            for name in before {
+                ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            }
+            let sound = ui.add(Ui::ROOT, Kind::Button("Sound".into()));
+            ui.layout();
+            (ui, sound)
+        };
+        for on_control in [true, false] {
+            let (mut old, sound) = build(&[]);
+            let r = old.widget(sound).rect;
+            let (x, y) = if on_control { (r.x + r.w / 2.0, r.y + r.h / 2.0) } else { (-9.0, -9.0) };
+            old.set_focus(Some(sound));
+            old.pointer_press(x, y, PointerButton::Primary);
+            let (mut new, rebuilt) = build(&["Clock"]);
+            new.carry_focus(&old, Some(rebuilt));
+            new.carry_press(&old);
+            let r = new.widget(rebuilt).rect;
+            let released =
+                new.pointer_release(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
+            assert_eq!(released, on_control.then_some(Event::Clicked(rebuilt)), "{on_control}");
+        }
     }
 
     #[test]
