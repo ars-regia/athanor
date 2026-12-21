@@ -5786,7 +5786,6 @@ SESSION_UNITS = {
     "xdg-desktop-portal-athanor.service": ("helper", True, "activated"),
     "athanor-desktop.service": ("step", False, "target"),
     "athanor-skel-sync.service": ("step", False, "target"),
-    "cosmic-settings-daemon.service": ("cosmic", True, "target"),
     # The own compositor (SN15): athanor-sulphur-session starts it and waits on it, and its
     # ExecStartPost= starts athanor-session.target, so it precedes the gate, which probes it.
     "athanor-sulphur.service": ("compositor", False, "script"),
@@ -5848,7 +5847,6 @@ SESSION_EXEMPT = {
     ("athanor-skel-sync.service", f"no PartOf=graphical-session.target {SN3_CITE}"):
         "SN13 step 1 does not list it",
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("athanor-control-center.service", ACTIVATED_INSTALL):
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
     ("athanor-settings.service", f"RestartSec=200ms, {SURFACE_WANTS} 0.1"):
@@ -6244,7 +6242,6 @@ FOREIGN_PROGRAMS = {
     ("athanor-launcher-rates.service", "mkdir"): "an ExecStartPre= that creates qalculate's directory",
     ("athanor-launcher-rates.service", "qalc"): "Qalculate's command line refreshes the currency rates and accepts no connection",
     ("athanor-skel-sync.service", "bash"): "a script that copies /etc/skel once and accepts no connection",
-    ("cosmic-settings-daemon.service", "cosmic-settings-daemon"): "upstream COSMIC's program; no code of this repository runs in it",
     ("athanor-settings.service", "mkdir"): "an ExecStartPre= that creates the wallpaper copies' directory of SE6",
 }
 # A library file whose exe read is the body of a function matched by name at each call site, so
@@ -7610,8 +7607,6 @@ CITATION_LINES_KEPT = {
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-session.target":
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-skel-sync.service":
-        "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-settings-daemon.service":
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-update/SOURCES/usr/lib/systemd/user/athanor-update-notify.service":
         "a systemd unit, whose settings have no symbol",

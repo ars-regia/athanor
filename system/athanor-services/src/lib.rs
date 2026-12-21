@@ -23,6 +23,8 @@ pub mod bluetooth;
 #[cfg(feature = "agents")]
 #[cfg(test)]
 mod fake_bluez;
+#[cfg(feature = "audio")]
+pub mod headset;
 #[cfg(feature = "logind")]
 pub mod logind;
 #[cfg(feature = "media")]

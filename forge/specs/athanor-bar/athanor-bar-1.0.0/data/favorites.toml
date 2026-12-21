@@ -5,5 +5,5 @@ favorites = [
   "org.gnome.Nautilus.desktop",
   "org.gnome.Ptyxis.desktop",
   "org.gnome.TextEditor.desktop",
-  "com.system76.CosmicSettings.desktop",
+  "os.athanor.Settings.desktop",
 ]

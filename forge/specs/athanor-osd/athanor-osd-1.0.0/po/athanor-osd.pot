@@ -52,7 +52,7 @@ msgstr ""
 msgid "Restart to Firmware Setup"
 msgstr ""
 
-#: src/dialog.rs:189 src/pairing.rs:58
+#: src/dialog.rs:189 src/headset.rs:33 src/pairing.rs:59
 msgid "Cancel"
 msgstr ""
 
@@ -74,6 +74,22 @@ msgstr ""
 #: src/dialog.rs:203
 #, rust-format
 msgid "{who}: {why}"
+msgstr ""
+
+#: src/headset.rs:30
+msgid "What did you plug in?"
+msgstr ""
+
+#: src/headset.rs:31
+msgid "Headphones"
+msgstr ""
+
+#: src/headset.rs:32
+msgid "Headset with microphone"
+msgstr ""
+
+#: src/headset.rs:34
+msgid "Apply"
 msgstr ""
 
 #: src/identify.rs:41
@@ -170,47 +186,47 @@ msgstr ""
 msgid "Airplane mode off"
 msgstr ""
 
-#: src/pairing.rs:32 src/pairing.rs:34
+#: src/pairing.rs:33 src/pairing.rs:35
 #, rust-format
 msgid "Pair with {device}?"
 msgstr ""
 
-#: src/pairing.rs:36
+#: src/pairing.rs:37
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr ""
 
-#: src/pairing.rs:43
+#: src/pairing.rs:44
 #, rust-format
 msgid "Pairing with {device}"
 msgstr ""
 
-#: src/pairing.rs:45
+#: src/pairing.rs:46
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr ""
 
-#: src/pairing.rs:57
+#: src/pairing.rs:58
 msgid "Pair"
 msgstr ""
 
-#: src/surface.rs:534
+#: src/surface.rs:626
 msgid "Volume"
 msgstr ""
 
-#: src/surface.rs:535
+#: src/surface.rs:627
 msgid "Microphone"
 msgstr ""
 
-#: src/surface.rs:536
+#: src/surface.rs:628
 msgid "Brightness"
 msgstr ""
 
-#: src/surface.rs:537
+#: src/surface.rs:629
 msgid "Keyboard brightness"
 msgstr ""
 
-#: src/surface.rs:1161
+#: src/surface.rs:1342
 #, rust-format
 msgid "Display {number}"
 msgstr ""

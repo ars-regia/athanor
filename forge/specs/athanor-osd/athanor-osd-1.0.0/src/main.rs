@@ -7,7 +7,9 @@
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
 //! (OD18). It numbers the outputs on `IdentifyOutputs` and when the set of enabled outputs
-//! changes (OD19), and shows the display mode those outputs settle into (OD14). While the bar
+//! changes (OD19), asks what was plugged into a combo jack when athanor-sessiond calls
+//! `ConfirmHeadset` and hands the answer to the audio model (OD19), and shows the display mode
+//! those outputs settle into (OD14). While the bar
 //! does not run it draws the pairing prompts athanor-sessiond asks of it (OD20, [`pairing`]). Started as `cosmic-osd`, the link its package installs at OD17's retirement
 //! step, it is a one-shot client of its own interface instead (OD3, [`link`]). It holds logind's
 //! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
@@ -127,6 +129,13 @@ fn main() -> ExitCode {
     let (answers, answer_rx) = mpsc::channel::<Answer>(ANSWERS);
     let (pairing_answers, pairing_answer_rx) = mpsc::channel(PAIRING_ANSWERS);
     let pairing_views = views.clone();
+    // Here, so the headset dialog's surface sends its answer to the model itself (OD19).
+    let identity = ClientIdentity {
+        name: "athanor-osd",
+        id: "os.athanor.Osd",
+    };
+    let (state, commands) = audio::spawn(runtime.handle(), identity);
+    let headset_commands = commands.clone();
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();
         // Beside the keys: a slow athanor-sessiond or systemd delays no key.
@@ -135,11 +144,6 @@ fn main() -> ExitCode {
             pairing_answer_rx,
             pairing_views,
         ));
-        let identity = ClientIdentity {
-            name: "athanor-osd",
-            id: "os.athanor.Osd",
-        };
-        let (state, commands) = audio::spawn(&handle, identity);
         // The model registers no secret agent: Wi-Fi passwords are athanor-polkit-agent's (LP12).
         let (network, network_commands) = network::spawn(&handle, Buses::new(handle.clone()));
         let (media, media_commands) = media::spawn(&handle, Buses::new(handle.clone()));
@@ -153,8 +157,9 @@ fn main() -> ExitCode {
         handle.spawn(hold_power_key(Buses::new(handle.clone())));
         let (keys, key_rx) = mpsc::channel(bus::KEYS);
         let (asks, ask_rx) = mpsc::channel(bus::ASKS);
+        let (headsets, headset_rx) = mpsc::channel(bus::ASKS);
         // Held for the life of the service: dropping them releases the name.
-        let _connections = match bus::serve(keys, asks).await {
+        let _connections = match bus::serve(keys, asks, headsets).await {
             Ok(connections) => connections,
             Err(error) => {
                 let error = format!("cannot serve {} on the session bus: {error}", bus::NAME);
@@ -181,7 +186,7 @@ fn main() -> ExitCode {
         };
         drive(
             Core::new(AMPLIFY),
-            (key_rx, ask_rx),
+            (key_rx, ask_rx, headset_rx),
             from_surface,
             models,
             session,
@@ -225,7 +230,14 @@ fn main() -> ExitCode {
     // The thread's appearance watch, made before any surface calls `appearance::watch`.
     let watch = Watch::new();
     let result = driver::run_with_both(
-        Osd::new(inputs, client, compositor, answers, pairing_answers),
+        Osd::new(
+            inputs,
+            client,
+            compositor,
+            answers,
+            pairing_answers,
+            headset_commands,
+        ),
         glib,
         watch,
     );
@@ -373,7 +385,11 @@ async fn hold_power_key(buses: Buses) {
 /// without the media model.
 async fn drive(
     mut core: Core,
-    (mut keys, mut asks): (mpsc::Receiver<Key>, mpsc::Receiver<bus::Asked>),
+    (mut keys, mut asks, mut headsets): (
+        mpsc::Receiver<Key>,
+        mpsc::Receiver<bus::Asked>,
+        mpsc::Receiver<bus::Headset>,
+    ),
     from_surface: FromSurface,
     models: Models,
     mut session: Session,
@@ -434,6 +450,23 @@ async fn drive(
                 }
                 None => {
                     tracing::error!("the bus stopped; the overlay opens no more dialogs");
+                    return;
+                }
+            },
+            asked = headsets.recv() => match asked {
+                Some((card, reply)) => {
+                    // The caller hears Ok once the question goes to the surfaces, unlocked; the
+                    // surface still drops it while another dialog is open (`show_headset`).
+                    let opened = session.headset(card).await;
+                    let answer = opened.as_ref().map(|_| ()).map_err(Clone::clone);
+                    to_surfaces = opened.ok();
+                    if reply.send(answer).is_err() {
+                        tracing::info!(card, "the headset dialog's caller left before its answer");
+                    }
+                    Vec::new()
+                }
+                None => {
+                    tracing::error!("the bus stopped; the overlay opens no more headset dialogs");
                     return;
                 }
             },

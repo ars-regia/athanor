@@ -5,8 +5,9 @@
 //! It shows a level (OD9) or a state, an icon and a short label; the compositor client's
 //! layout and touchpad events go from here to the keys' core (OD6). The same surface draws the
 //! end-of-session dialogs (OD18): centred on the overlay layer, with the keyboard while open,
-//! Cancel focused; its answers go to the core. Each output also gets a surface of its own for
-//! its number (OD19), opened hidden and kept like the overlay's.
+//! Cancel focused; its answers go to the core. It draws the headset dialog (OD19) the same way,
+//! and hands its answer to the audio model itself. Each output also gets a surface of its own
+//! for its number (OD19), opened hidden and kept like the overlay's.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -14,6 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use athanor_osd::dialog::{Answer, DialogView};
+use athanor_osd::headset::{HeadsetDialog, HeadsetView, Reply};
 use athanor_osd::i18n::{self, tr, tr_with};
 use athanor_osd::identify::{Change, Identify, Modes};
 use athanor_osd::logic::{Compositor, Level, Notice, Source, View, CEILING};
@@ -23,10 +25,12 @@ use athanor_sal::{
     Application, Curve, Event, IconTheme, Image, Key, KeyModifiers, Kind, LayerOptions, Motion,
     Pose, Rgba, RootRole, Shell, SurfaceId, TextStyle, Theme, Ui, WidgetId,
 };
+use athanor_services::audio::AudioCommand;
+use athanor_services::headset::Choice;
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
 use athanor_sulphur_client::{Client, Event as CompositorEvent};
-use tokio::sync::mpsc::{error::TrySendError, Sender};
+use tokio::sync::mpsc::{error::TrySendError, Sender, UnboundedSender};
 
 /// The layer shell's namespace of every overlay surface.
 const NAMESPACE: &str = "athanor-osd";
@@ -65,6 +69,16 @@ pub enum Input {
     Identify(bool),
     /// Open athanor-sessiond's pairing prompt, or close it (`None`), OD20.
     Pairing(Option<PairingView>),
+    /// Ask what was plugged into this card's combo jack (OD19).
+    Headset(u32),
+}
+
+/// The headset dialog's widgets (OD19).
+struct Choices {
+    headphones: WidgetId,
+    headset: WidgetId,
+    cancel: WidgetId,
+    apply: WidgetId,
 }
 
 /// The dialog's buttons.
@@ -152,6 +166,11 @@ pub struct Osd {
     pairing_answers: Sender<(u32, bool)>,
     /// The pairing prompt on screen, on that surface (OD20).
     pairing: Option<(SurfaceId, Prompt)>,
+    /// The headset dialog (OD19), its surface and widgets while it is on screen, and the audio
+    /// model its answer goes to.
+    headset: HeadsetDialog,
+    headset_ui: Option<(SurfaceId, Choices)>,
+    audio: UnboundedSender<AudioCommand>,
     /// Monitor identification (OD19), and each output's number surface by output name.
     identify: Identify,
     numbers: HashMap<String, SurfaceId>,
@@ -174,6 +193,7 @@ impl Osd {
         compositor: Sender<Compositor>,
         answers: Sender<Answer>,
         pairing_answers: Sender<(u32, bool)>,
+        audio: UnboundedSender<AudioCommand>,
     ) -> Osd {
         let appearance = Appearance::read();
         if let Some(client) = &client {
@@ -243,6 +263,9 @@ impl Osd {
             dialog: None,
             pairing_answers,
             pairing: None,
+            headset: HeadsetDialog::default(),
+            headset_ui: None,
+            audio,
             identify: Identify::default(),
             numbers: HashMap::new(),
             refused: HashSet::new(),
@@ -447,6 +470,75 @@ impl Osd {
                 tracing::error!("the keys' core stopped; the answer is lost");
             }
         }
+    }
+
+    /// Opens the headset dialog for `card` on the output of the active workspace, or replaces
+    /// the open one (OD19). An end-of-session dialog or a pairing prompt keeps the surface: the
+    /// call is dropped with one journal line, and the server's own choice stands.
+    fn show_headset(&mut self, shell: &mut Shell, card: u32) {
+        if self.dialog.is_some() || self.pairing.is_some() {
+            tracing::info!(card, "another dialog is open; ConfirmHeadset is dropped");
+            return;
+        }
+        let target = match &self.headset_ui {
+            Some((surface, _)) => *surface,
+            None => {
+                let Some(target) = self.target(shell) else {
+                    return;
+                };
+                self.hide_now(shell, target);
+                target
+            }
+        };
+        let view = HeadsetView::new();
+        let (mut ui, choices) = headset_ui(&self.appearance, &view);
+        ui.set_focus(Some(choices.headphones));
+        ui.announce(&view.question, athanor_sal::Priority::Polite);
+        if let Some(slot) = shell.ui_mut(target) {
+            *slot = ui;
+        }
+        for result in [
+            shell.set_layer(target, &dialog_options()),
+            shell.set_accessible(target, true),
+        ] {
+            if let Err(error) = result {
+                tracing::error!(%error, "the headset dialog cannot show");
+            }
+        }
+        self.headset_ui = Some((target, choices));
+        self.headset.ask(card, Instant::now());
+        self.headset_input(Instant::now());
+    }
+
+    /// A key or a click on the headset dialog: its 60 s start again, and the loop turns when
+    /// they end.
+    fn headset_input(&mut self, now: Instant) {
+        self.headset.input(now);
+        glib::timeout_add_local_once(athanor_osd::headset::IDLE, || {});
+    }
+
+    /// Closes the headset dialog with `reply`: Apply hands the choice to the audio model.
+    fn answer_headset(&mut self, shell: &mut Shell, reply: Reply) {
+        if let Some(command) = self.headset.answer(reply) {
+            tracing::info!(?command, "the headset choice goes to the audio model");
+            if self.audio.send(command).is_err() {
+                tracing::error!("the audio model stopped; the headset choice is lost");
+            }
+        }
+        if let Some((surface, _)) = self.headset_ui.take() {
+            self.hide_now(shell, surface);
+        }
+    }
+
+    /// The choice the headset dialog's radio group holds.
+    fn headset_choice(&self, shell: &Shell) -> Option<Choice> {
+        let (surface, choices) = self.headset_ui.as_ref()?;
+        let ui = shell.ui(*surface)?;
+        Some(if ui.is_active(choices.headset) {
+            Choice::Headset
+        } else {
+            Choice::Headphones
+        })
     }
 
     /// Opens athanor-sessiond's pairing prompt on the output of the active workspace (OD20).
@@ -860,7 +952,21 @@ impl Application for Osd {
         }
     }
 
-    fn event(&mut self, _shell: &mut Shell, surface: SurfaceId, event: Event) {
+    fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+            let (apply, cancel) = (choices.apply, choices.cancel);
+            self.headset_input(Instant::now());
+            match event {
+                Event::Clicked(id) if id == apply => {
+                    if let Some(choice) = self.headset_choice(shell) {
+                        self.answer_headset(shell, Reply::Apply(choice));
+                    }
+                }
+                Event::Clicked(id) if id == cancel => self.answer_headset(shell, Reply::Cancel),
+                _ => {}
+            }
+            return;
+        }
         if let Some((_, prompt)) = self.pairing.as_ref().filter(|(open, _)| *open == surface) {
             if let Event::Clicked(id) = event {
                 if id == prompt.cancel || Some(id) == prompt.confirm {
@@ -885,14 +991,33 @@ impl Application for Osd {
     }
 
     /// Escape closes the dialog without a call (OD18, S5), and answers the pairing prompt no
-    /// once the person gave it the keyboard (OD20).
+    /// once the person gave it the keyboard (OD20). On the headset dialog Escape closes it
+    /// without a call, and Enter on a choice applies the chosen one (OD19).
     fn key(
         &mut self,
-        _shell: &mut Shell,
+        shell: &mut Shell,
         surface: SurfaceId,
         pressed: &Key,
         _modifiers: KeyModifiers,
     ) -> bool {
+        if let Some((_, choices)) = self.headset_ui.as_ref().filter(|(open, _)| *open == surface) {
+            let radios = [choices.headphones, choices.headset];
+            let on_choice = shell
+                .ui(surface)
+                .and_then(Ui::focus)
+                .is_some_and(|focus| radios.contains(&focus));
+            self.headset_input(Instant::now());
+            match pressed {
+                Key::Escape => self.answer_headset(shell, Reply::Cancel),
+                Key::Enter if on_choice => {
+                    if let Some(choice) = self.headset_choice(shell) {
+                        self.answer_headset(shell, Reply::Apply(choice));
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
         let pairing = self.pairing.as_ref().filter(|(open, _)| *open == surface);
         if let (Key::Escape, Some((_, prompt))) = (pressed, pairing) {
             self.answer_pairing(prompt.id, false);
@@ -919,9 +1044,27 @@ impl Application for Osd {
         for input in inputs {
             match input {
                 Input::Identify(call) => calls.push(call),
-                // The dialog and the pairing prompt have the surface of their output, and the
+                // The dialogs and the pairing prompt have the surface of their output, and the
                 // person's attention.
-                Input::View(_) if self.dialog.is_some() || self.pairing.is_some() => {}
+                Input::View(_)
+                    if self.dialog.is_some()
+                        || self.pairing.is_some()
+                        || self.headset_ui.is_some() => {}
+                Input::Headset(card) => self.show_headset(shell, card),
+                // The end-of-session dialog and the pairing prompt take the surface: the headset
+                // dialog closes without a call.
+                Input::Dialog(Some(_), _) | Input::Pairing(Some(_))
+                    if self.headset_ui.is_some() =>
+                {
+                    self.answer_headset(shell, Reply::Cancel);
+                    match input {
+                        Input::Dialog(Some(view), announce) => {
+                            self.show_dialog(shell, &view, announce)
+                        }
+                        Input::Pairing(Some(view)) => self.show_pairing(shell, &view),
+                        _ => {}
+                    }
+                }
                 Input::Dialog(Some(view), announce) => {
                     // The end-of-session dialog takes the surface: the prompt is answered no.
                     if let Some((surface, prompt)) = self.pairing.take() {
@@ -946,6 +1089,10 @@ impl Application for Osd {
                 Input::Appearance(appearance) => self.appearance(shell, appearance),
                 Input::Active(output) => self.active = Some(output),
             }
+        }
+        if self.headset.expire(Instant::now()) {
+            tracing::info!("the headset dialog had no answer for 60 s; nothing is applied");
+            self.answer_headset(shell, Reply::Cancel);
         }
         self.identify_turn(shell, calls);
         self.draw_step(shell);
@@ -977,6 +1124,10 @@ impl Application for Osd {
         if let Some((_, prompt)) = self.pairing.take_if(|(open, _)| *open == surface) {
             // Its output left: the prompt is answered no, so nothing pairs unseen.
             self.answer_pairing(prompt.id, false);
+        }
+        if self.headset_ui.take_if(|(open, _)| *open == surface).is_some() {
+            // Its output left: nothing is applied unseen.
+            self.headset.answer(Reply::Cancel);
         }
     }
 }
@@ -1126,6 +1277,36 @@ fn dialog_ui(appearance: &Appearance, view: &DialogView) -> (Ui, Buttons) {
             cancel,
             confirm,
             firmware,
+        },
+    )
+}
+
+/// The headset dialog's widgets (OD19): the question, the two choices of one radio group,
+/// Headphones chosen, then Cancel and Apply. An `alert-dialog` named by its question, drawn as
+/// the dialogs of OD18.
+fn headset_ui(appearance: &Appearance, view: &HeadsetView) -> (Ui, Choices) {
+    let mut theme = theme(appearance);
+    theme.island_padding = DIALOG_PADDING;
+    let mut ui = Ui::new("", theme, i18n::is_rtl());
+    ui.root_role = RootRole::AlertDialog;
+    ui.title = view.question.clone();
+    let island = ui.island(Ui::ROOT, true, [0.0; 4]);
+    ui.set_min_width(island, WIDTH);
+    ui.add(island, Kind::Label(view.question.clone()));
+    let group = ui.add(island, Kind::Column);
+    let headphones = ui.radio(group, &view.headphones, true);
+    let headset = ui.radio(group, &view.headset, false);
+    let row = ui.add(island, Kind::Row);
+    let cancel = ui.add(row, Kind::Button(view.cancel.clone()));
+    let apply = ui.add(row, Kind::Button(view.apply.clone()));
+    ui.layout();
+    (
+        ui,
+        Choices {
+            headphones,
+            headset,
+            cancel,
+            apply,
         },
     )
 }
@@ -1293,7 +1474,9 @@ mod tests {
         let (core, _events) = tokio::sync::mpsc::channel(1);
         let (answers, _answered) = tokio::sync::mpsc::channel(1);
         let (paired, _pairing) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers, paired);
+        let (audio, _commands) = tokio::sync::mpsc::unbounded_channel();
+        let inputs = Rc::new(RefCell::new(Vec::new()));
+        let mut osd = Osd::new(inputs, None, core, answers, paired, audio);
         let notice = Notice {
             topic: Topic::Airplane,
             icon: AIRPLANE_ICON,
@@ -1327,6 +1510,23 @@ mod tests {
         assert_eq!(ui.title, "Restart now?");
         assert!(open.firmware.is_some());
         assert_ne!(open.cancel, open.confirm);
+        assert!(ui.size().0 >= WIDTH);
+    }
+
+    #[test]
+    fn the_headset_dialog_is_an_alert_dialog_with_headphones_chosen_in_one_radio_group() {
+        let view = HeadsetView::new();
+        let (mut ui, choices) = headset_ui(&Appearance::default(), &view);
+        assert_eq!(ui.root_role, RootRole::AlertDialog);
+        assert_eq!(ui.title, "What did you plug in?");
+        assert!(ui.is_active(choices.headphones));
+        assert!(!ui.is_active(choices.headset));
+        ui.set_focus(Some(choices.headphones));
+        ui.key(Key::Down);
+        assert!(
+            ui.is_active(choices.headset) && !ui.is_active(choices.headphones),
+            "one radio group: the arrows move the choice"
+        );
         assert!(ui.size().0 >= WIDTH);
     }
 
@@ -1368,7 +1568,9 @@ mod tests {
         let (core, _events) = tokio::sync::mpsc::channel(1);
         let (answers, _answered) = tokio::sync::mpsc::channel(1);
         let (paired, _pairing) = tokio::sync::mpsc::channel(1);
-        let mut osd = Osd::new(Rc::new(RefCell::new(Vec::new())), None, core, answers, paired);
+        let (audio, _commands) = tokio::sync::mpsc::unbounded_channel();
+        let inputs = Rc::new(RefCell::new(Vec::new()));
+        let mut osd = Osd::new(inputs, None, core, answers, paired, audio);
         osd.appearance = Appearance {
             font_size: 22.0,
             ..Appearance::default()

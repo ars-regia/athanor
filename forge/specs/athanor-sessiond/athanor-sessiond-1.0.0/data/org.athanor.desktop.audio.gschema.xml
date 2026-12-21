@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Mono audio (doc_accessibility.md, AX19; doc_session_daemons.md, SD15). athanor-sessiond owns
+  the schema, reads the key and applies it; Settings' Accessibility page writes it.
+-->
+<schemalist>
+  <schema id="org.athanor.desktop.audio" path="/org/athanor/desktop/audio/">
+    <key name="mono" type="b">
+      <default>false</default>
+      <summary>Mono audio</summary>
+      <description>Whether every sound is mixed down to one channel, played the same on the left and on the right.</description>
+    </key>
+  </schema>
+</schemalist>

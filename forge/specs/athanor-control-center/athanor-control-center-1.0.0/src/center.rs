@@ -26,8 +26,9 @@ use crate::panel::{Action, Panel, WIDTH};
 
 /// The layer shell's namespace of every control center surface.
 const NAMESPACE: &str = "athanor-control-center";
-/// What starts Settings from the footer (CC4).
-const SETTINGS: &str = "com.system76.CosmicSettings.desktop";
+/// What starts Settings from the footer (CC4): Athanor's, since cosmic-settings-daemon, which
+/// COSMIC Settings' pages call, left (doc_session_daemons.md SD22 step 8).
+const SETTINGS: &str = "os.athanor.Settings.desktop";
 /// How often the media section's position moves while a track plays.
 const TICK: Duration = Duration::from_secs(1);
 

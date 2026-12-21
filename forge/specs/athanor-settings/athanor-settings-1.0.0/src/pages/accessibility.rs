@@ -3,10 +3,10 @@
 //! magnifier's behaviour, which `accessibility.toml` of the preference store holds and its
 //! writer writes (ADR-0150 P3). Rows whose writer or schema is not shipped yet are absent
 //! (maintainer decision, 2026-12-09): mono audio (AX19), whose schema
-//! `org.athanor.desktop.audio` is not installed. The magnifier's overlay has no row: the
-//! compositor draws none (AX10, #2134). High contrast goes through the apply function of
-//! doc_visual_language.md VL4, as the bar's row does, so that the compositor's outline follows
-//! it.
+//! `org.athanor.desktop.audio` athanor-sessiond ships while its row is not written yet. The
+//! magnifier's overlay has no row: the compositor draws none (AX10, #2134). High contrast goes
+//! through the apply function of doc_visual_language.md VL4, as the bar's row does, so that the
+//! compositor's outline follows it.
 
 use std::convert::Infallible;
 

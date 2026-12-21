@@ -3,7 +3,7 @@ name = "athanor-sessiond"
 version = "1.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "The session services that replace cosmic-settings-daemon: battery notices, the reset of COSMIC's appearance values and the session's Bluetooth agent (doc_session_daemons.md, SD14, SD16, SD24)"
+description = "The session services that replace cosmic-settings-daemon: battery notices, headset detection, mono audio, the reset of COSMIC's appearance values and the session's Bluetooth agent (doc_session_daemons.md, SD14, SD15, SD16, SD24)"
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 [dependencies]

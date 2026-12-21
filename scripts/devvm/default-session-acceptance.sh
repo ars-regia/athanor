@@ -27,7 +27,7 @@
 #   default    items 9 and 10: the menu shows both entries, "Athanor" checked and cosmic-comp's
 #              with its line; a sign-in that leaves it alone starts the own compositor's
 #              session: the compositor, the gate, shelld, the bar, the dock, athanor-osd,
-#              athanor-polkit-agent, cosmic-settings-daemon, athanor-lock.service and
+#              athanor-polkit-agent, athanor-lock.service and
 #              athanor-idle.service active,
 #              athanor-control-center-shortcut inactive with its condition unmet; an X11 client
 #              (x11_handshake.py) completes the connection setup through DISPLAY; with lingering, the bar's logout brings the
@@ -647,7 +647,7 @@ stage_default() {
     type_keys @escape @shift+tab @escape
     own_up
     for unit in "$GATE" athanor-shelld.service athanor-bar.service athanor-dock.service athanor-osd.service \
-        athanor-polkit-agent.service cosmic-settings-daemon.service; do
+        athanor-polkit-agent.service; do
         wait_until 20 is_active "$unit" || fail "$unit is not active in the default session"
     done
     result=$(in_session systemctl --user show -p ActiveState -p ConditionResult "$SHORTCUT" | sort | paste -sd ' ') ||

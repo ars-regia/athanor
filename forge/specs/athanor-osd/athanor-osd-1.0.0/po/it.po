@@ -44,7 +44,7 @@ msgstr "Spegni"
 msgid "Restart to Firmware Setup"
 msgstr "Riavvia nelle impostazioni del firmware"
 
-#: src/dialog.rs:189 src/pairing.rs:58
+#: src/dialog.rs:189 src/headset.rs:33 src/pairing.rs:59
 msgid "Cancel"
 msgstr "Annulla"
 
@@ -67,6 +67,22 @@ msgstr "Spegnimento tra {seconds} secondi"
 #, rust-format
 msgid "{who}: {why}"
 msgstr "{who}: {why}"
+
+#: src/headset.rs:30
+msgid "What did you plug in?"
+msgstr "Che cosa hai collegato?"
+
+#: src/headset.rs:31
+msgid "Headphones"
+msgstr "Cuffie"
+
+#: src/headset.rs:32
+msgid "Headset with microphone"
+msgstr "Cuffie con microfono"
+
+#: src/headset.rs:34
+msgid "Apply"
+msgstr "Applica"
 
 #: src/identify.rs:41
 #, rust-format
@@ -162,47 +178,47 @@ msgstr "Modalità aereo attiva"
 msgid "Airplane mode off"
 msgstr "Modalità aereo disattivata"
 
-#: src/pairing.rs:32 src/pairing.rs:34
+#: src/pairing.rs:33 src/pairing.rs:35
 #, rust-format
 msgid "Pair with {device}?"
 msgstr "Associare {device}?"
 
-#: src/pairing.rs:36
+#: src/pairing.rs:37
 #, rust-format
 msgid "Pair only if {device} shows the same number."
 msgstr "Associa solo se {device} mostra lo stesso numero."
 
-#: src/pairing.rs:43
+#: src/pairing.rs:44
 #, rust-format
 msgid "Pairing with {device}"
 msgstr "Associazione con {device}"
 
-#: src/pairing.rs:45
+#: src/pairing.rs:46
 #, rust-format
 msgid "Type this code on {device}, then press Enter there."
 msgstr "Digita questo codice su {device}, poi premi Invio."
 
-#: src/pairing.rs:57
+#: src/pairing.rs:58
 msgid "Pair"
 msgstr "Associa"
 
-#: src/surface.rs:534
+#: src/surface.rs:626
 msgid "Volume"
 msgstr "Volume"
 
-#: src/surface.rs:535
+#: src/surface.rs:627
 msgid "Microphone"
 msgstr "Microfono"
 
-#: src/surface.rs:536
+#: src/surface.rs:628
 msgid "Brightness"
 msgstr "Luminosità"
 
-#: src/surface.rs:537
+#: src/surface.rs:629
 msgid "Keyboard brightness"
 msgstr "Luminosità della tastiera"
 
-#: src/surface.rs:1161
+#: src/surface.rs:1342
 #, rust-format
 msgid "Display {number}"
 msgstr "Schermo {number}"

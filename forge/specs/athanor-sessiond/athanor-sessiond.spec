@@ -3,20 +3,23 @@
 Name:           athanor-sessiond
 Version:        1.0.0
 Release:        1%{?athanor_content}%{?dist}
-Summary:        The Athanor session services: the reset of COSMIC's appearance values
+Summary:        The Athanor session services, in place of cosmic-settings-daemon
 License:        GPL-3.0-or-later
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel
 # org.gnome.desktop.interface, whose keys the reset reads and resets through dconf's service.
 Requires:       gsettings-desktop-schemas dconf
+# wpctl, which applies WirePlumber's mono setting (SD15).
+Requires:       wireplumber
 
 %description
-Replaces roles of cosmic-settings-daemon (doc_session_daemons.md, SD2). At each start it
+Replaces the roles of cosmic-settings-daemon (doc_session_daemons.md, SD2). At each start it
 resets the GNOME appearance keys that still hold the values cosmic-settings-daemon wrote
-(SD16), in place of athanor-appearance-reset.service. Its battery notices (SD14) start at
-SD22 step 8, when cosmic-settings-daemon leaves. It is confined with Landlock at start and
-runs as a guard that restarts for as long as the session lasts, enabled for every user by a
-user preset.
+(SD16), in place of athanor-appearance-reset.service. It raises the battery notices (SD14),
+hosts the session's Bluetooth agent (SD24), asks athanor-osd what was plugged into a combo
+jack and applies mono audio, the key of its schema org.athanor.desktop.audio (SD15). It is
+confined with Landlock at start and runs as a guard that restarts for as long as the session
+lasts, enabled for every user by a user preset.
 
 %prep
 
@@ -30,13 +33,20 @@ install -D -m 0644 forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/data/atha
     %{buildroot}/usr/lib/systemd/user/athanor-sessiond.service
 install -D -m 0644 forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/data/80-athanor-sessiond.preset \
     %{buildroot}/usr/lib/systemd/user-preset/80-athanor-sessiond.preset
+install -D -m 0644 forge/specs/athanor-sessiond/athanor-sessiond-1.0.0/data/org.athanor.desktop.audio.gschema.xml \
+    %{buildroot}/usr/share/glib-2.0/schemas/org.athanor.desktop.audio.gschema.xml
 
 %files
 /usr/bin/athanor-sessiond
 /usr/lib/systemd/user/athanor-sessiond.service
 /usr/lib/systemd/user-preset/80-athanor-sessiond.preset
+/usr/share/glib-2.0/schemas/org.athanor.desktop.audio.gschema.xml
 
 %changelog
+* Sun Dec 20 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1
+- SD22 step 8: the battery notices start, the combo jack's question goes to athanor-osd's
+  ConfirmHeadset, and mono audio is applied through pipewire-pulse and wpctl, with the
+  schema org.athanor.desktop.audio (SD15, AX19). cosmic-settings-daemon leaves (#1600).
 * Sat Nov 07 2026 Athanor Forge <forge@athanor.os> - 1.0.0-1
 - First release (doc_session_daemons.md, SD22 step 3): the package, the guard's user unit
   and its preset. The daemon resets COSMIC's appearance values at each start; its battery

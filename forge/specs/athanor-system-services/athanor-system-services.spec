@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 Name:           athanor-system-services
 Version:        1.0.1
-Release:        34%{?athanor_content}%{?dist}
+Release:        35%{?athanor_content}%{?dist}
 Summary:        Athanor OS athanor-system-services
 License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
@@ -9,14 +9,14 @@ BuildArch:      noarch
 Requires:       systemd
 # The wallpaper since SD22 step 2 (doc_session_daemons.md), in place of cosmic-bg.
 Requires:       athanor-wallpaper
-Requires:       cosmic-settings-daemon
 # The on-screen display, the end-of-session dialogs and the polkit agent, which replaced
 # cosmic-osd in one step (doc_osd.md OD15, OD17 step 5; doc_lock_and_prompts.md LP18 step 5).
 Requires:       athanor-osd athanor-polkit-agent
 # The shell of the session since the switch of stage 2; the session is not usable without it.
 Requires:       athanor-bar athanor-dock athanor-shelld
 Requires:       wayland-utils
-# The reset of COSMIC's appearance values since SD22 step 3 (doc_session_daemons.md).
+# The reset of COSMIC's appearance values since SD22 step 3, and every other role of
+# cosmic-settings-daemon since step 8 (doc_session_daemons.md).
 Requires:       athanor-sessiond
 # The move of a linked state directory out of the configuration directory (#1380), beside
 # the tmpfiles entry below that keeps new accounts from the link.
@@ -46,12 +46,16 @@ install -Dm0644 %{_sourcedir}/usr/share/user-tmpfiles.d/athanor-dconf.conf \
 /usr/lib/systemd/user/athanor-session.target
 /usr/lib/systemd/user/athanor-desktop.service
 /usr/lib/systemd/user/athanor-skel-sync.service
-/usr/lib/systemd/user/cosmic-settings-daemon.service
 %dir /usr/share/user-tmpfiles.d
 /usr/share/user-tmpfiles.d/athanor-state.conf
 /usr/share/user-tmpfiles.d/athanor-dconf.conf
 
 %changelog
+* Sun Dec 20 2026 Athanor Forge <forge@athanor.os> - 1.0.1-35
+- cosmic-settings-daemon is retired (doc_session_daemons.md SD22 step 8): its user unit
+  leaves, the session target no longer wants it and the package no longer requires it.
+  athanor-sessiond asks about a combo jack and applies mono audio, and athanor-osd draws the
+  headset dialog (#1600).
 * Tue Nov 17 2026 Athanor Forge <forge@athanor.os> - 1.0.1-34
 - A user tmpfiles.d file creates ~/.local/state/athanor and ~/.local/state/cosmic before
   any unit starts. Both names are also configuration directories, and systemd linked a
