@@ -120,11 +120,11 @@ pub fn plan(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::audio::Profile;
 
-    const DUPLEX: &str = "output:analog-stereo+input:analog-stereo";
+    pub(crate) const DUPLEX: &str = "output:analog-stereo+input:analog-stereo";
     const JACK: &str = "Headphone Mic";
 
     fn port(name: &str, input: bool, kind: PortKind, group: Option<&str>) -> Port {
@@ -139,7 +139,7 @@ mod tests {
     }
 
     /// A laptop's analog card with a combo jack, as ACP lists it, the jack plugged in.
-    fn laptop() -> Card {
+    pub(crate) fn laptop() -> Card {
         Card {
             index: 3,
             name: "alsa_card.pci-0000_00_1f.3".into(),
