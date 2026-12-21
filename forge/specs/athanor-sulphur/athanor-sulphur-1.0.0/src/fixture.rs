@@ -9597,6 +9597,48 @@ fn a_second_lock_takes_over_a_lock_whose_client_died() {
     run.stop();
 }
 
+/// A lock its client withdraws before it is confirmed leaves the session locked: its surface is
+/// shown no more, though the client keeps it, and the keyboard reaches no client. A second lock
+/// of the same client takes it over and unlocks it.
+#[test]
+fn a_lock_withdrawn_before_it_is_confirmed_leaves_the_session_locked() {
+    let mut run = Running::start(None);
+    let (window, _) = window_under_pointer(&run);
+    let focus = |state: &State| state.seat.get_keyboard().and_then(|k| k.current_focus());
+    run.until("the window has the keyboard", |state| {
+        focus(state).as_ref() == Some(&window)
+    });
+
+    let mut locker = Local::connect(&mut run, None);
+    let compositor: wl_compositor::WlCompositor = locker.bind(4);
+    let output: wl_output::WlOutput = locker.bind(4);
+    let locks: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = locker.bind(1);
+    let qh = locker.queue.handle();
+    let lock = locks.lock(&qh, ());
+    let surface = compositor.create_surface(&qh, ());
+    let _lock_surface = lock.get_lock_surface(&surface, &output, &qh, ());
+    // In one flush, so that no output is drawn locked in between.
+    lock.destroy();
+    locker.roundtrip(&mut run);
+
+    let held = run.state.lock.as_ref().expect("the session stays locked");
+    assert!(
+        run.state.space.outputs().all(|output| held.surface_on(output).is_none()),
+        "the withdrawn lock's surface is still shown"
+    );
+    assert_eq!(focus(&run.state), None, "no client has the keyboard");
+
+    let lock = locks.lock(&qh, ());
+    locker.pump(&mut run, "the second lock is confirmed", |client, _| client.locked);
+    lock.unlock_and_destroy();
+    locker.roundtrip(&mut run);
+    run.until("the session is unlocked", |state| state.lock.is_none());
+    run.until("the window has the keyboard back", |state| {
+        focus(state).as_ref() == Some(&window)
+    });
+    run.stop();
+}
+
 /// A virtual keyboard while the session is locked (open question 12 of the OS9 plan): with the
 /// lock surface focused, a granted client's virtual key reaches neither the lock surface nor any
 /// other client; a hardware key reaches it; after unlock the same virtual key reaches the window
