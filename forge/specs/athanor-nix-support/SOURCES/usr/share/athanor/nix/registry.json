@@ -10,8 +10,8 @@
         "type": "github",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "93e159b2eb4521db5e8710e175eec9cbbe4043c5",
-        "narHash": "sha256-slJytNvXdFu/FBQyRqqU1AQ5BKncl0tQv/tYfo0+hu0="
+        "rev": "1fbe61b5b2777efca71359c92e61e1a638760997",
+        "narHash": "sha256-vJFigjmXHH8iHNqF5rExgZeRZktXNgyxaGLo+jFnY28="
       }
     }
   ]
