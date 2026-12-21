@@ -146,6 +146,8 @@ impl State {
                             time,
                         },
                     );
+                    // Its own frame: a client must not see the end and the entry as one.
+                    handle.frame(self, time);
                 }
                 handle.proximity_in(
                     self,

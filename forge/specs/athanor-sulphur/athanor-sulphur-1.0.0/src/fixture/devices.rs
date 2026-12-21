@@ -47,6 +47,8 @@ pub(super) struct Seen {
     tool_downs: usize,
     tool_buttons: usize,
     tool_releases: usize,
+    /// The tool's entries, exits and frames, in order.
+    tool_order: Vec<&'static str>,
     tool_pressures: usize,
     tool_left: usize,
 }
@@ -161,6 +163,7 @@ impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for Client {
     ) {
         match event {
             zwp_tablet_tool_v2::Event::ProximityIn { surface, .. } => {
+                client.devices.tool_order.push("in");
                 client.devices.tool_entered = Some(surface.id())
             }
             zwp_tablet_tool_v2::Event::Motion { x, y } => client.devices.tool_motion.push((x, y)),
@@ -174,7 +177,11 @@ impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for Client {
                 ..
             } => client.devices.tool_releases += 1,
             zwp_tablet_tool_v2::Event::Pressure { .. } => client.devices.tool_pressures += 1,
-            zwp_tablet_tool_v2::Event::ProximityOut => client.devices.tool_left += 1,
+            zwp_tablet_tool_v2::Event::ProximityOut => {
+                client.devices.tool_order.push("out");
+                client.devices.tool_left += 1;
+            }
+            zwp_tablet_tool_v2::Event::Frame { .. } => client.devices.tool_order.push("frame"),
             _ => {}
         }
     }
@@ -1237,6 +1244,32 @@ fn a_button_held_through_a_move_off_and_a_proximity_in_is_released_unseen() {
     assert_eq!(
         local.client.devices.tool_releases, released,
         "a release unseen"
+    );
+    run.stop();
+}
+
+/// A pen that comes into range again without leaving it first: the window sees it leave and
+/// enter in two frames, never in one.
+#[test]
+fn a_proximity_in_while_in_range_ends_the_old_range_in_its_own_frame() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let (tablet, tool, at) = pen_over_window(&mut run, &mut local);
+    local.roundtrip(&mut run);
+    assert_eq!(local.client.devices.tool_order, ["in", "frame"]);
+    run.state.tool_proximity(
+        "pen".into(),
+        &tablet,
+        &tool,
+        at,
+        ProximityState::In,
+        AxisFrame::default(),
+        InputTime::now(),
+    );
+    local.roundtrip(&mut run);
+    assert_eq!(
+        local.client.devices.tool_order,
+        ["in", "frame", "out", "frame", "in", "frame"]
     );
     run.stop();
 }
