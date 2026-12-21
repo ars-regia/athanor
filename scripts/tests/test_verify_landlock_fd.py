@@ -83,14 +83,6 @@ class LandlockFdTest(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("PathFd other than the parent of a read grant", found[0])
 
-    def test_a_data_grant_reads_and_lists_and_nothing_more(self):
-        data = READ_GRANT.replace("AccessFs::from_read(ABI::V1),", "AccessFs::ReadFile | AccessFs::ReadDir,")
-        self.assertEqual(problems({verify.LANDLOCK_SANDBOX: data}), [])
-        wider = data.replace("AccessFs::ReadDir,", "AccessFs::ReadDir | AccessFs::WriteFile,")
-        found = problems({verify.LANDLOCK_SANDBOX: wider})
-        self.assertEqual(len(found), 1, found)
-        self.assertIn("PathFd other than the parent of a read grant", found[0])
-
     def test_a_crate_outside_system_and_forge_specs_is_scanned(self):
         found = problems({"fuzz/Cargo.toml": LANDLOCK,
                           "forge/tools/x/src/main.rs": "use landlock::PathFd;\n"})

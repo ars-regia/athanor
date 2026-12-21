@@ -13,7 +13,7 @@
 //!   writes go to dconf's service on the bus.
 //!
 //! Four trees the user can write are data: their files are read and their directories listed,
-//! and nothing beneath them is executed (`sandbox::restrict_with_data`; maintainer decision,
+//! and nothing beneath them is executed (`sandbox::restrict_with_read_dirs`; maintainer decision,
 //! 2026-12-20, reads only):
 //!
 //! - For the audio model (SD15): libpulse's `$XDG_CONFIG_HOME/pulse` (its cookie and
@@ -24,11 +24,14 @@
 //!   The program itself is beneath `/usr`, whose grant includes running it; it inherits these
 //!   grants and the TCP denial (maintainer decision, 2026-12-19, D-7).
 //!
-//! A tree that is not a directory at start, links followed, is not granted until the next start,
-//! and a line says why: a warning for `$XDG_RUNTIME_DIR/pulse`, which the sound server's socket
-//! unit makes before the session's services start, a notice for a configuration tree that does
-//! not exist, which most users never make, and a warning for one that is not a directory. Connecting to the buses and to the sound servers' sockets is not a filesystem access
-//! Landlock mediates.
+//! Each tree is granted by the descriptor `dirs::owned_dir` opens at start, so a link swapped in
+//! afterwards moves no grant. One that is missing, is not a directory, is a link (never followed,
+//! as another process of the user could put it there to move the grant) or belongs to another
+//! user is not granted until the next start, and a line says why: a warning for
+//! `$XDG_RUNTIME_DIR/pulse`, which the sound server's socket unit makes before the session's
+//! services start, a notice for a configuration tree that does not exist, which most users never
+//! make, and a warning for one refused otherwise. Connecting to the buses and to the sound
+//! servers' sockets is not a filesystem access Landlock mediates.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -42,8 +45,9 @@ use athanor_unit::sandbox;
 #[derive(Debug)]
 pub struct Grants {
     pub read: Vec<PathBuf>,
-    /// Read and listed, never executed: the trees the user writes.
-    pub data: Vec<PathBuf>,
+    /// Read and listed, never executed: the trees the user writes, held open as `owned_dir`
+    /// checked them.
+    pub data: Vec<Checked>,
     pub write: Vec<Checked>,
 }
 
@@ -74,30 +78,39 @@ pub fn daemon(
     let trees = ["pulse", "pipewire", "wireplumber"].map(|dir| config.join(dir));
     let mut data = Vec::new();
     for tree in trees.into_iter().chain([socket.clone()]) {
-        match refused_tree(&tree) {
-            None => data.push(tree),
-            Some(error) if tree == socket => {
+        match data_tree(&tree) {
+            Ok(dir) => data.push(dir),
+            Err(error) if tree == socket => {
                 tracing::warn!(%error, "libpulse's runtime directory is not granted until the next start; mono audio's message and the headset question need it")
             }
-            Some(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 tracing::info!(%error, "the defaults of the image apply until the next start")
             }
-            Some(error) => {
-                tracing::warn!(%error, "a configuration tree that is not a directory is skipped until the next start")
+            Err(error) => {
+                tracing::warn!(%error, "a configuration tree is skipped until the next start")
             }
         }
     }
     Ok(Grants { read, data, write })
 }
 
-/// Why `tree` is not granted as data, or `None` when it is a directory, links followed: the test
-/// `sandbox::restrict_with_data` applies as well, whose directory rights a file would refuse.
-fn refused_tree(tree: &Path) -> Option<std::io::Error> {
-    match tree.metadata() {
-        Ok(meta) if meta.is_dir() => None,
-        Ok(_) => Some(not_granted(tree, std::io::ErrorKind::NotADirectory.into())),
-        Err(error) => Some(not_granted(tree, error)),
-    }
+/// `tree` held open as `dirs::owned_dir` checked it, or why it is not granted as data. A link
+/// there is refused whatever it points to, and the reason names it a link.
+fn data_tree(tree: &Path) -> Result<Checked, std::io::Error> {
+    dirs::owned_dir(tree).map_err(|error| {
+        let link = tree
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        let error = if link {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "a link, which is not followed",
+            )
+        } else {
+            error
+        };
+        not_granted(tree, error)
+    })
 }
 
 impl Grants {
@@ -105,8 +118,7 @@ impl Grants {
     /// process single-threaded (`sandbox::ensure_single_threaded`).
     pub fn apply(&self) -> Result<(), Box<dyn Error>> {
         let read: Vec<&Path> = self.read.iter().map(PathBuf::as_path).collect();
-        let data: Vec<&Path> = self.data.iter().map(PathBuf::as_path).collect();
-        sandbox::restrict_with_data(&read, &data, &self.write)?;
+        sandbox::restrict_with_read_dirs(&read, &self.data, &self.write)?;
         sandbox::deny_tcp()
     }
 }
@@ -123,6 +135,17 @@ mod tests {
             .metadata()
             .expect("fstat");
         (meta.dev(), meta.ino())
+    }
+
+    /// The device and inode of each of `paths`.
+    fn identities(paths: &[PathBuf]) -> Vec<(u64, u64)> {
+        paths
+            .iter()
+            .map(|path| {
+                let meta = std::fs::metadata(path).expect("stat");
+                (meta.dev(), meta.ino())
+            })
+            .collect()
     }
 
     #[test]
@@ -162,13 +185,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            grants.data,
-            [
+            grants.data.iter().map(identity).collect::<Vec<_>>(),
+            identities(&[
                 base.join("home/.config/pulse"),
                 base.join("home/.config/pipewire"),
                 base.join("home/.config/wireplumber"),
                 runtime.join("pulse"),
-            ],
+            ]),
             "the trees the user writes are data, never executed"
         );
         assert!(
@@ -193,37 +216,42 @@ mod tests {
         );
     }
 
-    /// A regular file where a data tree goes gets no rule: the ruleset still applies, and the
-    /// refusal says it is not a directory, not that it is missing.
+    /// A regular file, or a link even to a directory, where a data tree goes gets no rule: the
+    /// ruleset still applies, and the refusal says why, not that the tree is missing.
     #[test]
-    fn a_file_in_place_of_a_data_tree_is_skipped_and_said_so() {
+    fn a_file_or_a_link_in_place_of_a_data_tree_is_skipped_and_said_so() {
         let base =
             std::env::temp_dir().join(format!("athanor-sessiond-file-tree-{}", std::process::id()));
         let (config, runtime) = (base.join("config"), base.join("runtime"));
         std::fs::create_dir_all(runtime.join("pulse")).expect("mkdir");
         std::fs::create_dir_all(config.join("pipewire")).expect("mkdir");
-        std::fs::create_dir_all(&config).expect("mkdir");
+        std::fs::create_dir_all(base.join("elsewhere")).expect("mkdir");
         std::fs::write(config.join("pulse"), b"not a directory").expect("write");
-        std::os::unix::fs::symlink(config.join("pulse"), config.join("wireplumber"))
-            .expect("a link to the file");
+        std::os::unix::fs::symlink(base.join("elsewhere"), config.join("wireplumber"))
+            .expect("a link to a directory");
 
-        let refused = refused_tree(&config.join("pulse")).expect("refused");
-        assert_eq!(refused.kind(), std::io::ErrorKind::NotADirectory);
-        assert!(
-            refused
-                .to_string()
-                .ends_with("is not granted: not a directory"),
+        let refused = data_tree(&config.join("pulse")).expect_err("a file");
+        assert_eq!(
+            refused.kind(),
+            std::io::ErrorKind::NotADirectory,
             "{refused}"
         );
-        let linked = refused_tree(&config.join("wireplumber")).expect("refused");
-        assert_eq!(
-            linked.kind(),
-            std::io::ErrorKind::NotADirectory,
-            "the link is followed"
+        assert!(
+            refused.to_string().contains("pulse is not granted: "),
+            "{refused}"
+        );
+        let linked = data_tree(&config.join("wireplumber")).expect_err("a link");
+        assert!(
+            linked
+                .to_string()
+                .ends_with("wireplumber is not granted: a link, which is not followed"),
+            "{linked}"
         );
         assert_eq!(
-            refused_tree(&config.join("missing")).map(|error| error.kind()),
-            Some(std::io::ErrorKind::NotFound)
+            data_tree(&config.join("missing"))
+                .map(|_| ())
+                .map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::NotFound)
         );
 
         let var = {
@@ -236,13 +264,17 @@ mod tests {
         };
         let grants = daemon(var, None).expect("grants");
         assert_eq!(
-            grants.data,
-            [config.join("pipewire"), runtime.join("pulse")]
+            grants.data.iter().map(identity).collect::<Vec<_>>(),
+            identities(&[config.join("pipewire"), runtime.join("pulse")])
         );
         let applied = std::thread::spawn(move || grants.apply().map_err(|error| error.to_string()))
             .join()
             .expect("sandboxed thread");
-        assert_eq!(applied, Ok(()), "no rule for the file, no failure");
+        assert_eq!(
+            applied,
+            Ok(()),
+            "no rule for the file or the link, no failure"
+        );
         std::fs::remove_dir_all(&base).expect("cleanup");
     }
 }

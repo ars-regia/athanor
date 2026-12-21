@@ -4918,10 +4918,7 @@ def check_gpu_grants():
 LANDLOCK_SANDBOX = "system/athanor-unit/src/sandbox.rs"
 LANDLOCK_CRATE = "system/athanor-unit/Cargo.toml"
 PATH_FD = re.compile(r"\bPathFd\b")
-# A path grant reads: all of read, which runs files too, or reading and listing alone (a data
-# tree, sandbox::restrict_with_data).
-PATH_FD_READ = re.compile(r"PathBeneath::new\(\s*PathFd::new\([^()]*\)\??\s*,\s*"
-                          r"(?:AccessFs::from_read\([^()]*\)|AccessFs::ReadFile\s*\|\s*AccessFs::ReadDir)\s*,?\s*\)")
+PATH_FD_READ = re.compile(r"PathBeneath::new\(\s*PathFd::new\([^()]*\)\??\s*,\s*AccessFs::from_read\([^()]*\)\s*,?\s*\)")
 LANDLOCK_USE = re.compile(r"\buse\s+landlock::\{[^}]*\}\s*;")
 # In sandbox.rs, outside its tests module: a rule's descriptor is `<name>.as_fd()`; a
 # public function takes its grants only as these types, so a write grant is a dirs::Checked or

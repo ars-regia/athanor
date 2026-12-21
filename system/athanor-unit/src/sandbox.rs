@@ -34,19 +34,6 @@ pub fn ensure_single_threaded() -> Result<(), Box<dyn Error>> {
 /// directory granted is the one `dirs` checked, whatever the path names now.
 /// A kernel that cannot enforce the ruleset is an error, not a best effort.
 pub fn restrict(read: &[&Path], write: &[Checked]) -> Result<(), Box<dyn Error>> {
-    restrict_with_data(read, &[], write)
-}
-
-/// `restrict`, and beneath each of `data` that is a directory, links followed (a file would
-/// refuse the right to list, and the whole ruleset with it), reading files and listing directories
-/// and nothing else: no file there is executed. Landlock does not mediate `mmap`, so a file read
-/// there can still be mapped executable by the process itself. For a tree the user writes,
-/// such as a client library's configuration, which the unit reads and never runs.
-pub fn restrict_with_data(
-    read: &[&Path],
-    data: &[&Path],
-    write: &[Checked],
-) -> Result<(), Box<dyn Error>> {
     let all = AccessFs::from_all(ABI::V1);
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
@@ -56,12 +43,6 @@ pub fn restrict_with_data(
         ruleset = ruleset.add_rule(PathBeneath::new(
             PathFd::new(path)?,
             AccessFs::from_read(ABI::V1),
-        ))?;
-    }
-    for path in data.iter().filter(|path| path.is_dir()) {
-        ruleset = ruleset.add_rule(PathBeneath::new(
-            PathFd::new(path)?,
-            AccessFs::ReadFile | AccessFs::ReadDir,
         ))?;
     }
     for dir in write {
@@ -406,44 +387,6 @@ mod tests {
                 let error = done.expect_err(what);
                 assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{what}");
             }
-            assert!(std::process::Command::new("/usr/bin/true")
-                .status()
-                .expect("a read grant still runs")
-                .success());
-        })
-        .join()
-        .expect("sandboxed thread");
-        std::fs::remove_dir_all(data).expect("cleanup");
-    }
-
-    #[test]
-    fn a_data_grant_reads_and_lists_and_runs_nothing() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let data =
-            std::env::temp_dir().join(format!("athanor-unit-landlock-data-{}", std::process::id()));
-        std::fs::create_dir_all(&data).expect("mkdir");
-        let program = data.join("true");
-        std::fs::copy("/usr/bin/true", &program).expect("copy");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        // The control: outside Landlock the copy runs.
-        assert!(std::process::Command::new(&program)
-            .status()
-            .expect("runs unconfined")
-            .success());
-        let path = data.clone();
-        std::thread::spawn(move || {
-            restrict_with_data(&[Path::new("/usr")], &[&path], &[])
-                .expect("Landlock must be enforced, not skipped");
-            assert!(std::fs::read(path.join("true")).is_ok(), "read");
-            assert!(std::fs::read_dir(&path).is_ok(), "listed");
-            assert_eq!(
-                std::process::Command::new(path.join("true"))
-                    .status()
-                    .expect_err("not executed")
-                    .kind(),
-                std::io::ErrorKind::PermissionDenied
-            );
             assert!(std::process::Command::new("/usr/bin/true")
                 .status()
                 .expect("a read grant still runs")
