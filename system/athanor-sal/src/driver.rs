@@ -986,7 +986,8 @@ impl Shell {
     /// `set_layer`: close the surface and open another; and for widgets that cannot be laid out
     /// at the surface's scale. Takes effect at once: the driver commits the new state, with
     /// the size of the widgets, without waiting for a frame, which the compositor may hold back
-    /// from a covered surface. The widgets are drawn again at the next frame.
+    /// from a covered surface. The widgets are drawn again at the next frame, or, along an axis
+    /// newly stretched, once the compositor has given its length.
     pub fn set_layer(&mut self, id: SurfaceId, options: &LayerOptions) -> Result<(), Error> {
         // What can refuse comes before any request, the region's included: a request sent stays
         // pending, and the next commit, of this call or not, would apply it.
@@ -1028,6 +1029,10 @@ impl Shell {
         layer.set_margin(top, right, bottom, left);
         layer.set_exclusive_zone(options.exclusive_zone);
         layer.set_keyboard_interactivity(options.keyboard);
+        // Along an axis newly stretched the length is the compositor's to give: until its
+        // configure, a draw would show the widgets at their own size in the output's corner.
+        let waits = (stretch.0 && !surface.stretch.0) || (stretch.1 && !surface.stretch.1);
+        surface.configured &= !waits;
         surface.stretch = stretch;
         surface.span = span_after(surface.span, stretch, (0, 0));
         surface.request_size();
@@ -7042,6 +7047,53 @@ mod tests {
             let on_popup: Vec<u16> = on_popup.map(|(_, opcode, _)| *opcode).collect();
             assert_eq!(on_popup, asked, "{offered:?}, {pressed}, {drawn}");
         }
+        Ok(())
+    }
+
+    /// #2174: a surface hidden at 1x1 that a layer change stretches over its output waits for the
+    /// length the compositor gives it: drawn at once, its widgets would show for a frame at
+    /// their own size in the output's corner. A later change that keeps it stretched, as of the
+    /// keyboard's mode, waits for nothing: no configure answers it.
+    #[test]
+    fn a_layer_surface_newly_stretched_waits_for_its_length() -> Result<(), Error> {
+        const OFFERED: &[(&str, u32)] =
+            &[("wl_compositor", 4), ("wl_shm", 1), ("zwlr_layer_shell_v1", 4)];
+        let (client, server) = UnixStream::pair()?;
+        let thread = compositor(server, OFFERED);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let handle = event_loop.handle();
+        let mut app = new_app(Box::new(Idle), &conn, &globals, &qh, handle, false, actions)?;
+        queue.roundtrip(&mut app)?;
+        let hidden = || LayerOptions::new(Layer::Background);
+        let shown = LayerOptions {
+            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            ..LayerOptions::new(Layer::Overlay)
+        };
+        let ui = Ui::new("Panel", Theme::default(), false);
+        let id = app.shell.open_layer(ui, hidden(), None)?;
+        app.shell.get_mut(id).ok_or("the panel")?.configured = true;
+
+        app.shell.set_layer(id, &shown)?;
+        app.changed(id, None);
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(!panel.configured && !panel.drawn, "drawn before its length came");
+
+        panel.configured = true;
+        app.shell.set_layer(id, &shown)?;
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(panel.configured, "waits for a configure that does not come");
+        app.shell.set_layer(id, &hidden())?;
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(panel.configured, "a surface no longer stretched has its own size");
+
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
         Ok(())
     }
 
