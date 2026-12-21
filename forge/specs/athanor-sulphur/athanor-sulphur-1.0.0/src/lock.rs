@@ -131,6 +131,21 @@ impl SessionLockHandler for State {
         self.refresh_tools();
     }
 
+    /// A client withdrew its lock before it was confirmed. The session stays locked, against
+    /// Smithay's advice (maintainer decision, 2026-12-21): a lock asked for never opens it without
+    /// a password. The outputs are blank until a new lock takes it over (`lock`). The locker is
+    /// kept, though it confirms nothing any more, so that the leases go on being tried again.
+    fn lock_destroyed(&mut self, lock: &ExtSessionLockV1) {
+        let Some(held) = self.lock.as_mut().filter(|held| &held.lock == lock) else {
+            return;
+        };
+        held.surfaces.clear();
+        self.set_keyboard_focus(None);
+        self.refresh_pointer();
+        self.refresh_tools();
+        self.request_redraw();
+    }
+
     /// Sized to the output, before Smithay sends the first configure; the first lock surface
     /// takes the keyboard. One for an output no longer shown is never configured nor focused.
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
