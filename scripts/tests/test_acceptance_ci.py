@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -27,9 +28,11 @@ FROM = "sha256:" + "b" * 64
 FEATURE_LINE = "the release attestation does not verify as the security class; the candidate is of the feature class"
 SECURITY_LINE = "security update unlocked for the next shutdown"
 # A guest that answers from files: the client's state, the check's journal, the boot and its
-# digest. A reboot boots the staged digest under a new boot id.
+# digest. A reboot boots the staged digest under a new boot id. Only what follows the host is
+# matched: the options before it name the temporary directory, whose name is random (#2180).
 GUEST = """g=@GUEST@
-case "$*" in
+line="$*"
+case "${line#*@127.0.0.1}" in
   *state.json*) cat "$g/state.json" ;;
   *journalctl*) cat "$g/journal" ;;
   *"bootc status"*) printf '{"status":{"booted":{"image":{"imageDigest":"%s","image":{"image":"ghcr.io/owner/athanor-system:stable","signature":"containerPolicy"}}}}}' "$(cat "$g/booted")" ;;
@@ -292,6 +295,27 @@ class CiMode(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("would go untested", result.stderr)
         self.assertNotIn("PASS  UD18 4", result.stdout)
+
+    def test_the_guest_ignores_the_name_of_the_temporary_directory(self):
+        # "tee" is also a command the guest answers, before the grep for the reader.
+        with tempfile.TemporaryDirectory(prefix="xteex") as tmp:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "unittest",
+                    "test_acceptance_ci.CiMode."
+                    "test_upgrade_refuses_a_security_candidate_with_a_client_that_predates_the_reader",
+                ],
+                cwd=pathlib.Path(__file__).parent,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "TMPDIR": tmp},
+                timeout=60,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_upgrade_fails_when_the_booted_client_cannot_be_read(self):
         self.guest("downloaded", FEATURE_LINE, reader=2)
