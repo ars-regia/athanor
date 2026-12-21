@@ -5,16 +5,14 @@
 //! (`forge/specs/athanor-lock/athanor-lock-1.0.0/src/main.rs#main`). An answer comes back over a
 //! oneshot as a `Zeroizing<String>`: it is moved, never copied.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 
 use athanor_trust_state::{ReadError, State};
 use calloop::ping::Ping;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
-use crate::auth::{Conversation, Outcome, Prompt, Session};
+use crate::auth::{Conversation, Outcome, Prompt};
 
 /// What reaches the screen from the worker. A sign-in's messages carry its number
 /// (`model::Turn`), so that the screen draws only those of the sign-in that owns the card.
@@ -58,58 +56,15 @@ impl Screen {
     }
 }
 
-/// The session the person has checked in the session menu (doc_session.md, SN14): an index into
-/// the sessions offered, which the screen writes and the conversation reads when StartSession is
-/// sent.
-#[derive(Clone)]
-pub struct Checked {
-    sessions: &'static [Session],
-    index: Arc<AtomicUsize>,
-}
-
-impl Checked {
-    /// The first of `sessions` checked (`model::checked_at_start`).
-    pub fn new(sessions: &'static [Session]) -> Self {
-        Checked {
-            sessions,
-            index: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-
-    pub fn sessions(&self) -> &'static [Session] {
-        self.sessions
-    }
-
-    /// The session checked, the default when none is offered.
-    pub fn get(&self) -> Session {
-        self.sessions
-            .get(self.index.load(Ordering::SeqCst))
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// Checks `session`, when it is offered.
-    pub fn set(&self, session: Session) {
-        if let Some(index) = self.sessions.iter().position(|&s| s == session) {
-            self.index.store(index, Ordering::SeqCst);
-        }
-    }
-}
-
 /// One sign-in's conversation, as the worker plays it for the screen.
 pub struct Bridge {
     attempt: u64,
     screen: Screen,
-    checked: Checked,
 }
 
 impl Bridge {
-    pub fn new(attempt: u64, screen: Screen, checked: Checked) -> Self {
-        Bridge {
-            attempt,
-            screen,
-            checked,
-        }
+    pub fn new(attempt: u64, screen: Screen) -> Self {
+        Bridge { attempt, screen }
     }
 }
 
@@ -135,30 +90,5 @@ impl Conversation for Bridge {
         let (reply, answer) = oneshot::channel();
         self.screen.send(ToScreen::Ask(self.attempt, prompt, reply));
         async move { answer.await.ok() }
-    }
-
-    fn session_command(&self) -> String {
-        self.checked.get().command()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_checked_session_is_one_offered_and_the_first_at_start() {
-        let checked = Checked::new(&[Session::Own, Session::CosmicComp]);
-        assert_eq!(checked.get(), Session::Own);
-        checked.set(Session::CosmicComp);
-        assert_eq!(checked.get(), Session::CosmicComp);
-        let alone = Checked::new(&[Session::CosmicComp]);
-        alone.set(Session::Own);
-        assert_eq!(
-            alone.get(),
-            Session::CosmicComp,
-            "a session not offered is not checked"
-        );
-        assert_eq!(Checked::new(&[]).get(), Session::default());
     }
 }

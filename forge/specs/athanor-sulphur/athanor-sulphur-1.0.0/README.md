@@ -2,11 +2,10 @@
 
 Athanor's own Wayland compositor on [Smithay](https://github.com/Smithay/smithay)
 (`docs/architecture/doc_own_stack.md`, milestone C1; ADR-0121). The package
-`athanor-sulphur` ships it as the greeter's default session (`docs/architecture/doc_session.md`,
+`athanor-sulphur` ships it as the greeter's one session (`docs/architecture/doc_session.md`,
 SN14 and SN15, revision 4; `doc_own_stack.md` decision 28): `data/athanor-sulphur-session`
-starts `data/athanor-sulphur.service`, which starts the desktop once the display is ready.
-cosmic-comp's session stays at the greeter as the second entry until this one passes OS19 of
-`doc_own_stack.md` in full and the overview and the window switcher on Alt+Tab have come.
+starts `data/athanor-sulphur.service`, which starts the desktop once the display is ready, and
+runs the recovery console when it cannot (SN17).
 
 ## Smithay
 
@@ -437,8 +436,8 @@ client.
 interfaces each uses (`doc_session.md`, SN12); the test
 `every_shipped_shell_client_on_the_upper_layers_or_privileged_globals_has_its_line` fails when
 a crate under `forge/specs` draws on the top or overlay layer, or connects to the compositor's
-globals, without a line. The greeter is outside the list while it runs on cosmic-comp. The
-fixture grants its clients every privileged global but the output manager as the bar, and the
+globals, without a line. The greeter is outside the list: the greeter's
+mode grants it the top layers (`src/greeter_mode.rs`). The fixture grants its clients every privileged global but the output manager as the bar, and the
 output manager to its control center (`FIXTURE_ALLOW_LIST`). No client is granted `ext_session_lock_manager_v1` there: no locker
 can lock the session until one is added.
 

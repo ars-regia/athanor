@@ -8,32 +8,32 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/auth.rs:68
+#: src/auth.rs:53
 #, rust-format
 msgid "The sign-in service sent a reply of {size} bytes, too large to read"
 msgstr "Il servizio di accesso ha inviato una risposta di {size} byte, troppo grande da leggere"
 
-#: src/auth.rs:310
+#: src/auth.rs:217
 msgid "Checking your credentials…"
 msgstr "Verifica delle credenziali…"
 
-#: src/auth.rs:344
+#: src/auth.rs:251
 msgid "The login service gave an unexpected answer."
 msgstr "Il servizio di accesso ha dato una risposta inattesa."
 
-#: src/auth.rs:354
+#: src/auth.rs:261
 msgid "Too many authentication steps."
 msgstr "Troppi passaggi di autenticazione."
 
-#: src/auth.rs:364
+#: src/auth.rs:272
 msgid "Wrong password"
 msgstr "Password errata"
 
-#: src/auth.rs:366
+#: src/auth.rs:275
 msgid "The login service refused the sign-in."
 msgstr "Il servizio di accesso ha rifiutato l'accesso."
 
-#: src/auth.rs:380
+#: src/auth.rs:289
 msgid "The login service cannot be reached."
 msgstr "Il servizio di accesso non è raggiungibile."
 
@@ -121,105 +121,101 @@ msgstr "Nessun controllo degli aggiornamenti è riuscito negli ultimi 14 giorni"
 msgid "Signed with a key of the policy in force"
 msgstr "Firmata con una chiave della policy in vigore"
 
-#: src/ui.rs:425 src/ui.rs:590 src/ui.rs:791
+#: src/ui.rs:415 src/ui.rs:578 src/ui.rs:766
 msgid "Other user"
 msgstr "Altro utente"
 
-#: src/ui.rs:532 src/ui.rs:535
+#: src/ui.rs:520 src/ui.rs:523
 msgid "Show Text"
 msgstr "Mostra testo"
 
-#: src/ui.rs:533
+#: src/ui.rs:521
 msgid "Hide Text"
 msgstr "Nascondi testo"
 
-#: src/ui.rs:534
+#: src/ui.rs:522
 msgid "Caps Lock is on"
 msgstr "Bloc Maiusc attivato"
 
-#: src/ui.rs:573
+#: src/ui.rs:561
 msgid "Accounts"
 msgstr "Account"
 
-#: src/ui.rs:631
+#: src/ui.rs:619
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
-#: src/ui.rs:648
+#: src/ui.rs:636
 msgid "Suspend"
 msgstr "Sospendi"
 
-#: src/ui.rs:649
+#: src/ui.rs:637
 msgid "Restart"
 msgstr "Riavvia"
 
-#: src/ui.rs:650
+#: src/ui.rs:638
 msgid "Shut down"
 msgstr "Spegni"
 
-#: src/ui.rs:697
+#: src/ui.rs:684
 msgid "Back to the list"
 msgstr "Torna all'elenco"
 
-#: src/ui.rs:705 src/ui.rs:712
+#: src/ui.rs:692 src/ui.rs:699
 msgid "User name"
 msgstr "Nome utente"
 
-#: src/ui.rs:711
+#: src/ui.rs:698
 msgid "Password"
 msgstr "Password"
 
-#: src/ui.rs:718
-msgid "Session"
-msgstr "Sessione"
-
-#: src/ui.rs:728
+#: src/ui.rs:704
 msgid "Sign in"
 msgstr "Accedi"
 
-#: src/ui.rs:730
+#: src/ui.rs:706
 msgid "Cancel"
 msgstr "Annulla"
 
-#: src/ui.rs:757
+#: src/ui.rs:732
 msgid "%A %-d %B"
 msgstr "%A %-d %B"
 
-#: src/ui.rs:856
+#: src/ui.rs:831
 #, rust-format
 msgid "Keyboard layout: {layout}"
 msgstr "Disposizione della tastiera: {layout}"
 
-#: src/ui.rs:966
+#: src/ui.rs:941
 msgid "Enter a user name of at most 256 bytes, without control characters."
 msgstr "Inserisci un nome utente di al massimo 256 byte, senza caratteri di controllo."
 
-#: src/ui.rs:983
+#: src/ui.rs:958
 msgid "Signing in…"
 msgstr "Accesso in corso…"
 
-#: src/ui.rs:1073
+#: src/ui.rs:1048
 msgid "Sign-in was cancelled."
 msgstr "Accesso annullato."
 
-#: src/ui.rs:1082
+#: src/ui.rs:1057
 #, rust-format
 msgid "Sign-in failed: {reason}"
 msgstr "Accesso non riuscito: {reason}"
 
-#: src/ui.rs:1509
+#: src/ui.rs:1414
 #, rust-format
 msgid "Password for {name}"
 msgstr "Password di {name}"
 
-#: src/ui.rs:1515
-msgid "Athanor"
-msgstr "Athanor"
+#~ msgid "Session"
+#~ msgstr "Sessione"
 
-#: src/ui.rs:1516
-msgid "Athanor on cosmic-comp"
-msgstr "Athanor su cosmic-comp"
+#~ msgid "Athanor"
+#~ msgstr "Athanor"
 
-#: src/ui.rs:1524
-msgid "Workspace overview and Alt+Tab"
-msgstr "Panoramica degli spazi di lavoro e Alt+Tab"
+#~ msgid "Athanor on cosmic-comp"
+#~ msgstr "Athanor su cosmic-comp"
+
+#~ msgid "Workspace overview and Alt+Tab"
+#~ msgstr "Panoramica degli spazi di lavoro e Alt+Tab"

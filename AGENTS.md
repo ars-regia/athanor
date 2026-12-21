@@ -9,8 +9,8 @@ nested `AGENTS.md` with the rules of that area: read it before you change files 
 
 Athanor is an immutable, zero-trust Linux operating system shipped as a bootc image built on
 Fedora `base-atomic`. Its kernel, Azoth, is Fedora's kernel rebuilt with clang on the CachyOS
-base, with added hardening. The desktop runs today on cosmic-comp with Athanor's GTK4 shell;
-ADR-0141 moves it to Athanor's Sulphur compositor and Sal toolkit, and 1.0 first empties
+base, with added hardening. The desktop runs on Athanor's Sulphur compositor;
+ADR-0141 also moves its shell to Athanor's Sal toolkit, and 1.0 first empties
 `forge/config/own-allow.txt` (ADR-0151). The forge builds RPMs; the Rust crates form one workspace.
 
 ## Checks

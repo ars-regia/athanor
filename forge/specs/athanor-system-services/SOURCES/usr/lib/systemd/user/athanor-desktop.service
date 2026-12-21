@@ -3,7 +3,7 @@ Description=Athanor session readiness gate
 Documentation=https://github.com/ars-regia/athanor
 
 # The one thing every graphical unit needs and none of them can assume: a compositor that
-# answers. cosmic-comp creates its Wayland socket a moment before it can serve a surface,
+# answers. A compositor creates its Wayland socket a moment before it can serve a surface,
 # and a client that connects in that window dies on the first request -- GTK4 reports
 # "Failed to open display" and, on the error path, trips the session sandbox's system-call
 # filter (SIGSYS). Pulled by the target the desktop units would race exactly there and
@@ -11,9 +11,8 @@ Documentation=https://github.com/ars-regia/athanor
 #
 # So the target reaches "up" only through this gate, which blocks on a real Wayland
 # round-trip. Every unit ordered after it starts against a compositor already serving.
-# WAYLAND_DISPLAY is published to the user manager by athanor-desktop, cosmic-comp's client,
-# the only process that has it; by the time this gate runs it is already in the manager
-# environment, so wayland-info here reaches the compositor.
+# WAYLAND_DISPLAY is set in the user manager by the compositor once its sockets listen, before
+# athanor-sulphur.service starts the target, so wayland-info here reaches the compositor.
 Before=athanor-session.target
 # A session step (doc_session.md, SN6): oneshot, no restart. It stops with the session
 # (SN3), after every unit ordered after it, so the next login runs it again against the new
