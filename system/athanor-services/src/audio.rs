@@ -359,14 +359,27 @@ struct Shared {
 /// ports, which pipewire-pulse can list a refresh or more after the card reports the profile.
 const HEADSET_REFRESHES: u8 = 5;
 
+/// How long after its profile was asked for a headset choice may still be carried out: older,
+/// it is dropped and refused, so it never selects ports long after the person answered.
+const HEADSET_WAIT: Duration = Duration::from_secs(5);
+
 /// A headset choice that switched its card's profile ([`Shared::headset`]).
 #[derive(Clone, Debug, PartialEq)]
 struct PendingHeadset {
     card: u32,
     choice: Choice,
     profile: String,
+    /// When the profile was asked for; it also tells this choice from a later one.
+    since: Instant,
     /// The refreshes it has waited with the profile active, up to [`HEADSET_REFRESHES`].
     refreshes: u8,
+}
+
+impl PendingHeadset {
+    /// Whether it was asked for too long ago to be carried out ([`HEADSET_WAIT`]).
+    fn expired(&self) -> bool {
+        self.since.elapsed() >= HEADSET_WAIT
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -447,8 +460,17 @@ impl Shared {
             self.events.send(Event::Changed).ok();
         }
         // The profile a headset choice asked for is active: the ports follow, on what this
-        // refresh read. The choice stays pending until they are set or it is refused.
-        let pending = locked(&self.headset).clone();
+        // refresh read. The choice stays pending until they are set or it is refused, and one
+        // asked for too long ago is refused here, never carried out late.
+        let pending = {
+            let mut pending = locked(&self.headset);
+            if pending.as_ref().is_some_and(PendingHeadset::expired) {
+                *pending = None;
+                drop(pending);
+                return self.refuse("a headset choice whose ports did not come in time");
+            }
+            pending.clone()
+        };
         if let Some(PendingHeadset {
             card,
             choice,
@@ -490,14 +512,19 @@ impl Shared {
         })
     }
 
-    /// [`Shared::answer`] for the profile a headset choice asked for. Refused, the choice is
-    /// dropped, so a later switch to that profile by hand selects no ports.
+    /// [`Shared::answer`] for the profile the pending headset choice asked for, built right
+    /// after [`Shared::headset_plan`] set it. Refused, that choice is dropped, so a later switch
+    /// to the profile by hand selects no ports; a newer choice pending by then is kept.
     fn headset_profile_answer(self: &Arc<Self>) -> Box<dyn FnMut(bool)> {
         let shared = self.clone();
+        let asked = locked(&self.headset).as_ref().map(|asked| asked.since);
         let mut answer = self.answer("headset profile");
         Box::new(move |ok| {
             if !ok {
-                *locked(&shared.headset) = None;
+                let mut pending = locked(&shared.headset);
+                if pending.as_ref().map(|pending| pending.since) == asked {
+                    *pending = None;
+                }
             }
             answer(ok);
         })
@@ -505,8 +532,8 @@ impl Shared {
 
     /// What a headset choice comes to on what the last refresh read: the card's name and the
     /// plan, or none when it is refused, and counted, or waits. A choice whose profile is
-    /// active waits up to [`HEADSET_REFRESHES`] refreshes for the devices that carry its ports,
-    /// then is refused once.
+    /// active waits for the devices that carry its ports while the jack stays plugged, up to
+    /// [`HEADSET_REFRESHES`] refreshes and [`HEADSET_WAIT`], then is refused once.
     fn headset_plan(&self, (card, choice): (u32, Choice)) -> Option<(String, Plan)> {
         let state = self.state.borrow().clone();
         let Some(known) = state.cards.iter().find(|known| known.index == card) else {
@@ -524,6 +551,7 @@ impl Shared {
                     card,
                     choice,
                     profile: profile.clone(),
+                    since: Instant::now(),
                     refreshes: 0,
                 });
                 return Some((known.name.clone(), Plan::Profile(profile)));
@@ -539,8 +567,12 @@ impl Shared {
                 && waiting.choice == choice
                 && known.active.as_deref() == Some(waiting.profile.as_str())
         });
+        // Unplugged since, the jack asks again: the old choice is dropped at once.
+        let plugged = headset::combo(known).is_some();
         match waiting {
-            Some(waiting) if waiting.refreshes < HEADSET_REFRESHES => {
+            Some(waiting)
+                if plugged && waiting.refreshes < HEADSET_REFRESHES && !waiting.expired() =>
+            {
                 waiting.refreshes = waiting.refreshes.saturating_add(1);
                 return None;
             }
@@ -1768,10 +1800,24 @@ mod tests {
     /// A refresh that reads the laptop's card in its duplex profile and, with `devices`, the
     /// sink and the source that carry the combo jack's ports.
     fn refresh_laptop(shared: &Shared, devices: bool) {
+        refresh_card(shared, crate::headset::tests::laptop(), devices);
+    }
+
+    /// The laptop's card with nothing in the combo jack.
+    fn unplugged() -> Card {
+        let mut card = crate::headset::tests::laptop();
+        for port in card.ports.iter_mut().filter(|port| port.group.is_some()) {
+            port.available = false;
+        }
+        card
+    }
+
+    /// [`refresh_laptop`] with `card` as the refresh reads it.
+    fn refresh_card(shared: &Shared, card: Card, devices: bool) {
         assert!(shared.begin());
         {
             let mut gathering = locked(&shared.gathering);
-            gathering.cards = vec![crate::headset::tests::laptop()];
+            gathering.cards = vec![card];
             if devices {
                 let device = |name: &str| Device {
                     name: name.into(),
@@ -1811,6 +1857,7 @@ mod tests {
             card: 3,
             choice: Choice::Headset,
             profile: crate::headset::tests::DUPLEX.into(),
+            since: Instant::now(),
             refreshes: 0,
         })
     }
@@ -1869,12 +1916,62 @@ mod tests {
         refresh_laptop(&shared, true);
         assert_eq!(headset_commands(&inbox), 0, "no stale choice");
 
-        *locked(&shared.headset) = waiting();
+        let asked = waiting();
+        *locked(&shared.headset) = asked.clone();
         (shared.headset_profile_answer())(true);
+        assert_eq!(*locked(&shared.headset), asked, "a profile taken keeps it");
+    }
+
+    /// A refusal that comes after a newer choice was made drops only the choice it answers.
+    #[test]
+    fn a_late_refused_profile_keeps_a_newer_choice() {
+        let (shared, _inbox) = headset_model();
+        *locked(&shared.headset) = waiting();
+        let mut first = shared.headset_profile_answer();
+        let newer = waiting().map(|newer| PendingHeadset {
+            choice: Choice::Headphones,
+            since: Instant::now()
+                .checked_add(Duration::from_millis(1))
+                .expect("an instant ahead"),
+            ..newer
+        });
+        *locked(&shared.headset) = newer.clone();
+        first(false);
+        assert_eq!(*locked(&shared.headset), newer, "the newer choice stays");
+        assert_eq!(shared.state.borrow().refused, 1, "the refusal is counted");
+    }
+
+    /// The jack emptied while a choice waited for its devices: the choice is dropped and
+    /// refused at once, and a later refresh carries nothing out.
+    #[test]
+    fn an_unplugged_jack_drops_a_waiting_choice_at_once() {
+        let (shared, inbox) = headset_model();
+        *locked(&shared.headset) = waiting();
+        refresh_card(&shared, unplugged(), false);
+        assert_eq!(headset_commands(&inbox), 1, "the profile is still active");
+        assert_eq!(shared.headset_plan((3, Choice::Headset)), None);
+        assert_eq!(shared.state.borrow().refused, 1, "refused once");
+        assert_eq!(*locked(&shared.headset), None, "and dropped");
+        refresh_laptop(&shared, true);
         assert_eq!(
-            *locked(&shared.headset),
-            waiting(),
-            "a profile taken keeps it"
+            headset_commands(&inbox),
+            0,
+            "a new plug asks again; nothing old fires"
         );
+    }
+
+    /// A choice asked for longer ago than [`HEADSET_WAIT`] is refused at the next refresh,
+    /// never carried out.
+    #[test]
+    fn an_old_headset_choice_is_refused_not_carried_out() {
+        let (shared, inbox) = headset_model();
+        let since = Instant::now()
+            .checked_sub(HEADSET_WAIT)
+            .expect("an instant in the past");
+        *locked(&shared.headset) = waiting().map(|old| PendingHeadset { since, ..old });
+        refresh_laptop(&shared, true);
+        assert_eq!(headset_commands(&inbox), 0, "not carried out late");
+        assert_eq!(*locked(&shared.headset), None);
+        assert_eq!(shared.state.borrow().refused, 1, "refused once");
     }
 }
