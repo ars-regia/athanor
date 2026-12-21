@@ -71,8 +71,8 @@ impl SessionLockHandler for State {
     }
 
     /// Locks the session, unless a live lock holds it: dropping the locker answers `finished`.
-    /// A lock whose client has gone leaves the session locked, and a new lock takes it over, as
-    /// the protocol allows.
+    /// A lock whose client has gone, or withdrew it unconfirmed (`lock_destroyed`), leaves the
+    /// session locked, and a new lock takes it over, as the protocol allows.
     fn lock(&mut self, locker: SessionLocker) {
         if self.lock.as_ref().is_some_and(|lock| lock.lock.is_alive()) {
             return;
@@ -134,7 +134,8 @@ impl SessionLockHandler for State {
     /// A client withdrew its lock before it was confirmed. The session stays locked, against
     /// Smithay's advice (maintainer decision, 2026-12-21): a lock asked for never opens it without
     /// a password. The outputs are blank until a new lock takes it over (`lock`). The locker is
-    /// kept, though it confirms nothing any more, so that the leases go on being tried again.
+    /// kept, so that the leases go on being tried again (`locked_drawn`): Smithay marked it done
+    /// before this call, and a locker that is done confirms nothing.
     fn lock_destroyed(&mut self, lock: &ExtSessionLockV1) {
         let Some(held) = self.lock.as_mut().filter(|held| &held.lock == lock) else {
             return;

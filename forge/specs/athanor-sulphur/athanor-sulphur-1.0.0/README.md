@@ -13,8 +13,8 @@ cosmic-comp's session stays at the greeter as the second entry until this one pa
 | Field | Value |
 | --- | --- |
 | Repository | https://github.com/Smithay/smithay |
-| Revision | `ac5991ed2ac4280bf2af99003f21279dc7a9275f` |
-| Date | 2026-12-18 |
+| Revision | `0316804243e4a37f200b98dfc0c63cc0418fa28f` |
+| Date | 2026-12-21 |
 
 The revision is pinned in `Cargo.toml`; `deny.toml` admits this repository and no other git
 source. A new revision changes both lines and this table in one commit.
@@ -93,6 +93,7 @@ windows with their title and app id, and `ext-image-copy-capture-v1` copies one 
 through the toplevel capture source (an output since OS9 task 2), into a client's `wl_shm` buffer (`src/capture.rs`).
 `ext-session-lock-v1` shows only the lock surfaces and gives them the keyboard and the pointer,
 refuses every capture, and confirms the lock once every output has drawn it (`src/lock.rs`).
+A lock withdrawn before that leaves the session locked, until a new one takes over.
 `ext-idle-notify-v1` follows the input. Each output has its own dynamic workspaces
 (`doc_own_stack.md` OS2, `src/workspace.rs`), as cosmic-comp keeps them: an empty one always
 last, which a window placed on it turns into a new empty one after it, and a workspace emptied

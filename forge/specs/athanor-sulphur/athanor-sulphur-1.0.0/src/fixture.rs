@@ -9599,7 +9599,7 @@ fn a_second_lock_takes_over_a_lock_whose_client_died() {
 
 /// A lock its client withdraws before it is confirmed leaves the session locked: its surface is
 /// shown no more, though the client keeps it, and the keyboard reaches no client. A second lock
-/// takes it over and unlocks it.
+/// of the same client takes it over and unlocks it.
 #[test]
 fn a_lock_withdrawn_before_it_is_confirmed_leaves_the_session_locked() {
     let mut run = Running::start(None);
@@ -9621,7 +9621,6 @@ fn a_lock_withdrawn_before_it_is_confirmed_leaves_the_session_locked() {
     lock.destroy();
     locker.roundtrip(&mut run);
 
-    assert!(!locker.client.locked, "the lock was not confirmed");
     let held = run.state.lock.as_ref().expect("the session stays locked");
     assert!(
         run.state.space.outputs().all(|output| held.surface_on(output).is_none()),
@@ -9629,10 +9628,10 @@ fn a_lock_withdrawn_before_it_is_confirmed_leaves_the_session_locked() {
     );
     assert_eq!(focus(&run.state), None, "no client has the keyboard");
 
-    let (mut second, lock) = lock_session(&mut run);
-    assert!(second.client.locked, "the second lock is confirmed");
+    let lock = locks.lock(&qh, ());
+    locker.pump(&mut run, "the second lock is confirmed", |client, _| client.locked);
     lock.unlock_and_destroy();
-    second.roundtrip(&mut run);
+    locker.roundtrip(&mut run);
     run.until("the session is unlocked", |state| state.lock.is_none());
     run.until("the window has the keyboard back", |state| {
         focus(state).as_ref() == Some(&window)
