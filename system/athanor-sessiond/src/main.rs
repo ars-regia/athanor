@@ -164,14 +164,6 @@ async fn mono_audio(model: watch::Receiver<AudioState>, commands: mpsc::Unbounde
     tracing::error!("mono audio's key is no longer followed");
 }
 
-/// The watchdog, the session's Bluetooth agent, the battery notices, the combo jack's question
-/// and mono audio, and the reset, until the session stops the unit. The notices start now that
-/// cosmic-settings-daemon has left (SD22 step 8), so one process notifies at a time (NC13;
-/// maintainer decision, 2026-11-07). The daemon's connection to the session bus serves the
-/// watchdog's roundtrip (doc_session.md SN6) and `os.athanor.Agents1`; without it the manager
-/// would end the daemon for want of a ping, so a failed or closed connection is a failed run,
-/// and so is the end of the notices. An agent that stops is started again in the daemon
-/// (`agents::supervise`); the audio tasks log their end and the rest keeps running.
 /// A task whose end ends the daemon, which [`serve`] starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Supervised {
@@ -184,6 +176,14 @@ enum Supervised {
 /// What [`serve`] starts and watches: the first to end ends the daemon, and systemd restarts it.
 const SUPERVISED: [Supervised; 2] = [Supervised::BluetoothAgent, Supervised::BatteryNotices];
 
+/// The watchdog, the session's Bluetooth agent, the battery notices, the combo jack's question
+/// and mono audio, and the reset, until the session stops the unit. The notices start now that
+/// cosmic-settings-daemon has left (SD22 step 8), so one process notifies at a time (NC13;
+/// maintainer decision, 2026-11-07). The daemon's connection to the session bus serves the
+/// watchdog's roundtrip (doc_session.md SN6) and `os.athanor.Agents1`; without it the manager
+/// would end the daemon for want of a ping, so a failed or closed connection is a failed run,
+/// and so is the end of the notices. An agent that stops is started again in the daemon
+/// (`agents::supervise`); the audio tasks log their end and the rest keeps running.
 async fn serve() -> ExitCode {
     let connection = match zbus::Connection::session().await {
         Ok(connection) => connection,
