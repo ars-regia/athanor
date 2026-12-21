@@ -1,11 +1,10 @@
 """athanor-sulphur-session: the session on the own compositor, and its hand-off of the
-sign-in to cosmic-comp's session (doc_session.md revision 4, SN14 and SN15), or, once that
-session has left the image, to the recovery console (SN17)
+sign-in to the recovery console when it cannot start (doc_session.md, SN14, SN15 and SN17)
 (python3 -B -m unittest discover -s forge/specs/athanor-sulphur/tests -v).
 
 systemctl, systemd-cat, loginctl, busctl, gsettings, the compositor, the USBGuard hook,
-athanor-session and the recovery console are stand-ins that record their arguments; the script's absolute paths are
-rewritten to them. The reader of the import list and the list are the real ones, from
+and the recovery console are stand-ins that record their arguments; the script's absolute paths
+are rewritten to them. The reader of the import list and the list are the real ones, from
 athanor-system-config. Since LP18 step 3 the script supervises nothing: the lock is a guard
 unit of the session (doc_session.md, SN9).
 """
@@ -100,15 +99,18 @@ class CompositorSession(unittest.TestCase):
         )
         self.stub("gsettings", "echo false")
         self.stub("athanor-usbguard-hook", "")
-        self.stub("athanor-session", 'echo "$XDG_SESSION_TYPE" > "$W/handed-off"')
-        # The signals the console inherits ignored, from its own status.
-        self.stub("session-console", 'grep "^SigIgn:" /proc/$$/status > "$W/console-sigign"')
+        # The signals the console inherits ignored, from its own status, and its environment.
+        self.stub(
+            "session-console",
+            'grep "^SigIgn:" /proc/$$/status > "$W/console-sigign"\nenv > "$W/console-env"',
+        )
         text = SCRIPT.read_text()
         for path in (READER, ENVIRONMENT, IMPORT_LIST):
             self.assertIn(path, text)
             text = text.replace(path, str(CONFIG_SOURCES / path.lstrip("/")))
-        for name in ("athanor-session", "athanor-usbguard-hook"):
-            text = text.replace(f"/usr/bin/{name}", str(self.bin / name))
+        hook = "/usr/bin/athanor-usbguard-hook"
+        self.assertIn(hook, text)
+        text = text.replace(hook, str(self.bin / "athanor-usbguard-hook"))
         self.assertIn(CONSOLE, text)
         text = text.replace(CONSOLE, str(self.bin / "session-console"))
         self.text = text
@@ -153,16 +155,8 @@ class CompositorSession(unittest.TestCase):
         path = self.work / "journal"
         return path.read_text() if path.exists() else ""
 
-    def handed_off(self):
-        return (self.work / "handed-off").exists()
-
-    def assert_handed_off_before_start(self, reason):
-        self.assertTrue(self.handed_off())
-        self.assertIn(reason, self.journal())
-        self.assertNotIn(
-            "systemctl --user set-environment ATHANOR_OWN_COMPOSITOR=1", self.calls()
-        )
-        self.assertFalse(any("start --wait" in c for c in self.calls()))
+    def console_runs(self):
+        return [c for c in self.calls() if c.startswith("session-console")]
 
     def assert_cleaned_up(self):
         # SN15 step 3 (d): the names of the display (SN2), then this session's own.
@@ -171,7 +165,7 @@ class CompositorSession(unittest.TestCase):
     def test_a_session_that_started_ends_with_the_compositor_and_cleans_up(self):
         status, stderr = self.run_session()
         self.assertEqual(status, 0, stderr)
-        self.assertFalse(self.handed_off())
+        self.assertEqual(self.console_runs(), [])
         calls = self.calls()
         for call in (
             "systemctl --user set-environment ATHANOR_OWN_COMPOSITOR=1",
@@ -271,7 +265,7 @@ class CompositorSession(unittest.TestCase):
                 self.assertEqual(status, 1, stderr)
                 self.assertIn(reason, stderr + self.journal())
                 self.assertIn("the import list cannot be used", self.journal())
-                self.assertFalse(self.handed_off())
+                self.assertEqual(self.console_runs(), [])
                 # Step 1's cleanup ran; nothing of this session was set or started.
                 calls = self.calls()
                 self.assertIn(
@@ -309,9 +303,10 @@ class CompositorSession(unittest.TestCase):
         )
         status, stderr = self.run_session()
         self.assertEqual(status, 0, stderr)
-        self.assertFalse(self.handed_off())
+        self.assertEqual(self.console_runs(), [])
         exported = (self.work / "imported-env").read_text().splitlines()
         for line in (
+            "XDG_SESSION_CLASS=user",
             "LANG=it_IT.UTF-8",
             "LANGUAGE=it_IT.UTF-8:en_US.UTF-8",
             "LC_TIME=de_DE.UTF-8",
@@ -337,7 +332,7 @@ class CompositorSession(unittest.TestCase):
         (store / "accessibility.toml").write_text('schema = 1\nview_moves = "centered"\n')
         status, stderr = self.run_session(ATHANOR_A11Y="screen-reader,magnifier")
         self.assertEqual(status, 0, stderr)
-        self.assertFalse(self.handed_off(), self.journal())
+        self.assertEqual(self.console_runs(), [], self.journal())
         self.assertNotIn("magnifier", self.journal())
         self.assertFalse(any(c.startswith("gsettings") and "magnifier" in c for c in self.calls()))
         self.assertTrue(any("start --wait" in c for c in self.calls()))
@@ -345,20 +340,23 @@ class CompositorSession(unittest.TestCase):
     def test_a_session_that_did_not_start_hands_off_after_cleaning_up(self):
         status, stderr = self.run_session(start="fail")
         self.assertEqual(status, 0, stderr)
-        self.assertTrue(self.handed_off())
+        self.assertEqual(len(self.console_runs()), 1)
         self.assertIn(
             "the session did not start (systemctl start exited 1;"
             " Result=exit-code ExecMainStatus=1)",
             self.journal(),
         )
         self.assert_cleaned_up()
-        # cosmic-comp's session gets the environment the script exported.
-        self.assertEqual((self.work / "handed-off").read_text().strip(), "wayland")
+        # The console gets the environment the script exported.
+        self.assertIn(
+            "XDG_SESSION_TYPE=wayland",
+            (self.work / "console-env").read_text().splitlines(),
+        )
 
     def test_a_keyboard_setting_that_cannot_be_read_hands_off_after_cleaning_up(self):
         (self.work / "busctl-fails").write_text("")
         self.run_session()
-        self.assertTrue(self.handed_off())
+        self.assertEqual(len(self.console_runs()), 1)
         self.assertIn(
             "busctl get-property org.freedesktop.locale1 X11Layout failed",
             self.journal(),
@@ -366,14 +364,7 @@ class CompositorSession(unittest.TestCase):
         self.assertFalse(any("start --wait" in c for c in self.calls()))
         self.assert_cleaned_up()
 
-    def without_cosmic_comp_s_session(self):
-        """The image after #1602: no athanor-session, so a hand-off runs the console."""
-        (self.bin / "athanor-session").unlink()
-
-    def console_runs(self):
-        return [c for c in self.calls() if c.startswith("session-console")]
-
-    def test_without_cosmic_comp_s_session_each_failure_runs_the_recovery_console(self):
+    def test_each_failure_to_start_runs_the_recovery_console(self):
         # SN17: every case of SN14's hand-off, after the exit handler, with the cause logged.
         cases = [
             ("start", "fail", "the session did not start (systemctl start exited 1;"
@@ -386,14 +377,12 @@ class CompositorSession(unittest.TestCase):
         for fault, start, cause in cases:
             with self.subTest(fault=fault):
                 self.setUp()
-                self.without_cosmic_comp_s_session()
                 if fault in ("loginctl", "athanor-usbguard-hook"):
                     self.stub(fault, "exit 1")
                 elif fault != "start":
                     (self.work / fault).write_text("")
                 status, stderr = self.run_session(start=start)
                 self.assertEqual(status, 0, stderr)
-                self.assertFalse(self.handed_off())
                 runs = self.console_runs()
                 self.assertEqual(len(runs), 1, self.calls())
                 self.assertIn(cause, runs[0])
@@ -405,24 +394,11 @@ class CompositorSession(unittest.TestCase):
                 self.assertFalse(ignored & (1 << (signal.SIGHUP - 1)))
                 self.assertFalse(ignored & (1 << (signal.SIGTERM - 1)))
 
-    def test_without_cosmic_comp_s_session_a_session_that_started_runs_no_console(self):
-        self.without_cosmic_comp_s_session()
-        status, stderr = self.run_session()
-        self.assertEqual(status, 0, stderr)
-        self.assertEqual(self.console_runs(), [])
-
-    def test_without_cosmic_comp_s_session_a_failed_step_1_returns_to_the_greeter(self):
-        self.without_cosmic_comp_s_session()
-        (self.work / "stop-fails").write_text("")
-        status, _ = self.run_session()
-        self.assertNotEqual(status, 0)
-        self.assertEqual(self.console_runs(), [])
-
     def test_a_failed_cleanup_of_the_previous_session_ends_the_sign_in(self):
         (self.work / "stop-fails").write_text("")
         status, _ = self.run_session()
         self.assertNotEqual(status, 0)
-        self.assertFalse(self.handed_off())
+        self.assertEqual(self.console_runs(), [])
         self.assertFalse(any("start --wait" in c for c in self.calls()))
 
     def test_a_target_still_active_after_the_stop_is_logged_after_10_s(self):
@@ -439,7 +415,7 @@ class CompositorSession(unittest.TestCase):
             calls.index("systemctl --user stop athanor-sulphur.service"),
             max(i for i, c in enumerate(calls) if "unset-environment" in c),
         )
-        self.assertFalse(self.handed_off())
+        self.assertEqual(self.console_runs(), [])
 
     def test_a_target_stop_that_is_not_queued_is_logged_and_the_end_goes_on(self):
         self.assert_a_failed_stop_is_logged_and_the_end_goes_on(
@@ -457,7 +433,7 @@ class CompositorSession(unittest.TestCase):
         status, stderr = self.run_session()
         self.assertEqual(status, 0, stderr)
         self.assertIn(message, self.journal())
-        self.assertFalse(self.handed_off())
+        self.assertEqual(self.console_runs(), [])
         self.assert_cleaned_up()
 
     def test_a_hangup_while_the_compositor_runs_ends_the_session_without_a_hand_off(
@@ -471,7 +447,7 @@ class CompositorSession(unittest.TestCase):
         process.send_signal(signal.SIGHUP)
         _, stderr = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 129, stderr)
-        self.assertFalse(self.handed_off())
+        self.assertEqual(self.console_runs(), [])
         self.assert_cleaned_up()
 
     def calls_so_far(self):

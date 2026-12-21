@@ -112,7 +112,7 @@ no_acceptance_units() {
 # relinks /etc/greetd/config.toml to the image's own file at every boot (L+), so the
 # session is started again after each reboot, and restore_greetd puts the link back.
 GREETD_OWN=/usr/share/athanor-system-config/greetd.toml
-SESSION_COMMAND=/usr/bin/athanor-session
+SESSION_COMMAND=/usr/bin/athanor-sulphur-session
 seat_session() {
     guest_ssh loginctl list-sessions --no-legend | awk -v user="$GUEST_USER" '$3 == user && $4 == "seat0" { found = 1 } END { exit !found }'
 }

@@ -1,13 +1,11 @@
 //! What the greeter's card computes without drawing (doc_shell.md, section 3), kept free of
 //! the toolkit so that its rules are tested and the screen that calls it can change: the
 //! type-ahead of the account list, PAM's lines across the steps of a sign-in, the sign-in
-//! that owns the card, the clock, the seal's schedule and the session checked at start. No
+//! that owns the card, the clock and the seal's schedule. No
 //! widget is named here; the clock formats with strftime, in the time locale of the thread that
 //! draws the screen (`athanor_i18n::use_time_locale`), as GLib's date and time did under GTK.
 
 use athanor_trust_state::{ReadError, State};
-
-use crate::auth::Session;
 
 /// The seal's state is asked again every hour: the badge ages ("checked within 14 days"
 /// turns false without the state changing).
@@ -54,12 +52,6 @@ pub fn next_match(names: &[String], from: usize, letter: char) -> Option<usize> 
     (1..=names.len())
         .map(|step| (from + step) % names.len())
         .find(|&index| names[index].to_lowercase().starts_with(&letter))
-}
-
-/// The session checked at every start: the first of `sessions`, the default when none is
-/// offered. The choice is written nowhere (doc_session.md, SN14).
-pub fn checked_at_start(sessions: &[Session]) -> Session {
-    sessions.first().copied().unwrap_or_default()
 }
 
 /// What the card says of one sign-in besides its fields, kept free of GTK so that its rules
@@ -143,8 +135,7 @@ mod tests {
     use athanor_trust_state::ReadError;
 
     use super::{
-        checked_at_start, next_match, seal_retry, until_next_minute, Notices, Session, Turn,
-        CLOCK_FORMAT, SEAL_RETRY_SECS,
+        next_match, seal_retry, until_next_minute, Notices, Turn, CLOCK_FORMAT, SEAL_RETRY_SECS,
     };
 
     #[test]
@@ -235,16 +226,26 @@ mod tests {
         let morning = 1_793_610_300;
         assert_eq!(text(morning, CLOCK_FORMAT).as_deref(), Some("09:05"));
         // Tests run in the C locale: the names are English.
-        assert_eq!(text(morning, "%A %-d %B").as_deref(), Some("Monday 2 November"));
+        assert_eq!(
+            text(morning, "%A %-d %B").as_deref(),
+            Some("Monday 2 November")
+        );
         // Thursday 31 December 2026, 23:59:59 UTC.
         let evening = 1_798_761_599;
         assert_eq!(text(evening, CLOCK_FORMAT).as_deref(), Some("23:59"));
-        assert_eq!(text(evening, "%A %-d %B").as_deref(), Some("Thursday 31 December"));
+        assert_eq!(
+            text(evening, "%A %-d %B").as_deref(),
+            Some("Thursday 31 December")
+        );
     }
 
     #[test]
     fn the_clock_is_drawn_again_when_its_minute_changes() {
-        assert_eq!(until_next_minute(1_793_610_300), 60, "on the minute, the next one");
+        assert_eq!(
+            until_next_minute(1_793_610_300),
+            60,
+            "on the minute, the next one"
+        );
         assert_eq!(until_next_minute(1_793_610_359), 1);
         assert_eq!(until_next_minute(1_793_610_330), 30);
     }
@@ -262,18 +263,5 @@ mod tests {
             "an answer, even one that backs nothing, waits for the hour"
         );
         assert_eq!(seal_retry(&Err(ReadError::Untrusted), 1), None);
-    }
-
-    #[test]
-    fn the_first_session_offered_is_checked_at_start() {
-        assert_eq!(
-            checked_at_start(&[Session::Own, Session::CosmicComp]),
-            Session::Own
-        );
-        assert_eq!(
-            checked_at_start(&[Session::CosmicComp]),
-            Session::CosmicComp
-        );
-        assert_eq!(checked_at_start(&[]), Session::default());
     }
 }

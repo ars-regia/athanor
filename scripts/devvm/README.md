@@ -219,19 +219,16 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   bus, which Sal joins once `org.a11y.Status IsEnabled` is true there: each probe sets it first (`a11y-bus.sh`, which the cleanup undoes); the screenshots in `.scratch/greeter-acceptance/` are the only check of what is drawn.
   `cleanup` removes the accounts and the settings the stages made, and is not part of a run.
 - `default-session-acceptance.sh [stage...]` checks items 9 to 15 and 17 to 19 of
-  `doc_session.md` section 5 (revision 4: the own compositor's session as the greeter's
-  default, SN13 step 6) and answers section 4, questions 11 and 13. It signs a test account, `pia`,
-  in at the greeter through `keyboard_type.py` and `greeter_probe.py`, leaving the session
-  menu alone for the default or checking cosmic-comp's entry with the keyboard;
+  `doc_session.md` section 5 (the own compositor's session, the greeter's only one) and answers section 4, questions 11 and 13. It signs a test account, `pia`,
+  in at the greeter through `keyboard_type.py` and `greeter_probe.py`;
   `session_window.py` is the GTK4 field item 14 types into, the window holding item 10's
-  idle inhibitor and the windows question 11 activates. `default` and `cosmic` start each
-  session and check its units, the two component scopes and the end state; `kill`, `exit`,
+  idle inhibitor and the windows question 11 activates. `default` checks that the
+  greeter shows no session menu, starts the session and checks its units and the end state; `kill`, `exit`,
   `gate`, `ready`, `magnifier`, `filter` and `localed` break the start with SIGKILL, a
   drop-in under `/run/systemd/user`, a GNOME key, a dconf mode, a screen filter record, a
   bind mount or a masked `systemd-localed`, and time the greeter's return or the hand-off to
-  cosmic-comp's session; `keyboard` sets the system keyboard and puts it back; `linger`
-  kills the session's script and checks the supervisor's cleanup; `absent` removes the
-  compositor's files under `bootc usr-overlay`, and `absent` and `boot` reboot. The trap puts
+  the recovery console; `keyboard` sets the system keyboard and puts it back; `linger`
+  kills the session's script and checks the next sign-in's cleanup; `boot` reboots. The trap puts
   back every change a stage made, and names any it could not. Item 17's case of the greeter's
   magnifier is not run while the greeter sends no `ATHANOR_A11Y`. `cleanup` removes the
   account and is not part of a run.

@@ -1,9 +1,10 @@
-"""athanor-session exports the user's language, region and cursor (doc_session.md SN2)
+"""athanor-sulphur-session exports the user's language, region and cursor (doc_session.md SN2)
 (python3 -B -m unittest discover -s forge/specs/athanor-system-config/tests -v).
 
-The script runs unchanged but for the USBGuard hook's path; systemctl, busctl, gsettings
-and systemd-cat are stand-ins. systemd-cat records the journal messages and, for the call
-that starts the compositor, the environment the compositor would have been given.
+The script's step 4, from its first export to the session class, runs as it stands, with the
+functions it sources; loginctl, busctl, gsettings and systemd-cat are stand-ins. systemd-cat
+records the journal messages and, for the call the test adds after the exports, the environment
+the import would have read.
 """
 
 import subprocess
@@ -12,7 +13,13 @@ import unittest
 from pathlib import Path
 
 SOURCES = Path(__file__).resolve().parents[1] / "SOURCES"
-SCRIPT = SOURCES / "usr/bin/athanor-session"
+SCRIPT = (
+    SOURCES.parents[1]
+    / "athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
+)
+# Step 4's exports: from the first to the last, the session class.
+FIRST_EXPORT = "export XDG_CURRENT_DESKTOP="
+LAST_EXPORT = 'export XDG_SESSION_CLASS="$class"\n'
 IMPORT_LIST = SOURCES / "usr/share/athanor-system-config/session-import"
 ENVIRONMENT = "/usr/libexec/athanor/session-environment"
 FORMATS = (
@@ -24,7 +31,7 @@ FORMATS = (
     "LC_TELEPHONE",
     "LC_MEASUREMENT",
 )
-# Exported for cosmic-comp and never imported: environment.d gives the manager its own
+# Exported for the script's own children and never imported: environment.d gives the manager its own
 # (doc_session.md, SN2).
 NEVER_IMPORTED = {"XDG_DATA_DIRS", "GTK_IM_MODULE"}
 DEFAULTS = {
@@ -36,18 +43,21 @@ DEFAULTS = {
 
 class SessionEnvironment(unittest.TestCase):
     def session_environment(self, languages="as 0", settings=None, lang="en_US.UTF-8"):
-        """Runs athanor-session with busctl printing `languages` (None: busctl fails) and
+        """Runs the script's exports with busctl printing `languages` (None: busctl fails) and
         gsettings printing `settings` over DEFAULTS (a value None: that key fails)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         work = Path(tmp.name)
-        hook = "/usr/bin/athanor-usbguard-hook"
         text = SCRIPT.read_text()
-        self.assertIn(hook, text)
         self.assertIn(f". {ENVIRONMENT}\n", text)
-        text = text.replace(ENVIRONMENT, str(SOURCES / ENVIRONMENT.lstrip("/")))
-        script = work / "athanor-session"
-        script.write_text(text.replace(hook, "true"))
+        exports = text[text.index(FIRST_EXPORT) : text.index(LAST_EXPORT)] + LAST_EXPORT
+        # Every export of the script is in the part that runs.
+        self.assertEqual(text.count("\nexport "), ("\n" + exports).count("\nexport "))
+        script = work / "athanor-sulphur-session"
+        script.write_text(
+            f"set -eu\n. {SOURCES / ENVIRONMENT.lstrip('/')}\n{exports}"
+            "exec systemd-cat -t athanor-sulphur-session true\n"
+        )
         stubs = work / "bin"
         stubs.mkdir()
 
@@ -55,7 +65,7 @@ class SessionEnvironment(unittest.TestCase):
             (stubs / name).write_text("#!/bin/sh\n" + body)
             (stubs / name).chmod(0o755)
 
-        stub("systemctl", "exit 0\n")
+        stub("loginctl", "echo user\n")
         if languages is None:
             stub("busctl", "exit 1\n")
         else:
@@ -82,14 +92,18 @@ class SessionEnvironment(unittest.TestCase):
                 (work / key.replace(" ", "_")).write_text(value + "\n")
                 cases += f'"{key}") cat "{work}/{key.replace(" ", "_")}" ;;\n'
         stub("gsettings", f'case "$2 $3" in\n{cases}*) exit 2 ;;\nesac\n')
-        # A call with -p is a journal message; the other one starts the compositor.
+        # A call with -p is a journal message; the other one is the test's.
         stub(
             "systemd-cat",
             f'if [ "$1" = -p ]; then cat >> "{work}/journal"; else env > "{work}/env"; fi\n',
         )
-        self.run_env = {"PATH": f"{stubs}:/usr/bin:/bin", "LANG": lang}
+        self.run_env = {
+            "PATH": f"{stubs}:/usr/bin:/bin",
+            "LANG": lang,
+            "XDG_SESSION_ID": "3",
+        }
         self.work = work
-        subprocess.run(["/bin/sh", str(script)], env=self.run_env, check=True)
+        subprocess.run(["/usr/bin/bash", str(script)], env=self.run_env, check=True)
         journal = work / "journal"
         self.journal = journal.read_text() if journal.exists() else ""
         return self.recorded_environment()
@@ -198,13 +212,13 @@ class SessionEnvironment(unittest.TestCase):
         )
         # The same stand-in started straight from the login's environment.
         subprocess.run(
-            ["/bin/sh", "-c", "exec systemd-cat -t athanor-session true"],
+            ["/usr/bin/bash", "-c", "exec systemd-cat -t athanor-sulphur-session true"],
             env=self.run_env,
             check=True,
         )
         baseline = self.recorded_environment()
         exported = {name for name, value in env.items() if baseline.get(name) != value}
-        self.assertLessEqual({"LANG", "LANGUAGE", "XCURSOR_SIZE", *FORMATS}, exported)
+        self.assertLessEqual({"LANG", "LANGUAGE", "XCURSOR_SIZE", "XDG_SESSION_CLASS", *FORMATS}, exported)
         names = {
             line
             for line in IMPORT_LIST.read_text().splitlines()

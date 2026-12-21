@@ -307,7 +307,7 @@ area = "shell"
 status = "specified"
 spec = "doc_own_stack.md"
 item = "OS3"
-purpose = "Athanor's own Wayland compositor on Smithay, shipped as the greeter's default session (doc_session.md, SN14 and SN15) under decision 28 of doc_own_stack.md; cosmic-comp's session stays the second until it passes OS19 and the overview and the window switcher on Alt+Tab have come, and leaves in 1.0 (ADR-0141 decisions 3 and 4); from the change that moves the greeter it also runs greetd's greeter session in its greeter mode (doc_own_stack.md OS21, #1356)"
+purpose = "Athanor's own Wayland compositor on Smithay, shipped as the greeter's one session (doc_session.md, SN14 and SN15; ADR-0141 decision 3); from the change that moves the greeter it also runs greetd's greeter session in its greeter mode (doc_own_stack.md OS21, #1356)"
 
 [[component]]
 path = "forge/specs/athanor-layout-chooser"
@@ -522,7 +522,7 @@ area = "shell"
 status = "specified"
 spec = "doc_compositor.md"
 item = "CO3"
-purpose = "cosmic-comp with Athanor's patches, for cosmic-comp's session at the greeter; it leaves tier 2 in 1.0 (ADR-0141 decision 3)"
+purpose = "cosmic-comp with Athanor's patches, which no session of the image starts; it leaves tier 2 in 1.0 (ADR-0141 decision 3)"
 
 [[component]]
 path = "forge/specs/greenboot-rs"

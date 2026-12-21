@@ -20,7 +20,7 @@ RUN rpm -Uvh --nosignature --replacepkgs --replacefiles /tmp/acceptance-rpm/atha
     printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "${REGISTRY%%/*}" > /etc/containers/registries.conf.d/50-acceptance.conf && \
     mkdir -p /usr/lib/systemd/system/athanor-update-check.timer.d && \
     printf '[Timer]\nOnBootSec=\nOnBootSec=2min\nOnUnitActiveSec=6h\nRandomizedDelaySec=0\n' > /usr/lib/systemd/system/athanor-update-check.timer.d/10-acceptance.conf && \
-    printf '\n[initial_session]\ncommand = "/usr/bin/athanor-session"\nuser = "%s"\n' "${GUEST_USER}" >> /usr/share/athanor-system-config/greetd.toml && \
+    printf '\n[initial_session]\ncommand = "/usr/bin/athanor-sulphur-session"\nuser = "%s"\n' "${GUEST_USER}" >> /usr/share/athanor-system-config/greetd.toml && \
     if [ -n "${BREAK_GREETD}" ]; then mkdir -p /usr/lib/systemd/system/greetd.service.d && \
         printf '[Service]\nExecStart=\nExecStart=/usr/bin/false\n' > /usr/lib/systemd/system/greetd.service.d/99-acceptance-fail.conf; fi && \
     echo "${MARKER}" > /usr/share/athanor-acceptance-marker && \

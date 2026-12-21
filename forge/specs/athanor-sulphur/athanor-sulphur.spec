@@ -21,11 +21,10 @@ Provides:       athanor-sulphur(greeter-mode)
 BuildRequires:  rust cargo gcc pkgconf-pkg-config systemd-devel libxkbcommon-devel mesa-libgbm-devel pixman-devel libseat-devel libinput-devel
 # The renderer loads libEGL at run time; the session script calls systemctl, loginctl,
 # busctl and gsettings, starts athanor-session.target (athanor-system-services), and sources
-# the supervisor of the locker and the idle daemon, the reader of the import list and the
-# user's language, region and cursor, reads that list, runs the USBGuard hook and hands the
-# sign-in to athanor-session (athanor-system-config).
+# the reader of the import list and the user's language, region and cursor, reads that list
+# and runs the USBGuard hook (athanor-system-config).
 Requires:       systemd glib2 mesa-libEGL mesa-dri-drivers athanor-system-services
-# 74 ships the supervisor, the reader of the import list and the user's environment it sources.
+# 74 ships the reader of the import list and the user's environment it sources.
 Requires:       athanor-system-config >= 1.0.0-74
 # The compositor starts xwayland-satellite on the first X11 client (doc_own_stack.md, OS4).
 Requires:       xwayland-satellite
@@ -33,17 +32,17 @@ Requires:       xwayland-satellite
 Requires:       athanor-preferences-import
 # The font the reveal key's names are drawn with (doc_own_stack.md OS4, `reveal.rs`).
 Requires:       adwaita-sans-fonts
-# The recovery console the session script runs once cosmic-comp's session has left the image
-# (doc_session.md SN17).
+# The recovery console the session script runs when the session cannot start (doc_session.md
+# SN17).
 Requires:       athanor-recovery
 
 %description
 Athanor's own Wayland compositor on Smithay (doc_own_stack.md, milestone C1), the greeter's
-default session "Athanor" (doc_session.md, SN14 and SN15): athanor-sulphur-session starts
+only session (doc_session.md, SN14 and SN15): athanor-sulphur-session starts
 it as the user unit athanor-sulphur.service, which starts athanor-session.target once
 the display is ready. The allow-list of the clients granted its privileged globals is
-/usr/share/athanor/sulphur/privileged-clients. cosmic-comp's session stays the second
-entry, and takes the sign-in when this one cannot start.
+/usr/share/athanor/sulphur/privileged-clients. A session that cannot start
+runs the recovery console.
 
 %prep
 

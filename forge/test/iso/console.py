@@ -461,9 +461,9 @@ SESSION_DIAGNOSTICS = (
     b"systemctl --user status athanor-session.target athanor-desktop.service"
     b" athanor-bar.service athanor-dock.service athanor-shelld.service athanor-wallpaper.service"
     b" --no-pager -l | head -60",
-    # The compositor's own words, and the greeter's before them, under the tags the
+    # The session script's own words, and the greeter's before them, under the tags the
     # session scripts log them with.
-    b"journalctl -b --no-pager -t athanor-session -t athanor-greeter --since '-300s'"
+    b"journalctl -b --no-pager -t athanor-sulphur-session -t athanor-greeter --since '-300s'"
     b" | grep -v 'Could not resolve keysym' | tail -50",
     # What the user manager did with the session: the readiness gate timing out, a unit
     # dying at start, the target never reached.
