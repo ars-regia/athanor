@@ -21,8 +21,8 @@ environment (#1845), a second grant of the session lock, the old supervisor back
 idle daemon's unit no longer wanted by the session, masked, taken out of NoNewPrivileges or given
 another ExecStart by a drop-in, a second ScreenSaver activation file, the helper socket not enabled or enabled without its unit file, the helper setuid
 again (polkit 126), the helper's sandbox read-only over pam_faillock's tally directory (#144,
-#445), the settings daemon's sandbox read-only over the runtime directory where it binds the
-socket of its audio service, which leaves the volume keys dead (#144), a portal interface
+#445), anything that would start the retired cosmic-settings-daemon again (SD22 step 8), mono
+audio's schema org.athanor.desktop.audio missing, a portal interface
 routed by athanor-portals.conf to a backend that is not installed, does not implement it or
 cannot be activated, FileChooser routed to none, which fails every Open and Save of a Flatpak
 application (#144), the root greeter daemon of CVE-2026-25704 enabled, and the GSettings
