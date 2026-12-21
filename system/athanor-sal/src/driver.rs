@@ -483,6 +483,7 @@ fn new_app(
         loop_handle: loop_handle.clone(),
         input_surface: None,
         keyboard: None,
+        lock_keys: None,
     };
     Ok(App {
         application,
@@ -808,6 +809,8 @@ pub struct Shell {
     input_surface: Option<SurfaceId>,
     /// The seat's keyboard, while the seat has one ([`Shell::wl_keyboard`]).
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// The lock surface that takes the keys of every one ([`Shell::send_lock_keys_to`]).
+    lock_keys: Option<SurfaceId>,
 }
 
 /// What [`Shell::with_activation_token`] runs with the token the compositor gives.
@@ -1185,7 +1188,33 @@ impl Shell {
             .map_err(|e| format!("no session lock: {e}"))?;
         self.session_lock = Some(lock);
         self.lock_asked.clear();
+        self.lock_keys = None;
         Ok(())
+    }
+
+    /// Hands every key the compositor sends to a surface of the lock to lock surface `id`, as an
+    /// open menu takes them whichever surface has the keyboard (doc_lock_and_prompts.md, LP6 and
+    /// D44): the lock's field takes the typing on the output it is shown on, and the compositor
+    /// keeps the keyboard where it put it. The keys of no other surface go there. Until it is
+    /// called for a lock, and once `id` has closed, they go to the surface the compositor focused.
+    pub fn send_lock_keys_to(&mut self, id: SurfaceId) {
+        let before = self.lock_keys.replace(id).filter(|&before| before != id);
+        if let Some(surface) = before.and_then(|before| self.get_mut(before)) {
+            // As when the keyboard leaves it: a trusted field hides its characters.
+            surface.dirty |= surface.ui.keyboard_left();
+            self.drop_space_holds();
+        }
+    }
+
+    /// The surface that takes the keys the compositor sends to `id`: the one
+    /// [`Shell::send_lock_keys_to`] named while it is open and `id` is a lock surface, else `id`.
+    fn keys_of(&self, id: SurfaceId) -> SurfaceId {
+        let is_lock = |id: SurfaceId| {
+            let surface = self.surfaces.iter().find(|s| s.id == id);
+            surface.is_some_and(|s| matches!(s.shown, Shown::Lock(_)))
+        };
+        let named = self.lock_keys.filter(|&named| is_lock(named) && is_lock(id));
+        named.unwrap_or(id)
     }
 
     /// Ends the session lock that [`Application::locked`] confirmed, with `unlock_and_destroy`,
@@ -3353,17 +3382,19 @@ impl App {
     /// A shortcut capture that records stops as its window `id`, or the dialog over it, loses
     /// the keyboard, as when the focus leaves it, and a key held back from repeating is let go.
     fn keyboard_lost(&mut self, id: SurfaceId) {
-        for s in [id, self.shell.dialogs.topmost(id)] {
+        for s in [id, self.shell.keys_of(id), self.shell.dialogs.topmost(id)] {
             if let Some(surface) = self.shell.get_mut(s) {
                 surface.dirty |= surface.ui.keyboard_left();
             }
         }
     }
 
-    /// The surface that takes the keys the compositor sends: the one it focused, or the topmost
-    /// dialog that blocks it, which the compositor may never focus.
+    /// The surface that takes the keys the compositor sends: the one it focused, the lock surface
+    /// that takes the lock's keys ([`Shell::send_lock_keys_to`]), or the topmost dialog that
+    /// blocks it, which the compositor may never focus.
     fn key_target(&self) -> Option<SurfaceId> {
-        self.keyboard_focus.map(|id| self.shell.dialogs.topmost(id))
+        let id = self.shell.keys_of(self.keyboard_focus?);
+        Some(self.shell.dialogs.topmost(id))
     }
 
     /// The surface a key goes to: an open menu's, whichever of the application's surfaces the
@@ -3984,7 +4015,8 @@ impl KeyboardHandler for App {
         self.keyboard_focus = entered;
         // What the keyboard enters with comes in the modifiers that follow (`update_modifiers`).
         self.entering = entered;
-        if let Some(ui) = entered.and_then(|id| self.shell.ui_mut(id)) {
+        let takes = entered.map(|id| self.shell.keys_of(id));
+        if let Some(ui) = takes.and_then(|id| self.shell.ui_mut(id)) {
             enter_focus(ui, false);
         }
         self.keyboard_moved(wl, true);
@@ -4066,7 +4098,8 @@ impl KeyboardHandler for App {
             let state = self.shell.layouts.split([raw.depressed, raw.latched, raw.locked]);
             // The first modifiers after the keyboard's enter tell what it entered with.
             if self.entering.take() == Some(id) {
-                if let Some(surface) = self.shell.get_mut(id) {
+                let takes = self.shell.keys_of(id);
+                if let Some(surface) = self.shell.get_mut(takes) {
                     enter_focus(&mut surface.ui, navigates(&state));
                     surface.dirty = true;
                 }
@@ -6641,6 +6674,134 @@ mod tests {
         key <AC11> { [ apostrophe ], [ Cyrillic_e ] };
     };
 };"#;
+
+    /// A lock on two outputs whose keyboard is on the first surface, the card's field on the
+    /// second: the application, the driver, the two surfaces and the field. `check` runs before
+    /// the connection closes.
+    fn on_two_lock_surfaces(
+        check: impl FnOnce(&mut App, SurfaceId, SurfaceId, WidgetId),
+    ) -> Result<(), Error> {
+        let (client, server) = UnixStream::pair()?;
+        let offered = &[
+            ("wl_compositor", 4),
+            ("wl_shm", 1),
+            ("wl_output", 4),
+            ("ext_session_lock_manager_v1", 1),
+        ];
+        let thread = compositor(server, offered);
+        let conn = Connection::from_socket(client)?;
+        let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+        let qh = queue.handle();
+        let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+        let (actions, receiver) = channel::channel();
+        let mut app = new_app(
+            Box::new(Idle),
+            &conn,
+            &globals,
+            &qh,
+            event_loop.handle(),
+            false,
+            actions,
+        )?;
+        let output = app.output.outputs().next().ok_or("no output")?;
+        app.shell.lock()?;
+        let plain = Ui::new("Locked", Theme::default(), false);
+        let first = app.shell.open_lock(plain, &output)?;
+        let mut card = Ui::new("Locked", Theme::default(), false);
+        let field = card.trusted_password(Ui::ROOT, "Password");
+        card.set_focus(Some(field));
+        let second = app.shell.open_lock(card, &output)?;
+        app.keyboard_focus = Some(first);
+        check(&mut app, first, second, field);
+        // The lock's requests answered before the connection closes.
+        queue.roundtrip(&mut app)?;
+        drop((app, receiver, event_loop, qh, queue, globals));
+        conn.flush()?;
+        drop(conn);
+        thread.join().map_err(|_| "the compositor's thread panicked")??;
+        Ok(())
+    }
+
+    /// A key that types `text`.
+    fn typed(text: &str) -> KeyEvent {
+        KeyEvent {
+            time: 0,
+            raw_code: 30,
+            keysym: Keysym::a,
+            utf8: Some(text.into()),
+        }
+    }
+
+    /// The text of the card's field.
+    fn password(app: &App, surface: SurfaceId, field: WidgetId) -> String {
+        let text = app.shell.ui(surface).and_then(|ui| ui.password_text(field));
+        text.unwrap_or_default().to_owned()
+    }
+
+    /// D44 (#2175): the compositor keeps the keyboard on the first lock surface, and a key it
+    /// sends there reaches the field on the surface the lock named; one held repeats there.
+    #[test]
+    fn the_card_takes_the_keys_of_every_lock_surface() -> Result<(), Error> {
+        on_two_lock_surfaces(|app, first, second, field| {
+            app.key(typed("a"), false);
+            assert_eq!(password(app, second, field), "", "none named: the focused one's");
+            app.shell.send_lock_keys_to(second);
+            app.key(typed("b"), false);
+            app.repeat(typed("c"));
+            assert_eq!(password(app, second, field), "bc");
+            assert_eq!(app.key_receiver(), Some(second));
+            app.keyboard_focus = Some(second);
+            assert_eq!(app.key_receiver(), Some(second), "wherever the keyboard is");
+            app.shell.close(second);
+            app.keyboard_focus = Some(first);
+            assert_eq!(app.key_receiver(), Some(first), "the one named has closed");
+        })
+    }
+
+    /// D44: a surface that is no lock's keeps its keys while a lock surface is named, and a new
+    /// lock starts with none named.
+    #[test]
+    fn the_card_takes_no_key_of_another_surface() -> Result<(), Error> {
+        on_two_lock_surfaces(|app, first, second, _| {
+            app.shell.send_lock_keys_to(second);
+            let other = SurfaceId(u64::MAX);
+            assert_eq!(app.shell.keys_of(other), other);
+            app.shell.session_lock = None;
+            assert!(app.shell.lock().is_ok(), "a second lock");
+            assert_eq!(app.shell.keys_of(first), first);
+        })
+    }
+
+    /// D44: the surface with the card is the focused window for a screen reader, Caps Lock shows
+    /// on its field, and its characters shown in clear hide when the keyboard leaves the
+    /// surface the compositor gave it to, or when another surface is named.
+    #[test]
+    fn the_card_is_the_focused_window_of_a_lock() -> Result<(), Error> {
+        on_two_lock_surfaces(|app, first, second, field| {
+            app.shell.send_lock_keys_to(second);
+            app.sync_window_focus();
+            assert_eq!(app.window_focus, Some(second));
+            app.modifiers.caps_lock = true;
+            app.draw_dirty();
+            let warned = app.shell.ui(second).map(|ui| ui.caps_lock_shown(field));
+            assert_eq!(warned, Some(true));
+            for leave in [true, false] {
+                app.shell.send_lock_keys_to(second);
+                if let Some(ui) = app.shell.ui_mut(second) {
+                    ui.set_field_text(field, "hunter2");
+                    ui.set_peek(field, true);
+                    assert!(ui.is_peeking(field), "shown in clear");
+                }
+                if leave {
+                    app.keyboard_lost(first);
+                } else {
+                    app.shell.send_lock_keys_to(first);
+                }
+                let peeks = app.shell.ui(second).map(|ui| ui.is_peeking(field));
+                assert_eq!(peeks, Some(false), "leave: {leave}");
+            }
+        })
+    }
 
     /// What a [`Shortcuts`] application, on a window of a fake compositor that has the keyboard
     /// focus, is handed for `event` on [`US_RU`] with Russian active, through the driver's own

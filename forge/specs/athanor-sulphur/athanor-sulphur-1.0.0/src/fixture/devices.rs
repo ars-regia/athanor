@@ -1011,6 +1011,73 @@ pub(super) fn show_lock_surface(
     locker.pump(run, "the session is locked", |client, _| client.locked);
 }
 
+/// With a lock surface on each output, a pen brought over the second output takes the pointer to
+/// that output's surface, which the lock's card follows (doc_lock_and_prompts.md LP6, #2175); a
+/// touch there does not. The keyboard stays on the first surface through both.
+#[test]
+fn a_pen_takes_the_pointer_to_another_lock_surface_and_a_touch_does_not() {
+    let mut run = Running::start(None);
+    let (mut locker, lock, first, _) = locker_without_surface(&mut run);
+    let compositor: wl_compositor::WlCompositor = locker.bind(4);
+    let offered = locker.outputs_offered(&mut run);
+    let qh = locker.queue.handle();
+    let second = compositor.create_surface(&qh, ());
+    for (surface, name) in [(&first, offered[0]), (&second, offered[1])] {
+        let output: wl_output::WlOutput = locker.registry.bind(name, 4, &qh, ());
+        locker.client.lock_configure = None;
+        show_lock_surface(&mut run, &mut locker, &lock, surface, &output);
+    }
+    locker.roundtrip(&mut run);
+    let centre = |run: &Running, index: usize| {
+        let output = output_at(run, index);
+        let shown = run.state.space.output_geometry(&output).expect("placed");
+        (shown.loc + Point::from((shown.size.w / 2, shown.size.h / 2))).to_f64()
+    };
+    let pointer_on = |run: &Running| {
+        let focus = run.state.seat.get_pointer().and_then(|p| p.current_focus());
+        focus.map(|surface| surface.id().protocol_id())
+    };
+    let keyboard_on = |run: &Running| {
+        let focus = run.state.seat.get_keyboard().and_then(|k| k.current_focus());
+        focus.map(|surface| surface.id().protocol_id())
+    };
+    let (first, second) = (first.id().protocol_id(), second.id().protocol_id());
+    let there = centre(&run, 0);
+    run.state.pointer_moved_to("mouse".into(), there, InputTime::now());
+    assert_eq!(pointer_on(&run), Some(first), "the mouse on the first output");
+    assert_eq!(keyboard_on(&run), Some(first));
+
+    let there = centre(&run, 1);
+    super::touch::down(&mut run, 0, there);
+    super::touch::up(&mut run, 0);
+    assert_eq!(pointer_on(&run), Some(first), "a touch leaves the pointer");
+
+    let tablet = TabletDescriptor {
+        name: "fixture tablet".into(),
+        usb_id: None,
+        syspath: None,
+    };
+    let tool = smithay::backend::input::TabletToolDescriptor {
+        tool_type: TabletToolType::Pen,
+        hardware_serial: 1,
+        hardware_id_wacom: 0,
+        capabilities: TabletToolCapabilities::PRESSURE,
+    };
+    run.state.tablet_added(&tablet);
+    run.state.tool_proximity(
+        "pen".into(),
+        &tablet,
+        &tool,
+        there,
+        ProximityState::In,
+        AxisFrame::default(),
+        InputTime::now(),
+    );
+    assert_eq!(pointer_on(&run), Some(second), "a pen takes the pointer along");
+    assert_eq!(keyboard_on(&run), Some(first), "the keyboard stays");
+    run.stop();
+}
+
 /// A tip and a button held on `tool`.
 fn hold(run: &mut Running, tool: &smithay::backend::input::TabletToolDescriptor) {
     run.state

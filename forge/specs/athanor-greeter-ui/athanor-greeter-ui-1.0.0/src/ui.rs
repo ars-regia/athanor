@@ -1,9 +1,10 @@
 //! The greeter's screen on Sal (doc_shell.md, section 3; the plan of 2026-11-26, P3).
 //!
-//! Two layer surfaces on the output the compositor announces first, which move to another
-//! when that output leaves (`Placement`): the hearth, the prebuilt
-//! picture the wallpaper draws (`athanor_wallpaper::HEARTH_DIR`), on the top layer, and the
-//! card over it on the overlay layer, with the keyboard exclusive. The colours are Calmo's for
+//! Two layer surfaces on each output (`Placement`): the hearth, the prebuilt picture the
+//! wallpaper draws (`athanor_wallpaper::HEARTH_DIR`), on the top layer, and over it, on the
+//! overlay layer, the card on one output, with the keyboard exclusive, and the time and the
+//! date on the others. The card follows the pointer (doc_lock_and_prompts.md, LP6 and D44).
+//! The colours are Calmo's for
 //! the variant ATHANOR_GREETER_VARIANT names and the high-contrast toggle (doc_shell.md, SH5);
 //! the greeter reads no user setting. Every interactive widget carries an accessible name and
 //! every string goes through gettext (SH13). Text from PAM, NSS and the seal is plain text,
@@ -173,11 +174,14 @@ fn hearth_ui(variant: Variant, picture: Option<&Image>) -> Ui {
     ui
 }
 
-fn card_options() -> LayerOptions {
+/// The surface over the hearth: the keyboard is the one's with the `card`.
+fn card_options(card: bool) -> LayerOptions {
     let mut options = LayerOptions::new(Layer::Overlay);
     options.namespace = "greeter".into();
     options.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
-    options.keyboard = KeyboardInteractivity::Exclusive;
+    if card {
+        options.keyboard = KeyboardInteractivity::Exclusive;
+    }
     options
 }
 
@@ -189,8 +193,11 @@ fn hearth_options() -> LayerOptions {
     options
 }
 
-/// The size of `output` in logical pixels, and the scale its icons are drawn at.
-fn measure(output: &OutputInfo) -> ((f32, f32), u16) {
+/// An output's size in logical pixels, and the scale its icons are drawn at.
+type Area = ((f32, f32), u16);
+
+/// The area of `output`.
+fn measure(output: &OutputInfo) -> Area {
     let scale = u16::try_from(output.scale_factor.max(1)).unwrap_or(1);
     if let Some((w, h)) = output.logical_size {
         return ((w as f32, h as f32), scale);
@@ -270,99 +277,111 @@ struct Widgets {
     inks: [Vec<WidgetId>; 4],
 }
 
-/// Where the card stands: the output it was asked for, the card once it opened there, and the
-/// hearth under it. Generic over the surface, so that its tests need no compositor.
+/// What the greeter shows on one output.
 #[derive(Debug)]
-struct Placement<S> {
-    output: Option<u32>,
-    card: Option<S>,
+struct Place<S> {
+    output: u32,
+    area: Area,
+    /// The surface over the hearth: the card's, or the time and the date alone. None until it
+    /// opens, and once the compositor closed it.
+    face: Option<S>,
     hearth: Option<S>,
-    /// The card closed without the greeter asking while `output` was still announced: it opens
-    /// again when Sal tells that output left. A compositor may close a layer before it withdraws
-    /// the output (Sulphur does), so the close alone does not tell an unplug from a refusal, and
-    /// the output's name does not tell it later: the next output announced may take the same.
-    lost: bool,
+    /// The time and the date, where the card is not.
+    clock: Option<(WidgetId, WidgetId)>,
 }
 
-/// What follows a surface that closed without the greeter asking, or an output that left.
-#[derive(Debug, PartialEq, Eq)]
-enum AfterClose<S> {
-    /// Nothing: another surface or output, or a lost card whose output is still announced,
-    /// which the compositor would refuse again (Sal asks for none there until it leaves).
-    Nothing,
-    /// The lost card's output left: close the hearth if it is still open, and open the card
-    /// again on the output `on`, or, for `None`, on the next output announced.
-    Reopen { hearth: Option<S>, on: Option<u32> },
+/// The outputs, and which one has the card. Generic over the surface, so that its tests need no
+/// compositor.
+#[derive(Debug)]
+struct Placement<S> {
+    places: Vec<Place<S>>,
+    /// The output with the card, None while no output can show it: the next one announced takes
+    /// it. Without this, a card whose output left would leave no sign-in anywhere.
+    card: Option<u32>,
+    /// The output whose face the pointer is on.
+    under_pointer: Option<u32>,
 }
 
 impl<S: Copy + Eq> Placement<S> {
     const fn new() -> Self {
         Placement {
-            output: None,
+            places: Vec::new(),
             card: None,
+            under_pointer: None,
+        }
+    }
+
+    /// `output` announced: whether it takes the card, which no other output has.
+    fn announced(&mut self, output: u32, area: Area) -> bool {
+        self.places.retain(|place| place.output != output);
+        self.places.push(Place {
+            output,
+            area,
+            face: None,
             hearth: None,
-            lost: false,
-        }
+            clock: None,
+        });
+        *self.card.get_or_insert(output) == output
     }
 
-    /// Whether the card goes on `output`, announced now: only while no output has it.
-    fn ask(&mut self, output: u32) -> bool {
-        if self.output.is_some() {
-            return false;
-        }
-        self.output = Some(output);
-        true
+    fn at(&mut self, output: u32) -> Option<&mut Place<S>> {
+        self.places.iter_mut().find(|place| place.output == output)
     }
 
-    /// `surface` opened on `output`, or its output changed: whether it is the card.
-    fn opened(&mut self, surface: S, output: u32) -> bool {
-        if self.output != Some(output) {
-            return false;
-        }
-        self.card = Some(surface);
-        true
+    /// The output whose face is `surface`.
+    fn output_of(&self, surface: S) -> Option<u32> {
+        let place = self.places.iter().find(|place| place.face == Some(surface));
+        place.map(|place| place.output)
     }
 
-    /// `surface` closed without the greeter asking, with `outputs` still announced. Without
-    /// this, a card whose output left would leave every output without a sign-in. A card whose
-    /// output is no longer announced, which Sal closes once it has told the output left, opens
-    /// again at once; one whose output is still announced is lost until [`Placement::left`].
-    fn closed(&mut self, surface: S, outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
-        if self.hearth == Some(surface) {
-            self.hearth = None;
-            return AfterClose::Nothing;
-        }
-        if self.card != Some(surface) {
-            return AfterClose::Nothing;
-        }
-        self.card = None;
-        let remaining: Vec<u32> = outputs.collect();
-        if self
-            .output
-            .is_some_and(|output| remaining.contains(&output))
-        {
-            self.lost = true;
-            return AfterClose::Nothing;
-        }
-        self.reopen(remaining.into_iter())
+    /// The card's surface.
+    fn card(&self) -> Option<S> {
+        let place = self.places.iter().find(|place| Some(place.output) == self.card)?;
+        place.face
     }
 
-    /// `output` left, with `outputs` still announced: a card lost on it opens again.
-    fn left(&mut self, output: u32, outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
-        if !self.lost || self.output != Some(output) {
-            return AfterClose::Nothing;
+    /// The pointer entered (`inside`) or left `surface`: the output without the card it is on
+    /// now. A popup of the card is no face, and changes nothing.
+    fn pointer(&mut self, surface: S, inside: bool) -> Option<u32> {
+        let output = self.output_of(surface)?;
+        if !inside {
+            self.under_pointer = self.under_pointer.filter(|&under| under != output);
+            return None;
         }
-        self.reopen(outputs)
+        self.under_pointer = Some(output);
+        (self.card != Some(output)).then_some(output)
     }
 
-    /// The card again on the first of `outputs`, or on the next output announced.
-    fn reopen(&mut self, mut outputs: impl Iterator<Item = u32>) -> AfterClose<S> {
-        self.lost = false;
-        self.output = outputs.next();
-        AfterClose::Reopen {
-            hearth: self.hearth.take(),
-            on: self.output,
+    /// `surface` closed without the greeter asking: the output the card it had goes to, if any.
+    /// A compositor closes a layer before it withdraws the output or after, or refuses it on an
+    /// output that stays: in each case the output shows it no more, and Sal asks for no other
+    /// there until it leaves.
+    fn closed(&mut self, surface: S) -> Option<u32> {
+        if let Some(place) = self.places.iter_mut().find(|p| p.hearth == Some(surface)) {
+            place.hearth = None;
         }
+        let output = self.output_of(surface)?;
+        self.at(output)?.face = None;
+        self.rehome(output)
+    }
+
+    /// `output` left: its hearth, if it is still open, and the output its card goes to, if any.
+    fn left(&mut self, output: u32) -> (Option<S>, Option<u32>) {
+        let hearth = self.at(output).and_then(|place| place.hearth);
+        self.places.retain(|place| place.output != output);
+        (hearth, self.rehome(output))
+    }
+
+    /// The card, when `gone` had it, to the output the pointer is on, or else to the first one
+    /// that shows a face; to none, it waits for the next output announced.
+    fn rehome(&mut self, gone: u32) -> Option<u32> {
+        self.under_pointer = self.under_pointer.filter(|&under| under != gone);
+        if self.card != Some(gone) {
+            return None;
+        }
+        let first = self.places.iter().find(|place| place.face.is_some());
+        self.card = self.under_pointer.or(first.map(|place| place.output));
+        self.card
     }
 }
 
@@ -445,6 +464,37 @@ impl Greeter {
             // Until the service answers, nothing backs the badge.
             seal: Err(ReadError::Io(std::io::ErrorKind::NotConnected)),
         }
+    }
+
+    /// The surface of an output without the card, `size` large: the time and the date over the
+    /// hearth, where the card shows them.
+    fn plain(&self, size: (f32, f32)) -> Result<(Ui, (WidgetId, WidgetId)), Error> {
+        let mut ui = Ui::new("Athanor", theme(self.variant), crate::i18n::is_rtl());
+        (ui.min_width, ui.min_height) = size;
+        // The room of the card's top line, whose tallest widget is the seal: the time stays in
+        // its place when the card comes and goes.
+        let room = Image::from_rgba8(1, 1, vec![0; 4])?;
+        ui.image(Ui::ROOT, room, f32::from(SEAL_ICON), "");
+        let clock = clock_labels(&mut ui);
+        ui.set_ink(clock.0, Some(Rgba(palette(self.variant).clock_ink)));
+        show_time(&mut ui, clock);
+        ui.layout();
+        Ok((ui, clock))
+    }
+
+    /// Whether the card stays where it is, wherever the pointer goes (LP6): its field holds text,
+    /// which is never copied to another surface, a sign-in is under way, or PAM waits for an
+    /// answer.
+    fn holds_card(&self, ui: &Ui) -> bool {
+        let typed = self.widgets.as_ref().is_some_and(|w| {
+            let field = w.fields.field;
+            if w.fields.secret {
+                ui.password_text(field).is_some_and(|text| !text.is_empty())
+            } else {
+                ui.field_text(field).is_some_and(|text| !text.is_empty())
+            }
+        });
+        typed || self.waiting || self.pending.is_some()
     }
 
     /// Asks the seal's state at start, hourly, and sooner after no answer (doc_shell.md, SH12),
@@ -537,11 +587,8 @@ impl Greeter {
         ui.set_text_style(seal_words, style(SMALL, 600));
 
         // The clock and the date, over the card.
-        let clock = centred(&mut ui, Ui::ROOT, Kind::Label(String::new()));
-        ui.set_text_style(clock, style(CLOCK, 300));
+        let (clock, date) = clock_labels(&mut ui);
         clock_ink.push(clock);
-        let date = centred(&mut ui, Ui::ROOT, Kind::Label(String::new()));
-        ui.set_text_style(date, style(DATE, 500));
 
         // The card, centred in what the clock and the footer leave: an island takes the rest of
         // its column and centres its children along it.
@@ -728,8 +775,7 @@ impl Greeter {
 
     fn show_clock(&self, ui: &mut Ui) {
         if let Some(w) = &self.widgets {
-            ui.set_text(w.clock, &now_text(CLOCK_FORMAT));
-            ui.set_text(w.date, &now_text(&tr("%A %-d %B")));
+            show_time(ui, (w.clock, w.date));
         }
     }
 
@@ -1007,9 +1053,24 @@ impl Greeter {
         }
     }
 
+    /// The time and the date on the outputs without the card.
+    fn show_clocks(&self, shell: &mut Shell) {
+        for place in &self.placed.places {
+            if let (Some(face), Some(clock)) = (place.face, place.clock) {
+                if let Some(ui) = shell.ui_mut(face) {
+                    show_time(ui, clock);
+                    ui.layout();
+                }
+            }
+        }
+    }
+
     /// What the worker sent since the last turn.
     fn receive(&mut self, shell: &mut Shell, card: SurfaceId) {
         while let Ok(message) = self.messages.try_recv() {
+            if matches!(message, ToScreen::Tick) {
+                self.show_clocks(shell);
+            }
             let Some(ui) = shell.ui_mut(card) else {
                 return;
             };
@@ -1072,20 +1133,78 @@ impl Greeter {
         }
     }
 
-    /// The variant with high contrast `on`: the card's colours, and the hearth's.
+    /// The variant with high contrast `on`, on every output: the card's colours, the clocks'
+    /// and the hearths'.
     fn contrast(&mut self, shell: &mut Shell, on: bool) {
         self.variant = self.variant.with_high_contrast(on);
-        if let Some(ui) = self.placed.card.and_then(|card| shell.ui_mut(card)) {
+        if let Some(ui) = self.placed.card().and_then(|card| shell.ui_mut(card)) {
             ui.theme = theme(self.variant);
             self.paint(ui);
             ui.layout();
         }
-        if let Some(hearth) = self.placed.hearth {
-            let picture = self.hearth_picture();
-            if let Some(ui) = shell.ui_mut(hearth) {
+        let picture = self.hearth_picture();
+        for place in &self.placed.places {
+            if let Some(ui) = place.hearth.and_then(|hearth| shell.ui_mut(hearth)) {
                 *ui = hearth_ui(self.variant, picture.as_ref());
             }
         }
+        let outputs = self.placed.places.iter().map(|place| place.output);
+        let plain: Vec<u32> = outputs.filter(|&at| self.placed.card != Some(at)).collect();
+        for output in plain {
+            self.show_plain(shell, output);
+        }
+    }
+
+    /// Puts the time and the date alone on `output`'s surface.
+    fn show_plain(&mut self, shell: &mut Shell, output: u32) {
+        let Some((face, area)) = self.placed.at(output).map(|place| (place.face, place.area))
+        else {
+            return;
+        };
+        let (plain, clock) = match self.plain(area.0) {
+            Ok(plain) => plain,
+            Err(error) => return shell.fail(error),
+        };
+        if let Some(ui) = face.and_then(|face| shell.ui_mut(face)) {
+            *ui = plain;
+        }
+        if let Some(place) = self.placed.at(output) {
+            place.clock = Some(clock);
+        }
+    }
+
+    /// Builds the card on `output`'s surface, for its size, and gives that surface the keyboard.
+    fn show_card_on(&mut self, shell: &mut Shell, output: u32) {
+        let Some(place) = self.placed.at(output) else {
+            return;
+        };
+        place.clock = None;
+        let face = place.face;
+        (self.size, self.scale) = place.area;
+        let built = match self.build() {
+            Ok(built) => built,
+            Err(error) => return shell.fail(error),
+        };
+        let layout = shell.keyboard_layout();
+        let Some(face) = face else {
+            return;
+        };
+        if let Some(ui) = shell.ui_mut(face) {
+            *ui = built;
+            self.layout_chip(ui, layout);
+        }
+        if let Err(error) = shell.set_layer(face, &card_options(true)) {
+            shell.fail(error);
+        }
+    }
+
+    /// The card on `output` after the one it was on was lost, with what was typed. An open
+    /// question goes unanswered, which cancels it, as when the card is laid out again.
+    fn recover_card(&mut self, shell: &mut Shell, output: u32) {
+        if self.pending.take().is_some() {
+            self.waiting = true;
+        }
+        self.show_card_on(shell, output);
     }
 
     /// The hearth for the variant, decoded once; none in high contrast, or when it cannot be
@@ -1170,15 +1289,24 @@ impl Greeter {
 }
 
 impl Application for Greeter {
-    /// The card on the first output announced, or on the next one once the card's output left
-    /// with no other announced (`Placement`); the others show what the compositor shows.
+    /// A surface on each output: the card on the first one announced, or on the next one when no
+    /// output shows it (`Placement`), and the time and the date on the others.
     fn output(&mut self, output: &OutputInfo) -> Option<(Ui, LayerOptions)> {
-        if !self.placed.ask(output.id) {
-            return None;
-        }
-        (self.size, self.scale) = measure(output);
-        match self.build() {
-            Ok(ui) => Some((ui, card_options())),
+        let area = measure(output);
+        let card = self.placed.announced(output.id, area);
+        let built = if card {
+            (self.size, self.scale) = area;
+            self.build()
+        } else {
+            self.plain(area.0).map(|(ui, clock)| {
+                if let Some(place) = self.placed.at(output.id) {
+                    place.clock = Some(clock);
+                }
+                ui
+            })
+        };
+        match built {
+            Ok(ui) => Some((ui, card_options(card))),
             Err(error) => {
                 self.failure.get_or_insert(error);
                 None
@@ -1186,27 +1314,34 @@ impl Application for Greeter {
         }
     }
 
-    /// An output left: a card lost on it, closed while it was still announced, opens again on
-    /// an output still announced, or on the next one (`Placement::left`).
+    /// An output left: its hearth goes, and a card it had goes to another (`Placement::left`).
     fn output_left(&mut self, shell: &mut Shell, output: &OutputInfo) {
-        let after = self
-            .placed
-            .left(output.id, shell.outputs().map(|output| output.id));
-        self.reopen(shell, after);
+        let (hearth, to) = self.placed.left(output.id);
+        if let Some(hearth) = hearth {
+            shell.close(hearth);
+        }
+        if let Some(to) = to {
+            self.recover_card(shell, to);
+        }
     }
 
-    /// The card opened, or its output changed: the hearth opens under it, and the card is laid
-    /// out again for another size, where an open question goes unanswered, which cancels it.
+    /// A surface opened, or its output changed: the hearth opens under it, and it is laid out
+    /// again for another size, where an open question goes unanswered, which cancels it.
     fn output_changed(&mut self, shell: &mut Shell, surface: SurfaceId, output: &OutputInfo) {
-        if !self.placed.opened(surface, output.id) {
+        let area = measure(output);
+        let Some(place) = self.placed.at(output.id) else {
             return;
-        }
-        if self.placed.hearth.is_none() {
+        };
+        place.face = Some(surface);
+        let resized = std::mem::replace(&mut place.area, area) != area;
+        if place.hearth.is_none() {
             let picture = self.hearth_picture();
             let ui = hearth_ui(self.variant, picture.as_ref());
             match shell.open_layer(ui, hearth_options(), output.name.as_deref()) {
                 Ok(hearth) => {
-                    self.placed.hearth = Some(hearth);
+                    if let Some(place) = self.placed.at(output.id) {
+                        place.hearth = Some(hearth);
+                    }
                     // A picture, not a control: the screen reader reads the card alone.
                     if let Err(error) = shell.set_accessible(hearth, false) {
                         tracing::warn!(%error, "the hearth stays in the accessibility tree");
@@ -1215,20 +1350,14 @@ impl Application for Greeter {
                 Err(error) => tracing::warn!(%error, "the hearth cannot open"),
             }
         }
-        let measured = measure(output);
-        if measured != (self.size, self.scale) {
-            (self.size, self.scale) = measured;
-            if self.pending.take().is_some() {
-                self.waiting = true;
+        if self.placed.card() != Some(surface) {
+            if resized {
+                self.show_plain(shell, output.id);
             }
-            match self.build() {
-                Ok(ui) => {
-                    if let Some(card) = shell.ui_mut(surface) {
-                        *card = ui;
-                    }
-                }
-                Err(error) => return shell.fail(error),
-            }
+            return;
+        }
+        if resized {
+            return self.recover_card(shell, output.id);
         }
         let layout = shell.keyboard_layout();
         if let Some(ui) = shell.ui_mut(surface) {
@@ -1236,15 +1365,39 @@ impl Application for Greeter {
         }
     }
 
+    /// The card follows the pointer to another output, unless something holds it where it is; a
+    /// move held back waits for the next entry (doc_lock_and_prompts.md, LP6).
+    fn pointer(&mut self, shell: &mut Shell, surface: SurfaceId, inside: bool) {
+        let Some(to) = self.placed.pointer(surface, inside) else {
+            return;
+        };
+        let card = self.placed.card().and_then(|card| Some((card, shell.ui(card)?)));
+        let Some(from) = card
+            .filter(|(_, ui)| !self.holds_card(ui))
+            .map(|(card, _)| card)
+        else {
+            return;
+        };
+        if let Some(left) = self.placed.card.replace(to) {
+            self.show_plain(shell, left);
+        }
+        // The surface left gives the keyboard up first: the compositor then gives it to the one
+        // that asks for it next.
+        if let Err(error) = shell.set_layer(from, &card_options(false)) {
+            return shell.fail(error);
+        }
+        self.show_card_on(shell, to);
+    }
+
     fn layout_changed(&mut self, shell: &mut Shell) {
         let layout = shell.keyboard_layout();
-        if let Some(ui) = self.placed.card.and_then(|card| shell.ui_mut(card)) {
+        if let Some(ui) = self.placed.card().and_then(|card| shell.ui_mut(card)) {
             self.layout_chip(ui, layout);
         }
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if Some(surface) != self.placed.card {
+        if Some(surface) != self.placed.card() {
             return;
         }
         let Some(w) = &self.widgets else {
@@ -1302,7 +1455,7 @@ impl Application for Greeter {
         key: &Key,
         modifiers: KeyModifiers,
     ) -> bool {
-        if Some(surface) != self.placed.card {
+        if Some(surface) != self.placed.card() {
             return false;
         }
         let Some(ui) = shell.ui_mut(surface) else {
@@ -1330,7 +1483,7 @@ impl Application for Greeter {
         if let Some(failure) = self.failure.take() {
             return shell.fail(failure);
         }
-        if let Some(card) = self.placed.card {
+        if let Some(card) = self.placed.card() {
             self.receive(shell, card);
         }
         if let Some(failure) = self.failure.take() {
@@ -1338,42 +1491,10 @@ impl Application for Greeter {
         }
     }
 
-    /// A layer closed. Once the card's output has left, the card opens again on an
-    /// output still announced, or on the next one (`Placement::closed`).
+    /// A layer closed: a card it had goes to another output (`Placement::closed`).
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
-        let after = self
-            .placed
-            .closed(surface, shell.outputs().map(|output| output.id));
-        self.reopen(shell, after);
-    }
-}
-
-impl Greeter {
-    /// The card again, after its output left: on the output `on`, or on the next announced.
-    fn reopen(&mut self, shell: &mut Shell, after: AfterClose<SurfaceId>) {
-        let AfterClose::Reopen { hearth, on } = after else {
-            return;
-        };
-        if let Some(hearth) = hearth {
-            shell.close(hearth);
-        }
-        // An open question goes unanswered, which cancels it, as when the card is laid out again.
-        if self.pending.take().is_some() {
-            self.waiting = true;
-        }
-        let Some(output) = on.and_then(|id| shell.outputs().find(|o| o.id == id).cloned()) else {
-            return;
-        };
-        (self.size, self.scale) = measure(&output);
-        match self.build() {
-            // Sal tells the application nothing of the output of a surface open_layer opened:
-            // the card is placed here, and a later change of this output's mode or scale is
-            // not followed until the greeter starts again.
-            Ok(ui) => match shell.open_layer(ui, card_options(), output.name.as_deref()) {
-                Ok(card) => self.output_changed(shell, card, &output),
-                Err(error) => shell.fail(error),
-            },
-            Err(error) => shell.fail(error),
+        if let Some(to) = self.placed.closed(surface) {
+            self.recover_card(shell, to);
         }
     }
 }
@@ -1388,6 +1509,21 @@ pub fn run(accounts: Vec<Account>, runtime: Handle) -> Result<(), Error> {
     let greeter = Greeter::new(accounts, runtime, Screen::new(sender, ping), messages);
     greeter.start_timers();
     athanor_sal::run_with(greeter, source)
+}
+
+/// The labels of the time and the date, empty, under what `ui` holds.
+fn clock_labels(ui: &mut Ui) -> (WidgetId, WidgetId) {
+    let clock = centred(ui, Ui::ROOT, Kind::Label(String::new()));
+    ui.set_text_style(clock, style(CLOCK, 300));
+    let date = centred(ui, Ui::ROOT, Kind::Label(String::new()));
+    ui.set_text_style(date, style(DATE, 500));
+    (clock, date)
+}
+
+/// The time and the date now, in the labels of [`clock_labels`].
+fn show_time(ui: &mut Ui, (clock, date): (WidgetId, WidgetId)) {
+    ui.set_text(clock, &now_text(CLOCK_FORMAT));
+    ui.set_text(date, &now_text(&tr("%A %-d %B")));
 }
 
 /// `kind` centred across `parent`, a column: in the middle of a centre box.
@@ -1435,111 +1571,156 @@ mod tests {
         (greeter, runtime, source)
     }
 
-    /// The card on output 1 (surface 10) over its hearth (11).
-    fn placed_on_one() -> Placement<u32> {
+    const AREA: Area = ((1920.0, 1080.0), 1);
+
+    /// Outputs 1 and 2, whose faces are surfaces 10 and 20 over the hearths 11 and 21, with the
+    /// card on 1.
+    fn placed_on_two() -> Placement<u32> {
         let mut placed = Placement::new();
-        assert!(placed.ask(1), "the first output announced takes the card");
-        assert!(!placed.ask(2), "one card");
-        assert!(placed.opened(10, 1));
-        placed.hearth = Some(11);
+        for (output, card) in [(1, true), (2, false)] {
+            assert_eq!(placed.announced(output, AREA), card, "the first takes the card");
+            let place = placed.at(output).expect("a place");
+            (place.face, place.hearth) = (Some(output * 10), Some(output * 10 + 1));
+        }
+        assert_eq!(placed.card(), Some(10));
         placed
     }
 
     #[test]
-    fn a_card_closed_before_its_output_leaves_moves_to_the_output_still_there() {
-        // Sulphur's order: the layers close, then the output's global goes, then Sal loses
-        // what was still on it.
-        let mut placed = placed_on_one();
-        assert_eq!(placed.closed(10, [1, 2].into_iter()), AfterClose::Nothing);
-        assert_eq!(
-            placed.left(2, [1].into_iter()),
-            AfterClose::Nothing,
-            "another output"
-        );
-        assert_eq!(
-            placed.left(1, [2].into_iter()),
-            AfterClose::Reopen {
-                hearth: Some(11),
-                on: Some(2)
-            }
-        );
-        assert_eq!(placed.closed(11, [2].into_iter()), AfterClose::Nothing);
-        assert_eq!(placed.left(1, [2].into_iter()), AfterClose::Nothing, "once");
-        assert!(placed.opened(20, 2), "the card opened again on 2");
-        assert!(!placed.ask(3), "output 3 announced: the card stays on 2");
+    fn the_card_follows_the_pointer_to_the_face_it_enters() {
+        let mut placed = placed_on_two();
+        assert_eq!(placed.pointer(10, true), None, "the card's own");
+        assert_eq!(placed.pointer(10, false), None);
+        assert_eq!(placed.under_pointer, None);
+        assert_eq!(placed.pointer(99, true), None, "a popup of the card");
+        assert_eq!(placed.under_pointer, None);
+        assert_eq!(placed.pointer(20, true), Some(2));
+        placed.card = Some(2);
+        assert_eq!(placed.card(), Some(20));
+        assert_eq!(placed.pointer(20, true), None, "it is there already");
+        assert!(!placed.announced(3, AREA), "a new output does not take it");
     }
 
     #[test]
-    fn a_card_closed_before_its_only_output_leaves_opens_on_the_next_one_announced() {
-        let mut placed = placed_on_one();
-        assert_eq!(placed.closed(10, [1].into_iter()), AfterClose::Nothing);
-        assert!(!placed.ask(4), "not before its output has left");
-        assert_eq!(
-            placed.left(1, std::iter::empty()),
-            AfterClose::Reopen {
-                hearth: Some(11),
-                on: None
-            }
-        );
-        assert!(placed.ask(4), "the output plugged in again takes the card");
-        assert!(placed.opened(30, 4));
-        assert_eq!(placed.card, Some(30));
+    fn the_card_follows_when_its_output_goes_in_either_order() {
+        // Sulphur's order: the layers close, then the output leaves.
+        let mut placed = placed_on_two();
+        assert_eq!(placed.closed(11), None, "a hearth");
+        assert_eq!(placed.closed(10), Some(2), "at once");
+        assert_eq!(placed.card(), Some(20));
+        assert_eq!(placed.left(1), (None, None), "once");
+        // The output first, then its layers.
+        let mut placed = placed_on_two();
+        assert_eq!(placed.left(1), (Some(11), Some(2)));
+        assert_eq!(placed.closed(10), None, "once");
+        // An output without the card.
+        let mut placed = placed_on_two();
+        assert_eq!(placed.closed(20), None);
+        assert_eq!(placed.left(2), (Some(21), None));
+        assert_eq!(placed.card(), Some(10));
     }
 
     #[test]
-    fn a_card_closed_before_its_output_leaves_opens_on_one_that_takes_its_name() {
-        // The compositor gives the output plugged in again the global name of the one that
-        // left, within one batch: the name alone would say the card's output never left.
-        let mut placed = placed_on_one();
-        assert_eq!(placed.closed(10, [1].into_iter()), AfterClose::Nothing);
-        assert_eq!(
-            placed.left(1, std::iter::empty()),
-            AfterClose::Reopen {
-                hearth: Some(11),
-                on: None
-            }
-        );
-        assert!(placed.ask(1), "the new output 1 takes the card");
-        assert!(placed.opened(40, 1));
-        assert_eq!(placed.card, Some(40));
+    fn the_card_follows_the_pointer_when_its_output_goes_and_not_the_first_left() {
+        let mut placed = placed_on_two();
+        assert!(!placed.announced(3, AREA));
+        placed.at(3).expect("a place").face = Some(30);
+        assert_eq!(placed.pointer(30, true), Some(3), "held back by the text, say");
+        assert_eq!(placed.closed(10), Some(3));
+        // The pointer's own goes: the first one left.
+        assert_eq!(placed.closed(30), Some(2));
+        assert_eq!(placed.under_pointer, None);
     }
 
     #[test]
-    fn a_card_closed_after_its_output_left_moves_at_once() {
-        // The output's global goes first, as Sal's output_destroyed tells it, and the card
-        // closes with it.
-        let mut placed = placed_on_one();
-        assert_eq!(
-            placed.left(1, [2, 3].into_iter()),
-            AfterClose::Nothing,
-            "not lost yet"
-        );
-        assert_eq!(
-            placed.closed(10, [2, 3].into_iter()),
-            AfterClose::Reopen {
-                hearth: Some(11),
-                on: Some(2)
+    fn the_card_follows_on_the_next_output_when_the_only_one_goes() {
+        for closed_first in [true, false] {
+            let mut placed = Placement::new();
+            assert!(placed.announced(1, AREA));
+            placed.at(1).expect("a place").face = Some(10);
+            if closed_first {
+                assert_eq!(placed.closed(10), None, "nowhere to go");
+                assert_eq!(placed.left(1), (None, None));
+            } else {
+                assert_eq!(placed.left(1), (None, None));
+                assert_eq!(placed.closed(10), None);
             }
-        );
-        assert!(placed.opened(20, 2), "the card opened again on 2");
-        assert!(!placed.ask(1), "output 1 back: the card stays on 2");
+            assert_eq!(placed.card(), None);
+            // The compositor may give it the global name of the one that left.
+            assert!(placed.announced(1, AREA), "plugged in again");
+            placed.at(1).expect("a place").face = Some(40);
+            assert_eq!(placed.card(), Some(40));
+        }
     }
 
     #[test]
-    fn a_card_the_compositor_closed_on_an_output_still_there_waits_for_it_to_leave() {
-        let mut placed = placed_on_one();
-        assert_eq!(placed.closed(10, [1, 2].into_iter()), AfterClose::Nothing);
-        assert_eq!(placed.left(2, [1].into_iter()), AfterClose::Nothing);
-        assert!(!placed.ask(3), "it would refuse it again");
-        assert_eq!(placed.card, None);
-        assert_eq!(
-            placed.left(1, [3].into_iter()),
-            AfterClose::Reopen {
-                hearth: Some(11),
-                on: Some(3)
-            },
-            "output 1 left at last"
-        );
+    fn the_card_follows_never_to_an_output_that_refused_it() {
+        let mut placed = placed_on_two();
+        assert_eq!(placed.closed(20), None, "output 2 stays, with no face");
+        assert_eq!(placed.closed(10), None, "neither can show it");
+        assert_eq!(placed.card(), None);
+        assert!(placed.announced(3, AREA), "the next one announced does");
+    }
+
+    #[test]
+    fn the_card_follows_only_when_nothing_holds_it() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        assert!(!greeter.holds_card(&ui), "an empty field");
+        let field = greeter.widgets.as_ref().expect("the widgets").fields.field;
+        ui.set_field_text(field, "hunt");
+        assert!(greeter.holds_card(&ui), "a password half typed");
+        ui.set_field_text(field, "");
+        greeter.wait(&mut ui);
+        assert!(greeter.holds_card(&ui), "a sign-in under way");
+        let (reply, _answer) = oneshot::channel();
+        greeter.ask(&mut ui, Prompt::Secret("Code".into()), reply);
+        assert!(greeter.holds_card(&ui), "PAM waits for an answer");
+        greeter.open(&mut ui, None);
+        assert!(!greeter.holds_card(&ui), "Other user, with no name yet");
+        let field = greeter.widgets.as_ref().expect("the widgets").fields.field;
+        ui.set_field_text(field, "ri");
+        assert!(greeter.holds_card(&ui), "a user name half typed");
+        ui.set_field_text(field, "");
+        greeter.go_back(&mut ui);
+        assert!(!greeter.holds_card(&ui), "the list");
+    }
+
+    #[test]
+    fn the_card_follows_with_its_account_and_its_message() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        greeter.open(&mut ui, None);
+        greeter.error = Some("Sign-in failed: no".into());
+        greeter.size = (1280.0, 800.0);
+        let ui = greeter.build().expect("the card on another output");
+        let w = greeter.widgets.as_ref().expect("the widgets");
+        let shown = |id| match &ui.widget(id).kind {
+            Kind::Label(text) => text.clone(),
+            _ => panic!("not a label"),
+        };
+        assert_eq!(shown(w.name), "Other user");
+        assert_eq!(shown(w.error_text), "Sign-in failed: no");
+        assert_eq!(ui.focus(), Some(w.fields.field), "ready to type in");
+    }
+
+    /// Where the card is not: the time and the date where the card shows them, and nothing that
+    /// takes a key.
+    #[test]
+    fn the_card_follows_and_leaves_the_time_and_the_date() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        greeter.size = AREA.0;
+        let card = greeter.build().expect("the card");
+        let (ui, (clock, date)) = greeter.plain(AREA.0).expect("the clock");
+        let w = greeter.widgets.as_ref().expect("the widgets");
+        for (id, beside) in [(clock, w.clock), (date, w.date)] {
+            let Kind::Label(text) = &ui.widget(id).kind else {
+                panic!("not a label");
+            };
+            assert!(!text.is_empty());
+            assert_eq!(ui.widget(id).rect, card.widget(beside).rect);
+        }
+        assert_eq!(ui.focus(), None);
     }
 
     #[test]
