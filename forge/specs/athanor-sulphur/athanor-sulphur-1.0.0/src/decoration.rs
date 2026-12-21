@@ -118,6 +118,12 @@ impl XdgDecorationHandler for State {
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
         self.answer_decoration(&toplevel);
     }
+
+    /// The client destroyed the decoration object: no answer is owed to it any more, and the
+    /// window stays client-side, as every window is.
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        self.decoration_owed.retain(|owed| owed != toplevel.wl_surface());
+    }
 }
 
 impl KdeDecorationHandler for State {

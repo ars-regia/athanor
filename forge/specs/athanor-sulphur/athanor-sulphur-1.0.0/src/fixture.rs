@@ -5924,7 +5924,8 @@ fn the_seat_starts_from_the_file() {
     let mut bar = Local::connect(&mut run, None);
     let (_keyboard, object) = bar.keyboard_group(&mut run);
     assert_eq!(layouts(&mut run.state), ["English (US)", "Italian"]);
-    let size = seat_keymap(&mut run.state).len();
+    // The keymap and the NUL that ends it.
+    let size = seat_keymap(&mut run.state).len() + 1;
     assert_eq!(bar.client.keymap_size as usize, size, "the bar has that keymap");
     assert_eq!(bar.groups_of(&object), [0]);
     assert_eq!(run.state.repeat, (25, 600));
@@ -8703,6 +8704,7 @@ fn sd23_an_output_enabled_while_locked_shows_only_the_lock() {
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         locker.roundtrip(run);
+        lock_surface
     };
     let middle = |run: &mut Running| {
         let frame = run.state.capture(1).expect("a frame");
@@ -8710,7 +8712,7 @@ fn sd23_an_output_enabled_while_locked_shows_only_the_lock() {
         pixel(&frame, width, width / 2, height / 2)
     };
     let offered = locker.outputs_offered(&mut run);
-    cover(&mut locker, &mut run, offered[1], GREEN);
+    let first = cover(&mut locker, &mut run, offered[1], GREEN);
     assert_eq!(
         middle(&mut run),
         GREEN,
@@ -8738,6 +8740,9 @@ fn sd23_an_output_enabled_while_locked_shows_only_the_lock() {
     assert!(run.state.lock.is_some(), "still locked");
     assert!(background(&middle(&mut run)), "only the background");
 
+    // The locker drops the lock surface of the output that left, as Sal does: Smithay refuses
+    // a second lock surface for an output while its first one lives (`duplicated_output`).
+    first.destroy();
     let again = locker.outputs_offered(&mut run);
     let new = again
         .iter()

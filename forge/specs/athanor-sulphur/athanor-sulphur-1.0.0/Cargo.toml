@@ -27,10 +27,10 @@ athanor-i18n = { path = "../../../../system/athanor-i18n" }
 bitflags = { workspace = true }
 wayland-scanner = { workspace = true }
 # The revision and its date are in README.md; deny.toml admits this URL and no other git source.
-smithay = { git = "https://github.com/Smithay/smithay", rev = "62ec78dbe742cc59e7a1cb4ce2b52b4292b531d9", default-features = false, features = ["backend_gbm", "backend_libei", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "desktop", "renderer_multi", "renderer_pixman", "wayland_frontend"] }
+smithay = { git = "https://github.com/Smithay/smithay", rev = "ac5991ed2ac4280bf2af99003f21279dc7a9275f", default-features = false, features = ["backend_gbm", "backend_libei", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "desktop", "renderer_multi", "renderer_pixman", "wayland_frontend"] }
 # The DRM backend's connector scan, from the same repository and revision; without
 # libdisplay-info, so an output is named by its connector only.
-smithay-drm-extras = { git = "https://github.com/Smithay/smithay", rev = "62ec78dbe742cc59e7a1cb4ce2b52b4292b531d9", default-features = false }
+smithay-drm-extras = { git = "https://github.com/Smithay/smithay", rev = "ac5991ed2ac4280bf2af99003f21279dc7a9275f", default-features = false }
 libc = { workspace = true }
 # The signalfd source that ends the event loop on SIGTERM and SIGINT (`shutdown.rs`); it is
 # Smithay's calloop, and nix is already a dependency.
