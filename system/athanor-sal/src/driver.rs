@@ -7083,6 +7083,9 @@ mod tests {
         assert!(!panel.configured && !panel.drawn, "drawn before its length came");
 
         panel.configured = true;
+        app.changed(id, None);
+        let panel = app.shell.get_mut(id).ok_or("the panel")?;
+        assert!(panel.drawn, "not drawn once its length has come");
         app.shell.set_layer(id, &shown)?;
         let panel = app.shell.get_mut(id).ok_or("the panel")?;
         assert!(panel.configured, "waits for a configure that does not come");
