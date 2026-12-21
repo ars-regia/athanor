@@ -245,6 +245,36 @@ fn a_server_side_decoration_request_is_configured_as_client_side() {
     run.stop();
 }
 
+/// A decoration made again before the old one's destroy is committed keeps the old one's mode:
+/// it gets no configure of its own, and its first request is answered client-side.
+#[test]
+fn a_decoration_made_again_before_the_commit_is_configured_at_its_first_request() {
+    use zxdg_toplevel_decoration_v1::Mode;
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let toplevel = local.toplevel(&mut run);
+    let manager: zxdg_decoration_manager_v1::ZxdgDecorationManagerV1 = local.bind(1);
+    let qh = local.queue.handle();
+    let decoration = manager.get_toplevel_decoration(&toplevel, &qh, ());
+    local.pump(&mut run, "the mode of a new decoration", |client, _| {
+        client.devices.modes.len() == 1
+    });
+    decoration.destroy();
+    let again = manager.get_toplevel_decoration(&toplevel, &qh, ());
+    local.roundtrip(&mut run);
+    assert_eq!(local.client.devices.modes.len(), 1, "no new configure");
+    again.set_mode(Mode::ServerSide);
+    local.pump(&mut run, "the first request", |client, _| {
+        client.devices.modes.len() == 2
+    });
+    assert!(
+        all_client_side(&local.client),
+        "{:?}",
+        local.client.devices.modes
+    );
+    run.stop();
+}
+
 /// A client that asks and never acknowledges is answered a bounded number of times.
 #[test]
 fn a_decoration_request_without_an_ack_is_answered_a_bounded_number_of_times() {
