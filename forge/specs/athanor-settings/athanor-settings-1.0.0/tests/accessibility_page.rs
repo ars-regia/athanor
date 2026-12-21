@@ -114,6 +114,11 @@ fn private_session() -> Session {
             .join(name);
         std::fs::copy(&athanor, schemas.join(name)).expect("Athanor's schema");
     }
+    let audio = "org.athanor.desktop.audio.gschema.xml";
+    let sessiond = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../athanor-sessiond/athanor-sessiond-1.0.0/data")
+        .join(audio);
+    std::fs::copy(&sessiond, schemas.join(audio)).expect("athanor-sessiond's schema");
     let status = Command::new("glib-compile-schemas")
         .arg("--strict")
         .arg(&schemas)
@@ -332,6 +337,7 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
         "High contrast",
         "Reduce motion",
         "Status shapes",
+        "Mono audio",
         "On-screen keyboard",
         "Sticky keys",
         "Slow keys",
@@ -360,6 +366,27 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
         order.first().copied(),
         "Tab comes back round to the first"
     );
+
+    // AX19: mono audio is the one row of the hearing group, between seeing and typing.
+    let groups: Vec<(String, Vec<WidgetId>)> = {
+        let mut all = Vec::new();
+        widgets(&ui, Ui::ROOT, &mut all);
+        all.into_iter()
+            .filter_map(|id| match &ui.widget(id).kind {
+                Kind::Group(name) => {
+                    let mut held = Vec::new();
+                    widgets(&ui, id, &mut held);
+                    held.retain(|id| controls.contains(id));
+                    Some((name.clone(), held))
+                }
+                _ => None,
+            })
+            .filter(|(name, _)| ["Seeing", "Hearing", "Typing"].contains(&name.as_str()))
+            .collect()
+    };
+    let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Seeing", "Hearing", "Typing"]);
+    assert_eq!(groups[1].1, [switch(&ui, "Mono audio")]);
 
     // Criterion 7: keyboard repeat as the Keyboard page's store holds it, shown and not written.
     let shown = labels(&ui);
@@ -421,6 +448,7 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
             "org.gnome.desktop.a11y.interface",
             "show-status-shapes",
         ),
+        ("Mono audio", "org.athanor.desktop.audio", "mono"),
         (
             "On-screen keyboard",
             "org.gnome.desktop.a11y.applications",

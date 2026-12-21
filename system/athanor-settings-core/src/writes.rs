@@ -4,11 +4,9 @@
 //! "the Accessibility page writes the keys of AX2 and no others" is checked, not promised.
 //!
 //! Types and ranges are those of the installed schemas: GNOME's under
-//! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config`, except the
-//! delays of slow and bounce keys, which GNOME's schema leaves unbounded and AX11 bounds to
-//! [`KEY_DELAY`]. Mono audio's
-//! key, whose schema `org.athanor.desktop.audio` ships with athanor-sessiond, joins the table
-//! with its Accessibility row.
+//! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config` and, for
+//! mono audio, `forge/specs/athanor-sessiond`, except the delays of slow and bounce keys, which
+//! GNOME's schema leaves unbounded and AX11 bounds to [`KEY_DELAY`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -43,6 +41,7 @@ const A11Y_APPS: &str = "org.gnome.desktop.a11y.applications";
 const A11Y_IFACE: &str = "org.gnome.desktop.a11y.interface";
 const A11Y_KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
 const A11Y_FILTER: &str = "org.athanor.desktop.a11y";
+const AUDIO: &str = "org.athanor.desktop.audio";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.athanor.desktop.background";
 const IDLE: &str = "org.athanor.desktop.idle";
@@ -165,6 +164,8 @@ const ACCESSIBILITY: &[Entry] = &[
     entry("accessibility", A11Y_FILTER, "color-inversion", Type::Bool),
     // An enum of the schema: the page writes only its nicks.
     entry("accessibility", A11Y_FILTER, "color-filter", Type::Str),
+    // AX19: athanor-sessiond owns the schema and applies the value.
+    entry("accessibility", AUDIO, "mono", Type::Bool),
 ];
 
 /// Desktop: the hot corner (SE14).
@@ -367,6 +368,7 @@ mod tests {
         let mut ax2 = vec![
             "org.athanor.desktop.a11y color-filter",
             "org.athanor.desktop.a11y color-inversion",
+            "org.athanor.desktop.audio mono",
             "org.gnome.desktop.a11y always-show-universal-access-status",
             "org.gnome.desktop.a11y.applications screen-keyboard-enabled",
             "org.gnome.desktop.a11y.applications screen-magnifier-enabled",
