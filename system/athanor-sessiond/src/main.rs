@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
+use athanor_bus_api::osd1;
 use athanor_i18n::Catalog;
 use athanor_services::agents::{Units, ANSWER};
 use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
@@ -22,10 +23,6 @@ use tokio::sync::{mpsc, watch};
 
 /// The catalog of the battery notices' text.
 const DOMAIN: &str = "athanor-sessiond";
-/// `athanor-osd`'s interface, which draws the headset dialog (doc_osd.md OD19).
-const OSD: &str = "os.athanor.Osd1";
-const OSD_PATH: &str = "/os/athanor/Osd1";
-
 /// Landlock while the process has one thread (SD17), with the grants of `confine`.
 fn confine_self(grants: &confine::Grants) -> Result<(), Box<dyn Error>> {
     sandbox::ensure_single_threaded()?;
@@ -130,10 +127,11 @@ async fn headset_questions(audio: watch::Receiver<AudioState>, started: Instant)
         let connection = connection.clone();
         async move {
             let body = (card,);
+            // athanor-osd's interface, which draws the headset dialog (doc_osd.md OD19).
             let call = connection.call_method(
-                Some(OSD),
-                OSD_PATH,
-                Some(OSD),
+                Some(osd1::NAME),
+                osd1::PATH,
+                Some(osd1::INTERFACE),
                 "ConfirmHeadset",
                 &body,
             );
