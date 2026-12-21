@@ -198,6 +198,11 @@ pub struct Bar {
     tokens: Vec<(u64, Module)>,
     popover: Option<Popover>,
     control_center: bool,
+    /// The last press on the bar, by its surface and serial, when it found the control center
+    /// open ([`closed_by`]).
+    panel_press: Option<(SurfaceId, u32)>,
+    /// The surface with the keyboard, a popover's included.
+    keyboard: Option<SurfaceId>,
     /// The windows or the favourites changed while a popover held the rows.
     stale: bool,
     /// A module's button went stale while a popover was open: the surfaces are drawn again
@@ -298,6 +303,14 @@ fn ask_control_center(queue: &Queue) {
     });
 }
 
+/// Whether the press that ends in a click now, `last`, closes the control center: it was open at
+/// that press, `found_open`, which gave the bar the `keyboard`. The panel closes as it loses it
+/// (CC9), and a `Toggle` at the release would open it again (#2177). Its `Open` does not tell:
+/// it can follow the release.
+fn closed_by<P: PartialEq>(found_open: Option<P>, last: Option<P>, keyboard: bool) -> bool {
+    keyboard && found_open.is_some() && found_open == last
+}
+
 /// Shows or hides the control center (CC1), which answers on the session bus.
 fn toggle_control_center() {
     glib::spawn_future_local(async {
@@ -396,6 +409,8 @@ impl Bar {
             tokens: Vec::new(),
             popover: None,
             control_center: false,
+            panel_press: None,
+            keyboard: None,
             stale: false,
             modules_stale: false,
             ready: false,
@@ -1131,7 +1146,11 @@ impl Bar {
                     self.open_popover(shell, surface, button, module);
                 }
             }
-            Some(Act::ControlCenter) => toggle_control_center(),
+            Some(Act::ControlCenter) => {
+                if !closed_by(self.panel_press, shell.last_input(), self.keyboard == Some(surface)) {
+                    toggle_control_center();
+                }
+            }
             None => {
                 let state = out.row.as_ref().and_then(|row| row.entry(button));
                 let (Some(client), Some(state)) = (self.client.clone(), state)
@@ -1147,6 +1166,10 @@ impl Bar {
 }
 
 impl Bar {
+    fn control_center_open(&self) -> bool {
+        self.modules.iter().any(|(_, drawn)| drawn.control_center_open())
+    }
+
     fn hand_token(&mut self, module: Module, token: Option<String>) {
         if let Some((_, drawn)) = self.modules.iter_mut().find(|(m, _)| *m == module) {
             drawn.activation_token(token);
@@ -1231,8 +1254,17 @@ impl Application for Bar {
         }
     }
 
+    fn keyboard(&mut self, _shell: &mut Shell, surface: SurfaceId, focused: bool) {
+        if focused {
+            self.keyboard = Some(surface);
+        } else if self.keyboard == Some(surface) {
+            self.keyboard = None;
+        }
+    }
+
     fn pressed(&mut self, shell: &mut Shell, surface: SurfaceId, at: (f32, f32)) {
         if self.outs.contains_key(&surface) {
+            self.panel_press = shell.last_input().filter(|_| self.control_center_open());
             return;
         }
         let Some(ui) = shell.ui(surface) else {
@@ -1454,6 +1486,14 @@ mod tests {
         assert!(current.menu_bar);
         let released = current.pointer_release(x, y, PointerButton::Primary);
         assert_eq!(released, Some(Event::Clicked(sound)));
+    }
+
+    #[test]
+    fn the_press_that_closed_the_control_center_does_not_open_it_again() {
+        assert!(closed_by(Some(7), Some(7), true), "open at the press, which closes it");
+        assert!(!closed_by(Some(7), Some(7), false), "it kept the keyboard: the click closes it");
+        assert!(!closed_by(None, Some(7), true), "closed at the press: the click opens it");
+        assert!(!closed_by(Some(7), Some(8), true), "a later key opens it");
     }
 
     #[test]
