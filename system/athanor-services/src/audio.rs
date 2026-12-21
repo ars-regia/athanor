@@ -541,7 +541,7 @@ impl Shared {
         });
         match waiting {
             Some(waiting) if waiting.refreshes < HEADSET_REFRESHES => {
-                waiting.refreshes += 1;
+                waiting.refreshes = waiting.refreshes.saturating_add(1);
                 return None;
             }
             Some(_) => *pending = None,
