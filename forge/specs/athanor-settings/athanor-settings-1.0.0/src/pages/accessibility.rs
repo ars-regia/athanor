@@ -1,12 +1,10 @@
 //! Accessibility (doc_settings.md SE18): the preferences of doc_accessibility.md AX2, each
 //! written to the key its consumers read, through the table of SE7 alone, except the
 //! magnifier's behaviour, which `accessibility.toml` of the preference store holds and its
-//! writer writes (ADR-0150 P3). Rows whose writer or schema is not shipped yet are absent
-//! (maintainer decision, 2026-12-09): mono audio (AX19), whose schema
-//! `org.athanor.desktop.audio` athanor-sessiond ships while its row is not written yet. The
-//! magnifier's overlay has no row: the compositor draws none (AX10, #2134). High contrast goes
-//! through the apply function of doc_visual_language.md VL4, as the bar's row does, so that the
-//! compositor's outline follows it.
+//! writer writes (ADR-0150 P3). A row whose schema is not installed is absent (maintainer
+//! decision, 2026-12-09). The magnifier's overlay has no row: the compositor draws none (AX10,
+//! #2134). High contrast goes through the apply function of doc_visual_language.md VL4, as the
+//! bar's row does, so that the compositor's outline follows it.
 
 use std::convert::Infallible;
 
@@ -29,6 +27,7 @@ const IFACE: &str = "org.gnome.desktop.a11y.interface";
 const KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const FILTER: &str = "org.athanor.desktop.a11y";
+const AUDIO: &str = "org.athanor.desktop.audio";
 
 /// The colour filters offered, by their nick in `org.athanor.desktop.a11y`.
 pub const FILTERS: [&str; 5] = [
@@ -66,6 +65,7 @@ enum Switch {
     Contrast,
     Motion,
     Shapes,
+    Mono,
     Keyboard,
     Sticky,
     Slow,
@@ -84,6 +84,7 @@ impl Switch {
             Switch::Contrast => (IFACE, "high-contrast", false),
             Switch::Motion => (INTERFACE, "enable-animations", true),
             Switch::Shapes => (IFACE, "show-status-shapes", false),
+            Switch::Mono => (AUDIO, "mono", false),
             Switch::Keyboard => (APPS, "screen-keyboard-enabled", false),
             Switch::Sticky => (KEYBOARD, "stickykeys-enable", false),
             Switch::Slow => (KEYBOARD, "slowkeys-enable", false),
@@ -113,6 +114,10 @@ impl Switch {
             Switch::Shapes => (
                 tr("Status shapes"),
                 tr("Show a state with a shape as well as a colour"),
+            ),
+            Switch::Mono => (
+                tr("Mono audio"),
+                tr("Play the same sound on the left and on the right"),
             ),
             Switch::Keyboard => (
                 tr("On-screen keyboard"),
@@ -385,6 +390,13 @@ impl Page for Accessibility {
         self.switch(ui, seeing, Switch::Motion);
         self.switch(ui, seeing, Switch::Shapes);
 
+        // The group's one row: without its schema there is no heading either.
+        let (audio, mono, _) = Switch::Mono.key();
+        if let Some(on) = self.get::<bool>(audio, mono) {
+            let hearing = Self::group(ctx, ui, body, &tr("Hearing"));
+            self.switch_at(ui, hearing, Switch::Mono, on);
+        }
+
         let typing = Self::group(ctx, ui, body, &tr("Typing"));
         self.switch(ui, typing, Switch::Keyboard);
         self.switch(ui, typing, Switch::Sticky);
@@ -583,6 +595,7 @@ mod tests {
             Switch::Contrast,
             Switch::Motion,
             Switch::Shapes,
+            Switch::Mono,
             Switch::Keyboard,
             Switch::Sticky,
             Switch::Slow,

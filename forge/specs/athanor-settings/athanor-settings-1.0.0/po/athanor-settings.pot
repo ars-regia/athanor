@@ -260,7 +260,7 @@ msgid "bluetooth;pairing;headphones;wireless;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:132
-#: src/pages/displays.rs:846
+#: src/pages/displays.rs:845
 msgid "Displays"
 msgstr ""
 
@@ -340,7 +340,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
-#: src/pages/accessibility.rs:341
+#: src/pages/accessibility.rs:346
 msgid "Accessibility"
 msgstr ""
 
@@ -349,7 +349,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
-#: src/pages/region.rs:489
+#: src/pages/region.rs:490
 msgid "Language and Region"
 msgstr ""
 
@@ -589,214 +589,226 @@ msgstr ""
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr ""
 
-#: src/pages/accessibility.rs:98
+#: src/pages/accessibility.rs:99
 msgid "Always show the accessibility menu"
 msgstr ""
 
-#: src/pages/accessibility.rs:99
+#: src/pages/accessibility.rs:100
 msgid "Keep the menu in the bar when no aid is on"
 msgstr ""
 
-#: src/pages/accessibility.rs:101
+#: src/pages/accessibility.rs:102
 msgid "Read the screen aloud"
 msgstr ""
 
-#: src/pages/accessibility.rs:101
+#: src/pages/accessibility.rs:102
 msgid "Screen reader"
 msgstr ""
 
-#: src/pages/accessibility.rs:103
+#: src/pages/accessibility.rs:104
 msgid "Magnifier"
 msgstr ""
 
-#: src/pages/accessibility.rs:104
+#: src/pages/accessibility.rs:105
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr ""
 
-#: src/pages/accessibility.rs:107
+#: src/pages/accessibility.rs:108
 msgid "Zoom with the mouse"
 msgstr ""
 
-#: src/pages/accessibility.rs:108
+#: src/pages/accessibility.rs:109
 msgid "Super and the scroll wheel zoom in and out"
 msgstr ""
 
-#: src/pages/accessibility.rs:110
+#: src/pages/accessibility.rs:111
 msgid "Invert colours"
 msgstr ""
 
-#: src/pages/accessibility.rs:111 src/pages/appearance.rs:130
+#: src/pages/accessibility.rs:112 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr ""
 
-#: src/pages/accessibility.rs:112
+#: src/pages/accessibility.rs:113
 msgid "Nothing moves, blinks or slides"
 msgstr ""
 
-#: src/pages/accessibility.rs:112
+#: src/pages/accessibility.rs:113
 msgid "Reduce motion"
 msgstr ""
 
-#: src/pages/accessibility.rs:114
+#: src/pages/accessibility.rs:115
 msgid "Status shapes"
 msgstr ""
 
-#: src/pages/accessibility.rs:115
+#: src/pages/accessibility.rs:116
 msgid "Show a state with a shape as well as a colour"
 msgstr ""
 
-#: src/pages/accessibility.rs:118
-msgid "On-screen keyboard"
-msgstr ""
-
 #: src/pages/accessibility.rs:119
-msgid "Type with a keyboard on screen"
+msgid "Mono audio"
 msgstr ""
 
-#: src/pages/accessibility.rs:122
-msgid "Sticky keys"
+#: src/pages/accessibility.rs:120
+msgid "Play the same sound on the left and on the right"
 msgstr ""
 
 #: src/pages/accessibility.rs:123
-msgid "Press the keys of a shortcut one at a time"
+msgid "On-screen keyboard"
 msgstr ""
 
-#: src/pages/accessibility.rs:126
-msgid "Slow keys"
+#: src/pages/accessibility.rs:124
+msgid "Type with a keyboard on screen"
 msgstr ""
 
 #: src/pages/accessibility.rs:127
+msgid "Sticky keys"
+msgstr ""
+
+#: src/pages/accessibility.rs:128
+msgid "Press the keys of a shortcut one at a time"
+msgstr ""
+
+#: src/pages/accessibility.rs:131
+msgid "Slow keys"
+msgstr ""
+
+#: src/pages/accessibility.rs:132
 msgid "A key types only once it has been held"
 msgstr ""
 
-#: src/pages/accessibility.rs:129
+#: src/pages/accessibility.rs:134
 msgid "Bounce keys"
 msgstr ""
 
-#: src/pages/accessibility.rs:129
+#: src/pages/accessibility.rs:134
 msgid "Ignore a key pressed again at once"
 msgstr ""
 
-#: src/pages/accessibility.rs:250
+#: src/pages/accessibility.rs:255
 msgid "How much each step zooms in, in percent"
 msgstr ""
 
-#: src/pages/accessibility.rs:255
+#: src/pages/accessibility.rs:260
 msgid "Zoom step"
 msgstr ""
 
-#: src/pages/accessibility.rs:273
+#: src/pages/accessibility.rs:278
 msgid "Magnified view"
 msgstr ""
 
-#: src/pages/accessibility.rs:290
+#: src/pages/accessibility.rs:295
 msgid "Colour filter"
 msgstr ""
 
-#: src/pages/accessibility.rs:304 src/pages/keyboard.rs:339
+#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:339
 msgid "In milliseconds"
 msgstr ""
 
-#: src/pages/accessibility.rs:349
+#: src/pages/accessibility.rs:354
 msgid "Seeing"
 msgstr ""
 
-#: src/pages/accessibility.rs:357 src/pages/accessibility.rs:369
+#: src/pages/accessibility.rs:362 src/pages/accessibility.rs:374
 #: src/pages/mouse.rs:204
 msgid "Default"
 msgstr ""
 
-#: src/pages/accessibility.rs:357 src/pages/accessibility.rs:371
+#: src/pages/accessibility.rs:362 src/pages/accessibility.rs:376
 msgid "Large"
 msgstr ""
 
-#: src/pages/accessibility.rs:357 src/pages/accessibility.rs:372
+#: src/pages/accessibility.rs:362 src/pages/accessibility.rs:377
 msgid "Larger"
 msgstr ""
 
-#: src/pages/accessibility.rs:361
+#: src/pages/accessibility.rs:366
 msgid "Text size"
 msgstr ""
 
-#: src/pages/accessibility.rs:370
+#: src/pages/accessibility.rs:375
 msgid "Medium"
 msgstr ""
 
-#: src/pages/accessibility.rs:373
+#: src/pages/accessibility.rs:378
 msgid "Largest"
 msgstr ""
 
-#: src/pages/accessibility.rs:379
+#: src/pages/accessibility.rs:384
 msgid "Cursor size"
 msgstr ""
 
-#: src/pages/accessibility.rs:380
+#: src/pages/accessibility.rs:385
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr ""
 
-#: src/pages/accessibility.rs:388 src/pages/keyboard.rs:295
+#: src/pages/accessibility.rs:396
+msgid "Hearing"
+msgstr ""
+
+#: src/pages/accessibility.rs:400 src/pages/keyboard.rs:295
 msgid "Typing"
 msgstr ""
 
-#: src/pages/accessibility.rs:392
+#: src/pages/accessibility.rs:404
 msgid "Slow keys delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:399
+#: src/pages/accessibility.rs:411
 msgid "Bounce keys delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:404
+#: src/pages/accessibility.rs:416
 msgid "Set on the Keyboard page"
 msgstr ""
 
-#: src/pages/accessibility.rs:405
+#: src/pages/accessibility.rs:417
 #, rust-format
 msgid "{} ms"
 msgstr ""
 
-#: src/pages/accessibility.rs:406 src/pages/keyboard.rs:345
+#: src/pages/accessibility.rs:418 src/pages/keyboard.rs:345
 msgid "Repeat delay"
 msgstr ""
 
-#: src/pages/accessibility.rs:407
+#: src/pages/accessibility.rs:419
 #, rust-format
 msgid "{} per second"
 msgstr ""
 
-#: src/pages/accessibility.rs:408 src/pages/keyboard.rs:365
+#: src/pages/accessibility.rs:420 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr ""
 
-#: src/pages/accessibility.rs:487
+#: src/pages/accessibility.rs:499
 msgid "Moves when the pointer reaches its edge"
 msgstr ""
 
-#: src/pages/accessibility.rs:488
+#: src/pages/accessibility.rs:500
 msgid "Keeps the pointer in the middle"
 msgstr ""
 
-#: src/pages/accessibility.rs:489
+#: src/pages/accessibility.rs:501
 msgid "Moves with the pointer"
 msgstr ""
 
-#: src/pages/accessibility.rs:495
+#: src/pages/accessibility.rs:507
 msgid "Greyscale"
 msgstr ""
 
-#: src/pages/accessibility.rs:496
+#: src/pages/accessibility.rs:508
 msgid "Red-green (protanopia)"
 msgstr ""
 
-#: src/pages/accessibility.rs:497
+#: src/pages/accessibility.rs:509
 msgid "Green-red (deuteranopia)"
 msgstr ""
 
-#: src/pages/accessibility.rs:498
+#: src/pages/accessibility.rs:510
 msgid "Blue-yellow (tritanopia)"
 msgstr ""
 
-#: src/pages/accessibility.rs:499
+#: src/pages/accessibility.rs:511
 msgid "No colour filter"
 msgstr ""
 
@@ -865,7 +877,7 @@ msgstr ""
 msgid "Set the time automatically"
 msgstr ""
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:527
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:528
 msgid "Asks for an administrator's password"
 msgstr ""
 
@@ -921,7 +933,7 @@ msgstr ""
 msgid "Auto-hide"
 msgstr ""
 
-#: src/pages/desktop.rs:96 src/pages/displays.rs:668 src/pages/keyboard.rs:304
+#: src/pages/desktop.rs:96 src/pages/displays.rs:667 src/pages/keyboard.rs:304
 msgid "None"
 msgstr ""
 
@@ -977,170 +989,170 @@ msgstr ""
 msgid "Open the overview from the top corner of the screen"
 msgstr ""
 
-#: src/pages/displays.rs:167
+#: src/pages/displays.rs:168
 msgid "no connection to the compositor"
 msgstr ""
 
-#: src/pages/displays.rs:396 src/pages/displays.rs:449
+#: src/pages/displays.rs:395 src/pages/displays.rs:448
 msgid "The previous settings could not be restored"
 msgstr ""
 
-#: src/pages/displays.rs:414
+#: src/pages/displays.rs:413
 msgid "The previous settings could not be restored: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:420
+#: src/pages/displays.rs:419
 #, rust-format
 msgid "The previous settings could not be restored: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:447
+#: src/pages/displays.rs:446
 msgid "The previous settings could not be restored: each display is at its preferred mode"
 msgstr ""
 
-#: src/pages/displays.rs:550
+#: src/pages/displays.rs:549
 msgid "At least one display stays on"
 msgstr ""
 
-#: src/pages/displays.rs:566
+#: src/pages/displays.rs:565
 msgid "Not applied: the display refused it"
 msgstr ""
 
-#: src/pages/displays.rs:567
+#: src/pages/displays.rs:566
 msgid "Not applied: the displays changed meanwhile"
 msgstr ""
 
-#: src/pages/displays.rs:568
+#: src/pages/displays.rs:567
 #, rust-format
 msgid "Not applied: {error}"
 msgstr ""
 
-#: src/pages/displays.rs:607
+#: src/pages/displays.rs:606
 msgid "Use this display"
 msgstr ""
 
-#: src/pages/displays.rs:621
+#: src/pages/displays.rs:620
 #, rust-format
 msgid "{size} (recommended)"
 msgstr ""
 
-#: src/pages/displays.rs:636
+#: src/pages/displays.rs:635
 msgid "Resolution"
 msgstr ""
 
-#: src/pages/displays.rs:654
+#: src/pages/displays.rs:653
 msgid "Refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:665
+#: src/pages/displays.rs:664
 msgid "Scale"
 msgstr ""
 
-#: src/pages/displays.rs:668
+#: src/pages/displays.rs:667
 msgid "180°"
 msgstr ""
 
-#: src/pages/displays.rs:668
+#: src/pages/displays.rs:667
 msgid "270°"
 msgstr ""
 
-#: src/pages/displays.rs:668
+#: src/pages/displays.rs:667
 msgid "90°"
 msgstr ""
 
-#: src/pages/displays.rs:674
+#: src/pages/displays.rs:673
 msgid "Rotation"
 msgstr ""
 
-#: src/pages/displays.rs:678
+#: src/pages/displays.rs:677
 msgid "Variable refresh rate"
 msgstr ""
 
-#: src/pages/displays.rs:748
+#: src/pages/displays.rs:747
 msgid "Automatic"
 msgstr ""
 
-#: src/pages/displays.rs:799
+#: src/pages/displays.rs:798
 #, rust-format
 msgid "left of {}"
 msgstr ""
 
-#: src/pages/displays.rs:800
+#: src/pages/displays.rs:799
 #, rust-format
 msgid "right of {}"
 msgstr ""
 
-#: src/pages/displays.rs:801
+#: src/pages/displays.rs:800
 #, rust-format
 msgid "above {}"
 msgstr ""
 
-#: src/pages/displays.rs:802
+#: src/pages/displays.rs:801
 #, rust-format
 msgid "below {}"
 msgstr ""
 
-#: src/pages/displays.rs:804
+#: src/pages/displays.rs:803
 msgid "at the bottom"
 msgstr ""
 
-#: src/pages/displays.rs:804 src/pages/displays.rs:805
+#: src/pages/displays.rs:803 src/pages/displays.rs:804
 msgid "at the centre"
 msgstr ""
 
-#: src/pages/displays.rs:804
+#: src/pages/displays.rs:803
 msgid "at the top"
 msgstr ""
 
-#: src/pages/displays.rs:805
+#: src/pages/displays.rs:804
 msgid "at the left"
 msgstr ""
 
-#: src/pages/displays.rs:805
+#: src/pages/displays.rs:804
 msgid "at the right"
 msgstr ""
 
-#: src/pages/displays.rs:806
+#: src/pages/displays.rs:805
 msgid ", "
 msgstr ""
 
-#: src/pages/displays.rs:807
+#: src/pages/displays.rs:806
 msgid "The display cannot move there"
 msgstr ""
 
-#: src/pages/displays.rs:854
+#: src/pages/displays.rs:853
 msgid "Keep these display settings?"
 msgstr ""
 
-#: src/pages/displays.rs:860
+#: src/pages/displays.rs:859
 msgid "Revert"
 msgstr ""
 
-#: src/pages/displays.rs:861
+#: src/pages/displays.rs:860
 msgid "Keep"
 msgstr ""
 
-#: src/pages/displays.rs:872
+#: src/pages/displays.rs:871
 msgid "No display found"
 msgstr ""
 
-#: src/pages/displays.rs:895
+#: src/pages/displays.rs:894
 msgid "Arrangement"
 msgstr ""
 
-#: src/pages/displays.rs:902
+#: src/pages/displays.rs:901
 msgid "Hide numbers"
 msgstr ""
 
-#: src/pages/displays.rs:904
+#: src/pages/displays.rs:903
 msgid "Identify"
 msgstr ""
 
-#: src/pages/displays.rs:906
+#: src/pages/displays.rs:905
 msgid "Identify displays"
 msgstr ""
 
-#: src/pages/displays.rs:1081
+#: src/pages/displays.rs:1080
 #, rust-format
 msgid "Reverting in {seconds} seconds"
 msgstr ""
@@ -1471,74 +1483,74 @@ msgstr ""
 msgid "{} minutes"
 msgstr ""
 
-#: src/pages/region.rs:98
+#: src/pages/region.rs:99
 msgid "the user's id cannot be read"
 msgstr ""
 
-#: src/pages/region.rs:115
+#: src/pages/region.rs:116
 msgid "AccountsService named no user"
 msgstr ""
 
-#: src/pages/region.rs:452
+#: src/pages/region.rs:453
 msgid "Complete"
 msgstr ""
 
-#: src/pages/region.rs:454
+#: src/pages/region.rs:455
 msgid "Partial translation"
 msgstr ""
 
-#: src/pages/region.rs:497
+#: src/pages/region.rs:498
 #, rust-format
 msgid "The languages cannot be listed: {}"
 msgstr ""
 
-#: src/pages/region.rs:502
+#: src/pages/region.rs:503
 #, rust-format
 msgid "The language settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/region.rs:508 src/pages/region.rs:518
+#: src/pages/region.rs:509 src/pages/region.rs:519
 msgid "Language"
 msgstr ""
 
-#: src/pages/region.rs:512
+#: src/pages/region.rs:513
 msgid "The language of your programs"
 msgstr ""
 
-#: src/pages/region.rs:524
+#: src/pages/region.rs:525
 msgid "Login screen and new users"
 msgstr ""
 
-#: src/pages/region.rs:534
+#: src/pages/region.rs:535
 msgid "System language"
 msgstr ""
 
-#: src/pages/region.rs:543 src/pages/region.rs:571
+#: src/pages/region.rs:544 src/pages/region.rs:572
 msgid "Formats"
 msgstr ""
 
-#: src/pages/region.rs:555
+#: src/pages/region.rs:556
 msgid "Same as the language"
 msgstr ""
 
-#: src/pages/region.rs:568
+#: src/pages/region.rs:569
 msgid "Dates, numbers, currency and units"
 msgstr ""
 
-#: src/pages/region.rs:580
+#: src/pages/region.rs:581
 msgid "Next login"
 msgstr ""
 
-#: src/pages/region.rs:584
+#: src/pages/region.rs:585
 #, rust-format
 msgid "Cannot log out: {}"
 msgstr ""
 
-#: src/pages/region.rs:589
+#: src/pages/region.rs:590
 msgid "Applies at your next login"
 msgstr ""
 
-#: src/pages/region.rs:591
+#: src/pages/region.rs:592
 msgid "Log Out"
 msgstr ""
 
