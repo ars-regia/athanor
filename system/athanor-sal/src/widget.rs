@@ -3670,6 +3670,12 @@ impl Ui {
         self.clips.push(Clip::Copy(text.to_owned()));
     }
 
+    /// Takes over what `old`, whose place these widgets take on its surface, offered as the
+    /// primary selection: [`Ui::take_clips`] ends the offer, unless a field here still has it.
+    pub(crate) fn carry_offer(&mut self, old: &Ui) {
+        self.offered.clone_from(&old.offered);
+    }
+
     /// What the fields asked of the clipboards since the last call, in order, ending with
     /// [`Clip::Unselect`] once the selection offered last is no longer its field's, as a GTK
     /// entry gives up the primary selection it owns when its selection ends.
@@ -6927,6 +6933,23 @@ mod tests {
             ui.key(Key::Copy);
             assert_eq!(ui.take_clips(), [Clip::Copy("c".into())], "the selection stays");
         }
+    }
+
+    /// The widgets that replace a menu's in its popup end the selection its field offered.
+    #[test]
+    fn the_primary_selection_ends_with_the_widgets_replaced() {
+        let mut old = Ui::new("Menu", Theme::default(), false);
+        let name = old.field(Ui::ROOT, "Name", "");
+        old.layout();
+        old.set_focus(Some(name));
+        old.commit("abc");
+        old.key(Key::SelectAll);
+        assert_eq!(old.take_clips(), [Clip::Select("abc".into())]);
+        let mut new = Ui::new("Menu", Theme::default(), false);
+        new.add(Ui::ROOT, Kind::Button("Lock".into()));
+        new.carry_offer(&old);
+        assert_eq!(new.take_clips(), [Clip::Unselect]);
+        assert!(new.take_clips().is_empty());
     }
 
     #[test]

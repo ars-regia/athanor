@@ -1031,6 +1031,8 @@ impl Shell {
         layer.set_keyboard_interactivity(options.keyboard);
         // Along an axis newly stretched the length is the compositor's to give: until its
         // configure, a draw would show the widgets at their own size in the output's corner.
+        // shortcut: a surface that already has the very length it is stretched to may get no
+        // configure and would wait for ever; no caller does it. Compare the lengths when one can.
         let waits = (stretch.0 && !surface.stretch.0) || (stretch.1 && !surface.stretch.1);
         surface.configured &= !waits;
         surface.stretch = stretch;
@@ -1406,7 +1408,8 @@ impl Shell {
         // with the popup, and a menu rebuilt once the click is over has no press to grab with
         // again (#2169). xdg_popup.reposition is for a mapped popup, one drawn.
         // shortcut: a compositor whose xdg_wm_base is older than version 3 cannot move a popup:
-        // the menu opens anew there, without the grab. Drop the check when none is that old.
+        // the menu opens anew there, and grabs only while an input is under way. Drop the check
+        // when none is that old.
         let kept = self.popup.filter(|open| {
             let movable = |s: &Surface| match &s.shown {
                 Shown::Popup(popup) => {
@@ -1512,7 +1515,7 @@ impl Shell {
     fn refill(
         &mut self,
         id: SurfaceId,
-        ui: Ui,
+        mut ui: Ui,
         positioner: &XdgPositioner,
     ) -> Result<SurfaceId, Error> {
         let surface = self.get_mut(id).ok_or_else(|| format!("no open surface {id:?}"))?;
@@ -1521,6 +1524,7 @@ impl Shell {
         };
         popup.reposition(positioner, 0);
         surface.size = logical_size(&ui);
+        ui.carry_offer(&surface.ui);
         surface.ui = ui;
         surface.motion = None;
         surface.configured = false;
