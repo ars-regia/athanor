@@ -252,7 +252,7 @@ def network(ctx):
         return bool(found) and found[0].get_state_set().contains(Atspi.StateType.PRESSED)
 
     open_popover(app, Atspi, "Network", airplane)
-    airplane()[0].do_action(0)
+    press_again(airplane)
     check("airplane mode turns Wi-Fi and mobile broadband off", wait_for(
         lambda: property_of(bus, fx.NM, NM_PATH, fx.NM, "WirelessEnabled") is False
         and property_of(bus, fx.NM, NM_PATH, fx.NM, "WwanEnabled") is False, 5))
