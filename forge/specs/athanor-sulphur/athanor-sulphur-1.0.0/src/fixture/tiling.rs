@@ -712,8 +712,9 @@ fn a_window_that_never_draws_holds_no_tile() {
 }
 
 /// Every way a window's place on a workspace ends takes it out of the tree: its destruction, a
-/// null buffer, a minimise, a move to another workspace, a drop on another output, and the
-/// removal of its output (Review Focus 1).
+/// null buffer, a minimise, a move to another workspace, a drop on another output, and the end
+/// of its workspace's tiling, which the removal of its output no longer ends: the workspace
+/// keeps its tree on the first output (Review Focus 1, #2156).
 #[test]
 fn no_end_leaves_a_tile_behind() {
     let mut run = Running::start(None);
@@ -757,7 +758,9 @@ fn no_end_leaves_a_tile_behind() {
     assert!(run.state.is_tile(&dropping));
     run.state.set_tiling(id, false);
     run.state.remove_output(&second);
-    assert!(!run.state.is_tile(&dropping), "its output removed");
+    assert!(run.state.is_tile(&dropping), "its workspace keeps its tree");
+    run.state.set_tiling(there, false);
+    assert!(!run.state.is_tile(&dropping), "its workspace's tiling ended");
     assert_eq!(tiled_states(&dropping), 0);
     assert!(run.state.tilings.is_empty());
     run.stop();

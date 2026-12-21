@@ -68,7 +68,7 @@ pub struct OutputManagement {
     /// heads, until one enables them again or their monitor is unplugged.
     pub(crate) disabled: Vec<Output>,
     /// A configuration is being applied: the managers hear of it once, at the end.
-    applying: bool,
+    pub(crate) applying: bool,
     /// Where the applied configurations are kept across a restart (ADR-0159).
     pub(crate) store: crate::output_state::Store,
 }

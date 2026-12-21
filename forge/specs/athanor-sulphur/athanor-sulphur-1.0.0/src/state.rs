@@ -269,6 +269,11 @@ pub struct State {
     pub workspace_clients: Vec<Bound>,
     /// The workspaces of each output (`workspace`).
     pub workspaces: Vec<Strip>,
+    /// The workspaces of the outputs that left, by monitor, for when it comes back
+    /// (`workspace::away`, #2156).
+    pub away: Vec<crate::workspace::away::Away>,
+    /// The workspaces that wait for an output, while none is left (`workspace::away`).
+    pub waiting: Vec<crate::workspace::WorkspaceId>,
     /// The number the last workspace made was given.
     pub next_workspace: u64,
     /// The windows of the inactive workspaces, out of the space, each with its location.
@@ -563,6 +568,8 @@ impl State {
             blurred: Default::default(),
             workspace_clients: Vec::new(),
             workspaces: Vec::new(),
+            away: Vec::new(),
+            waiting: Vec::new(),
             next_workspace: 0,
             parked: Vec::new(),
             tilings: Vec::new(),
@@ -784,6 +791,7 @@ impl State {
     /// that would take it past `REACH`, the farthest a configuration may place an output; there
     /// it overlaps what is there, as outputs a configuration places may.
     pub fn map_output(&mut self, output: &Output) {
+        self.remember_outputs();
         let x = self
             .space
             .outputs()
@@ -812,8 +820,9 @@ impl State {
     }
 
     /// An output that goes: its layer surfaces are closed, its lock surface is forgotten, so
-    /// that it shows only the background if it comes back while locked, and its windows join
-    /// the first output's active workspace, centred on that output when it does not show them.
+    /// that it shows only the background if it comes back while locked, its workspaces join the
+    /// first output's, unshown, until its monitor comes back (`workspace::away`), and the outputs
+    /// right of it close the gap it leaves (`close_gap`).
     pub fn remove_output(&mut self, output: &Output) {
         self.forget_output_power(output);
         self.close_layers(output);
@@ -822,11 +831,82 @@ impl State {
             // The keyboard leaves a lock surface the output took with it.
             self.set_keyboard_focus(None);
         }
+        self.remember_outputs();
+        self.send_workspaces_away(output);
+        let gone = self.space.output_geometry(output);
         self.space.unmap_output(output);
+        if let Some(gone) = gone {
+            self.close_gap(gone);
+        }
         self.fit_to_outputs();
         self.workspaces_changed();
         // Its tiles re-homed, or the trees of its workspaces gone, after the fit.
         self.fit_tiles();
+    }
+
+    /// Closes the gap the output that showed `gone` leaves in its row: each output at or right of
+    /// its right edge whose height overlaps its own moves left by its width, at its height, with
+    /// each output right of that edge that hangs from one that moves, unless one would then cover
+    /// an output that stays, and then nothing moves. Not while a configuration is
+    /// applied, which places the outputs it names and leaves the others where they are (OS14); a
+    /// record of the set left, applied after, places them as it says (`restore_outputs`).
+    fn close_gap(&mut self, gone: Rectangle<i32, Logical>) {
+        if self.output_management.applying {
+            return;
+        }
+        let edge = gone.loc.x.saturating_add(gone.size.w);
+        let bottom = gone.loc.y.saturating_add(gone.size.h);
+        // Only the outputs of the removed one's row move: one above or below it keeps its place.
+        let in_row = |area: &Rectangle<i32, Logical>| {
+            area.loc.x >= edge
+                && area.loc.y < bottom
+                && gone.loc.y < area.loc.y.saturating_add(area.size.h)
+        };
+        let (mut moving, mut staying): (Vec<_>, Vec<_>) = self
+            .space
+            .outputs()
+            .filter_map(|output| Some((output.clone(), self.space.output_geometry(output)?)))
+            .partition(|(_, area)| in_row(area));
+        // Whether `a` and `b` share a stretch of an edge, not a corner only.
+        let touch = |a: &Rectangle<i32, Logical>, b: &Rectangle<i32, Logical>| {
+            let a_right = a.loc.x.saturating_add(a.size.w);
+            let a_bottom = a.loc.y.saturating_add(a.size.h);
+            let b_right = b.loc.x.saturating_add(b.size.w);
+            let b_bottom = b.loc.y.saturating_add(b.size.h);
+            let across = a.loc.y < b_bottom && b.loc.y < a_bottom;
+            let along = a.loc.x < b_right && b.loc.x < a_right;
+            (across && (a_right == b.loc.x || b_right == a.loc.x))
+                || (along && (a_bottom == b.loc.y || b_bottom == a.loc.y))
+        };
+        // An output right of the gap that hangs from one that moves goes with it, so that it is
+        // not left touching the row at a corner only.
+        loop {
+            let (hanging, rest): (Vec<_>, Vec<_>) = staying.into_iter().partition(|(_, area)| {
+                area.loc.x >= edge && moving.iter().any(|(_, mover)| touch(mover, area))
+            });
+            staying = rest;
+            if hanging.is_empty() {
+                break;
+            }
+            moving.extend(hanging);
+        }
+        let moved: Vec<(Output, Rectangle<i32, Logical>)> = moving
+            .into_iter()
+            .map(|(output, mut area)| {
+                area.loc.x = area.loc.x.saturating_sub(gone.size.w);
+                (output, area)
+            })
+            .collect();
+        // A row that cannot close without covering another output keeps its gap.
+        if moved
+            .iter()
+            .any(|(_, area)| staying.iter().any(|(_, kept)| area.overlaps(*kept)))
+        {
+            return;
+        }
+        for (output, area) in moved {
+            self.place_output(&output, area.loc);
+        }
     }
 
     /// After the outputs changed (one went, or took another size): the windows their home output

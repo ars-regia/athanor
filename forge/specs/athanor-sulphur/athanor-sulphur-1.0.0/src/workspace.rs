@@ -29,6 +29,7 @@ use smithay::utils::{Logical, Point, Rectangle, Serial, SERIAL_COUNTER};
 use smithay::wayland::{Dispatch2, GlobalDispatch2};
 use std::cell::Cell;
 
+pub(crate) mod away;
 pub(crate) mod slide;
 
 /// A workspace, by a number the compositor never gives another.
@@ -409,6 +410,7 @@ impl State {
     /// Puts `window`, dropped by a move, on the active workspace of the output under its centre
     /// when that is another output's than its workspace's: it stays where it was dropped.
     pub fn settle(&mut self, window: &Window) {
+        away::forget_away_place(window);
         let (Some(on), Some(bbox)) = (
             window.user_data().get::<OnWorkspace>(),
             self.space.element_bbox(window),
@@ -492,6 +494,7 @@ impl State {
         if from == id {
             return true;
         }
+        away::forget_away_place(window);
         let left = self.leave_tree(window, from);
         crate::handlers::moved(window);
         on.0.set(id);
@@ -712,20 +715,16 @@ impl State {
     }
 
     /// After a window was placed, moved or destroyed, or the outputs changed: each output has
-    /// its list, a window whose output went joins the first output's active workspace, the
-    /// emptied workspaces go, an empty one stays last, and the clients are sent the change.
+    /// its list, a new one with the workspaces its monitor left with (`away`), a window whose
+    /// workspace is nowhere joins the first output's active workspace, the emptied workspaces go,
+    /// an empty one stays last, and the clients are sent the change.
     pub fn workspaces_changed(&mut self) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         self.workspaces
             .retain(|strip| outputs.contains(&strip.output));
         for output in outputs {
             if !self.workspaces.iter().any(|strip| strip.output == output) {
-                self.next_workspace += 1;
-                self.workspaces.push(Strip {
-                    output,
-                    list: vec![WorkspaceId(self.next_workspace)],
-                    active: 0,
-                });
+                self.arrive(&output);
             }
         }
         let home = self.workspaces.first().and_then(Strip::active_id);
@@ -734,7 +733,9 @@ impl State {
             for window in self.windows() {
                 if let Some(on) = window.user_data().get::<OnWorkspace>() {
                     let id = on.0.get();
-                    if !self.workspaces.iter().any(|strip| strip.list.contains(&id)) {
+                    if !self.waiting.contains(&id)
+                        && !self.workspaces.iter().any(|strip| strip.list.contains(&id))
+                    {
                         on.0.set(home);
                         crate::handlers::moved(window);
                         rehomed.push(window.clone());
@@ -770,7 +771,10 @@ impl State {
             .tilings
             .iter()
             .map(|(id, _)| *id)
-            .filter(|id| !self.workspaces.iter().any(|strip| strip.list.contains(id)))
+            .filter(|id| {
+                !self.waiting.contains(id)
+                    && !self.workspaces.iter().any(|strip| strip.list.contains(id))
+            })
             .collect();
         for id in gone {
             self.float(id);
@@ -783,9 +787,11 @@ impl State {
         if let Some(home) = entered.first() {
             self.tile_layout(*home);
         }
-        let workspaces = &self.workspaces;
-        self.pinned
-            .retain(|id| workspaces.iter().any(|strip| strip.list.contains(id)));
+        let (workspaces, waiting) = (&self.workspaces, &self.waiting);
+        self.pinned.retain(|id| {
+            waiting.contains(id) || workspaces.iter().any(|strip| strip.list.contains(id))
+        });
+        self.prune_away();
         self.end_gone_tilings();
         self.send_workspaces();
         self.send_workspace_objects();

@@ -6240,6 +6240,10 @@ mod material;
 #[cfg(test)]
 mod outputs;
 
+// OS14 and #2156: the workspaces of an output that leaves, and their return with its monitor.
+#[cfg(test)]
+mod output_return;
+
 // Decision 32: the overview's workspaces, their windows and a workspace's capture source
 // (athanor-workspace-v1, `workspace_manager.rs`).
 #[cfg(test)]
@@ -14005,9 +14009,10 @@ fn a_popup_of_a_window_drawing_nothing_grabs_nothing() {
     run.stop();
 }
 
-/// Unplugging an output with workspaces: its windows, shown and parked, join the first output's
-/// active workspace and come back on the first output, and a client hears each workspace leave
-/// its group and go, then the group go, in one `done`.
+/// Unplugging an output with workspaces: its windows, shown and parked, keep their workspaces,
+/// which join the first output's, and each comes back on the first output when its workspace is
+/// shown there (#2156); a client hears each workspace leave its group and go, then the group
+/// go, in one `done`.
 #[test]
 fn unplugging_an_output_rehomes_its_workspaces() {
     let mut run = Running::start(None);
@@ -14033,10 +14038,11 @@ fn unplugging_an_output_rehomes_its_workspaces() {
     client.client.workspace_log.clear();
     run.state.remove_output(&second);
     client.roundtrip(&mut run);
-    let home = run.state.active_workspace(&first);
     let within = run.state.space.output_geometry(&first).expect("placed");
     for window in [&shown, &parked] {
-        assert_eq!(run.state.workspace_of(window), home, "on the first output's workspace");
+        let id = run.state.workspace_of(window).expect("on a workspace");
+        assert_eq!(run.state.output_of_workspace(id), Some(first.clone()), "on the first output");
+        assert!(run.state.activate_workspace(id));
         let geometry = run.state.space.element_geometry(window).expect("shown");
         assert!(within.overlaps(geometry), "on the first output");
     }
@@ -14120,8 +14126,9 @@ fn os9_a_head_carries_the_identity_in_the_edid() {
     run.stop();
 }
 
-/// A window of an unplugged output that a third output still shows a strip of joins the first
-/// output's active workspace and comes back on the first output, where that workspace is shown.
+/// A window of an unplugged output that a third output still shows a strip of keeps its
+/// workspace, which joins the first output's, and comes back on the first output when that
+/// workspace is shown (#2156).
 #[test]
 fn a_window_of_an_unplugged_output_comes_back_on_the_first() {
     let mut run = Running::start(None);
@@ -14146,10 +14153,9 @@ fn a_window_of_an_unplugged_output_comes_back_on_the_first() {
     run.state.space.relocate_element(&window, straddling);
 
     run.state.remove_output(&second);
-    assert_eq!(
-        run.state.workspace_of(&window),
-        run.state.active_workspace(&first)
-    );
+    let id = run.state.workspace_of(&window).expect("on a workspace");
+    assert_eq!(run.state.output_of_workspace(id), Some(first.clone()));
+    assert!(run.state.activate_workspace(id));
     let within = run.state.space.output_geometry(&first).expect("placed");
     let geometry = run.state.space.element_geometry(&window).expect("shown");
     assert!(within.overlaps(geometry), "on the first output");
