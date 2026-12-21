@@ -88,6 +88,8 @@ class Desk:
         time.sleep(0.5)
 
     def picture(self, output):
+        """The picture of `output` below the date, where the card is: the clock above it moves on,
+        as scene.sh's clock starts at a time and runs."""
         path = Path(f"/out/{self.tag}-{self.shots}-{output}.png")
         subprocess.run(
             self.tool(
@@ -100,13 +102,26 @@ class Desk:
             check=True,
             timeout=TIMEOUT,
         )
-        return path.read_bytes()
+        return subprocess.run(
+            # -strip: no date of its own in the PNG, so equal pictures are equal bytes.
+            [
+                "magick",
+                str(path),
+                "-crop",
+                "1280x600+0+200",
+                "+repage",
+                "-strip",
+                "png:-",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=TIMEOUT,
+        ).stdout
 
-    # The greeter's scene freezes its wall clock (scene.sh); the lock's waits for a new minute.
     def card_on(self, output, step):
-        """Fails unless `output` alone shows the card. A picture with the card holds more than
-        one without it, the time and the date alone, whose PNG is a fifth smaller; and every
-        picture without the card is the same bytes, `self.plain`, the first one taken."""
+        """Fails unless `output` alone shows the card. Below the date, a picture with the card
+        holds more than one without it, the background alone, whose PNG is a fifth smaller; and
+        every picture without the card is the same bytes, `self.plain`, the first one taken."""
         self.shots += 1
         card, plain = self.picture(output), self.picture(1 - output)
         self.plain = getattr(self, "plain", plain)
@@ -248,8 +263,6 @@ def lock():
     desk = Desk(tag, names, units=False)
 
     def locked(cycle):
-        # The clock is on every picture: a cycle fits in what is left of the minute.
-        time.sleep(max(0, 25 - (60 - time.time() % 60)) and 60 - time.time() % 60)
         vars(desk).pop("plain", None)
         logind.lock()
         until("not locked", lambda: count(LOCKED, trace) == cycle)
