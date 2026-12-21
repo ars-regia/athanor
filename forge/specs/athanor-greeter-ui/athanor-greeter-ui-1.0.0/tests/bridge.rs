@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
-use athanor_greeter_ui::auth::{authenticate_interactive, Outcome, Prompt, Session};
-use athanor_greeter_ui::bridge::{Bridge, Checked, Screen, ToScreen};
+use athanor_greeter_ui::auth::{authenticate_interactive, Outcome, Prompt};
+use athanor_greeter_ui::bridge::{Bridge, Screen, ToScreen};
 use greetd_ipc::{AuthMessageType, ErrorType, Response};
 use zeroize::Zeroizing;
 
@@ -69,12 +69,11 @@ struct Card {
     runtime: tokio::runtime::Runtime,
     screen: Screen,
     messages: Receiver<ToScreen>,
-    checked: Checked,
     _ping: calloop::ping::PingSource,
 }
 
 impl Card {
-    fn new(sessions: &'static [Session]) -> Card {
+    fn new() -> Card {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -86,14 +85,13 @@ impl Card {
             runtime,
             screen: Screen::new(sender, ping),
             messages,
-            checked: Checked::new(sessions),
             _ping: source,
         }
     }
 
     /// Starts sign-in `attempt` of `user` on the worker, as the screen starts one.
     fn sign_in(&self, attempt: u64, user: &str, password: Option<&str>) {
-        let bridge = Bridge::new(attempt, self.screen.clone(), self.checked.clone());
+        let bridge = Bridge::new(attempt, self.screen.clone());
         let screen = self.screen.clone();
         let user = user.to_string();
         let password = password.map(|p| Zeroizing::new(p.to_string()));
@@ -129,11 +127,10 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
     let listener = UnixListener::bind(&socket).expect("the socket");
     // The only test of this binary: the variable is read by each sign-in.
     std::env::set_var("GREETD_SOCK", &socket);
-    let card = Card::new(&[Session::Own, Session::CosmicComp]);
+    let card = Card::new();
 
     // Two steps: the card's password answers PAM's first secret question, and a one-time
-    // code is put to the person, who checks the other session meanwhile; StartSession then
-    // carries the session checked when it is sent.
+    // code is put to the person; StartSession then carries the one session's command.
     let fake = greetd(
         &listener,
         vec![
@@ -148,8 +145,6 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
     match next(&card.messages) {
         ToScreen::Ask(1, Prompt::Visible(text), reply) => {
             assert_eq!(text, "One-time code:");
-            card.checked.set(Session::CosmicComp);
-            card.checked.set(Session::Own);
             assert!(reply.send(Zeroizing::new("123456".to_string())).is_ok());
         }
         _ => panic!("the question was not put to the screen"),
@@ -165,7 +160,10 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
     );
     let start = requests.last().expect("StartSession");
     assert_eq!(start["type"], "start_session");
-    assert_eq!(start["cmd"][0], Session::Own.command(), "the checked entry's path");
+    assert_eq!(
+        start["cmd"],
+        serde_json::json!(["/usr/bin/athanor-sulphur-session"])
+    );
 
     // Back: the screen drops the question's sender, the answer is None, and the session is
     // cancelled.
@@ -191,8 +189,7 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
     let requests = fake.join().expect("greetd");
     assert_eq!(kinds(&requests), ["create_session", "cancel_session"]);
 
-    // PAM's error line, then a success: the line reaches the screen, and the session started is
-    // the one checked when StartSession is sent, cosmic-comp's now.
+    // PAM's error line, then a success: the line reaches the screen, and the session starts.
     let fake = greetd(
         &listener,
         vec![
@@ -202,7 +199,6 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
             Response::Success,
         ],
     );
-    card.checked.set(Session::CosmicComp);
     card.sign_in(3, "ada", Some(PASSWORD));
     assert!(matches!(next(&card.messages), ToScreen::Progress(3, _)));
     assert!(matches!(
@@ -217,7 +213,10 @@ fn the_conversation_reaches_the_screen_and_its_answers_come_back() {
     assert_eq!(responses(&requests), [Some(PASSWORD.to_string()), None]);
     let start = requests.last().expect("StartSession");
     assert_eq!(start["type"], "start_session");
-    assert_eq!(start["cmd"][0], Session::CosmicComp.command());
+    assert_eq!(
+        start["cmd"],
+        serde_json::json!(["/usr/bin/athanor-sulphur-session"])
+    );
 
     // A refusal after PAM's error line: the line is the reason, and the session is cancelled.
     let fake = greetd(

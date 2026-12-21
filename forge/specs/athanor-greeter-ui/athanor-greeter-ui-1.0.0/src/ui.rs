@@ -19,8 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use athanor_sal::driver::{Anchor, KeyboardInteractivity, Layer, OutputInfo};
 use athanor_sal::{
     Align, Application, Error, Event, FieldAidNames, IconTheme, Image, Key, KeyModifiers, Kind,
-    LayerOptions, Priority, Rgba, Shell, Side, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId,
-    Wrap,
+    LayerOptions, Priority, Rgba, Shell, SurfaceId, Symbolic, TextStyle, Theme, Ui, WidgetId, Wrap,
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
@@ -31,8 +30,8 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use crate::accounts::{typed_name_is_valid, Account};
-use crate::auth::{authenticate_interactive, Outcome, Prompt, Session};
-use crate::bridge::{Bridge, Checked, Screen, ToScreen};
+use crate::auth::{authenticate_interactive, Outcome, Prompt};
+use crate::bridge::{Bridge, Screen, ToScreen};
 use crate::i18n::{tr, tr_with};
 use crate::model::{
     next_match, now_text, seal_retry, until_next_minute, Notices, Turn, CLOCK_FORMAT,
@@ -235,7 +234,6 @@ struct FieldRow {
     field: WidgetId,
     /// Whether `field` is a password field, whose text [`take_password`] reads.
     secret: bool,
-    session: Option<WidgetId>,
     submit: WidgetId,
     cancel: WidgetId,
 }
@@ -270,12 +268,6 @@ struct Widgets {
     /// The labels whose ink the variant sets, painted again when it changes: Calmo's `ink2`,
     /// `bad`, `acc_fg` and `clock_ink`.
     inks: [Vec<WidgetId>; 4],
-}
-
-/// The open session menu: its popup and its entries.
-struct Menu {
-    popup: SurfaceId,
-    entries: Vec<(WidgetId, Session)>,
 }
 
 /// Where the card stands: the output it was asked for, the card once it opened there, and the
@@ -379,7 +371,6 @@ pub struct Greeter {
     accounts: Vec<Account>,
     /// The names type-ahead reads: each account's, then "Other user".
     names: Vec<String>,
-    checked: Checked,
     variant: Variant,
     icons: IconTheme,
     runtime: Handle,
@@ -388,7 +379,6 @@ pub struct Greeter {
     /// The hearth decoded, for the light and the dark variant.
     hearths: [Option<Image>; 2],
     placed: Placement<SurfaceId>,
-    menu: Option<Menu>,
     size: (f32, f32),
     scale: u16,
     widgets: Option<Widgets>,
@@ -409,13 +399,12 @@ pub struct Greeter {
 }
 
 impl Greeter {
-    /// A greeter for `accounts`, offering `sessions`, whose conversations and timers run on
+    /// A greeter for `accounts`, whose conversations and timers run on
     /// `runtime` and reach the screen through `screen` and `messages`. The default card is the
     /// first: the first key pressed is the first character of its password. Without a list,
     /// "Other user"'s.
     pub fn new(
         accounts: Vec<Account>,
-        sessions: &'static [Session],
         runtime: Handle,
         screen: Screen,
         messages: Receiver<ToScreen>,
@@ -433,7 +422,6 @@ impl Greeter {
         Greeter {
             accounts,
             names,
-            checked: Checked::new(sessions),
             variant: initial_variant(),
             icons: IconTheme::system(ICON_THEME),
             runtime,
@@ -441,7 +429,6 @@ impl Greeter {
             messages,
             hearths: [None, None],
             placed: Placement::new(),
-            menu: None,
             size: (1280.0, 800.0),
             scale: 1,
             widgets: None,
@@ -691,8 +678,7 @@ impl Greeter {
         Ok(ui)
     }
 
-    /// The field row under `row` for what the card asks now: back, the field, the session menu
-    /// where two sessions are offered (SN14, after the field in the focus chain), sign in, and
+    /// The field row under `row` for what the card asks now: back, the field, sign in, and
     /// cancel, shown only while PAM's question is open.
     fn field_row(&self, ui: &mut Ui, row: WidgetId) -> Result<FieldRow, Error> {
         let back_label = tr("Back to the list");
@@ -714,17 +700,6 @@ impl Greeter {
             Ask::Question(..) => {}
         }
         ui.set_fill(field, true);
-        let session = if self.checked.sessions().len() > 1 {
-            let image = self.icon("view-more-symbolic", ICON)?;
-            let menu = ui.icon_button(row, &tr("Session"), image, f32::from(ICON), None);
-            ui.set_has_popup(menu, true);
-            let title = session_title(self.checked.get());
-            ui.set_description(menu, Some(&title));
-            ui.set_tooltip(menu, Some(&title));
-            Some(menu)
-        } else {
-            None
-        };
         let image = self.icon("go-next-symbolic", ICON)?;
         let submit = ui.icon_button(row, &tr("Sign in"), image, f32::from(ICON), None);
         // Ends an open question of PAM's, and with it the sign-in.
@@ -733,7 +708,6 @@ impl Greeter {
             back,
             field,
             secret,
-            session,
             submit,
             cancel,
         })
@@ -983,7 +957,7 @@ impl Greeter {
         self.error = None;
         self.status = Some(tr("Signing in…"));
         self.wait(ui);
-        let bridge = Bridge::new(attempt, self.screen.clone(), self.checked.clone());
+        let bridge = Bridge::new(attempt, self.screen.clone());
         let screen = self.screen.clone();
         self.runtime.spawn(async move {
             let password = secret.as_ref().map(|secret| secret.as_str());
@@ -1095,54 +1069,6 @@ impl Greeter {
                 }
             }
             ui.layout();
-        }
-    }
-
-    /// The session menu (doc_session.md, SN14): its entries as a radio group, the checked one
-    /// checked, cosmic-comp's with its one line.
-    fn open_menu(&mut self, shell: &mut Shell, card: SurfaceId, anchor: WidgetId) {
-        let mut ui = Ui::new("", theme(self.variant), crate::i18n::is_rtl());
-        let menu = ui.add(Ui::ROOT, Kind::Menu);
-        let checked = self.checked.get();
-        let entries = self
-            .checked
-            .sessions()
-            .iter()
-            .map(|&session| {
-                let entry = ui.menu_radio(menu, &session_title(session), session == checked);
-                if let Some(line) = session_line(session) {
-                    ui.set_description(entry, Some(&line));
-                }
-                (entry, session)
-            })
-            .collect();
-        ui.layout();
-        match shell.open_popup(card, anchor, ui, Side::Bottom) {
-            Ok(popup) => self.menu = Some(Menu { popup, entries }),
-            Err(error) => tracing::warn!(%error, "the session menu cannot open"),
-        }
-    }
-
-    /// `entry` of the session menu was chosen: it is the one checked, and the others are not.
-    /// The choice goes to `checked` and nowhere else (SN14).
-    fn choose(&mut self, shell: &mut Shell, entry: WidgetId) {
-        let Some(menu) = &self.menu else {
-            return;
-        };
-        let Some(&(_, session)) = menu.entries.iter().find(|(id, _)| *id == entry) else {
-            return;
-        };
-        self.checked.set(session);
-        if let Some(ui) = shell.ui_mut(menu.popup) {
-            for &(id, other) in &menu.entries {
-                ui.set_active(id, other == session);
-            }
-        }
-        let title = session_title(session);
-        let button = self.widgets.as_ref().and_then(|w| w.fields.session);
-        if let (Some(ui), Some(button)) = (self.placed.card.and_then(|c| shell.ui_mut(c)), button) {
-            ui.set_description(button, Some(&title));
-            ui.set_tooltip(button, Some(&title));
         }
     }
 
@@ -1318,12 +1244,6 @@ impl Application for Greeter {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
-        if self.menu.as_ref().is_some_and(|menu| menu.popup == surface) {
-            if let Event::Toggled(entry) = event {
-                self.choose(shell, entry);
-            }
-            return;
-        }
         if Some(surface) != self.placed.card {
             return;
         }
@@ -1331,8 +1251,7 @@ impl Application for Greeter {
             return;
         };
         let f = &w.fields;
-        let (back, field, session, submit, cancel) =
-            (f.back, f.field, f.session, f.submit, f.cancel);
+        let (back, field, submit, cancel) = (f.back, f.field, f.submit, f.cancel);
         let (contrast, suspend, restart, shutdown) = (w.contrast, w.suspend, w.restart, w.shutdown);
         let row_index = |row| w.rows.iter().position(|&r| r == row);
         let chosen = match &event {
@@ -1340,7 +1259,6 @@ impl Application for Greeter {
             _ => None,
         };
         match event {
-            Event::Clicked(id) if Some(id) == session => return self.open_menu(shell, surface, id),
             Event::Clicked(id) if id == suspend => return self.power(Power::Suspend),
             Event::Clicked(id) if id == restart => return self.power(Power::Restart),
             Event::Clicked(id) if id == shutdown => return self.power(Power::ShutDown),
@@ -1420,12 +1338,9 @@ impl Application for Greeter {
         }
     }
 
-    /// A popup or a layer closed. Once the card's output has left, the card opens again on an
+    /// A layer closed. Once the card's output has left, the card opens again on an
     /// output still announced, or on the next one (`Placement::closed`).
     fn closed(&mut self, shell: &mut Shell, surface: SurfaceId) {
-        if self.menu.as_ref().is_some_and(|menu| menu.popup == surface) {
-            self.menu = None;
-        }
         let after = self
             .placed
             .closed(surface, shell.outputs().map(|output| output.id));
@@ -1442,7 +1357,6 @@ impl Greeter {
         if let Some(hearth) = hearth {
             shell.close(hearth);
         }
-        self.menu = None;
         // An open question goes unanswered, which cancels it, as when the card is laid out again.
         if self.pending.take().is_some() {
             self.waiting = true;
@@ -1464,24 +1378,14 @@ impl Greeter {
     }
 }
 
-/// Runs the greeter for `accounts`, offering `sessions`, until a sign-in succeeds: Sal's loop
+/// Runs the greeter for `accounts` until a sign-in succeeds: Sal's loop
 /// on this thread, the conversations and the timers on `runtime`. It ends with an error when
 /// the compositor offers no layer shell (doc_shell.md, SH4: the greeter is a layer surface or
 /// nothing), which replaces the GTK greeter's layer guard.
-pub fn run(
-    accounts: Vec<Account>,
-    sessions: &'static [Session],
-    runtime: Handle,
-) -> Result<(), Error> {
+pub fn run(accounts: Vec<Account>, runtime: Handle) -> Result<(), Error> {
     let (ping, source) = calloop::ping::make_ping()?;
     let (sender, messages) = std::sync::mpsc::channel();
-    let greeter = Greeter::new(
-        accounts,
-        sessions,
-        runtime,
-        Screen::new(sender, ping),
-        messages,
-    );
+    let greeter = Greeter::new(accounts, runtime, Screen::new(sender, ping), messages);
     greeter.start_timers();
     athanor_sal::run_with(greeter, source)
 }
@@ -1510,30 +1414,12 @@ fn password_name(account: &Account) -> String {
     tr_with("Password for {name}", "name", &name)
 }
 
-/// A session's entry in the menu.
-fn session_title(session: Session) -> String {
-    match session {
-        Session::Own => tr("Athanor"),
-        Session::CosmicComp => tr("Athanor on cosmic-comp"),
-    }
-}
-
-/// cosmic-comp's entry names, in one line, what it has that the default lacks yet.
-fn session_line(session: Session) -> Option<String> {
-    match session {
-        Session::Own => None,
-        Session::CosmicComp => Some(tr("Workspace overview and Alt+Tab")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A greeter listing one account, offering `sessions`, with no compositor.
-    fn greeter(
-        sessions: &'static [Session],
-    ) -> (Greeter, tokio::runtime::Runtime, calloop::ping::PingSource) {
+    /// A greeter listing one account, with no compositor.
+    fn greeter() -> (Greeter, tokio::runtime::Runtime, calloop::ping::PingSource) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("a runtime");
@@ -1545,13 +1431,7 @@ mod tests {
             shows_user: false,
         }];
         let screen = Screen::new(sender, ping);
-        let greeter = Greeter::new(
-            accounts,
-            sessions,
-            runtime.handle().clone(),
-            screen,
-            messages,
-        );
+        let greeter = Greeter::new(accounts, runtime.handle().clone(), screen, messages);
         (greeter, runtime, source)
     }
 
@@ -1663,13 +1543,10 @@ mod tests {
     }
 
     #[test]
-    fn the_session_menu_follows_the_field_only_where_two_sessions_are_offered() {
-        let (mut two, _runtime, _ping) = greeter(&[Session::Own, Session::CosmicComp]);
-        let mut ui = two.build().expect("the card");
-        let fields = &two.widgets.as_ref().expect("the widgets").fields;
-        let menu = fields
-            .session
-            .expect("a menu where two sessions are offered");
+    fn no_session_menu_stands_between_the_field_and_sign_in() {
+        let (mut greeter, _runtime, _ping) = greeter();
+        let mut ui = greeter.build().expect("the card");
+        let fields = &greeter.widgets.as_ref().expect("the widgets").fields;
         assert_eq!(
             ui.focus(),
             Some(fields.field),
@@ -1677,28 +1554,10 @@ mod tests {
         );
         assert!(ui.password_text(fields.field).is_some(), "a password field");
         ui.key(Key::Tab);
-        assert_eq!(ui.focus(), Some(menu), "the menu follows the field (SN14)");
-        assert!(ui.has_popup(menu), "a menu button");
         assert_eq!(
-            ui.description(menu),
-            Some("Athanor"),
-            "the first entry is checked at start"
-        );
-
-        let (mut one, _one_runtime, _one_ping) = greeter(&[Session::CosmicComp]);
-        let _ui = one.build().expect("the card");
-        let fields = &one.widgets.as_ref().expect("the widgets").fields;
-        assert_eq!(fields.session, None, "no menu where one session is offered");
-    }
-
-    #[test]
-    fn the_menu_names_each_session_and_the_line_of_cosmic_comps() {
-        assert_eq!(session_title(Session::Own), "Athanor");
-        assert_eq!(session_title(Session::CosmicComp), "Athanor on cosmic-comp");
-        assert_eq!(session_line(Session::Own), None);
-        assert_eq!(
-            session_line(Session::CosmicComp).as_deref(),
-            Some("Workspace overview and Alt+Tab")
+            ui.focus(),
+            Some(fields.submit),
+            "the greeter offers one session and no menu (doc_session.md, SN14)"
         );
     }
 }

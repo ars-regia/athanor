@@ -16,8 +16,6 @@ use std::io::{Read, Write};
 use std::os::fd::{IntoRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 
-use athanor_greeter_ui::auth::Session;
-
 /// A message to the client: `object`, `opcode` and the arguments, already encoded.
 fn event(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
     let size = u32::try_from(8 + args.len()).expect("a small message");
@@ -179,8 +177,7 @@ fn without_a_layer_shell_the_greeter_refuses_to_run_and_its_connection_is_close_
         .enable_all()
         .build()
         .expect("a runtime");
-    let outcome =
-        athanor_greeter_ui::ui::run(Vec::new(), &[Session::CosmicComp], runtime.handle().clone());
+    let outcome = athanor_greeter_ui::ui::run(Vec::new(), runtime.handle().clone());
     let error = outcome.err().map(|error| error.to_string());
     assert_eq!(
         error.as_deref(),

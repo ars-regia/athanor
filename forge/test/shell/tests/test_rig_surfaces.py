@@ -37,10 +37,10 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
         text = RIG.read_text(encoding="utf-8")
         capture = text[text.index("\ncapture_greeter() {"):]
         capture = capture[: capture.index("\n}\n")]
-        for body in (capture, case("greeter | greeter-sessions", "atspi"), case("greeter | greeter-sessions", "orca")):
+        for body in (capture, case("greeter", "atspi"), case("greeter", "orca")):
             self.assertIn("RIG_PTRACE=$greeter_ptrace in_rig ", body)
             self.assertNotIn("RIG_PTRACE=1 in_rig ", body)
-        self.assertIn('surface_not_closed orca "$2" "orca-$2"', case("greeter | greeter-sessions", "orca"))
+        self.assertIn('surface_not_closed orca "$2" "orca-$2"', case("greeter", "orca"))
         self.assertNotIn("the greeter runs under cosmic-comp only", text)
         # CAP_SYS_PTRACE under athanor-sulphur only: the cosmic-comp scenes of CI never take it.
         self.assertIn('greeter_ptrace=0\nif [ "${RIG_COMPOSITOR:-}" = athanor ]; then\n    greeter_ptrace=1\nfi\n', text)
@@ -61,9 +61,8 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
 
 class AtspiReferences(unittest.TestCase):
     def test_bar_launcher_and_greeter_write_and_compare_their_transcripts(self):
-        # The bar's case serves each popover's, bar-calendar among them, and the greeter's serves
-        # greeter-sessions: the surface's name in $2.
-        for label, surface in (("bar | bar-*", "$2"), ("launcher", "launcher"), ("greeter | greeter-sessions", "$2")):
+        # The bar's case serves each popover's, bar-calendar among them: the surface's name in $2.
+        for label, surface in (("bar | bar-*", "$2"), ("launcher", "launcher"), ("greeter", "$2")):
             body = case(label, "atspi")
             name = f"atspi-{surface}${{3:+-$3}}.json"
             self.assertIn(f'ATSPI_TRANSCRIPT="/out/{name}"', body, surface)

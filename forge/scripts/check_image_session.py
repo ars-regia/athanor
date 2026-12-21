@@ -25,7 +25,7 @@ again (polkit 126), the helper's sandbox read-only over pam_faillock's tally dir
 audio's schema org.athanor.desktop.audio missing, a portal interface
 routed by athanor-portals.conf to a backend that is not installed, does not implement it or
 cannot be activated, FileChooser routed to none, which fails every Open and Save of a Flatpak
-application (#144), the root greeter daemon of CVE-2026-25704 enabled, and the GSettings
+application (#144), cosmic-comp's session back (#1602), the root greeter daemon of CVE-2026-25704 enabled, and the GSettings
 schema directory that does not compile or no longer yields the vendor defaults of the appearance
 store (#472): glib2's transfiletriggerin hides a failed glib-compile-schemas, which leaves every
 key of every schema invisible, and a font directory without a valid system cache, which
@@ -54,16 +54,18 @@ BINARIES = (
     "usr/bin/athanor-polkit-agent",
     "usr/bin/athanor-osd",
     "usr/bin/athanor-a11y",
+    # The one session the greeter starts (doc_session.md, SN14): without it nobody signs in.
+    "usr/bin/athanor-sulphur-session",
+    # What that script execs when the session cannot start (SN17), its only fallback.
+    "usr/libexec/athanor-recovery/session-console",
 )
 COMPOSITOR = "usr/bin/athanor-sulphur"
 # The supervisor of the old locker, which left at LP18 step 3 (doc_session.md, SN9), and the
-# session scripts that sourced it.
+# session script that sourced it.
 SUPERVISOR = "usr/libexec/athanor/session-components"
-SESSION_SCRIPTS = (
-    "usr/bin/athanor-desktop",
-    "usr/bin/athanor-session",
-    "usr/bin/athanor-sulphur-session",
-)
+SESSION_SCRIPT = "usr/bin/athanor-sulphur-session"
+# cosmic-comp's session, retired by #1602 (doc_session.md, SN14).
+RETIRED_SESSION = ("usr/bin/athanor-session", "usr/bin/athanor-desktop")
 # The lock, its helper's socket and template, and the PAM stacks the helper runs (LP8, D30).
 LOCK = "athanor-lock.service"
 UNLOCKD_SOCKET = "athanor-unlockd.socket"
@@ -519,11 +521,9 @@ def lock_problems(root):
     found += allow_list_problems(root)
     if os.path.lexists(root / SUPERVISOR):
         found.append(f"/{SUPERVISOR} is back: a second locker would race athanor-lock (#1826)")
-    found += [
-        f"/{script} names {SUPERVISOR}: a second locker would race athanor-lock (#1826)"
-        for script in SESSION_SCRIPTS
-        if (root / script).is_file() and SUPERVISOR in (root / script).read_text()
-    ]
+    script = root / SESSION_SCRIPT
+    if script.is_file() and SUPERVISOR in script.read_text():
+        found.append(f"/{SESSION_SCRIPT} names {SUPERVISOR}: a second locker would race athanor-lock (#1826)")
     return found
 
 
@@ -561,6 +561,11 @@ def idle_problems(root):
 
 def problems(root):
     found = [f"/{b} is missing" for b in BINARIES if not (root / b).is_file()]
+    found += [
+        f"/{s} is back: the greeter starts athanor-sulphur-session alone (#1602)"
+        for s in RETIRED_SESSION
+        if os.path.lexists(root / s)
+    ]
     found += lock_problems(root)
     found += user_unit_problems(root, AGENT, "the agent")
     found += session_wants_problems(root, AGENT, "no polkit prompt is shown")

@@ -27,8 +27,6 @@ COMPOSITOR_SESSION_SOURCE = (
     SOURCES
     / "athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
 )
-LAUNCHER_SOURCE = SOURCES / "athanor-system-config/SOURCES/usr/bin/athanor-desktop"
-SESSION_SOURCE = SOURCES / "athanor-system-config/SOURCES/usr/bin/athanor-session"
 LOCK_SOURCES = SOURCES / "athanor-lock/athanor-lock-1.0.0/data"
 UNLOCKD_SOURCES = SOURCES / "athanor-unlockd/SOURCES/usr/lib"
 ALLOW_LIST_SOURCE = (
@@ -148,10 +146,9 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-polkit-agent",
             "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
+            "usr/libexec/athanor-recovery/session-console",
         ):
             self.write(b, "")
-        self.write(LAUNCHER, LAUNCHER_SOURCE.read_text())
-        self.write(SESSION, SESSION_SOURCE.read_text())
         self.write(COMPOSITOR_SESSION, COMPOSITOR_SESSION_SOURCE.read_text())
         # The switched image (LP18 step 3): the lock's unit enabled by its user preset, the
         # helper's socket by its system preset, the PAM stacks and the allow-list.
@@ -257,6 +254,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-polkit-agent",
             "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
+            "usr/libexec/athanor-recovery/session-console",
         ):
             with self.subTest(binary=binary):
                 (self.root / binary).unlink()
@@ -388,12 +386,23 @@ class ImageSession(unittest.TestCase):
         self.assertProblem("/usr/libexec/athanor/session-components is back")
 
     def test_a_session_script_that_names_the_old_supervisor_fails(self):
-        for script in (LAUNCHER, SESSION, COMPOSITOR_SESSION):
+        text = (self.root / COMPOSITOR_SESSION).read_text()
+        self.write(COMPOSITOR_SESSION, text + ". /usr/libexec/athanor/session-components\n")
+        self.assertProblem(f"/{COMPOSITOR_SESSION} names")
+
+    def test_the_retired_session_of_cosmic_comp_fails(self):
+        for script in (LAUNCHER, SESSION):
             with self.subTest(script=script):
-                text = (self.root / script).read_text()
-                self.write(script, text + ". /usr/libexec/athanor/session-components\n")
-                self.assertProblem(f"/{script} names")
-                self.write(script, text)
+                self.write(script, "#!/bin/sh\n")
+                self.assertProblem(f"/{script} is back")
+                (self.root / script).unlink()
+                (self.root / script).symlink_to("/nowhere")
+                self.assertProblem(f"/{script} is back")
+                (self.root / script).unlink()
+
+    def test_an_image_without_the_greeter_s_session_fails(self):
+        (self.root / COMPOSITOR_SESSION).unlink()
+        self.assertProblem(f"/{COMPOSITOR_SESSION} is missing")
 
     def test_an_idle_daemon_the_session_does_not_want_fails(self):
         (self.root / IDLE_WANTS / "athanor-idle.service").unlink()

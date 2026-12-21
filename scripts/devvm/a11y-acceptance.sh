@@ -40,8 +40,7 @@
 # - memory: athanor-a11y.service's MemoryCurrent after 60 s is under 16 MB (open doubt 8).
 # - shortcut: Super+Alt+S in the own compositor's session (AX3, revision 6; #1599, PR 2). It
 #   deploys the rig's athanor-sulphur and athanor-a11y, signs in again with
-#   /usr/bin/athanor-sulphur-session (the other stages' athanor-session is cosmic-comp's, where
-#   the key starts no screen reader) and presses the key through a throwaway uinput keyboard
+#   /usr/bin/athanor-sulphur-session and presses the key through a throwaway uinput keyboard
 #   (keyboard_type.py). The first press: the key reads true and orca.service leaves inactive
 #   within REQUEST ms of the key's write; the second: the key reads false and orca.service is
 #   inactive within 1 s of the press (acceptance 1). The journal of each press's transient unit
@@ -131,7 +130,7 @@ start_session() {
         GREETD_CHANGED=1
         {
             guest_ssh cat "$GREETD_OWN"
-            printf '\n[initial_session]\ncommand = "/usr/bin/athanor-session"\nuser = "%s"\n' "$GUEST_USER"
+            printf '\n[initial_session]\ncommand = "/usr/bin/athanor-sulphur-session"\nuser = "%s"\n' "$GUEST_USER"
         } | guest_ssh "sudo install -m 0644 /dev/stdin /etc/greetd/config.toml" ||
             fail "greetd's configuration with initial_session could not be written"
     fi
@@ -521,8 +520,8 @@ stage_cleanup() {
     if [[ -n $ORIGINAL ]] && ! set_key "$ORIGINAL"; then
         failed+="${failed:+; }the key is not back to $ORIGINAL"
     fi
-    # The other stages expect cosmic-comp's athanor-session, and start_session keeps any
-    # session it finds: the own compositor's session ends, and the greeter comes back.
+    # start_session keeps any session it finds: the one on the deployed compositor ends, and the
+    # greeter comes back.
     if ((OWN_SIGNED_IN)); then
         local id
         if ! id=$(seat_session_id); then

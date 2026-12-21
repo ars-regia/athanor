@@ -1,8 +1,7 @@
 #!/usr/bin/bash
 # session-console <cause> - the recovery console of a session that did not start
-# (doc_session.md SN17), which athanor-sulphur-session runs in place of the session once
-# cosmic-comp's session has left the image. It runs as the signed-in user, in the session PAM
-# opened, on the VT logind names for it: it prints doc_recovery.md R3's message, then where the
+# (doc_session.md SN17), which athanor-sulphur-session runs in place of the session. It runs as
+# the signed-in user, in the session PAM opened, on the VT logind names for it: it prints doc_recovery.md R3's message, then where the
 # session's journal holds the cause and the cause itself, speaks them in the user's language
 # (#1462), and runs the user's login shell, which ends after 5 minutes without input. Its end
 # ends greetd's session, and the greeter returns.

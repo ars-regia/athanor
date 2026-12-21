@@ -2128,7 +2128,7 @@ def cosmic_defaults_problems(root):
     """How Calmo reaches COSMIC (doc_shell.md, SH5): a data directory of our own, first
     in XDG_DATA_DIRS. cosmic-config resolves system defaults through that variable, so
     the defaults are shipped only if the files exist, the package installs them, and the
-    variable is set both for the user manager and for the compositor."""
+    variable is set both for the user manager and for the session's script."""
     root = Path(root)
     problems = []
     generated = root / "system/athanor-style/calmo/generated/cosmic/cosmic"
@@ -2140,11 +2140,11 @@ def cosmic_defaults_problems(root):
     if not re.search(rf"^XDG_DATA_DIRS={re.escape(COSMIC_OVERLAY)}:", env_text, re.M):
         problems.append(f"environment.d: {COSMIC_OVERLAY} is not first in XDG_DATA_DIRS for the user manager")
 
-    session = root / "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-session"
+    session = root / "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
     session_text = read(session) if session.exists() else ""
     if not re.search(rf'^export XDG_DATA_DIRS="?{re.escape(COSMIC_OVERLAY)}:', session_text, re.M):
-        problems.append(f"athanor-session does not export XDG_DATA_DIRS with {COSMIC_OVERLAY} first: "
-                        f"cosmic-comp and its children are not started by the user manager")
+        problems.append(f"athanor-sulphur-session does not export XDG_DATA_DIRS with {COSMIC_OVERLAY} first: "
+                        f"the script and its children are not started by the user manager")
 
     spec = root / "forge/specs/athanor-calmo/athanor-calmo.spec"
     files = read(spec).split("%files", 1)[-1] if spec.exists() else ""
@@ -7590,10 +7590,6 @@ CITATION_LINES_KEPT = {
         "its module doc (`//!`) says what the sentence cites, and no item spells it",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/lock.rs":
         "its module doc (`//!`) says what the sentence cites, and no item spells it",
-    "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-desktop":
-        "a script with no function",
-    "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-session":
-        "a script with no function",
     "forge/specs/athanor-system-config/SOURCES/usr/lib/environment.d/50-athanor-desktop.conf":
         "an environment.d list",
     "forge/specs/athanor-system-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset":
