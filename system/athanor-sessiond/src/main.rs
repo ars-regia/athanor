@@ -172,6 +172,18 @@ async fn mono_audio(model: watch::Receiver<AudioState>, commands: mpsc::Unbounde
 /// would end the daemon for want of a ping, so a failed or closed connection is a failed run,
 /// and so is the end of the notices. An agent that stops is started again in the daemon
 /// (`agents::supervise`); the audio tasks log their end and the rest keeps running.
+/// A task whose end ends the daemon, which [`serve`] starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Supervised {
+    /// The session's Bluetooth agent (SD24), on the session bus.
+    BluetoothAgent,
+    /// The battery notices (SD14), on since cosmic-settings-daemon's own left (SD22 step 8).
+    BatteryNotices,
+}
+
+/// What [`serve`] starts and watches: the first to end ends the daemon, and systemd restarts it.
+const SUPERVISED: [Supervised; 2] = [Supervised::BluetoothAgent, Supervised::BatteryNotices];
+
 async fn serve() -> ExitCode {
     let connection = match zbus::Connection::session().await {
         Ok(connection) => connection,
@@ -182,8 +194,21 @@ async fn serve() -> ExitCode {
     };
     athanor_unit::watchdog::spawn(&connection);
     let started = Instant::now();
-    let agent = tokio::spawn(agents::supervise(connection, bluetooth_agent));
-    let notices = tokio::spawn(battery_notices());
+    let mut tasks = tokio::task::JoinSet::new();
+    for task in SUPERVISED {
+        match task {
+            Supervised::BluetoothAgent => {
+                let connection = connection.clone();
+                tasks.spawn(async move {
+                    agents::supervise(connection, bluetooth_agent).await;
+                    "the connection to the session bus closed".to_owned()
+                })
+            }
+            Supervised::BatteryNotices => tasks.spawn(async {
+                format!("the battery notices ended: {}", battery_notices().await)
+            }),
+        };
+    }
     let identity = ClientIdentity {
         name: "athanor-sessiond",
         id: "os.athanor.Sessiond",
@@ -192,15 +217,10 @@ async fn serve() -> ExitCode {
     tokio::spawn(headset_questions(model.clone(), started));
     tokio::spawn(mono_audio(model, commands));
     reset_appearance().await;
-    tokio::select! {
-        ended = agent => match ended {
-            Ok(()) => tracing::error!("the connection to the session bus closed"),
-            Err(err) => tracing::error!(%err, "the session's Bluetooth agent's task ended"),
-        },
-        ended = notices => match ended {
-            Ok(why) => tracing::error!(%why, "the battery notices ended"),
-            Err(err) => tracing::error!(%err, "the battery notices' task ended"),
-        },
+    match tasks.join_next().await {
+        Some(Ok(why)) => tracing::error!(%why, "a task of the daemon ended"),
+        Some(Err(err)) => tracing::error!(%err, "a task of the daemon was cancelled"),
+        None => tracing::error!("the daemon started no task"),
     }
     ExitCode::FAILURE
 }
@@ -233,4 +253,16 @@ fn main() -> ExitCode {
         }
     };
     runtime.block_on(serve())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The battery notices are on since SD22 step 8: `serve` starts them, and their end ends
+    /// the daemon.
+    #[test]
+    fn battery_notices_run() {
+        assert!(SUPERVISED.contains(&Supervised::BatteryNotices));
+    }
 }
