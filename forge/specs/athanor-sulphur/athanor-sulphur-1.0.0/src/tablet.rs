@@ -133,8 +133,18 @@ impl State {
                 let under = self.surface_under(location);
                 // Entering while in range ends the range first and forgets the held buttons;
                 // a motion onto no surface does not, and replays them on the next surface.
+                // The end is sent here: the one `proximity_in` makes itself locks the tool's
+                // state twice and hangs (Smithay ac5991ed2ac4). shortcut: a workaround, drop
+                // it once Smithay's `proximity_in` releases that lock before ending the range.
                 if handle.current_location().is_some() {
                     self.tool_pressed.remove(tool);
+                    handle.proximity_out(
+                        self,
+                        &ProximityOutEvent {
+                            serial: SERIAL_COUNTER.next_serial(),
+                            time,
+                        },
+                    );
                 }
                 handle.proximity_in(
                     self,

@@ -427,6 +427,18 @@ impl KeyboardGrab<State> for ImGrab {
         }
     }
 
+    /// The input method repeats keys itself, from the grab's `repeat_info`: a compositor-side
+    /// repeat goes neither to it nor to the focused surface.
+    fn input_repeat(
+        &mut self,
+        _: &mut State,
+        _: &mut KeyboardInnerHandle<'_, State>,
+        _: Keycode,
+        _: Serial,
+        _: InputTime,
+    ) {
+    }
+
     fn set_focus(
         &mut self,
         data: &mut State,

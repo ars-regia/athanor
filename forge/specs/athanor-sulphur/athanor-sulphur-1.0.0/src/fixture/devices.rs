@@ -221,6 +221,10 @@ fn a_server_side_decoration_request_is_configured_as_client_side() {
         });
     }
     decoration.destroy();
+    // The destroy takes effect at the surface's next commit; a decoration made again before it
+    // takes over the old one's mode, and is configured only at its first request.
+    let (surface, _) = local.window.clone().expect("the window");
+    surface.commit();
     let _again = manager.get_toplevel_decoration(&toplevel, &qh, ());
     answers += 1;
     local.pump(&mut run, "a decoration made again", |client, _| {
