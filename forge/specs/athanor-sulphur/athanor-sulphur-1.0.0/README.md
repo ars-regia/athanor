@@ -2,11 +2,10 @@
 
 Athanor's own Wayland compositor on [Smithay](https://github.com/Smithay/smithay)
 (`docs/architecture/doc_own_stack.md`, milestone C1; ADR-0121). The package
-`athanor-sulphur` ships it as the greeter's default session (`docs/architecture/doc_session.md`,
+`athanor-sulphur` ships it as the greeter's one session (`docs/architecture/doc_session.md`,
 SN14 and SN15, revision 4; `doc_own_stack.md` decision 28): `data/athanor-sulphur-session`
-starts `data/athanor-sulphur.service`, which starts the desktop once the display is ready.
-cosmic-comp's session stays at the greeter as the second entry until this one passes OS19 of
-`doc_own_stack.md` in full and the overview and the window switcher on Alt+Tab have come.
+starts `data/athanor-sulphur.service`, which starts the desktop once the display is ready, and
+runs the recovery console when it cannot (SN17).
 
 ## Smithay
 

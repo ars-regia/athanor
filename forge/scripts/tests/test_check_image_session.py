@@ -146,6 +146,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-polkit-agent",
             "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
+            "usr/libexec/athanor-recovery/session-console",
         ):
             self.write(b, "")
         self.write(COMPOSITOR_SESSION, COMPOSITOR_SESSION_SOURCE.read_text())
@@ -253,6 +254,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-polkit-agent",
             "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
+            "usr/libexec/athanor-recovery/session-console",
         ):
             with self.subTest(binary=binary):
                 (self.root / binary).unlink()

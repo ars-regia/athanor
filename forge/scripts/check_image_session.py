@@ -56,6 +56,8 @@ BINARIES = (
     "usr/bin/athanor-a11y",
     # The one session the greeter starts (doc_session.md, SN14): without it nobody signs in.
     "usr/bin/athanor-sulphur-session",
+    # What that script execs when the session cannot start (SN17), its only fallback.
+    "usr/libexec/athanor-recovery/session-console",
 )
 COMPOSITOR = "usr/bin/athanor-sulphur"
 # The supervisor of the old locker, which left at LP18 step 3 (doc_session.md, SN9), and the
