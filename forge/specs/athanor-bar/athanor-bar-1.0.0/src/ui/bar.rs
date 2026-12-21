@@ -198,11 +198,7 @@ pub struct Bar {
     tokens: Vec<(u64, Module)>,
     popover: Option<Popover>,
     control_center: bool,
-    /// The last press on the bar, by its surface and serial, when it found the control center
-    /// open ([`closed_by`]).
-    panel_press: Option<(SurfaceId, u32)>,
-    /// The surface with the keyboard, a popover's included.
-    keyboard: Option<SurfaceId>,
+    panel_closing: PanelClosing<SurfaceId>,
     /// The windows or the favourites changed while a popover held the rows.
     stale: bool,
     /// A module's button went stale while a popover was open: the surfaces are drawn again
@@ -303,12 +299,37 @@ fn ask_control_center(queue: &Queue) {
     });
 }
 
-/// Whether the press that ends in a click now, `last`, closes the control center: it was open at
-/// that press, `found_open`, which gave the bar the `keyboard`. The panel closes as it loses it
-/// (CC9), and a `Toggle` at the release would open it again (#2177). Its `Open` does not tell:
-/// it can follow the release.
-fn closed_by<P: PartialEq>(found_open: Option<P>, last: Option<P>, keyboard: bool) -> bool {
-    keyboard && found_open.is_some() && found_open == last
+/// Tells the click whose press closed the control center: the press gave the bar the keyboard, the
+/// panel closes as it loses it (CC9), and a `Toggle` at the release would open it again (#2177).
+/// The panel's `Open` does not tell at the click: it can follow the release.
+#[derive(Debug)]
+struct PanelClosing<S> {
+    /// The last press on the bar, by its surface and serial, when it found the panel open.
+    press: Option<(S, u32)>,
+    /// The surface with the keyboard, when it took it while the panel was open.
+    keyboard: Option<S>,
+}
+
+impl<S: Copy + PartialEq> PanelClosing<S> {
+    /// `surface` took the keyboard (`focused`) or lost it.
+    fn keyboard(&mut self, surface: S, focused: bool, open: bool) {
+        if focused {
+            self.keyboard = open.then_some(surface);
+        } else {
+            self.keyboard = self.keyboard.filter(|&held| held != surface);
+        }
+    }
+
+    fn pressed(&mut self, press: Option<(S, u32)>, open: bool) {
+        self.press = press.filter(|_| open);
+    }
+
+    /// Whether the click on `surface` that the input `last` made has closed the panel. Once for a
+    /// press: a later activation with no input of its own, a screen reader's, opens the panel.
+    fn clicked(&mut self, surface: S, last: Option<(S, u32)>) -> bool {
+        let press = self.press.take();
+        press.is_some() && press == last && self.keyboard == Some(surface)
+    }
 }
 
 /// Shows or hides the control center (CC1), which answers on the session bus.
@@ -409,8 +430,10 @@ impl Bar {
             tokens: Vec::new(),
             popover: None,
             control_center: false,
-            panel_press: None,
-            keyboard: None,
+            panel_closing: PanelClosing {
+                press: None,
+                keyboard: None,
+            },
             stale: false,
             modules_stale: false,
             ready: false,
@@ -1147,7 +1170,7 @@ impl Bar {
                 }
             }
             Some(Act::ControlCenter) => {
-                if !closed_by(self.panel_press, shell.last_input(), self.keyboard == Some(surface)) {
+                if !self.panel_closing.clicked(surface, shell.last_input()) {
                     toggle_control_center();
                 }
             }
@@ -1255,16 +1278,14 @@ impl Application for Bar {
     }
 
     fn keyboard(&mut self, _shell: &mut Shell, surface: SurfaceId, focused: bool) {
-        if focused {
-            self.keyboard = Some(surface);
-        } else if self.keyboard == Some(surface) {
-            self.keyboard = None;
-        }
+        let open = self.control_center_open();
+        self.panel_closing.keyboard(surface, focused, open);
     }
 
     fn pressed(&mut self, shell: &mut Shell, surface: SurfaceId, at: (f32, f32)) {
         if self.outs.contains_key(&surface) {
-            self.panel_press = shell.last_input().filter(|_| self.control_center_open());
+            let open = self.control_center_open();
+            self.panel_closing.pressed(shell.last_input(), open);
             return;
         }
         let Some(ui) = shell.ui(surface) else {
@@ -1490,10 +1511,32 @@ mod tests {
 
     #[test]
     fn the_press_that_closed_the_control_center_does_not_open_it_again() {
-        assert!(closed_by(Some(7), Some(7), true), "open at the press, which closes it");
-        assert!(!closed_by(Some(7), Some(7), false), "it kept the keyboard: the click closes it");
-        assert!(!closed_by(None, Some(7), true), "closed at the press: the click opens it");
-        assert!(!closed_by(Some(7), Some(8), true), "a later key opens it");
+        let (bar, other) = (1, 2);
+        let closing = |open: bool| {
+            let mut closing = PanelClosing {
+                press: None,
+                keyboard: None,
+            };
+            closing.keyboard(bar, true, open);
+            closing.pressed(Some((bar, 7)), open);
+            closing
+        };
+        let mut closed = closing(true);
+        assert!(closed.clicked(bar, Some((bar, 7))), "the press closes it");
+        assert!(!closed.clicked(bar, Some((bar, 7))), "a screen reader's click opens it");
+
+        assert!(!closing(false).clicked(bar, Some((bar, 7))), "closed: the click opens it");
+        assert!(!closing(true).clicked(bar, Some((bar, 8))), "a later key opens it");
+        let mut lost = closing(true);
+        lost.keyboard(other, false, false);
+        assert_eq!(lost.keyboard, Some(bar), "another surface's loss is not its own");
+        lost.keyboard(bar, false, false);
+        assert!(!lost.clicked(bar, Some((bar, 7))), "without the keyboard the click closes it");
+
+        // The panel opened and never took the keyboard the bar held: it does not close by itself.
+        let mut held = closing(false);
+        held.pressed(Some((bar, 9)), true);
+        assert!(!held.clicked(bar, Some((bar, 9))), "the click closes it");
     }
 
     #[test]
