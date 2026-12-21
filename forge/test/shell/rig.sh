@@ -2641,7 +2641,7 @@ toolkit-popup)
         RIG_HOLD="python3 -B /repo/forge/test/shell/toolkit_popup_grab_check.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-popup-grab -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
-                 && { python3 /repo/forge/test/shell/cc_window.py 1 & } \
+                 && { WAYLAND_DEBUG=client python3 /repo/forge/test/shell/cc_window.py 1 2> /out/toolkit-popup-grab-window.log & } \
                  && WAYLAND_DEBUG=1 exec /out/bin/athanor-sal-popup"
     ;;
 chooser-e2e)

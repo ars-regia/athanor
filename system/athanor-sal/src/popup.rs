@@ -26,7 +26,7 @@ pub(crate) struct OpenPopup<S> {
     pub anchor: WidgetId,
     /// A menu, which grabs the input and takes the focus; otherwise a tooltip, which does neither.
     pub menu: bool,
-    /// An application's menu that asked for the grab as it opened: the next one takes its popup.
+    /// An application's menu whose popup asked for the grab: the next one takes its popup.
     pub grabs: bool,
 }
 

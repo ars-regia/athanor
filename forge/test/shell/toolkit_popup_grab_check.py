@@ -4,7 +4,7 @@ it (#2169), as a bar's popover rebuilt for high contrast.
 
 Run as RIG_HOLD beside `athanor-sal-popup` under athanor-sulphur, nested in sway: sway's virtual
 pointer reaches the compositor as a mouse, whose presses a grab may name. A window of another
-client stands in the middle of the output, clear of the dock and its menus. The menu's item
+client stands on the output, clear of the dock and its menus. The menu's item
 "More" opens a longer menu in its place once the click is over, with no press left to name:
 
 - a click on the other client's window closes the longer menu, by the compositor's popup_done;
@@ -26,6 +26,8 @@ from toolkit_popup_check import HEIGHT, POINTER, TOP, WIDTH, popups, rects  # no
 
 # The client's trace and its output, which scene.sh writes to one file.
 LOG = Path("/out/toolkit-popup-grab-client.log")
+# The trace of the other client, cc_window.py.
+WINDOW_LOG = Path("/out/toolkit-popup-grab-window.log")
 TIMEOUT = 10
 
 
@@ -41,6 +43,13 @@ def until(what, done):
 
 def log():
     return LOG.read_text(encoding="utf-8", errors="replace")
+
+
+def entered_in(trace):
+    """Whether the pointer came onto a surface of the client whose trace this is."""
+    return any(
+        "wl_pointer#" in line and ".enter(" in line for line in trace.splitlines()
+    )
 
 
 def menus():
@@ -80,6 +89,18 @@ class Pointer:
     def click(self, x, y):
         self.send(f"move {int(x)} {int(y)}")
         self.send("click 272")
+
+
+def find_window(pointer):
+    """A point of the other client's window, which the compositor places where it likes."""
+    for y in range(50, HEIGHT - 250, 100):
+        for x in range(50, WIDTH, 100):
+            pointer.send(f"move {x} {y}")
+            time.sleep(0.05)
+            if entered_in(WINDOW_LOG.read_text(encoding="utf-8", errors="replace")):
+                print(f"PASS the other client's window is at {x}, {y}")
+                return x, y
+    raise SystemExit("FAIL the pointer found no window of the other client")
 
 
 def activate(app, Atspi, role, name):
@@ -126,10 +147,7 @@ def main(display):
             pointer.send("move 1 1")
             x, y = middle("button")
             pointer.send(f"move {int(x)} {int(y)}")
-            return any(
-                "wl_pointer#" in line and ".enter(" in line
-                for line in log().splitlines()
-            )
+            return entered_in(log())
 
         until("the pointer reaches the dock", entered)
 
@@ -143,8 +161,9 @@ def main(display):
             pointer.click(*middle("more", *menus()[-1]["position"][:2]))
             until("More opens a longer menu in its place", lambda: height() > short)
 
+        window = find_window(pointer)
         lengthen()
-        pointer.click(WIDTH / 2, HEIGHT / 2)
+        pointer.click(*window)
         until(
             "a click on another client's window closes the longer menu",
             lambda: menus()[-1]["done"] and menus()[-1]["destroyed"],

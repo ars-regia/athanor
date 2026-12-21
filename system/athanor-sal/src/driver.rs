@@ -1306,8 +1306,9 @@ impl Shell {
     /// grabbed the input takes its place in the same popup, with its [`SurfaceId`] and its grab.
     /// A refused request leaves the open popup open. The menu takes the pointer and the keyboard,
     /// and its first item the focus; while it is open, `anchor` reads as expanded if it has a
-    /// popup ([`Ui::set_has_popup`]). It closes at Escape, at a press outside it, when the compositor dismisses it or at
-    /// [`Shell::close_popup`], and the focus then returns to `anchor`. It is drawn at its first configure.
+    /// popup ([`Ui::set_has_popup`]). It closes at Escape, at a press outside it, when the
+    /// compositor dismisses it or at [`Shell::close_popup`], and the focus then returns to
+    /// `anchor`. It is drawn at its first configure.
     pub fn open_popup(
         &mut self,
         parent: SurfaceId,
@@ -1315,11 +1316,11 @@ impl Shell {
         ui: Ui,
         side: Side,
     ) -> Result<SurfaceId, Error> {
-        let taken = self.popup.is_some_and(|open| open.grabs && open.parent == parent);
-        let grabs = taken || (self.seat.is_some() && self.grab.serial().is_some());
+        let held = self.popup.filter(|open| open.grabs).map(|open| open.surface);
+        let asks = self.seat.is_some() && self.grab.serial().is_some();
         let id = self.show_popup(parent, anchor, None, ui, side, true)?;
         if let Some(open) = &mut self.popup {
-            open.grabs = grabs;
+            open.grabs = asks || held == Some(id);
         }
         Ok(id)
     }
@@ -1398,12 +1399,14 @@ impl Shell {
                 .is_some_and(|open| open.menu && open.parent == parent && open.anchor == anchor);
         // A menu that grabbed the input keeps its popup and takes the new widgets: the grab goes
         // with the popup, and a menu rebuilt once the click is over has no press to grab with
-        // again (#2169).
+        // again (#2169). xdg_popup.reposition is for a mapped popup, one drawn.
         // shortcut: a compositor whose xdg_wm_base is older than version 3 cannot move a popup:
         // the menu opens anew there, without the grab. Drop the check when none is that old.
         let kept = self.popup.filter(|open| {
             let movable = |s: &Surface| match &s.shown {
-                Shown::Popup(popup) => s.id == open.surface && popup.xdg_popup().version() >= 3,
+                Shown::Popup(popup) => {
+                    s.id == open.surface && s.drawn && popup.xdg_popup().version() >= 3
+                }
                 _ => false,
             };
             menu && open.grabs && open.parent == parent && self.surfaces.iter().any(movable)
@@ -4176,10 +4179,12 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => self.point_tooltip(None),
                 _ => {}
             }
-            // A parent a dialog blocks takes nothing but the pointer leaving it.
+            // A parent a dialog blocks takes nothing but the pointer leaving it, nor does a menu
+            // that waits for its place, whose new widgets are not the ones shown yet.
             let leaving = matches!(event.kind, PointerEventKind::Leave { .. });
-            let open = self.shell.find(&event.surface).map(|s| s.id);
-            let blocked = !leaving && open.is_some_and(|id| self.shell.dialogs.blocked(id));
+            let open = self.shell.find(&event.surface).map(|s| (s.id, s.configured));
+            let blocked = !leaving
+                && open.is_some_and(|(id, placed)| !placed || self.shell.dialogs.blocked(id));
             if let Some(surface) = self.shell.find(&event.surface).filter(|_| !blocked) {
                 let id = surface.id;
                 let at = (event.position.0 as f32, event.position.1 as f32);
@@ -6945,6 +6950,7 @@ mod tests {
             };
             let first = app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
             app.shell.popup.as_mut().ok_or("the menu")?.grabs = kept;
+            app.shell.get_mut(first).ok_or("the menu")?.drawn = true;
             let second = app.shell.show_popup(id, anchor, None, menu(), Side::Bottom, true)?;
             assert_eq!(first == second, kept, "{case:?}: the popup after the reopen");
             let ui = app.shell.ui(id).ok_or("the bar's surface")?;
@@ -6962,17 +6968,23 @@ mod tests {
     }
 
     /// #2169: a menu a press opened keeps its popup, and so its grab, each time another replaces
-    /// it once the press is over, and draws the new widgets when the compositor has placed them.
-    /// One opened with no press opens anew, and so does any where the compositor cannot move a
-    /// popup (xdg_wm_base before version 3).
+    /// it once the press is over: the popup is asked to move, not destroyed, and waits for its
+    /// place. One opened with no press opens anew, and so does any not drawn yet, or where the
+    /// compositor cannot move a popup (xdg_wm_base before version 3).
     #[test]
     fn a_replaced_menu_keeps_the_grab_of_the_press_that_opened_it() -> Result<(), Error> {
         const OLD: &[(&str, u32)] =
             &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 2), ("wl_seat", 1)];
         const NEW: &[(&str, u32)] =
             &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3), ("wl_seat", 1)];
-        for (offered, pressed, kept) in [(NEW, true, true), (NEW, false, false), (OLD, true, false)]
-        {
+        // The requests on the first popup: destroy 0, grab 1, reposition 2.
+        for (offered, pressed, drawn, asked) in [
+            (NEW, true, true, &[1, 2, 2, 0][..]),
+            (NEW, true, false, &[1, 0]),
+            (NEW, false, true, &[0]),
+            (OLD, true, true, &[1, 0]),
+        ] {
+            let kept = asked.contains(&2);
             let (client, server) = UnixStream::pair()?;
             let thread = compositor(server, offered);
             let conn = Connection::from_socket(client)?;
@@ -7006,10 +7018,15 @@ mod tests {
             }
             let first = app.shell.open_popup(id, button, menu("first"), Side::Bottom)?;
             app.shell.grab.released();
-            app.shell.get_mut(first).ok_or("the menu")?.configured = true;
+            let menu_surface = app.shell.get_mut(first).ok_or("the menu")?;
+            (menu_surface.configured, menu_surface.drawn) = (drawn, drawn);
+            let Shown::Popup(popup) = &menu_surface.shown else {
+                return Err("the menu is a popup".into());
+            };
+            let popup = popup.xdg_popup().id().protocol_id();
             for title in ["second", "third"] {
                 let next = app.shell.open_popup(id, button, menu(title), Side::Bottom)?;
-                assert_eq!(next == first, kept, "{offered:?}, {pressed}: {title}");
+                assert_eq!(next == first, kept, "{offered:?}, {pressed}, {drawn}: {title}");
                 let open = app.shell.get_mut(next).ok_or("the menu")?;
                 assert_eq!(open.ui.title, title);
                 assert!(!open.configured, "{title} waits for its place");
@@ -7020,7 +7037,10 @@ mod tests {
             drop((app, receiver, event_loop, qh, queue, globals));
             conn.flush()?;
             drop(conn);
-            thread.join().map_err(|_| "the compositor's thread panicked")??;
+            let requests = thread.join().map_err(|_| "the compositor's thread panicked")??;
+            let on_popup = requests.iter().filter(|(object, ..)| *object == popup);
+            let on_popup: Vec<u16> = on_popup.map(|(_, opcode, _)| *opcode).collect();
+            assert_eq!(on_popup, asked, "{offered:?}, {pressed}, {drawn}");
         }
         Ok(())
     }
