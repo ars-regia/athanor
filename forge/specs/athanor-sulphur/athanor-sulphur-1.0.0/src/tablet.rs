@@ -135,7 +135,8 @@ impl State {
                 // a motion onto no surface does not, and replays them on the next surface.
                 // The end is sent here: the one `proximity_in` makes itself locks the tool's
                 // state twice and hangs (Smithay ac5991ed2ac4). shortcut: a workaround, drop
-                // it once Smithay's `proximity_in` releases that lock before ending the range.
+                // it when Smithay's `proximity_in` releases that lock before ending the range,
+                // #2163.
                 if handle.current_location().is_some() {
                     self.tool_pressed.remove(tool);
                     handle.proximity_out(
