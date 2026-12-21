@@ -108,6 +108,15 @@ enum Act {
     ControlCenter,
 }
 
+/// Puts `ui` in the place of `current`, a bar drawn before, with the focus on `kept` and the
+/// press under way: a rebuild put off while a popover was open runs at the press that closes it.
+fn replace(current: &mut Ui, mut ui: Ui, kept: Option<WidgetId>) {
+    ui.menu_bar = true;
+    ui.carry_focus(current, kept);
+    ui.carry_press(current);
+    *current = ui;
+}
+
 /// The widget of `acts` that does what `focused` did among `old`.
 fn same_act(
     old: &[(WidgetId, Act)],
@@ -509,7 +518,6 @@ impl Bar {
         let scale = info.scale_factor.clamp(1, 16) as u16;
         let preset = self.layout.preset();
         let mut ui = Ui::new(&tr("Bar"), self.look.bar.clone(), self.rtl);
-        ui.menu_bar = true;
         let connector = info.name.clone();
         let line = ui.add(Ui::ROOT, athanor_sal::Kind::CenterBox);
         let mut out = Out {
@@ -558,10 +566,7 @@ impl Bar {
             same_act(&old.acts, focused, &out.acts)
                 .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
         });
-        ui.carry_focus(current, kept);
-        // A rebuild put off while a popover was open runs at the press that closes it.
-        ui.carry_press(current);
-        *current = ui;
+        replace(current, ui, kept);
         self.outs.insert(id, out);
     }
 
@@ -853,6 +858,19 @@ impl Bar {
         if let Some(popover) = self.popover.take() {
             shell.close_popup();
             self.closed(popover.open);
+        }
+    }
+
+    /// Tells the module of a popover that Escape, a press outside it or the compositor closed.
+    fn notice_closed(&mut self, shell: &Shell) {
+        if self
+            .popover
+            .as_ref()
+            .is_some_and(|p| shell.popup_parent() != Some(p.parent))
+        {
+            if let Some(popover) = self.popover.take() {
+                self.closed(popover.open);
+            }
         }
     }
 
@@ -1181,6 +1199,9 @@ impl Application for Bar {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        // Before the click that closed it opens another: told after, a module would drop what
+        // the click asked, as the tray does the menu of the item clicked.
+        self.notice_closed(shell);
         if self.popover.as_ref().is_some_and(|p| p.popup == surface) {
             self.popover_event(shell, event);
             return;
@@ -1259,16 +1280,7 @@ impl Application for Bar {
             return;
         }
         self.outs.retain(|id, _| shell.ui(*id).is_some());
-        // A popover closed by Escape, a press outside it or the compositor.
-        if self
-            .popover
-            .as_ref()
-            .is_some_and(|p| shell.popup_parent() != Some(p.parent))
-        {
-            if let Some(popover) = self.popover.take() {
-                self.closed(popover.open);
-            }
-        }
+        self.notice_closed(shell);
         let changes = std::mem::take(&mut *self.queue.borrow_mut());
         for change in changes {
             match change {
@@ -1397,7 +1409,7 @@ pub(crate) fn open_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use athanor_sal::{Kind, Theme};
+    use athanor_sal::{Kind, PointerButton, Theme};
 
     /// A popover reopened in the turn that announced on it, as the battery's is when a failure
     /// comes with the power modes or the brightness showing or hiding, or rebuilt before its
@@ -1419,6 +1431,29 @@ mod tests {
         let mut quiet = Ui::new("Battery", Theme::default(), false);
         carry(None, &mut quiet);
         assert_eq!(quiet.announcement(), None);
+    }
+
+    /// A bar drawn again between a press and its release, as when the press closes a popover,
+    /// clicks the button pressed, and is still a menu bar (#2176).
+    #[test]
+    fn a_rebuilt_bar_keeps_the_click_under_way() {
+        let bar = |names: &[&str]| {
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            let mut last = Ui::ROOT;
+            for name in names {
+                last = ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            }
+            ui.layout();
+            let r = ui.widget(last).rect;
+            (ui, last, (r.x + r.w / 2.0, r.y + r.h / 2.0))
+        };
+        let (mut current, _, (x, y)) = bar(&["Sound"]);
+        current.pointer_press(x, y, PointerButton::Primary);
+        let (rebuilt, sound, (x, y)) = bar(&["Tiling", "Sound"]);
+        replace(&mut current, rebuilt, Some(sound));
+        assert!(current.menu_bar);
+        let released = current.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(released, Some(Event::Clicked(sound)));
     }
 
     #[test]
