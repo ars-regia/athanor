@@ -26,6 +26,8 @@ pub(crate) struct OpenPopup<S> {
     pub anchor: WidgetId,
     /// A menu, which grabs the input and takes the focus; otherwise a tooltip, which does neither.
     pub menu: bool,
+    /// An application's menu that asked for the grab as it opened: the next one takes its popup.
+    pub grabs: bool,
 }
 
 /// What may close the open popup.
@@ -62,6 +64,7 @@ impl<S: Copy + PartialEq> OpenPopup<S> {
             parent: parent_surface,
             anchor,
             menu,
+            grabs: false,
         }
     }
 
@@ -353,6 +356,7 @@ mod tests {
             parent: 1,
             anchor: WidgetId(5, 0),
             menu: true,
+            grabs: true,
         };
         assert!(menu.dismissed_by(Dismiss::Escape));
         assert!(
@@ -468,6 +472,7 @@ mod tests {
             parent: 1,
             anchor: WidgetId(5, 0),
             menu: true,
+            grabs: true,
         };
         let tooltip = OpenPopup {
             menu: false,
@@ -502,6 +507,7 @@ mod tests {
             parent: 1,
             anchor: WidgetId(5, 0),
             menu: true,
+            grabs: true,
         };
         let after = |keyboard| keyboard_after_closed(&[menu], keyboard, |_| true, |_| None);
         assert_eq!(after(Some(2)), Some(1), "the popup's");
@@ -531,6 +537,7 @@ mod tests {
             parent,
             anchor: WidgetId(5, 0),
             menu: true,
+            grabs: true,
         };
         // Window 1, its dialog 2, the dialog's drop-down 3; menus 4 and 5 of the window.
         let parent_of = |id| (id == 2).then_some(1);
