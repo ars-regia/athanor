@@ -105,7 +105,7 @@ firmate: il risultato è byte per byte quello del mirror) e verifica con
 
 **Sorgente 2, CachyOS.** Dal 7.x CachyOS non pubblica più una patch "base" ma il
 proprio albero come release firmata su GitHub
-(`cachyos-X.Y.Z-N.tar.gz` + `.asc`, chiavi `E18447AC…`, `E8B9AA39…` e `FA8F4EED…`), che
+(`cachyos-X.Y.Z-N.tar.gz` + `.asc`, chiavi `E18447AC…` e `E8B9AA39…`), che
 contiene BBRv3, l'opzione `-O3`, i tuning di scheduler e memoria, `more-uarches`.
 La base Athanor è il merge a tre vie, deterministico, di quell'albero sull'albero
 Fedora (vanilla + patch Red Hat) con base il tarball vanilla della stessa `X.Y.Z`
