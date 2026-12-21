@@ -509,6 +509,7 @@ impl Bar {
         let scale = info.scale_factor.clamp(1, 16) as u16;
         let preset = self.layout.preset();
         let mut ui = Ui::new(&tr("Bar"), self.look.bar.clone(), self.rtl);
+        ui.menu_bar = true;
         let connector = info.name.clone();
         let line = ui.add(Ui::ROOT, athanor_sal::Kind::CenterBox);
         let mut out = Out {

@@ -1109,6 +1109,10 @@ pub struct Ui {
     pub min_width: f32,
     /// The window's height in logical pixels when its widgets need less.
     pub min_height: f32,
+    /// Whether a press on another control closes the menu opened from this surface and acts on
+    /// that control as well, as on a menu bar. Elsewhere, and everywhere when false, the
+    /// default, such a press only closes the menu, as with GTK's popovers.
+    pub menu_bar: bool,
     /// Whether the driver shows it in a popup, where a press outside the root's children is
     /// still on the menu and raises no [`Event::PressedOutside`].
     pub(crate) popup: bool,
@@ -1214,6 +1218,7 @@ impl Ui {
             rtl,
             min_width: 0.0,
             min_height: 0.0,
+            menu_bar: false,
             popup: false,
             resizable: true,
             sized_by_compositor: false,

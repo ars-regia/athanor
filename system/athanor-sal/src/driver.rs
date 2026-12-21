@@ -3350,19 +3350,22 @@ impl App {
     }
 
     /// A button pressed on `id`. A press outside the open menu closes it and goes no further,
-    /// as with GTK's popovers; a press on a window's title bar outside its buttons moves it.
+    /// as with GTK's popovers, except on another control of a menu bar ([`Ui::menu_bar`]); a
+    /// press on a window's title bar outside its buttons moves it.
     fn pointer_pressed(&mut self, id: SurfaceId, (x, y): (f32, f32), button: u32, serial: u32) {
         self.shell.drop_space_holds();
         self.shell.grab.pressed(serial);
         self.shell.input_surface = Some(id);
         self.hide_tooltip();
-        if self
-            .shell
-            .popup
-            .is_some_and(|p| p.dismissed_by(Dismiss::Press(id)))
-        {
+        if let Some(open) = self.shell.popup.filter(|p| p.dismissed_by(Dismiss::Press(id))) {
+            let next = open.parent == id
+                && self.shell.ui(id).is_some_and(|ui| {
+                    ui.menu_bar && ui.hit(x, y).is_some_and(|on| on != open.anchor)
+                });
             self.close_popup();
-            return;
+            if !next {
+                return;
+            }
         }
         let button = match button {
             BTN_LEFT => PointerButton::Primary,
@@ -7046,6 +7049,58 @@ mod tests {
             let on_popup = requests.iter().filter(|(object, ..)| *object == popup);
             let on_popup: Vec<u16> = on_popup.map(|(_, opcode, _)| *opcode).collect();
             assert_eq!(on_popup, asked, "{offered:?}, {pressed}, {drawn}");
+        }
+        Ok(())
+    }
+
+    /// With a menu open on a menu bar, a press on another control closes it and clicks that
+    /// control; on the menu's own button, beside the controls, or on any other surface, it only
+    /// closes it.
+    #[test]
+    fn a_press_on_a_menu_bar_goes_from_one_menu_to_the_next() -> Result<(), Error> {
+        for (menu_bar, on, clicks) in [
+            (true, Some("Sound"), true),
+            (true, Some("Power"), false),
+            (true, None, false),
+            (false, Some("Sound"), false),
+        ] {
+            let (client, server) = UnixStream::pair()?;
+            let offered = &[("wl_compositor", 4), ("wl_shm", 1), ("xdg_wm_base", 3)];
+            let thread = compositor(server, offered);
+            let conn = Connection::from_socket(client)?;
+            let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
+            let qh = queue.handle();
+            let event_loop: EventLoop<'static, App> = EventLoop::try_new()?;
+            let (actions, receiver) = channel::channel();
+            let handle = event_loop.handle();
+            let mut app = new_app(Box::new(Idle), &conn, &globals, &qh, handle, false, actions)?;
+            let mut bar = Ui::new("Bar", Theme::default(), false);
+            bar.menu_bar = menu_bar;
+            let power = bar.add(Ui::ROOT, Kind::Button("Power".into()));
+            let sound = bar.add(Ui::ROOT, Kind::Button("Sound".into()));
+            bar.layout();
+            let rect = match on {
+                Some("Power") => bar.widget(power).rect,
+                Some(_) => bar.widget(sound).rect,
+                None => Rect { x: -9.0, y: -9.0, w: 0.0, h: 0.0 },
+            };
+            let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            let id = app.shell.open_window(bar, "bar")?;
+            let mut menu = Ui::new("Power", Theme::default(), false);
+            let list = menu.add(Ui::ROOT, Kind::Menu);
+            menu.add(list, Kind::MenuItem("Lock".into()));
+            app.shell.open_popup(id, power, menu, Side::Bottom)?;
+            app.pointer_pressed(id, at, BTN_LEFT, 7);
+            assert!(app.shell.popup.is_none(), "{menu_bar}, {on:?}: the menu closes");
+            let ui = app.shell.ui_mut(id).ok_or("the bar")?;
+            let clicked = ui.pointer_release(at.0, at.1, PointerButton::Primary);
+            let expected = clicks.then_some(Event::Clicked(sound));
+            assert_eq!(clicked, expected, "{menu_bar}, {on:?}");
+            queue.roundtrip(&mut app)?;
+            drop((app, receiver, event_loop, qh, queue, globals));
+            conn.flush()?;
+            drop(conn);
+            thread.join().map_err(|_| "the compositor's thread panicked")??;
         }
         Ok(())
     }
