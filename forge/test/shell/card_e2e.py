@@ -140,7 +140,6 @@ class Greetd:
         self.passwords = []
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(GREETD))
-        GREETD.chmod(0o666)
         self.server.listen()
         threading.Thread(target=self.serve, daemon=True).start()
 
