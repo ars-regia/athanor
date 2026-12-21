@@ -146,10 +146,9 @@ pub(crate) struct Field<'a> {
     pub value: std::ops::Range<usize>,
 }
 
-/// A record's fields in order, and where its first one would start.
+/// A record's fields in order.
 pub(crate) struct Record<'a> {
     pub fields: Vec<Field<'a>>,
-    open: usize,
 }
 
 impl Record<'_> {
@@ -160,18 +159,16 @@ impl Record<'_> {
     }
 }
 
-/// The fields of a record, each as the bytes of its value; the values are not read, so that a
-/// writer changes the fields it owns and leaves the others as they are.
+/// The fields of a record, each as the bytes of its value; the values are not read.
 pub(crate) fn record(text: &str) -> Result<Record<'_>, NotARecord> {
     let at = |rest: &str| text.len().saturating_sub(rest.len());
     let mut rest = text.trim_start().strip_prefix('(').ok_or(NotARecord)?;
-    let open = at(rest);
     let mut fields = Vec::new();
     loop {
         rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix(')') {
             return match after.trim().is_empty() {
-                true => Ok(Record { fields, open }),
+                true => Ok(Record { fields }),
                 false => Err(NotARecord),
             };
         }
@@ -233,109 +230,6 @@ fn skip(text: &str) -> &str {
         }
     }
     ""
-}
-
-/// `text` with the value of each `(name, value)` replaced, and a field appended for each name
-/// the record lacks; the other fields keep their bytes. `defaults` are appended only where the
-/// record lacks the name. All values are in the record's syntax.
-fn set_fields(
-    text: &str,
-    record: &Record,
-    values: &[(&str, String)],
-    defaults: &[(&str, String)],
-) -> String {
-    let mut edits = Vec::new();
-    let mut added = Vec::new();
-    for (name, value) in values {
-        match record.fields.iter().rev().find(|field| field.name == *name) {
-            Some(field) => edits.push((field.value.clone(), value.clone())),
-            None => added.push(format!("{name}: {value}")),
-        }
-    }
-    for (name, value) in defaults {
-        if !record.fields.iter().any(|field| field.name == *name)
-            && !values.iter().any(|(set, _)| set == name)
-        {
-            added.push(format!("{name}: {value}"));
-        }
-    }
-    if !added.is_empty() {
-        let separator = if text.contains('\n') { ",\n    " } else { ", " };
-        let at = record
-            .fields
-            .last()
-            .map_or(record.open, |last| last.value.end);
-        let lead = if record.fields.is_empty() {
-            ""
-        } else {
-            separator
-        };
-        edits.push((at..at, format!("{lead}{}", added.join(separator))));
-    }
-    edits.sort_by_key(|(range, _)| range.start);
-    let mut out = String::new();
-    let mut cursor = 0;
-    for (range, value) in &edits {
-        out.push_str(text.get(cursor..range.start).unwrap_or(""));
-        out.push_str(value);
-        cursor = range.end;
-    }
-    out.push_str(text.get(cursor..).unwrap_or(""));
-    out
-}
-
-/// Rewrites the fields `values` of a key's record in the user's copy at `path`, from the copy
-/// `dirs` give (the user's, else the system's), else from `fresh`. Every other field of the
-/// record is kept as it is, and a field of `fresh` that the record lacks is added with
-/// `fresh`'s value, so that a reader that needs every field, as athanor-sulphur's does, takes
-/// the result. A record that names a field twice is refused, as that reader refuses it. Not locked: a writer that reads the copy between this one's read
-/// and rename loses its change.
-pub(crate) fn update_record(
-    dirs: &[PathBuf],
-    path: Option<&Path>,
-    component_name: &str,
-    name: &str,
-    fresh: &str,
-    values: &[(&str, String)],
-) -> io::Result<()> {
-    let path = path.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "neither XDG_CONFIG_HOME nor HOME is set",
-        )
-    })?;
-    let current = key(dirs, component_name, name)?;
-    let text = current.as_deref().unwrap_or(fresh);
-    let parsed = record(text).map_err(|NotARecord| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{name} is not a cosmic-config record"),
-        )
-    })?;
-    let duplicate = parsed.fields.iter().enumerate().any(|(at, field)| {
-        parsed
-            .fields
-            .iter()
-            .skip(at.saturating_add(1))
-            .any(|other| other.name == field.name)
-    });
-    if duplicate {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{name} names a field twice"),
-        ));
-    }
-    let defaults: Vec<(&str, String)> = record(fresh).map_or_else(
-        |NotARecord| Vec::new(),
-        |fields| {
-            fields
-                .fields
-                .iter()
-                .filter_map(|field| Some((field.name, fresh.get(field.value.clone())?.to_owned())))
-                .collect()
-        },
-    );
-    write_key(path, &set_fields(text, &parsed, values, &defaults))
 }
 
 fn read(path: &Path) -> io::Result<String> {

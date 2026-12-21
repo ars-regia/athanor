@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # default-session-acceptance.sh [stage...]
 # Items 9 to 15 and 17 to 19 of docs/architecture/doc_session.md section 5 (revision 4, SN13
-# step 6) on the dev VM with athanor-sulphur installed: the greeter's default session on
-# the own compositor, cosmic-comp's session as the second entry, the hand-offs of
-# athanor-sulphur-session to cosmic-comp's session, the session lock's unit
+# step 6) on the dev VM with athanor-sulphur installed: the greeter's one session, on the own
+# compositor, the hand-offs of athanor-sulphur-session to the recovery console (SN17), the
+# session lock's unit
 # (athanor-lock.service, LP18 step 3), the idle daemon's unit, and the cleanup at the end of
 # a session. The sessions are a
 # test account's, signed in at the greeter through a throwaway uinput keyboard and read over
 # AT-SPI by greeter_probe.py, as greeter-acceptance.sh does; the account's password is its
-# name. The session menu is driven by the keyboard: from the password field, Tab reaches the
-# menu, Enter opens it, Tab reaches cosmic-comp's entry and Space checks it. With no argument
+# name. With no argument
 # it runs every stage in order, once, on a VM sitting at the greeter; with arguments, only
 # those, in the order given. Prints PASS <stage> or FAIL <stage>: <what was read>, and exits
 # non-zero on the first failure. Screenshots of the greeter go to
@@ -24,14 +23,13 @@
 # athanor-sulphur-session removes.
 #
 #   account    pia (1006, "Pia"), password pia, her idle timers off; the greeter restarted
-#   default    items 9 and 10: the menu shows both entries, "Athanor" checked and cosmic-comp's
-#              with its line; a sign-in that leaves it alone starts the own compositor's
-#              session: the compositor, the gate, shelld, the bar, the dock, athanor-osd,
-#              athanor-polkit-agent, cosmic-settings-daemon, athanor-lock.service and
+#   default    items 9 and 10: the greeter shows no session menu; a sign-in starts the own
+#              compositor's session: the compositor, the gate, shelld, the bar, the dock, athanor-osd,
+#              athanor-polkit-agent, athanor-lock.service and
 #              athanor-idle.service active,
 #              athanor-control-center-shortcut inactive with its condition unmet; an X11 client
 #              (x11_handshake.py) completes the connection setup through DISPLAY; with lingering, the bar's logout brings the
-#              greeter back with the default checked and the end state of item 10 (the
+#              greeter back with the end state of item 10 (the
 #              session's units inactive, its variables gone, ATHANOR_OWN_COMPOSITOR and
 #              XKB_DEFAULT_* included), no unit failed and no core dump since the sign-in
 #   portal     item 10 with xdg-desktop-portal running (#1939): a Settings ReadOne on the
@@ -40,12 +38,6 @@
 #              bar's logout then brings the greeter back within 60 s in the end state of
 #              `default`, the portal and graphical-session.target inactive, no unit failed and
 #              no core dump since the sign-in
-#   cosmic     items 9 and 10: with cosmic-comp's entry checked, athanor-session starts,
-#              athanor-sulphur.service inactive, ATHANOR_OWN_COMPOSITOR unset, athanor-lock.service
-#              (NRestarts 0) and athanor-idle.service active, the shortcut unit run with its condition
-#              met; the lock and the idle lock hold as in `lock`; locked, a wrong password leaves it
-#              locked, and after a SIGKILL of the lock the session stays locked, a new lock
-#              confirms and the password unlocks (D-1)
 #   grants     item 10: with the compositor's debug log on, a line granting something to the
 #              bar, the dock, the launcher (Super), the control center (the bar's button),
 #              athanor-lock, athanor-idle, athanor-osd and athanor-polkit-agent; no top or
@@ -53,7 +45,9 @@
 #   lock       item 10: a GTK window holding an inhibitor through zwp_idle_inhibit_manager_v1,
 #              seen under WAYLAND_DEBUG=1, keeps the session unlocked past a one-minute idle
 #              time; once it closes, athanor-idle locks within 90 s; `loginctl lock-session`
-#              locks; the password unlocks each time
+#              locks; the password unlocks each time; locked, a wrong password leaves it locked,
+#              and after a SIGKILL of the lock the session stays locked, a new lock confirms and
+#              the password unlocks (D-1)
 #   dock       item 10 and question 11: a press on the dock's pinned, running entry, and
 #              Ctrl+Alt+Tab to the dock then Enter on it, each activate its window from under
 #              another, the dock's journal under WAYLAND_DEBUG=1 (set in the manager's
@@ -69,9 +63,9 @@
 #              again gives it the focus; no unit failed and no core dump since the sign-in
 #   kill       item 11: with lingering, SIGKILL of athanor-sulphur.service brings the greeter
 #              back within 20 s in the end state, the compositor failed with Result=signal,
-#              no session of the account and no cosmic-comp of hers
-#   exit       item 11: a compositor that exits at once hands the sign-in to cosmic-comp's
-#              session within 10 s, the journal naming the unit's result
+#              no session of the account
+#   exit       item 11: a compositor that exits at once hands the sign-in to the recovery console
+#              within 10 s, the journal naming the unit's result
 #   gate       item 12: a failing readiness gate hands it off within 10 s, one that never
 #              answers within 30 s; the journal shows the gate's failure, the compositor's
 #              failed ExecStartPost=, then the hand-off
@@ -82,19 +76,15 @@
 #              environment
 #   linger     item 15: with lingering, SIGKILL of athanor-sulphur-session brings the
 #              greeter back, which draws and takes keys while the compositor still runs, no
-#              session-components process left; a sign-in to
-#              cosmic-comp's entry stops the compositor in athanor-session's cleanup before
-#              cosmic-comp starts, and runs the shortcut unit; after a second SIGKILL, a sign-in
-#              to the default stops the compositor in step 1 before it starts it again
+#              session-components process left; the next sign-in stops the compositor in step 1
+#              before it starts it again
 #   a11y       items 17 and 18 left with #864 (SN15 step 2): with the magnifier's GNOME key
-#              true and a11y_screen_filter.ron holding the inversion, the default starts and
-#              the compositor's journal shows the magnifier turned on by the bar, the
-#              inversion read and the shader compiled; a frame's pixels are not looked at
+#              true and a11y_screen_filter.ron holding the inversion, the default starts, the
+#              compositor's journal shows the magnifier turned on by the bar and the shader
+#              compiled, and the bar has copied the inversion into org.athanor.desktop.a11y
+#              once (ADR-0150 P3); a frame's pixels are not looked at
 #   localed    item 19: systemd-localed masked and stopped hands the sign-in off, the journal
 #              naming the failed read of X11Layout
-#   absent     item 9: with the compositor's files removed under `bootc usr-overlay`, no menu,
-#              and a sign-in starts athanor-session, its cleanup passing over the absent unit;
-#              reboots to put /usr back
 #   boot       item 10: after a reboot, the first sign-in reaches the own compositor's session
 #              with athanor-lock.service and athanor-idle.service active
 #   cleanup    removes the account and the probes; run only on request
@@ -116,7 +106,7 @@ source "$HERE/devvm.env"
 source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/default-session-acceptance
-STAGES=(account default portal cosmic grants lock dock activation kill exit gate ready keyboard linger a11y localed absent boot)
+STAGES=(account default portal grants lock dock activation kill exit gate ready keyboard linger a11y localed boot)
 USER_NAME=pia
 FULL_NAME=Pia
 USER_UID=1006
@@ -128,11 +118,7 @@ LAYOUT=$CONFIG/athanor/bar/layout.toml
 IDLE_DIR=$CONFIG/cosmic/com.system76.CosmicIdle/v1
 FILTER=$HOME_DIR/.local/state/cosmic-comp/a11y_screen_filter.ron
 PROBE_DIR=/run/greeter-acceptance
-DEFAULT_TITLE=Athanor
-COSMIC_TITLE="Athanor on cosmic-comp"
-COSMIC_LINE="Workspace overview and Alt+Tab"
 SCRIPT=/usr/bin/athanor-sulphur-session
-READER=/usr/bin/athanor-sulphur
 COMPOSITOR=athanor-sulphur.service
 GATE=athanor-desktop.service
 SHORTCUT=athanor-control-center-shortcut.service
@@ -159,7 +145,7 @@ COREDUMP_ID=fc2e22bc6ee647b6b90729ab34a250b1
 STAGE=
 WORK=$(mktemp -d)
 # What a stage changed in the guest and must put back, even when it fails.
-DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' USR_STRIPPED='' IDLE_SET=''
+DROP_INS=() KEYMAP_SAVED='' LINGER_SET='' FAVORITES_SAVED='' IDLE_SET=''
 FILTER_SET='' LOCALED_MASKED='' ACTIVATION_SET='' DEBUG_ENV_SET='' LAYOUT_SAVED=''
 # The unit launch_c started last.
 LAUNCHED=''
@@ -218,7 +204,6 @@ finish() {
     if [[ -n $LINGER_SET ]]; then
         guest_ssh sudo loginctl disable-linger "$USER_NAME" || echo "NOT RESTORED: lingering is still enabled for $USER_NAME"
     fi
-    [[ -z $USR_STRIPPED ]] || echo "NOT RESTORED: /usr stays without the compositor until the guest reboots"
 }
 trap finish EXIT
 
@@ -246,6 +231,13 @@ wait_until() { # wait_until SECONDS COMMAND...
 in_session() {
     guest_ssh "sudo -u $USER_NAME env XDG_RUNTIME_DIR=$RUNTIME \
 DBUS_SESSION_BUS_ADDRESS=unix:path=$RUNTIME/bus $*"
+}
+
+# Whether the account's GSettings key SCHEMA KEY holds VALUE.
+in_session_is() { # in_session_is SCHEMA KEY VALUE
+    local value
+    value=$(in_session gsettings get "$1" "$2") || return 1
+    [[ $value == "$3" ]]
 }
 
 # Puts the probes and their key tables in the guest; /run is empty after every boot.
@@ -302,8 +294,6 @@ user_up() { guest_ssh systemctl is-active --quiet "user@$USER_UID.service"; }
 
 is_active() { in_session systemctl --user is-active --quiet "$1"; }
 
-cosmic_running() { guest_ssh pgrep -u "$USER_NAME" -x cosmic-comp > /dev/null; }
-
 # The user manager's environment, one NAME=VALUE per line, in ENVIRONMENT.
 ENVIRONMENT=''
 read_environment() {
@@ -312,17 +302,13 @@ read_environment() {
 
 user_down() { ! user_up; }
 
-# The session menu's accessible description: the title of the checked entry.
-menu_checked() {
-    probe tree | jq -r 'first(.[] | select(.name == "Session" and .showing) | .description) // ""'
-}
-
-# The menu is on the card's page, which the greeter shows once a card is open.
-expect_default_checked() {
-    local checked
+# The card's page, which the greeter shows once a card is open, has no session menu (SN14).
+expect_no_menu() {
+    local tree
     probe open-card "$FULL_NAME" || fail "no card of $FULL_NAME to open"
-    checked=$(menu_checked)
-    [[ $checked == "$DEFAULT_TITLE" ]] || fail "the menu has '$checked' checked, not the default"
+    tree=$(probe tree) || fail "the greeter's tree cannot be read"
+    jq -e 'any(.[]; .name == "Sign in" and .showing) and (any(.[]; .name == "Session") | not)' \
+        <<< "$tree" > /dev/null || fail "the card has a session menu, or no Sign in: $tree"
 }
 
 # The journal of the boot since SINCE (seconds since the epoch), as root, every source.
@@ -371,20 +357,10 @@ idle_set() { # idle_set VALUE
     printf '%s\n' "$1" | guest_ssh "sudo -u $USER_NAME tee $IDLE_DIR/screen_off_time > /dev/null"
 }
 
-# Checks cosmic-comp's entry from the open card's password field, and goes back to the field.
-check_cosmic() {
-    type_keys @tab @enter
-    sleep 1
-    type_keys @tab ' ' @escape
-    [[ $(menu_checked) == "$COSMIC_TITLE" ]] || fail "the keyboard did not check cosmic-comp's entry: '$(menu_checked)'"
-    type_keys @shift+tab
-}
-
-# Signs in as the test account from the open greeter, with SESSION's entry checked, and
-# waits for her session. SIGN_IN_SINCE and SIGN_IN_AT mark the password's Enter.
-sign_in() { # sign_in own|cosmic
+# Signs in as the test account from the open greeter and waits for her session. SIGN_IN_SINCE
+# and SIGN_IN_AT mark the password's Enter.
+sign_in() {
     probe open-card "$FULL_NAME" || fail "no card of $FULL_NAME to open"
-    [[ $1 == own ]] || check_cosmic
     SIGN_IN_SINCE=$(now)
     SIGN_IN_AT=$SECONDS
     type_keys "$USER_NAME" @enter
@@ -408,7 +384,7 @@ own_up() {
     if user_up; then
         before=$(compositor_pid) || fail "cannot read the MainPID of $COMPOSITOR"
     fi
-    sign_in own
+    sign_in
     wait_until 60 compositor_restarted "$before" ||
         fail "no $COMPOSITOR started 60 s after the sign-in: $(in_session systemctl --user --failed --no-legend)"
     wait_until 60 is_active athanor-session.target ||
@@ -418,21 +394,27 @@ own_up() {
     done
 }
 
-# cosmic-comp's session started from a sign-in to the default within LIMIT seconds of the
-# password, the journal naming CAUSE in the hand-off under athanor-sulphur-session at
-# warning, the compositor inactive and ATHANOR_OWN_COMPOSITOR unset.
+# The recovery console logged, since the sign-in, that it runs the account's shell.
+console_runs() {
+    journal "$SIGN_IN_SINCE" -o cat -t athanor-sulphur-session | grep -F "the recovery console runs" > /dev/null
+}
+
+# The recovery console started from a sign-in within LIMIT seconds of the password (SN17), the
+# journal naming CAUSE in the hand-off under athanor-sulphur-session at warning, the session
+# held by its shell, the compositor inactive and ATHANOR_OWN_COMPOSITOR unset.
 handed_off() { # handed_off LIMIT CAUSE
     local log
-    wait_until "$1" cosmic_running || fail "no cosmic-comp of $USER_NAME $1 s after the password"
-    echo "cosmic-comp's session started $((SECONDS - SIGN_IN_AT)) s after the password"
-    ((SECONDS - SIGN_IN_AT <= $1)) || fail "cosmic-comp's session started later than $1 s after the password"
+    wait_until "$1" console_runs || fail "no recovery console $1 s after the password"
+    echo "the recovery console started $((SECONDS - SIGN_IN_AT)) s after the password"
+    ((SECONDS - SIGN_IN_AT <= $1)) || fail "the recovery console started later than $1 s after the password"
     log=$(journal "$SIGN_IN_SINCE" -o cat -p warning -t athanor-sulphur-session)
-    grep -F "starting cosmic-comp's session" <<< "$log" | grep -F -- "$2" > /dev/null ||
+    grep -F "starting the recovery console" <<< "$log" | grep -F -- "$2" > /dev/null ||
         fail "no hand-off naming '$2' under athanor-sulphur-session: $log"
-    ! is_active "$COMPOSITOR" || fail "$COMPOSITOR is active in cosmic-comp's session"
+    signed_in || fail "the session of $USER_NAME ended: the console's shell does not hold it"
+    ! is_active "$COMPOSITOR" || fail "$COMPOSITOR is active beside the recovery console"
     read_environment
     ! grep -q '^ATHANOR_OWN_COMPOSITOR=' <<< "$ENVIRONMENT" ||
-        fail "ATHANOR_OWN_COMPOSITOR is set in cosmic-comp's session"
+        fail "ATHANOR_OWN_COMPOSITOR is set beside the recovery console"
 }
 
 # Ends the account's sessions as root and waits for the greeter.
@@ -447,14 +429,13 @@ log_out() { in_session busctl --user call org.freedesktop.systemd1 /org/freedesk
     org.freedesktop.systemd1.Manager StopUnit ss graphical-session.target replace > /dev/null; }
 
 # The end of the own compositor's session: the greeter back within SECONDS-ALLOWED of
-# STARTED-AT with the default checked, no session of the account, and, while her user manager
+# STARTED-AT, no session of the account, and, while her user manager
 # still runs, none of the session's units active, none of REMOVED left in the manager and
 # XDG_CURRENT_DESKTOP still environment.d's value.
 ended() { # ended SECONDS-ALLOWED STARTED-AT(SECONDS)
     wait_until "$1" greeter_back || fail "no greeter $1 s after the session's end"
     echo "the greeter came back after $((SECONDS - $2)) s"
     ((SECONDS - $2 <= $1)) || fail "the greeter came back later than $1 s after the session's end"
-    expect_default_checked
     no_old_locker
     if ! user_up; then
         echo "the user manager had stopped: nothing of the session is left to read"
@@ -484,7 +465,7 @@ no_failures() { # no_failures SINCE
 
 # systemd's MESSAGE_ID for a unit's start job beginning, its "Starting" line.
 UNIT_STARTING_ID=7d4958e842da4a758f6c1cdc7b36dcc5
-# The guest's second just before the logout of stage_default and stage_cosmic.
+# The guest's second just before the logout of stage_default.
 LOGOUT_SINCE=''
 
 # No locker crash and no respawn at the logout (#1908): since the sign-in, no core dump of the
@@ -624,22 +605,14 @@ stage_account() {
 }
 
 stage_default() {
-    local tree unit result display xauthority started
+    local unit result display xauthority started
     linger_on
-    expect_default_checked
-    type_keys @tab @enter
-    sleep 1
-    tree=$(probe tree)
-    jq -e --arg d "$DEFAULT_TITLE" --arg c "$COSMIC_TITLE" --arg l "$COSMIC_LINE" '
-        def entries($t): [.[] | select(.name == $t and .showing and .role == "radio menu item")];
-        (entries($d) | length > 0 and all(.checked))
-        and (entries($c) | length > 0 and all((.checked | not) and .description == $l))' \
-        <<< "$tree" > /dev/null || fail "the menu does not show both entries with the default checked: $tree"
-    shot menu
-    type_keys @escape @shift+tab @escape
+    expect_no_menu
+    shot card
+    type_keys @escape
     own_up
     for unit in "$GATE" athanor-shelld.service athanor-bar.service athanor-dock.service athanor-osd.service \
-        athanor-polkit-agent.service cosmic-settings-daemon.service; do
+        athanor-polkit-agent.service; do
         wait_until 20 is_active "$unit" || fail "$unit is not active in the default session"
     done
     result=$(in_session systemctl --user show -p ActiveState -p ConditionResult "$SHORTCUT" | sort | paste -sd ' ') ||
@@ -677,29 +650,6 @@ stage_portal() {
         ! is_active "$unit" || fail "$unit is still active after the logout"
     done
     no_failures "$SIGN_IN_SINCE"
-}
-
-stage_cosmic() {
-    local unit result
-    sign_in cosmic
-    wait_until 60 cosmic_running || fail "no cosmic-comp of $USER_NAME 60 s after the password"
-    [[ -n $(journal "$SIGN_IN_SINCE" -o cat -t athanor-session) ]] || fail "no athanor-session line in the journal"
-    ! is_active "$COMPOSITOR" || fail "$COMPOSITOR is active in cosmic-comp's session"
-    read_environment
-    ! grep -q '^ATHANOR_OWN_COMPOSITOR=' <<< "$ENVIRONMENT" || fail "ATHANOR_OWN_COMPOSITOR is set in cosmic-comp's session"
-    for unit in "$LOCK" "$IDLE"; do
-        wait_until 20 is_active "$unit" || fail "$unit is not active in cosmic-comp's session"
-    done
-    [[ $(in_session systemctl --user show -P NRestarts "$LOCK") == 0 ]] || fail "$LOCK restarted in cosmic-comp's session"
-    wait_until 20 in_session "systemctl --user show -p ConditionResult --value $SHORTCUT | grep -qx yes" ||
-        fail "$SHORTCUT did not run with its condition met"
-    lock_holds
-    lock_survives
-    LOGOUT_SINCE=$(now)
-    log_out
-    wait_until 60 greeter_back || fail "no greeter 60 s after the logout"
-    expect_default_checked
-    no_respawn
 }
 
 # The clients the allow-list grants something, by executable under /usr/bin.
@@ -764,6 +714,7 @@ stage_lock() {
     IDLE_SET=''
     unlock
     lock_holds
+    lock_survives
     log_out
     ended 60 "$SECONDS"
 }
@@ -1004,12 +955,11 @@ stage_kill() {
     state=$(in_session systemctl --user show -p ActiveState -p Result "$COMPOSITOR" | sort | paste -sd ' ') ||
         fail "systemctl --user show $COMPOSITOR failed"
     [[ $state == "ActiveState=failed Result=signal" ]] || fail "$COMPOSITOR: '$state', not failed with Result=signal"
-    ! cosmic_running || fail "a cosmic-comp of $USER_NAME runs: another session started"
 }
 
 stage_exit() {
     drop_in "$COMPOSITOR" $'[Service]\nExecStart=\nExecStart=/usr/bin/false'
-    sign_in own
+    sign_in
     handed_off 10 "Result=exit-code"
     terminated
     drop_in_removed "$COMPOSITOR"
@@ -1026,7 +976,7 @@ in_order() { # in_order SINCE FRAGMENT...
 }
 
 gate_handed_off() { # gate_handed_off LIMIT
-    sign_in own
+    sign_in
     handed_off "$1" "the session did not start"
     in_order "$SIGN_IN_SINCE" "$GATE: Failed with result" "$COMPOSITOR: Control process exited" \
         "the session did not start" ||
@@ -1046,7 +996,7 @@ stage_gate() {
 
 stage_ready() {
     drop_in "$COMPOSITOR" $'[Service]\nExecStart=\nExecStart=/usr/bin/sleep infinity'
-    sign_in own
+    sign_in
     handed_off 75 "the session did not start"
     in_order "$SIGN_IN_SINCE" "$COMPOSITOR: start operation timed out" "the session did not start" ||
         fail "the journal does not show the start timeout of $COMPOSITOR, then the hand-off"
@@ -1091,12 +1041,6 @@ org.freedesktop.locale1 X11Layout X11Model X11Variant X11Options" | sed 's/^s //
     KEYMAP_SAVED=''
 }
 
-# The start of a process in microseconds since boot, the clock of the journal's
-# __MONOTONIC_TIMESTAMP.
-started_us() { # started_us PID
-    guest_ssh "echo \$(( \$(cut -d ' ' -f 22 /proc/$1/stat) * 1000000 / \$(getconf CLK_TCK) ))"
-}
-
 # SIGKILL of the session's script, the oldest process of that command line: its supervisor
 # and their jobs are subshells with the same one. Prints the guest's clock at the kill, in
 # microseconds since the epoch, the clock of the journal's __REALTIME_TIMESTAMP.
@@ -1118,7 +1062,7 @@ greeter_beside_compositor() { # greeter_beside_compositor STARTED-AT(SECONDS)
 }
 
 stage_linger() {
-    local started stopped_us comp log first_stop first_start
+    local started log first_stop first_start
     linger_on
     own_up
     started=$SECONDS
@@ -1126,20 +1070,6 @@ stage_linger() {
     greeter_beside_compositor "$started"
     # Since LP18 step 3 nothing of the session runs outside the user manager's units.
     no_old_locker
-    sign_in cosmic
-    comp=$(wait_until 60 guest_ssh pgrep -n -u "$USER_NAME" -x cosmic-comp) || fail "no cosmic-comp in cosmic-comp's session"
-    stopped_us=$(unit_journal "$SIGN_IN_SINCE" "$COMPOSITOR" -o json | jq -rs \
-        'first(.[] | select(.MESSAGE | strings | test("^Stopped")) | .__MONOTONIC_TIMESTAMP) // ""') ||
-        fail "cannot read the journal of $COMPOSITOR"
-    [[ -n $stopped_us ]] || fail "the journal shows no stop of $COMPOSITOR since the sign-in"
-    ((stopped_us < $(started_us "$comp"))) || fail "$COMPOSITOR stopped after cosmic-comp started"
-    wait_until 20 in_session "systemctl --user show -p ConditionResult --value $SHORTCUT | grep -qx yes" ||
-        fail "$SHORTCUT did not run with its condition met"
-    terminated
-    own_up
-    started=$SECONDS
-    script_killed > /dev/null
-    greeter_beside_compositor "$started"
     own_up
     log=$(unit_journal "$SIGN_IN_SINCE" "$COMPOSITOR" -o cat) || fail "cannot read the journal of $COMPOSITOR"
     first_stop=$(awk '/^Stopped /{ print NR; exit }' <<< "$log")
@@ -1151,14 +1081,15 @@ stage_linger() {
     ended 60 "$SECONDS"
 }
 
-# A sign-in to the default that is handed off naming CAUSE, then the end of that session.
+# A sign-in that is handed off naming CAUSE, then the end of that session.
 handed_off_for() { # handed_off_for CAUSE
-    sign_in own
+    sign_in
     handed_off 60 "$1"
     terminated
 }
 
-# Writes TEXT to cosmic-comp's filter record as the account, or removes it with `absent`.
+# Writes TEXT to cosmic-comp's filter record as the account, or removes it with `absent`: the
+# bar copies it into org.athanor.desktop.a11y while that schema's `migrated` is false.
 filter_set() { # filter_set TEXT|absent
     FILTER_SET=1
     if [[ $1 == absent ]]; then
@@ -1177,20 +1108,26 @@ compositor_logged() { # compositor_logged PATTERN
 }
 
 stage_a11y() {
-    local key=org.gnome.desktop.a11y.applications
+    local key=org.gnome.desktop.a11y.applications filters=org.athanor.desktop.a11y
     own_up
     in_session gsettings set "$key" screen-magnifier-enabled true
+    in_session gsettings reset "$filters" color-inversion
+    in_session gsettings reset "$filters" migrated
     log_out
     ended 60 "$SECONDS"
     filter_set '(inverted: true, color_filter: None)'
     own_up
     wait_until 30 compositor_logged 'magnifier on=true' ||
         fail "the key is true and the compositor did not turn the magnifier on 30 s after the session"
-    compositor_logged "colour filter from cosmic-comp's state.*inverted: true" ||
-        fail "the compositor did not read the stored inversion"
+    wait_until 30 in_session_is "$filters" migrated true ||
+        fail "the bar did not mark cosmic-comp's colour filter copied 30 s after the session"
+    in_session_is "$filters" color-inversion true ||
+        fail "the bar did not copy the stored inversion into $filters"
     ! compositor_logged "the colour filter's shader did not compile" ||
         fail "the inversion is stored and the compositor cannot draw it"
     in_session gsettings reset "$key" screen-magnifier-enabled
+    in_session gsettings reset "$filters" color-inversion
+    in_session gsettings reset "$filters" migrated
     log_out
     ended 60 "$SECONDS"
     filter_set absent
@@ -1214,28 +1151,6 @@ rebooted() {
         fail "the guest did not answer from a new boot 180 s after the reboot"
     push_probe
     wait_until 60 greeter_up || fail "no greeter 60 s after the reboot"
-}
-
-stage_absent() {
-    local tree
-    # shellcheck disable=SC2016 # expanded by the guest's shell
-    guest_ssh '[ "$(findmnt -no FSTYPE /usr)" = overlay ] || sudo bootc usr-overlay'
-    USR_STRIPPED=1
-    guest_ssh sudo rm -f "$SCRIPT" "$READER" "/usr/lib/systemd/user/$COMPOSITOR"
-    guest_ssh sudo systemctl restart greetd
-    wait_until 60 greeter_up || fail "no greeter 60 s after restarting greetd"
-    probe open-card "$FULL_NAME" || fail "no card of $FULL_NAME to open"
-    tree=$(probe tree)
-    ! jq -e 'any(.[]; .name == "Session")' <<< "$tree" > /dev/null || fail "the menu shows without the compositor: $tree"
-    shot absent
-    sign_in own
-    wait_until 60 cosmic_running || fail "no cosmic-comp in the session: athanor-session's cleanup ended it"
-    [[ -n $(journal "$SIGN_IN_SINCE" -o cat -t athanor-session) ]] || fail "no athanor-session line in the journal"
-    terminated
-    # The overlay goes with the boot: the compositor's files come back.
-    rebooted
-    guest_ssh test -x "$SCRIPT" || fail "$SCRIPT is still missing after the reboot"
-    USR_STRIPPED=''
 }
 
 stage_boot() {

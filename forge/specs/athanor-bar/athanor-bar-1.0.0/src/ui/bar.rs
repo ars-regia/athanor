@@ -108,6 +108,15 @@ enum Act {
     ControlCenter,
 }
 
+/// Puts `ui` in the place of `current`, a bar drawn before, with the focus on `kept` and the
+/// press under way: a rebuild put off while a popover was open runs at the press that closes it.
+fn replace(current: &mut Ui, mut ui: Ui, kept: Option<WidgetId>) {
+    ui.menu_bar = true;
+    ui.carry_focus(current, kept);
+    ui.carry_press(current);
+    *current = ui;
+}
+
 /// The widget of `acts` that does what `focused` did among `old`.
 fn same_act(
     old: &[(WidgetId, Act)],
@@ -238,6 +247,14 @@ fn layer(layout: Layout, depth: i32) -> LayerOptions {
     options.exclusive_zone = depth;
     options.keyboard = KeyboardInteractivity::OnDemand;
     options
+}
+
+/// Lays `ui`, a surface's new content, out across the width the compositor configured for
+/// the surface, which `current`, the content it replaces, holds as its least width; at its
+/// own width when the surface has none yet. Returns its height.
+fn laid_out(ui: &mut Ui, current: Option<&Ui>) -> f32 {
+    ui.min_width = current.map_or(0.0, |current| current.min_width);
+    ui.layout().1
 }
 
 /// The side a popover opens on: towards the inside of the screen.
@@ -531,7 +548,9 @@ impl Bar {
                 }
             }
         }
-        let (_, height) = ui.layout();
+        // Laid out across the width the compositor configured, which the surface keeps: a
+        // popover opened in this turn is placed against its button in this layout (#2130).
+        let height = laid_out(&mut ui, shell.ui(id));
         let options = layer(self.layout, height.ceil() as i32);
         if let Err(err) = shell.set_layer(id, &options) {
             tracing::error!(error = %err, "cannot place the bar surface");
@@ -539,16 +558,13 @@ impl Bar {
         let Some(current) = shell.ui_mut(id) else {
             return;
         };
-        // Across the output the surface keeps the width the compositor configured.
-        ui.min_width = current.min_width;
         // The focus stays on the control of the same action, or on the same running app's
         // button: a rebuild while the user tabs along the bar would send it back to the start.
         let kept = current.focus().zip(self.outs.get(&id)).and_then(|(focused, old)| {
             same_act(&old.acts, focused, &out.acts)
                 .or_else(|| out.row.as_ref()?.same_entry(old.row.as_ref()?, focused))
         });
-        ui.carry_focus(current, kept);
-        *current = ui;
+        replace(current, ui, kept);
         self.outs.insert(id, out);
     }
 
@@ -840,6 +856,19 @@ impl Bar {
         if let Some(popover) = self.popover.take() {
             shell.close_popup();
             self.closed(popover.open);
+        }
+    }
+
+    /// Tells the module of a popover that Escape, a press outside it or the compositor closed.
+    fn notice_closed(&mut self, shell: &Shell) {
+        if self
+            .popover
+            .as_ref()
+            .is_some_and(|p| shell.popup_parent() != Some(p.parent))
+        {
+            if let Some(popover) = self.popover.take() {
+                self.closed(popover.open);
+            }
         }
     }
 
@@ -1168,6 +1197,9 @@ impl Application for Bar {
     }
 
     fn event(&mut self, shell: &mut Shell, surface: SurfaceId, event: Event) {
+        // Before the click that closed it opens another: told after, a module would drop what
+        // the click asked, as the tray does the menu of the item clicked.
+        self.notice_closed(shell);
         if self.popover.as_ref().is_some_and(|p| p.popup == surface) {
             self.popover_event(shell, event);
             return;
@@ -1246,16 +1278,7 @@ impl Application for Bar {
             return;
         }
         self.outs.retain(|id, _| shell.ui(*id).is_some());
-        // A popover closed by Escape, a press outside it or the compositor.
-        if self
-            .popover
-            .as_ref()
-            .is_some_and(|p| shell.popup_parent() != Some(p.parent))
-        {
-            if let Some(popover) = self.popover.take() {
-                self.closed(popover.open);
-            }
-        }
+        self.notice_closed(shell);
         let changes = std::mem::take(&mut *self.queue.borrow_mut());
         for change in changes {
             match change {
@@ -1384,7 +1407,7 @@ pub(crate) fn open_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use athanor_sal::{Kind, Theme};
+    use athanor_sal::{Kind, PointerButton, Theme};
 
     /// A popover reopened in the turn that announced on it, as the battery's is when a failure
     /// comes with the power modes or the brightness showing or hiding, or rebuilt before its
@@ -1408,6 +1431,29 @@ mod tests {
         assert_eq!(quiet.announcement(), None);
     }
 
+    /// A bar drawn again between a press and its release, as when the press closes a popover,
+    /// clicks the button pressed, and is still a menu bar (#2176).
+    #[test]
+    fn a_rebuilt_bar_keeps_the_click_under_way() {
+        let bar = |names: &[&str]| {
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            let mut last = Ui::ROOT;
+            for name in names {
+                last = ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            }
+            ui.layout();
+            let r = ui.widget(last).rect;
+            (ui, last, (r.x + r.w / 2.0, r.y + r.h / 2.0))
+        };
+        let (mut current, _, (x, y)) = bar(&["Sound"]);
+        current.pointer_press(x, y, PointerButton::Primary);
+        let (rebuilt, sound, (x, y)) = bar(&["Tiling", "Sound"]);
+        replace(&mut current, rebuilt, Some(sound));
+        assert!(current.menu_bar);
+        let released = current.pointer_release(x, y, PointerButton::Primary);
+        assert_eq!(released, Some(Event::Clicked(sound)));
+    }
+
     #[test]
     fn a_rebuilt_bar_keeps_the_focus_on_the_control_of_the_same_action() {
         let mut ui = Ui::new("Bar", Theme::default(), false);
@@ -1422,5 +1468,34 @@ mod tests {
         ];
         assert_eq!(same_act(&old, b, &new), Some(c));
         assert_eq!(same_act(&old, c, &new), None, "a widget with no action keeps none");
+    }
+
+    /// A rebuilt bar is laid out across its configured width before a popover can open from
+    /// it: at its natural width its end group sat beside the centre, and a popover opened in
+    /// the same turn was placed there, left of its button (#2130).
+    #[test]
+    fn a_rebuilt_bar_lays_out_at_its_configured_width() {
+        let bar = || {
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            // The surface's edge, as the bar's look: the line spans the whole width.
+            ui.theme.margin = 0.0;
+            let line = ui.add(Ui::ROOT, Kind::CenterBox);
+            let [_, _, end] =
+                ["Apps", "Clock", "Notifications"].map(|n| ui.add(line, Kind::Button(n.into())));
+            (ui, end)
+        };
+        let right = |ui: &Ui, id| ui.widget(id).rect.x + ui.widget(id).rect.w;
+        // The surface as the compositor configured it: the driver keeps the width as its
+        // content's least width.
+        let (mut current, _) = bar();
+        current.min_width = 1264.0;
+        let (mut natural, end) = bar();
+        let natural_height = laid_out(&mut natural, None);
+        assert!(right(&natural, end) < 1264.0 - 100.0, "the natural width is narrower");
+        let (mut rebuilt, end) = bar();
+        let height = laid_out(&mut rebuilt, Some(&current));
+        assert_eq!(rebuilt.min_width, 1264.0, "the configured width carried to the new content");
+        assert!((right(&rebuilt, end) - 1264.0).abs() < 1.0, "the end button at the end");
+        assert_eq!(height, natural_height, "the width leaves the height, the layer's depth");
     }
 }

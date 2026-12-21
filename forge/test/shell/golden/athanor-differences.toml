@@ -1,8 +1,12 @@
 # Each case of `rig.sh golden-report` whose capture under athanor-sulphur differs from
 # cosmic-comp's golden by more than compare.py's tolerance. One entry per case and cause: the
 # cause and the issue that tracks it. A case with several causes has several entries. The
-# report fails on a difference without an entry and on an entry without a difference. The
-# greeter is left out of the report (doc_session.md SN12). Causes seen on the images:
+# report fails on a difference without an entry and on an entry without a difference. An entry
+# may bound its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
+# `pixels`, the most differing pixels they hold (golden_report.py); the entries of #1994 and #2128
+# to #2131 must. The bounds of #1994 were measured from the golden report of 2026-12-19 (#2133):
+# each mask's bounding box, or at 1.5 left to right the badge's and the sheet's, 2 px wider on
+# each side, and a tenth more pixels than they held. Causes seen on the images:
 #
 #   #737: cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)
 #   #918: at scale 1.5 both compositors place a window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)
@@ -979,91 +983,113 @@ issue = 2131
 case = "bar-shield-light-1.0-en"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1223, 762, 57, 38]]
+pixels = 466
 
 [[difference]]
 case = "bar-shield-light-1.0-de"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1223, 762, 57, 38]]
+pixels = 466
 
 [[difference]]
 case = "bar-shield-light-1.0-rtl"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[0, 762, 57, 38]]
+pixels = 467
 
 [[difference]]
 case = "bar-shield-light-1.5-en"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1195, 729, 85, 70]]
+pixels = 1342
 
 [[difference]]
 case = "bar-shield-light-1.5-en"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
+regions = [[847, 326, 433, 410]]
+pixels = 37431
 
 [[difference]]
 case = "bar-shield-light-1.5-de"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1195, 729, 85, 70]]
+pixels = 1346
 
 [[difference]]
 case = "bar-shield-light-1.5-de"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
+regions = [[814, 281, 466, 455]]
+pixels = 44931
 
 [[difference]]
 case = "bar-shield-light-1.5-rtl"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
-
-[[difference]]
-case = "bar-shield-light-1.5-rtl"
-cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
-issue = 1994
+regions = [[0, 743, 85, 56]]
+pixels = 1180
 
 [[difference]]
 case = "bar-shield-dark-1.0-en"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1223, 762, 57, 38]]
+pixels = 465
 
 [[difference]]
 case = "bar-shield-dark-1.0-de"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1223, 762, 57, 38]]
+pixels = 465
 
 [[difference]]
 case = "bar-shield-dark-1.0-rtl"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[0, 762, 57, 38]]
+pixels = 465
 
 [[difference]]
 case = "bar-shield-dark-1.5-en"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1195, 729, 85, 70]]
+pixels = 1273
 
 [[difference]]
 case = "bar-shield-dark-1.5-en"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
+regions = [[847, 327, 433, 408]]
+pixels = 36677
 
 [[difference]]
 case = "bar-shield-dark-1.5-de"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
+regions = [[1195, 729, 85, 70]]
+pixels = 1274
 
 [[difference]]
 case = "bar-shield-dark-1.5-de"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
+regions = [[814, 282, 466, 453]]
+pixels = 44136
 
 [[difference]]
 case = "bar-shield-dark-1.5-rtl"
 cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
 issue = 1994
-
-[[difference]]
-case = "bar-shield-dark-1.5-rtl"
-cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
-issue = 1994
+regions = [[0, 743, 85, 56]]
+pixels = 1169
 
 # The layout chooser drawn with athanor-sal against the GTK chooser's goldens, by the item of
 # docs/spikes/t1-own-toolkit.md task 4 (the toolkit's look, then GTK's): closed, or recorded with
@@ -1642,15 +1668,15 @@ reason = "the page takes Sal's theme metrics and type steps, the control padding
 surface = "bar-network"
 item = 7
 what = "the password field has no button that shows the password, and Connect is not the accent's filled button"
-state = "recorded"
-reason = "athanor-sal's password field has no peek toggle and its button no suggested style; the page is the control center's (#1165), so the change is athanor-sal's for both surfaces"
+state = "closed"
+reason = "the page has no password field and answers no request: athanor-polkit-agent hosts the secret agent and asks for every Wi-Fi password (doc_lock_and_prompts.md, LP12; #2067)"
 
 [[gtk-difference]]
 surface = "bar-network"
 item = 8
 what = "a change of the appearance while the password page is open cancels NetworkManager's request"
-state = "recorded"
-reason = "the bar builds a popover again on a change of the appearance, and a page whose widgets are dropped answers the request it showed with a cancel, so that no request waits on a page nobody sees; GTK restyled the open page in place"
+state = "closed"
+reason = "the page has no password field and answers no request: athanor-polkit-agent hosts the secret agent and asks for every Wi-Fi password (doc_lock_and_prompts.md, LP12; #2067)"
 
 [[gtk-difference]]
 surface = "bar-bluetooth"

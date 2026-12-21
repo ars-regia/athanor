@@ -9,8 +9,11 @@ URL:            https://github.com/ars-regia/athanor
 BuildArch:      noarch
 
 Requires: cosmic-comp greetd greenboot systemd-ukify nodejs
-# athanor-session passes --keep-shortcuts, which Athanor's cosmic-comp patch adds (#144).
+# No session starts cosmic-comp; its packages leave the image with the rest of #1602.
 Requires: cosmic-comp >= 1.11.0-2.fc45.athanor1
+# athanor-greeter-session execs athanor-sulphur --greeter (doc_own_stack.md OS21), which a
+# build of athanor-sulphur without the greeter's mode refuses: every boot would end at R1.
+Requires: athanor-sulphur(greeter-mode)
 # athanor-greeter-client builds the greeter's sandbox with bwrap and filters its system
 # bus through xdg-dbus-proxy.
 Requires: bubblewrap xdg-dbus-proxy
@@ -55,8 +58,7 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 
 %files
 %dir /usr/share/athanor-system-config
-%attr(0755,root,root) /usr/bin/athanor-session
-%attr(0755,root,root) /usr/bin/athanor-desktop
+/usr/share/athanor/i18n/LINGUAS
 %attr(0755,root,root) /usr/bin/athanor-greeter-session
 %attr(0755,root,root) /usr/bin/athanor-usbguard-hook
 %attr(0755,root,root) /usr/bin/athanor-uki-enroll
@@ -85,6 +87,7 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/lib/systemd/system-preset/80-athanor-system.preset
 /usr/lib/tmpfiles.d/10-athanor-greetd.conf
 /usr/lib/environment.d/50-athanor-desktop.conf
+/usr/share/glib-2.0/schemas/org.athanor.desktop.a11y.gschema.xml
 /usr/share/glib-2.0/schemas/org.athanor.desktop.appearance.gschema.xml
 /usr/share/glib-2.0/schemas/org.athanor.desktop.background.gschema.xml
 /usr/share/glib-2.0/schemas/org.athanor.desktop.idle.gschema.xml
@@ -100,6 +103,10 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %config(noreplace) %attr(0600,root,root) /etc/usbguard/rules.d/10-athanor-baseline.conf
 
 %changelog
+* Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-80
+- Installs /usr/share/athanor/i18n/LINGUAS, the languages Athanor's own surfaces are translated into,
+  which athanor_i18n::shipped_languages reads (doc_languages.md LN16; #1617)
+
 * Sat Dec 19 2026 Athanor Forge <forge@athanor.os> - 1.0.0-79
 - Ships the GSettings schema org.athanor.desktop.night-light with enabled, temperature, from, to
   and until, which the bar reads and sends to athanor-sulphur as the colour transform

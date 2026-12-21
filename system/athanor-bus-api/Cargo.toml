@@ -3,7 +3,7 @@ name = "athanor-bus-api"
 version = "1.0.0"
 license = "GPL-3.0-or-later"
 edition = "2021"
-description = "Shared polkit client for the Athanor daemons"
+description = "Shared polkit client for the Athanor daemons, and the names of the shell's own D-Bus interfaces"
 authors = ["athanor-architect"]
 
 [dependencies]

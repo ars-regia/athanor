@@ -10,15 +10,14 @@ After=graphical-session-pre.target
 Wants=xdg-desktop-autostart.target
 Before=xdg-desktop-autostart.target
 
-# COSMIC's own services are pulled in from here; our shell (athanor-bar, athanor-dock,
+# The session's own units are pulled in from here; our shell (athanor-bar, athanor-dock,
 # athanor-shelld) is enabled by user presets, so a user can mask it. A target is ordered
 # after the units it wants, so this one is active once the desktop units are up;
 # it is not ordered before graphical-session.target, which the units come after, as
-# that would be a cycle. athanor-desktop starts this target once the compositor has a
-# display and waits on it; stopping it ends the session.
+# that would be a cycle. athanor-sulphur.service starts this target once the compositor
+# has a display (doc_session.md, SN15).
 # The readiness gate: the target does not count as up until the compositor answers,
 # and the desktop units below are ordered after it.
 Requires=athanor-desktop.service
 After=athanor-desktop.service
 Wants=athanor-skel-sync.service
-Wants=cosmic-settings-daemon.service

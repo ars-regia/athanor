@@ -4,6 +4,7 @@
 //! [`dock_overlap`]; the shell sees only the types of [`model`].
 
 mod a11y;
+pub mod accessibility;
 mod actions;
 pub mod background;
 #[cfg(feature = "capture")]
@@ -20,9 +21,9 @@ pub mod keyboard;
 mod keyboard_group;
 mod keymap;
 mod launch;
-pub mod magnifier;
 pub mod model;
 pub mod night_light;
+pub mod outputs;
 mod protocols;
 pub mod shortcuts;
 pub mod store;

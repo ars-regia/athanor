@@ -100,6 +100,40 @@ pub fn restrict_writes_and_replace(
     Ok(())
 }
 
+/// `restrict`, and beneath each directory `read_dirs` holds open, reading files and listing
+/// directories and nothing else: no file there is executed, nothing is made, renamed or removed.
+/// A grant is a `dirs::Checked` descriptor, as for `write`, so the directory read is the one
+/// `dirs` checked. For a tree the user writes that a daemon reads and never runs, such as the
+/// preference store's root, which athanor-shelld reads for the import's record.
+pub fn restrict_with_read_dirs(
+    read: &[&Path],
+    read_dirs: &[Checked],
+    write: &[Checked],
+) -> Result<(), Box<dyn Error>> {
+    let all = AccessFs::from_all(ABI::V1);
+    let mut ruleset = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(all)?
+        .create()?;
+    for path in read.iter().filter(|path| path.exists()) {
+        ruleset = ruleset.add_rule(PathBeneath::new(
+            PathFd::new(path)?,
+            AccessFs::from_read(ABI::V1),
+        ))?;
+    }
+    for dir in read_dirs {
+        ruleset = ruleset.add_rule(PathBeneath::new(
+            dir.as_fd(),
+            AccessFs::ReadFile | AccessFs::ReadDir,
+        ))?;
+    }
+    for dir in write {
+        ruleset = ruleset.add_rule(PathBeneath::new(dir.as_fd(), all))?;
+    }
+    ruleset.restrict_self()?;
+    Ok(())
+}
+
 /// Denies binding and connecting TCP sockets to the calling thread and every thread and
 /// process it starts afterwards (Landlock ABI 4). Unix sockets are not affected. Landlock
 /// does not mediate UDP, raw or ICMP sockets: the unit's `RestrictAddressFamilies` closes those,
@@ -309,6 +343,58 @@ mod tests {
         .join()
         .expect("sandboxed thread");
         std::fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    #[test]
+    fn a_read_dir_grant_reads_and_lists_and_runs_and_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let data = std::env::temp_dir().join(format!(
+            "athanor-unit-landlock-read-dir-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&data).expect("mkdir");
+        let program = data.join("true");
+        std::fs::copy("/usr/bin/true", &program).expect("copy");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // The control: outside Landlock the copy runs.
+        assert!(std::process::Command::new(&program)
+            .status()
+            .expect("runs unconfined")
+            .success());
+        let path = data.clone();
+        std::thread::spawn(move || {
+            let read = crate::dirs::owned_dir(&path).expect("open");
+            restrict_with_read_dirs(&[Path::new("/usr")], &[read], &[])
+                .expect("Landlock must be enforced, not skipped");
+            assert!(std::fs::read(path.join("true")).is_ok(), "read");
+            assert!(std::fs::read_dir(&path).is_ok(), "listed");
+            assert_eq!(
+                std::process::Command::new(path.join("true"))
+                    .status()
+                    .expect_err("not executed")
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            for (what, done) in [
+                ("mkdir", std::fs::create_dir(path.join("made"))),
+                (
+                    "rename",
+                    std::fs::rename(path.join("true"), path.join("renamed")),
+                ),
+                ("remove", std::fs::remove_file(path.join("true"))),
+            ] {
+                let error = done.expect_err(what);
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{what}");
+            }
+            assert!(std::process::Command::new("/usr/bin/true")
+                .status()
+                .expect("a read grant still runs")
+                .success());
+        })
+        .join()
+        .expect("sandboxed thread");
+        std::fs::remove_dir_all(data).expect("cleanup");
     }
 
     #[test]

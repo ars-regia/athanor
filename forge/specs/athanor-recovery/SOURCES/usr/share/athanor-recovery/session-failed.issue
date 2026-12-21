@@ -1,0 +1,8 @@
+The session's journal holds why it did not start:
+Il giornale della sessione registra perché non è partita:
+
+    journalctl -b -t athanor-sulphur-session
+    journalctl --user -b -u athanor-sulphur.service
+
+The cause, as the session recorded it:
+La causa, come l'ha registrata la sessione:

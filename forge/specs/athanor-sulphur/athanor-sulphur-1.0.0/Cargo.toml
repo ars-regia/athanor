@@ -7,7 +7,8 @@ license = "GPL-3.0-or-later"
 description = "Athanor's Wayland compositor on Smithay (doc_own_stack.md, milestone C1)"
 
 [features]
-# `fuzz::run`, the entry of the protocol fuzz target, for athanor-fuzz-entries (issue #1172).
+# `fuzz::run`, the entry of the protocol fuzz target, and `readers`, the readers of the files
+# Settings writes, for athanor-fuzz-entries (issues #1172 and #2070).
 fuzz = []
 
 [dependencies]
@@ -17,6 +18,8 @@ athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-call
 # A monitor's make, model and serial from the EDID blob of its connector (`udev.rs`); the same
 # parser names the monitor to athanor-osd (doc_osd.md OD4).
 athanor-edid = { path = "../../../../system/athanor-edid" }
+# The names of athanor-control-center's and athanor-osd's interfaces (`session_calls.rs`).
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 # The bar's text direction, which turns the workspace slide (`workspace/slide.rs`).
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 # The generated code of Athanor's own protocols (`toplevel_state.rs`), and the fixture's
@@ -24,10 +27,10 @@ athanor-i18n = { path = "../../../../system/athanor-i18n" }
 bitflags = { workspace = true }
 wayland-scanner = { workspace = true }
 # The revision and its date are in README.md; deny.toml admits this URL and no other git source.
-smithay = { git = "https://github.com/Smithay/smithay", rev = "62ec78dbe742cc59e7a1cb4ce2b52b4292b531d9", default-features = false, features = ["backend_gbm", "backend_libei", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "desktop", "renderer_multi", "renderer_pixman", "wayland_frontend"] }
+smithay = { git = "https://github.com/Smithay/smithay", rev = "0316804243e4a37f200b98dfc0c63cc0418fa28f", default-features = false, features = ["backend_gbm", "backend_libei", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "desktop", "renderer_multi", "renderer_pixman", "wayland_frontend"] }
 # The DRM backend's connector scan, from the same repository and revision; without
 # libdisplay-info, so an output is named by its connector only.
-smithay-drm-extras = { git = "https://github.com/Smithay/smithay", rev = "62ec78dbe742cc59e7a1cb4ce2b52b4292b531d9", default-features = false }
+smithay-drm-extras = { git = "https://github.com/Smithay/smithay", rev = "0316804243e4a37f200b98dfc0c63cc0418fa28f", default-features = false }
 libc = { workspace = true }
 # The signalfd source that ends the event loop on SIGTERM and SIGINT (`shutdown.rs`); it is
 # Smithay's calloop, and nix is already a dependency.

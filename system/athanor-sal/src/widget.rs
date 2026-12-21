@@ -1109,6 +1109,10 @@ pub struct Ui {
     pub min_width: f32,
     /// The window's height in logical pixels when its widgets need less.
     pub min_height: f32,
+    /// Whether a press on another control closes the menu opened from this surface and acts on
+    /// that control as well, as on a menu bar. Elsewhere, and everywhere when false, the
+    /// default, such a press only closes the menu, as with GTK's popovers.
+    pub menu_bar: bool,
     /// Whether the driver shows it in a popup, where a press outside the root's children is
     /// still on the menu and raises no [`Event::PressedOutside`].
     pub(crate) popup: bool,
@@ -1214,6 +1218,7 @@ impl Ui {
             rtl,
             min_width: 0.0,
             min_height: 0.0,
+            menu_bar: false,
             popup: false,
             resizable: true,
             sized_by_compositor: false,
@@ -1302,6 +1307,19 @@ impl Ui {
     /// When `parent` names no widget of this `Ui`.
     pub fn field(&mut self, parent: WidgetId, name: &str, text: &str) -> WidgetId {
         let field = TextField::new(name, text, self.theme.font_size, self.rtl);
+        self.add(parent, Kind::Field(Box::new(field)))
+    }
+
+    /// Adds an empty text field named `name` that shows what is typed, as [`Ui::field`], and
+    /// refuses an assistive technology's SetValue, as [`Ui::trusted_password`]: an answer an
+    /// authentication prompt shows, such as a one-time code, is typed by the person and set by
+    /// no other process (doc_lock_and_prompts.md, D40). [`Ui::set_field_text`] still sets it.
+    ///
+    /// # Panics
+    ///
+    /// When `parent` names no widget of this `Ui`.
+    pub fn typed_field(&mut self, parent: WidgetId, name: &str) -> WidgetId {
+        let field = TextField::typed(name, self.theme.font_size, self.rtl);
         self.add(parent, Kind::Field(Box::new(field)))
     }
 
@@ -1464,6 +1482,14 @@ impl Ui {
     pub(crate) fn is_trusted_field(&self, id: WidgetId) -> bool {
         let kind = self.widgets.get(id).map(|w| &w.kind);
         matches!(kind, Some(Kind::Field(field)) if field.is_trusted())
+    }
+
+    /// Whether field `id` refuses a value set through AT-SPI: a trusted password field
+    /// ([`Ui::trusted_password`]) or a typed field ([`Ui::typed_field`]); false for any other
+    /// widget, and for one this `Ui` does not hold.
+    pub fn refuses_set_value(&self, id: WidgetId) -> bool {
+        let kind = self.widgets.get(id).map(|w| &w.kind);
+        matches!(kind, Some(Kind::Field(field)) if !field.takes_assistive_value())
     }
 
     /// What was typed in the password field `id`, or `None` if it is not one. Every other read
@@ -2592,6 +2618,17 @@ impl Ui {
         self.space_held = old.space_held.and(self.focus);
     }
 
+    /// Carries the primary button's press under way on `old`'s focus, which a press moves to its
+    /// control, to this rebuilt surface's focus, after [`Ui::carry_focus`]: the release clicks
+    /// the counterpart. For a surface drawn again in place, which the release still reaches.
+    pub fn carry_press(&mut self, old: &Ui) {
+        self.press = old
+            .press
+            .filter(|press| old.focus == Some(press.widget))
+            .zip(self.focus)
+            .map(|(press, widget)| Press { widget, ..press });
+    }
+
     /// Moves the focus to `to`. A field that loses it ends its input method's composition: the
     /// input method sends a preedit only for the focused field, so another would stay shown.
     fn move_focus(&mut self, to: Option<WidgetId>) {
@@ -3631,6 +3668,12 @@ impl Ui {
     /// that turn of the event loop ends: the copy never waits for a later, unrelated input.
     pub fn copy(&mut self, text: &str) {
         self.clips.push(Clip::Copy(text.to_owned()));
+    }
+
+    /// Takes over what `old`, whose place these widgets take on its surface, offered as the
+    /// primary selection: [`Ui::take_clips`] ends the offer, unless a field here still has it.
+    pub(crate) fn carry_offer(&mut self, old: &Ui) {
+        self.offered.clone_from(&old.offered);
     }
 
     /// What the fields asked of the clipboards since the last call, in order, ending with
@@ -4711,6 +4754,35 @@ mod tests {
         assert_eq!(space(&mut ui), None);
         assert!(ui.is_visible(menu) && !ui.is_visible(page));
         assert_eq!(ui.focus(), Some(item));
+    }
+
+    /// A bar drawn again between a press and its release clicks the control the press was on; a
+    /// press beside the controls stays none.
+    #[test]
+    fn a_rebuilt_surface_keeps_the_press_under_way() {
+        let build = |before: &[&str]| {
+            let mut ui = Ui::new("Bar", Theme::default(), false);
+            for name in before {
+                ui.add(Ui::ROOT, Kind::Button((*name).into()));
+            }
+            let sound = ui.add(Ui::ROOT, Kind::Button("Sound".into()));
+            ui.layout();
+            (ui, sound)
+        };
+        for on_control in [true, false] {
+            let (mut old, sound) = build(&[]);
+            let r = old.widget(sound).rect;
+            let (x, y) = if on_control { (r.x + r.w / 2.0, r.y + r.h / 2.0) } else { (-9.0, -9.0) };
+            old.set_focus(Some(sound));
+            old.pointer_press(x, y, PointerButton::Primary);
+            let (mut new, rebuilt) = build(&["Clock"]);
+            new.carry_focus(&old, Some(rebuilt));
+            new.carry_press(&old);
+            let r = new.widget(rebuilt).rect;
+            let released =
+                new.pointer_release(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary);
+            assert_eq!(released, on_control.then_some(Event::Clicked(rebuilt)), "{on_control}");
+        }
     }
 
     #[test]
@@ -6861,6 +6933,23 @@ mod tests {
             ui.key(Key::Copy);
             assert_eq!(ui.take_clips(), [Clip::Copy("c".into())], "the selection stays");
         }
+    }
+
+    /// The widgets that replace a menu's in its popup end the selection its field offered.
+    #[test]
+    fn the_primary_selection_ends_with_the_widgets_replaced() {
+        let mut old = Ui::new("Menu", Theme::default(), false);
+        let name = old.field(Ui::ROOT, "Name", "");
+        old.layout();
+        old.set_focus(Some(name));
+        old.commit("abc");
+        old.key(Key::SelectAll);
+        assert_eq!(old.take_clips(), [Clip::Select("abc".into())]);
+        let mut new = Ui::new("Menu", Theme::default(), false);
+        new.add(Ui::ROOT, Kind::Button("Lock".into()));
+        new.carry_offer(&old);
+        assert_eq!(new.take_clips(), [Clip::Unselect]);
+        assert!(new.take_clips().is_empty());
     }
 
     #[test]

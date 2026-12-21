@@ -1,9 +1,9 @@
-//! The keyboard layouts and repeat of cosmic-comp's `xkb_config` (doc_own_stack.md OS5,
-//! decision 27; doc_languages.md LN9), read at start and after each change, so that one file
-//! gives the same keymap under both compositors. This file is the one exception to the COSMIC
-//! boundary (`verify.py boundary`): it reads the record cosmic-config writes and depends on no
-//! COSMIC crate. A file that is malformed, lists more than four layouts or does not compile
-//! leaves the last good keymap.
+//! The keyboard layouts and repeat of `keyboard.toml` of the preference store (ADR-0150 point
+//! 2; doc_own_stack.md OS5, decision 27; doc_languages.md LN9), read at start and after each
+//! change. Of more than four layouts the first four apply; a file that is not TOML, of another
+//! schema, or whose keymap does not compile leaves the last good keymap. The file's reader,
+//! `read`, its watch, `Watch`, and the configuration root, `root`, serve the other files of
+//! the store too.
 
 use crate::state::State;
 use nix::errno::Errno;
@@ -19,17 +19,19 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
+use toml::Value;
 
-/// The file, under the configuration root.
-const RELATIVE: &str = "cosmic/com.system76.CosmicComp/v1/xkb_config";
+/// The file, under the configuration root: the keyboard's own directory of the store
+/// (`athanor_sulphur_client::keyboard::DIR`).
+const RELATIVE: &str = "athanor/sulphur/keyboard/keyboard.toml";
 
-/// The largest file read: a record of seven short fields is far below it.
+/// The largest file read: a file of seven short keys is far below it.
 const LIMIT: u64 = 64 * 1024;
 
 /// LN9's bound on the layouts of one keymap.
 const MAX_LAYOUTS: usize = 4;
 
-/// The settings of one `xkb_config` record.
+/// The settings of one `keyboard.toml`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub rules: String,
@@ -44,15 +46,8 @@ pub struct Settings {
 /// Why a file is not applied.
 #[derive(Debug)]
 pub enum Refused {
-    /// Not the record's syntax, at this byte.
-    Syntax(usize),
-    Unknown(String),
-    Duplicate(String),
-    Missing(&'static str),
-    /// An integer beyond 0 to `i32::MAX`.
-    Range(&'static str),
-    /// More layouts than LN9 allows.
-    Layouts(usize),
+    /// Not TOML, or of another schema.
+    Malformed(String),
     NotAFile,
     TooLarge,
     Read(io::Error),
@@ -61,12 +56,7 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Syntax(at) => write!(f, "not a record at byte {at}"),
-            Self::Unknown(name) => write!(f, "unknown field {name}"),
-            Self::Duplicate(name) => write!(f, "field {name} given twice"),
-            Self::Missing(name) => write!(f, "no field {name}"),
-            Self::Range(name) => write!(f, "{name} is not an integer from 0 to {}", i32::MAX),
-            Self::Layouts(count) => write!(f, "{count} layouts, more than {MAX_LAYOUTS}"),
+            Self::Malformed(reason) => write!(f, "{reason}"),
             Self::NotAFile => write!(f, "not a regular file"),
             Self::TooLarge => write!(f, "larger than {LIMIT} bytes"),
             Self::Read(error) => write!(f, "unreadable: {error}"),
@@ -79,8 +69,7 @@ pub fn path() -> Option<PathBuf> {
     Some(root()?.join(RELATIVE))
 }
 
-/// The configuration root: `$XDG_CONFIG_HOME` when it is absolute, else `$HOME/.config`, as
-/// cosmic-config resolves it.
+/// The configuration root: `$XDG_CONFIG_HOME` when it is absolute, else `$HOME/.config`.
 pub(crate) fn root() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -88,167 +77,72 @@ pub(crate) fn root() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
 }
 
-/// Reads the record cosmic-config writes (`ron::ser::to_string_pretty` of cosmic-comp-config's
-/// `XkbConfig`, or the rig's one-line form): `(`, `name: value` pairs separated by commas with
-/// an optional trailing one, `)`. Absent repeat fields take cosmic-comp's defaults.
-pub fn parse(text: &str) -> Result<Settings, Refused> {
-    let mut reader = Reader::new(text);
-    reader.eat(b'(')?;
-    let (mut rules, mut model, mut layout, mut variant) = (None, None, None, None);
-    let (mut options, mut repeat_delay, mut repeat_rate) = (None, None, None);
-    loop {
-        if reader.peek() == Some(b')') {
-            reader.at += 1;
-            break;
-        }
-        let name = reader.ident()?;
-        reader.eat(b':')?;
-        match name {
-            "rules" => once(&mut rules, reader.string()?, name)?,
-            "model" => once(&mut model, reader.string()?, name)?,
-            "layout" => once(&mut layout, reader.string()?, name)?,
-            "variant" => once(&mut variant, reader.string()?, name)?,
-            "options" => once(&mut options, reader.option()?, name)?,
-            "repeat_delay" => once(&mut repeat_delay, reader.integer("repeat_delay")?, name)?,
-            "repeat_rate" => once(&mut repeat_rate, reader.integer("repeat_rate")?, name)?,
-            _ => return Err(Refused::Unknown(name.into())),
-        }
-        match reader.peek() {
-            Some(b',') => reader.at += 1,
-            Some(b')') => {}
-            _ => return Err(Refused::Syntax(reader.at)),
-        }
-    }
-    if reader.peek().is_some() {
-        return Err(Refused::Syntax(reader.at));
-    }
-    let layout = layout.ok_or(Refused::Missing("layout"))?;
-    let count = layout.split(',').count();
-    if count > MAX_LAYOUTS {
-        return Err(Refused::Layouts(count));
-    }
-    Ok(Settings {
-        rules: rules.ok_or(Refused::Missing("rules"))?,
-        model: model.ok_or(Refused::Missing("model"))?,
-        layout,
-        variant: variant.ok_or(Refused::Missing("variant"))?,
-        options: options.flatten(),
-        repeat_delay: repeat_delay.unwrap_or(600),
-        repeat_rate: repeat_rate.unwrap_or(25),
-    })
-}
-
-/// Fills `slot`, refusing a field given twice.
-pub(crate) fn once<T>(slot: &mut Option<T>, value: T, name: &str) -> Result<(), Refused> {
-    match slot.replace(value) {
-        Some(_) => Err(Refused::Duplicate(name.into())),
-        None => Ok(()),
-    }
-}
-
-/// The record's tokens, read from byte `at`; `screen_filter.rs` reads its record with them.
-pub(crate) struct Reader<'a> {
-    text: &'a str,
-    pub(crate) at: usize,
-}
-
-impl<'a> Reader<'a> {
-    pub(crate) fn new(text: &'a str) -> Self {
-        Self { text, at: 0 }
-    }
-
-    /// The next byte after any whitespace, not taken.
-    pub(crate) fn peek(&mut self) -> Option<u8> {
-        let bytes = self.text.as_bytes();
-        while bytes.get(self.at).is_some_and(u8::is_ascii_whitespace) {
-            self.at += 1;
-        }
-        bytes.get(self.at).copied()
-    }
-
-    pub(crate) fn eat(&mut self, byte: u8) -> Result<(), Refused> {
-        if self.peek() != Some(byte) {
-            return Err(Refused::Syntax(self.at));
-        }
-        self.at += 1;
-        Ok(())
-    }
-
-    /// A name of letters, digits and underscores.
-    pub(crate) fn ident(&mut self) -> Result<&'a str, Refused> {
-        self.peek();
-        let start = self.at;
-        let bytes = self.text.as_bytes();
-        while bytes
-            .get(self.at)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        {
-            self.at += 1;
-        }
-        match &self.text[start..self.at] {
-            "" => Err(Refused::Syntax(start)),
-            name => Ok(name),
-        }
-    }
-
-    /// A quoted string, whose only escapes are `\"` and `\\`.
-    fn string(&mut self) -> Result<String, Refused> {
-        self.eat(b'"')?;
-        let bytes = self.text.as_bytes();
-        let mut value = Vec::new();
-        loop {
-            match bytes.get(self.at) {
-                Some(b'"') => break,
-                Some(b'\\') => match bytes.get(self.at + 1) {
-                    Some(escaped @ (b'"' | b'\\')) => {
-                        value.push(*escaped);
-                        self.at += 2;
+/// Reads `keyboard.toml` with `toml`, against the fixture the client reads too
+/// (`athanor_sulphur_client::keyboard`, ADR-0150 point 4): `rules`, `model`, `layout`,
+/// `variant` and `options`, strings, `options` empty for none, and `repeat_delay` and
+/// `repeat_rate`, integers from 0 to `i32::MAX`. An absent key takes its default, the empty
+/// string or cosmic-comp's repeat, 600 ms and 25 per second; a key of another type or out of
+/// range, and an unknown key, are skipped with their reason and the rest applies. Of more than
+/// four layouts the first four are kept, each with its variant. A file that is not TOML, or of
+/// another schema, is refused whole.
+pub fn parse(text: &str) -> Result<(Settings, Vec<String>), Refused> {
+    let table = crate::input_settings::table(text).map_err(Refused::Malformed)?;
+    let mut settings = Settings {
+        rules: String::new(),
+        model: String::new(),
+        layout: String::new(),
+        variant: String::new(),
+        options: None,
+        repeat_delay: 600,
+        repeat_rate: 25,
+    };
+    let mut skipped = Vec::new();
+    for (name, value) in table {
+        let slot = match name.as_str() {
+            "rules" => &mut settings.rules,
+            "model" => &mut settings.model,
+            "layout" => &mut settings.layout,
+            "variant" => &mut settings.variant,
+            "options" => {
+                match value {
+                    Value::String(options) => {
+                        settings.options = Some(options).filter(|options| !options.is_empty())
                     }
-                    _ => return Err(Refused::Syntax(self.at)),
-                },
-                Some(byte) => {
-                    value.push(*byte);
-                    self.at += 1;
+                    other => skipped.push(format!("options: a {}, not a string", other.type_str())),
                 }
-                None => return Err(Refused::Syntax(self.at)),
+                continue;
             }
-        }
-        self.at += 1;
-        // Only ASCII bytes were taken out of a `str`: the rest is still UTF-8.
-        String::from_utf8(value).map_err(|_| Refused::Syntax(self.at))
-    }
-
-    /// `None` or `Some("...")`.
-    fn option(&mut self) -> Result<Option<String>, Refused> {
-        let start = self.at;
-        match self.ident()? {
-            "None" => Ok(None),
-            "Some" => {
-                self.eat(b'(')?;
-                let value = self.string()?;
-                self.eat(b')')?;
-                Ok(Some(value))
+            "repeat_delay" | "repeat_rate" => {
+                let repeat = match name.as_str() {
+                    "repeat_delay" => &mut settings.repeat_delay,
+                    _ => &mut settings.repeat_rate,
+                };
+                match value.as_integer().map(i32::try_from) {
+                    Some(Ok(value)) if value >= 0 => *repeat = value,
+                    _ => skipped.push(format!("{name}: {value} is not from 0 to {}", i32::MAX)),
+                }
+                continue;
             }
-            _ => Err(Refused::Syntax(start)),
+            _ => {
+                skipped.push(format!("{name}: unknown key"));
+                continue;
+            }
+        };
+        match value {
+            Value::String(text) => *slot = text,
+            other => skipped.push(format!("{name}: a {}, not a string", other.type_str())),
         }
     }
-
-    /// An integer from 0 to `i32::MAX`.
-    fn integer(&mut self, name: &'static str) -> Result<i32, Refused> {
-        self.peek();
-        let start = self.at;
-        let bytes = self.text.as_bytes();
-        while bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
-            self.at += 1;
-        }
-        if start == self.at {
-            return Err(Refused::Syntax(start));
-        }
-        self.text[start..self.at]
-            .parse()
-            .map_err(|_| Refused::Range(name))
+    let count = settings.layout.split(',').count();
+    if count > MAX_LAYOUTS {
+        skipped.push(format!("{count} layouts: the first {MAX_LAYOUTS} are kept"));
+        let first = |list: &str| list.split(',').take(MAX_LAYOUTS).collect::<Vec<_>>().join(",");
+        settings.layout = first(&settings.layout);
+        settings.variant = first(&settings.variant);
     }
+    Ok((settings, skipped))
 }
+
 
 /// Reads `path` without blocking: a FIFO, a device or a file larger than `LIMIT` is refused,
 /// so a file system a client controls never stalls the event loop. `None` when it does not
@@ -500,7 +394,7 @@ pub fn start(state: &mut State, handle: &LoopHandle<'static, State>) {
 pub fn follow(state: &mut State, handle: &LoopHandle<'static, State>, path: PathBuf) {
     match watch(handle, path.clone()) {
         Ok(()) => {}
-        Err(error) => tracing::warn!(%error, ?path, "xkb_config is read once: no live reload"),
+        Err(error) => tracing::warn!(%error, ?path, "keyboard.toml is read once: no live reload"),
     }
     state.load_xkb_config(&path);
 }
@@ -527,9 +421,14 @@ impl State {
     /// Reads `path` and applies it; a missing or refused file changes nothing.
     pub fn load_xkb_config(&mut self, path: &Path) {
         match read(path).and_then(|text| text.map(|text| parse(&text)).transpose()) {
-            Ok(Some(settings)) => self.apply_xkb_config(&settings, path),
-            Ok(None) => tracing::info!(?path, "no xkb_config: the keymap stays"),
-            Err(reason) => tracing::warn!(?path, %reason, "xkb_config refused: the keymap stays"),
+            Ok(Some((settings, skipped))) => {
+                for reason in skipped {
+                    tracing::warn!(?path, %reason, "keyboard.toml: a key is skipped");
+                }
+                self.apply_xkb_config(&settings, path)
+            }
+            Ok(None) => tracing::info!(?path, "no keyboard.toml: the keymap stays"),
+            Err(reason) => tracing::warn!(?path, %reason, "keyboard.toml refused: the keymap stays"),
         }
     }
 
@@ -538,7 +437,7 @@ impl State {
     /// nothing, a virtual keyboard's current keymap included.
     fn apply_xkb_config(&mut self, settings: &Settings, path: &Path) {
         let Some(keyboard) = self.seat.get_keyboard() else {
-            tracing::warn!(?path, "the seat has no keyboard: xkb_config is not applied");
+            tracing::warn!(?path, "the seat has no keyboard: keyboard.toml is not applied");
             return;
         };
         let saved = self.virtual_keymap.as_ref().map(|current| current.seat_modifiers);
@@ -557,7 +456,7 @@ impl State {
             tracing::warn!(
                 ?error,
                 ?path,
-                "xkb_config does not compile: the keymap stays"
+                "keyboard.toml does not compile: the keymap stays"
             );
             return;
         }
@@ -579,7 +478,7 @@ impl State {
         });
         keyboard.change_repeat_info(settings.repeat_rate, settings.repeat_delay);
         self.repeat = (settings.repeat_rate, settings.repeat_delay);
-        tracing::info!(?path, layout = %settings.layout, "keymap from xkb_config");
+        tracing::info!(?path, layout = %settings.layout, "keymap from keyboard.toml");
         self.input_method_repeat_changed();
         self.input_method_keymap_changed();
         self.send_keyboard_layouts();
@@ -591,63 +490,68 @@ impl State {
 mod tests {
     use super::*;
 
-    /// The file cosmic-config writes, as it stands on a development machine.
-    const PRETTY: &str = "(\n    rules: \"\",\n    model: \"\",\n    layout: \"us\",\n    variant: \"intl\",\n    options: None,\n    repeat_delay: 600,\n    repeat_rate: 25,\n)\n";
+    /// Two files the store's writer could write, which the watch tests rename in.
+    const ONE_LAYOUT: &str = "schema = 1\nlayout = \"us\"\nvariant = \"intl\"\n";
+    const TWO_LAYOUTS: &str = "schema = 1\nlayout = \"us,it\"\nvariant = \",\"\n";
 
-    /// The rig's one-line seed (`rig.sh seed_bar`).
-    const ONE_LINE: &str = "(rules: \"\", model: \"pc105\", layout: \"us,it\", variant: \",\", options: None, repeat_delay: 600, repeat_rate: 25)";
-
+    /// The fixture the client reads too: five layouts keep the first four, each with its
+    /// variant, and a key of a newer image is skipped.
     #[test]
-    fn the_written_forms_are_read() {
-        let pretty = parse(PRETTY).expect("pretty");
-        assert_eq!(pretty.layout, "us");
-        assert_eq!(pretty.variant, "intl");
-        assert_eq!(pretty.options, None);
-        assert_eq!((pretty.repeat_delay, pretty.repeat_rate), (600, 25));
-        assert_eq!(parse(PRETTY.trim_end()).expect("no final newline"), pretty);
-        let one_line = parse(ONE_LINE).expect("one line");
-        assert_eq!(
-            (one_line.model.as_str(), one_line.layout.as_str()),
-            ("pc105", "us,it")
+    fn xkb_config_the_shared_fixture_is_read() {
+        let text = include_str!(
+            "../../../../../system/athanor-sulphur-client/tests/fixtures/keyboard.toml"
         );
+        let (settings, skipped) = parse(text).expect("the fixture");
+        assert_eq!(
+            settings,
+            Settings {
+                rules: "evdev".into(),
+                model: "pc105".into(),
+                layout: "us,it,de,fr".into(),
+                variant: "intl,,nodeadkeys,".into(),
+                options: Some("grp:alt_shift_toggle".into()),
+                repeat_delay: 300,
+                repeat_rate: 40,
+            }
+        );
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
     }
 
+    /// An absent key takes its default; an empty `options` is none.
     #[test]
-    fn options_and_defaults() {
-        let text = r#"(rules: "", model: "", layout: "us,it", variant: ",", options: Some("grp:alt_shift_toggle"))"#;
-        let settings = parse(text).expect("options");
-        assert_eq!(settings.options.as_deref(), Some("grp:alt_shift_toggle"));
+    fn xkb_config_an_absent_key_takes_its_default() {
+        let (settings, skipped) = parse("schema = 1\nlayout = \"us,it\"\noptions = \"\"\n")
+            .expect("a file");
+        assert!(skipped.is_empty());
+        assert_eq!(settings.layout, "us,it");
+        assert_eq!((settings.rules.as_str(), settings.variant.as_str()), ("", ""));
+        assert_eq!(settings.options, None);
         assert_eq!((settings.repeat_delay, settings.repeat_rate), (600, 25));
-        let escaped = parse(r#"(rules: "a\"b\\", model: "", layout: "us", variant: "")"#);
-        assert_eq!(escaped.expect("escapes").rules, "a\"b\\");
     }
 
+    /// A key of another type or out of range is skipped alone, and the rest applies.
     #[test]
-    fn malformed_records_are_refused() {
-        let base = r#"rules: "", model: "", variant: """#;
+    fn xkb_config_a_wrong_key_is_skipped_alone() {
+        let text = "schema = 1\nlayout = \"it\"\nmodel = 3\noptions = false\nrepeat_delay = -1\nrepeat_rate = 4294967296\nrules = \"evdev\"\n";
+        let (settings, skipped) = parse(text).expect("a file");
+        assert_eq!(skipped.len(), 4, "{skipped:?}");
+        assert_eq!((settings.layout.as_str(), settings.rules.as_str()), ("it", "evdev"));
+        assert_eq!(settings.model, "");
+        assert_eq!(settings.options, None);
+        assert_eq!((settings.repeat_delay, settings.repeat_rate), (600, 25));
+    }
+
+    /// A file that is not TOML, has no schema or another one is refused whole.
+    #[test]
+    fn xkb_config_a_malformed_file_or_another_schema_is_refused() {
         for text in [
-            String::new(),
-            format!("({base}, layout: \"us\""),
-            format!("({base}, layout: \"us\", colour: \"red\")"),
-            format!("({base}, layout: \"us\", layout: \"it\")"),
-            format!("({base})"),
-            format!("({base}, layout: \"u\\s\")"),
-            format!("({base}, layout: \"us\", repeat_rate: -1)"),
-            format!("({base}, layout: \"us\", repeat_delay: 4294967296)"),
-            format!("({base}, layout: \"us,it,de,fr,es\")"),
-            format!("({base}, layout: \"us\") trailing"),
+            "layout = ",
+            "layout = \"us\"\n",
+            "schema = 2\nlayout = \"us\"\n",
+            "schema = \"1\"\n",
+            "(rules: \"\", model: \"\", layout: \"us\", variant: \"\")",
         ] {
-            assert!(parse(&text).is_err(), "{text:?}");
-        }
-        let four = format!("({base}, layout: \"us,it,de,fr\")");
-        assert!(parse(&four).is_ok(), "four layouts");
-    }
-
-    #[test]
-    fn every_prefix_before_the_close_is_refused() {
-        let close = PRETTY.rfind(')').expect("a close");
-        for end in 0..=close {
-            assert!(parse(&PRETTY[..end]).is_err(), "{:?}", &PRETTY[..end]);
+            assert!(matches!(parse(text), Err(Refused::Malformed(_))), "{text:?}");
         }
     }
 
@@ -676,7 +580,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("clean");
     }
 
-    /// Writes `text` as cosmic-config does: a rename into the directory.
+    /// Writes `text` as the store does: a rename into the directory.
     fn write(file: &Path, text: &str) {
         let tmp = file.with_extension("tmp");
         std::fs::write(&tmp, text).expect("write");
@@ -692,14 +596,14 @@ mod tests {
         assert!(!watch.changed(), "nothing happened");
         std::fs::create_dir_all(dir).expect("the directory");
         assert!(watch.changed(), "the directory appeared");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the file was renamed in");
-        std::fs::remove_dir_all(root.join("cosmic")).expect("removed");
+        std::fs::remove_dir_all(root.join("athanor")).expect("removed");
         assert!(watch.changed(), "the directory went");
         std::fs::create_dir_all(dir).expect("the directory again");
-        write(&file, ONE_LINE);
+        write(&file, TWO_LAYOUTS);
         assert!(watch.changed(), "the directory came back");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the watch is on the directory again");
         std::fs::remove_dir_all(&root).expect("clean");
     }
@@ -714,12 +618,12 @@ mod tests {
         std::fs::create_dir_all(dir).expect("the directory");
         let mut watch = Watch::new(&file).expect("a watch");
         let held = std::fs::File::open(dir).expect("held open");
-        std::fs::remove_dir_all(root.join("cosmic")).expect("removed");
+        std::fs::remove_dir_all(root.join("athanor")).expect("removed");
         assert!(watch.changed(), "the directory went");
         std::fs::create_dir_all(dir).expect("the directory again");
-        write(&file, ONE_LINE);
+        write(&file, TWO_LAYOUTS);
         assert!(watch.changed(), "the directory came back");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the watch is on the new directory");
         drop(held);
         std::fs::remove_dir_all(&root).expect("clean");
@@ -737,7 +641,7 @@ mod tests {
         std::fs::rename(parent, root.join("moved")).expect("renamed");
         assert!(watch.changed(), "the parent was renamed");
         std::fs::create_dir_all(dir).expect("the directory again");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the directory came back");
         std::fs::remove_dir_all(&root).expect("clean");
     }
@@ -754,14 +658,14 @@ mod tests {
         std::fs::create_dir(&destination).expect("the destination");
         std::os::unix::fs::symlink(&destination, dir).expect("the link");
         let mut watch = Watch::new(&file).expect("a watch");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the file was renamed in through the link");
         let held = std::fs::File::open(&destination).expect("held open");
         std::fs::remove_dir_all(&destination).expect("removed");
         assert!(watch.changed(), "the destination went");
         std::fs::create_dir(&destination).expect("the destination again");
         assert!(watch.changed(), "the destination came back");
-        write(&file, ONE_LINE);
+        write(&file, TWO_LAYOUTS);
         assert!(watch.changed(), "the watch is on the new destination");
         drop(held);
         std::fs::remove_dir_all(&root).expect("clean");
@@ -783,7 +687,7 @@ mod tests {
         std::os::unix::fs::symlink(&second, &next).expect("the next link");
         std::fs::rename(&next, dir).expect("the link replaced");
         assert!(watch.changed(), "the link was replaced");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the watch is on the second directory");
         std::fs::remove_dir_all(&root).expect("clean");
     }
@@ -796,11 +700,11 @@ mod tests {
         let dir = file.parent().expect("a directory");
         std::fs::create_dir_all(dir).expect("the directory");
         let mut watch = Watch::new(&file).expect("a watch");
-        std::fs::rename(root.join("cosmic"), root.join("moved")).expect("renamed");
+        std::fs::rename(root.join("athanor"), root.join("moved")).expect("renamed");
         assert!(watch.changed(), "the grandparent was renamed");
         std::fs::create_dir_all(dir).expect("the directory again");
         assert!(watch.changed(), "the directory came back");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the watch is on the new directory");
         std::fs::remove_dir_all(&root).expect("clean");
     }
@@ -823,7 +727,7 @@ mod tests {
         std::os::unix::fs::symlink("second", &next).expect("the next link");
         std::fs::rename(&next, &middle).expect("the link replaced");
         assert!(watch.changed(), "the middle link was replaced");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the watch is on the second directory");
         std::fs::remove_dir_all(&root).expect("clean");
     }
@@ -907,7 +811,7 @@ mod tests {
         std::fs::remove_file(dir).expect("the link gone");
         std::fs::create_dir(dir).expect("the directory");
         assert!(watch.changed(), "the directory took its place");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the watch is on the directory");
         std::fs::remove_dir_all(&root).expect("clean");
     }
@@ -936,7 +840,7 @@ mod tests {
         let watch = Watch::new(&file);
         std::fs::set_permissions(&parent, mode(0o755)).expect("readable");
         let mut watch = watch.expect("a watch");
-        write(&file, PRETTY);
+        write(&file, ONE_LAYOUT);
         assert!(watch.changed(), "the file was renamed in");
         std::fs::remove_dir_all(&root).expect("clean");
     }

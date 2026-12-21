@@ -1,5 +1,5 @@
 #!/usr/bin/sh
-# athanor-greeter-session - starts the greeter compositor for greetd.
+# athanor-greeter-session - starts the greeter compositor, athanor-sulphur --greeter, for greetd.
 #
 # greetd runs this as the greetd user with the environment PAM built and nothing else:
 # greetd's own environment, and with it anything a greetd.service drop-in would set,
@@ -52,17 +52,19 @@ export_from() {
 export_from /etc/locale.conf 'A-Za-z0-9_.@:-' \
     LANG=LANG LANGUAGE=LANGUAGE LC_MESSAGES=LC_MESSAGES LC_TIME=LC_TIME
 
-# The greeter types on the system's keyboard layout (doc_languages.md LN10). cosmic-comp
-# does not ask localed, and the greetd user has no xkb_config, so libxkbcommon takes the
-# layout from XKB_DEFAULT_*; without them it is plain us, and a password typed with the
-# dead keys of us(intl) arrives with its accents split. localed keeps the XKB lines of
+# The greeter types on the system's keyboard layout (doc_languages.md LN10). The
+# compositor's greeter mode asks no localed and reads no keyboard file of the greetd user
+# (doc_own_stack.md OS21), so libxkbcommon takes the layout from XKB_DEFAULT_*; without
+# them it is plain us, and a password typed with the dead keys of us(intl) arrives with
+# its accents split. localed keeps the XKB lines of
 # vconsole.conf in step with SetX11Keyboard. The lists are comma-separated.
 export_from /etc/vconsole.conf 'A-Za-z0-9_.@:,-' \
     XKBLAYOUT=XKB_DEFAULT_LAYOUT XKBVARIANT=XKB_DEFAULT_VARIANT \
     XKBMODEL=XKB_DEFAULT_MODEL XKBOPTIONS=XKB_DEFAULT_OPTIONS
 
-# A layout or variant libxkbcommon cannot compile makes cosmic-comp abort, since its own
-# fallback reads the same variables, and the greeter would never come up. Each layout
+# A layout or variant libxkbcommon cannot compile ends the compositor before the greeter
+# runs, since its keyboard is built from the same variables, and the greeter would never
+# come up. Each layout
 # must have its symbols file and each variant its section there; otherwise the greeter
 # keeps plain us and says why in the journal. An unknown model or option still compiles.
 symbols=/usr/share/X11/xkb/symbols
@@ -85,11 +87,11 @@ while [ -n "$layouts" ]; do
     fi
 done
 
-# cosmic-comp given a program runs it as its client on a display of its own and exits
-# when it exits, the way cosmic-greeter-start uses it and the way cage was used here;
-# greetd then starts the session on the freed VT. Without WAYLAND_DISPLAY or DISPLAY in
-# the environment, and greetd sets neither, it takes the seat through logind and draws
-# on KMS. The greeter has no use for an X server, so none is started for it.
+# athanor-sulphur --greeter takes the seat through logind and draws on KMS, runs the
+# program as its one client once its socket listens, and exits when the program exits:
+# with 0 when it exits 0, with 1 otherwise (doc_own_stack.md OS21); greetd then starts
+# the session on the freed VT. The mode starts no X server, no EIS socket and none of the
+# session's readers, and admits no other client.
 #
 # systemd-cat puts the compositor's own output in the journal under "athanor-greeter".
 # Without it the session's stderr goes nowhere greetd keeps, and when the greeter fails
@@ -98,4 +100,4 @@ done
 #
 # The client is athanor-greeter-client, which runs the greeter UI in a sandbox and never
 # unconfined; the compositor itself stays outside it. The wrapper explains the model.
-exec systemd-cat -t athanor-greeter cosmic-comp --no-xwayland /usr/libexec/athanor-greeter-client
+exec systemd-cat -t athanor-greeter athanor-sulphur --greeter /usr/libexec/athanor-greeter-client

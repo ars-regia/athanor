@@ -36,7 +36,7 @@ class GreeterSession(unittest.TestCase):
         # A call with -p is a journal message; the other one starts the compositor.
         (stubs / "systemd-cat").write_text(
             f'#!/bin/sh\nif [ "$3" = -p ]; then cat >> "{work}/journal"; '
-            f'else env > "{work}/env"; fi\n'
+            f'else env > "{work}/env"; printf "%s\\n" "$@" > "{work}/argv"; fi\n'
         )
         (stubs / "systemd-cat").chmod(0o755)
         subprocess.run(
@@ -47,6 +47,7 @@ class GreeterSession(unittest.TestCase):
         self.journal = (
             (work / "journal").read_text() if (work / "journal").exists() else ""
         )
+        self.argv = (work / "argv").read_text().splitlines()
         return dict(
             line.split("=", 1)
             for line in (work / "env").read_text().splitlines()
@@ -135,6 +136,16 @@ class GreeterSession(unittest.TestCase):
         env = self.session_environment("LANG=it_IT.UTF-8", "XKBVARIANT=intl")
         self.assertEqual(env["XKB_DEFAULT_VARIANT"], "intl")
         self.assertEqual(self.journal, "")
+
+    def test_the_greeter_runs_in_sulphur_s_greeter_mode(self):
+        # doc_own_stack.md OS21 and decision 41: the one exec line, under the journal tag.
+        self.session_environment("LANG=it_IT.UTF-8")
+        self.assertEqual(
+            self.argv,
+            ["-t", "athanor-greeter", "athanor-sulphur", "--greeter",
+             "/usr/libexec/athanor-greeter-client"],
+        )
+        self.assertNotIn("cosmic-comp", SCRIPT.read_text())
 
     def test_no_vconsole_conf_leaves_the_layout_to_libxkbcommon(self):
         env = self.session_environment("LANG=it_IT.UTF-8")

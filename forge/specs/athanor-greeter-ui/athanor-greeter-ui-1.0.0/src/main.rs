@@ -1,11 +1,12 @@
 //! athanor-greeter-ui: the Athanor greeter, a program of its own (doc_shell.md, SH4).
 //!
-//! greetd starts cosmic-comp, cosmic-comp starts athanor-greeter-client, and that wrapper
-//! execs this binary inside a bubblewrap sandbox. It takes no arguments.
+//! greetd starts `athanor-sulphur --greeter`, the compositor's greeter mode starts
+//! athanor-greeter-client, and that wrapper execs this binary inside a bubblewrap sandbox. It
+//! takes no arguments.
 
 use std::process::ExitCode;
 
-use athanor_greeter_ui::{accounts, auth, i18n, sandbox, ui};
+use athanor_greeter_ui::{accounts, i18n, sandbox, ui};
 
 fn main() -> ExitCode {
     // Confinement comes first, while this is the only thread in the process. Landlock
@@ -59,7 +60,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match ui::run(accounts, auth::sessions_offered(), runtime.handle().clone()) {
+    match ui::run(accounts, runtime.handle().clone()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             // No tracing subscriber may be listening this early in a failing start; stderr

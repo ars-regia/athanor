@@ -2,30 +2,21 @@
 
 Athanor's own Wayland compositor on [Smithay](https://github.com/Smithay/smithay)
 (`docs/architecture/doc_own_stack.md`, milestone C1; ADR-0121). The package
-`athanor-sulphur` ships it as the greeter's default session (`docs/architecture/doc_session.md`,
+`athanor-sulphur` ships it as the greeter's one session (`docs/architecture/doc_session.md`,
 SN14 and SN15, revision 4; `doc_own_stack.md` decision 28): `data/athanor-sulphur-session`
-starts `data/athanor-sulphur.service`, which starts the desktop once the display is ready.
-cosmic-comp's session stays at the greeter as the second entry until this one passes OS19 of
-`doc_own_stack.md` in full and the overview and the window switcher on Alt+Tab have come.
+starts `data/athanor-sulphur.service`, which starts the desktop once the display is ready, and
+runs the recovery console when it cannot (SN17).
 
 ## Smithay
 
 | Field | Value |
 | --- | --- |
 | Repository | https://github.com/Smithay/smithay |
-| Revision | `62ec78dbe742cc59e7a1cb4ce2b52b4292b531d9` |
-| Date | 2026-11-10 |
-| Held before | `4d80d1c53b2303a3672de41a0a0f9bcbc572fdce` |
+| Revision | `0316804243e4a37f200b98dfc0c63cc0418fa28f` |
+| Date | 2026-12-21 |
 
 The revision is pinned in `Cargo.toml`; `deny.toml` admits this repository and no other git
 source. A new revision changes both lines and this table in one commit.
-
-The pin stops before Smithay `4d80d1c53b23` (input: Use seperate `Mutex` for grab), the head of
-master on 2026-11-12 included: from it, `TabletToolInnerHandle::set_grab` locks the tool's inner
-mutex twice, so a tool's first tip down on the default grab deadlocks, and the tip-down tests of
-`src/fixture/devices.rs` hang. A bump to that commit or later waits until Smithay fixes it: while
-master contains the commit of the "Held before" row, `scripts/bump/smithay.sh` opens no bump.
-The row goes once Smithay's fix lands.
 
 ## Running
 
@@ -101,6 +92,7 @@ windows with their title and app id, and `ext-image-copy-capture-v1` copies one 
 through the toplevel capture source (an output since OS9 task 2), into a client's `wl_shm` buffer (`src/capture.rs`).
 `ext-session-lock-v1` shows only the lock surfaces and gives them the keyboard and the pointer,
 refuses every capture, and confirms the lock once every output has drawn it (`src/lock.rs`).
+A lock withdrawn before that leaves the session locked, until a new one takes over.
 `ext-idle-notify-v1` follows the input. Each output has its own dynamic workspaces
 (`doc_own_stack.md` OS2, `src/workspace.rs`), as cosmic-comp keeps them: an empty one always
 last, which a window placed on it turns into a new empty one after it, and a workspace emptied
@@ -445,8 +437,8 @@ client.
 interfaces each uses (`doc_session.md`, SN12); the test
 `every_shipped_shell_client_on_the_upper_layers_or_privileged_globals_has_its_line` fails when
 a crate under `forge/specs` draws on the top or overlay layer, or connects to the compositor's
-globals, without a line. The greeter is outside the list while it runs on cosmic-comp. The
-fixture grants its clients every privileged global but the output manager as the bar, and the
+globals, without a line. The greeter is outside the list: the greeter's
+mode grants it the top layers (`src/greeter_mode.rs`). The fixture grants its clients every privileged global but the output manager as the bar, and the
 output manager to its control center (`FIXTURE_ALLOW_LIST`). No client is granted `ext_session_lock_manager_v1` there: no locker
 can lock the session until one is added.
 
@@ -559,7 +551,12 @@ requires (OS4), are served by `src/keyboard_monitor.rs` (#863):
 Task 8 adds the DRM backend (`src/udev.rs`, after Smithay's `anvil`): on a console, in a logind
 session of the seat, it opens the seat's primary GPU through libseat, draws each connected
 monitor at its preferred mode through GBM and GLES, and reads the input devices through
-libinput.
+libinput. When sysfs lists no render node for the GPU, as for simpledrm when no GPU driver
+loads, the backend draws on the primary node, and its outputs are measured as software, tier M0
+(#1462). Mesa is expected to serve such a node in software, through kms_swrast and llvmpipe;
+that has not been observed yet, and the development VM's boot on simpledrm checks it (#2095). A
+render node that sysfs lists and `/dev/dri` does not hold, a sysfs directory that cannot be
+read, and any other failure of the lookup stop the start.
 
 ```
 athanor-sulphur --drm

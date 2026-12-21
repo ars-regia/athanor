@@ -26,6 +26,9 @@ mod foreign;
 // The protocol fuzz target's entry (issue #1172), for athanor-fuzz-entries.
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
+// The readers of the files Settings writes (issue #2070), for athanor-fuzz-entries.
+#[cfg(feature = "fuzz")]
+pub mod readers;
 mod gestures;
 mod grabs;
 mod greeter_mode;
@@ -41,15 +44,17 @@ mod keyboard_group;
 mod layer;
 mod lock;
 mod look;
+mod magnifier_settings;
 mod marks;
 mod material;
 mod origin;
 mod output_management;
+mod output_state;
 mod output_power;
 mod pacing;
 mod ready;
 mod reveal;
-mod screen_filter;
+
 mod session_calls;
 mod shutdown;
 mod state;
@@ -110,11 +115,13 @@ enum Options {
 enum Part {
     /// The readers of the user's files and state, each with its watch.
     XkbConfig,
-    ScreenFilter,
+    MagnifierSettings,
     FocusTheme,
     InputSettings,
     WindowSettings,
     UserBindings,
+    /// The output configuration kept across a restart (ADR-0159), read and written.
+    OutputState,
     /// `identity::ALLOW_LIST`, read once.
     AllowList,
     /// The origin check of the allow-list's lines (OS4, #1560).
@@ -136,11 +143,12 @@ enum Part {
 /// Everything, in the session.
 const SESSION: &[Part] = &[
     Part::XkbConfig,
-    Part::ScreenFilter,
+    Part::MagnifierSettings,
     Part::FocusTheme,
     Part::InputSettings,
     Part::WindowSettings,
     Part::UserBindings,
+    Part::OutputState,
     Part::AllowList,
     Part::Origin,
     Part::SessionCalls,
@@ -296,9 +304,9 @@ pub fn run() -> Result<(), Error> {
     if plan.contains(&Part::XkbConfig) {
         xkb_config::start(&mut state, &handle);
     }
-    // The colour filter of cosmic-comp's session, on from the first frame (AX10).
-    if plan.contains(&Part::ScreenFilter) {
-        screen_filter::start(&mut state, &handle);
+    // The magnifier's behaviour (AX10).
+    if plan.contains(&Part::MagnifierSettings) {
+        magnifier_settings::start(&mut state, &handle);
     }
     // The theme of the focus outline (`doc_own_stack.md` decision 31).
     if plan.contains(&Part::FocusTheme) {
@@ -314,6 +322,10 @@ pub fn run() -> Result<(), Error> {
     }
     if plan.contains(&Part::UserBindings) {
         user_bindings::start(&mut state, &handle);
+    }
+    // The outputs as they were last applied to this set of monitors, before the first client.
+    if plan.contains(&Part::OutputState) {
+        output_state::start(&mut state);
     }
     // The workspace slide's direction, read from the bar's catalog before the first frame.
     workspace::slide::settle_direction();
@@ -512,8 +524,9 @@ mod tests {
             Part::InputSettings,
             Part::WindowSettings,
             Part::UserBindings,
+            Part::OutputState,
             Part::FocusTheme,
-            Part::ScreenFilter,
+            Part::MagnifierSettings,
             Part::AllowList,
         ] {
             assert!(!plan(&greeter).contains(&part), "{part:?} in the greeter's mode");
@@ -521,7 +534,7 @@ mod tests {
                 assert!(plan(&session).contains(&part), "{part:?} not in {session:?}");
             }
         }
-        assert_eq!(SESSION.len(), 14);
+        assert_eq!(SESSION.len(), 15);
     }
 
     #[test]

@@ -22,6 +22,7 @@ schema = 1
 "/usr/share/athanor/containers/attachments-policy.json" = "athanor-update"
 "/usr/share/athanor/cosmic-variants.json" = "athanor-calmo"
 "/usr/share/athanor/favorites.toml" = "athanor-bar"
+"/usr/share/athanor/i18n/LINGUAS" = "athanor-system-config"
 "/usr/share/athanor/layout" = "athanor-bar"
 "/usr/share/athanor/sulphur/privileged-clients" = "athanor-sulphur"
 
@@ -41,4 +42,7 @@ athanor-layout-chooser = [
 ]
 athanor-preferences-import = [
     "/usr/share/athanor/cosmic-variants.json",
+]
+athanor-settings = [
+    "/usr/share/athanor/i18n/LINGUAS",
 ]

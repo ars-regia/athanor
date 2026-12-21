@@ -3,6 +3,7 @@
 //! BlueZ and UPower, and the trust shield; the start every bar makes and its translations.
 //! The binaries draw it.
 
+pub mod a11y_filter;
 pub mod bus;
 pub mod clock;
 pub mod control_center;

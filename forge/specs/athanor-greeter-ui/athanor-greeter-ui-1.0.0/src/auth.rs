@@ -1,3 +1,4 @@
+use athanor_auth::{Refusal, Secret};
 use greetd_ipc::{AuthMessageType, Request, Response};
 use std::io::Read;
 use std::io::Write;
@@ -15,44 +16,28 @@ use crate::i18n::{tr, tr_with};
 /// the socket bound into the sandbox from outside.
 const MAX_REPLY_BYTES: u32 = 1024 * 1024;
 
-/// Capacity of the buffer a request is serialised into, and so the largest request this
-/// greeter sends. The longest is a `PostAuthMessageResponse` carrying a password; 4 KiB
+/// The largest request frame this greeter sends: the capacity of athanor-auth's `Secret`, which
+/// it is serialised into. The longest is a `PostAuthMessageResponse` carrying a password; 4 KiB
 /// covers any password a person types, and a longer one is refused, never reallocated.
-const REQUEST_BUFFER_BYTES: usize = 4096;
-
-/// A writer that appends to a buffer and refuses to grow it. A growing Vec reallocates,
-/// and each buffer it abandons on the way is freed without being erased: with this
-/// writer the only buffer a request ever occupies is the one reserved up front, which
-/// its `Zeroizing` wrapper erases.
-struct FixedBuffer<'a>(&'a mut Vec<u8>);
-
-impl Write for FixedBuffer<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if buf.len() > self.0.capacity() - self.0.len() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::OutOfMemory,
-                format!("request larger than {REQUEST_BUFFER_BYTES} bytes"),
-            ));
-        }
-        // Within capacity: extend_from_slice does not reallocate.
-        self.0.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+const REQUEST_BUFFER_BYTES: usize = athanor_auth::MAX_LINE;
 
 pub fn send_request(stream: &mut UnixStream, req: &Request) -> Result<Response, String> {
-    // The frame of a PostAuthMessageResponse carries the password in cleartext: erase
-    // the serialised copy when it goes out of scope rather than leaving it in freed heap.
-    // FixedBuffer keeps it in the one buffer reserved here, so no copy escapes the erasure.
-    let mut json = Zeroizing::new(Vec::with_capacity(REQUEST_BUFFER_BYTES));
-    serde_json::to_writer(FixedBuffer(&mut json), req).map_err(|e| e.to_string())?;
+    // The frame of a PostAuthMessageResponse carries the password in cleartext. athanor-auth's
+    // `Secret` holds it in one allocation that never grows and is erased when it goes out of
+    // scope, so no copy is left in freed heap. Its only write error is a full buffer.
+    let mut json = Secret::new();
+    serde_json::to_writer(&mut json, req).map_err(|e| {
+        if e.is_io() {
+            format!("request larger than {REQUEST_BUFFER_BYTES} bytes")
+        } else {
+            e.to_string()
+        }
+    })?;
     let len = (json.len() as u32).to_ne_bytes();
     stream.write_all(&len).map_err(|e| e.to_string())?;
-    stream.write_all(&json).map_err(|e| e.to_string())?;
+    stream
+        .write_all(json.as_bytes())
+        .map_err(|e| e.to_string())?;
 
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
@@ -83,89 +68,14 @@ pub fn send_request(stream: &mut UnixStream, req: &Request) -> Result<Response, 
 /// from here, so what the card says and what the greeter requests cannot drift apart.
 pub const SESSION_TYPE: &str = "wayland";
 
-/// Where the session command is looked for, most specific first.
-const SESSION_COMMAND_PATHS: [&str; 3] = [
-    "/usr/bin/athanor-session",
-    "/etc/greetd/athanor-session",
-    "/usr/local/bin/athanor-session",
-];
+/// StartSession's `cmd`: the one session the greeter offers, on Athanor's own compositor
+/// (doc_session.md, SN14 and SN15), whose package installs the script. It is in this code: no
+/// file another package drops adds a login path.
+pub const SESSION_COMMAND: &str = "/usr/bin/athanor-sulphur-session";
 
-/// What to ask greetd for when none of those paths is installed: the bare name, left to
-/// greetd's own PATH.
-const SESSION_COMMAND_FALLBACK: &str = "athanor-session";
-
-/// The first of `candidates` that is installed, or `fallback`. Split out of
-/// session_command so that the choice can be tested against a tree the test owns: on a
-/// build machine none of the real paths exists, and a test that only ever sees the
-/// fallback would pass on a function that never looked at the filesystem.
-fn first_installed<'a>(candidates: &[&'a str], fallback: &'a str) -> &'a str {
-    candidates
-        .iter()
-        .copied()
-        .find(|candidate| std::path::Path::new(candidate).exists())
-        .unwrap_or(fallback)
-}
-
-/// The command the greeter asks greetd to run once the password is accepted: the first
-/// of SESSION_COMMAND_PATHS that is installed, or SESSION_COMMAND_FALLBACK.
-pub fn session_command() -> String {
-    first_installed(&SESSION_COMMAND_PATHS, SESSION_COMMAND_FALLBACK).to_string()
-}
-
-/// The session on Athanor's own compositor (doc_session.md, SN14 and SN15): its script,
-/// which the compositor's package installs.
-const OWN_SESSION_COMMAND: &str = "/usr/bin/athanor-sulphur-session";
-
-/// A session the greeter offers (doc_session.md revision 4, SN14). Both entries are in this
-/// code: no file another package drops adds a login path.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Session {
-    /// "Athanor", `athanor-sulphur-session` on the own compositor: the default where the
-    /// compositor's package is installed, checked at every start of the greeter, which
-    /// writes no choice anywhere.
-    Own,
-    /// "Athanor on cosmic-comp", `athanor-session`: the second entry, and the only session
-    /// of an image without the compositor's package, which shows no menu. The type's
-    /// `Default`, the session started when nothing is chosen.
-    #[default]
-    CosmicComp,
-}
-
-impl Session {
-    /// What StartSession's `cmd` holds for this session, and nothing more.
-    pub fn command(self) -> String {
-        match self {
-            Session::Own => OWN_SESSION_COMMAND.to_string(),
-            Session::CosmicComp => session_command(),
-        }
-    }
-}
-
-/// The sessions the greeter offers, the one checked at start first: the own compositor's,
-/// then cosmic-comp's, where its script is installed; cosmic-comp's alone elsewhere. With
-/// one, the greeter shows no session menu.
-pub fn sessions_offered() -> &'static [Session] {
-    sessions_with(OWN_SESSION_COMMAND)
-}
-
-/// `sessions_offered` with the own compositor's script at `own`, so that a test owns the
-/// tree.
-fn sessions_with(own: &str) -> &'static [Session] {
-    if std::path::Path::new(own).exists() {
-        &[Session::Own, Session::CosmicComp]
-    } else {
-        &[Session::CosmicComp]
-    }
-}
-
-/// A question PAM puts, through greetd, to the person at the greeter, in PAM's own words.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Prompt {
-    /// An answer hidden as it is typed (PAM_PROMPT_ECHO_OFF): a password, a new password.
-    Secret(String),
-    /// An answer shown as it is typed (PAM_PROMPT_ECHO_ON): a one-time code, a name.
-    Visible(String),
-}
+// A question PAM puts, through greetd, to the person at the greeter: athanor-auth's prompt
+// kinds, shared with the lock (doc_lock_and_prompts.md D2, LP18 step 4).
+pub use athanor_auth::Prompt;
 
 /// The person's side of one greetd conversation. The greeter's window plays it; the tests
 /// play it from a script.
@@ -179,9 +89,6 @@ pub trait Conversation {
     fn error(&self, text: &str);
     /// Puts `prompt` to the person and waits for the answer; None when none will come.
     fn ask(&self, prompt: Prompt) -> impl std::future::Future<Output = Option<Zeroizing<String>>>;
-    /// The command of the session the person has checked, read once PAM has accepted, when
-    /// StartSession is sent: a change during the conversation does not cancel it (SN14).
-    fn session_command(&self) -> String;
 }
 
 /// The most messages one login answers before the greeter gives up on it.
@@ -236,8 +143,8 @@ async fn ask_and_answer<C: Conversation>(
 }
 
 /// One login over an open greetd connection: creates the session for `username`, answers
-/// PAM's messages by their type and never by their text, and starts the person's checked
-/// session once greetd accepts. `password` is what was typed on an account's card; "Other user" has
+/// PAM's messages by their type and never by their text, and starts [`SESSION_COMMAND`]
+/// once greetd accepts. `password` is what was typed on an account's card; "Other user" has
 /// none, and PAM's first secret question is put to the person.
 ///
 /// A login that fails cancels its session. greetd 0.10 cancels nothing on its own, not on
@@ -328,7 +235,7 @@ async fn exchange<C: Conversation>(
                 // The password goes to greetd and nowhere else: PAM, run by greetd for the
                 // session it is about to start, is what unlocks the keyring.
                 let req = Request::StartSession {
-                    cmd: vec![person.session_command()],
+                    cmd: vec![SESSION_COMMAND.to_string()],
                     env: vec![
                         format!("XDG_SESSION_TYPE={}", SESSION_TYPE),
                         "XDG_CURRENT_DESKTOP=Athanor".to_string(),
@@ -361,8 +268,10 @@ async fn exchange<C: Conversation>(
 fn refusal(error_type: greetd_ipc::ErrorType, description: &str, pam_errors: &[String]) -> String {
     tracing::warn!(error = %description, "greetd refused the sign-in");
     match error_type {
-        greetd_ipc::ErrorType::AuthError if pam_errors.is_empty() => tr("Wrong password"),
-        greetd_ipc::ErrorType::AuthError => pam_errors.join("\n"),
+        greetd_ipc::ErrorType::AuthError => match athanor_auth::refusal(pam_errors) {
+            Refusal::WrongPassword => tr("Wrong password"),
+            Refusal::Pam(text) => text,
+        },
         greetd_ipc::ErrorType::Error => tr("The login service refused the sign-in."),
     }
 }
@@ -438,90 +347,6 @@ mod tests {
         assert!(sent.is_empty(), "{} bytes reached the socket", sent.len());
     }
 
-    /// A directory of this test's own, named after the case, removed at the end.
-    fn scratch(case: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "athanor-session-command-{}-{}",
-            std::process::id(),
-            case
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a scratch directory");
-        dir
-    }
-
-    #[test]
-    fn session_command_takes_the_first_candidate_that_is_installed() {
-        let dir = scratch("first");
-        let first = dir.join("first").to_str().expect("utf-8 path").to_string();
-        let second = dir.join("second").to_str().expect("utf-8 path").to_string();
-        std::fs::write(&first, b"").expect("the first candidate");
-        std::fs::write(&second, b"").expect("the second candidate");
-
-        assert_eq!(
-            first_installed(&[&first, &second], "fallback"),
-            first,
-            "with both installed the greeter must ask for the first"
-        );
-
-        std::fs::remove_file(&first).expect("removing the first candidate");
-        assert_eq!(
-            first_installed(&[&first, &second], "fallback"),
-            second,
-            "with the first missing the greeter must fall through to the second"
-        );
-
-        std::fs::remove_dir_all(&dir).expect("cleaning up");
-    }
-
-    #[test]
-    fn session_command_falls_back_to_the_bare_name_when_nothing_is_installed() {
-        let dir = scratch("none");
-        let missing = dir
-            .join("missing")
-            .to_str()
-            .expect("utf-8 path")
-            .to_string();
-        assert!(!std::path::Path::new(&missing).exists());
-
-        assert_eq!(
-            first_installed(&[&missing], SESSION_COMMAND_FALLBACK),
-            SESSION_COMMAND_FALLBACK
-        );
-        assert!(
-            !SESSION_COMMAND_FALLBACK.contains('/'),
-            "the fallback is a bare command name, left to greetd's PATH"
-        );
-
-        std::fs::remove_dir_all(&dir).expect("cleaning up");
-    }
-
-    #[test]
-    fn the_own_compositor_is_offered_first_only_where_its_script_is_installed() {
-        let dir = scratch("own");
-        let script = dir
-            .join("athanor-sulphur-session")
-            .to_str()
-            .expect("utf-8 path")
-            .to_string();
-        assert_eq!(
-            sessions_with(&script),
-            [Session::CosmicComp],
-            "without the script there is cosmic-comp's session alone and no menu"
-        );
-        std::fs::write(&script, b"").expect("the script");
-        assert_eq!(
-            sessions_with(&script),
-            [Session::Own, Session::CosmicComp],
-            "with it the menu offers both, the own compositor's first and checked"
-        );
-        assert_eq!(
-            Session::Own.command(),
-            "/usr/bin/athanor-sulphur-session"
-        );
-        std::fs::remove_dir_all(&dir).expect("cleaning up");
-    }
-
     /// The password typed on the card in the conversation tests.
     const PASSWORD: &str = "correct horse battery staple";
 
@@ -572,9 +397,6 @@ mod tests {
         progress: std::cell::RefCell<Vec<String>>,
         infos: std::cell::RefCell<Vec<String>>,
         errors: std::cell::RefCell<Vec<String>>,
-        /// The checked session; the person checks the own compositor's while asked, when set.
-        session: std::cell::Cell<Session>,
-        own_when_asked: bool,
     }
 
     impl Person {
@@ -601,18 +423,8 @@ mod tests {
             prompt: Prompt,
         ) -> impl std::future::Future<Output = Option<Zeroizing<String>>> {
             self.asked.borrow_mut().push(prompt);
-            if self.own_when_asked {
-                self.session.set(Session::Own);
-            }
             let answer = self.answers.borrow_mut().pop_front();
             std::future::ready(answer.map(|answer| Zeroizing::new(answer.to_string())))
-        }
-        fn session_command(&self) -> String {
-            match self.session.get() {
-                // cosmic-comp's path depends on the machine the test runs on.
-                Session::CosmicComp => SESSION_COMMAND_FALLBACK.to_string(),
-                own => own.command(),
-            }
         }
     }
 
@@ -698,7 +510,15 @@ mod tests {
             "Info and Error get no answer; only the password prompt gets the password"
         );
         assert_eq!(requests[4]["type"], "start_session");
-        assert_eq!(requests[4]["cmd"][0], "athanor-session");
+        assert_eq!(
+            requests[4]["cmd"],
+            serde_json::json!(["/usr/bin/athanor-sulphur-session"]),
+            "the one session the greeter offers (doc_session.md, SN14)"
+        );
+        assert_eq!(
+            requests[4]["env"],
+            serde_json::json!(["XDG_SESSION_TYPE=wayland", "XDG_CURRENT_DESKTOP=Athanor"])
+        );
         assert_eq!(*person.infos.borrow(), ["Last login: yesterday"]);
         assert!(
             !person
@@ -713,70 +533,6 @@ mod tests {
             ["There were 2 failed login attempts"]
         );
         assert!(person.asked.borrow().is_empty(), "nothing is asked twice");
-    }
-
-    /// The StartSession the fake greetd received.
-    fn start_session(requests: &[serde_json::Value]) -> &serde_json::Value {
-        requests
-            .iter()
-            .find(|request| request["type"] == "start_session")
-            .expect("a StartSession")
-    }
-
-    #[test]
-    fn each_session_sends_its_own_command_and_the_same_environment() {
-        let mut sent = Vec::new();
-        for session in [Session::CosmicComp, Session::Own] {
-            let person = Person {
-                session: std::cell::Cell::new(session),
-                ..Person::default()
-            };
-            let (result, requests) = login(
-                vec![
-                    message(AuthMessageType::Secret, "Password: "),
-                    Response::Success,
-                    Response::Success,
-                ],
-                &person,
-            );
-            assert_eq!(result, Ok(Outcome::SignedIn));
-            let start = start_session(&requests);
-            sent.push((start["cmd"].clone(), start["env"].clone()));
-        }
-        assert_eq!(sent[0].0, serde_json::json!(["athanor-session"]));
-        assert_eq!(
-            sent[1].0,
-            serde_json::json!(["/usr/bin/athanor-sulphur-session"])
-        );
-        assert_eq!(sent[0].1, sent[1].1, "the environment is the same for both");
-    }
-
-    #[test]
-    fn the_session_checked_during_the_conversation_is_the_one_started() {
-        let person = Person {
-            own_when_asked: true,
-            ..Person::answering(&["493021"])
-        };
-        let (result, requests) = login(
-            vec![
-                message(AuthMessageType::Secret, "Password: "),
-                message(AuthMessageType::Visible, "Verification code: "),
-                Response::Success,
-                Response::Success,
-            ],
-            &person,
-        );
-        assert_eq!(result, Ok(Outcome::SignedIn));
-        assert!(
-            !requests
-                .iter()
-                .any(|request| request["type"] == "cancel_session"),
-            "a change of session does not cancel the conversation"
-        );
-        assert_eq!(
-            start_session(&requests)["cmd"],
-            serde_json::json!(["/usr/bin/athanor-sulphur-session"])
-        );
     }
 
     #[test]
@@ -1140,21 +896,5 @@ mod tests {
         assert_eq!(*person.errors.borrow(), [expired]);
         assert_eq!(person.asked.borrow().len(), 1, "no further prompt");
         assert_eq!(answers(&requests), [Some(PASSWORD.to_string()), None]);
-    }
-
-    #[test]
-    fn the_real_candidates_are_absolute_and_end_in_the_session_command() {
-        for candidate in SESSION_COMMAND_PATHS {
-            assert!(
-                candidate.starts_with('/'),
-                "an installed session command is an absolute path: {candidate}"
-            );
-            assert!(candidate.ends_with(SESSION_COMMAND_FALLBACK), "{candidate}");
-        }
-        assert_eq!(
-            session_command(),
-            first_installed(&SESSION_COMMAND_PATHS, SESSION_COMMAND_FALLBACK),
-            "session_command must be first_installed over the real candidates"
-        );
     }
 }

@@ -307,7 +307,7 @@ area = "shell"
 status = "specified"
 spec = "doc_own_stack.md"
 item = "OS3"
-purpose = "Athanor's own Wayland compositor on Smithay, shipped as the greeter's default session (doc_session.md, SN14 and SN15) under decision 28 of doc_own_stack.md; cosmic-comp's session stays the second until it passes OS19 and the overview and the window switcher on Alt+Tab have come, and leaves in 1.0 (ADR-0141 decisions 3 and 4); from the change that moves the greeter it also runs greetd's greeter session in its greeter mode (doc_own_stack.md OS21, #1356)"
+purpose = "Athanor's own Wayland compositor on Smithay, shipped as the greeter's one session (doc_session.md, SN14 and SN15; ADR-0141 decision 3); from the change that moves the greeter it also runs greetd's greeter session in its greeter mode (doc_own_stack.md OS21, #1356)"
 
 [[component]]
 path = "forge/specs/athanor-layout-chooser"
@@ -386,7 +386,7 @@ area = "signing-update"
 status = "specified"
 spec = "doc_recovery.md"
 item = "R1"
-purpose = "Text recovery console shown when the desktop does not start"
+purpose = "Text recovery console shown when the desktop does not start, and the spoken console a session on the own compositor runs when it does not start (doc_session.md SN17)"
 
 [[component]]
 path = "forge/specs/athanor-selinux"
@@ -429,7 +429,7 @@ area = "shell"
 status = "specified"
 spec = "doc_bar.md"
 item = "BR4"
-purpose = "The shell daemon: desktop notifications and the tray watcher"
+purpose = "The shell daemon: desktop notifications, the tray watcher and the keyboard seed (LN9)"
 
 [[component]]
 path = "forge/specs/athanor-system-config"
@@ -522,7 +522,7 @@ area = "shell"
 status = "specified"
 spec = "doc_compositor.md"
 item = "CO3"
-purpose = "cosmic-comp with Athanor's patches, for cosmic-comp's session at the greeter; it leaves tier 2 in 1.0 (ADR-0141 decision 3)"
+purpose = "cosmic-comp with Athanor's patches, which no session of the image starts; it leaves tier 2 in 1.0 (ADR-0141 decision 3)"
 
 [[component]]
 path = "forge/specs/greenboot-rs"
@@ -721,8 +721,10 @@ purpose = "The applications row the bar and dock share: favourites, running wind
 path = "system/athanor-bus-api"
 kind = "crate"
 area = "security"
-status = "missing"
-purpose = "The polkit subject check every system service uses"
+status = "specified"
+spec = "doc_bus_api.md"
+item = "BA1"
+purpose = "The polkit subject check every system service uses, and the names of the shell's own D-Bus interfaces"
 
 [[component]]
 path = "system/athanor-sulphur-client"
@@ -936,7 +938,7 @@ area = "security"
 status = "specified"
 spec = "doc_lock_and_prompts.md"
 item = "LP2"
-purpose = "The authentication conversation of the lock and the polkit agent: polkit's line protocol, its parser and zeroising buffers"
+purpose = "The authentication conversation of the lock, the polkit agent and the greeter: polkit's line protocol, its parser, zeroising buffers, PAM's prompt kinds and the refusal rule"
 
 [[component]]
 path = "system/build-image.sh"

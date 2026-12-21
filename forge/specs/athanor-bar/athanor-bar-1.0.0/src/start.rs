@@ -12,6 +12,7 @@ use athanor_layout::first_session::{self, Outcome};
 use athanor_layout::loader::{self, Paths, Source, VENDOR_DIR};
 use athanor_layout::placement::Output;
 use athanor_layout::user::write_target;
+use athanor_services::audio::ClientIdentity;
 use athanor_services::battery::BACKLIGHT_ROOT;
 use athanor_services::Runtime;
 use athanor_style::appearance::Appearance;
@@ -194,9 +195,13 @@ pub fn prepare() -> Prepared {
     // After the confinement, which needs a single thread, and before the interface: the
     // models of athanor-services decode the services' replies here, off the interface thread.
     // Without it the modules that read a service are hidden, and the rest of the bar runs.
+    const IDENTITY: ClientIdentity = ClientIdentity {
+        name: "athanor-bar",
+        id: "os.athanor.Bar",
+    };
     match Runtime::start() {
         Ok(runtime) => {
-            athanor_controls::bridge::install(runtime.handle().clone(), backlight_root())
+            athanor_controls::bridge::install(runtime.handle().clone(), backlight_root(), IDENTITY)
         }
         Err(err) => tracing::error!(error = %err, "cannot start the runtime of the models"),
     }

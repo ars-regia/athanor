@@ -7,7 +7,10 @@ description = "The shell's headless daemon: desktop notifications and the Status
 authors = ["Athanor Forge <forge@athanor.os>"]
 
 [dependencies]
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 athanor-layout = { path = "../../../../system/athanor-layout" }
+# LN9's seed: the preference store's keyboard writer and the import's record (ADR-0150).
+athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", default-features = false }
 athanor-unit = { path = "../../../../system/athanor-unit", features = ["bus-caller", "watchdog"] }
 futures-util = { workspace = true }
 jiff = { workspace = true }

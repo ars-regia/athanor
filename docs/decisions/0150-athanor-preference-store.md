@@ -87,12 +87,15 @@ those links is #1380, not yet decided. The store must not depend on it.
    - `input.toml` and `windows.toml`, unchanged (decision 38);
    - `keyboard.toml`: the layouts with their variants, the rules, the model, the options and the
      key repeat delay and rate, the content of `xkb_config`; a file of its own rather than keys in
-     `input.toml`'s `[keyboard]` table, so that no file has two writer modules;
+     `input.toml`'s `[keyboard]` table, so that no file has two writer modules; *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19, #1828, #1829, #2134):* in a
+     directory of its own, `keyboard/`, so that shelld's seed is granted it alone (decision 38, as
+     amended on 2026-12-19);
    - `accessibility.toml`: the magnifier's behaviour, the content of `accessibility_zoom`: the
      increment, how the view follows, the mouse zoom shortcuts, and `show_overlay`, true by
      default (`doc_accessibility.md:29`), which Settings writes (`doc_settings.md:195`);
      `start_on_login` stays false and is not carried; the inversion and the filter stay in AX10's
-     keys;
+     keys; *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19, #1828, #1829, #2134):* Settings does not write `show_overlay`: the compositor draws no zoom overlay
+     (`doc_accessibility.md` AX10, as amended on 2026-12-19), and the key is imported and kept;
    - `bindings.toml`: the user's bindings, a key combination to an action or a command, and the
      user's commands for system actions, the content of `custom` and `system_actions`;
    - `appearance.toml`: what the compositor draws the focus outline with, the values
@@ -206,6 +209,8 @@ those links is #1380, not yet decided. The store must not depend on it.
      idle imports do; for it the bar gains a read grant on
      `$XDG_STATE_HOME/cosmic-comp/a11y_screen_filter.ron`, or on its nearest existing parent, as
      `athanor-idle` grants its store, and `athanor-sulphur-client` a parser of that RON file.
+     *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decisions, 2026-12-19 and 2026-12-20, #1828, #1829, #2134):* the bar gains no read grant: its Landlock restricts writes only, and its unit
+     reads the home under `ProtectHome=read-only`.
    - **shelld's keyboard seed** from localed (LN9) waits for the record. shelld opens the file
      monitor of point 5 on the store's directory first, or, while that directory does not exist,
      on its nearest existing ancestor, moving down as each level appears, and reads the record
@@ -217,7 +222,13 @@ those links is #1380, not yet decided. The store must not depend on it.
      alone would not do, because it does not pull the import in, and a D-Bus activation of shelld
      can come first. An import that fails writes no record, so shelld seeds nothing in that
      session, and the next start imports. The import never has to tell a seeded file from a
-     user's.
+     user's. *Amended on 2026-12-20 (proposed, to be approved by the maintainer with the pull request that records it; from the audit of that pull request, #1828):* shelld links glib and gio through
+     `athanor-sulphur-client` but runs no GLib loop, so its follow is an
+     inotify watch on its runtime's reactor, as its rules' watch is
+     (`doc_notification_center.md` NC5), in place of point 5's `gio::FileMonitor`. The creation
+     links a new file to the name, so it never replaces a file there, one written without the
+     lock included; a localed that does not answer, or a lock held elsewhere, is tried three
+     times, three seconds apart, before the seed gives up for the session with one warning.
    Not taken: the import run by shelld, or by the compositor (Q4, options 2 and 3); cosmic-comp's
    input and workspace keys imported into decision 38's files when absent (Q6, option 1); the
    colour filter not imported (Q7, option 2); the import telling a seeded `keyboard.toml` from a

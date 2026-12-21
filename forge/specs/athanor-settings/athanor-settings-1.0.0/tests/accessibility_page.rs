@@ -20,7 +20,7 @@ use athanor_settings::pages::{accessibility, Ctx, Notifier, Page};
 use athanor_settings_core::registry::Registry;
 use athanor_settings_core::writes::{handle, keys_of};
 use athanor_style::appearance::Appearance;
-use athanor_sulphur_client::keyboard;
+use athanor_sulphur_client::{accessibility as magnifier, keyboard};
 
 /// GNOME's schemas the page writes, with the enumerations the interface schema names.
 const GNOME: &[&str] = &[
@@ -105,13 +105,20 @@ fn private_session() -> Session {
             )
         });
     }
-    let athanor = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas/org.athanor.desktop.appearance.gschema.xml");
-    std::fs::copy(
-        &athanor,
-        schemas.join("org.athanor.desktop.appearance.gschema.xml"),
-    )
-    .expect("Athanor's appearance schema");
+    for name in [
+        "org.athanor.desktop.appearance.gschema.xml",
+        "org.athanor.desktop.a11y.gschema.xml",
+    ] {
+        let athanor = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../athanor-system-config/SOURCES/usr/share/glib-2.0/schemas")
+            .join(name);
+        std::fs::copy(&athanor, schemas.join(name)).expect("Athanor's schema");
+    }
+    let audio = "org.athanor.desktop.audio.gschema.xml";
+    let sessiond = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../athanor-sessiond/athanor-sessiond-1.0.0/data")
+        .join(audio);
+    std::fs::copy(&sessiond, schemas.join(audio)).expect("athanor-sessiond's schema");
     let status = Command::new("glib-compile-schemas")
         .arg("--strict")
         .arg(&schemas)
@@ -325,20 +332,26 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
         "Always show the accessibility menu",
         "Screen reader",
         "Magnifier",
+        "Zoom with the mouse",
+        "Invert colours",
         "High contrast",
         "Reduce motion",
         "Status shapes",
+        "Mono audio",
         "On-screen keyboard",
         "Sticky keys",
         "Slow keys",
         "Bounce keys",
     ];
     let mut controls: Vec<WidgetId> = switches.iter().map(|title| switch(&ui, title)).collect();
+    controls.push(drop_down(&ui, "Magnified view"));
+    controls.push(drop_down(&ui, "Colour filter"));
     controls.push(drop_down(&ui, "Text size"));
     controls.push(drop_down(&ui, "Cursor size"));
-    let delays = sliders(&ui);
-    assert_eq!(delays.len(), 2, "the delays of slow and bounce keys");
-    controls.extend(&delays);
+    let all = sliders(&ui);
+    assert_eq!(all.len(), 3, "the zoom step and the delays of slow and bounce keys");
+    controls.extend(&all);
+    let (step, delays) = (all[0], &all[1..]);
     let mut order = Vec::new();
     widgets(&ui, Ui::ROOT, &mut order);
     order.retain(|id| controls.contains(id));
@@ -353,6 +366,27 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
         order.first().copied(),
         "Tab comes back round to the first"
     );
+
+    // AX19: mono audio is the one row of the hearing group, between seeing and typing.
+    let groups: Vec<(String, Vec<WidgetId>)> = {
+        let mut all = Vec::new();
+        widgets(&ui, Ui::ROOT, &mut all);
+        all.into_iter()
+            .filter_map(|id| match &ui.widget(id).kind {
+                Kind::Group(name) => {
+                    let mut held = Vec::new();
+                    widgets(&ui, id, &mut held);
+                    held.retain(|id| controls.contains(id));
+                    Some((name.clone(), held))
+                }
+                _ => None,
+            })
+            .filter(|(name, _)| ["Seeing", "Hearing", "Typing"].contains(&name.as_str()))
+            .collect()
+    };
+    let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Seeing", "Hearing", "Typing"]);
+    assert_eq!(groups[1].1, [switch(&ui, "Mono audio")]);
 
     // Criterion 7: keyboard repeat as the Keyboard page's store holds it, shown and not written.
     let shown = labels(&ui);
@@ -370,6 +404,16 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     );
     let drawn = written();
     assert!(drawn.is_empty(), "drawing writes nothing: {drawn:?}");
+    let file = athanor_sulphur_client::store::Store::from_env()
+        .and_then(|store| store.dir_for_confinement())
+        .expect("the store")
+        .join(magnifier::FILE);
+    assert!(!file.exists(), "drawing writes no magnifier file");
+    // #2134: the compositor draws no zoom overlay, and no row offers one.
+    assert!(
+        !shown.iter().any(|text| text.to_lowercase().contains("overlay")),
+        "{shown:?}"
+    );
 
     // Criteria 2 and 9: each switch writes its key; reduced motion is the key's inverse.
     let page = page.as_mut();
@@ -390,6 +434,11 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
             "screen-magnifier-enabled",
         ),
         (
+            "Invert colours",
+            "org.athanor.desktop.a11y",
+            "color-inversion",
+        ),
+        (
             "High contrast",
             "org.gnome.desktop.a11y.interface",
             "high-contrast",
@@ -399,6 +448,7 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
             "org.gnome.desktop.a11y.interface",
             "show-status-shapes",
         ),
+        ("Mono audio", "org.athanor.desktop.audio", "mono"),
         (
             "On-screen keyboard",
             "org.gnome.desktop.a11y.applications",
@@ -440,6 +490,28 @@ fn the_page_writes_the_keys_of_ax2_and_no_others() {
     }
     choose(&window, page, &mut ui, "Cursor size", 2);
     assert_eq!(read::<i32>(interface, "cursor-size"), 48);
+
+    // AX10: the colour filter by its nick, and the magnifier's behaviour in the store's file,
+    // through its writer, with no overlay key.
+    for (at, nick) in [(4, "tritanopia"), (1, "greyscale"), (0, "none")] {
+        choose(&window, page, &mut ui, "Colour filter", at);
+        assert_eq!(read::<String>("org.athanor.desktop.a11y", "color-filter"), nick);
+    }
+    if let Some(event) = ui.set_value(step, 25.0) {
+        page.event(&window.ctx(), &mut ui, &event);
+    }
+    choose(&window, page, &mut ui, "Magnified view", 0);
+    toggle(&window, page, &mut ui, "Zoom with the mouse", false);
+    assert_eq!(
+        magnifier::read().expect("the magnifier's file"),
+        magnifier::Magnifier {
+            increment: 25,
+            movement: magnifier::Movement::all()[0],
+            mouse_shortcuts: false,
+        }
+    );
+    let text = std::fs::read_to_string(&file).expect("the magnifier's file");
+    assert!(!text.contains("show_overlay"), "{text}");
 
     // Criterion 5: the delays, held to 0 to 2000 ms.
     let keyboard = "org.gnome.desktop.a11y.keyboard";

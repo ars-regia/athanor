@@ -223,6 +223,25 @@ fn locked_waits_for_a_lease_whose_revocation_fails() {
     run.stop();
 }
 
+/// A lock withdrawn while a lease's revocation fails: the session stays locked, no lease is
+/// granted, and the lease goes on being tried again until it ends.
+#[test]
+fn a_lease_is_tried_again_after_the_lock_is_withdrawn() {
+    let mut run = Running::start(None);
+    probe_lease(&mut run, 7);
+    refuse_leases(&mut run, Some("EACCES"));
+    let mut locker = Local::connect(&mut run, None);
+    let lock = request_lock(&mut run, &mut locker);
+    lock.destroy();
+    locked_withheld(&mut run, &mut locker, "the lock is withdrawn");
+    assert!(run.state.leases.proof().is_none(), "the lease has not ended");
+    refuse_leases(&mut run, None);
+    run.until("the lease ends", |state| state.leases.proof().is_some());
+    assert!(run.state.lock.is_some(), "the session stays locked");
+    assert!(!run.state.may_lease(), "refused while locked");
+    run.stop();
+}
+
 /// `locked` waits for every output to show the lock now: an output kept from being drawn, as
 /// one plugged in while a revocation failed, holds it back after the leases have ended, though
 /// every output had shown the lock before.

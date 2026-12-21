@@ -2128,7 +2128,7 @@ def cosmic_defaults_problems(root):
     """How Calmo reaches COSMIC (doc_shell.md, SH5): a data directory of our own, first
     in XDG_DATA_DIRS. cosmic-config resolves system defaults through that variable, so
     the defaults are shipped only if the files exist, the package installs them, and the
-    variable is set both for the user manager and for the compositor."""
+    variable is set both for the user manager and for the session's script."""
     root = Path(root)
     problems = []
     generated = root / "system/athanor-style/calmo/generated/cosmic/cosmic"
@@ -2140,11 +2140,11 @@ def cosmic_defaults_problems(root):
     if not re.search(rf"^XDG_DATA_DIRS={re.escape(COSMIC_OVERLAY)}:", env_text, re.M):
         problems.append(f"environment.d: {COSMIC_OVERLAY} is not first in XDG_DATA_DIRS for the user manager")
 
-    session = root / "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-session"
+    session = root / "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
     session_text = read(session) if session.exists() else ""
     if not re.search(rf'^export XDG_DATA_DIRS="?{re.escape(COSMIC_OVERLAY)}:', session_text, re.M):
-        problems.append(f"athanor-session does not export XDG_DATA_DIRS with {COSMIC_OVERLAY} first: "
-                        f"cosmic-comp and its children are not started by the user manager")
+        problems.append(f"athanor-sulphur-session does not export XDG_DATA_DIRS with {COSMIC_OVERLAY} first: "
+                        f"the script and its children are not started by the user manager")
 
     spec = root / "forge/specs/athanor-calmo/athanor-calmo.spec"
     files = read(spec).split("%files", 1)[-1] if spec.exists() else ""
@@ -2752,7 +2752,7 @@ BUDGET = {
     "unreachable!(": 0,
     "todo!(": 0,
     "unimplemented!(": 0,
-    "process::abort(": 2,  # the fuzz entry and the DRM lease handler of Sulphur, #1186
+    "process::abort(": 1,  # the fuzz entry's `must`
     # Both panic on a non-UTF-8 argument or variable: use args_os and vars_os. clippy.toml denies
     # them too, which also reaches tests and examples (#1430).
     "env::args(": 0,
@@ -3314,6 +3314,11 @@ UPSTREAM = {"/usr/bin/cosmic-randr": "app-athanor-com.system76.CosmicSettings*@.
 PACKAGES_JSON = "forge/config/packages.json"
 # Settings keeps the main socket for this client's sake, and no longer than it stays upstream.
 SETTINGS_CLIENT = "/usr/bin/cosmic-randr"
+# Settings' line (doc_settings.md SE6): the unit its bus activation names, since Settings runs in
+# no other (SE4), and the output manager alone (#1610, D6).
+SETTINGS = "/usr/bin/athanor-settings"
+SETTINGS_ACTIVATION = "forge/specs/athanor-settings/athanor-settings-1.0.0/data/os.athanor.Settings1.service"
+SETTINGS_GRANTS = ["zwlr_output_manager_v1"]
 # The compositor serves those globals and the layers, and enforces the list: no client to check.
 # Its installed path and its bin target both, so that another binary installed there is checked.
 SERVER = ("athanor-sulphur", "/usr/bin/athanor-sulphur")
@@ -3376,6 +3381,9 @@ ON_DEMAND = {"system/athanor-sulphur-client/src/capture.rs":
              "system/athanor-sulphur-client/src/windows.rs":
              ("system/athanor-sulphur-client",
               re.compile(r"\.\s*watch_windows\b|::\s*watch_windows\b(?!\s*::)")),
+             "system/athanor-sulphur-client/src/outputs.rs":
+             ("system/athanor-sulphur-client",
+              re.compile(r"\bOutputs\s*::\s*connect(?:_to)?\b(?!\s*::)")),
              "system/athanor-sulphur-client/src/workspaces.rs":
              ("system/athanor-sulphur-client",
               (re.compile(r"\bClient\b"), re.compile(r"::\s*connect(?:_wayland)?\b(?!\s*::)")))}
@@ -3383,7 +3391,8 @@ CLIENT_CRATE = "system/athanor-sulphur-client"
 # Where athanor-sulphur-client names the privileged globals it binds at connect, at the
 # first capture, at the first capture of the outputs, at the first window action, at the first watch of the keyboard group, at the
 # first watch of the touchpad switch, at the first watch of the accessibility state, at the first watch of the tiling, at the first
-# control of the workspaces and at the first watch of the windows. Each names at least one, or the check no longer sees what the client binds.
+# control of the workspaces, at the first watch of the windows and at the connection of the output manager. Each names at least one, or
+# the check no longer sees what the client binds.
 CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/capture.rs": "at the first capture",
                 "system/athanor-sulphur-client/src/capture/outputs.rs":
@@ -3400,7 +3409,9 @@ CLIENT_BINDS = {"system/athanor-sulphur-client/src/workspaces.rs": "at connect",
                 "system/athanor-sulphur-client/src/workspace_controls.rs":
                 "at the first control of the workspaces",
                 "system/athanor-sulphur-client/src/windows.rs":
-                "at the first watch of the windows"}
+                "at the first watch of the windows",
+                "system/athanor-sulphur-client/src/outputs.rs":
+                "at the connection of the output manager"}
 # The classes of data/globals, as the compositor's fixture reads them (`classified`).
 CLASSES = ("standard", "unconfined", "layer-gated", "privileged")
 
@@ -3803,6 +3814,17 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
     if SETTINGS_CLIENT not in upstream and launch.is_file() and "fn keeps_main_socket" in read(launch):
         problems.append(f"{launch.relative_to(root)}: keeps_main_socket outlives {SETTINGS_CLIENT}: "
                         "remove it (doc_settings.md SE23)")
+    if SETTINGS in lines:
+        # Without the activation file no unit is named, and the line fails: never a silent pass.
+        activation = root / SETTINGS_ACTIVATION
+        activated = re.findall(r"^SystemdService=(\S+)$", read(activation), re.M) if activation.is_file() else []
+        for line in lines[SETTINGS]:
+            if [line[0]] != activated:
+                problems.append(f"{ALLOW_LIST}: the line of {SETTINGS} is for {line[0]} and {SETTINGS_ACTIVATION} "
+                                f"starts {activated or 'no unit'}: the grant would match no Settings (#1610, D6)")
+            if line[1:] != SETTINGS_GRANTS:
+                problems.append(f"{ALLOW_LIST}: the line of {SETTINGS} grants {' '.join(line[1:]) or 'nothing'}, "
+                                f"not {' '.join(SETTINGS_GRANTS)} alone (doc_settings.md SE6)")
     for executable, unit in sorted(upstream.items()):
         if executable not in lines:
             problems.append(f"{executable} is upstream and has no line in {ALLOW_LIST}: "
@@ -4514,12 +4536,6 @@ def check_specs():
 COSMIC_ALLOWED = (
     "system/athanor-sulphur-client/",
     "forge/tools/calmo-cosmic-theme/",
-    # The own compositor reads cosmic-comp's keyboard layouts (doc_own_stack.md decision 27).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/xkb_config.rs",
-    # It reads and writes cosmic-comp's colour filter and reads its accessibility_zoom, so both
-    # sessions share one state, until cosmic-comp's session leaves the greeter
-    # (doc_own_stack.md decision 28, doc_accessibility.md AX10).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/screen_filter.rs",
 )
 BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")
 COSMIC_APPLICATION_ID = re.compile(r"com\.system76\.\w+\.desktop\b|app-athanor-com\.system76\.\w+(?:\*@|@[\w-]+)\.service\b")
@@ -4623,12 +4639,20 @@ STORE_NAMERS = {
         "the compositor's reader of bindings.toml (doc_own_stack.md, decision 38)",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/focus_theme.rs":
         "the compositor's reader of appearance.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/xkb_config.rs":
+        "the compositor's reader of keyboard.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/magnifier_settings.rs":
+        "the compositor's reader of accessibility.toml (doc_own_stack.md, decision 38)",
+    "forge/test/shell/rig.sh":
+        "the rig's seed of keyboard.toml for the compositor's scenes, written before the session as the import would (ADR-0150 P2)",
     "forge/specs/athanor-preferences-import/athanor-preferences-import-1.0.0/data/athanor-preferences-import.service":
         "ConfigurationDirectory= of the import's unit, which makes the directory (ADR-0150 point 6)",
     "forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service":
         "ConfigurationDirectory= of the control center's unit, which makes the directory its appearance writes to (ADR-0150, CC2)",
     "forge/specs/athanor-bar/athanor-bar-1.0.0/data/athanor-bar.service":
         "ConfigurationDirectory= of the bar's unit, which makes the directory its appearance writes to (ADR-0150, BR1)",
+    "forge/specs/athanor-shelld/athanor-shelld-1.0.0/data/athanor-shelld.service":
+        "ConfigurationDirectory= of shelld's unit, which makes the keyboard's directory its seed writes to (ADR-0150 point 6, LN9)",
 }
 # A file of the store a writer module of the client names: `pub const FILE: &str = "input.toml";`.
 STORE_WRITER_FILE = re.compile(r'^pub const (\w+): &str = "([\w-]+\.toml)";', re.M)
@@ -5762,7 +5786,6 @@ SESSION_UNITS = {
     "xdg-desktop-portal-athanor.service": ("helper", True, "activated"),
     "athanor-desktop.service": ("step", False, "target"),
     "athanor-skel-sync.service": ("step", False, "target"),
-    "cosmic-settings-daemon.service": ("cosmic", True, "target"),
     # The own compositor (SN15): athanor-sulphur-session starts it and waits on it, and its
     # ExecStartPost= starts athanor-session.target, so it precedes the gate, which probes it.
     "athanor-sulphur.service": ("compositor", False, "script"),
@@ -5824,7 +5847,6 @@ SESSION_EXEMPT = {
     ("athanor-skel-sync.service", f"no PartOf=graphical-session.target {SN3_CITE}"):
         "SN13 step 1 does not list it",
     ("athanor-skel-sync.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
-    ("cosmic-settings-daemon.service", NOT_THE_TARGET): "the target wants it; SN13 step 1 does not list it",
     ("athanor-control-center.service", ACTIVATED_INSTALL):
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
     ("athanor-settings.service", f"RestartSec=200ms, {SURFACE_WANTS} 0.1"):
@@ -6220,7 +6242,6 @@ FOREIGN_PROGRAMS = {
     ("athanor-launcher-rates.service", "mkdir"): "an ExecStartPre= that creates qalculate's directory",
     ("athanor-launcher-rates.service", "qalc"): "Qalculate's command line refreshes the currency rates and accepts no connection",
     ("athanor-skel-sync.service", "bash"): "a script that copies /etc/skel once and accepts no connection",
-    ("cosmic-settings-daemon.service", "cosmic-settings-daemon"): "upstream COSMIC's program; no code of this repository runs in it",
     ("athanor-settings.service", "mkdir"): "an ExecStartPre= that creates the wallpaper copies' directory of SE6",
 }
 # A library file whose exe read is the body of a function matched by name at each call site, so
@@ -6980,21 +7001,26 @@ BUS_API_DENIED_DEPS = ("x25519-dalek", "ed25519-dalek", "ring", "rand_core", "ze
 BUS_API_DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
+# The polkit client, and one module per own D-Bus interface whose names it holds (#2079).
+BUS_API_MODULES = ("lib.rs", "polkit.rs", "control_center1.rs", "notifications1.rs", "osd1.rs")
+
+
 def bus_api_residue(root):
     """The mesh and post-quantum residue ADR-0103 D10 deletes from athanor-bus-api.
 
-    Only lib.rs and polkit.rs may exist under src/, deliberately: the crate is the shared
-    polkit client and nothing else (ADR-0103 D10). Any other file in the crate, tests/ and
-    build.rs included, is searched for mesh identifiers (case-insensitive), and every
-    dependency table of Cargo.toml (target-specific ones too) is checked against a deny-list."""
+    Only the files of BUS_API_MODULES may exist under src/, deliberately: the crate is the
+    shared polkit client (ADR-0103 D10) and the names of the shell's own D-Bus interfaces
+    (#2079), and nothing else. Every file in the crate, tests/ and build.rs included, is
+    searched for mesh identifiers (case-insensitive), and every dependency table of Cargo.toml
+    (target-specific ones too) is checked against a deny-list."""
     crate = root / "system" / "athanor-bus-api"
     problems = []
     for f in sorted(crate.rglob("*.rs")):
         rel = f.relative_to(root)
-        if f.parent == crate / "src" and f.name in ("lib.rs", "polkit.rs"):
+        if f.parent == crate / "src" and f.name in BUS_API_MODULES:
             pass
         elif f.parent == crate / "src" or "src" in f.relative_to(crate).parts:
-            problems.append(f"{rel}: module outside lib.rs and polkit.rs (ADR-0103 D10)")
+            problems.append(f"{rel}: module outside {', '.join(BUS_API_MODULES)} (ADR-0103 D10, #2079)")
         for m in sorted({m.group(0) for m in BUS_API_MESH_IDENT.finditer(f.read_text())}):
             problems.append(f"{rel}: {m} is mesh or post-quantum residue (ADR-0103 D10)")
     manifest = crate / "Cargo.toml"
@@ -7564,10 +7590,6 @@ CITATION_LINES_KEPT = {
         "its module doc (`//!`) says what the sentence cites, and no item spells it",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/lock.rs":
         "its module doc (`//!`) says what the sentence cites, and no item spells it",
-    "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-desktop":
-        "a script with no function",
-    "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-session":
-        "a script with no function",
     "forge/specs/athanor-system-config/SOURCES/usr/lib/environment.d/50-athanor-desktop.conf":
         "an environment.d list",
     "forge/specs/athanor-system-config/SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset":
@@ -7581,8 +7603,6 @@ CITATION_LINES_KEPT = {
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-session.target":
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/athanor-skel-sync.service":
-        "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-system-services/SOURCES/usr/lib/systemd/user/cosmic-settings-daemon.service":
         "a systemd unit, whose settings have no symbol",
     "forge/specs/athanor-update/SOURCES/usr/lib/systemd/user/athanor-update-notify.service":
         "a systemd unit, whose settings have no symbol",

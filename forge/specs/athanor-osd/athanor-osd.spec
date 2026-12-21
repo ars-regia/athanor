@@ -50,7 +50,8 @@ install -D -m 0644 forge/specs/athanor-osd/athanor-osd-1.0.0/data/os.athanor.Osd
     %{buildroot}/usr/share/dbus-1/services/os.athanor.Osd1.service
 install -D -m 0644 forge/specs/athanor-osd/athanor-osd-1.0.0/data/80-athanor-osd.preset \
     %{buildroot}/usr/lib/systemd/user-preset/80-athanor-osd.preset
-# The client name cosmic-settings-daemon and any caller of cosmic-osd run (OD3, OD19).
+# The client name any caller of cosmic-osd runs (OD3); athanor-sessiond calls ConfirmHeadset
+# itself (OD19).
 ln -s athanor-osd %{buildroot}/usr/bin/cosmic-osd
 
 mkdir -p %{buildroot}/usr/share/locale

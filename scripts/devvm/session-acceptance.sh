@@ -9,13 +9,13 @@
 # .scratch/session-acceptance/; look at them. The polkit criterion of #144 is
 # `lock-acceptance.sh polkit`. Log in at the greeter first.
 #
-#   volume  cosmic-settings-daemon runs and has bound its varlink socket, the one its unit's
-#           `ReadWritePaths=%t` makes writable (#198); the image binds XF86AudioRaiseVolume to
-#           the system action VolumeRaise; then, on a null sink made in the guest with pactl
-#           (the VM has no sound device) and set as the default at 40 %, three presses of the
-#           volume-up key raise the volume that `wpctl get-volume @DEFAULT_AUDIO_SINK@` reads
-#           and three of volume-down lower it again. The daemon's user journal holds no
-#           "panicked" from the start of the stage.
+#   volume  athanor-osd runs, and cosmic-settings-daemon, retired at doc_session_daemons.md SD22
+#           step 8, does not; athanor-sulphur calls athanor-osd's VolumeUp on
+#           XF86AudioRaiseVolume (doc_osd.md OD3), so
+#           on a null sink made in the guest with pactl (the VM has no sound device) and set
+#           as the default at 40 %, three presses of the volume-up key raise the volume that
+#           `wpctl get-volume @DEFAULT_AUDIO_SINK@` reads and three of volume-down lower it
+#           again. athanor-osd's user journal holds no "panicked" from the start of the stage.
 #   portal  org.gnome.TextEditor, a Flatpak from Flathub, opens an existing file of the home
 #           directory through the file chooser (Ctrl+O, Ctrl+L, the path, Enter), which
 #           athanor-portals.conf routes to xdg-desktop-portal-gtk (#171); the document portal
@@ -32,15 +32,13 @@
 #           the proof; system=true alone does not show that the portal answered. The user's
 #           value is restored.
 #
-# volume needs a session whose cosmic-comp keeps its key bindings (--keep-shortcuts, #510).
 # portal refuses to start while the editor runs or holds a user override, since its cleanup
 # stops the editor and resets that override.
 #
 # What this does not show. No log line marks the chooser as drawn: the stage waits a fixed time
 # after Ctrl+O, and the screenshots are the only check of what it looks like. The volume keys
-# are pressed on the compositor's default shortcuts: a user's own binding of the key in
-# ~/.config/cosmic/com.system76.CosmicSettings.Shortcuts would change what happens, and the
-# stage does not read it.
+# are pressed on the compositor's default shortcuts: a user's own binding of the key would
+# change what happens, and the stage does not read it.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -51,12 +49,9 @@ source "$HERE/devvm.env"
 SHOTS=$ROOT/.scratch/session-acceptance
 STAGES=(volume portal scheme)
 STAGE=
-DAEMON=cosmic-settings-daemon.service
-# cosmic-settings-daemon's varlink audio service binds this name in the runtime directory
-# (doc_session_daemons.md, SD1; doc_osd.md, section 1). Expanded by the guest's shell.
-# shellcheck disable=SC2016 # expanded by the guest's shell
-SOCKET='$XDG_RUNTIME_DIR/com.system76.CosmicSettings'
-SHORTCUTS=/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults
+# The volume keys' program since doc_osd.md OD15, and the daemon SD22 step 8 retired.
+DAEMON=athanor-osd.service
+RETIRED=cosmic-settings-daemon.service
 SINK=session_acceptance
 APP=org.gnome.TextEditor
 EDITOR_UNIT=session-acceptance-editor
@@ -156,17 +151,9 @@ stage_volume() {
     local since up down log
     since=$(guest_ssh date +%s) || fail "cannot read the guest's clock"
     [[ $(in_session systemctl --user is-active $DAEMON) == active ]] || fail "$DAEMON is not active"
-    in_session "test -S $SOCKET" || fail "no socket $SOCKET: the daemon's audio service did not bind (ReadWritePaths=%t, #144)"
-    # cosmic-comp runs the system action for the key (doc_osd.md, section 1): its defaults bind
-    # the key to VolumeRaise, and the system_actions map names the command that action runs.
-    in_session "grep -F XF86AudioRaiseVolume $SHORTCUTS" | grep -qF VolumeRaise ||
-        fail "$SHORTCUTS does not bind XF86AudioRaiseVolume to VolumeRaise"
-    in_session "grep -h VolumeRaise /usr/share/cosmic/*/v1/system_actions" | grep -q . ||
-        fail "no system_actions file under /usr/share/cosmic names VolumeRaise"
-    # Given a command, cosmic-comp runs as a kiosk and loads no key bindings at all, unless
-    # Athanor's patch is told to keep them (#510).
-    in_session "pgrep -a -x cosmic-comp" | grep -qF -- --keep-shortcuts ||
-        fail "the session's cosmic-comp runs without --keep-shortcuts: it loads no key bindings (#510)"
+    if [[ $(in_session systemctl --user is-active $RETIRED) == active ]]; then
+        fail "$RETIRED is active: it was retired at SD22 step 8"
+    fi
 
     PREVIOUS_SINK=$(in_session pactl get-default-sink) || fail "pactl get-default-sink: no PulseAudio server in the session"
     CLEANUP+=(unload_sink restore_sink)
@@ -175,12 +162,13 @@ stage_volume() {
     wait_until 10 default_sink_is "$SINK" || fail "the default sink is not $SINK 10 s after set-default-sink"
     in_session wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40 || fail "wpctl set-volume"
     wait_until 10 volume_is 40 || fail "the default sink's volume is '$(volume)' %, not 40, 10 s after wpctl set-volume"
-    # The daemon follows the default sink through PipeWire's events; no log line says it has.
+    # athanor-osd's audio model follows the default sink through pipewire-pulse's events; no log
+    # line says it has.
     sleep 2
     shot volume-before
 
     type_keys '@volup*3:0.5' || fail "keyboard_type.py could not press volume up"
-    wait_until 10 volume_above 40 || fail "the volume is '$(volume)' % 10 s after three volume-up presses, from 40: the keys did not reach the daemon"
+    wait_until 10 volume_above 40 || fail "the volume is '$(volume)' % 10 s after three volume-up presses, from 40: the keys did not reach $DAEMON"
     up=$(volume)
     shot volume-up
     type_keys '@voldown*3:0.5' || fail "keyboard_type.py could not press volume down"

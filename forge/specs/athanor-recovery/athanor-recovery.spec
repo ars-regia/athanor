@@ -9,6 +9,8 @@ License:        GPL-3.0-or-later
 BuildArch:      noarch
 
 Requires:       systemd util-linux greetd athanor-update bash grep
+# The console of a session that did not start reads its message aloud (doc_session.md SN17).
+Requires:       gawk espeak-ng
 
 %description
 When greetd fails three times in a minute, the desktop does not start. This package
@@ -19,6 +21,9 @@ writes the message. When greenboot has already queued the previous version after
 health check, the message says to restart instead. The package also enables greenboot's
 units through its preset, and keeps greenboot's health check from holding back
 multi-user.target and graphical.target. It replaces a graphical kiosk, whose source is deleted.
+It also carries the console that a session on the own compositor runs when it does not start:
+the same message, the cause and where the journal holds it, read aloud, then the user's shell
+(doc_session.md SN17).
 
 %prep
 # Nothing to unpack: the package is a set of files.
@@ -34,7 +39,9 @@ install -D -m 0644 %{sources}/usr/lib/systemd/system/greenboot-healthcheck.servi
 install -D -m 0644 %{sources}/usr/lib/tmpfiles.d/athanor-recovery.conf %{buildroot}/usr/lib/tmpfiles.d/athanor-recovery.conf
 install -D -m 0644 %{sources}/usr/share/athanor-recovery/recovery.issue %{buildroot}/usr/share/athanor-recovery/recovery.issue
 install -D -m 0644 %{sources}/usr/share/athanor-recovery/rollback-queued.issue %{buildroot}/usr/share/athanor-recovery/rollback-queued.issue
+install -D -m 0644 %{sources}/usr/share/athanor-recovery/session-failed.issue %{buildroot}/usr/share/athanor-recovery/session-failed.issue
 install -D -m 0755 %{sources}/usr/libexec/athanor-recovery/write-notice %{buildroot}/usr/libexec/athanor-recovery/write-notice
+install -D -m 0755 %{sources}/usr/libexec/athanor-recovery/session-console %{buildroot}/usr/libexec/athanor-recovery/session-console
 install -D -m 0644 %{sources}/usr/lib/systemd/system-preset/80-athanor-recovery.preset %{buildroot}/usr/lib/systemd/system-preset/80-athanor-recovery.preset
 
 %files
@@ -48,8 +55,10 @@ install -D -m 0644 %{sources}/usr/lib/systemd/system-preset/80-athanor-recovery.
 %dir /usr/share/athanor-recovery
 /usr/share/athanor-recovery/recovery.issue
 /usr/share/athanor-recovery/rollback-queued.issue
+/usr/share/athanor-recovery/session-failed.issue
 %dir /usr/libexec/athanor-recovery
 /usr/libexec/athanor-recovery/write-notice
+/usr/libexec/athanor-recovery/session-console
 /usr/lib/systemd/system-preset/80-athanor-recovery.preset
 
 %changelog

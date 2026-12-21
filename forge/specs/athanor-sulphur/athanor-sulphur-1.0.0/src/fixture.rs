@@ -5809,7 +5809,7 @@ fn a_virtual_keymap_leaves_the_layouts_alone() {
     run.stop();
 }
 
-/// A live change of `xkb_config` names the new layouts, also under a virtual keyboard's keymap,
+/// A live change of `keyboard.toml` names the new layouts, also under a virtual keyboard's keymap,
 /// which it replaces.
 #[test]
 fn a_live_change_names_the_layouts() {
@@ -5866,29 +5866,29 @@ fn version_1_is_not_sent_the_layouts() {
     run.stop();
 }
 
-/// An `xkb_config` path in a directory of the test's own.
+/// A `keyboard.toml` path in a directory of the test's own.
 fn xkb_file(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("athanor-xkb-{name}-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(&dir).expect("a directory");
-    dir.join("xkb_config")
+    dir.join("keyboard.toml")
 }
 
-/// Writes `text` to `file` as cosmic-config does: a rename into the directory.
+/// Writes `text` to `file` as the store does: a rename into the directory.
 fn write_raw(file: &Path, text: &str) {
     let tmp = file.with_extension("tmp");
     std::fs::write(&tmp, text).expect("write");
     std::fs::rename(&tmp, file).expect("rename");
 }
 
-/// Writes the record of the layouts `layout`, each with its default variant.
+/// Writes the file of the layouts `layout`, each with its default variant.
 fn write_xkb(file: &Path, layout: &str) {
     let variant = vec![""; layout.split(',').count()].join(",");
     write_raw(
         file,
         &format!(
-            "(rules: \"\", model: \"\", layout: \"{layout}\", variant: \"{variant}\", \
-             options: None, repeat_delay: 600, repeat_rate: 25)"
+            "schema = 1\nlayout = \"{layout}\"\nvariant = \"{variant}\"\n\
+             repeat_delay = 600\nrepeat_rate = 25\n"
         ),
     );
 }
@@ -5924,7 +5924,8 @@ fn the_seat_starts_from_the_file() {
     let mut bar = Local::connect(&mut run, None);
     let (_keyboard, object) = bar.keyboard_group(&mut run);
     assert_eq!(layouts(&mut run.state), ["English (US)", "Italian"]);
-    let size = seat_keymap(&mut run.state).len();
+    // The keymap and the NUL that ends it.
+    let size = seat_keymap(&mut run.state).len() + 1;
     assert_eq!(bar.client.keymap_size as usize, size, "the bar has that keymap");
     assert_eq!(bar.groups_of(&object), [0]);
     assert_eq!(run.state.repeat, (25, 600));
@@ -6017,7 +6018,7 @@ fn a_malformed_file_keeps_the_last_keymap() {
     object.set_group(1);
     window.roundtrip(&mut run);
     let keymaps = window.client.keymaps;
-    write_raw(&file, "(rules: \"\", model: \"\", layout: \"de\"");
+    write_raw(&file, "schema = 1\nlayout = \"de");
     run.state.load_xkb_config(&file);
     std::fs::remove_file(&file).expect("removed");
     run.state.load_xkb_config(&file);
@@ -6035,19 +6036,17 @@ fn a_malformed_file_keeps_the_last_keymap() {
     run.stop();
 }
 
-/// More than four layouts are refused as a whole; four apply.
+/// Of more than four layouts the first four apply (LN9).
 #[test]
-fn more_than_four_layouts_are_refused() {
+fn of_more_than_four_layouts_the_first_four_apply() {
     let mut run = Running::start(None);
     let file = xkb_file("four");
-    write_xkb(&file, "us,it");
-    run.state.load_xkb_config(&file);
     write_xkb(&file, "us,it,de,fr,es");
     run.state.load_xkb_config(&file);
-    assert_eq!(layouts(&mut run.state).len(), 2, "five are refused");
-    write_xkb(&file, "us,it,de,fr");
-    run.state.load_xkb_config(&file);
-    assert_eq!(layouts(&mut run.state).len(), 4, "four apply");
+    assert_eq!(
+        layouts(&mut run.state),
+        ["English (US)", "Italian", "German", "French"]
+    );
     run.stop();
 }
 
@@ -6237,6 +6236,14 @@ mod dock_overlap;
 // Decision 35 and VL13: each output's material tier (athanor-material-v1, `material.rs`).
 #[cfg(test)]
 mod material;
+
+// ADR-0159 and OS14: the output configuration kept across a restart (`output_state.rs`).
+#[cfg(test)]
+mod outputs;
+
+// OS14 and #2156: the workspaces of an output that leaves, and their return with its monitor.
+#[cfg(test)]
+mod output_return;
 
 // Decision 32: the overview's workspaces, their windows and a workspace's capture source
 // (athanor-workspace-v1, `workspace_manager.rs`).
@@ -8697,6 +8704,7 @@ fn sd23_an_output_enabled_while_locked_shows_only_the_lock() {
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         locker.roundtrip(run);
+        lock_surface
     };
     let middle = |run: &mut Running| {
         let frame = run.state.capture(1).expect("a frame");
@@ -8704,7 +8712,7 @@ fn sd23_an_output_enabled_while_locked_shows_only_the_lock() {
         pixel(&frame, width, width / 2, height / 2)
     };
     let offered = locker.outputs_offered(&mut run);
-    cover(&mut locker, &mut run, offered[1], GREEN);
+    let first = cover(&mut locker, &mut run, offered[1], GREEN);
     assert_eq!(
         middle(&mut run),
         GREEN,
@@ -8732,6 +8740,9 @@ fn sd23_an_output_enabled_while_locked_shows_only_the_lock() {
     assert!(run.state.lock.is_some(), "still locked");
     assert!(background(&middle(&mut run)), "only the background");
 
+    // The locker drops the lock surface of the output that left, as Sal does: Smithay refuses
+    // a second lock surface for an output while its first one lives (`duplicated_output`).
+    first.destroy();
     let again = locker.outputs_offered(&mut run);
     let new = again
         .iter()
@@ -9579,6 +9590,48 @@ fn a_second_lock_takes_over_a_lock_whose_client_died() {
     assert!(second.client.locked, "the second lock is confirmed");
     lock.unlock_and_destroy();
     second.roundtrip(&mut run);
+    run.until("the session is unlocked", |state| state.lock.is_none());
+    run.until("the window has the keyboard back", |state| {
+        focus(state).as_ref() == Some(&window)
+    });
+    run.stop();
+}
+
+/// A lock its client withdraws before it is confirmed leaves the session locked: its surface is
+/// shown no more, though the client keeps it, and the keyboard reaches no client. A second lock
+/// of the same client takes it over and unlocks it.
+#[test]
+fn a_lock_withdrawn_before_it_is_confirmed_leaves_the_session_locked() {
+    let mut run = Running::start(None);
+    let (window, _) = window_under_pointer(&run);
+    let focus = |state: &State| state.seat.get_keyboard().and_then(|k| k.current_focus());
+    run.until("the window has the keyboard", |state| {
+        focus(state).as_ref() == Some(&window)
+    });
+
+    let mut locker = Local::connect(&mut run, None);
+    let compositor: wl_compositor::WlCompositor = locker.bind(4);
+    let output: wl_output::WlOutput = locker.bind(4);
+    let locks: ext_session_lock_manager_v1::ExtSessionLockManagerV1 = locker.bind(1);
+    let qh = locker.queue.handle();
+    let lock = locks.lock(&qh, ());
+    let surface = compositor.create_surface(&qh, ());
+    let _lock_surface = lock.get_lock_surface(&surface, &output, &qh, ());
+    // In one flush, so that no output is drawn locked in between.
+    lock.destroy();
+    locker.roundtrip(&mut run);
+
+    let held = run.state.lock.as_ref().expect("the session stays locked");
+    assert!(
+        run.state.space.outputs().all(|output| held.surface_on(output).is_none()),
+        "the withdrawn lock's surface is still shown"
+    );
+    assert_eq!(focus(&run.state), None, "no client has the keyboard");
+
+    let lock = locks.lock(&qh, ());
+    locker.pump(&mut run, "the second lock is confirmed", |client, _| client.locked);
+    lock.unlock_and_destroy();
+    locker.roundtrip(&mut run);
     run.until("the session is unlocked", |state| state.lock.is_none());
     run.until("the window has the keyboard back", |state| {
         focus(state).as_ref() == Some(&window)
@@ -14008,9 +14061,10 @@ fn a_popup_of_a_window_drawing_nothing_grabs_nothing() {
     run.stop();
 }
 
-/// Unplugging an output with workspaces: its windows, shown and parked, join the first output's
-/// active workspace and come back on the first output, and a client hears each workspace leave
-/// its group and go, then the group go, in one `done`.
+/// Unplugging an output with workspaces: its windows, shown and parked, keep their workspaces,
+/// which join the first output's, and each comes back on the first output when its workspace is
+/// shown there (#2156); a client hears each workspace leave its group and go, then the group
+/// go, in one `done`.
 #[test]
 fn unplugging_an_output_rehomes_its_workspaces() {
     let mut run = Running::start(None);
@@ -14036,10 +14090,11 @@ fn unplugging_an_output_rehomes_its_workspaces() {
     client.client.workspace_log.clear();
     run.state.remove_output(&second);
     client.roundtrip(&mut run);
-    let home = run.state.active_workspace(&first);
     let within = run.state.space.output_geometry(&first).expect("placed");
     for window in [&shown, &parked] {
-        assert_eq!(run.state.workspace_of(window), home, "on the first output's workspace");
+        let id = run.state.workspace_of(window).expect("on a workspace");
+        assert_eq!(run.state.output_of_workspace(id), Some(first.clone()), "on the first output");
+        assert!(run.state.activate_workspace(id));
         let geometry = run.state.space.element_geometry(window).expect("shown");
         assert!(within.overlaps(geometry), "on the first output");
     }
@@ -14123,8 +14178,9 @@ fn os9_a_head_carries_the_identity_in_the_edid() {
     run.stop();
 }
 
-/// A window of an unplugged output that a third output still shows a strip of joins the first
-/// output's active workspace and comes back on the first output, where that workspace is shown.
+/// A window of an unplugged output that a third output still shows a strip of keeps its
+/// workspace, which joins the first output's, and comes back on the first output when that
+/// workspace is shown (#2156).
 #[test]
 fn a_window_of_an_unplugged_output_comes_back_on_the_first() {
     let mut run = Running::start(None);
@@ -14149,10 +14205,9 @@ fn a_window_of_an_unplugged_output_comes_back_on_the_first() {
     run.state.space.relocate_element(&window, straddling);
 
     run.state.remove_output(&second);
-    assert_eq!(
-        run.state.workspace_of(&window),
-        run.state.active_workspace(&first)
-    );
+    let id = run.state.workspace_of(&window).expect("on a workspace");
+    assert_eq!(run.state.output_of_workspace(id), Some(first.clone()));
+    assert!(run.state.activate_workspace(id));
     let within = run.state.space.output_geometry(&first).expect("placed");
     let geometry = run.state.space.element_geometry(&window).expect("shown");
     assert!(within.overlaps(geometry), "on the first output");
@@ -14282,6 +14337,8 @@ mod positions;
 // 2026-12-03).
 #[cfg(test)]
 mod active_output;
+#[cfg(test)]
+mod popup_grab;
 
 /// Switching the layout group is a right of its own (doc_osd.md OD12, as amended at OD17 step
 /// 3): a client granted the manager without `keyboard-group-set`, as athanor-osd's line is,

@@ -1,16 +1,17 @@
 //! Accessibility (doc_settings.md SE18): the preferences of doc_accessibility.md AX2, each
-//! written to the key its consumers read, through the table of SE7 alone. Rows whose writer or
-//! schema is not shipped yet are absent (maintainer decision, 2026-12-09): the magnifier's
-//! behaviour and the colour filters, which wait for the preference store's magnifier step
-//! (#1829), and mono audio (AX19), whose schema `org.athanor.desktop.audio` is not installed.
-//! High contrast goes through the apply function of doc_visual_language.md VL4, as the bar's
-//! row does, so that the compositor's outline follows it.
+//! written to the key its consumers read, through the table of SE7 alone, except the
+//! magnifier's behaviour, which `accessibility.toml` of the preference store holds and its
+//! writer writes (ADR-0150 P3). A row whose schema is not installed is absent (maintainer
+//! decision, 2026-12-09). The magnifier's overlay has no row: the compositor draws none (AX10,
+//! #2134). High contrast goes through the apply function of doc_visual_language.md VL4, as the
+//! bar's row does, so that the compositor's outline follows it.
 
 use std::convert::Infallible;
 
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_settings_core::writes::{handle, Value, KEY_DELAY};
 use athanor_style::appearance;
+use athanor_sulphur_client::accessibility::{self as magnifier, Magnifier, Movement};
 use athanor_sulphur_client::{keyboard, theme};
 use glib::variant::{FromVariant, StaticVariantType, ToVariant};
 
@@ -25,6 +26,20 @@ const APPS: &str = "org.gnome.desktop.a11y.applications";
 const IFACE: &str = "org.gnome.desktop.a11y.interface";
 const KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
 const INTERFACE: &str = "org.gnome.desktop.interface";
+const FILTER: &str = "org.athanor.desktop.a11y";
+const AUDIO: &str = "org.athanor.desktop.audio";
+
+/// The colour filters offered, by their nick in `org.athanor.desktop.a11y`.
+pub const FILTERS: [&str; 5] = [
+    "none",
+    "greyscale",
+    "protanopia",
+    "deuteranopia",
+    "tritanopia",
+];
+/// The step of the zoom step's slider, in percent, and its least value: the slider offers the
+/// multiples of 5 within the writer's bound.
+const INCREMENT_STEP: f64 = 5.0;
 
 /// The text sizes every surface is whole at (AX9).
 pub const TEXT_SCALES: [f64; 3] = [1.0, 1.25, 1.5];
@@ -44,9 +59,13 @@ enum Switch {
     Menu,
     Reader,
     Magnifier,
+    /// The magnifier's Super and scroll wheel, in `accessibility.toml`.
+    MouseZoom,
+    Invert,
     Contrast,
     Motion,
     Shapes,
+    Mono,
     Keyboard,
     Sticky,
     Slow,
@@ -60,9 +79,12 @@ impl Switch {
             Switch::Menu => (A11Y, "always-show-universal-access-status", false),
             Switch::Reader => (APPS, "screen-reader-enabled", false),
             Switch::Magnifier => (APPS, "screen-magnifier-enabled", false),
+            Switch::MouseZoom => (magnifier::FILE, "enable_mouse_zoom_shortcuts", false),
+            Switch::Invert => (FILTER, "color-inversion", false),
             Switch::Contrast => (IFACE, "high-contrast", false),
             Switch::Motion => (INTERFACE, "enable-animations", true),
             Switch::Shapes => (IFACE, "show-status-shapes", false),
+            Switch::Mono => (AUDIO, "mono", false),
             Switch::Keyboard => (APPS, "screen-keyboard-enabled", false),
             Switch::Sticky => (KEYBOARD, "stickykeys-enable", false),
             Switch::Slow => (KEYBOARD, "slowkeys-enable", false),
@@ -82,11 +104,20 @@ impl Switch {
                 tr("Magnifier"),
                 tr("Zoom in and out with Super+= and Super+-"),
             ),
+            Switch::MouseZoom => (
+                tr("Zoom with the mouse"),
+                tr("Super and the scroll wheel zoom in and out"),
+            ),
+            Switch::Invert => (tr("Invert colours"), String::new()),
             Switch::Contrast => (tr("High contrast"), String::new()),
             Switch::Motion => (tr("Reduce motion"), tr("Nothing moves, blinks or slides")),
             Switch::Shapes => (
                 tr("Status shapes"),
                 tr("Show a state with a shape as well as a colour"),
+            ),
+            Switch::Mono => (
+                tr("Mono audio"),
+                tr("Play the same sound on the left and on the right"),
             ),
             Switch::Keyboard => (
                 tr("On-screen keyboard"),
@@ -113,6 +144,11 @@ enum Control {
     CursorSize,
     /// The slider of a delay, by its key in `org.gnome.desktop.a11y.keyboard`.
     Delay(&'static str),
+    /// The magnifier's zoom step, in `accessibility.toml`.
+    Increment,
+    /// How the magnified view follows the pointer, in `accessibility.toml`.
+    Moves,
+    Filter,
 }
 
 impl Bind for Control {
@@ -169,6 +205,9 @@ impl Accessibility {
 
     fn write_switch(&self, switch: Switch, on: bool) -> Result<(), String> {
         let (schema, key, inverted) = switch.key();
+        if switch == Switch::MouseZoom {
+            return write_magnifier(|magnifier| magnifier.mouse_shortcuts = on);
+        }
         if switch == Switch::Contrast {
             return appearance::apply(|choice| choice.high_contrast = on, theme::write)
                 .map_err(|error| error.to_string());
@@ -188,13 +227,75 @@ impl Accessibility {
         let Some(value) = self.get::<bool>(schema, key) else {
             return;
         };
+        self.switch_at(ui, parent, switch, value != inverted);
+    }
+
+    /// Adds the switch, on or off.
+    fn switch_at(&mut self, ui: &mut Ui, parent: WidgetId, switch: Switch, on: bool) {
         let (title, note) = switch.texts();
         let row = RowSpec {
             control: Control::Switch(switch),
             title: &title,
             note,
         };
-        self.bound.switch(ui, parent, row, value != inverted);
+        self.bound.switch(ui, parent, row, on);
+    }
+
+    /// The magnifier's behaviour from `accessibility.toml`: its zoom step, how the view follows
+    /// the pointer, and the mouse's zoom. A file that cannot be read shows no row.
+    fn magnifier(&mut self, ctx: &Ctx, ui: &mut Ui, parent: WidgetId) {
+        let stored = match magnifier::read() {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(%error, "the magnifier's rows are not shown");
+                return;
+            }
+        };
+        let max = *magnifier::INCREMENT.end();
+        let note = tr("How much each step zooms in, in percent");
+        let added = row::slider(
+            ui,
+            parent,
+            ctx.look,
+            &tr("Zoom step"),
+            Some(&note),
+            INCREMENT_STEP,
+            f64::from(max),
+            INCREMENT_STEP,
+            shown_increment(stored.increment),
+        );
+        if let Some(id) = added {
+            self.bound.push(id, Control::Increment);
+        }
+        let items: Vec<String> = Movement::all().into_iter().map(movement_label).collect();
+        let items: Vec<&str> = items.iter().map(String::as_str).collect();
+        let at = Movement::all()
+            .iter()
+            .position(|each| *each == stored.movement)
+            .unwrap_or(0);
+        let row = RowSpec {
+            control: Control::Moves,
+            title: &tr("Magnified view"),
+            note: String::new(),
+        };
+        self.bound.drop_down(ui, parent, ctx.look, row, &items, at);
+        self.switch_at(ui, parent, Switch::MouseZoom, stored.mouse_shortcuts);
+    }
+
+    /// The colour filter's drop-down, when its key is installed.
+    fn filter(&mut self, ctx: &Ctx, ui: &mut Ui, parent: WidgetId) {
+        let Some(stored) = self.get::<String>(FILTER, "color-filter") else {
+            return;
+        };
+        let items: Vec<String> = FILTERS.into_iter().map(filter_label).collect();
+        let items: Vec<&str> = items.iter().map(String::as_str).collect();
+        let at = FILTERS.iter().position(|nick| *nick == stored).unwrap_or(0);
+        let row = RowSpec {
+            control: Control::Filter,
+            title: &tr("Colour filter"),
+            note: String::new(),
+        };
+        self.bound.drop_down(ui, parent, ctx.look, row, &items, at);
     }
 
     /// Adds the slider of a delay, when its key is installed: the stored value held to AX11's
@@ -253,6 +354,9 @@ impl Page for Accessibility {
         let seeing = Self::group(ctx, ui, body, &tr("Seeing"));
         self.switch(ui, seeing, Switch::Reader);
         self.switch(ui, seeing, Switch::Magnifier);
+        self.magnifier(ctx, ui, seeing);
+        self.switch(ui, seeing, Switch::Invert);
+        self.filter(ctx, ui, seeing);
         self.switch(ui, seeing, Switch::Contrast);
         if let Some(scale) = self.get::<f64>(INTERFACE, "text-scaling-factor") {
             let items = [tr("Default"), tr("Large"), tr("Larger")];
@@ -285,6 +389,13 @@ impl Page for Accessibility {
         }
         self.switch(ui, seeing, Switch::Motion);
         self.switch(ui, seeing, Switch::Shapes);
+
+        // The group's one row: without its schema there is no heading either.
+        let (audio, mono, _) = Switch::Mono.key();
+        if let Some(on) = self.get::<bool>(audio, mono) {
+            let hearing = Self::group(ctx, ui, body, &tr("Hearing"));
+            self.switch_at(ui, hearing, Switch::Mono, on);
+        }
 
         let typing = Self::group(ctx, ui, body, &tr("Typing"));
         self.switch(ui, typing, Switch::Keyboard);
@@ -333,12 +444,71 @@ impl Page for Accessibility {
                 Some(value) => self.set(KEYBOARD, key, delay_ms(value)),
                 None => Ok(()),
             },
+            Control::Increment => match ui.value(id) {
+                Some(value) => write_magnifier(|magnifier| magnifier.increment = increment(value)),
+                None => Ok(()),
+            },
+            Control::Moves => match ui
+                .chosen(id)
+                .and_then(|at| Movement::all().get(at).copied())
+            {
+                Some(movement) => write_magnifier(|magnifier| magnifier.movement = movement),
+                None => Ok(()),
+            },
+            Control::Filter => match ui.chosen(id).and_then(|at| FILTERS.get(at)) {
+                Some(nick) => self.set(FILTER, "color-filter", (*nick).to_owned()),
+                None => Ok(()),
+            },
         };
         if let Err(error) = written {
             tracing::error!(%error, "cannot write an accessibility preference");
             // Drawn again from the store, so the control shows what holds.
             ctx.dirty.notify();
         }
+    }
+}
+
+/// Reads `accessibility.toml`, changes one of its values and writes it back through its writer.
+fn write_magnifier(change: impl FnOnce(&mut Magnifier)) -> Result<(), String> {
+    let mut stored = magnifier::read().map_err(|error| error.to_string())?;
+    change(&mut stored);
+    magnifier::write(&stored).map_err(|error| error.to_string())
+}
+
+/// The slider's value for a stored zoom step: 0, which athanor-sulphur replaces with the default
+/// step (`magnifier_settings::State::load_zoom`), as that step, and any other held to the
+/// slider's range. Showing writes nothing: the file keeps its value until the slider moves.
+fn shown_increment(stored: u32) -> f64 {
+    let effective = match stored {
+        0 => Magnifier::default().increment,
+        other => other,
+    };
+    f64::from(effective.min(*magnifier::INCREMENT.end())).max(INCREMENT_STEP)
+}
+
+/// A slider's value as a zoom step, whole percent held to the writer's bound.
+fn increment(value: f64) -> u32 {
+    let (min, max) = (*magnifier::INCREMENT.start(), *magnifier::INCREMENT.end());
+    // `max` and `min` take the bound over a NaN, which `clamp` would keep and the cast make 0,
+    // below the bound; in range after them, so the cast neither wraps nor saturates.
+    value.round().max(f64::from(min)).min(f64::from(max)) as u32
+}
+
+fn movement_label(movement: Movement) -> String {
+    match movement {
+        Movement::OnEdge => tr("Moves when the pointer reaches its edge"),
+        Movement::Centered => tr("Keeps the pointer in the middle"),
+        Movement::Continuously => tr("Moves with the pointer"),
+    }
+}
+
+fn filter_label(nick: &str) -> String {
+    match nick {
+        "greyscale" => tr("Greyscale"),
+        "protanopia" => tr("Red-green (protanopia)"),
+        "deuteranopia" => tr("Green-red (deuteranopia)"),
+        "tritanopia" => tr("Blue-yellow (tritanopia)"),
+        _ => tr("No colour filter"),
     }
 }
 
@@ -385,14 +555,47 @@ mod tests {
     }
 
     #[test]
+    fn a_zoom_step_is_held_to_the_writers_bound() {
+        assert_eq!(increment(-5.0), 1);
+        assert_eq!(increment(52.4), 52);
+        assert_eq!(increment(900.0), 400);
+        assert_eq!(increment(f64::NAN), 1);
+    }
+
+    #[test]
+    fn a_stored_zoom_step_is_shown_as_the_compositor_applies_it() {
+        assert_eq!(
+            shown_increment(0),
+            50.0,
+            "0 is the compositor's default step"
+        );
+        assert_eq!(
+            shown_increment(3),
+            INCREMENT_STEP,
+            "under the slider's least value"
+        );
+        assert_eq!(shown_increment(75), 75.0);
+        assert_eq!(shown_increment(900), 400.0, "the slider's greatest value");
+    }
+
+    #[test]
     fn every_switch_writes_a_key_of_the_table() {
+        let (_, key, _) = Switch::MouseZoom.key();
+        assert_eq!(
+            key, "enable_mouse_zoom_shortcuts",
+            "the store's, not the table's"
+        );
+        assert!(!Switch::MouseZoom.texts().0.is_empty());
+        assert!(handle::<String>(PAGE, FILTER, "color-filter").is_some());
         for switch in [
             Switch::Menu,
             Switch::Reader,
             Switch::Magnifier,
+            Switch::Invert,
             Switch::Contrast,
             Switch::Motion,
             Switch::Shapes,
+            Switch::Mono,
             Switch::Keyboard,
             Switch::Sticky,
             Switch::Slow,

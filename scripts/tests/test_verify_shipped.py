@@ -13,7 +13,7 @@ spec.loader.exec_module(verify)
 
 OVERLAY = "/usr/share/athanor/cosmic-defaults"
 ENV_FILE = "forge/specs/athanor-calmo/SOURCES/usr/lib/environment.d/60-athanor-cosmic-defaults.conf"
-SESSION = "forge/specs/athanor-system-config/SOURCES/usr/bin/athanor-session"
+SESSION = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
 SPEC = "forge/specs/athanor-calmo/athanor-calmo.spec"
 KEY = "system/athanor-style/calmo/generated/cosmic/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
 
@@ -53,11 +53,11 @@ class CosmicDefaultsTest(unittest.TestCase):
             self.assertEqual(len(problems), 1)
             self.assertIn("environment.d", problems[0])
 
-    def test_the_compositor_needs_the_export_too(self):
+    def test_the_session_s_script_needs_the_export_too(self):
         with tempfile.TemporaryDirectory() as tmp:
-            problems = verify.cosmic_defaults_problems(self.tree(tmp, **{SESSION: "exec cosmic-comp\n"}))
+            problems = verify.cosmic_defaults_problems(self.tree(tmp, **{SESSION: "set -eu\n"}))
             self.assertEqual(len(problems), 1)
-            self.assertIn("athanor-session", problems[0])
+            self.assertIn("athanor-sulphur-session", problems[0])
 
     def test_the_spec_must_ship_the_overlay_and_the_environment_file(self):
         with tempfile.TemporaryDirectory() as tmp:

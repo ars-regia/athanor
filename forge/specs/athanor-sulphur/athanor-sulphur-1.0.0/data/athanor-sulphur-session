@@ -1,14 +1,15 @@
 #!/usr/bin/bash
-# athanor-sulphur-session - the session on Athanor's own compositor, the greeter's default
-# "Athanor" (doc_session.md, SN14 and SN15), started by greetd as the user.
+# athanor-sulphur-session - the session on Athanor's own compositor, the only one the greeter
+# starts (doc_session.md, SN14 and SN15), run by greetd as the user.
 #
 # The compositor is a user unit, athanor-sulphur.service, which starts the desktop
 # through athanor-session.target once it is ready. This script waits on that unit: the
 # session ends when the compositor ends, whatever the cause, and every way out of the script
-# stops what it started and leaves the user manager clean. The sign-in passes to cosmic-comp's
-# session, athanor-session, in two cases: a command that prepares the session fails (steps 3
-# to 5), or the session fails before athanor-session.target has become active (step 7). Each is logged at warning under this
-# script's name. A compositor that ends after the session started ends the session.
+# stops what it started and leaves the user manager clean. The sign-in passes to the recovery
+# console (SN17) in two cases: a command that prepares the session fails (steps 3 to 5), or the
+# session fails before athanor-session.target has become active (step 7). Each is logged at
+# warning under this script's name. A compositor that ends after the session started ends the
+# session.
 set -eu
 
 # Output to the journal under this script's name. systemd-cat execs the script again with
@@ -18,8 +19,7 @@ if [ -z "${ATHANOR_COMPOSITOR_SESSION_JOURNAL:-}" ]; then
 fi
 unset ATHANOR_COMPOSITOR_SESSION_JOURNAL
 
-# The reader of SN2's import list, which athanor-desktop sources too, and the user's
-# language, region and cursor, which athanor-session exports too (step 4).
+# The reader of SN2's import list, and the user's language, region and cursor (step 4).
 # shellcheck source=SCRIPTDIR/../../../athanor-system-config/SOURCES/usr/libexec/athanor/session-import-names
 . /usr/libexec/athanor/session-import-names
 # shellcheck source=SCRIPTDIR/../../../athanor-system-config/SOURCES/usr/libexec/athanor/session-environment
@@ -38,10 +38,10 @@ log() {
     fi
 }
 
-# Signs in to cosmic-comp's session instead, inside the same greetd session (SN14).
+# Runs the recovery console instead, inside the same greetd session (SN17).
 hand_off_now() {
-    log warning "$1; starting cosmic-comp's session"
-    exec /usr/bin/athanor-session
+    log warning "$1; starting the recovery console"
+    exec /usr/libexec/athanor-recovery/session-console "$1"
 }
 
 # 1. What a previous session left: units still active, graphical-session.target among them
@@ -51,13 +51,12 @@ systemctl --user stop graphical-session.target athanor-sulphur.service
 systemctl --user reset-failed
 rm -f "$MARKER"
 
-# SN2's import list, the one file athanor-desktop reads too, read with
-# step 1, after its cleanup and before the exit handler that needs it. The compositor sets
+# SN2's import list, read with step 1, after its cleanup and before the exit handler that
+# needs it. The compositor sets
 # WAYLAND_DISPLAY and DISPLAY, so the script imports the rest (step 5), and its end removes
 # the names that describe the display, as the gate does (SN2, step 3). A list the reader
 # refuses fails as step 1 does, with nothing of this session started, and greetd
-# returns to the greeter: athanor-desktop refuses the same list, so a hand-off could not
-# start either.
+# returns to the greeter.
 if ! names=$(session_import_names /usr/share/athanor-system-config/session-import); then
     log err "the import list cannot be used; no session starts"
     exit 1
@@ -107,7 +106,7 @@ trap end_session EXIT
 trap 'exit 129' HUP
 trap 'exit 143' TERM
 
-# Ends what was started and signs in to cosmic-comp's session (steps 3 to 5 and 7). exec
+# Ends what was started and hands the sign-in off, as hand_off_now says (steps 3 to 5 and 7). exec
 # runs no EXIT trap, and a signal left ignored would stay ignored across it.
 hand_off() {
     end_session
@@ -115,7 +114,7 @@ hand_off() {
     hand_off_now "$1"
 }
 
-# 4. What athanor-session exports (SN2), which cosmic-comp's session keeps after a hand-off.
+# 4. The session's environment (SN2), which the recovery console keeps after a hand-off.
 export XDG_CURRENT_DESKTOP=Athanor:COSMIC
 export XDG_SESSION_TYPE=wayland
 export GTK_IM_MODULE=simple
@@ -125,7 +124,7 @@ export XDG_DATA_DIRS="/usr/share/athanor/cosmic-defaults:${XDG_DATA_DIRS:-/usr/l
 # hands off.
 export_user_environment
 # localsearch's unit starts only with XDG_SESSION_CLASS=user, and greetd hands the session
-# no class: read it from logind, as athanor-desktop does.
+# no class: read it from logind.
 if [ -z "${XDG_SESSION_ID:-}" ] ||
     ! class=$(loginctl show-session "$XDG_SESSION_ID" --property=Class --value); then
     hand_off "the session class cannot be read from logind (XDG_SESSION_ID=${XDG_SESSION_ID:-})"

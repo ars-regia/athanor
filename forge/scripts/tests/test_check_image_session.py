@@ -27,8 +27,6 @@ COMPOSITOR_SESSION_SOURCE = (
     SOURCES
     / "athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session"
 )
-LAUNCHER_SOURCE = SOURCES / "athanor-system-config/SOURCES/usr/bin/athanor-desktop"
-SESSION_SOURCE = SOURCES / "athanor-system-config/SOURCES/usr/bin/athanor-session"
 LOCK_SOURCES = SOURCES / "athanor-lock/athanor-lock-1.0.0/data"
 UNLOCKD_SOURCES = SOURCES / "athanor-unlockd/SOURCES/usr/lib"
 ALLOW_LIST_SOURCE = (
@@ -79,7 +77,20 @@ HELPER_LIB_DROPINS = "usr/lib/systemd/system/polkit-agent-helper@.service.d"
 HELPER_ETC_DROPINS = "etc/systemd/system/polkit-agent-helper@.service.d"
 HELPER_RUN_DROPINS = "run/systemd/system/polkit-agent-helper@.service.d"
 READ_ONLY_TALLY = "leaves /run/faillock read-only"
-SETTINGS_DAEMON_UNIT = "usr/lib/systemd/user/cosmic-settings-daemon.service"
+# A user unit that needs its runtime directory written, as cosmic-settings-daemon's did until
+# SD22 step 8: no shipped user unit needs it now, and `user_problems` checks the probe so that
+# writable_problems' user side stays tested.
+PROBE = "probe.service"
+PROBE_UNIT = "usr/lib/systemd/user/probe.service"
+PROBE_TEXT = (
+    "[Service]\nExecStart=/usr/bin/probe\nProtectSystem=strict\nProtectHome=read-only\n"
+    "ReadWritePaths=%t\n"
+)
+RETIRED_UNIT = "usr/lib/systemd/user/cosmic-settings-daemon.service"
+AUDIO_SCHEMA = "usr/share/glib-2.0/schemas/org.athanor.desktop.audio.gschema.xml"
+AUDIO_SCHEMA_SOURCE = (
+    SOURCES / "athanor-sessiond/athanor-sessiond-1.0.0/data/org.athanor.desktop.audio.gschema.xml"
+)
 # The user unit directories, the lowest priority first (systemd.unit(5)).
 USER_DIRS = (
     "usr/lib/systemd/user",
@@ -90,7 +101,7 @@ USER_DIRS = (
     "etc/systemd/user",
     "etc/xdg/systemd/user",
 )
-SETTINGS_DAEMON_ETC_DROPINS = "etc/systemd/user/cosmic-settings-daemon.service.d"
+PROBE_ETC_DROPINS = "etc/systemd/user/probe.service.d"
 READ_ONLY_RUNTIME = "leaves /run/user/UID read-only"
 PORTALS_CONF = "usr/share/xdg-desktop-portal/athanor-portals.conf"
 PORTALS = "usr/share/xdg-desktop-portal/portals"
@@ -135,10 +146,9 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-polkit-agent",
             "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
+            "usr/libexec/athanor-recovery/session-console",
         ):
             self.write(b, "")
-        self.write(LAUNCHER, LAUNCHER_SOURCE.read_text())
-        self.write(SESSION, SESSION_SOURCE.read_text())
         self.write(COMPOSITOR_SESSION, COMPOSITOR_SESSION_SOURCE.read_text())
         # The switched image (LP18 step 3): the lock's unit enabled by its user preset, the
         # helper's socket by its system preset, the PAM stacks and the allow-list.
@@ -172,10 +182,8 @@ class ImageSession(unittest.TestCase):
         self.write(ORCA_UNIT, ORCA_UNIT_TEXT)
         self.write(ORCA_DROPIN, (A11Y_SOURCES / "orca.service.d/athanor.conf").read_text())
         self.write(SCREENSAVER, (IDLE_SOURCES / "org.freedesktop.ScreenSaver.service").read_text())
-        self.write(
-            SETTINGS_DAEMON_UNIT,
-            (USER_UNIT_SOURCES / "cosmic-settings-daemon.service").read_text(),
-        )
+        self.write(PROBE_UNIT, PROBE_TEXT)
+        self.write(AUDIO_SCHEMA, AUDIO_SCHEMA_SOURCE.read_text())
         self.write(PORTALS_CONF, (PORTAL_SOURCES / "athanor-portals.conf").read_text())
         self.write(
             f"{PORTALS}/athanor.portal", (PORTAL_SOURCES / "athanor.portal").read_text()
@@ -218,13 +226,25 @@ class ImageSession(unittest.TestCase):
         self.assertIn(old, text)
         path.write_text(text.replace(old, new))
 
+    def problems(self):
+        """The image's problems, and the probe's (PROBE)."""
+        return mod.problems(root=self.root) + mod.writable_problems(
+            self.root,
+            mod.USER_UNITS,
+            PROBE,
+            mod.USER_RUNTIME_DIR,
+            mod.USER_RUNTIME_DIR,
+            "the probe has no runtime directory",
+            "the probe cannot write its runtime directory",
+        )
+
     def assertProblem(self, words):
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertEqual(len(found), 1, found)
         self.assertIn(words, found[0])
 
     def test_the_repository_sources_pass(self):
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_each_missing_binary_fails(self):
         for binary in (
@@ -234,6 +254,7 @@ class ImageSession(unittest.TestCase):
             "usr/bin/athanor-polkit-agent",
             "usr/bin/athanor-osd",
             "usr/bin/athanor-a11y",
+            "usr/libexec/athanor-recovery/session-console",
         ):
             with self.subTest(binary=binary):
                 (self.root / binary).unlink()
@@ -248,7 +269,7 @@ class ImageSession(unittest.TestCase):
 
     def test_a_setting_outside_the_service_section_is_ignored(self):
         self.write(f"{AGENT_ETC_DROPINS}/50-x.conf", "[Unit]\nNoNewPrivileges=no\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_an_osd_the_session_does_not_want_fails(self):
         (self.root / IDLE_WANTS / "athanor-osd.service").unlink()
@@ -331,7 +352,7 @@ class ImageSession(unittest.TestCase):
     def test_a_drop_in_for_every_service_without_the_environment_passes(self):
         """systemd's own service.d/10-timeout-abort.conf sets no environment."""
         self.write("usr/lib/systemd/user/service.d/10-timeout-abort.conf", "[Service]\nTimeoutStopFailureMode=abort\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_drop_in_that_replaces_the_lock_fails(self):
         self.write(
@@ -356,7 +377,7 @@ class ImageSession(unittest.TestCase):
 
     def test_a_compositor_without_its_allow_list_fails(self):
         (self.root / ALLOW_LIST).unlink()
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write("usr/bin/athanor-sulphur", "")
         self.assertProblem("privileged-clients is missing")
 
@@ -365,12 +386,23 @@ class ImageSession(unittest.TestCase):
         self.assertProblem("/usr/libexec/athanor/session-components is back")
 
     def test_a_session_script_that_names_the_old_supervisor_fails(self):
-        for script in (LAUNCHER, SESSION, COMPOSITOR_SESSION):
+        text = (self.root / COMPOSITOR_SESSION).read_text()
+        self.write(COMPOSITOR_SESSION, text + ". /usr/libexec/athanor/session-components\n")
+        self.assertProblem(f"/{COMPOSITOR_SESSION} names")
+
+    def test_the_retired_session_of_cosmic_comp_fails(self):
+        for script in (LAUNCHER, SESSION):
             with self.subTest(script=script):
-                text = (self.root / script).read_text()
-                self.write(script, text + ". /usr/libexec/athanor/session-components\n")
-                self.assertProblem(f"/{script} names")
-                self.write(script, text)
+                self.write(script, "#!/bin/sh\n")
+                self.assertProblem(f"/{script} is back")
+                (self.root / script).unlink()
+                (self.root / script).symlink_to("/nowhere")
+                self.assertProblem(f"/{script} is back")
+                (self.root / script).unlink()
+
+    def test_an_image_without_the_greeter_s_session_fails(self):
+        (self.root / COMPOSITOR_SESSION).unlink()
+        self.assertProblem(f"/{COMPOSITOR_SESSION} is missing")
 
     def test_an_idle_daemon_the_session_does_not_want_fails(self):
         (self.root / IDLE_WANTS / "athanor-idle.service").unlink()
@@ -392,7 +424,7 @@ class ImageSession(unittest.TestCase):
         link = self.root / IDLE_WANTS / "athanor-idle.service"
         link.unlink()
         link.symlink_to("/usr/lib/systemd/user/athanor-idle.service")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_spaced_second_screensaver_activation_fails(self):
         self.write("usr/local/share/dbus-1/services/org.example.Idle.service",
@@ -401,13 +433,13 @@ class ImageSession(unittest.TestCase):
 
     def test_a_missing_idle_unit_fails(self):
         (self.root / IDLE_UNIT).unlink()
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertTrue(any("athanor-idle.service is missing" in p for p in found), found)
 
     def test_a_masked_idle_daemon_fails(self):
         (self.root / "etc/systemd/user").mkdir(parents=True, exist_ok=True)
         (self.root / "etc/systemd/user/athanor-idle.service").symlink_to("/dev/null")
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertTrue(any("masks or replaces the idle daemon's unit" in p for p in found), found)
 
     def test_a_drop_in_that_replaces_the_idle_daemon_fails(self):
@@ -424,7 +456,7 @@ class ImageSession(unittest.TestCase):
 
     def test_a_missing_screen_reader_watcher_unit_fails(self):
         (self.root / A11Y_UNIT).unlink()
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertTrue(any("athanor-a11y.service is missing" in p for p in found), found)
 
     def test_a_drop_in_that_lifts_the_watchers_no_new_privileges_fails(self):
@@ -433,7 +465,7 @@ class ImageSession(unittest.TestCase):
 
     def test_a_missing_orca_drop_in_fails(self):
         (self.root / ORCA_DROPIN).unlink()
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertTrue(any(f"/{ORCA_DROPIN} is missing" in p for p in found), found)
 
     def test_a_drop_in_that_replaces_orca_fails(self):
@@ -457,11 +489,11 @@ class ImageSession(unittest.TestCase):
     def test_an_unrelated_malformed_activation_file_passes(self):
         (self.root / DBUS_SERVICES).mkdir(parents=True, exist_ok=True)
         (self.root / DBUS_SERVICES / "org.example.Broken.service").write_bytes(b"[D-BUS Service\nName=\xff\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_dangling_activation_link_passes(self):
         (self.root / DBUS_SERVICES / "org.example.Gone.service").symlink_to("/nonexistent")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_missing_screensaver_activation_fails(self):
         (self.root / SCREENSAVER).unlink()
@@ -488,12 +520,12 @@ class ImageSession(unittest.TestCase):
         self.write(
             f"{AGENT_ETC_DROPINS}/20-y.conf", "[Service]\nNoNewPrivileges=true\n"
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_an_etc_drop_in_replaces_the_usr_lib_one_of_the_same_name(self):
         self.write(f"{AGENT_LIB_DROPINS}/50-x.conf", "[Service]\nNoNewPrivileges=no\n")
         self.write(f"{AGENT_ETC_DROPINS}/50-x.conf", "[Service]\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_an_etc_drop_in_wins_over_the_usr_lib_one_of_the_same_name(self):
         self.write(
@@ -509,7 +541,7 @@ class ImageSession(unittest.TestCase):
         self.write(
             f"{AGENT_ETC_DROPINS}/60-y", "[Service]\nExecStart=\nExecStart=/bin/true\n"
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_drop_in_that_overrides_the_agent_exec_start_fails(self):
         self.write(
@@ -575,7 +607,7 @@ class ImageSession(unittest.TestCase):
                     f"{HELPER_LIB_DROPINS}/50-athanor-faillock.conf",
                     f"[Service]\nReadWritePaths={entry}\n",
                 )
-                self.assertEqual(mod.problems(self.root), [])
+                self.assertEqual(self.problems(), [])
 
     def test_a_sibling_path_does_not_cover_the_tally(self):
         self.write(
@@ -587,7 +619,7 @@ class ImageSession(unittest.TestCase):
     def test_a_helper_without_protect_system_strict_needs_no_drop_in(self):
         (self.root / HELPER_LIB_DROPINS / "50-athanor-faillock.conf").unlink()
         self.edit(HELPER_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def faillock_dropin(self, text):
         self.write(f"{HELPER_LIB_DROPINS}/50-athanor-faillock.conf", text)
@@ -599,7 +631,7 @@ class ImageSession(unittest.TestCase):
     def test_a_later_protect_system_decides(self):
         (self.root / HELPER_LIB_DROPINS / "50-athanor-faillock.conf").unlink()
         self.write(f"{HELPER_ETC_DROPINS}/90-x.conf", "[Service]\nProtectSystem=full\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.edit(HELPER_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
         self.write(
             f"{HELPER_ETC_DROPINS}/90-x.conf", "[Service]\nProtectSystem=strict\n"
@@ -610,7 +642,7 @@ class ImageSession(unittest.TestCase):
         self.write(
             f"{HELPER_ETC_DROPINS}/90-x.conf", "[Service]\nReadWritePaths=/var/tmp\n"
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_read_only_or_inaccessible_tally_fails(self):
         for key in ("ReadOnlyPaths", "InaccessiblePaths"):
@@ -623,7 +655,7 @@ class ImageSession(unittest.TestCase):
 
     def test_a_deeper_read_write_path_wins_over_a_read_only_parent(self):
         self.write(f"{HELPER_ETC_DROPINS}/90-x.conf", "[Service]\nReadOnlyPaths=/run\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_deeper_read_only_path_wins_over_a_writable_parent(self):
         self.faillock_dropin(
@@ -635,11 +667,11 @@ class ImageSession(unittest.TestCase):
         for entry in ("//run//faillock", "/run/faillock//", "+/run/faillock"):
             with self.subTest(entry=entry):
                 self.faillock_dropin(f"[Service]\nReadWritePaths={entry}\n")
-                self.assertEqual(mod.problems(self.root), [])
+                self.assertEqual(self.problems(), [])
 
     def test_the_runtime_directory_specifier_expands_to_run(self):
         self.faillock_dropin("[Service]\nReadWritePaths=%t/faillock\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_another_specifier_fails_as_unsupported(self):
         self.faillock_dropin("[Service]\nReadWritePaths=%S/faillock\n")
@@ -660,14 +692,14 @@ class ImageSession(unittest.TestCase):
             HELPER_UNIT_TEXT.replace("strict", "full"),
         )
         (self.root / HELPER_LIB_DROPINS / "50-athanor-faillock.conf").unlink()
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_an_etc_helper_unit_replaces_the_run_one(self):
         (self.root / HELPER_LIB_DROPINS / "50-athanor-faillock.conf").unlink()
         relaxed = HELPER_UNIT_TEXT.replace("strict", "full")
         self.write("run/systemd/system/polkit-agent-helper@.service", HELPER_UNIT_TEXT)
         self.write("etc/systemd/system/polkit-agent-helper@.service", relaxed)
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write("run/systemd/system/polkit-agent-helper@.service", relaxed)
         self.write("etc/systemd/system/polkit-agent-helper@.service", HELPER_UNIT_TEXT)
         self.assertProblem(READ_ONLY_TALLY)
@@ -685,7 +717,7 @@ class ImageSession(unittest.TestCase):
             "[Service]\nReadOnlyPaths=/run/faillock\n",
         )
         self.write(f"{HELPER_ETC_DROPINS}/90-x.conf", "[Service]\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write(f"{HELPER_RUN_DROPINS}/90-x.conf", "[Service]\n")
         self.write(
             f"{HELPER_ETC_DROPINS}/90-x.conf",
@@ -711,61 +743,147 @@ class ImageSession(unittest.TestCase):
 
     def test_an_indented_drop_in_counts(self):
         self.faillock_dropin("  [Service]\n  ReadWritePaths=/run/faillock\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_the_root_covers_at_depth_zero(self):
         self.faillock_dropin("[Service]\nReadWritePaths=/\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.faillock_dropin("[Service]\nReadWritePaths=/\nReadOnlyPaths=/run\n")
         self.assertProblem(READ_ONLY_TALLY)
         self.faillock_dropin("[Service]\nReadWritePaths=/run\nReadOnlyPaths=/\n")
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_the_deepest_of_several_entries_counts(self):
         self.faillock_dropin(
             "[Service]\nReadWritePaths=/run /run/faillock\nReadOnlyPaths=/run\n"
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.faillock_dropin(
             "[Service]\nReadWritePaths=/run/faillock\nReadOnlyPaths=/run /run/faillock\n"
         )
         self.assertProblem(READ_ONLY_TALLY)
 
-    def test_a_settings_daemon_without_its_runtime_directory_fails(self):
-        self.edit(SETTINGS_DAEMON_UNIT, "ReadWritePaths=%t\n", "")
+    def test_the_settings_daemon_is_absent(self):
+        self.write(RETIRED_UNIT, "[Service]\nExecStart=/usr/bin/cosmic-settings-daemon\n")
+        self.assertProblem("cosmic-settings-daemon was retired")
+        (self.root / RETIRED_UNIT).unlink()
+        (self.root / "etc/systemd/user").mkdir(parents=True, exist_ok=True)
+        (self.root / "etc/systemd/user/cosmic-settings-daemon.service").symlink_to("/dev/null")
+        self.assertEqual(self.problems(), [], "a mask starts nothing")
+
+    def test_a_want_of_the_settings_daemon_fails(self):
+        self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service cosmic-settings-daemon.service\n")
+        self.assertProblem("has Wants=cosmic-settings-daemon.service")
+
+    def test_a_requirement_in_a_drop_in_fails(self):
+        self.write("etc/systemd/user/extra.target.d/x.conf", "[Unit]\nRequires=cosmic-settings-daemon.service\n")
+        self.assertProblem("has Requires=cosmic-settings-daemon.service")
+
+    def test_a_wants_link_to_the_settings_daemon_fails(self):
+        d = self.root / "etc/systemd/user/graphical-session.target.wants"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "cosmic-settings-daemon.service").symlink_to("/usr/lib/systemd/user/cosmic-settings-daemon.service")
+        self.assertProblem("pulls in cosmic-settings-daemon.service")
+
+    def test_a_bus_activation_of_the_settings_daemon_fails(self):
+        rel = "usr/share/dbus-1/services/com.system76.CosmicSettingsDaemon.service"
+        self.write(rel, "[D-BUS Service]\nName=com.system76.CosmicSettingsDaemon\nExec=/usr/bin/cosmic-settings-daemon\n")
+        self.assertProblem("activates cosmic-settings-daemon on the bus")
+        self.write(rel, "[D-BUS Service]\nName=x\nExec=/bin/false\nSystemdService=cosmic-settings-daemon.service\n")
+        self.assertProblem("activates cosmic-settings-daemon on the bus")
+        self.write(rel, "[D-BUS Service]\nName=x\nExec=/usr/bin/cosmic-settings-daemon-helper\n")
+        self.assertEqual(self.problems(), [], "another program")
+
+    def test_an_autostart_entry_of_the_settings_daemon_fails(self):
+        rel = "etc/xdg/autostart/cosmic-settings-daemon.desktop"
+        self.write(rel, "[Desktop Entry]\nType=Application\nExec=env A=1 cosmic-settings-daemon\n")
+        self.assertProblem("starts cosmic-settings-daemon at login")
+        self.write(rel, "[Desktop Entry]\nType=Application\n# Exec=cosmic-settings-daemon\nExec=true\n")
+        self.assertEqual(self.problems(), [], "a comment starts nothing")
+
+    def test_an_upholds_link_to_the_settings_daemon_fails(self):
+        d = self.root / "usr/lib/systemd/user/graphical-session.target.upholds"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "cosmic-settings-daemon.service").symlink_to("../cosmic-settings-daemon.service")
+        self.assertProblem("pulls in cosmic-settings-daemon.service")
+
+    def test_a_want_continued_onto_the_next_line_fails(self):
+        self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service \\\n  cosmic-settings-daemon.service\n")
+        self.assertProblem("has Wants=cosmic-settings-daemon.service")
+
+    def test_a_comment_inside_a_continuation_is_skipped_and_the_line_joins_what_follows(self):
+        # systemd.syntax(7): systemd reads this as Wants=a.service cosmic-settings-daemon.service.
+        self.write("usr/lib/systemd/user/extra.target", "[Unit]\nWants=a.service \\\n# note\n  cosmic-settings-daemon.service\n")
+        self.assertProblem("has Wants=cosmic-settings-daemon.service")
+
+    def test_a_dangling_link_in_a_starting_directory_passes(self):
+        d = self.root / "usr/lib/systemd/user/default.target.wants"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "gone.service").symlink_to("/usr/lib/systemd/user/gone.service")
+        self.assertEqual(self.problems(), [], "a dangling link starts nothing")
+
+    def test_another_unit_that_runs_the_settings_daemon_fails(self):
+        self.write("usr/lib/systemd/user/settings.service", "[Service]\nExecStart=-/usr/bin/cosmic-settings-daemon\n")
+        self.assertProblem("runs cosmic-settings-daemon in ExecStart=")
+
+    def test_a_quoted_or_shell_wrapped_exec_of_the_settings_daemon_fails(self):
+        bus = "usr/share/dbus-1/services/x.service"
+        self.write(bus, '[D-BUS Service]\nName=x\nExec="/usr/bin/cosmic-settings-daemon"\n')
+        self.assertProblem("activates cosmic-settings-daemon on the bus")
+        (self.root / bus).unlink()
+        desktop = "etc/xdg/autostart/x.desktop"
+        for line in ('Exec=sh -c "sleep 1; exec cosmic-settings-daemon"',
+                     "Exec=/bin/bash -c 'true && /usr/bin/cosmic-settings-daemon --x'"):
+            self.write(desktop, f"[Desktop Entry]\nType=Application\n{line}\n")
+            self.assertProblem("starts cosmic-settings-daemon at login")
+        self.write(desktop, '[Desktop Entry]\nType=Application\nExec=sh -c "echo cosmic-settings-daemon-x"\n')
+        self.assertEqual(self.problems(), [], "another word")
+
+    def test_a_file_that_cannot_be_read_fails_with_its_name(self):
+        for rel in ("usr/share/dbus-1/services/x.service", "etc/xdg/autostart/x.desktop"):
+            (self.root / rel).mkdir(parents=True)
+            self.assertProblem(f"/{rel} cannot be read")
+            (self.root / rel).rmdir()
+
+    def test_the_mono_audio_schema_is_present(self):
+        (self.root / AUDIO_SCHEMA).unlink()
+        self.assertProblem("mono audio has no key")
+
+    def test_a_user_unit_without_its_runtime_directory_fails(self):
+        self.edit(PROBE_UNIT, "ReadWritePaths=%t\n", "")
         self.assertProblem(READ_ONLY_RUNTIME)
 
-    def test_a_settings_daemon_drop_in_that_resets_read_write_paths_fails(self):
+    def test_a_user_unit_drop_in_that_resets_read_write_paths_fails(self):
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf", "[Service]\nReadWritePaths=\n"
+            f"{PROBE_ETC_DROPINS}/90-x.conf", "[Service]\nReadWritePaths=\n"
         )
         self.assertProblem(READ_ONLY_RUNTIME)
 
-    def test_a_settings_daemon_runtime_directory_made_read_only_fails(self):
+    def test_a_user_unit_runtime_directory_made_read_only_fails(self):
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf", "[Service]\nReadOnlyPaths=%t\n"
+            f"{PROBE_ETC_DROPINS}/90-x.conf", "[Service]\nReadOnlyPaths=%t\n"
         )
         self.assertProblem(READ_ONLY_RUNTIME)
 
     def test_t_expands_to_the_user_runtime_directory_below_run(self):
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+            f"{PROBE_ETC_DROPINS}/90-x.conf",
             "[Service]\nReadOnlyPaths=/run\n",
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
-    def test_a_settings_daemon_without_protect_system_strict_passes(self):
-        self.edit(SETTINGS_DAEMON_UNIT, "ReadWritePaths=%t\n", "")
-        self.edit(SETTINGS_DAEMON_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
-        self.edit(SETTINGS_DAEMON_UNIT, "ProtectHome=read-only", "ProtectHome=no")
-        self.assertEqual(mod.problems(self.root), [])
+    def test_a_user_unit_without_protect_system_strict_passes(self):
+        self.edit(PROBE_UNIT, "ReadWritePaths=%t\n", "")
+        self.edit(PROBE_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
+        self.edit(PROBE_UNIT, "ProtectHome=read-only", "ProtectHome=no")
+        self.assertEqual(self.problems(), [])
 
-    def test_a_missing_or_masked_settings_daemon_fails(self):
-        self.write("etc/systemd/user/cosmic-settings-daemon.service", "")
-        self.assertProblem("cosmic-settings-daemon.service is masked")
-        (self.root / "etc/systemd/user/cosmic-settings-daemon.service").unlink()
-        (self.root / SETTINGS_DAEMON_UNIT).unlink()
-        self.assertProblem(f"/{SETTINGS_DAEMON_UNIT} is missing")
+    def test_a_missing_or_masked_user_unit_fails(self):
+        self.write(f"etc/systemd/user/{PROBE}", "")
+        self.assertProblem(f"{PROBE} is masked")
+        (self.root / "etc/systemd/user" / PROBE).unlink()
+        (self.root / PROBE_UNIT).unlink()
+        self.assertProblem(f"/{PROBE_UNIT} is missing")
 
     def test_a_missing_portals_conf_fails(self):
         (self.root / PORTALS_CONF).unlink()
@@ -789,7 +907,7 @@ class ImageSession(unittest.TestCase):
             FILE_CHOOSER_LINE,
             "org.freedesktop.impl.portal.FileChooser=*\n",
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         # athanor.portal sorts before gtk.portal: once it lists FileChooser, `*` is validated
         # against it, and its bus name has no activation file.
         self.write(
@@ -797,7 +915,7 @@ class ImageSession(unittest.TestCase):
             "[portal]\nDBusName=org.absent\n"
             "Interfaces=org.freedesktop.impl.portal.FileChooser;\n",
         )
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertTrue(
             any(
                 f.startswith(
@@ -837,7 +955,7 @@ class ImageSession(unittest.TestCase):
         )
         for rel in ("gtk.portal", "athanor.portal", "gnome-keyring.portal"):
             (self.root / PORTALS / rel).unlink()
-        found = mod.problems(self.root)
+        found = self.problems()
         self.assertIn(
             "org.freedesktop.impl.portal.FileChooser goes to *, and no portal file lists it",
             found,
@@ -875,7 +993,7 @@ class ImageSession(unittest.TestCase):
         self.write(local, none)
         self.assertProblem("FileChooser no backend")
         self.write(defaults, shipped)
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write(defaults, none)
         self.write(local, shipped)
         self.assertProblem("FileChooser no backend")
@@ -903,13 +1021,13 @@ class ImageSession(unittest.TestCase):
         # /etc/xdg beats /etc, and a desktop-specific name beats portals.conf in one directory.
         self.write("etc/xdg-desktop-portal/athanor-portals.conf", none)
         self.write("etc/xdg/xdg-desktop-portal/athanor-portals.conf", shipped)
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write("etc/xdg/xdg-desktop-portal/athanor-portals.conf", none)
         self.write("etc/xdg-desktop-portal/athanor-portals.conf", shipped)
         self.assertProblem("FileChooser no backend")
         (self.root / "etc/xdg/xdg-desktop-portal/athanor-portals.conf").unlink()
         self.write("etc/xdg-desktop-portal/portals.conf", none)
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_file_chooser_routed_to_a_missing_backend_fails(self):
         self.edit(
@@ -952,7 +1070,7 @@ class ImageSession(unittest.TestCase):
         for label, text in cases.items():
             with self.subTest(label):
                 self.write(self.activation_file(), text)
-                found = mod.problems(self.root)
+                found = self.problems()
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(words, found[0])
 
@@ -963,11 +1081,11 @@ class ImageSession(unittest.TestCase):
             self.activation_file(),
             activation(name, "/usr/libexec/absent", "SystemdService=x.service\n"),
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write(
             self.activation_file(), activation(name, f"/usr/libexec/{name} --replace")
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_present_exec_does_not_replace_a_missing_systemd_unit(self):
         name = "org.freedesktop.secrets"
@@ -1009,24 +1127,22 @@ class ImageSession(unittest.TestCase):
         self.write(
             f"{AGENT_ETC_DROPINS}/60-y.conf", "[Service]\nExecStartPre=/bin/true\n"
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_user_unit_in_a_higher_directory_replaces_the_usr_lib_one(self):
-        daemon = "cosmic-settings-daemon.service"
-        relaxed = (USER_UNIT_SOURCES / daemon).read_text().replace("strict", "full")
+        daemon = PROBE
+        relaxed = PROBE_TEXT.replace("strict", "full")
         for d in USER_DIRS[1:]:
             with self.subTest(dir=d):
                 self.write(f"{d}/{daemon}", relaxed)
-                self.edit(SETTINGS_DAEMON_UNIT, "ReadWritePaths=%t\n", "")
-                self.assertEqual(mod.problems(self.root), [])
+                self.edit(PROBE_UNIT, "ReadWritePaths=%t\n", "")
+                self.assertEqual(self.problems(), [])
                 (self.root / d / daemon).unlink()
-                self.write(
-                    SETTINGS_DAEMON_UNIT, (USER_UNIT_SOURCES / daemon).read_text()
-                )
+                self.write(PROBE_UNIT, PROBE_TEXT)
 
     def test_the_user_unit_directories_are_ranked_as_systemd_ranks_them(self):
-        daemon = "cosmic-settings-daemon.service"
-        good = (USER_UNIT_SOURCES / daemon).read_text()
+        daemon = PROBE
+        good = PROBE_TEXT
         bad = good.replace("ReadWritePaths=%t\n", "")
         # Each directory beats every one before it in USER_DIRS and loses to every one after it.
         for i, high in enumerate(USER_DIRS[1:], 1):
@@ -1034,16 +1150,16 @@ class ImageSession(unittest.TestCase):
                 with self.subTest(high=high, low=low):
                     self.write(f"{low}/{daemon}", bad)
                     self.write(f"{high}/{daemon}", good)
-                    self.assertEqual(mod.problems(self.root), [])
+                    self.assertEqual(self.problems(), [])
                     self.write(f"{low}/{daemon}", good)
                     self.write(f"{high}/{daemon}", bad)
                     self.assertProblem(READ_ONLY_RUNTIME)
                     (self.root / high / daemon).unlink()
                     (self.root / low / daemon).unlink()
-                    self.write(SETTINGS_DAEMON_UNIT, good)
+                    self.write(PROBE_UNIT, good)
 
     def test_a_dev_null_symlink_masks_a_user_unit_in_any_higher_directory(self):
-        daemon = "cosmic-settings-daemon.service"
+        daemon = PROBE
         for d in USER_DIRS[1:]:
             with self.subTest(dir=d):
                 (self.root / d).mkdir(parents=True, exist_ok=True)
@@ -1052,17 +1168,17 @@ class ImageSession(unittest.TestCase):
                 (self.root / d / daemon).unlink()
 
     def test_a_higher_real_unit_beats_a_lower_mask(self):
-        daemon = "cosmic-settings-daemon.service"
+        daemon = PROBE
         (self.root / "run/systemd/user").mkdir(parents=True)
         (self.root / "run/systemd/user" / daemon).symlink_to("/dev/null")
         self.write(
-            f"etc/systemd/user/{daemon}", (USER_UNIT_SOURCES / daemon).read_text()
+            f"etc/systemd/user/{daemon}", PROBE_TEXT
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_usr_lib_drop_in_counts(self):
         self.write(
-            "usr/lib/systemd/user/cosmic-settings-daemon.service.d/90-x.conf",
+            "usr/lib/systemd/user/probe.service.d/90-x.conf",
             "[Service]\nReadWritePaths=\n",
         )
         self.assertProblem(READ_ONLY_RUNTIME)
@@ -1071,20 +1187,20 @@ class ImageSession(unittest.TestCase):
         for d in USER_DIRS[1:]:
             with self.subTest(dir=d):
                 self.write(
-                    f"{d}/cosmic-settings-daemon.service.d/90-x.conf",
+                    f"{d}/probe.service.d/90-x.conf",
                     "[Service]\nReadOnlyPaths=%t\n",
                 )
                 self.assertProblem(READ_ONLY_RUNTIME)
-                (self.root / d / "cosmic-settings-daemon.service.d/90-x.conf").unlink()
+                (self.root / d / "probe.service.d/90-x.conf").unlink()
 
     def test_a_user_drop_in_beats_the_same_name_in_a_lower_directory(self):
-        name = "cosmic-settings-daemon.service.d/90-x.conf"
+        name = "probe.service.d/90-x.conf"
         for i, high in enumerate(USER_DIRS[1:], 1):
             for low in USER_DIRS[:i]:
                 with self.subTest(high=high, low=low):
                     self.write(f"{low}/{name}", "[Service]\nReadWritePaths=\n")
                     self.write(f"{high}/{name}", "[Service]\n")
-                    self.assertEqual(mod.problems(self.root), [])
+                    self.assertEqual(self.problems(), [])
                     self.write(f"{low}/{name}", "[Service]\n")
                     self.write(f"{high}/{name}", "[Service]\nReadWritePaths=\n")
                     self.assertProblem(READ_ONLY_RUNTIME)
@@ -1114,44 +1230,44 @@ class ImageSession(unittest.TestCase):
         for value in ("yes", "y", "true", "t", "tmpfs", "on", "1"):
             with self.subTest(value=value):
                 self.write(
-                    f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+                    f"{PROBE_ETC_DROPINS}/90-x.conf",
                     f"[Service]\nProtectHome={value}\n",
                 )
                 self.assertProblem(READ_ONLY_RUNTIME)
 
     def test_a_read_only_protect_home_without_strict_needs_the_runtime_directory(self):
-        self.edit(SETTINGS_DAEMON_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
+        self.edit(PROBE_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+            f"{PROBE_ETC_DROPINS}/90-x.conf",
             "[Service]\nProtectHome=Read-Only\n",
         )
-        self.assertEqual(mod.problems(self.root), [])
-        self.edit(SETTINGS_DAEMON_UNIT, "ReadWritePaths=%t\n", "")
+        self.assertEqual(self.problems(), [])
+        self.edit(PROBE_UNIT, "ReadWritePaths=%t\n", "")
         self.assertProblem(READ_ONLY_RUNTIME)
 
     def test_a_read_only_runtime_directory_without_strict_fails(self):
-        self.edit(SETTINGS_DAEMON_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
-        self.edit(SETTINGS_DAEMON_UNIT, "ProtectHome=read-only", "ProtectHome=no")
+        self.edit(PROBE_UNIT, "ProtectSystem=strict", "ProtectSystem=full")
+        self.edit(PROBE_UNIT, "ProtectHome=read-only", "ProtectHome=no")
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+            f"{PROBE_ETC_DROPINS}/90-x.conf",
             "[Service]\nReadWritePaths=\nReadOnlyPaths=%t\n",
         )
         self.assertProblem(READ_ONLY_RUNTIME)
 
     def test_protect_home_is_case_insensitive(self):
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf", "[Service]\nProtectHome=YES\n"
+            f"{PROBE_ETC_DROPINS}/90-x.conf", "[Service]\nProtectHome=YES\n"
         )
         self.assertProblem(READ_ONLY_RUNTIME)
 
     def test_the_last_protect_home_decides(self):
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+            f"{PROBE_ETC_DROPINS}/90-x.conf",
             "[Service]\nProtectHome=yes\nProtectHome=read-only\n",
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+            f"{PROBE_ETC_DROPINS}/90-x.conf",
             "[Service]\nProtectHome=no\nProtectHome=yes\n",
         )
         self.assertProblem(READ_ONLY_RUNTIME)
@@ -1160,24 +1276,24 @@ class ImageSession(unittest.TestCase):
         self.faillock_dropin(
             "[Service]\nReadWritePaths=/run/faillock\nProtectHome=yes\n"
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_a_temporary_file_system_over_the_runtime_directory_fails(self):
         for entry in ("/run/user", "/run", "/run/user/UID:ro", "/"):
             with self.subTest(entry=entry):
                 self.write(
-                    f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+                    f"{PROBE_ETC_DROPINS}/90-x.conf",
                     f"[Service]\nTemporaryFileSystem={entry}\n",
                 )
                 self.assertProblem(READ_ONLY_RUNTIME)
 
     def test_a_temporary_file_system_elsewhere_or_reset_passes(self):
         self.write(
-            f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf",
+            f"{PROBE_ETC_DROPINS}/90-x.conf",
             "[Service]\nTemporaryFileSystem=/var:ro\nTemporaryFileSystem=\n"
             "TemporaryFileSystem=/run/user/UID2:ro\n",
         )
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_protect_home_hides_a_path_below_home_or_root(self):
         for path in ("/home/user", "/root/x"):
@@ -1204,24 +1320,21 @@ class ImageSession(unittest.TestCase):
             "[Service]\nTemporaryFileSystem=/run/user\n",
         ):
             with self.subTest(text=text):
-                self.write(f"{SETTINGS_DAEMON_ETC_DROPINS}/90-x.conf", text)
+                self.write(f"{PROBE_ETC_DROPINS}/90-x.conf", text)
                 self.edit(
-                    SETTINGS_DAEMON_UNIT, "ProtectSystem=strict", "ProtectSystem=full"
+                    PROBE_UNIT, "ProtectSystem=strict", "ProtectSystem=full"
                 )
                 self.assertProblem(READ_ONLY_RUNTIME)
-                self.edit(SETTINGS_DAEMON_UNIT, "ProtectSystem=full\n", "")
+                self.edit(PROBE_UNIT, "ProtectSystem=full\n", "")
                 self.assertProblem(READ_ONLY_RUNTIME)
-                self.write(
-                    SETTINGS_DAEMON_UNIT,
-                    (USER_UNIT_SOURCES / "cosmic-settings-daemon.service").read_text(),
-                )
+                self.write(PROBE_UNIT, PROBE_TEXT)
 
     def test_a_dev_null_unit_in_the_lowest_directory_is_missing_not_masked(self):
         # The lowest directory holds the packaged unit; a null link there is no override.
-        daemon = self.root / SETTINGS_DAEMON_UNIT
+        daemon = self.root / PROBE_UNIT
         daemon.unlink()
         daemon.symlink_to("/dev/null")
-        self.assertProblem(f"/{SETTINGS_DAEMON_UNIT} is missing")
+        self.assertProblem(f"/{PROBE_UNIT} is missing")
 
     def test_the_system_unit_directories_are_ranked(self):
         relaxed = HELPER_UNIT_TEXT.replace("strict", "full")
@@ -1233,7 +1346,7 @@ class ImageSession(unittest.TestCase):
         )
         self.assertProblem(READ_ONLY_TALLY)
         self.write("run/systemd/system/polkit-agent-helper@.service", relaxed)
-        self.assertEqual(mod.problems(self.root), [])
+        self.assertEqual(self.problems(), [])
 
     def test_the_enabled_greeter_daemon_fails(self):
         self.enable(

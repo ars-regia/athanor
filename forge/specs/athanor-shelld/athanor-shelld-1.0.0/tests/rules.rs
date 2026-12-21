@@ -174,7 +174,21 @@ async fn the_rules_directory_removed_ends_the_daemon_with_a_failure() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    std::fs::remove_dir_all(bus.config_dir()).expect("remove");
+    // The daemon makes `apps/` again as soon as the removal takes it (`Watch::watch_apps`), so
+    // the directory can be refilled between the removal's last unlink and its rmdir: retry.
+    let removing = Instant::now();
+    loop {
+        match std::fs::remove_dir_all(bus.config_dir()) {
+            Ok(()) => break,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                    && removing.elapsed() < Duration::from_secs(5) =>
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(err) => panic!("remove the rules' directory: {err}"),
+        }
+    }
     let status = tokio::time::timeout(Duration::from_secs(5), daemon.wait())
         .await
         .expect("the daemon ended in time")

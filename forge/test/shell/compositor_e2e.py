@@ -292,7 +292,7 @@ def athanor():
            and SECOND not in apps and FIRST in apps, lines)
     second.wait(timeout=10)
 
-    # The layouts come from the seeded xkb_config, read as cosmic-comp reads it.
+    # The layouts come from the seeded keyboard.toml of the preference store.
     code, lines = probe("snapshot", unit=True)
     state = snapshot(lines)
     expect("athanor: the seeded layouts are named in group order, the first one active",
@@ -314,10 +314,10 @@ def athanor():
     expect("athanor: tiling on and off arrive as workspace changes",
            code == 0 and tiling.count("Tiled") == 1 and tiling[-2:] == ["Tiled", "Floating"], lines)
 
-    # cosmic-config writes a temporary file beside the old one and renames it over it.
-    config = Path(os.environ["XDG_CONFIG_HOME"]) / "cosmic/com.system76.CosmicComp/v1/xkb_config"
+    # The store's writer writes a temporary file beside the old one and renames it over it.
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "athanor/sulphur/keyboard/keyboard.toml"
     seeded = config.read_text()
-    renamed = seeded.replace('layout: "us,it", variant: ","', 'layout: "us,it,de", variant: ",,"')
+    renamed = seeded.replace('layout = "us,it"\nvariant = ","', 'layout = "us,it,de"\nvariant = ",,"')
     for text, want in ((renamed, ["English (US)", "Italian", "German"]),
                        (seeded, ["English (US)", "Italian"])):
         # The probe is connected, its snapshot printed, before the file changes: a client that
@@ -325,13 +325,13 @@ def athanor():
         watcher = subprocess.Popen([str(IN_UNIT), "rig-cc-probe.service", PROBE, "snapshot",
                                     "watch", "3"], stdout=subprocess.PIPE, text=True)
         first = watcher.stdout.readline()
-        swap = config.with_name(".xkb_config.new")
+        swap = config.with_name(".keyboard.toml.new")
         swap.write_text(text)
         swap.rename(config)
         rest, _ = watcher.communicate(timeout=60)
         lines = [json.loads(line) for line in (first + rest).splitlines() if line.startswith("{")]
         layouts = events(lines, "keyboard_layouts")
-        expect(f"athanor: a live change of xkb_config gives {', '.join(want)}",
+        expect(f"athanor: a live change of keyboard.toml gives {', '.join(want)}",
                watcher.returncode == 0 and layouts[-1:] == [want], lines)
 
     # The manager's own refusal of an ungranted client is compositor-globals'.
