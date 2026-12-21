@@ -1314,6 +1314,10 @@ impl Module for Notifications {
         }
     }
 
+    fn control_center_open(&self) -> bool {
+        self.service.control_center_open.get()
+    }
+
     fn pointer(&mut self, surface: SurfaceId, inside: bool) {
         if let Some(window) = self
             .windows
