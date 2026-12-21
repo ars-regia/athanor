@@ -1365,15 +1365,19 @@ impl Application for Greeter {
         }
     }
 
-    /// The card follows the pointer to another output, unless something holds it where it is; a
-    /// move held back waits for the next entry (doc_lock_and_prompts.md, LP6).
+    /// The card follows the pointer to another output, unless something holds it where it is, the
+    /// field's menu included, which a plain surface in its place would leave without its field; a
+    /// move held back waits for the next entry (doc_lock_and_prompts.md, LP6). Unlike the lock's,
+    /// the keys go where the compositor sends them: one typed while it moves the keyboard reaches
+    /// the surface left, which takes none, and is lost, never shown.
     fn pointer(&mut self, shell: &mut Shell, surface: SurfaceId, inside: bool) {
         let Some(to) = self.placed.pointer(surface, inside) else {
             return;
         };
         let card = self.placed.card().and_then(|card| Some((card, shell.ui(card)?)));
+        let menu = shell.popup_parent();
         let Some(from) = card
-            .filter(|(_, ui)| !self.holds_card(ui))
+            .filter(|&(card, ui)| !self.holds_card(ui) && menu != Some(card))
             .map(|(card, _)| card)
         else {
             return;

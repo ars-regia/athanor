@@ -102,6 +102,7 @@ class Desk:
         )
         return path.read_bytes()
 
+    # The greeter's scene freezes its wall clock (scene.sh); the lock's waits for a new minute.
     def card_on(self, output, step):
         """Fails unless `output` alone shows the card. A picture with the card holds more than
         one without it, the time and the date alone, whose PNG is a fifth smaller; and every
