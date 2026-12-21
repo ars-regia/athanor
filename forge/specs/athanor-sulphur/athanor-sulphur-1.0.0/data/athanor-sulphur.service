@@ -26,7 +26,7 @@ TimeoutStopSec=5s
 # script that waits on it.
 Slice=session.slice
 NoNewPrivileges=yes
-# The keymap comes from ~/.config/cosmic/com.system76.CosmicComp/v1/xkb_config, and the
+# The keymap comes from ~/.config/athanor/sulphur/keyboard/keyboard.toml, and the
 # compositor writes the output configuration it applies to
 # ~/.local/state/athanor-sulphur/outputs (ADR-0159): no ProtectHome=, no ProtectSystem=strict
 # and no ReadOnlyPaths= (`output_state.rs`, a test holds it).

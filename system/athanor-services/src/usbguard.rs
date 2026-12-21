@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use athanor_unit::logind;
 use athanor_unit::text::{line, NAME_CHARS, SUMMARY_CHARS};
 use futures_util::StreamExt;
 use tokio::runtime::Handle;
@@ -26,7 +27,7 @@ use zbus::proxy::MethodFlags;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
 
 use crate::mirror::TIMEOUT;
-use crate::props::{self, PROPERTIES};
+use crate::props::PROPERTIES;
 use crate::runtime::{Bus, Buses};
 
 /// Well-known bus name of `usbguard-dbus`.
@@ -41,9 +42,6 @@ pub const POLICY_PATH: &str = "/org/usbguard1/Policy";
 pub const POLICY_IFACE: &str = "org.usbguard.Policy1";
 
 const LOGIN1: &str = "org.freedesktop.login1";
-const MANAGER_PATH: &str = "/org/freedesktop/login1";
-const MANAGER_IFACE: &str = "org.freedesktop.login1.Manager";
-const SESSION_IFACE: &str = "org.freedesktop.login1.Session";
 
 /// Policy target: allow.
 pub const TARGET_ALLOW: u32 = 0;
@@ -241,9 +239,10 @@ async fn run(
         return;
     };
 
-    // logind emits a session's PropertiesChanged on the session's own path, never on the `auto`
-    // alias, so the match rule needs the real path. Without it the list is still refreshed at
-    // start, on usbguard's return and on ListBlocked, but not on unlock.
+    // logind emits a session's PropertiesChanged on the session's own path, so the match rule
+    // needs the path of the user's display session, the one the lock sets LockedHint on.
+    // Without it the list is still refreshed at start, on usbguard's return and on
+    // ListBlocked, but not on unlock.
     let session = match session_path(&connection).await {
         Ok(path) => Some(path),
         Err(err) => {
@@ -346,7 +345,7 @@ async fn run(
                 }
             }
             msg = next_lock_signal(&mut lock_signals) => {
-                if let Some(now_locked) = parse_locked_hint_change(&msg) {
+                if let Some(now_locked) = logind::locked_change(&msg) {
                     let unlocked = was_locked && !now_locked;
                     was_locked = now_locked;
                     if unlocked && available {
@@ -531,12 +530,13 @@ async fn remove_rule_interactive(policy_proxy: &PolicyProxy<'_>, id: u32) -> Res
     .map(|_| ())
 }
 
-/// The caller's session object path, resolved by logind from `auto`.
+/// The user's display session (`athanor_unit::logind::display_session`); an error when the user
+/// has none.
 async fn session_path(connection: &Connection) -> zbus::Result<OwnedObjectPath> {
-    let proxy = zbus::Proxy::new(connection, LOGIN1, MANAGER_PATH, MANAGER_IFACE).await?;
-    timeout(TIMEOUT, proxy.call("GetSession", &("auto",)))
+    timeout(TIMEOUT, logind::display_session(connection))
         .await
-        .map_err(|_| zbus::Error::Failure(format!("GetSession: no answer within {} s", TIMEOUT.as_secs())))?
+        .map_err(|_| zbus::Error::Failure(format!("the display session: no answer within {} s", TIMEOUT.as_secs())))??
+        .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
 }
 
 async fn subscribe_lock_signals(
@@ -572,29 +572,9 @@ async fn next_lock_signal(stream: &mut Option<MessageStream>) -> zbus::Message {
 }
 
 async fn read_locked_hint(connection: &Connection, session: &OwnedObjectPath) -> zbus::Result<bool> {
-    let proxy = zbus::Proxy::new(connection, LOGIN1, session.as_ref(), SESSION_IFACE).await?;
-    timeout(TIMEOUT, proxy.get_property::<bool>("LockedHint"))
+    timeout(TIMEOUT, logind::locked_hint(connection, session.clone()))
         .await
         .map_err(|_| zbus::Error::Failure(format!("LockedHint: no answer within {} s", TIMEOUT.as_secs())))?
-}
-
-fn parse_locked_hint_change(msg: &zbus::Message) -> Option<bool> {
-    let (iface, changed, _invalidated): (String, HashMap<String, zbus::OwnedVariant>, Vec<String>) =
-        match msg.body().deserialize() {
-            Ok(body) => body,
-            Err(err) => {
-                tracing::warn!(error = %err, "unreadable PropertiesChanged from logind");
-                return None;
-            }
-        };
-    if iface != SESSION_IFACE {
-        return None;
-    }
-    let val = changed.get("LockedHint")?;
-    props::get_bool(
-        &std::iter::once(("LockedHint".to_owned(), val.clone())).collect(),
-        "LockedHint",
-    )
 }
 
 /// Applies a `DevicePresenceChanged` event to `map`.
@@ -1121,16 +1101,15 @@ mod tests {
 
     const SESSION: &str = "/org/freedesktop/login1/session/_32";
 
-    struct FakeManager;
+    /// The caller's user, whose display session is [`SESSION`].
+    struct FakeUser;
 
-    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
-    impl FakeManager {
-        #[zbus(name = "GetSession")]
-        fn get_session(&self, id: String) -> zbus::fdo::Result<OwnedObjectPath> {
-            if id != "auto" {
-                return Err(zbus::fdo::Error::Failed(format!("no session {id}")));
-            }
-            OwnedObjectPath::try_from(SESSION).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    #[zbus::interface(name = "org.freedesktop.login1.User")]
+    impl FakeUser {
+        #[zbus(property)]
+        fn display(&self) -> zbus::fdo::Result<(String, OwnedObjectPath)> {
+            let path = OwnedObjectPath::try_from(SESSION).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+            Ok(("_32".into(), path))
         }
     }
 
@@ -1176,7 +1155,7 @@ mod tests {
             .expect("usbguard server");
         let login1 = bus
             .builder()
-            .serve_at(MANAGER_PATH, FakeManager)
+            .serve_at("/org/freedesktop/login1/user/self", FakeUser)
             .serve_at(SESSION, FakeSession { locked: true })
             .name(LOGIN1)
             .build()

@@ -33,6 +33,9 @@ Requires:       xwayland-satellite
 Requires:       athanor-preferences-import
 # The font the reveal key's names are drawn with (doc_own_stack.md OS4, `reveal.rs`).
 Requires:       adwaita-sans-fonts
+# The recovery console the session script runs once cosmic-comp's session has left the image
+# (doc_session.md SN17).
+Requires:       athanor-recovery
 
 %description
 Athanor's own Wayland compositor on Smithay (doc_own_stack.md, milestone C1), the greeter's

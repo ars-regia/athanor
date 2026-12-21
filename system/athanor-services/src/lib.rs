@@ -7,25 +7,54 @@
 //! Every model takes the runtime's [`tokio::runtime::Handle`] as an argument and never looks
 //! for an ambient one, so code running outside the runtime fails to compile instead of
 //! aborting at run time.
+//!
+//! Each model is a cargo feature, all on by default (#2075). `Services`, which starts the
+//! models the pages draw, needs `audio`, `battery`, `bluetooth`, `media` and `network`.
 
+#[cfg(feature = "agents")]
 pub mod agents;
+#[cfg(feature = "audio")]
 pub mod audio;
+#[cfg(feature = "battery")]
 pub mod battery;
+#[cfg(feature = "bluetooth")]
 pub mod bluetooth;
+#[cfg(feature = "bluetooth")]
+#[cfg(feature = "agents")]
 #[cfg(test)]
 mod fake_bluez;
+#[cfg(feature = "audio")]
 pub mod headset;
+#[cfg(feature = "logind")]
 pub mod logind;
+#[cfg(feature = "media")]
 pub mod media;
 pub mod mirror;
+#[cfg(feature = "network")]
 pub mod network;
 pub mod props;
 pub mod runtime;
+#[cfg(all(
+    feature = "audio",
+    feature = "battery",
+    feature = "bluetooth",
+    feature = "media",
+    feature = "network"
+))]
 mod services;
+#[cfg(feature = "udisks")]
 pub mod udisks;
+#[cfg(feature = "usbguard")]
 pub mod usbguard;
 
 pub use runtime::{Bus, Buses, Runtime};
+#[cfg(all(
+    feature = "audio",
+    feature = "battery",
+    feature = "bluetooth",
+    feature = "media",
+    feature = "network"
+))]
 pub use services::Services;
 
 #[cfg(test)]

@@ -19,12 +19,15 @@ use crate::row;
 pub(crate) mod about;
 pub mod accessibility;
 pub mod appearance;
+pub mod datetime;
 pub mod desktop;
 pub mod displays;
 pub mod keyboard;
 pub mod mouse;
 pub mod power;
+pub mod region;
 pub mod sound;
+pub(crate) mod sysbus;
 pub mod wallpaper;
 
 /// Dirty flag shared with a page's asynchronous callbacks (GLib main context, D-Bus replies) so
@@ -248,6 +251,10 @@ pub const PAGES: &[PageDef] = &[
         new: keyboard::new,
     },
     PageDef {
+        id: "datetime",
+        new: datetime::new,
+    },
+    PageDef {
         id: "mouse",
         new: mouse::new,
     },
@@ -270,6 +277,10 @@ pub const PAGES: &[PageDef] = &[
     PageDef {
         id: "displays",
         new: displays::new,
+    },
+    PageDef {
+        id: "region",
+        new: region::new,
     },
 ];
 

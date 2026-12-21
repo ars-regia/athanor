@@ -1,0 +1,27 @@
+# #2079: the bus name, object path and interface of an own D-Bus interface are declared once, in
+# athanor-bus-api, and its server and every caller name it from there. A copy in a caller
+# compiles after a rename on the server's side, and the call then fails at run time with no
+# error at build time. No verify.py check reads which crate names an own interface.
+#
+# The rule matches a Rust string literal that is the whole name or path of an interface that
+# athanor-bus-api holds, so a longer string (an error name, a busctl command line, the
+# introspection XML of a gio server) is not a match. The serving crates are excluded: zbus's
+# `#[interface(name = ...)]` takes a literal, and their tests check the name on the wire.
+#
+# Not covered until their modules exist in athanor-bus-api (#2079): Update1, Launcher1,
+# Library1, Switcher1, Agents1 and Eis1.
+rules:
+  - id: own-bus-name-outside-bus-api
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      An own D-Bus interface is named by a string literal outside athanor-bus-api (#2079): use
+      athanor_bus_api::control_center1, ::notifications1 or ::osd1 (NAME, PATH, INTERFACE).
+    paths:
+      exclude:
+        - /system/athanor-bus-api/
+        - /forge/specs/athanor-control-center/
+        - /forge/specs/athanor-osd/
+        - /forge/specs/athanor-shelld/
+    patterns:
+      - pattern-regex: '"/?os[./]athanor[./](?:ControlCenter|Osd|Notifications)1"'

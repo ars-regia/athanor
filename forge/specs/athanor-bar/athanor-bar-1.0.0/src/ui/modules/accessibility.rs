@@ -1,12 +1,13 @@
 //! The bar's accessibility menu (doc_bar.md, BR3), as the GTK bar's `ui/accessibility.rs` was:
 //! high contrast; the screen reader with its GNOME key; with the compositor's state, the
-//! magnifier, inverted colours and the colour filter; and the keyboard aids (AX11), whose
-//! state the button shows beside its icon and whose offer the menu accepts.
+//! magnifier, inverted colours and the colour filter, whose keys it relays to the compositor
+//! (AX10); and the keyboard aids (AX11), whose state the button shows beside its icon and whose
+//! offer the menu accepts.
 
 use std::rc::Rc;
 
 use athanor_bar::i18n::tr;
-use athanor_bar::{magnifier, night_light, reduced_motion, screen_reader};
+use athanor_bar::{a11y_filter, magnifier, night_light, reduced_motion, screen_reader};
 use athanor_sal::{Event, Kind, Ui, WidgetId};
 use athanor_style::appearance::{self, Appearance};
 use athanor_sulphur_client::{theme, Accessibility, Client, Event as Compositor, ScreenFilter};
@@ -45,6 +46,8 @@ struct AccessModule {
     reader_key: Option<gio::Settings>,
     /// The magnifier's key, followed for the compositor (doc_accessibility.md AX10).
     magnifier_key: Option<gio::Settings>,
+    /// The inversion and the filter's keys, followed for the compositor (AX10).
+    filter_keys: Option<gio::Settings>,
     /// Night light's relay (decision 37), without the schema or the compositor, none.
     night_light: Option<night_light::Relay>,
     /// The open menu's widgets.
@@ -55,12 +58,14 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
     let client = start.client.cloned();
     let aids = aids::Service::default();
     let mut magnifier_key = None;
+    let mut filter_keys = None;
     let mut night_light = None;
     if let Some(client) = &client {
         // athanor-sulphur's manager is bound at the first watch, before the magnifier's key
         // is sent; the keyboard aids' start asks for it.
         aids.start(client);
         magnifier_key = follow_magnifier(client);
+        filter_keys = follow_filter(client);
         // AX9: `enable-animations` reaches the compositor now and at each change (decision 37).
         let weak = Rc::downgrade(client);
         reduced_motion::follow(move |reduced| {
@@ -87,9 +92,35 @@ pub fn new(start: &Start) -> Option<Box<dyn Module>> {
         shown: String::new(),
         reader_key,
         magnifier_key,
+        filter_keys,
         night_light,
         open: None,
     }))
+}
+
+/// The inversion and the filter's keys (AX10): cosmic-comp's filter file is copied into them
+/// once, then they are sent to the compositor now and at each change. `None` without the
+/// schema.
+fn follow_filter(client: &Rc<Client>) -> Option<gio::Settings> {
+    let Some(keys) = a11y_filter::settings(gio::SettingsSchemaSource::default().as_ref(), None)
+    else {
+        tracing::warn!(
+            "{} is not installed; the colour filter rows switch the compositor alone",
+            a11y_filter::SCHEMA
+        );
+        return None;
+    };
+    a11y_filter::migrate(&keys, athanor_sulphur_client::accessibility::cosmic_screen_filter);
+    let weak = Rc::downgrade(client);
+    a11y_filter::follow(&keys, move |inverted, filter| {
+        let sent = weak
+            .upgrade()
+            .map(|client| client.set_screen_filter(inverted, filter));
+        if let Some(Err(err)) = sent {
+            tracing::info!(error = %err, "the colour filter's keys cannot reach the compositor");
+        }
+    });
+    Some(keys)
 }
 
 /// The magnifier's key (doc_accessibility.md AX10): true at the start turns the magnifier on,
@@ -298,12 +329,17 @@ impl Module for AccessModule {
         } else if Some(widget) == widgets.inverted
             || widgets.filters.iter().any(|(radio, _)| *radio == widget)
         {
-            // Inversion and the filter are one compositor request: each sends the other's
-            // state.
-            if let (Some((inverted, filter)), Some(client)) =
-                (widgets.screen_filter(ui), &self.client)
-            {
-                if let Err(err) = client.set_screen_filter(inverted, filter) {
+            // Inversion and the filter are one compositor request and one write of the keys:
+            // each sends the other's state.
+            if let Some((inverted, filter)) = widgets.screen_filter(ui) {
+                let client = self.client.as_ref();
+                let sent =
+                    a11y_filter::switch(self.filter_keys.as_ref(), inverted, filter, |on, filter| {
+                        client
+                            .map_or(Ok(()), |client| client.set_screen_filter(on, filter))
+                            .map_err(|err| err.to_string())
+                    });
+                if let Err(err) = sent {
                     tracing::error!(error = %err, "cannot change the screen filter");
                     if let Some(state) = compositor {
                         widgets.show(ui, state);

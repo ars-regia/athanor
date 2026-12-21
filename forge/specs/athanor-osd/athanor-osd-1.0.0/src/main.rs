@@ -44,7 +44,7 @@ use athanor_osd::{bus, confine, i18n, link, rebind};
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
 use athanor_services::agents::{self, Units};
-use athanor_services::audio::{self, AudioCommand, AudioState};
+use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::battery::{self, BatteryCommand, BatteryState, BACKLIGHT_ROOT, LEDS_ROOT};
 use athanor_services::logind;
 use athanor_services::media::{self, MediaCommand, MediaState};
@@ -130,7 +130,11 @@ fn main() -> ExitCode {
     let (pairing_answers, pairing_answer_rx) = mpsc::channel(PAIRING_ANSWERS);
     let pairing_views = views.clone();
     // Here, so the headset dialog's surface sends its answer to the model itself (OD19).
-    let (state, commands) = audio::spawn(runtime.handle());
+    let identity = ClientIdentity {
+        name: "athanor-osd",
+        id: "os.athanor.Osd",
+    };
+    let (state, commands) = audio::spawn(runtime.handle(), identity);
     let headset_commands = commands.clone();
     runtime.spawn(async move {
         let handle = tokio::runtime::Handle::current();

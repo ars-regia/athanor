@@ -262,6 +262,22 @@ impl Locked<'_> {
         }
         athanor_layout::atomic::write_atomically(&path, &text).map_err(|err| Error::io(&path, err))
     }
+
+    /// Creates the file `name` from `table`, which holds its `schema`, and never replaces what
+    /// is at its name, a file a writer made without the lock or a link included
+    /// (`athanor_layout::atomic::create_atomically`): `Ok(false)` when something is there. For a
+    /// writer that only creates, such as LN9's seed.
+    pub(crate) fn create(&self, name: &str, table: &Table) -> Result<bool, Error> {
+        let path = self.store.file(name)?;
+        let text = toml::to_string(table).map_err(|err| Error::Refused {
+            path: path.clone(),
+            reason: err.to_string(),
+        })?;
+        if text.len() as u64 > LIMIT {
+            return Err(Error::TooLarge { path });
+        }
+        athanor_layout::atomic::create_atomically(&path, &text).map_err(|err| Error::io(&path, err))
+    }
 }
 
 /// Opens `path` without blocking, so a FIFO or a device never hangs the writer, and without
@@ -580,6 +596,25 @@ pub(crate) mod tests {
                 .dir_for_confinement()
                 .expect("resolved"),
             fs::canonicalize(&store).expect("canonical")
+        );
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_creation_never_replaces_a_file_made_without_the_lock() {
+        let dir = scratch("create");
+        let store = Store::at(dir.clone());
+        let table: Table = toml::from_str("schema = 1\na = 1\n").expect("toml");
+        let held = store.lock().expect("lock");
+        assert!(held.create("f.toml", &table).expect("created"));
+        assert!(fs::read_to_string(dir.join("f.toml"))
+            .expect("read")
+            .contains("a = 1"));
+        fs::write(dir.join("g.toml"), "made without the lock").expect("write");
+        assert!(!held.create("g.toml", &table).expect("kept"));
+        assert_eq!(
+            fs::read_to_string(dir.join("g.toml")).expect("read"),
+            "made without the lock"
         );
         fs::remove_dir_all(dir).expect("cleanup");
     }

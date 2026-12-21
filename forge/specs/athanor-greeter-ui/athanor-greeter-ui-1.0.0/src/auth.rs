@@ -1,3 +1,4 @@
+use athanor_auth::{Refusal, Secret};
 use greetd_ipc::{AuthMessageType, Request, Response};
 use std::io::Read;
 use std::io::Write;
@@ -15,44 +16,28 @@ use crate::i18n::{tr, tr_with};
 /// the socket bound into the sandbox from outside.
 const MAX_REPLY_BYTES: u32 = 1024 * 1024;
 
-/// Capacity of the buffer a request is serialised into, and so the largest request this
-/// greeter sends. The longest is a `PostAuthMessageResponse` carrying a password; 4 KiB
+/// The largest request frame this greeter sends: the capacity of athanor-auth's `Secret`, which
+/// it is serialised into. The longest is a `PostAuthMessageResponse` carrying a password; 4 KiB
 /// covers any password a person types, and a longer one is refused, never reallocated.
-const REQUEST_BUFFER_BYTES: usize = 4096;
-
-/// A writer that appends to a buffer and refuses to grow it. A growing Vec reallocates,
-/// and each buffer it abandons on the way is freed without being erased: with this
-/// writer the only buffer a request ever occupies is the one reserved up front, which
-/// its `Zeroizing` wrapper erases.
-struct FixedBuffer<'a>(&'a mut Vec<u8>);
-
-impl Write for FixedBuffer<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if buf.len() > self.0.capacity() - self.0.len() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::OutOfMemory,
-                format!("request larger than {REQUEST_BUFFER_BYTES} bytes"),
-            ));
-        }
-        // Within capacity: extend_from_slice does not reallocate.
-        self.0.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+const REQUEST_BUFFER_BYTES: usize = athanor_auth::MAX_LINE;
 
 pub fn send_request(stream: &mut UnixStream, req: &Request) -> Result<Response, String> {
-    // The frame of a PostAuthMessageResponse carries the password in cleartext: erase
-    // the serialised copy when it goes out of scope rather than leaving it in freed heap.
-    // FixedBuffer keeps it in the one buffer reserved here, so no copy escapes the erasure.
-    let mut json = Zeroizing::new(Vec::with_capacity(REQUEST_BUFFER_BYTES));
-    serde_json::to_writer(FixedBuffer(&mut json), req).map_err(|e| e.to_string())?;
+    // The frame of a PostAuthMessageResponse carries the password in cleartext. athanor-auth's
+    // `Secret` holds it in one allocation that never grows and is erased when it goes out of
+    // scope, so no copy is left in freed heap. Its only write error is a full buffer.
+    let mut json = Secret::new();
+    serde_json::to_writer(&mut json, req).map_err(|e| {
+        if e.is_io() {
+            format!("request larger than {REQUEST_BUFFER_BYTES} bytes")
+        } else {
+            e.to_string()
+        }
+    })?;
     let len = (json.len() as u32).to_ne_bytes();
     stream.write_all(&len).map_err(|e| e.to_string())?;
-    stream.write_all(&json).map_err(|e| e.to_string())?;
+    stream
+        .write_all(json.as_bytes())
+        .map_err(|e| e.to_string())?;
 
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
@@ -158,14 +143,9 @@ fn sessions_with(own: &str) -> &'static [Session] {
     }
 }
 
-/// A question PAM puts, through greetd, to the person at the greeter, in PAM's own words.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Prompt {
-    /// An answer hidden as it is typed (PAM_PROMPT_ECHO_OFF): a password, a new password.
-    Secret(String),
-    /// An answer shown as it is typed (PAM_PROMPT_ECHO_ON): a one-time code, a name.
-    Visible(String),
-}
+// A question PAM puts, through greetd, to the person at the greeter: athanor-auth's prompt
+// kinds, shared with the lock (doc_lock_and_prompts.md D2, LP18 step 4).
+pub use athanor_auth::Prompt;
 
 /// The person's side of one greetd conversation. The greeter's window plays it; the tests
 /// play it from a script.
@@ -361,8 +341,10 @@ async fn exchange<C: Conversation>(
 fn refusal(error_type: greetd_ipc::ErrorType, description: &str, pam_errors: &[String]) -> String {
     tracing::warn!(error = %description, "greetd refused the sign-in");
     match error_type {
-        greetd_ipc::ErrorType::AuthError if pam_errors.is_empty() => tr("Wrong password"),
-        greetd_ipc::ErrorType::AuthError => pam_errors.join("\n"),
+        greetd_ipc::ErrorType::AuthError => match athanor_auth::refusal(pam_errors) {
+            Refusal::WrongPassword => tr("Wrong password"),
+            Refusal::Pam(text) => text,
+        },
         greetd_ipc::ErrorType::Error => tr("The login service refused the sign-in."),
     }
 }

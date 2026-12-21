@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use athanor_i18n::Catalog;
 use athanor_services::agents::{Units, ANSWER};
-use athanor_services::audio::{self, AudioCommand, AudioState};
+use athanor_services::audio::{self, AudioCommand, AudioState, ClientIdentity};
 use athanor_services::bluetooth::{self, BluetoothCommand};
 use athanor_services::mirror::{self, Source};
 use athanor_services::{logind, Bus, Buses};
@@ -186,7 +186,11 @@ async fn serve() -> ExitCode {
     let started = Instant::now();
     let agent = tokio::spawn(agents::supervise(connection, bluetooth_agent));
     let notices = tokio::spawn(battery_notices());
-    let (model, commands) = audio::spawn(&Handle::current());
+    let identity = ClientIdentity {
+        name: "athanor-sessiond",
+        id: "os.athanor.Sessiond",
+    };
+    let (model, commands) = audio::spawn(&Handle::current(), identity);
     tokio::spawn(headset_questions(model.clone(), started));
     tokio::spawn(mono_audio(model, commands));
     reset_appearance().await;

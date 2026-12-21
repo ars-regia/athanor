@@ -12,7 +12,7 @@ use crate::identity::Privilege;
 use crate::state::{granted, State};
 use protocol::athanor_material_manager_v1::{self, AthanorMaterialManagerV1};
 use protocol::athanor_material_v1::{self, AthanorMaterialV1};
-use smithay::backend::drm::DrmNode;
+use smithay::backend::drm::{DrmNode, NodeType};
 use smithay::output::{Mode, Output};
 use smithay::reexports::calloop::channel;
 use smithay::reexports::calloop::generic::Generic;
@@ -527,12 +527,16 @@ impl State {
         }
     }
 
-    /// The render node that draws the outputs; none in software, or nested.
+    /// The render node that draws the outputs; none in software, a primary node without a
+    /// render node included (simpledrm, #1462), or nested.
     // ponytail: nested, the parent's GPU is not known, so a nested output stays M0.
     fn render_node(&self) -> Option<DrmNode> {
         match &self.backend {
             crate::state::Backend::Headless(headless) => headless.render_node(),
-            crate::state::Backend::Drm(drm) => Some(drm.render_node()),
+            crate::state::Backend::Drm(drm) => {
+                let node = drm.render_node();
+                render_only(node, node.ty())
+            }
             crate::state::Backend::Nested(_) => None,
         }
     }
@@ -971,6 +975,12 @@ pub mod probe {
     }
 }
 
+/// `node`, of type `ty`, when it is a render node; none for a primary node, on which the DRM
+/// backend draws when its GPU has no render node (#1462), and whose outputs are software, M0.
+fn render_only<N>(node: N, ty: NodeType) -> Option<N> {
+    (ty == NodeType::Render).then_some(node)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1181,5 +1191,13 @@ mod tests {
                 assert!(!source.contains(word), "{word} is read");
             }
         }
+    }
+
+    /// A DRM backend on a primary node draws in software: no probe, M0 (#1462).
+    #[test]
+    fn only_a_render_node_is_probed() {
+        assert_eq!(render_only("renderD128", NodeType::Render), Some("renderD128"));
+        assert_eq!(render_only("card0", NodeType::Primary), None);
+        assert_eq!(render_only("controlD64", NodeType::Control), None);
     }
 }

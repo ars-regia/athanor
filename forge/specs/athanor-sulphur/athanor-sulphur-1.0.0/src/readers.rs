@@ -1,20 +1,17 @@
 //! The compositor's readers of the files Settings writes through athanor-sulphur-client, for the
 //! round-trip test of athanor-fuzz-entries (`tests/round_trip.rs`, issue #2070): what each reader
-//! made of a file, as its `Debug` text, and the warnings of the store families' readers. A file
-//! the reader refuses is an `Err`.
+//! made of a file, as its `Debug` text, and its warnings. A file the reader refuses is an `Err`.
 
-/// `xkb_config` as `xkb_config::parse` reads it.
-pub fn xkb_config(text: &str) -> Result<String, String> {
+/// `keyboard.toml` as `xkb_config::parse` reads it, with its warnings.
+pub fn keyboard(text: &str) -> Result<(String, Vec<String>), String> {
     crate::xkb_config::parse(text)
-        .map(|settings| format!("{settings:?}"))
+        .map(|(settings, warnings)| (format!("{settings:?}"), warnings))
         .map_err(|refused| refused.to_string())
 }
 
-/// `accessibility_zoom` as `screen_filter::parse_zoom` reads it.
-pub fn accessibility_zoom(text: &str) -> Result<String, String> {
-    crate::screen_filter::parse_zoom(text)
-        .map(|zoom| format!("{zoom:?}"))
-        .map_err(|refused| refused.to_string())
+/// `accessibility.toml` as `magnifier_settings::parse` reads it, with its warnings.
+pub fn accessibility(text: &str) -> Result<(String, Vec<String>), String> {
+    crate::magnifier_settings::parse(text).map(|(zoom, warnings)| (format!("{zoom:?}"), warnings))
 }
 
 /// `bindings.toml` as `user_bindings::parse` reads it, with its warnings.

@@ -6,9 +6,9 @@
 //! Types and ranges are those of the installed schemas: GNOME's under
 //! `/usr/share/glib-2.0/schemas` and Athanor's in `forge/specs/athanor-system-config`, except the
 //! delays of slow and bounce keys, which GNOME's schema leaves unbounded and AX11 bounds to
-//! [`KEY_DELAY`]. Keys whose
-//! schema is not shipped yet (`org.athanor.desktop.a11y`) join the table with it; mono audio's,
-//! `org.athanor.desktop.audio`, ships with athanor-sessiond and joins with its Accessibility row.
+//! [`KEY_DELAY`]. Mono audio's
+//! key, whose schema `org.athanor.desktop.audio` ships with athanor-sessiond, joins the table
+//! with its Accessibility row.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -42,10 +42,13 @@ const A11Y: &str = "org.gnome.desktop.a11y";
 const A11Y_APPS: &str = "org.gnome.desktop.a11y.applications";
 const A11Y_IFACE: &str = "org.gnome.desktop.a11y.interface";
 const A11Y_KEYBOARD: &str = "org.gnome.desktop.a11y.keyboard";
+const A11Y_FILTER: &str = "org.athanor.desktop.a11y";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.athanor.desktop.background";
 const IDLE: &str = "org.athanor.desktop.idle";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
+const LOCALE: &str = "org.gnome.system.locale";
+const CALENDAR: &str = "org.gnome.desktop.calendar";
 
 /// The delays of slow and bounce keys, in milliseconds (doc_accessibility.md AX11): Athanor's
 /// bound, since GNOME's schema has none, and the one the compositor refuses a value outside.
@@ -60,9 +63,26 @@ const fn entry(page: &'static str, schema: &'static str, key: &'static str, kind
     }
 }
 
+/// Language and Region (SE19): the region's formats, as LN7 reads them at the next login.
+const REGION: &[Entry] = &[entry("region", LOCALE, "region", Type::Str)];
+
+/// Date and Time (SE19): the clock's format and the calendar's week numbers.
+const DATETIME: &[Entry] = &[
+    entry("datetime", INTERFACE, "clock-format", Type::Str),
+    entry("datetime", CALENDAR, "show-weekdate", Type::Bool),
+];
+
 /// Every key Settings may write, one slice per page: a page that writes adds its slice and one
 /// line here, so that two pages never change the same lines.
-pub const TABLE: &[&[Entry]] = &[ACCESSIBILITY, DESKTOP, WALLPAPER, POWER, SOUND];
+pub const TABLE: &[&[Entry]] = &[
+    ACCESSIBILITY,
+    DESKTOP,
+    WALLPAPER,
+    POWER,
+    SOUND,
+    REGION,
+    DATETIME,
+];
 
 /// Accessibility: the GSettings keys of doc_accessibility.md AX2 whose schema is installed.
 const ACCESSIBILITY: &[Entry] = &[
@@ -141,6 +161,10 @@ const ACCESSIBILITY: &[Entry] = &[
         "always-show-universal-access-status",
         Type::Bool,
     ),
+    // AX10: the inversion and the filter, which the bar relays to the compositor.
+    entry("accessibility", A11Y_FILTER, "color-inversion", Type::Bool),
+    // An enum of the schema: the page writes only its nicks.
+    entry("accessibility", A11Y_FILTER, "color-filter", Type::Str),
 ];
 
 /// Desktop: the hot corner (SE14).
@@ -321,10 +345,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_language_and_date_pages_write_the_keys_of_se19_and_no_others() {
+        assert_eq!(keys_of("region"), ["org.gnome.system.locale region"]);
+        let mut keys = keys_of("datetime");
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "org.gnome.desktop.calendar show-weekdate",
+                "org.gnome.desktop.interface clock-format"
+            ]
+        );
+        assert!(handle::<String>("region", "org.gnome.system.locale", "region").is_some());
+        assert!(handle::<bool>("datetime", "org.gnome.desktop.calendar", "show-weekdate").is_some());
+    }
+
+    #[test]
     fn the_accessibility_page_writes_the_keys_of_ax2_and_no_others() {
         let mut keys = keys_of("accessibility");
         keys.sort();
         let mut ax2 = vec![
+            "org.athanor.desktop.a11y color-filter",
+            "org.athanor.desktop.a11y color-inversion",
             "org.gnome.desktop.a11y always-show-universal-access-status",
             "org.gnome.desktop.a11y.applications screen-keyboard-enabled",
             "org.gnome.desktop.a11y.applications screen-magnifier-enabled",

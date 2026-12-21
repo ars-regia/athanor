@@ -36,8 +36,7 @@ use super::{Around, Cx, Module, Reply, Start, Wake, Wakeup, ICON};
 use crate::ui::look;
 
 const NAME: &str = "org.freedesktop.Notifications";
-const PATH: &str = "/os/athanor/Notifications1";
-const INTERFACE: &str = "os.athanor.Notifications1";
+use athanor_bus_api::notifications1::{INTERFACE, PATH};
 const TIMEOUT_MS: i32 = 5000;
 /// A `List` that failed for another reason than a refusal (a slow daemon at session start)
 /// is asked once more after this.

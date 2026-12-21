@@ -44,6 +44,7 @@ mod keyboard_group;
 mod layer;
 mod lock;
 mod look;
+mod magnifier_settings;
 mod marks;
 mod material;
 mod origin;
@@ -53,7 +54,7 @@ mod output_power;
 mod pacing;
 mod ready;
 mod reveal;
-mod screen_filter;
+
 mod session_calls;
 mod shutdown;
 mod state;
@@ -114,7 +115,7 @@ enum Options {
 enum Part {
     /// The readers of the user's files and state, each with its watch.
     XkbConfig,
-    ScreenFilter,
+    MagnifierSettings,
     FocusTheme,
     InputSettings,
     WindowSettings,
@@ -142,7 +143,7 @@ enum Part {
 /// Everything, in the session.
 const SESSION: &[Part] = &[
     Part::XkbConfig,
-    Part::ScreenFilter,
+    Part::MagnifierSettings,
     Part::FocusTheme,
     Part::InputSettings,
     Part::WindowSettings,
@@ -303,9 +304,9 @@ pub fn run() -> Result<(), Error> {
     if plan.contains(&Part::XkbConfig) {
         xkb_config::start(&mut state, &handle);
     }
-    // The colour filter of cosmic-comp's session, on from the first frame (AX10).
-    if plan.contains(&Part::ScreenFilter) {
-        screen_filter::start(&mut state, &handle);
+    // The magnifier's behaviour (AX10).
+    if plan.contains(&Part::MagnifierSettings) {
+        magnifier_settings::start(&mut state, &handle);
     }
     // The theme of the focus outline (`doc_own_stack.md` decision 31).
     if plan.contains(&Part::FocusTheme) {
@@ -525,7 +526,7 @@ mod tests {
             Part::UserBindings,
             Part::OutputState,
             Part::FocusTheme,
-            Part::ScreenFilter,
+            Part::MagnifierSettings,
             Part::AllowList,
         ] {
             assert!(!plan(&greeter).contains(&part), "{part:?} in the greeter's mode");

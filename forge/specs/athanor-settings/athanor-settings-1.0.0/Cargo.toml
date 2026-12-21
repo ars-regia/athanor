@@ -10,6 +10,7 @@ description = "Athanor's Settings: one Sal window of grouped pages, opened throu
 # GLib's main context, which the bus name and the reads of AccountsService and hostnamed run
 # on, is driven by the compositor client's calloop source, as the control center's.
 [dependencies]
+athanor-bus-api = { path = "../../../../system/athanor-bus-api" }
 athanor-controls = { path = "../../../../system/athanor-controls", default-features = false, features = ["sal"] }
 athanor-i18n = { path = "../../../../system/athanor-i18n" }
 athanor-layout = { path = "../../../../system/athanor-layout" }

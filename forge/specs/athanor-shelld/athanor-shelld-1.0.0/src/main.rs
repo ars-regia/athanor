@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use athanor_shelld::server::{self, Config};
+use athanor_sulphur_client::store::Store;
 use athanor_unit::{crash_loop, journal, notify, sandbox};
 
 /// Installs the panic hook and the journal logger, then either records the exit of a failed
@@ -83,10 +84,24 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    // The unit's ConfigurationDirectory= makes the keyboard's directory; made here too for a run
+    // by hand. The seed is optional: a store it cannot use leaves it out, grants included, and
+    // the daemon still serves.
+    let seed = Store::from_env()
+        .map_err(Into::into)
+        .and_then(|store| athanor_shelld::seed_dirs(&store));
+    let seed = match seed {
+        Ok(seed) => Some(seed),
+        Err(err) => {
+            tracing::warn!(error = %err, "the preference store cannot be used: keyboard.toml is not seeded in this session");
+            None
+        }
+    };
+    let seed_root = seed.as_ref().map(|seed| seed.root().to_owned());
     // Before any thread exists: the runtime below starts none, but zbus and tokio must be
     // confined from their first instruction.
-    let confined =
-        sandbox::ensure_single_threaded().and_then(|()| athanor_shelld::confine(&state_dir, &config_dir));
+    let confined = sandbox::ensure_single_threaded()
+        .and_then(|()| athanor_shelld::confine(&state_dir, &config_dir, seed));
     if let Err(err) = confined {
         tracing::error!(error = %err, "cannot confine the daemon with Landlock");
         return ExitCode::FAILURE;
@@ -101,15 +116,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(serve(state_dir, config_dir))
+    runtime.block_on(serve(state_dir, config_dir, seed_root))
 }
 
 /// Serves both names on the session bus, reports ready to systemd, starts the watchdog on the
-/// serving connection, then waits until the daemon must stop ([`server::Running::stop`]).
+/// serving connection and, with `seed_root`, LN9's keyboard seed into the store there
+/// ([`athanor_shelld::seed`]), then waits until the daemon must stop ([`server::Running::stop`]).
 /// Returns `ExitCode::FAILURE` when the daemon cannot start (`server::start`, a name already
 /// owned included), cannot report ready, or must stop, so that systemd starts it again
 /// (`Restart=on-failure`); the system bus address is the fixed one (`system_address: None`).
-async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
+async fn serve(state_dir: PathBuf, config_dir: PathBuf, seed_root: Option<PathBuf>) -> ExitCode {
     let builder = zbus::connection::Builder::session();
     let query = zbus::connection::Builder::session();
     let running = match server::start(
@@ -135,6 +151,10 @@ async fn serve(state_dir: PathBuf, config_dir: PathBuf) -> ExitCode {
     }
     // On the connection that owns the names, from this runtime's one thread (doc_session.md SN6).
     athanor_unit::watchdog::spawn(&running.connection);
+    // Its own task: a localed that never answers, or a record that never comes, holds nothing.
+    if let Some(root) = seed_root {
+        tokio::spawn(athanor_shelld::seed::run(root, None));
+    }
     tracing::info!("serving org.freedesktop.Notifications and org.kde.StatusNotifierWatcher");
     match running.stop.await {
         // Logged where it was decided.

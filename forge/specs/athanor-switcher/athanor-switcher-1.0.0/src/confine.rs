@@ -42,45 +42,22 @@ pub fn switcher(dirs: &Dirs, var: impl Fn(&str) -> Option<OsString>) -> Grants {
     Grants::new(write, var)
 }
 
-/// `name` as an absolute path, or `None`.
-fn absolute(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
-    var(name).map(PathBuf::from).filter(|p| p.is_absolute())
-}
-
 impl Grants {
-    /// From the environment as `var` reads it and the write directories `write`.
+    /// From the environment as `var` reads it and the write directories `write`. No
+    /// `GSETTINGS_SCHEMA_DIR`: the switcher reads its appearance from dconf's database through
+    /// `athanor_style::dconf`, never through a GSettings schema.
     pub fn new(write: Vec<Checked>, var: impl Fn(&str) -> Option<OsString>) -> Grants {
-        let home = absolute(&var, "HOME");
-        let config =
-            absolute(&var, "XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
-        let data = absolute(&var, "XDG_DATA_HOME")
-            .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
-        let mut data_dirs: Vec<PathBuf> = var("XDG_DATA_DIRS")
-            .map(|value| {
-                std::env::split_paths(&value)
-                    .filter(|p| p.is_absolute())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if data_dirs.is_empty() {
-            data_dirs = vec!["/usr/local/share".into(), "/usr/share".into()];
+        let env = dirs::Env::from_vars(var);
+        let mut read = dirs::reads(&env.config, &["dconf", "fontconfig"]);
+        read.extend(dirs::reads(&env.home, &[".fonts", ".icons"]));
+        read.extend(dirs::reads(
+            env.data_trees(),
+            &["applications", "fonts", "icons", "glib-2.0/schemas"],
+        ));
+        Grants {
+            read: dirs::beside_system(read),
+            write,
         }
-
-        let mut read: Vec<PathBuf> = vec!["/usr".into(), "/etc".into()];
-        if let Some(config) = &config {
-            read.extend(["dconf", "fontconfig"].map(|d| config.join(d)));
-        }
-        if let Some(home) = &home {
-            read.extend([".fonts", ".icons"].map(|d| home.join(d)));
-        }
-        for dir in data.iter().chain(&data_dirs) {
-            read.extend(
-                ["applications", "fonts", "icons", "glib-2.0/schemas"].map(|d| dir.join(d)),
-            );
-        }
-        read.retain(|p| !p.starts_with("/usr") || p == Path::new("/usr"));
-        read.dedup();
-        Grants { read, write }
     }
 
     /// Restricts the calling thread and those it starts afterwards, and denies TCP. The caller

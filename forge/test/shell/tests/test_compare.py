@@ -60,7 +60,7 @@ class CompareTest(unittest.TestCase):
         code = [line.strip() for line in frame.splitlines()[2:] if line.strip() and not line.strip().startswith("//")]
         self.assertEqual(code, [
             'let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);',
-            "ui.min_width = 860.0;",
+            "ui.min_width = WIDTH;",
             "ui.min_height = 560.0;",
             "let body = ui.add(Ui::ROOT, Kind::Row);",
             "let side = ui.add(body, Kind::Column);",

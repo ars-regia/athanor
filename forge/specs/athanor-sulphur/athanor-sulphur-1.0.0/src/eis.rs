@@ -534,7 +534,7 @@ struct Context {
     absolute: HashSet<String>,
 }
 
-/// A context's keyboard: its own keymap, the seat's `xkb_config` compiled again, and its own
+/// A context's keyboard: its own keymap, the seat's `keyboard.toml` compiled again, and its own
 /// xkb state, apart from the seat's physical state (`State::eis_key`).
 struct Keys {
     keymap: xkb::Keymap,
@@ -644,7 +644,7 @@ pub(crate) struct Eis {
     next: u64,
     /// Where a context's source says it removed itself; added to the loop at the first context.
     ended: Option<channel::Sender<u64>>,
-    /// The seat's `xkb_config`, once a file was applied; the default before.
+    /// The seat's `keyboard.toml`, once a file was applied; the default before.
     settings: Option<Settings>,
     /// Set while an injected motion, button or scroll is applied: `pointer_target` then gives
     /// no surface of the portal backend the pointer.

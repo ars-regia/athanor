@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::time::Duration;
 
+use athanor_bus_api::control_center1;
 use athanor_i18n::Catalog;
 use athanor_services::battery::{self as model, DEVICE_IFACE, DISPLAY_DEVICE, UPOWER};
 use athanor_services::mirror::{self, Snapshot, Source};
@@ -25,8 +26,6 @@ use crate::battery::{self, Level, Notice, Notices, Step, SETTINGS_ACTION, SETTIN
 
 const SERVER: &str = "org.freedesktop.Notifications";
 const SERVER_PATH: &str = "/org/freedesktop/Notifications";
-const CONTROL_CENTER: &str = "os.athanor.ControlCenter1";
-const CONTROL_CENTER_PATH: &str = "/os/athanor/ControlCenter1";
 /// How long a call waits for its answer, as the query connections of #1043.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -174,9 +173,9 @@ async fn signal(message: &Message, notices: &mut Notices, query: &Connection) {
             if action == SETTINGS_ACTION && notices.is_shown(sender.as_str(), id) {
                 let shown = call(
                     query,
-                    CONTROL_CENTER,
-                    CONTROL_CENTER_PATH,
-                    CONTROL_CENTER,
+                    control_center1::NAME,
+                    control_center1::PATH,
+                    control_center1::INTERFACE,
                     "Show",
                     &(SETTINGS_PAGE,),
                 )

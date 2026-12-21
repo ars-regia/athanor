@@ -31,6 +31,11 @@ class BusApiResidueTest(unittest.TestCase):
         self.assertEqual(len(self.problems({
             "src/lib.rs": "pub mod polkit;\n", "src/socket.rs": "", "src/polkit.rs": ""})), 1)
 
+    def test_interface_name_modules_pass(self):
+        self.assertEqual(self.problems({
+            "src/lib.rs": "pub mod osd1;\n", "src/polkit.rs": "", "src/control_center1.rs": "",
+            "src/notifications1.rs": "", "src/osd1.rs": ""}), [])
+
     def test_mesh_type_and_crypto_dependency_fail(self):
         found = self.problems({
             "src/lib.rs": "pub struct MeshPeerInfo;\n",

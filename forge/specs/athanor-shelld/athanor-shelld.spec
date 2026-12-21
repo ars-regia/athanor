@@ -5,7 +5,7 @@ Release:        5%{?athanor_content}%{?dist}
 Summary:        The Athanor shell's daemon: desktop notifications and the tray watcher
 License:        GPL-3.0-or-later
 
-BuildRequires:  rust cargo gcc pkgconf-pkg-config
+BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel
 
 %description
 Owns org.freedesktop.Notifications (Desktop Notifications 1.2) and

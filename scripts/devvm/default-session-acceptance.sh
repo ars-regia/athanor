@@ -87,9 +87,10 @@
 #              cosmic-comp starts, and runs the shortcut unit; after a second SIGKILL, a sign-in
 #              to the default stops the compositor in step 1 before it starts it again
 #   a11y       items 17 and 18 left with #864 (SN15 step 2): with the magnifier's GNOME key
-#              true and a11y_screen_filter.ron holding the inversion, the default starts and
-#              the compositor's journal shows the magnifier turned on by the bar, the
-#              inversion read and the shader compiled; a frame's pixels are not looked at
+#              true and a11y_screen_filter.ron holding the inversion, the default starts, the
+#              compositor's journal shows the magnifier turned on by the bar and the shader
+#              compiled, and the bar has copied the inversion into org.athanor.desktop.a11y
+#              once (ADR-0150 P3); a frame's pixels are not looked at
 #   localed    item 19: systemd-localed masked and stopped hands the sign-in off, the journal
 #              naming the failed read of X11Layout
 #   absent     item 9: with the compositor's files removed under `bootc usr-overlay`, no menu,
@@ -246,6 +247,13 @@ wait_until() { # wait_until SECONDS COMMAND...
 in_session() {
     guest_ssh "sudo -u $USER_NAME env XDG_RUNTIME_DIR=$RUNTIME \
 DBUS_SESSION_BUS_ADDRESS=unix:path=$RUNTIME/bus $*"
+}
+
+# Whether the account's GSettings key SCHEMA KEY holds VALUE.
+in_session_is() { # in_session_is SCHEMA KEY VALUE
+    local value
+    value=$(in_session gsettings get "$1" "$2") || return 1
+    [[ $value == "$3" ]]
 }
 
 # Puts the probes and their key tables in the guest; /run is empty after every boot.
@@ -1158,7 +1166,8 @@ handed_off_for() { # handed_off_for CAUSE
     terminated
 }
 
-# Writes TEXT to cosmic-comp's filter record as the account, or removes it with `absent`.
+# Writes TEXT to cosmic-comp's filter record as the account, or removes it with `absent`: the
+# bar copies it into org.athanor.desktop.a11y while that schema's `migrated` is false.
 filter_set() { # filter_set TEXT|absent
     FILTER_SET=1
     if [[ $1 == absent ]]; then
@@ -1177,20 +1186,26 @@ compositor_logged() { # compositor_logged PATTERN
 }
 
 stage_a11y() {
-    local key=org.gnome.desktop.a11y.applications
+    local key=org.gnome.desktop.a11y.applications filters=org.athanor.desktop.a11y
     own_up
     in_session gsettings set "$key" screen-magnifier-enabled true
+    in_session gsettings reset "$filters" color-inversion
+    in_session gsettings reset "$filters" migrated
     log_out
     ended 60 "$SECONDS"
     filter_set '(inverted: true, color_filter: None)'
     own_up
     wait_until 30 compositor_logged 'magnifier on=true' ||
         fail "the key is true and the compositor did not turn the magnifier on 30 s after the session"
-    compositor_logged "colour filter from cosmic-comp's state.*inverted: true" ||
-        fail "the compositor did not read the stored inversion"
+    wait_until 30 in_session_is "$filters" migrated true ||
+        fail "the bar did not mark cosmic-comp's colour filter copied 30 s after the session"
+    in_session_is "$filters" color-inversion true ||
+        fail "the bar did not copy the stored inversion into $filters"
     ! compositor_logged "the colour filter's shader did not compile" ||
         fail "the inversion is stored and the compositor cannot draw it"
     in_session gsettings reset "$key" screen-magnifier-enabled
+    in_session gsettings reset "$filters" color-inversion
+    in_session gsettings reset "$filters" migrated
     log_out
     ended 60 "$SECONDS"
     filter_set absent

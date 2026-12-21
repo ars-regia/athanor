@@ -81,11 +81,15 @@ pub enum First {
     Reopen(Target),
 }
 
+/// The window's width: the widest page's, which a window drawn at the size of its widgets would
+/// otherwise take when the page changes (#1930). A page that needs more is a test failure.
+const WIDTH: f32 = 1040.0;
+
 /// The window's frame: the sidebar, with its search and its list of pages, and the page beside
 /// it, returned as the window, the search, the list and the page.
 fn frame(look: &Look, rtl: bool) -> (Ui, WidgetId, WidgetId, WidgetId) {
     let mut ui = Ui::new(&tr("Settings"), look.theme.clone(), rtl);
-    ui.min_width = 860.0;
+    ui.min_width = WIDTH;
     ui.min_height = 560.0;
     // ponytail: equal halves until Sal's split view (SL3) gives the sidebar its own width
     // and collapses the two below 600 px.
@@ -718,6 +722,8 @@ mod tests {
                 Target::Page("wallpaper"),
                 Target::Page("desktop"),
                 Target::Page("accessibility"),
+                Target::Page("region"),
+                Target::Page("datetime"),
                 Target::Page("about")
             ],
             "Sound waits for its server; Power is always listed"
@@ -743,7 +749,7 @@ mod tests {
             vec![Target::Page("mouse")]
         );
         settings.fill_nav(&mut ui, "");
-        assert_eq!(settings.nav_rows.len(), 9);
+        assert_eq!(settings.nav_rows.len(), 11);
     }
 
     /// A page present while its flag is set, as a page whose service answers late.
@@ -786,6 +792,8 @@ mod tests {
                 Target::Page("wallpaper"),
                 Target::Page("desktop"),
                 Target::Page("accessibility"),
+                Target::Page("region"),
+                Target::Page("datetime"),
                 Target::Page("about")
             ],
             "Mouse goes before its service answers"
@@ -802,7 +810,7 @@ mod tests {
 
         present.set(true);
         settings.follow_presence(&mut ui);
-        assert_eq!(rows(&settings).len(), 9, "Mouse joins once it is present");
+        assert_eq!(rows(&settings).len(), 11, "Mouse joins once it is present");
         assert!(rows(&settings).contains(&Target::Page("mouse")));
         assert_eq!(
             selected(&settings, &ui),
@@ -949,6 +957,61 @@ mod tests {
         let (width, _) = ui.layout();
         settings.navigate(&mut ui, Target::Page("about"));
         assert_eq!(ui.layout().0, width, "the window keeps its width");
+    }
+
+    #[test]
+    fn the_window_keeps_its_width_from_page_to_page() {
+        use crate::gsettings::testing;
+        use crate::pages::sysbus::fake::start;
+        const SCHEMAS: &str = r#"<schemalist>
+<schema id="org.gnome.system.locale" path="/org/gnome/system/locale/">
+<key name="region" type="s"><default>''</default><summary>s</summary></key></schema>
+<schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+<key name="clock-format" type="s"><default>'24h'</default><summary>s</summary></key></schema>
+<schema id="org.gnome.desktop.calendar" path="/org/gnome/desktop/calendar/">
+<key name="show-weekdate" type="b"><default>false</default><summary>s</summary></key></schema>
+</schemalist>"#;
+        // Region and Date and Time read the system bus: they get the fake one, so that no read
+        // completes in another test's turn.
+        let private = testing::private("window-width", &[("width.gschema.xml", SCHEMAS)], "/");
+        let fake = start("window-width");
+        let mut settings = settings(Target::Landing);
+        for (id, page) in &mut settings.pages {
+            match *id {
+                "region" => {
+                    *page = Box::new(pages::region::Region::new(
+                        Some(fake.client.clone()),
+                        Some(fake.client.clone()),
+                        private.store(),
+                        Some(Vec::new()),
+                    ));
+                }
+                "datetime" => {
+                    *page = Box::new(pages::datetime::DateTime::new(
+                        Some(fake.client.clone()),
+                        private.store(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        let mut ui = settings.ui.take().expect("not started");
+        let (width, _) = ui.layout();
+        // Only the pages that read no real bus: a bus read would complete in another test's turn.
+        for id in [
+            "about",
+            "appearance",
+            "wallpaper",
+            "desktop",
+            "accessibility",
+            "region",
+            "datetime",
+        ] {
+            settings.navigate(&mut ui, Target::Page(id));
+            assert_eq!(ui.layout().0, width, "{id} changes the window's width");
+        }
+        settings.navigate(&mut ui, Target::Landing);
+        assert_eq!(ui.layout().0, width, "the landing page is as wide as before");
     }
 
     /// The widgets under `id`, one line each, indented by depth: what each is and shows, and

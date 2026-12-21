@@ -313,7 +313,7 @@ pub struct State {
     /// The key bindings of `bindings.toml` with the defaults (`user_bindings.rs`).
     pub user_bindings: crate::user_bindings::UserBindings,
     /// The keyboard's repeat, rate then delay as `repeat_info` takes them: `REPEAT_RATE` and
-    /// `REPEAT_DELAY` until `xkb_config` sets it.
+    /// `REPEAT_DELAY` until `keyboard.toml` sets it.
     pub repeat: (i32, i32),
     /// The minimised windows, out of the space, each with the location it is restored at.
     pub minimised: Vec<(Window, Point<i32, Logical>)>,

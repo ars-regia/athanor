@@ -332,7 +332,7 @@ msgid "notifications;alerts;do not disturb;popups;"
 msgstr "notifiche;avvisi;non disturbare;popup;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:141
-#: src/pages/accessibility.rs:245
+#: src/pages/accessibility.rs:341
 msgid "Accessibility"
 msgstr "Accessibilità"
 
@@ -341,6 +341,7 @@ msgid "accessibility;screen reader;magnifier;zoom;contrast;large text;cursor;mot
 msgstr "accessibilità;lettore dello schermo;lente;ingrandimento;contrasto;testo grande;cursore;movimento;animazioni;tasti permanenti;tastiera a schermo;audio mono;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:142
+#: src/pages/region.rs:489
 msgid "Language and Region"
 msgstr "Lingua e regione"
 
@@ -349,6 +350,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr "lingua;regione;localizzazione;formati;traduzione;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
+#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
 msgid "Date and Time"
 msgstr "Data e ora"
 
@@ -579,156 +581,216 @@ msgstr "Non verificato: questa macchina non verifica i suoi aggiornamenti"
 msgid "Signed, but pinned to one build: it receives no updates"
 msgstr "Firmato, ma fermo su una sola build: non riceve aggiornamenti"
 
-#: src/pages/accessibility.rs:77
+#: src/pages/accessibility.rs:98
 msgid "Always show the accessibility menu"
 msgstr "Mostra sempre il menu di accessibilità"
 
-#: src/pages/accessibility.rs:78
+#: src/pages/accessibility.rs:99
 msgid "Keep the menu in the bar when no aid is on"
 msgstr "Mantieni il menu nella barra anche se nessun ausilio è attivo"
 
-#: src/pages/accessibility.rs:80
+#: src/pages/accessibility.rs:101
 msgid "Read the screen aloud"
 msgstr "Legge lo schermo ad alta voce"
 
-#: src/pages/accessibility.rs:80
+#: src/pages/accessibility.rs:101
 msgid "Screen reader"
 msgstr "Lettore dello schermo"
 
-#: src/pages/accessibility.rs:82
+#: src/pages/accessibility.rs:103
 msgid "Magnifier"
 msgstr "Lente d'ingrandimento"
 
-#: src/pages/accessibility.rs:83
+#: src/pages/accessibility.rs:104
 msgid "Zoom in and out with Super+= and Super+-"
 msgstr "Ingrandisci e riduci con Super+= e Super+-"
 
-#: src/pages/accessibility.rs:85 src/pages/appearance.rs:130
+#: src/pages/accessibility.rs:107
+msgid "Zoom with the mouse"
+msgstr "Ingrandisci con il mouse"
+
+#: src/pages/accessibility.rs:108
+msgid "Super and the scroll wheel zoom in and out"
+msgstr "Super e la rotellina ingrandiscono e riducono"
+
+#: src/pages/accessibility.rs:110
+msgid "Invert colours"
+msgstr "Inverti i colori"
+
+#: src/pages/accessibility.rs:111 src/pages/appearance.rs:130
 msgid "High contrast"
 msgstr "Contrasto elevato"
 
-#: src/pages/accessibility.rs:86
+#: src/pages/accessibility.rs:112
 msgid "Nothing moves, blinks or slides"
 msgstr "Niente si muove, lampeggia o scorre"
 
-#: src/pages/accessibility.rs:86
+#: src/pages/accessibility.rs:112
 msgid "Reduce motion"
 msgstr "Riduci il movimento"
 
-#: src/pages/accessibility.rs:88
+#: src/pages/accessibility.rs:114
 msgid "Status shapes"
 msgstr "Forme di stato"
 
-#: src/pages/accessibility.rs:89
+#: src/pages/accessibility.rs:115
 msgid "Show a state with a shape as well as a colour"
 msgstr "Mostra uno stato con una forma oltre che con un colore"
 
-#: src/pages/accessibility.rs:92
+#: src/pages/accessibility.rs:118
 msgid "On-screen keyboard"
 msgstr "Tastiera su schermo"
 
-#: src/pages/accessibility.rs:93
+#: src/pages/accessibility.rs:119
 msgid "Type with a keyboard on screen"
 msgstr "Scrivi con una tastiera sullo schermo"
 
-#: src/pages/accessibility.rs:96
+#: src/pages/accessibility.rs:122
 msgid "Sticky keys"
 msgstr "Tasti permanenti"
 
-#: src/pages/accessibility.rs:97
+#: src/pages/accessibility.rs:123
 msgid "Press the keys of a shortcut one at a time"
 msgstr "Premi i tasti di una scorciatoia uno alla volta"
 
-#: src/pages/accessibility.rs:100
+#: src/pages/accessibility.rs:126
 msgid "Slow keys"
 msgstr "Tasti lenti"
 
-#: src/pages/accessibility.rs:101
+#: src/pages/accessibility.rs:127
 msgid "A key types only once it has been held"
 msgstr "Un tasto scrive solo dopo essere stato tenuto premuto"
 
-#: src/pages/accessibility.rs:103
+#: src/pages/accessibility.rs:129
 msgid "Bounce keys"
 msgstr "Tasti non ripetuti"
 
-#: src/pages/accessibility.rs:103
+#: src/pages/accessibility.rs:129
 msgid "Ignore a key pressed again at once"
 msgstr "Ignora un tasto premuto di nuovo subito dopo"
 
-#: src/pages/accessibility.rs:208 src/pages/keyboard.rs:339
+#: src/pages/accessibility.rs:250
+msgid "How much each step zooms in, in percent"
+msgstr "Quanto ingrandisce ogni passo, in percentuale"
+
+#: src/pages/accessibility.rs:255
+msgid "Zoom step"
+msgstr "Passo di ingrandimento"
+
+#: src/pages/accessibility.rs:273
+msgid "Magnified view"
+msgstr "Vista ingrandita"
+
+#: src/pages/accessibility.rs:290
+msgid "Colour filter"
+msgstr "Filtro colore"
+
+#: src/pages/accessibility.rs:304 src/pages/keyboard.rs:339
 msgid "In milliseconds"
 msgstr "In millisecondi"
 
-#: src/pages/accessibility.rs:253
+#: src/pages/accessibility.rs:349
 msgid "Seeing"
 msgstr "Vista"
 
-#: src/pages/accessibility.rs:258 src/pages/accessibility.rs:270
+#: src/pages/accessibility.rs:357 src/pages/accessibility.rs:369
 #: src/pages/mouse.rs:204
 msgid "Default"
 msgstr "Predefinita"
 
-#: src/pages/accessibility.rs:258 src/pages/accessibility.rs:272
+#: src/pages/accessibility.rs:357 src/pages/accessibility.rs:371
 msgid "Large"
 msgstr "Grande"
 
-#: src/pages/accessibility.rs:258 src/pages/accessibility.rs:273
+#: src/pages/accessibility.rs:357 src/pages/accessibility.rs:372
 msgid "Larger"
 msgstr "Più grande"
 
-#: src/pages/accessibility.rs:262
+#: src/pages/accessibility.rs:361
 msgid "Text size"
 msgstr "Dimensione del testo"
 
-#: src/pages/accessibility.rs:271
+#: src/pages/accessibility.rs:370
 msgid "Medium"
 msgstr "Media"
 
-#: src/pages/accessibility.rs:274
+#: src/pages/accessibility.rs:373
 msgid "Largest"
 msgstr "Massima"
 
-#: src/pages/accessibility.rs:280
+#: src/pages/accessibility.rs:379
 msgid "Cursor size"
 msgstr "Dimensione del puntatore"
 
-#: src/pages/accessibility.rs:281
+#: src/pages/accessibility.rs:380
 msgid "Applications follow at once; the pointer the desktop draws changes at the next login"
 msgstr "Le applicazioni si adeguano subito; il puntatore disegnato dal desktop cambia al prossimo accesso"
 
-#: src/pages/accessibility.rs:289 src/pages/keyboard.rs:295
+#: src/pages/accessibility.rs:388 src/pages/keyboard.rs:295
 msgid "Typing"
 msgstr "Digitazione"
 
-#: src/pages/accessibility.rs:293
+#: src/pages/accessibility.rs:392
 msgid "Slow keys delay"
 msgstr "Ritardo dei tasti lenti"
 
-#: src/pages/accessibility.rs:300
+#: src/pages/accessibility.rs:399
 msgid "Bounce keys delay"
 msgstr "Ritardo dei tasti non ripetuti"
 
-#: src/pages/accessibility.rs:305
+#: src/pages/accessibility.rs:404
 msgid "Set on the Keyboard page"
 msgstr "Si imposta nella pagina Tastiera"
 
-#: src/pages/accessibility.rs:306
+#: src/pages/accessibility.rs:405
 #, rust-format
 msgid "{} ms"
 msgstr "{} ms"
 
-#: src/pages/accessibility.rs:307 src/pages/keyboard.rs:345
+#: src/pages/accessibility.rs:406 src/pages/keyboard.rs:345
 msgid "Repeat delay"
 msgstr "Ritardo di ripetizione"
 
-#: src/pages/accessibility.rs:308
+#: src/pages/accessibility.rs:407
 #, rust-format
 msgid "{} per second"
 msgstr "{} al secondo"
 
-#: src/pages/accessibility.rs:309 src/pages/keyboard.rs:365
+#: src/pages/accessibility.rs:408 src/pages/keyboard.rs:365
 msgid "Repeat rate"
 msgstr "Velocità di ripetizione"
+
+#: src/pages/accessibility.rs:487
+msgid "Moves when the pointer reaches its edge"
+msgstr "Si sposta quando il puntatore ne raggiunge il bordo"
+
+#: src/pages/accessibility.rs:488
+msgid "Keeps the pointer in the middle"
+msgstr "Tiene il puntatore al centro"
+
+#: src/pages/accessibility.rs:489
+msgid "Moves with the pointer"
+msgstr "Si sposta con il puntatore"
+
+#: src/pages/accessibility.rs:495
+msgid "Greyscale"
+msgstr "Scala di grigi"
+
+#: src/pages/accessibility.rs:496
+msgid "Red-green (protanopia)"
+msgstr "Rosso-verde (protanopia)"
+
+#: src/pages/accessibility.rs:497
+msgid "Green-red (deuteranopia)"
+msgstr "Verde-rosso (deuteranopia)"
+
+#: src/pages/accessibility.rs:498
+msgid "Blue-yellow (tritanopia)"
+msgstr "Blu-giallo (tritanopia)"
+
+#: src/pages/accessibility.rs:499
+msgid "No colour filter"
+msgstr "Nessun filtro colore"
 
 #: src/pages/appearance.rs:67
 msgid "Blue"
@@ -785,6 +847,47 @@ msgstr "Colori e contorni più marcati"
 #: src/pages/appearance.rs:135
 msgid "Accent colour"
 msgstr "Colore d'accento"
+
+#: src/pages/datetime.rs:231
+#, rust-format
+msgid "The time settings cannot be read: {}"
+msgstr "Non è possibile leggere le impostazioni dell'ora: {}"
+
+#: src/pages/datetime.rs:240
+msgid "Set the time automatically"
+msgstr "Imposta l'ora automaticamente"
+
+#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:527
+msgid "Asks for an administrator's password"
+msgstr "Richiede la password di un amministratore"
+
+#: src/pages/datetime.rs:250
+msgid "Time zone"
+msgstr "Fuso orario"
+
+#: src/pages/datetime.rs:257
+msgid "Clock"
+msgstr "Orologio"
+
+#: src/pages/datetime.rs:261
+msgid "24-hour"
+msgstr "24 ore"
+
+#: src/pages/datetime.rs:262
+msgid "12-hour"
+msgstr "12 ore"
+
+#: src/pages/datetime.rs:265
+msgid "Clock format"
+msgstr "Formato dell'orologio"
+
+#: src/pages/datetime.rs:283
+msgid "Week numbers"
+msgstr "Numeri della settimana"
+
+#: src/pages/datetime.rs:284
+msgid "Show the number of the week in the calendar"
+msgstr "Mostra il numero della settimana nel calendario"
 
 #: src/pages/desktop.rs:94
 msgid "Bar"
@@ -1157,7 +1260,7 @@ msgstr "{} può essere riassegnata, non rimossa"
 msgid "The keyboard settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni della tastiera: {}"
 
-#: src/pages/mod.rs:103
+#: src/pages/mod.rs:106
 #, rust-format
 msgid "Not saved: {}"
 msgstr "Non salvato: {}"
@@ -1360,6 +1463,77 @@ msgstr "1 minuto"
 msgid "{} minutes"
 msgstr "{} minuti"
 
+#: src/pages/region.rs:98
+msgid "the user's id cannot be read"
+msgstr "non è possibile leggere l'identificativo dell'utente"
+
+#: src/pages/region.rs:115
+msgid "AccountsService named no user"
+msgstr "AccountsService non ha indicato alcun utente"
+
+#: src/pages/region.rs:452
+msgid "Complete"
+msgstr "Completa"
+
+#: src/pages/region.rs:454
+msgid "Partial translation"
+msgstr "Traduzione parziale"
+
+#: src/pages/region.rs:497
+#, rust-format
+msgid "The languages cannot be listed: {}"
+msgstr "Non è possibile elencare le lingue: {}"
+
+#: src/pages/region.rs:502
+#, rust-format
+msgid "The language settings cannot be read: {}"
+msgstr "Non è possibile leggere le impostazioni della lingua: {}"
+
+#: src/pages/region.rs:508 src/pages/region.rs:518
+msgid "Language"
+msgstr "Lingua"
+
+#: src/pages/region.rs:512
+msgid "The language of your programs"
+msgstr "La lingua dei tuoi programmi"
+
+#: src/pages/region.rs:524
+msgid "Login screen and new users"
+msgstr "Schermata di accesso e nuovi utenti"
+
+#: src/pages/region.rs:534
+msgid "System language"
+msgstr "Lingua di sistema"
+
+#: src/pages/region.rs:543 src/pages/region.rs:571
+msgid "Formats"
+msgstr "Formati"
+
+#: src/pages/region.rs:555
+msgid "Same as the language"
+msgstr "Come la lingua"
+
+#: src/pages/region.rs:568
+msgid "Dates, numbers, currency and units"
+msgstr "Date, numeri, valuta e unità"
+
+#: src/pages/region.rs:580
+msgid "Next login"
+msgstr "Prossimo accesso"
+
+#: src/pages/region.rs:584
+#, rust-format
+msgid "Cannot log out: {}"
+msgstr "Impossibile uscire: {}"
+
+#: src/pages/region.rs:589
+msgid "Applies at your next login"
+msgstr "Si applica al prossimo accesso"
+
+#: src/pages/region.rs:591
+msgid "Log Out"
+msgstr "Esci"
+
 #: src/pages/sound.rs:175
 msgid "Devices"
 msgstr "Dispositivi"
@@ -1398,27 +1572,27 @@ msgstr "Focolare"
 msgid "Same picture on every display"
 msgstr "La stessa immagine su ogni schermo"
 
-#: src/window.rs:87 src/window.rs:373
+#: src/window.rs:91 src/window.rs:377
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/window.rs:94
+#: src/window.rs:98
 msgid "Search settings"
 msgstr "Cerca nelle impostazioni"
 
-#: src/window.rs:95
+#: src/window.rs:99
 msgid "Pages"
 msgstr "Pagine"
 
-#: src/window.rs:376 src/window.rs:377
+#: src/window.rs:380 src/window.rs:381
 msgid "Your account"
 msgstr "Il tuo account"
 
-#: src/window.rs:383 src/window.rs:384 src/window.rs:388
+#: src/window.rs:387 src/window.rs:388 src/window.rs:392
 msgid "This device"
 msgstr "Questo dispositivo"
 
-#: src/window.rs:401
+#: src/window.rs:405
 msgid "Groups"
 msgstr "Gruppi"
 

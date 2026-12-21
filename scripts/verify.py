@@ -4536,12 +4536,6 @@ def check_specs():
 COSMIC_ALLOWED = (
     "system/athanor-sulphur-client/",
     "forge/tools/calmo-cosmic-theme/",
-    # The own compositor reads cosmic-comp's keyboard layouts (doc_own_stack.md decision 27).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/xkb_config.rs",
-    # It reads and writes cosmic-comp's colour filter and reads its accessibility_zoom, so both
-    # sessions share one state, until cosmic-comp's session leaves the greeter
-    # (doc_own_stack.md decision 28, doc_accessibility.md AX10).
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/screen_filter.rs",
 )
 BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")
 COSMIC_APPLICATION_ID = re.compile(r"com\.system76\.\w+\.desktop\b|app-athanor-com\.system76\.\w+(?:\*@|@[\w-]+)\.service\b")
@@ -4645,12 +4639,20 @@ STORE_NAMERS = {
         "the compositor's reader of bindings.toml (doc_own_stack.md, decision 38)",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/focus_theme.rs":
         "the compositor's reader of appearance.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/xkb_config.rs":
+        "the compositor's reader of keyboard.toml (doc_own_stack.md, decision 38)",
+    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/magnifier_settings.rs":
+        "the compositor's reader of accessibility.toml (doc_own_stack.md, decision 38)",
+    "forge/test/shell/rig.sh":
+        "the rig's seed of keyboard.toml for the compositor's scenes, written before the session as the import would (ADR-0150 P2)",
     "forge/specs/athanor-preferences-import/athanor-preferences-import-1.0.0/data/athanor-preferences-import.service":
         "ConfigurationDirectory= of the import's unit, which makes the directory (ADR-0150 point 6)",
     "forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service":
         "ConfigurationDirectory= of the control center's unit, which makes the directory its appearance writes to (ADR-0150, CC2)",
     "forge/specs/athanor-bar/athanor-bar-1.0.0/data/athanor-bar.service":
         "ConfigurationDirectory= of the bar's unit, which makes the directory its appearance writes to (ADR-0150, BR1)",
+    "forge/specs/athanor-shelld/athanor-shelld-1.0.0/data/athanor-shelld.service":
+        "ConfigurationDirectory= of shelld's unit, which makes the keyboard's directory its seed writes to (ADR-0150 point 6, LN9)",
 }
 # A file of the store a writer module of the client names: `pub const FILE: &str = "input.toml";`.
 STORE_WRITER_FILE = re.compile(r'^pub const (\w+): &str = "([\w-]+\.toml)";', re.M)
@@ -7002,21 +7004,26 @@ BUS_API_DENIED_DEPS = ("x25519-dalek", "ed25519-dalek", "ring", "rand_core", "ze
 BUS_API_DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
+# The polkit client, and one module per own D-Bus interface whose names it holds (#2079).
+BUS_API_MODULES = ("lib.rs", "polkit.rs", "control_center1.rs", "notifications1.rs", "osd1.rs")
+
+
 def bus_api_residue(root):
     """The mesh and post-quantum residue ADR-0103 D10 deletes from athanor-bus-api.
 
-    Only lib.rs and polkit.rs may exist under src/, deliberately: the crate is the shared
-    polkit client and nothing else (ADR-0103 D10). Any other file in the crate, tests/ and
-    build.rs included, is searched for mesh identifiers (case-insensitive), and every
-    dependency table of Cargo.toml (target-specific ones too) is checked against a deny-list."""
+    Only the files of BUS_API_MODULES may exist under src/, deliberately: the crate is the
+    shared polkit client (ADR-0103 D10) and the names of the shell's own D-Bus interfaces
+    (#2079), and nothing else. Every file in the crate, tests/ and build.rs included, is
+    searched for mesh identifiers (case-insensitive), and every dependency table of Cargo.toml
+    (target-specific ones too) is checked against a deny-list."""
     crate = root / "system" / "athanor-bus-api"
     problems = []
     for f in sorted(crate.rglob("*.rs")):
         rel = f.relative_to(root)
-        if f.parent == crate / "src" and f.name in ("lib.rs", "polkit.rs"):
+        if f.parent == crate / "src" and f.name in BUS_API_MODULES:
             pass
         elif f.parent == crate / "src" or "src" in f.relative_to(crate).parts:
-            problems.append(f"{rel}: module outside lib.rs and polkit.rs (ADR-0103 D10)")
+            problems.append(f"{rel}: module outside {', '.join(BUS_API_MODULES)} (ADR-0103 D10, #2079)")
         for m in sorted({m.group(0) for m in BUS_API_MESH_IDENT.finditer(f.read_text())}):
             problems.append(f"{rel}: {m} is mesh or post-quantum residue (ADR-0103 D10)")
     manifest = crate / "Cargo.toml"
