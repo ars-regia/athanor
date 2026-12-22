@@ -106,7 +106,7 @@ fn to_send(now: &glib::DateTime, chosen: (Option<Date>, Option<Time>)) -> Option
     if wall(&at) != Some(asked) {
         return None;
     }
-    let shift = glib::TimeSpan(at.utc_offset().0 - now.utc_offset().0);
+    let shift = glib::TimeSpan(at.utc_offset().0.saturating_sub(now.utc_offset().0));
     let twin = at.add(shift).ok().filter(|twin| wall(twin) == Some(asked));
     let at = twin.unwrap_or(at);
     if chosen.1.is_none() {
