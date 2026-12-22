@@ -228,6 +228,14 @@ def main():
             until(lambda: surface_requests(keyboard) > before, 10),
             text(TRACE)[-2000:],
         )
+    before = surface_requests("set_keyboard_interactivity(1)")
+    code, error = call("Hide")
+    expect("Hide while hidden is answered", code == 0, (code, error))
+    expect(
+        "Hide while hidden does not show the overview",
+        not until(lambda: surface_requests("set_keyboard_interactivity(1)") > before, 2),
+        text(TRACE)[-2000:],
+    )
     expect(
         "showing and hiding raise no protocol error",
         not re.search(r"wl_display@1\.error\(", text(TRACE)),

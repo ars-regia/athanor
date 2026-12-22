@@ -141,7 +141,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   (build it with `forge/test/shell/rig.sh build-compositor-client`) and checks, in the VM's
   session, the launch of package 2a (`doc_bar.md`, BR2 and BR3): an application on its own
   restricted socket in a transient unit, a `Terminal=true` entry through `xdg-terminal-exec`,
-  and the three COSMIC openers, cold and warm. Screenshots land in
+  and the two COSMIC openers (launcher and application library), cold and warm. Screenshots land in
   `.scratch/compositor-acceptance/`; look at the openers' ones.
 - `lock-acceptance.sh [stage...]` checks the session lock of LP18 step 3,
   `athanor-lock.service`, and the polkit agent of release 0.9 on the image as installed

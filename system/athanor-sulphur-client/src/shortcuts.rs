@@ -550,6 +550,16 @@ fn os13() -> Os13 {
     })
 }
 
+impl Os13 {
+    /// Whether `line` is Athanor's own or COSMIC's stock command for `system`, not the user's.
+    fn stock(&self, system: &str, line: &str) -> bool {
+        self.systems
+            .get(system)
+            .and_then(Value::as_array)
+            .is_some_and(|ours| ours.iter().any(|command| command.as_str() == Some(line)))
+    }
+}
+
 /// Who put a listed binding in force.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -600,7 +610,8 @@ pub struct Listing {
 /// know, a field a binding does not know, a binding the grammar refuses, by key code, with no
 /// key or on a protected key, a `focus` inwards or outwards, a `system` action with neither a
 /// default (OS13 binds every one that has, on a row or keyless) nor the user's command, and
-/// the lock's or the screen reader's command or a name that is not a system action. A file
+/// the lock's or the screen reader's command, COSMIC's stock command for a system action, which
+/// an earlier import may have stored, or a name that is not a system action. A file
 /// `Store::read` refuses is an error and lists nothing.
 // shortcut: a key name xkbcommon does not know, and an action of COSMIC's that Sulphur does not
 // carry out (`maximize`, `orientation` and the like), are listed while the compositor skips
@@ -618,6 +629,7 @@ pub fn list(store: &Store) -> Result<Listing, Error> {
                 let checked = match (grammar::SYSTEMS.contains(&name.as_str()), line.as_str()) {
                     (false, _) => Err("not a system action".to_owned()),
                     (true, _) if grammar::KEPT_SYSTEMS.contains(&name.as_str()) => Err("not the user's to replace".to_owned()),
+                    (true, Some(line)) if os13.stock(&name, line) => Err("COSMIC's stock command".to_owned()),
                     (true, Some(line)) => grammar::runnable(line).map(|()| line.to_owned()),
                     (true, None) => Err("not a command line".to_owned()),
                 };
@@ -788,6 +800,9 @@ pub fn set_command(store: &Store, system: &str, command: Option<&str>) -> Result
         match command {
             Some(line) => {
                 grammar::command(line).map_err(refuse)?;
+                if os13().stock(system, line) {
+                    return Err(refuse(format!("{line} is not a replacement for {system}")));
+                }
                 commands.insert(system.to_owned(), Value::String(line.to_owned()));
             }
             None => {
@@ -888,10 +903,7 @@ pub(crate) fn import(locked: &store::Locked<'_>, cosmic: Option<&Path>) -> Resul
                 Some(system) => grammar::command(&line).map(|()| system),
             };
             match checked {
-                Ok(system)
-                    if os13.systems.get(system).and_then(Value::as_array).is_some_and(|ours| {
-                        ours.iter().any(|command| command.as_str() == Some(line.as_str()))
-                    }) => {}
+                Ok(system) if os13.stock(system, &line) => {}
                 Ok(system) => {
                     commands.insert(system.to_owned(), Value::String(line));
                 }
@@ -1282,6 +1294,21 @@ mod tests {
         assert!(find(&listing, "Super+o").is_none());
         assert!(listing.bindings.iter().filter(|listed| listed.keys() == "Super+q").count() == 1);
         assert_eq!(listing.commands, [("terminal".to_owned(), "foot".to_owned())]);
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// COSMIC's stock command, which an earlier import may have stored, is not listed, and the
+    /// writer refuses it.
+    #[test]
+    fn a_stock_cosmic_command_is_not_the_users() {
+        let (dir, store) = listed_store(
+            "list-stock",
+            "schema = 1\n[system_actions]\nworkspace_overview = \"cosmic-workspaces\"\nterminal = \"foot\"\n",
+        );
+        let listing = list(&store).expect("list");
+        assert_eq!(listing.commands, [("terminal".to_owned(), "foot".to_owned())]);
+        assert!(find(&listing, "Super+w").is_some_and(|listed| listed.origin == Origin::Default));
+        set_command(&store, "workspace_overview", Some("cosmic-workspaces")).expect_err("refused");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 

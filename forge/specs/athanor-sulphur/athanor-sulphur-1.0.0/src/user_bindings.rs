@@ -110,6 +110,15 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
     ("workspace_overview", Some(Action::Call(&OVERVIEW))),
 ];
 
+/// COSMIC's stock commands for the system actions Athanor carries out itself. Not the user's
+/// choice: a file an earlier import wrote may hold one, and its program leaves the image
+/// (OV17), so the action keeps its default.
+const STOCK: &[(&str, &str)] = &[
+    ("app_library", "cosmic-app-library"),
+    ("launcher", "cosmic-launcher"),
+    ("workspace_overview", "cosmic-workspaces"),
+];
+
 /// What one `[[binding]]` table does.
 enum Row {
     Bind(Trigger, Action),
@@ -274,6 +283,9 @@ pub(crate) fn parse(text: &str) -> Result<(UserBindings, Vec<String>), String> {
                     (None, _) => skipped.push(format!("system_actions.{name}: unknown")),
                     (Some(_), _) if ["lock_screen", "screen_reader"].contains(&name.as_str()) => {
                         skipped.push(format!("system_actions.{name}: not the user's to replace"))
+                    }
+                    (Some((system, _)), Some(line)) if STOCK.contains(&(*system, line)) => {
+                        skipped.push(format!("system_actions.{name}: COSMIC's stock command"))
                     }
                     (Some((system, _)), Some(line)) => {
                         replaced.push((system, commands.len()));
@@ -456,6 +468,40 @@ mod tests {
             panic!("terminal")
         };
         assert_eq!(bindings.command(n), Some("foot"));
+    }
+
+    /// COSMIC's stock command, which an earlier import may have stored, leaves the default in
+    /// place, and `STOCK` is the client's list of them (the `gdbus` line there is Athanor's own).
+    #[test]
+    fn a_stock_cosmic_command_keeps_the_default() {
+        let (bindings, skipped) = parse(
+            "schema = 1\n[system_actions]\nworkspace_overview = \"cosmic-workspaces\"\n\
+             launcher = \"cosmic-launcher\"\napp_library = \"my-library\"\n",
+        )
+        .expect("read");
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert_eq!(
+            action(&bindings, SUPER, Keysym::w),
+            Some(Action::Call(&OVERVIEW))
+        );
+        assert_eq!(bindings.super_alone(), Action::Call(&LAUNCHER));
+        assert_eq!(bindings.command(0), Some("my-library"));
+
+        let copy = table(include_str!(
+            "../../../../../system/athanor-sulphur-client/data/os13-bindings.toml"
+        ))
+        .expect("the client's copy");
+        let mut listed = Vec::new();
+        for (system, lines) in copy["cosmic"]["system_actions"].as_table().expect("table") {
+            for line in lines.as_array().expect("list") {
+                let line = line.as_str().expect("string");
+                if !line.starts_with("gdbus ") {
+                    listed.push((system.as_str(), line));
+                }
+            }
+        }
+        listed.sort_unstable();
+        assert_eq!(listed, STOCK);
     }
 
     /// Super alone shows the launcher, or runs the user's command for it, which no key binds.
