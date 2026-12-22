@@ -256,7 +256,7 @@ def main():
         len(
             re.findall(r"(INFO|<6>).*the session is locked; the call is refused", text(TRACE))
         )
-        >= 6,
+        >= 2 * len(CALLS),
         text(TRACE)[-2000:],
     )
     LOCKED.write_text("false", encoding="utf-8")
