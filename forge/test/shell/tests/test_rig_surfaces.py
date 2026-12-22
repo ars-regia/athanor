@@ -31,27 +31,23 @@ def case(name, after):
 
 class GreeterUnderTheOwnCompositor(unittest.TestCase):
     """The greeter turns non-dumpable before it connects, so every scene that starts it takes
-    RIG_PTRACE under athanor-sulphur only (rig.sh's greeter_ptrace), and none refuses it there."""
+    RIG_PTRACE."""
 
     def test_every_greeter_scene_takes_the_ptrace_stand_in(self):
         text = RIG.read_text(encoding="utf-8")
         capture = text[text.index("\ncapture_greeter() {"):]
         capture = capture[: capture.index("\n}\n")]
         for body in (capture, case("greeter", "atspi"), case("greeter", "orca")):
-            self.assertIn("RIG_PTRACE=$greeter_ptrace in_rig ", body)
-            self.assertNotIn("RIG_PTRACE=1 in_rig ", body)
+            self.assertIn("RIG_PTRACE=1 in_rig ", body)
         self.assertIn('surface_not_closed orca "$2" "orca-$2"', case("greeter", "orca"))
-        self.assertNotIn("the greeter runs under cosmic-comp only", text)
-        # CAP_SYS_PTRACE under athanor-sulphur only: the cosmic-comp scenes of CI never take it.
-        self.assertIn('greeter_ptrace=0\nif [ "${RIG_COMPOSITOR:-}" = athanor ]; then\n    greeter_ptrace=1\nfi\n', text)
 
-    def test_rig_ptrace_is_set_at_the_three_greeter_scenes_and_lock_memory_only(self):
+    def test_rig_ptrace_is_set_at_the_four_greeter_scenes_and_lock_memory_only(self):
         # CAP_SYS_PTRACE weakens the rig's attach checks: every site that sets it is counted.
         text = RIG.read_text(encoding="utf-8")
         sets = [line.strip() for line in text.splitlines()
                 if "RIG_PTRACE=" in line and not line.lstrip().startswith("#")]
-        greeter = [line for line in sets if line.startswith("RIG_PTRACE=$greeter_ptrace in_rig ")]
-        self.assertEqual(len(greeter), 3, sets)
+        greeter = [line for line in sets if line.startswith("RIG_PTRACE=1 in_rig ")]
+        self.assertEqual(len(greeter), 4, sets)
         others = [line for line in sets if line not in greeter]
         self.assertEqual(len(others), 1, sets)
         memory = text[text.index("\nlock-memory)\n"):]
@@ -112,13 +108,11 @@ class PopoverScenes(unittest.TestCase):
 
 
 class OwnCompositorScenesRunInSystemdMode(unittest.TestCase):
-    """#971: a recipe that always runs under athanor-sulphur must set RIG_COMPOSITOR where
-    in_rig reads it, or the container runs without --systemd=always and in-unit.sh cannot make
+    """#971: a scene's container needs --systemd=always, or in-unit.sh cannot make
     grim's cgroup (mkdir /sys/fs/cgroup/rig-grim.service: Read-only file system)."""
 
     def scenes(self, *args):
-        """The podman runs of scene.sh by `rig.sh <args>` without RIG_COMPOSITOR on the host,
-        each with the RIG_COMPOSITOR podman sees, through a podman that only records."""
+        """The podman runs of scene.sh by `rig.sh <args>`, through a podman that only records."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "path").mkdir()
@@ -127,7 +121,7 @@ class OwnCompositorScenesRunInSystemdMode(unittest.TestCase):
                 (tmp / "out" / "bin" / name).write_text("")
                 (tmp / "out" / "bin" / name).chmod(0o755)
             podman = tmp / "path" / "podman"
-            podman.write_text(f'#!/bin/sh\necho "${{RIG_COMPOSITOR:-}}|$*" >> {tmp}/runs\n')
+            podman.write_text(f'#!/bin/sh\necho "$*" >> {tmp}/runs\n')
             podman.chmod(0o755)
             env = {k: v for k, v in os.environ.items() if k != "RIG_COMPOSITOR"}
             env.update(fake_v3.ENV)
@@ -136,8 +130,9 @@ class OwnCompositorScenesRunInSystemdMode(unittest.TestCase):
             runs = (tmp / "runs").read_text(encoding="utf-8").splitlines()
         return [run for run in runs if "scene.sh" in run]
 
-    def test_each_scene_of_an_own_compositor_recipe_runs_in_systemd_mode(self):
+    def test_each_scene_runs_in_systemd_mode(self):
         for args in (
+            ("surface", "gtk-gallery"),
             ("surface", "toolkit-gallery"),
             ("surface", "toolkit-chooser"),
             ("atspi", "toolkit-chooser"),
@@ -146,16 +141,7 @@ class OwnCompositorScenesRunInSystemdMode(unittest.TestCase):
             scenes = self.scenes(*args)
             self.assertTrue(scenes, args)
             for run in scenes:
-                seen, _, command = run.partition("|")
-                self.assertEqual(seen, "athanor", (args, command))
-                self.assertIn("--systemd=always", command, args)
-                self.assertIn("-e RIG_COMPOSITOR", command, args)
-
-    def test_the_gtk_gallery_stays_under_cosmic_comp(self):
-        scenes = self.scenes("surface", "gtk-gallery")
-        self.assertTrue(scenes)
-        for run in scenes:
-            self.assertNotIn("--systemd=always", run)
+                self.assertIn("--systemd=always", run, args)
 
 
 # The CI run's trust environment must not reach the scripts under test (#1257).

@@ -1,21 +1,24 @@
 #!/usr/bin/python3
-"""compositor_e2e.py - package 2a in the rig: athanor-sulphur-client against the
-cosmic-comp of a scene, through its cc-probe example. Two windows of our own
-(cc_window.py) are the subjects. The same probe against the parent sway, which offers
-none of the COSMIC globals, must fail each request with an error and never crash. The
-client run from calloop (cc-launch: a plain Wayland connection, GLib's main context in a
-calloop loop) reads the output from wl_output and launches a desktop entry behind a
-security context, through fake_systemd.py. Under RIG_COMPOSITOR=athanor the probe runs
-against athanor-sulphur instead, as its rig unit (rig-cc-probe.service, which
-rig-privileged-clients grants the toplevel list, athanor_toplevel_manager_v1,
-athanor_toplevel_actions_v1, the workspaces and athanor_workspace_tiling_manager_v1), and
-outside that unit sees no window; there its Launcher opener calls athanor-launcher's
-os.athanor.Launcher1 and its application library opener athanor-library's os.athanor.Library1
-(doc_own_stack.md, decision 28; doc_launcher.md, LA12 stage 1), here a fake that owns the name. There
-too a client run as the shipped allow-list's athanor-lock line keeps the session lock when it
-turns non-dumpable after connecting, and is denied it when non-dumpable before (D42, #1400;
-dumpable_client.py). Runs as the scene's RIG_HOLD; checks every expectation and exits 1 if any
-does not hold.
+"""compositor_e2e.py athanor|sway - package 2a in the rig: athanor-sulphur-client against the
+compositor of a scene, through its cc-probe example. Runs as the scene's RIG_HOLD; checks every
+expectation and exits 1 if any does not hold.
+
+`athanor`: against athanor-sulphur, with two windows of our own (cc_window.py) as the subjects.
+The probe runs as its rig unit (rig-cc-probe.service, which rig-privileged-clients grants the
+toplevel list, athanor_toplevel_manager_v1, athanor_toplevel_actions_v1, the workspaces and
+athanor_workspace_tiling_manager_v1), and outside that unit sees no window. Its Launcher opener
+calls athanor-launcher's os.athanor.Launcher1 and its application library opener
+athanor-library's os.athanor.Library1 (doc_own_stack.md, decision 28; doc_launcher.md, LA12
+stage 1), here a fake that owns the name. A client run as the shipped allow-list's athanor-lock
+line keeps the session lock when it turns non-dumpable after connecting, and is denied it when
+non-dumpable before (D42, #1400; dumpable_client.py). The client run from calloop (cc-launch: a
+plain Wayland connection, GLib's main context in a calloop loop) reads the output from wl_output
+and launches a desktop entry behind a security context, through fake_systemd.py; it runs as
+`launch`, on a session bus of its own, because the scene's systemd name answers the compositor's
+origin check only (session.sh).
+
+`sway`: against the parent sway of a RIG_NESTED=1 scene (RIG_PARENT_DISPLAY), which offers none
+of the shell's globals: the same probe must fail each request with an error and never crash.
 """
 
 import json
@@ -113,13 +116,6 @@ def events(lines, kind):
     return [line["event"][kind] for line in lines if kind in line.get("event", {})]
 
 
-def sway_display():
-    """The parent's socket: the Wayland socket of the scene that is not cosmic-comp's."""
-    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-    sockets = sorted(p.name for p in runtime.iterdir() if re.fullmatch(r"wayland-\d+", p.name))
-    return next(name for name in sockets if name != os.environ["WAYLAND_DISPLAY"])
-
-
 def globals_of(text):
     return set(re.findall(r"interface: '(\w+)'", text))
 
@@ -148,7 +144,7 @@ def launch():
             result = lines[0] if lines else {}
             expect("cc-launch: the output is read from wl_output",
                    run.returncode == 0
-                   and result.get("outputs") == [{"connector": "WINIT-0", "width": 1280, "height": 800}],
+                   and result.get("outputs") == [{"connector": "headless-0", "width": 1280, "height": 800}],
                    lines)
             expect("cc-launch: the desktop entry starts in its own unit",
                    re.fullmatch(r"app-athanor-org\.athanor\.CcLaunch@[0-9a-f]{32}\.service",
@@ -170,65 +166,6 @@ def launch():
         finally:
             fake.terminate()
             fake.wait(timeout=10)
-
-
-def cosmic_comp():
-    second = subprocess.Popen(["python3", str(WINDOW), "2"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL)
-    code, lines = probe("watch", "2", "snapshot")
-    state = snapshot(lines)
-    apps = {window["app_id"] for window in state.get("windows", [])}
-    expect("both windows are listed", code == 0 and {FIRST, SECOND} <= apps, lines)
-    active = [w for w in state.get("workspaces", []) if w["active"]]
-    expect("one active workspace, floating, on WINIT-0",
-           len(active) == 1 and active[0]["tiling"] == "Floating" and active[0]["output"] == "WINIT-0",
-           lines)
-    expect("the seeded layouts are named in group order",
-           state.get("keyboard_layouts") == ["English (US)", "Italian"], lines)
-    expect("accessibility is read", state.get("accessibility") is not None, lines)
-    expect("cosmic-comp is not the own compositor", state.get("own_compositor") is False, lines)
-    expect("the output has its connector and logical size",
-           state.get("outputs") == [{"connector": "WINIT-0", "width": 1280, "height": 800}], lines)
-
-    code, lines = probe("minimize", FIRST, "unminimize", FIRST, "activate", SECOND, "activate", FIRST)
-    changed = [w for w in events(lines, "window_changed") if w["app_id"] == FIRST]
-    expect("minimize, unminimize and activate arrive as window changes",
-           code == 0 and any(w["minimized"] for w in changed)
-           and any(not w["minimized"] and w["activated"] for w in changed), lines)
-
-    code, lines = probe("react", FIRST, "minimize", FIRST, "watch", "1")
-    changed = [w["minimized"] for w in events(lines, "window_changed") if w["app_id"] == FIRST]
-    expect("a handler that acts from inside the callback works",
-           code == 0 and {"reacted": True} in lines and True in changed and changed[-1:] == [False], lines)
-
-    # Another reader (here roundtrips on the connection's own queue) empties the socket after
-    # moving the client's events into its queue: they must still arrive, with no further
-    # traffic to wake anyone.
-    code, lines = probe("drain", "minimize", FIRST, "watch", "1")
-    changed = [w["minimized"] for w in events(lines, "window_changed") if w["app_id"] == FIRST]
-    restored, _ = probe("unminimize", FIRST)
-    expect("events another reader queued for the client are delivered",
-           code == 0 and True in changed and restored == 0, lines)
-
-    code, lines = probe("tiling", "on", "tiling", "off")
-    tiling = [w["tiling"] for w in events(lines, "workspace_changed")]
-    expect("tiling on and off arrive as workspace changes", code == 0 and tiling == ["Tiled", "Floating"],
-           lines)
-
-    code, lines = probe("group", "1", "group", "0")
-    expect("the keyboard group follows", code == 0 and events(lines, "keyboard_group") == [1, 0], lines)
-
-    code, lines = probe("magnifier", "on", "magnifier", "off", "filter", "greyscale", "filter", "none")
-    a11y = events(lines, "accessibility")
-    expect("magnifier and screen filter arrive as accessibility changes",
-           code == 0 and any("magnifier: true" in a for a in a11y) and any("Greyscale" in a for a in a11y)
-           and a11y[-1:] == ["Accessibility { magnifier: false, inverted: false, filter: None, latched: 0, locked: 0 }"], lines)
-
-    code, lines = probe("close", SECOND, "watch", "2", "snapshot")
-    apps = {window["app_id"] for window in snapshot(lines).get("windows", [])}
-    expect("close removes the window", code == 0 and events(lines, "window_removed")
-           and SECOND not in apps and FIRST in apps, lines)
-    second.wait(timeout=10)
 
 
 def athanor():
@@ -392,7 +329,7 @@ def dumpable():
 
 
 def sway():
-    display = sway_display()
+    display = os.environ["RIG_PARENT_DISPLAY"]
     code, lines = probe("snapshot", display=display)
     state = snapshot(lines)
     # sway 1.12 serves ext-workspace-v1, so its workspaces are listed (sway 1.11 listed none);
@@ -417,11 +354,14 @@ def sway():
                code == 1 and len(errors) == 1 and reason in errors[0], lines)
 
 
-# athanor-sulphur runs without a parent sway.
-if os.environ.get("RIG_COMPOSITOR") == "athanor":
-    athanor()
-else:
-    cosmic_comp()
-    launch()
+if sys.argv[1] == "sway":
     sway()
+elif sys.argv[1] == "launch":
+    launch()
+else:
+    athanor()
+    own_bus = subprocess.run(["dbus-run-session", "--", "python3", __file__, "launch"],
+                             timeout=120)
+    if own_bus.returncode:
+        failures.append("cc-launch")
 sys.exit(1 if failures else 0)

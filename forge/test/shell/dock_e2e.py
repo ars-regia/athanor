@@ -10,8 +10,7 @@ started by bar_session.py --client athanor-dock --window --pinnable over the flo
 - the dock knob and the preset apply live: none and the bar preset remove the island, a
   bottom panel stands the dock upright, and a broken document falls back to the vendor
   layout without stopping the dock;
-- auto-hide is intellihide (doc_bar.md BR7): under cosmic-comp, which has no
-  athanor_dock_overlap_v1, the dock stays; under athanor-sulphur, the scenarios of doc_shell_standard.md ST6 that need no pointer, a hidden dock being out
+- auto-hide is intellihide (doc_bar.md BR7): the scenarios of doc_shell_standard.md ST6 that need no pointer, a hidden dock being out
   of the accessibility tree, and Ctrl+Alt+Tab showing a hidden dock with its focus (AX7);
 - the dock stays within 48 MB PSS at rest (acceptance item 17).
 
@@ -40,7 +39,7 @@ from bar_e2e import (  # noqa: E402
 )
 from bar_session import PID_FILE, READY_FILE  # noqa: E402
 from dock_roundtrip import layout  # noqa: E402
-from orca_walk import under_athanor, wtype  # noqa: E402
+from orca_walk import cycle  # noqa: E402
 
 PSS_LIMIT_KB = 48 * 1024
 WINDOW = "/repo/forge/test/shell/cc_window.py"
@@ -72,22 +71,8 @@ def focused(node, Atspi):
     )
 
 
-def cycle():
-    """Ctrl+Alt+Tab, the keyboard's way between surfaces (AX7)."""
-    subprocess.run(
-        [*wtype(), "-M", "ctrl", "-M", "alt", "-k", "Tab", "-m", "alt", "-m", "ctrl"],
-        check=True,
-    )
-
-
 def intellihide(app, Atspi, apply, shows, gone):
     """The dock under auto-hide, just applied: intellihide (doc_bar.md BR7; ST6)."""
-    if not under_athanor():
-        check(
-            "auto-hide without athanor_dock_overlap_v1: the dock stays",
-            not wait_for(gone("Launcher"), 3),
-        )
-        return
     check(
         "intellihide: with no window over it, the dock stays drawn",
         not wait_for(gone("Launcher"), 5),

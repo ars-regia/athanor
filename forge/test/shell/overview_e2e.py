@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """overview_e2e.py - athanor-overview under athanor-sulphur (doc_overview.md OV19 steps 1 to 4
-under section 9; #1587). Run by `rig.sh overview-e2e` as RIG_HOLD of a scene under
-RIG_COMPOSITOR=athanor whose client is one test window (cc_window.py).
+under section 9; #1587). Run by `rig.sh overview-e2e` as RIG_HOLD of a scene
+whose client is one test window (cc_window.py).
 
 The overview runs as athanor-overview.service from /usr/bin/athanor-overview (in-unit.sh), so the
 compositor grants it its globals by the shipped allow-list line, and is called on the session bus

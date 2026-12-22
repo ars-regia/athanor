@@ -1,13 +1,13 @@
 #!/usr/bin/python3
 """toolkit_clipboard_check.py - athanor-sal's text field on the clipboard and the primary
-selection (#719). Run as RIG_HOLD beside athanor-sal-field, under cosmic-comp: types into the
+selection (#719). Run as RIG_HOLD beside athanor-sal-field: types into the
 field through wtype's virtual keyboard, copies, cuts and pastes with Ctrl+C, Ctrl+X and Ctrl+V,
 then with the items of the field's context menu, opened with the Menu key and Shift+F10, and reads
 and sets the clipboards with wl-paste and wl-copy. The field's text is the last line the example
 printed, after its last edit, in the scene's client log.
 
-Under cosmic-comp only: wl-clipboard reaches the selection through wlr-data-control, which
-athanor-sulphur does not offer, and there it waits for a focus it never gets. A clipboard owner
+athanor-sulphur offers the virtual keyboard and data-control to allow-listed units only: each
+tool runs as its rig unit (in-unit.sh, rig-privileged-clients). A clipboard owner
 that never sends its text is the driver's unit test: wl-copy always sends it.
 """
 
@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 TOOLS = ("wtype", "wl-copy", "wl-paste")
+IN_UNIT = "/repo/forge/test/shell/in-unit.sh"
 TIMEOUT = 10
 # Between a key and the next step: wtype exits once the compositor has the key, before the
 # client has handled it.
@@ -37,11 +38,14 @@ def shown(log):
     return lines[-1] if lines else None
 
 
-def refusal(environ, which=shutil.which):
+def tool(name, *args):
+    """The command that runs one of TOOLS as its rig unit."""
+    return [IN_UNIT, f"rig-{name}.service", f"/usr/bin/{name}", *args]
+
+
+def refusal(which=shutil.which):
     """Why the check cannot run here, or None."""
-    if environ.get("RIG_COMPOSITOR") == "athanor":
-        return "wl-clipboard hangs under athanor-sulphur, which has no wlr-data-control: run it under cosmic-comp"
-    missing = [tool for tool in TOOLS if which(tool) is None]
+    missing = [name for name in TOOLS if which(name) is None]
     if missing:
         return f"the rig image has no {', '.join(missing)}: it needs wl-clipboard (forge/test/shell/Containerfile)"
     return None
@@ -57,14 +61,7 @@ def wait_shown(expected):
 
 
 def keys(*args):
-    # cosmic-comp 1.11 applies a virtual keyboard's modifiers to the seat's keymap at once, but
-    # makes the device's keymap active only at its first key, which resets them
-    # (src/wayland/handlers/virtual_keyboard.rs:91-110 against src/input/mod.rs:287): wtype's -M
-    # is lost unless a key comes first. Shift_L does nothing in the field. Drop this once the
-    # job no longer runs on cosmic-comp.
-    if "-M" in args:
-        args = ("-k", "Shift_L", *args)
-    subprocess.run(["wtype", *args], check=True, timeout=TIMEOUT)
+    subprocess.run(tool("wtype", *args), check=True, timeout=TIMEOUT)
     time.sleep(SETTLE_S)
 
 
@@ -84,14 +81,14 @@ def menu(opener, *walk):
 
 
 def clipboard(primary=False):
-    command = ["wl-paste", "--no-newline"] + (["--primary"] if primary else [])
+    command = tool("wl-paste", "--no-newline", *(["--primary"] if primary else []))
     return subprocess.run(
         command, check=True, capture_output=True, text=True, timeout=TIMEOUT
     ).stdout
 
 
 def main():
-    why = refusal(os.environ)
+    why = refusal()
     if why:
         print(f"FAIL {why}", file=sys.stderr)
         return 1
@@ -110,7 +107,7 @@ def main():
     expect("Ctrl+A, Ctrl+C, wl-paste", clipboard(), "hello clip")
     expect("the selection, wl-paste --primary", clipboard(primary=True), "hello clip")
 
-    subprocess.run(["wl-copy", "from wl-copy"], check=True, timeout=TIMEOUT)
+    subprocess.run(tool("wl-copy", "from wl-copy"), check=True, timeout=TIMEOUT)
     time.sleep(SETTLE_S)
     ctrl("a")
     ctrl("v")
@@ -146,7 +143,7 @@ def main():
     menu("shift+F10", "Down", "Return")
     expect("the menu's Select All, then its Copy, wl-paste", clipboard(), "from wl-")
 
-    subprocess.run(["wl-copy", "from the menu"], check=True, timeout=TIMEOUT)
+    subprocess.run(tool("wl-copy", "from the menu"), check=True, timeout=TIMEOUT)
     time.sleep(SETTLE_S)
     # With the whole text selected every item applies: Cut, Copy, Paste.
     menu("shift+F10", "Down", "Down", "Return")

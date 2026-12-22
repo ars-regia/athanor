@@ -13,6 +13,7 @@
 #   #744: cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)
 #   #1994: under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge
 #   #1994: at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it
+#   #136: the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down; bounded as #1994 is, from the run of 2026-12-22 (#1602)
 #
 # Decision 28 of doc_own_stack.md hides controls under the own compositor until their replacement
 # comes: one entry per case and hidden control, covering its absence and the move it causes, for
@@ -1361,6 +1362,90 @@ cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a 
 issue = 1994
 regions = [[0, 743, 85, 56]]
 pixels = 1169
+
+[[difference]]
+case = "control-center-light-1.0-en"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[812, 110, 462, 394]]
+pixels = 57318
+
+[[difference]]
+case = "control-center-light-1.0-de"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[786, 110, 488, 394]]
+pixels = 60348
+
+[[difference]]
+case = "control-center-light-1.0-rtl"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[812, 110, 462, 394]]
+pixels = 56845
+
+[[difference]]
+case = "control-center-light-1.5-en"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[578, 167, 692, 587]]
+pixels = 128354
+
+[[difference]]
+case = "control-center-light-1.5-de"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[540, 166, 730, 588]]
+pixels = 135322
+
+[[difference]]
+case = "control-center-light-1.5-rtl"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[579, 167, 691, 587]]
+pixels = 128168
+
+[[difference]]
+case = "control-center-dark-1.0-en"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[812, 110, 462, 393]]
+pixels = 58076
+
+[[difference]]
+case = "control-center-dark-1.0-de"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[787, 110, 487, 393]]
+pixels = 60976
+
+[[difference]]
+case = "control-center-dark-1.0-rtl"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[813, 110, 461, 393]]
+pixels = 57512
+
+[[difference]]
+case = "control-center-dark-1.5-en"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[579, 167, 690, 587]]
+pixels = 130184
+
+[[difference]]
+case = "control-center-dark-1.5-de"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[541, 167, 728, 587]]
+pixels = 137075
+
+[[difference]]
+case = "control-center-dark-1.5-rtl"
+cause = "the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down"
+issue = 136
+regions = [[580, 167, 689, 587]]
+pixels = 129967
 
 # The layout chooser drawn with athanor-sal against the GTK chooser's goldens, by the item of
 # docs/spikes/t1-own-toolkit.md task 4 (the toolkit's look, then GTK's): closed, or recorded with
