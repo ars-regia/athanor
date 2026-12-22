@@ -2,9 +2,9 @@
 //! through the compositor client, behind a security context of its own (BR2); a failed start
 //! fails closed: a notification names it and the error is logged at err priority (LA10).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use athanor_apps::entries::notify_failure;
 use athanor_layout::favorites;
 use athanor_library::groups::{self, Unchanged};
 use athanor_library::menu::{self, Choice};
@@ -294,7 +294,43 @@ async fn launch(
     if let Err(err) = started {
         let name = info.name().to_string();
         tracing::error!(error = %err, app = %name, action, "the application was not started");
-        notify_failure("Athanor", &name).await;
+        notify_failure(&name).await;
+    }
+}
+
+async fn notify_failure(name: &str) {
+    let bus = match gio::bus_get_future(gio::BusType::Session).await {
+        Ok(bus) => bus,
+        Err(err) => {
+            tracing::error!(error = %err, "no session bus; the failure is only in the journal");
+            return;
+        }
+    };
+    let parameters = (
+        "Athanor",
+        0u32,
+        "dialog-error",
+        tr_with("{name} could not start", "name", name),
+        tr("The reason is in the system journal."),
+        Vec::<String>::new(),
+        HashMap::<String, glib::Variant>::new(),
+        -1i32,
+    )
+        .to_variant();
+    let sent = bus
+        .call_future(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            Some(&parameters),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await;
+    if let Err(err) = sent {
+        tracing::error!(error = %err, "the failure notification was not shown");
     }
 }
 

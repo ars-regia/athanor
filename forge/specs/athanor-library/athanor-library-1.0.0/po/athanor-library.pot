@@ -16,48 +16,6 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: ../../../../system/athanor-apps/src/entries.rs:95
-#: ../../../../system/athanor-apps/src/entries.rs:268
-#: ../../../../system/athanor-apps/src/entries.rs:270
-msgid "Unknown application"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:111
-#, rust-format
-msgid "{app}: {title}"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:117
-#, rust-format
-msgid "{app} ({count} windows)"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:127
-#: ../../../../system/athanor-apps/src/entries.rs:326
-msgid "Untitled window"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:144
-msgid "Launcher"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:145 src/ui/mod.rs:252
-msgid "Applications"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:146
-msgid "Workspaces"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:198
-#, rust-format
-msgid "{name} could not start"
-msgstr ""
-
-#: ../../../../system/athanor-apps/src/entries.rs:199
-msgid "The reason is in the system journal."
-msgstr ""
-
 #: src/ui/actions.rs:158
 msgid "New group"
 msgstr ""
@@ -82,24 +40,33 @@ msgstr ""
 msgid "The groups could not be saved"
 msgstr ""
 
-#: src/ui/actions.rs:303
+#: src/ui/actions.rs:313
+#, rust-format
+msgid "{name} could not start"
+msgstr ""
+
+#: src/ui/actions.rs:314
+msgid "The reason is in the system journal."
+msgstr ""
+
+#: src/ui/actions.rs:339
 msgid "Open"
 msgstr ""
 
-#: src/ui/actions.rs:304
+#: src/ui/actions.rs:340
 msgid "New window"
 msgstr ""
 
-#: src/ui/actions.rs:311
+#: src/ui/actions.rs:347
 msgid "Add to dock favourites"
 msgstr ""
 
-#: src/ui/actions.rs:312
+#: src/ui/actions.rs:348
 #, rust-format
 msgid "Add to group {group}"
 msgstr ""
 
-#: src/ui/actions.rs:313
+#: src/ui/actions.rs:349
 msgid "Add to a new group"
 msgstr ""
 
@@ -169,6 +136,10 @@ msgstr ""
 
 #: src/ui/mod.rs:249
 msgid "Views"
+msgstr ""
+
+#: src/ui/mod.rs:252
+msgid "Applications"
 msgstr ""
 
 #: src/ui/mod.rs:513

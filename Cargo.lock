@@ -633,7 +633,6 @@ dependencies = [
 name = "athanor-library"
 version = "1.0.0"
 dependencies = [
- "athanor-apps",
  "athanor-i18n",
  "athanor-layout",
  "athanor-sal",
