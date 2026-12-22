@@ -1,4 +1,5 @@
 src/ui/actions.rs
+../../../../system/athanor-apps/src/entries.rs
 src/ui/mod.rs
 src/ui/rows.rs
 ../../../../system/athanor-preview/src/lib.rs

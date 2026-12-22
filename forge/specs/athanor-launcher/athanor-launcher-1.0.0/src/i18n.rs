@@ -21,6 +21,8 @@ pub fn init() {
     }
     // The preview speaks through the same catalog.
     athanor_preview::set_catalog(self::catalog());
+    // And the shared notification of a failed start.
+    athanor_apps::i18n::set_catalog(self::catalog());
 }
 
 fn catalog() -> &'static Catalog {

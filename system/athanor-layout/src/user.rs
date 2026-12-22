@@ -3,9 +3,10 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::atomic::write_atomically;
+use crate::atomic::{write_atomically, write_bytes_atomically_mode};
 use crate::document::{Document, DocumentError};
 use crate::loader::{resolve, Paths, Resolved, UserState};
 use crate::preset::{DockKnob, PanelEdge, Preset};
@@ -108,7 +109,8 @@ pub fn backup_path(target: &Path, schema: i64) -> PathBuf {
 pub fn save(user_file: &Path, document: &Document, keep_newer: Option<i64>) -> io::Result<()> {
     let target = write_target(user_file)?;
     if let Some(schema) = keep_newer {
-        fs::copy(&target, backup_path(&target, schema))?;
+        let mode = fs::metadata(&target)?.permissions().mode() & 0o7777;
+        write_bytes_atomically_mode(&backup_path(&target, schema), &fs::read(&target)?, mode)?;
     }
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir)?;
@@ -231,6 +233,23 @@ mod tests {
             newer
         );
         assert!(matches!(resolve(&p).user, UserState::Valid(_)));
+    }
+
+    #[test]
+    fn the_backup_is_byte_identical_even_when_not_utf8() {
+        let p = paths("backup-bytes");
+        write(&p.user_file, "");
+        let newer = b"schema = 2\n\xff\xfe\n";
+        fs::write(&p.user_file, newer).expect("write");
+        fs::set_permissions(&p.user_file, fs::Permissions::from_mode(0o640)).expect("chmod");
+        let backup = p.user_file.with_file_name("layout.toml.2");
+        let victim = p.user_file.with_file_name("victim");
+        std::os::unix::fs::symlink(&victim, &backup).expect("link");
+        save(&p.user_file, &Document::default(), Some(2)).expect("save");
+        assert!(!victim.exists(), "written through the link");
+        assert_eq!(fs::read(&backup).expect("backup"), newer);
+        let mode = fs::metadata(&backup).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o640);
     }
 
     #[test]
