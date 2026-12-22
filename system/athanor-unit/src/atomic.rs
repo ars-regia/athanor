@@ -1,4 +1,4 @@
-//! Atomic replacement of a small file:a temporary in the same directory, fsync,
+//! Atomic replacement of a small file: a temporary in the same directory, fsync,
 //! rename, fsync of the directory. Every state file of the shell is written through it
 //! (`.semgrep/rules/state-write-outside-atomic.yaml`).
 
