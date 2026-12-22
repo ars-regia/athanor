@@ -19,7 +19,8 @@
 #             edit is still there
 #   inforce   10: before any sign-in, both files equal Athanor's, their SELinux labels are the
 #             policy's, the daemon applies InsertedDevicePolicy=block and ImplicitPolicyTarget=block,
-#             lists the hub rule first, then the baseline in order, and logged no permission error
+#             lists the hub rule first, then the baseline in order, and logged no permission error;
+#             stopped, it leaves every controller blocking new devices (#1955); it is started again
 #   hotplug   11: at the greeter a usb-kbd and a usb-hub are blocked; signed in as the wheel user,
 #             InsertedDevicePolicy turns apply-policy and a second usb-kbd and usb-hub are allowed
 #   nonwheel  12, recorded: from InsertedDevicePolicy=block, a non-wheel account signed in at the
@@ -240,6 +241,13 @@ stage_inforce() {
     done <<< "$expected"
     out=$(guest_ssh sudo journalctl -b -q -o cat -u usbguard.service) || fail "cannot read usbguard's journal"
     ! grep -qi 'permission' <<< "$out" || fail "usbguard logged a permission error: $(grep -i permission <<< "$out")"
+    # RestoreControllerDeviceState=false (#1955): the daemon's IPC does not give this setting, so
+    # read what a stopped daemon leaves. usbguard-dbus stops with the daemon and starts it again.
+    guest_ssh sudo systemctl stop usbguard.service || fail "cannot stop usbguard.service"
+    out=$(guest_ssh "cat /sys/bus/usb/devices/usb*/authorized_default") || fail "cannot read authorized_default: $out"
+    guest_ssh sudo systemctl start usbguard-dbus.service || fail "cannot start usbguard-dbus.service"
+    [[ $(sort -u <<< "$out") == 0 ]] || fail "a controller admits devices with the daemon stopped: $(tr '\n' ' ' <<< "$out")"
+    evidence "authorized_default of every controller is 0 with the daemon stopped"
     pass
 }
 

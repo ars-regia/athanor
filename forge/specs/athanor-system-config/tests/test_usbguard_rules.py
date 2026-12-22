@@ -108,6 +108,14 @@ class BaselineTest(unittest.TestCase):
         self.assertIn("\nInsertedDevicePolicy=block\n", conf)
         self.assertIn("\nPresentDevicePolicy=apply-policy\n", conf)
 
+    def test_a_daemon_that_stops_does_not_restore_the_controllers(self):
+        # usbguard-daemon.conf(5): true could bring back the kernel's permissive default (#1955).
+        conf = (SOURCES / "usbguard-daemon.conf").read_text().splitlines()
+        self.assertEqual(
+            [line for line in conf if line.startswith("RestoreControllerDeviceState")],
+            ["RestoreControllerDeviceState=false"],
+        )
+
 
 def raw_descriptors(configurations):
     """The descriptors attribute of a device in sysfs: the device descriptor, then each
