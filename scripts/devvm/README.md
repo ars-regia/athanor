@@ -175,9 +175,10 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   `rules.conf` are in force (#1948): `before` records, on the published image, what the daemon
   runs on; on an image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`, the files
   equal Athanor's, the daemon blocks a `usb-kbd` and a `usb-hub` added at the greeter and allows
-  them after the wheel user signs in, and `upgrade` records which files an update replaced
-  (run twice, the second time after `edit`). The script's header gives both runs. It signs
-  accounts in at the greeter itself; the exit trap removes the devices and the account it added.
+  them after the wheel user signs in, a permanent decision on either is refused with the rule
+  files unchanged, and `upgrade` records which files an update replaced (run twice, the
+  second time after `edit`). The script's header gives both runs. It signs accounts in at the
+  greeter itself; the exit trap removes the devices and the account it added.
 - `session-acceptance.sh [stage...]` checks the other two criteria of #144 and the
   libadwaita criterion of #157 in the real session. `volume`: athanor-osd is active and the retired
   cosmic-settings-daemon is not, and on a null sink the script makes with `pactl`

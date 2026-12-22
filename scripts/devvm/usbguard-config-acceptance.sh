@@ -16,18 +16,21 @@
 #             edit is still there
 #   inforce   10: before any sign-in, both files equal Athanor's, their SELinux labels are the
 #             policy's, the daemon applies InsertedDevicePolicy=block and ImplicitPolicyTarget=block,
-#             lists the hub rule first, then the baseline in order, and logged no permission error;
+#             lists the hub rule twice first, then the baseline in order, and logged no permission error;
 #             stopped, it leaves every controller blocking new devices (#1955); it is started again
 #   hotplug   11: at the greeter a usb-kbd and a usb-hub are blocked; signed in as the wheel user,
 #             InsertedDevicePolicy turns apply-policy and a second usb-kbd and usb-hub are allowed
 #   nonwheel  12: InsertedDevicePolicy is block at the greeter and turns apply-policy once a
 #             non-wheel account has signed in (#1649); a usb-kbd added then is allowed
+#   permanent S6 (d) of doc_disks.md: at the greeter, a permanent decision on a usb-kbd and on a
+#             usb-hub is refused and changes neither the device nor a rule file; one for this
+#             connection only is taken
 #   health    14: no SELinux denial naming usbguard, no failed unit
 #
 # Run 1, the unedited machine (the guest on the published image, nobody signed in):
 #   usbguard-config-acceptance.sh before
 #   local-image.sh --push-to-vm forge/specs/athanor-system-config
-#   usbguard-config-acceptance.sh upgrade inforce hotplug nonwheel health
+#   usbguard-config-acceptance.sh upgrade inforce hotplug nonwheel permanent health
 # Run 2, the edited machine: reset.sh, start.sh and upgrade.sh, then
 #   usbguard-config-acceptance.sh edit
 #   local-image.sh --push-to-vm forge/specs/athanor-system-config
@@ -44,7 +47,7 @@ source "$HERE/a11y-bus.sh"
 
 SOURCES=$ROOT/forge/specs/athanor-system-config/SOURCES/etc/usbguard
 FILES=(usbguard-daemon.conf rules.conf)
-# rules.conf's first line, `allow with-interface equals { 09:*:* }`, as `usbguard list-rules`
+# rules.conf's rule, there twice, `allow with-interface equals { 09:*:* }`, as `usbguard list-rules`
 # prints it: the daemon writes a one-value `equals` set in its short form (dev VM, 2026-12-13).
 HUB_RULE='allow with-interface 09:*:*'
 EDIT_MARK='# edited by usbguard-config-acceptance.sh'
@@ -53,7 +56,7 @@ PROBE_DIR=/run/greeter-acceptance
 OTHER=uma
 OTHER_UID=1007
 OTHER_FULL=Uma
-STAGES=(upgrade inforce hotplug nonwheel health)
+STAGES=(upgrade inforce hotplug nonwheel permanent health)
 STAGE=
 PLUGGED=()
 PLUGS=0
@@ -212,12 +215,12 @@ stage_inforce() {
     [[ $(parameter InsertedDevicePolicy) == block ]] || fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy)"
     [[ $(parameter ImplicitPolicyTarget) == block ]] || fail "ImplicitPolicyTarget is $(parameter ImplicitPolicyTarget)"
     rules=$(guest_ssh sudo usbguard list-rules | sed 's/^[0-9]*: //')
-    [[ $(head -1 <<< "$rules") == "$HUB_RULE" ]] || fail "the first rule is not the hub rule: $rules"
+    [[ $(head -2 <<< "$rules") == "$HUB_RULE"$'\n'"$HUB_RULE" ]] || fail "the first two rules are not the hub rule: $rules"
     # The baseline's rules, in order, after it; the first boot's internal devices may follow.
     expected=$(grep -vE '^[[:space:]]*(#|$)' "$SOURCES/rules.d/10-athanor-baseline.conf")
     while IFS= read -r line; do
         i=$((i + 1))
-        [[ $(sed -n "$((i + 1))p" <<< "$rules") == "$line" ]] || fail "rule $((i + 1)) is not the baseline's '$line': $rules"
+        [[ $(sed -n "$((i + 2))p" <<< "$rules") == "$line" ]] || fail "rule $((i + 2)) is not the baseline's '$line': $rules"
     done <<< "$expected"
     out=$(guest_ssh sudo journalctl -b -q -o cat -u usbguard.service) || fail "cannot read usbguard's journal"
     ! grep -qi 'permission' <<< "$out" || fail "usbguard logged a permission error: $(grep -i permission <<< "$out")"
@@ -270,6 +273,30 @@ stage_nonwheel() {
     unplug_all
     remove_other || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER signed out"
+    pass
+}
+
+rule_files() { guest_ssh "sudo sha256sum /etc/usbguard/rules.conf /etc/usbguard/rules.d/10-athanor-baseline.conf"; }
+
+stage_permanent() {
+    local serial id before after out
+    nobody_signed_in || fail "someone is signed in: this stage starts at the greeter"
+    before=$(rule_files) || fail "cannot read the rule files: $before"
+    plug usb-kbd ATHKBD4 3
+    plug usb-hub ATHHUB4 4
+    for serial in ATHKBD4 ATHHUB4; do
+        wait_until 20 target_is "$serial" block || fail "$serial at the greeter is not blocked: $(device_line "$serial")"
+        id=$(device_line "$serial" | cut -d: -f1)
+        ! out=$(guest_ssh "sudo usbguard allow-device --permanent $id 2>&1") || fail "a permanent decision on $serial was taken: $out"
+        [[ $out == *'multiple matching rules'* ]] || fail "the permanent decision on $serial failed for another reason: $out"
+        target_is "$serial" block || fail "$serial changed target: $(device_line "$serial")"
+        after=$(rule_files) || fail "cannot read the rule files: $after"
+        [[ $after == "$before" ]] || fail "a rule file changed: $before, then $after"
+        evidence "$serial: $out"
+        guest_ssh sudo usbguard allow-device "$id" || fail "a decision for this connection on $serial was refused"
+        wait_until 20 target_is "$serial" allow || fail "$serial is not allowed: $(device_line "$serial")"
+    done
+    unplug_all
     pass
 }
 
