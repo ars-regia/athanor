@@ -7,9 +7,8 @@
 # to #2131 must. The bounds of #1994 were measured from the golden report of 2026-12-19 (#2133):
 # each mask's bounding box, or at 1.5 left to right the badge's and the sheet's, 2 px wider on
 # each side, and a tenth more pixels than they held. The other bounds of #1994 and those of #2128
-# to #2131 were measured on 2026-12-22 on the branch of pull request #2137, one rectangle per
-# separate place, with the same margins. In that run the power button of #2128 drew no focus ring
-# and the tray scenes of #2129 no amber badge, so only the rest of those two causes is bounded.
+# to #2131 were measured on 2026-12-22 on the branch of pull request #2137, from two runs with
+# equal results for #2130, one rectangle per separate place, with the same margins.
 # Causes seen on the images:
 #
 #   #737: cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)
@@ -18,9 +17,9 @@
 #   #1994: under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge
 #   #1994: at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it
 #   #1994: under athanor-sulphur the trust shield draws the amber warning badge where cosmic-comp's golden draws the green verified badge, in the bar's popover scenes, which the workspaces module's entries hid until #1587
-#   #2128: under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all
-#   #2129: under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all
-#   #2130: under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all
+#   #2128: under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all
+#   #2129: under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all
+#   #2130: at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)
 #   #2131: under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels, at most 72x220 pixels and 6632 pixels in all
 
 [[difference]]
@@ -997,198 +996,210 @@ pixels = 318
 
 [[difference]]
 case = "bar-power-light-1.0-en"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1241, 21, 16, 16]]
 pixels = 137
 
 [[difference]]
 case = "bar-power-light-1.0-de"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1241, 21, 16, 16]]
 pixels = 137
 
 [[difference]]
 case = "bar-power-light-1.0-rtl"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[33, 21, 16, 16]]
 pixels = 137
 
 [[difference]]
 case = "bar-power-light-1.5-en"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1222, 32, 22, 23]]
 pixels = 311
 
 [[difference]]
 case = "bar-power-light-1.5-de"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1222, 32, 22, 23]]
 pixels = 311
 
 [[difference]]
 case = "bar-power-light-1.5-rtl"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[50, 32, 23, 23]]
 pixels = 318
 
 [[difference]]
 case = "bar-power-dark-1.0-en"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1241, 21, 16, 16]]
 pixels = 137
 
 [[difference]]
 case = "bar-power-dark-1.0-de"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1241, 21, 16, 16]]
 pixels = 137
 
 [[difference]]
 case = "bar-power-dark-1.0-rtl"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[33, 21, 16, 16]]
 pixels = 137
 
 [[difference]]
 case = "bar-power-dark-1.5-en"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1222, 32, 22, 23]]
 pixels = 312
 
 [[difference]]
 case = "bar-power-dark-1.5-de"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[1222, 32, 22, 23]]
 pixels = 312
 
 [[difference]]
 case = "bar-power-dark-1.5-rtl"
-cause = "under athanor-sulphur the power button that opened the popover draws a focus ring and the trust shield the amber warning badge, where cosmic-comp's golden draws neither; the difference lies within the power button and the shield, at most 94x70 pixels each and 1195 pixels in all"
+cause = "under athanor-sulphur the trust shield draws the amber warning badge in the power popover's scenes, where cosmic-comp's golden draws the green verified badge; the difference lies within the badge, at most 19x19 pixels and 289 pixels in all"
 issue = 2128
 regions = [[50, 32, 23, 23]]
 pixels = 318
 
 [[difference]]
 case = "bar-notifications-light-1.5-en"
-cause = "under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all"
+cause = "at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)"
 issue = 2130
+regions = [[702, 54, 578, 746]]
+pixels = 54615
 
 [[difference]]
 case = "bar-notifications-light-1.5-de"
-cause = "under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all"
+cause = "at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)"
 issue = 2130
+regions = [[702, 54, 578, 746]]
+pixels = 56128
 
 [[difference]]
 case = "bar-notifications-light-1.5-rtl"
-cause = "under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all"
+cause = "at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)"
 issue = 2130
+regions = [[0, 54, 578, 746]]
+pixels = 41771
 
 [[difference]]
 case = "bar-notifications-dark-1.5-en"
-cause = "under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all"
+cause = "at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)"
 issue = 2130
+regions = [[702, 55, 578, 745]]
+pixels = 53309
 
 [[difference]]
 case = "bar-notifications-dark-1.5-de"
-cause = "under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all"
+cause = "at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)"
 issue = 2130
+regions = [[702, 55, 578, 745]]
+pixels = 54822
 
 [[difference]]
 case = "bar-notifications-dark-1.5-rtl"
-cause = "under athanor-sulphur the notifications popover opens left of the bell where cosmic-comp's golden opens it under the bell; the difference lies within the popover's two places, at most 875x749 pixels and 467926 pixels in all"
+cause = "at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)"
 issue = 2130
+regions = [[0, 55, 578, 745]]
+pixels = 40500
 
 [[difference]]
 case = "bar-tray-light-1.0-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[914, 4, 260, 237]]
 pixels = 28947
 
 [[difference]]
 case = "bar-tray-light-1.0-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[914, 4, 260, 237]]
 pixels = 28947
 
 [[difference]]
 case = "bar-tray-light-1.0-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[107, 4, 259, 237]]
 pixels = 28871
 
 [[difference]]
 case = "bar-tray-light-1.5-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[494, 7, 626, 354]]
 pixels = 70210
 
 [[difference]]
 case = "bar-tray-light-1.5-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[494, 7, 626, 354]]
 pixels = 70210
 
 [[difference]]
 case = "bar-tray-light-1.5-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[162, 7, 623, 354]]
 pixels = 70035
 
 [[difference]]
 case = "bar-tray-dark-1.0-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[914, 4, 260, 237]]
 pixels = 28868
 
 [[difference]]
 case = "bar-tray-dark-1.0-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[914, 4, 260, 237]]
 pixels = 28868
 
 [[difference]]
 case = "bar-tray-dark-1.0-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[107, 4, 259, 237]]
 pixels = 28790
 
 [[difference]]
 case = "bar-tray-dark-1.5-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[494, 7, 626, 354]]
 pixels = 69583
 
 [[difference]]
 case = "bar-tray-dark-1.5-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[494, 7, 626, 354]]
 pixels = 69589
 
 [[difference]]
 case = "bar-tray-dark-1.5-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons after it sit one button over, and the shield draws the amber badge of #1994; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over; the difference lies within the island and the menu, at most 631x362 pixels and 63827 pixels in all"
 issue = 2129
 regions = [[162, 7, 622, 354]]
 pixels = 69393
