@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use athanor_shelld::server::{self, Config};
 use athanor_sulphur_client::store::Store;
 use athanor_unit::{crash_loop, journal, notify, sandbox};
+use tokio::signal::unix::{signal, SignalKind};
 
 /// Installs the panic hook and the journal logger, then either records the exit of a failed
 /// run (`--record-exit`, from `SERVICE_RESULT`) or starts the daemon. A start marks the run as
@@ -121,14 +122,16 @@ fn main() -> ExitCode {
 
 /// Serves both names on the session bus, reports ready to systemd, starts the watchdog on the
 /// serving connection and, with `seed_root`, LN9's keyboard seed into the store there
-/// ([`athanor_shelld::seed`]), then waits until the daemon must stop ([`server::Running::stop`]).
+/// ([`athanor_shelld::seed`]), then waits until the daemon must stop ([`server::Running::stop`]) or
+/// systemd stops it (`SIGTERM`, `ExitCode::SUCCESS`), and writes what the history's file lacks
+/// (NC3).
 /// Returns `ExitCode::FAILURE` when the daemon cannot start (`server::start`, a name already
 /// owned included), cannot report ready, or must stop, so that systemd starts it again
 /// (`Restart=on-failure`); the system bus address is the fixed one (`system_address: None`).
 async fn serve(state_dir: PathBuf, config_dir: PathBuf, seed_root: Option<PathBuf>) -> ExitCode {
     let builder = zbus::connection::Builder::session();
     let query = zbus::connection::Builder::session();
-    let running = match server::start(
+    let mut running = match server::start(
         builder,
         query,
         Config {
@@ -145,6 +148,14 @@ async fn serve(state_dir: PathBuf, config_dir: PathBuf, seed_root: Option<PathBu
             return ExitCode::FAILURE;
         }
     };
+    // Heard before the daemon is ready: from then on a stop writes what the history lacks.
+    let mut terminate = match signal(SignalKind::terminate()) {
+        Ok(terminate) => terminate,
+        Err(err) => {
+            tracing::error!(error = %err, "cannot hear SIGTERM");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Err(err) = notify::notify_ready() {
         tracing::error!(error = %err, "cannot tell systemd the daemon is ready");
         return ExitCode::FAILURE;
@@ -156,12 +167,13 @@ async fn serve(state_dir: PathBuf, config_dir: PathBuf, seed_root: Option<PathBu
         tokio::spawn(athanor_shelld::seed::run(root, None));
     }
     tracing::info!("serving org.freedesktop.Notifications and org.kde.StatusNotifierWatcher");
-    match running.stop.await {
-        // Logged where it was decided.
-        Ok(_why) => ExitCode::FAILURE,
-        // Never sent: the watch was not set up, or ended with the runtime.
-        Err(_) => std::future::pending::<ExitCode>().await,
-    }
+    let ended = tokio::select! {
+        // Logged where it was decided. Never sent when the watch was not set up.
+        Ok(_why) = &mut running.stop => ExitCode::FAILURE,
+        _ = terminate.recv() => ExitCode::SUCCESS,
+    };
+    running.save_history();
+    ended
 }
 
 /// `None` if `value` is unset, empty, or relative: the XDG Base Directory spec says a relative
@@ -173,7 +185,7 @@ fn xdg_absolute(value: Option<OsString>) -> Option<PathBuf> {
 
 /// The daemon's directories, as [`dirs`] forms them.
 struct Dirs {
-    /// `$XDG_STATE_HOME/athanor/shelld`: the do-not-disturb state (NC3, NC6).
+    /// `$XDG_STATE_HOME/athanor/shelld`: the history and the do-not-disturb state (NC3, NC6).
     state: PathBuf,
     /// `$XDG_CONFIG_HOME/athanor/notifications`: the rules and settings (NC5).
     config: PathBuf,

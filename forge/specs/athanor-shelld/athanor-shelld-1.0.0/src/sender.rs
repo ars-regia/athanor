@@ -1,6 +1,7 @@
-//! Who may call `os.athanor.Notifications1` (doc_bar.md BR1): the main process of
-//! athanor-bar.service, as `athanor_unit::bus_caller::admit` checks it, asked of the bus and of
-//! systemd and never read from `/proc` (issue #1047). The same questions prove the identity of
+//! Who may call `os.athanor.Notifications1` (doc_bar.md BR1, doc_notification_center.md NC8):
+//! the main process of a unit the called method admits ([`Caller`]), as
+//! `athanor_unit::bus_caller::admit` checks it, asked of the bus and of systemd and never read
+//! from `/proc` (issue #1047). The same questions prove the identity of
 //! a notification's sender (doc_notification_center.md NC4, [`crate::identity`]). Every question
 //! goes on connections that serve nothing, subscribe to nothing and own no name, so a handler can
 //! await them (#1035).
@@ -22,6 +23,33 @@ pub const BAR: Service<'static> = Service {
     exec: "/usr/bin/athanor-bar",
 };
 
+/// Settings' unit and the executable of its one `ExecStart`.
+pub const SETTINGS: Service<'static> = Service {
+    unit: "athanor-settings.service",
+    exec: "/usr/bin/athanor-settings",
+};
+
+/// A unit `os.athanor.Notifications1` answers. The control center and the lock are not among
+/// them yet: NC8 admits each with its own client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// [`BAR`].
+    Bar,
+    /// [`SETTINGS`].
+    Settings,
+}
+
+impl Caller {
+    /// The unit and the executable its main process must run.
+    #[must_use]
+    pub fn service(self) -> Service<'static> {
+        match self {
+            Caller::Bar => BAR,
+            Caller::Settings => SETTINGS,
+        }
+    }
+}
+
 /// Bound on a whole admission or identity lookup, every question to the bus and to both systemds
 /// included.
 pub const ASK: Duration = Duration::from_secs(2);
@@ -35,9 +63,9 @@ pub(crate) async fn connect(address: Option<&str>) -> zbus::Result<Connection> {
     }
 }
 
-/// Admits a caller of `os.athanor.Notifications1` only when it is the main process of [`BAR`],
-/// and proves a sender's identity, asking the session bus, the user's systemd and the system's
-/// systemd.
+/// Admits a caller of `os.athanor.Notifications1` only when it is the main process of a
+/// [`Caller`] the method allows, and proves a sender's identity, asking the session bus, the
+/// user's systemd and the system's systemd.
 pub struct BarUnit {
     /// The session bus's own interface, on the query connection, with no property cache.
     bus: DBusProxy<'static>,
@@ -83,13 +111,22 @@ impl BarUnit {
         })
     }
 
-    /// `Ok` only when `peer` is the main process of [`BAR`]; the error says which check
-    /// refused it. The whole admission, a reconnection to the system bus included, is bound
-    /// by `ASK`.
-    pub async fn admit(&self, peer: &str) -> Result<(), String> {
+    /// Which of `allowed` `peer` is the main process of; the error says which check refused it.
+    /// The unit systemd names only chooses the client to check: `bus_caller::admit` then runs
+    /// every check against that one. The whole admission, a reconnection to the system bus
+    /// included, is bound by `ASK`.
+    pub async fn admit(&self, peer: &str, allowed: &[Caller]) -> Result<Caller, String> {
         bounded(async {
             let system = self.system().await?;
-            bus_caller::admit(&self.questions(&system), peer, BAR).await
+            let questions = self.questions(&system);
+            let unit = bus_caller::verified_unit(&questions, peer).await?;
+            let client = allowed
+                .iter()
+                .copied()
+                .find(|client| client.service().unit == unit)
+                .ok_or_else(|| format!("{unit} may not call this method"))?;
+            bus_caller::admit(&questions, peer, client.service()).await?;
+            Ok(client)
         })
         .await
     }
