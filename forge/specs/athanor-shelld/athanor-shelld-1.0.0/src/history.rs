@@ -4,13 +4,16 @@
 //! [`History::due`].
 
 use std::collections::{HashSet, VecDeque};
+use std::fmt;
 use std::io::{self, Read};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use athanor_unit::{atomic, text};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::de::{self, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::icon::{self, Icon};
 use crate::identity::Identity;
@@ -24,8 +27,8 @@ pub const FILE: &str = "notifications.json";
 pub const CORRUPT: &str = "notifications.json.corrupt";
 /// The most entries kept, whatever the retention; the oldest leave first.
 pub const CAPACITY: usize = 500;
-/// The largest file read. [`CAPACITY`] entries of the largest content are below it.
-pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// The largest file read. [`CAPACITY`] entries of the largest content take 6 to 7 MiB.
+pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// The least time between two writes, the one at stop aside.
 pub const WRITE_EVERY: Duration = Duration::from_secs(2);
 /// The format of the file; another one is a file this daemon cannot read.
@@ -42,7 +45,39 @@ struct Written<'a> {
 #[derive(Deserialize)]
 struct Kept {
     version: u32,
-    entries: VecDeque<Entry>,
+    #[serde(deserialize_with = "at_most::<_, _, CAPACITY>")]
+    entries: Vec<Entry>,
+}
+
+/// A list of at most `MAX` items, refused at the first one past them, before the rest is read: a
+/// file below [`MAX_BYTES`] can hold a million empty actions, which take many times its size.
+fn at_most<'de, D, T, const MAX: usize>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct AtMost<T, const MAX: usize>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for AtMost<T, MAX> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(formatter, "at most {MAX} items")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut items = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                if items.len() == MAX {
+                    return Err(de::Error::custom(format_args!("more than {MAX} items")));
+                }
+                items.push(item);
+            }
+            Ok(items)
+        }
+    }
+
+    deserializer.deserialize_seq(AtMost::<T, MAX>(PhantomData))
 }
 
 /// One notification kept.
@@ -60,6 +95,7 @@ pub struct Entry {
     /// As the notification held it, cleaned and bounded.
     pub body: String,
     /// (key, label).
+    #[serde(deserialize_with = "at_most::<_, _, MAX_ACTIONS>")]
     pub actions: Vec<(String, String)>,
     /// The specification's number.
     pub urgency: u8,
@@ -117,7 +153,6 @@ impl Entry {
                 .actions
                 .into_iter()
                 .filter(|(key, _)| is_action_key(key))
-                .take(MAX_ACTIONS)
                 .map(|(key, label)| (key, text::line(&label, text::NAME_CHARS)))
                 .collect(),
             urgency: Urgency::from_hint(Some(self.urgency)) as u8,
@@ -149,9 +184,9 @@ pub struct History {
 
 impl History {
     /// The history kept beneath `dir`, without what `retention` no longer keeps at `now`. A file
-    /// that is a link, not a regular file, larger than [`MAX_BYTES`], unparsable or of another
-    /// version is moved to [`CORRUPT`], with one journal line at warning, and the history starts
-    /// empty.
+    /// that is a link, not a regular file, larger than [`MAX_BYTES`], unparsable, of another
+    /// version or of more entries or actions than the daemon keeps is moved to [`CORRUPT`], with
+    /// one journal line at warning, and the history starts empty.
     #[must_use]
     pub fn load(dir: PathBuf, now: Timestamp, retention: Retention) -> History {
         let entries = read(&dir.join(FILE)).unwrap_or_else(|err| {
@@ -283,8 +318,8 @@ impl History {
 ///
 /// # Errors
 ///
-/// When it is a link, not a regular file, larger than [`MAX_BYTES`], unparsable or of a version
-/// other than [`VERSION`].
+/// When it is a link, not a regular file, larger than [`MAX_BYTES`], unparsable, of a version
+/// other than [`VERSION`], or of more than [`CAPACITY`] entries or [`MAX_ACTIONS`] actions in one.
 fn read(path: &Path) -> io::Result<VecDeque<Entry>> {
     let Some(file) = rules::open_regular(path)? else {
         return Ok(VecDeque::new());
@@ -592,6 +627,26 @@ mod tests {
     }
 
     #[test]
+    fn entries_and_actions_past_what_the_daemon_keeps_are_refused_as_a_whole() {
+        for (entries, actions, moved) in [
+            (CAPACITY, MAX_ACTIONS, false),
+            (CAPACITY + 1, 0, true),
+            (1, MAX_ACTIONS + 1, true),
+        ] {
+            let dir = Scratch::new(&format!("bound-{entries}-{actions}"));
+            let actions = vec![r#"["k","l"]"#; actions].join(",");
+            let entries: Vec<_> = (1..=entries)
+                .map(|id| format!(r#"{{"id":{id},"app":":other","summary":"","body":"","actions":[{actions}],"urgency":1,"time":0,"read":false,"sender":""}}"#))
+                .collect();
+            let text = format!(r#"{{"version":1,"entries":[{}]}}"#, entries.join(","));
+            fs::write(dir.file(), text).expect("write");
+            let history = dir.load(0);
+            assert_eq!(dir.0.join(CORRUPT).exists(), moved, "{}", entries.len());
+            assert_eq!(history.entries.len(), if moved { 0 } else { entries.len() });
+        }
+    }
+
+    #[test]
     fn a_link_is_never_followed_nor_its_target_written() {
         let dir = Scratch::new("link");
         let target = dir.0.join("target");
@@ -618,7 +673,7 @@ mod tests {
             format!(
                 r#"{{"id":{id},"app":"{app}","app_name":"n\u0007{long}","summary":"{long}\nx","body":"{long}","actions":[["",""],{actions}["k","{long}"]],"urgency":200,"time":{time},"read":true,"sender":"x","icon":"/etc/passwd"}}"#,
                 long = "y".repeat(5000),
-                actions = r#"["a","b"],"#.repeat(20),
+                actions = r#"["a","b"],"#.repeat(MAX_ACTIONS - 2),
             )
         };
         let max = i64::MAX.to_string();
@@ -640,7 +695,9 @@ mod tests {
         let kept = history.iter().next().expect("entry");
         assert_eq!(kept.summary.chars().count(), text::SUMMARY_CHARS);
         assert_eq!(kept.body.chars().count(), text::BODY_CHARS);
-        assert_eq!(kept.actions.len(), MAX_ACTIONS);
+        assert_eq!(kept.actions.len(), MAX_ACTIONS - 1, "without the empty key");
+        let label = kept.actions.last().map(|(_, label)| label.chars().count());
+        assert_eq!(label, Some(text::NAME_CHARS));
         assert_eq!(kept.urgency, Urgency::Normal as u8);
         assert_eq!((kept.sender.as_str(), &kept.icon), ("", &None));
         let name = kept.app_name.as_deref().expect("name");
@@ -656,11 +713,15 @@ mod tests {
     fn the_fullest_history_is_read_back() {
         let dir = Scratch::new("fullest");
         let mut history = dir.load(0);
-        // Four bytes a character, and the characters JSON escapes.
-        for (id, sample) in [(1, "\u{1f600}"), (2, "\""), (3, "\\")] {
+        // Four bytes a character, which is more than one that JSON escapes; the longest sender the
+        // bus allows, and an unproven one, whose declared name is kept too.
+        let sample = "\u{1f600}";
+        let sender = format!(":1.{}", "7".repeat(252));
+        for id in u32::MAX - 499..=u32::MAX {
             let mut full = notification(id, &sample.repeat(text::SUMMARY_CHARS));
             full.content.body = sample.repeat(text::BODY_CHARS);
             full.content.app_name = sample.repeat(text::NAME_CHARS);
+            full.content.visual = Visual::Icon(Icon::Name("i".repeat(128)));
             full.content.actions = vec![
                 (
                     "\"".repeat(crate::notifications::ACTION_KEY_BYTES),
@@ -668,11 +729,20 @@ mod tests {
                 );
                 MAX_ACTIONS
             ];
-            add_all(&mut history, &full, 0);
+            history.add(
+                &full,
+                &Identity::Unproven,
+                &sender,
+                at(0),
+                Retention::default(),
+            );
         }
         history.save(Instant::now());
         let len = fs::metadata(dir.file()).expect("stat").len();
-        let capacity = u64::try_from(CAPACITY).expect("capacity");
-        assert!(len / 3 * capacity < MAX_BYTES, "{len} bytes for three");
+        assert!(len < MAX_BYTES, "{len} bytes");
+        println!("the fullest history: {len} bytes");
+        let again = dir.load(0);
+        assert_eq!(again.entries.len(), CAPACITY);
+        assert!(again.entries == history.entries, "not what was written");
     }
 }
