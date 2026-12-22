@@ -1247,7 +1247,7 @@ bar-e2e)
         RIG_HOLD="python3 /repo/forge/test/shell/bar_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 bar-e2e -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
-                 && exec python3 /repo/forge/test/shell/bar_session.py --unit --hang CanReboot --window --pinnable --respawn"
+                 && exec python3 /repo/forge/test/shell/bar_session.py --unit --hang CanReboot --window --pinnable"
     ;;
 bar-modules-e2e)
     stage_greeter_icons
