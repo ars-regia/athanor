@@ -397,6 +397,27 @@ mod tests {
     }
 
     #[test]
+    fn a_stores_settings_do_not_take_the_context_of_their_caller() {
+        // GLib tells a settings object of a write on the context it was made under: at once when
+        // the writing thread owns that context, which is how a write took the default one (#2155).
+        crate::pages::test_harness::on_context(|_| {
+            let schema = idle_schema();
+            let schemas = [("org.athanor.desktop.idle.gschema.xml", schema.as_str())];
+            let private = testing::private("caller", &schemas, "/");
+            let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
+            let settings = private.store().open(&blank).expect("installed");
+            let told = std::rc::Rc::new(std::cell::Cell::new(false));
+            let tell = told.clone();
+            settings.connect_changed(None, move |_, _| tell.set(true));
+            // GSettings tells of a key's changes once the key has been read.
+            assert_eq!(settings.uint("blank-after"), 300);
+            settings.set_uint("blank-after", 600).expect("written");
+            assert_eq!(settings.uint("blank-after"), 600);
+            assert!(!told.get(), "the change was told on the caller's context");
+        });
+    }
+
+    #[test]
     fn a_schema_that_is_not_installed_is_refused_not_aborted_on() {
         let (store, _, _dir) = store("absent");
         let picture = handle::<String>("wallpaper", "org.athanor.desktop.background", "picture")
