@@ -15,19 +15,15 @@ use std::cell::{Cell, RefCell};
 #[cfg(feature = "dconf")]
 use std::io;
 #[cfg(feature = "dconf")]
-use std::path::PathBuf;
-#[cfg(feature = "dconf")]
 use std::rc::Rc;
 
 #[cfg(feature = "dconf")]
 use calloop::generic::Generic;
 #[cfg(feature = "dconf")]
 use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
-#[cfg(feature = "dconf")]
-use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
 
 #[cfg(feature = "dconf")]
-use crate::dconf::{Store, Value};
+use crate::dconf::{Changes, Store, Value};
 use crate::variant::Variant;
 
 #[cfg(feature = "dconf")]
@@ -602,68 +598,14 @@ fn changed() {
 }
 
 /// The event source that follows the store for this thread's callers of [`watch`], to insert
-/// in the thread's calloop loop (doc_visual_language.md VL4; #1877): an inotify watch on
-/// `$XDG_CONFIG_HOME/dconf`, where dconf's service replaces the user's database at each change,
-/// and on its parent until the directory exists. A watch that cannot be set up is logged and
-/// follows nothing; the appearance read at the start stays.
+/// in the thread's calloop loop (doc_visual_language.md VL4; #1877): dconf's [`Changes`]. A
+/// watch that cannot be set up is logged and follows nothing; the appearance read at the start
+/// stays.
 #[cfg(feature = "dconf")]
 pub struct Watch {
-    inner: Option<Inner>,
+    inner: Option<Generic<Changes>>,
     /// Whether a loop holds it: one dropped before is logged.
     registered: bool,
-}
-
-#[cfg(feature = "dconf")]
-struct Inner {
-    source: Generic<Inotify>,
-    dir: PathBuf,
-    /// The watch on the directory's parent, which reports the directory's creation.
-    parent: Option<WatchDescriptor>,
-}
-
-#[cfg(feature = "dconf")]
-impl Inner {
-    fn new() -> io::Result<Inner> {
-        let dir = crate::dconf::user_dir()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory"))?;
-        let home = dir.parent().unwrap_or(&dir);
-        let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-        // A parent the confinement hides still leaves the database's own directory followed.
-        let parent = inotify
-            .add_watch(
-                home,
-                AddWatchFlags::IN_CREATE | AddWatchFlags::IN_MOVED_TO | AddWatchFlags::IN_ONLYDIR,
-            )
-            .inspect_err(|error| {
-                tracing::warn!(%error, dir = %home.display(), "a dconf directory made later is not followed")
-            })
-            .ok();
-        let inner = Inner {
-            source: Generic::new(inotify, Interest::READ, Mode::Level),
-            dir,
-            parent,
-        };
-        inner.follow_dir();
-        Ok(inner)
-    }
-
-    /// Watches the database's directory, when it exists.
-    fn follow_dir(&self) {
-        let flags = AddWatchFlags::IN_CLOSE_WRITE
-            | AddWatchFlags::IN_MOVED_TO
-            | AddWatchFlags::IN_MOVED_FROM
-            | AddWatchFlags::IN_CREATE
-            | AddWatchFlags::IN_DELETE
-            | AddWatchFlags::IN_ONLYDIR;
-        match self.source.get_ref().add_watch(&self.dir, flags) {
-            Ok(_) | Err(nix::errno::Errno::ENOENT) => {}
-            Err(error) => tracing::warn!(
-                %error,
-                dir = %self.dir.display(),
-                "the appearance is not followed; a change applies at the next start"
-            ),
-        }
-    }
 }
 
 #[cfg(feature = "dconf")]
@@ -671,7 +613,8 @@ impl Watch {
     /// The watch, or one that follows nothing when inotify refuses, logged.
     pub fn new() -> Watch {
         PAIRING.set((true, PAIRING.get().1));
-        let inner = Inner::new()
+        let inner = Changes::new()
+            .map(|changes| Generic::new(changes, Interest::READ, Mode::Level))
             .inspect_err(|error| {
                 tracing::warn!(%error, "the appearance is not followed; a change applies at the next start")
             })
@@ -718,32 +661,18 @@ impl EventSource for Watch {
         let Some(inner) = &mut self.inner else {
             return Ok(PostAction::Continue);
         };
-        let (mut created, mut seen) = (false, false);
-        let parent = inner.parent;
-        let action = inner
-            .source
-            .process_events(readiness, token, |_, inotify| match inotify.read_events() {
-                Ok(events) => {
-                    for event in events {
-                        if Some(event.wd) != parent {
-                            seen = true;
-                        } else if event.name.as_deref() == Some("dconf".as_ref()) {
-                            created = true;
-                        }
-                    }
-                    Ok(PostAction::Continue)
-                }
-                Err(nix::errno::Errno::EAGAIN) => Ok(PostAction::Continue),
-                Err(error) => {
-                    tracing::warn!(%error, "the appearance's watch cannot be read; it stops");
-                    Ok(PostAction::Disable)
-                }
-            })?;
-        if created {
-            // A database written before the directory's watch is caught by the read below.
-            inner.follow_dir();
-        }
-        if created || seen {
+        let mut seen = false;
+        let action = inner.process_events(readiness, token, |_, changes| match changes.take() {
+            Ok(taken) => {
+                seen = taken;
+                Ok(PostAction::Continue)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the appearance's watch cannot be read; it stops");
+                Ok(PostAction::Disable)
+            }
+        })?;
+        if seen {
             changed();
         }
         Ok(action)
@@ -751,7 +680,7 @@ impl EventSource for Watch {
 
     fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         if let Some(inner) = &mut self.inner {
-            inner.source.register(poll, factory)?;
+            inner.register(poll, factory)?;
         }
         self.registered = true;
         // A change between a caller's first read and now, which no event reports.
@@ -761,14 +690,14 @@ impl EventSource for Watch {
 
     fn reregister(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         match &mut self.inner {
-            Some(inner) => inner.source.reregister(poll, factory),
+            Some(inner) => inner.reregister(poll, factory),
             None => Ok(()),
         }
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
         match &mut self.inner {
-            Some(inner) => inner.source.unregister(poll),
+            Some(inner) => inner.unregister(poll),
             None => Ok(()),
         }
     }

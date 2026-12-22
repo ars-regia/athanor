@@ -98,6 +98,7 @@ struct Ids {
     first: Option<WidgetId>,
     tiles: Vec<(TileKind, WidgetId, Option<WidgetId>)>,
     output: Option<SliderRow>,
+    output_range: RefCell<audio::OutputRange>,
     input: Option<SliderRow>,
     brightness: Option<SliderRow>,
     battery: WidgetId,
@@ -436,6 +437,7 @@ impl Panel {
             first: tiles.first().map(|t| t.1),
             tiles,
             output,
+            output_range: RefCell::default(),
             input,
             brightness,
             battery,
@@ -670,6 +672,10 @@ impl Panel {
                 )
             }),
         );
+        if let (Some(row), Some(device)) = (&ids.output, output) {
+            let mut range = ids.output_range.borrow_mut();
+            range.show(ui, row.slider, audio, device);
+        }
         let input = audio_model::chosen(&audio.inputs, audio.default_input.as_deref())
             .map(|at| &audio.inputs[at]);
         draw_slider(
@@ -752,6 +758,12 @@ impl Panel {
                 for (row, sink) in [(&ids.output, true), (&ids.input, false)] {
                     if row.as_ref().map(|r| r.slider) == Some(id) {
                         if let Some(name) = self.chosen(sink) {
+                            let states = self.states.borrow();
+                            let audio = &states.audio;
+                            let output = audio.outputs.iter().find(|d| sink && d.name == name);
+                            let percent = output
+                                .and_then(|d| audio::output_percent(ui, id, audio, d))
+                                .unwrap_or(percent);
                             let command = AudioCommand::Volume {
                                 sink,
                                 name,

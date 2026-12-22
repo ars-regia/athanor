@@ -43,67 +43,67 @@ msgstr "Prestazioni"
 msgid "Balanced"
 msgstr "Bilanciato"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Mute output"
 msgstr "Silenzia l'uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output"
 msgstr "Uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output volume"
 msgstr "Volume di uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input"
 msgstr "Ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input volume"
 msgstr "Volume di ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:273
+#: ../../../../system/athanor-controls/src/sal/audio.rs:334
 msgid "Applications"
 msgstr "Applicazioni"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:367
+#: ../../../../system/athanor-controls/src/sal/audio.rs:428
 #, rust-format
 msgid "{application} volume"
 msgstr "Volume di {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:368
+#: ../../../../system/athanor-controls/src/sal/audio.rs:429
 #, rust-format
 msgid "Mute {application}"
 msgstr "Silenzia {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:375
+#: ../../../../system/athanor-controls/src/sal/audio.rs:436
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Next track"
 msgstr "Brano successivo"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -261,7 +261,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr "schermo;monitor;display;risoluzione;frequenza di aggiornamento;scala;rotazione;luce notturna;luminosità;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:329
+#: src/pages/sound.rs:349
 msgid "Sound"
 msgstr "Audio"
 
@@ -1546,33 +1546,45 @@ msgstr "Si applica al prossimo accesso"
 msgid "Log Out"
 msgstr "Esci"
 
-#: src/pages/sound.rs:175
+#: src/pages/sound.rs:180
 msgid "Devices"
 msgstr "Dispositivi"
 
-#: src/pages/sound.rs:183
+#: src/pages/sound.rs:188
 #, rust-format
 msgid "Balance of {}"
 msgstr "Bilanciamento di {}"
 
-#: src/pages/sound.rs:184
+#: src/pages/sound.rs:189
 msgid "From the left to the right channel"
 msgstr "Dal canale sinistro al destro"
 
-#: src/pages/sound.rs:202
+#: src/pages/sound.rs:207
 #, rust-format
 msgid "Profile of {}"
 msgstr "Profilo di {}"
 
-#: src/pages/sound.rs:215 src/pages/sound.rs:218
+#: src/pages/sound.rs:220
+msgid "Volume"
+msgstr "Volume"
+
+#: src/pages/sound.rs:223
+msgid "Volume above 100%"
+msgstr "Volume oltre il 100%"
+
+#: src/pages/sound.rs:224
+msgid "Let the output go up to 150%; the sound can distort"
+msgstr "L'uscita può arrivare al 150%; il suono può distorcersi"
+
+#: src/pages/sound.rs:234 src/pages/sound.rs:237
 msgid "Event sounds"
 msgstr "Suoni degli eventi"
 
-#: src/pages/sound.rs:219
+#: src/pages/sound.rs:238
 msgid "Play a sound for alerts and other events"
 msgstr "Riproduci un suono per gli avvisi e gli altri eventi"
 
-#: src/pages/sound.rs:237
+#: src/pages/sound.rs:256
 msgid "Sound theme"
 msgstr "Tema dei suoni"
 

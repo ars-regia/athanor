@@ -51,67 +51,67 @@ msgstr ""
 msgid "Balanced"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Mute output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Mute microphone"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:273
+#: ../../../../system/athanor-controls/src/sal/audio.rs:334
 msgid "Applications"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:367
+#: ../../../../system/athanor-controls/src/sal/audio.rs:428
 #, rust-format
 msgid "{application} volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:368
+#: ../../../../system/athanor-controls/src/sal/audio.rs:429
 #, rust-format
 msgid "Mute {application}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:375
+#: ../../../../system/athanor-controls/src/sal/audio.rs:436
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -269,7 +269,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:329
+#: src/pages/sound.rs:349
 msgid "Sound"
 msgstr ""
 
@@ -1554,33 +1554,45 @@ msgstr ""
 msgid "Log Out"
 msgstr ""
 
-#: src/pages/sound.rs:175
+#: src/pages/sound.rs:180
 msgid "Devices"
 msgstr ""
 
-#: src/pages/sound.rs:183
+#: src/pages/sound.rs:188
 #, rust-format
 msgid "Balance of {}"
 msgstr ""
 
-#: src/pages/sound.rs:184
+#: src/pages/sound.rs:189
 msgid "From the left to the right channel"
 msgstr ""
 
-#: src/pages/sound.rs:202
+#: src/pages/sound.rs:207
 #, rust-format
 msgid "Profile of {}"
 msgstr ""
 
-#: src/pages/sound.rs:215 src/pages/sound.rs:218
+#: src/pages/sound.rs:220
+msgid "Volume"
+msgstr ""
+
+#: src/pages/sound.rs:223
+msgid "Volume above 100%"
+msgstr ""
+
+#: src/pages/sound.rs:224
+msgid "Let the output go up to 150%; the sound can distort"
+msgstr ""
+
+#: src/pages/sound.rs:234 src/pages/sound.rs:237
 msgid "Event sounds"
 msgstr ""
 
-#: src/pages/sound.rs:219
+#: src/pages/sound.rs:238
 msgid "Play a sound for alerts and other events"
 msgstr ""
 
-#: src/pages/sound.rs:237
+#: src/pages/sound.rs:256
 msgid "Sound theme"
 msgstr ""
 

@@ -19,7 +19,7 @@ msgstr ""
 #: ../../../../system/athanor-apps/src/entries.rs:95
 #: ../../../../system/athanor-apps/src/entries.rs:250
 #: ../../../../system/athanor-apps/src/entries.rs:252
-#: src/ui/modules/notifications.rs:663
+#: src/ui/modules/notifications.rs:662
 msgid "Unknown application"
 msgstr ""
 
@@ -43,7 +43,7 @@ msgid "Launcher"
 msgstr ""
 
 #: ../../../../system/athanor-apps/src/entries.rs:145
-#: ../../../../system/athanor-controls/src/sal/audio.rs:273
+#: ../../../../system/athanor-controls/src/sal/audio.rs:334
 msgid "Applications"
 msgstr ""
 
@@ -70,7 +70,7 @@ msgid "Minimise {title}"
 msgstr ""
 
 #: ../../../../system/athanor-apps/src/sal.rs:369
-#: src/ui/modules/notifications.rs:899
+#: src/ui/modules/notifications.rs:898
 #, rust-format
 msgid "Close {title}"
 msgstr ""
@@ -118,63 +118,63 @@ msgstr ""
 msgid "Balanced"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Mute output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Mute microphone"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:367
+#: ../../../../system/athanor-controls/src/sal/audio.rs:428
 #, rust-format
 msgid "{application} volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:368
+#: ../../../../system/athanor-controls/src/sal/audio.rs:429
 #, rust-format
 msgid "Mute {application}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:375
+#: ../../../../system/athanor-controls/src/sal/audio.rs:436
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -317,67 +317,67 @@ msgstr ""
 msgid "%A %-d %B %Y, %-I:%M %p"
 msgstr ""
 
-#: src/ui/bar.rs:464
+#: src/ui/bar.rs:481
 msgid "Control center"
 msgstr ""
 
-#: src/ui/bar.rs:503 src/ui/bar.rs:1131
+#: src/ui/bar.rs:520 src/ui/bar.rs:1160
 msgid "Bar"
 msgstr ""
 
-#: src/ui/bar.rs:1070
+#: src/ui/bar.rs:1099
 msgid "Unpin from Bar"
 msgstr ""
 
-#: src/ui/bar.rs:1072
+#: src/ui/bar.rs:1101
 msgid "Pin to Bar"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:30
+#: src/ui/modules/accessibility.rs:31
 msgid "Greyscale"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:31
+#: src/ui/modules/accessibility.rs:32
 msgid "Red-green (protanopia)"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:32
+#: src/ui/modules/accessibility.rs:33
 msgid "Green-red (deuteranopia)"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:33
+#: src/ui/modules/accessibility.rs:34
 msgid "Blue-yellow (tritanopia)"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:34
+#: src/ui/modules/accessibility.rs:35
 msgid "No colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:142 src/ui/modules/accessibility.rs:217
+#: src/ui/modules/accessibility.rs:173 src/ui/modules/accessibility.rs:248
 msgid "Accessibility"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:145
+#: src/ui/modules/accessibility.rs:176
 msgid "High contrast"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:150
+#: src/ui/modules/accessibility.rs:181
 msgid "Screen reader"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:153
+#: src/ui/modules/accessibility.rs:184
 msgid "Magnifier"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:154
+#: src/ui/modules/accessibility.rs:185
 msgid "Invert colours"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:155
+#: src/ui/modules/accessibility.rs:186
 msgid "Colour filter"
 msgstr ""
 
-#: src/ui/modules/accessibility.rs:166
+#: src/ui/modules/accessibility.rs:197
 msgid "Turn on"
 msgstr ""
 
@@ -479,24 +479,24 @@ msgstr ""
 msgid "Layout {number}"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:929 src/ui/modules/notifications.rs:1100
-#: src/ui/modules/notifications.rs:1147
+#: src/ui/modules/notifications.rs:928 src/ui/modules/notifications.rs:1099
+#: src/ui/modules/notifications.rs:1146
 msgid "Notifications"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:937
+#: src/ui/modules/notifications.rs:936
 msgid "Clear all"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:953
+#: src/ui/modules/notifications.rs:952
 msgid "No notifications"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:985
+#: src/ui/modules/notifications.rs:984
 msgid "Do not disturb"
 msgstr ""
 
-#: src/ui/modules/notifications.rs:1142
+#: src/ui/modules/notifications.rs:1141
 #, rust-format
 msgid "Notifications, {count} waiting"
 msgstr ""
