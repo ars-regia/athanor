@@ -34,7 +34,7 @@ GREETD = Path("/tmp/greetd.sock")
 TIMEOUT = 15
 # The compositor's `locked` and the lock's `unlock_and_destroy` in its WAYLAND_DEBUG trace, whose
 # objects are named interface#id or interface@id by the version of libwayland.
-LOCKED = re.compile(r"(?<!-> )ext_session_lock_v1[#@]\d+\.locked\(")
+LOCKED = re.compile(r"(?<!-> )ext_session_lock_v1[#@]\d+\.locked\b")
 UNLOCKED = re.compile(r"-> ext_session_lock_v1[#@]\d+\.unlock_and_destroy\(")
 # The points in the middle of each output, for athanor-sal-pointer's extent over both.
 MIDDLE = ((320, 400), (960, 400))
