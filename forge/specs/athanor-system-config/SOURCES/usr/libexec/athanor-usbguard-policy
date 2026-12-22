@@ -5,6 +5,10 @@ InsertedDevicePolicy is apply-policy only while the active session of seat0 is a
 logind's LockedHint is false on it, and block in every other case. block is set before anything
 is read, and every value written is read back. An error sets block and ends the service with
 status 1; systemd starts it again, and it sets block first.
+
+logind does not save LockedHint: one that restarts at the lock says false. So false counts only
+for a session created under the running logind, or one this process has seen locked under it. A
+logind that restarts in an unlocked session thus leaves block until the next lock and unlock.
 """
 
 import subprocess
@@ -17,6 +21,8 @@ APPLY = "apply-policy"
 TIMEOUT = 5  # seconds, for each usbguard run and each D-Bus call
 
 LOGIN1 = "org.freedesktop.login1"
+SYSTEMD1 = "org.freedesktop.systemd1"
+LOGIND_UNIT = "/org/freedesktop/systemd1/unit/systemd_2dlogind_2eservice"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 
 
@@ -39,44 +45,78 @@ def set_policy(value):
         raise RuntimeError(f"{PARAMETER} is {found!r} after setting {value}")
 
 
+def logind_start(call):
+    """When the running logind was started, on the clock of a session's TimestampMonotonic."""
+    (started,) = call(
+        SYSTEMD1,
+        LOGIND_UNIT,
+        PROPERTIES,
+        "Get",
+        f"{SYSTEMD1}.Service",
+        "ExecMainStartTimestampMonotonic",
+    )
+    return started
+
+
 def active_session(call):
     """The logind properties of seat0's active session; none when it has no active session."""
-    (seat,) = call("/org/freedesktop/login1", f"{LOGIN1}.Manager", "GetSeat", "seat0")
+    (seat,) = call(
+        LOGIN1, "/org/freedesktop/login1", f"{LOGIN1}.Manager", "GetSeat", "seat0"
+    )
     ((session, path),) = call(
-        seat, PROPERTIES, "Get", f"{LOGIN1}.Seat", "ActiveSession"
+        LOGIN1, seat, PROPERTIES, "Get", f"{LOGIN1}.Seat", "ActiveSession"
     )
     if not session:
         return {}
-    (properties,) = call(path, PROPERTIES, "GetAll", f"{LOGIN1}.Session")
+    (properties,) = call(LOGIN1, path, PROPERTIES, "GetAll", f"{LOGIN1}.Session")
     return properties
 
 
-def policy_for(session):
+def read(call):
+    """The active session and the start of the logind that described it. No session when logind
+    restarted meanwhile: its new name on the bus ends the next wait."""
+    started = logind_start(call)
+    session = active_session(call)
+    return (session, started) if logind_start(call) == started else ({}, started)
+
+
+def policy_for(session, started, locked):
     """apply-policy for a user's active, unlocked session; a property that is missing or of
-    another type is not one."""
+    another type is not one. `locked` holds the sessions seen locked, each with its logind."""
+    name, created = session.get("Id"), session.get("TimestampMonotonic")
+    if not (
+        name and all(type(time) is int and time > 0 for time in (started, created))
+    ):
+        return BLOCK
+    key = (started, name, created)
+    if session.get("LockedHint") is True:
+        locked.add(key)
     unlocked = (
         session.get("Class") == "user"
+        and session.get("State") == "active"
         and session.get("Active") is True
         and session.get("LockedHint") is False
+        and (created >= started or key in locked)
     )
     return APPLY if unlocked else BLOCK
 
 
 def connect():
-    """(call, wait) on the system bus: call a method of logind, and wait until it signals."""
+    """(call, wait) on the system bus: call a method, and wait until logind signals."""
     # Imported here: a gi that does not load must not come before the first block.
     from gi.repository import Gio, GLib
 
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     context = GLib.MainContext.default()
-    signals = []
+    changed = False
 
     def signalled(*_args):
-        signals.append(True)
+        nonlocal changed
+        changed = True
 
-    def call(path, interface, method, *args):
+    def call(name, path, interface, method, *args):
         return bus.call_sync(
-            LOGIN1,
+            name,
             path,
             interface,
             method,
@@ -87,13 +127,19 @@ def connect():
             None,
         ).unpack()
 
-    def wait():
-        while not signals:
+    def wait(opening):
+        nonlocal changed
+        # logind sends no signal when a session's State leaves "opening": read again in 1 s.
+        timer = GLib.timeout_source_new(1000)
+        timer.set_callback(signalled)
+        if opening:
+            timer.attach(context)
+        # One pass dispatches what has arrived. No drain: a flood of signals would hold it.
+        while not changed:
             context.iteration(True)
-        while context.iteration(False):
-            pass
-        # Emptied before the caller reads: a change during the read ends the next wait.
-        signals.clear()
+        timer.destroy()
+        # Cleared before the caller reads: a change during the read ends the next wait.
+        changed = False
 
     # Every signal of logind, and logind leaving or taking its name. Subscribed before the
     # first read, so no change falls between the two.
@@ -114,9 +160,11 @@ def connect():
 def follow():
     set_policy(BLOCK)
     call, wait = connect()
+    locked = set()
     while True:
-        set_policy(policy_for(active_session(call)))
-        wait()
+        session, started = read(call)
+        set_policy(policy_for(session, started, locked))
+        wait(opening=session.get("State") == "opening")
 
 
 def main():
