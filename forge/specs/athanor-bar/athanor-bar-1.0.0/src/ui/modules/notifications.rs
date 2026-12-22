@@ -46,6 +46,9 @@ const TICK: Duration = Duration::from_millis(250);
 const EARLY_SIGNALS: usize = 256;
 const EXPIRED: u32 = 1;
 const DISMISSED: u32 = 2;
+/// The body of `DoNotDisturbChanged` (doc_notification_center.md NC8): on, the reason, until
+/// when, and the triggers that are unavailable.
+type DndChanged = (bool, String, u64, HashMap<String, String>);
 const PICTURE: u16 = 32;
 const CARD_WIDTH: f32 = 360.0;
 /// A popup card's corners and padding, as calmo's `.notification-card`; the list's cards take
@@ -389,6 +392,12 @@ impl Service {
                 Some((id, _reason)) => self.closed(id),
                 None => tracing::warn!("athanor-shelld sent Closed with an unexpected type"),
             },
+            "DoNotDisturbChanged" => match parameters.get::<DndChanged>() {
+                Some((on, ..)) => self.dnd_is(on),
+                None => tracing::warn!(
+                    "athanor-shelld sent DoNotDisturbChanged with an unexpected type"
+                ),
+            },
             _ => {}
         }
     }
@@ -550,17 +559,23 @@ impl Service {
         self.call("InvokeAction", (id, key.as_str(), token).to_variant());
     }
 
-    /// The daemon sends no signal for do not disturb, so the bar takes the new state only
-    /// once the daemon accepted it; a refused call leaves the switch as the daemon has it.
+    /// The bar takes the new state only once the daemon accepted it; a refused call leaves the
+    /// switch as the daemon has it.
     fn set_dnd(&self, on: bool) {
         self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service| {
-            service.dnd.set(on);
-            if on {
-                let ended = service.popups.borrow_mut().end_non_critical();
-                service.ended(&ended);
-            }
+            service.dnd_is(on);
             service.changed();
         });
+    }
+
+    /// Do not disturb is now `on` in the daemon, whoever changed it: the bar, Settings or a
+    /// schedule. On, it ends the popups it silences.
+    fn dnd_is(&self, on: bool) {
+        self.dnd.set(on);
+        if on {
+            let ended = self.popups.borrow_mut().end_non_critical();
+            self.ended(&ended);
+        }
     }
 
     fn clear_all(&self) {
@@ -1343,6 +1358,30 @@ impl Module for Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NC8: a change the bar did not ask for, as a schedule's, moves its switch and ends the
+    /// popups it silences; a body of another type moves nothing.
+    #[test]
+    fn the_bar_follows_a_do_not_disturb_it_did_not_set() {
+        let context = glib::MainContext::new();
+        let followed = context.with_thread_default(|| {
+            let service = Service::start(Rc::new(|_| {}), None);
+            service.state.set(State::Live);
+            assert!(service.popups.borrow_mut().show(1, 60_000, false));
+            assert!(service.popups.borrow_mut().show(2, 60_000, true));
+            let none = HashMap::<String, String>::new();
+            let body = |on: bool| (on, "schedule", 0u64, none.clone()).to_variant();
+            service.signal("DoNotDisturbChanged", &(true,).to_variant());
+            assert!(!service.dnd.get());
+            service.signal("DoNotDisturbChanged", &body(true));
+            assert!(service.dnd.get());
+            let ended = service.popups.borrow_mut().end_non_critical();
+            assert!(ended.is_empty(), "the popup had ended already");
+            service.signal("DoNotDisturbChanged", &body(false));
+            assert!(!service.dnd.get());
+        });
+        followed.expect("the thread's context");
+    }
 
     #[test]
     fn the_popups_sit_on_the_panels_edge_at_the_end_corner() {
