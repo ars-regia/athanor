@@ -565,3 +565,60 @@ async fn the_bar_s_report_counts_until_that_bar_leaves_the_bus() {
     assert_eq!(next_dnd(&mut heard).await, state(false, Some("no-bar")));
     silent(&mut heard).await;
 }
+
+/// Waits until `holds` answers true, at most five seconds.
+async fn until<F: std::future::Future<Output = bool>>(what: &str, holds: impl Fn() -> F) {
+    let since = Instant::now();
+    while !holds().await {
+        assert!(since.elapsed() < Duration::from_secs(5), "{what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// NC6: a bar that leaves the bus after the bus has vouched for it, and before its admission is
+/// over, reports nothing that would then hold with no bar to take it back.
+#[tokio::test]
+async fn a_bar_that_leaves_while_it_is_admitted_reports_nothing() {
+    let bus = Bus::start("private-left");
+    let daemon = bus.daemon(BAR).await;
+    let observer = bus.client().await;
+    let names = zbus::fdo::DBusProxy::new(&observer).await.expect("the bus");
+    let bar = bus.client().await;
+    let name = bar.unique_name().expect("a name").to_owned();
+    let service = daemon.service().await;
+    let unanswered = service.get_mut().await;
+    let asked = daemon.asked().await;
+    let report = tokio::spawn({
+        let bar = bar.clone();
+        async move {
+            private(&bar)
+                .await
+                .call_method("ReportFullscreen", &(true, true))
+                .await
+        }
+    });
+    // Each of the admission's two questions about the unit comes after one to the bus.
+    until("the admission waits for the unit", || async {
+        daemon.asked().await >= asked + 2
+    })
+    .await;
+    report.abort();
+    assert!(report.await.is_err_and(|err| err.is_cancelled()));
+    bar.close().await.expect("the bar leaves");
+    until("the bar left the bus", || async {
+        !names
+            .name_has_owner(name.as_ref().into())
+            .await
+            .expect("NameHasOwner")
+    })
+    .await;
+    // The daemon hears of it too, then of the unit.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(unanswered);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    daemon.place_in(SETTINGS).await;
+    let (on, _, _, unavailable) = dnd(&private(&observer).await).await;
+    assert!(!on, "the report of a bar that left holds");
+    assert_eq!(unavailable["fullscreen"], "no-bar");
+}

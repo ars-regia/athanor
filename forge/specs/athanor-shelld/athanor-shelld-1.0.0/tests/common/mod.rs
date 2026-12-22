@@ -14,6 +14,7 @@ use std::{env, fs, process};
 use athanor_shelld::sender::{BAR as BAR_SERVICE, SETTINGS as SETTINGS_SERVICE};
 use athanor_shelld::server::{self, Config, Running};
 use zbus::connection::Builder;
+use zbus::object_server::InterfaceRef;
 use zbus::Connection;
 use zbus::{Fd, OwnedObjectPath, Proxy, Variant};
 
@@ -152,13 +153,19 @@ impl Daemon {
         self.place(unit, exec).await;
     }
 
+    /// The unit's service, whose main process the user's systemd does not tell while a `get_mut` of
+    /// it is held.
+    pub async fn service(&self) -> InterfaceRef<FakeService> {
+        self._systemd[0]
+            .object_server()
+            .interface(UNIT_PATH)
+            .await
+            .expect("the unit's service")
+    }
+
     /// As `place_in`, the unit running `exec`.
     pub async fn place(&self, unit: &str, exec: &str) {
-        let service = self._systemd[0]
-            .object_server()
-            .interface::<_, FakeService>(UNIT_PATH)
-            .await
-            .expect("the unit's service");
+        let service = self.service().await;
         service.get_mut().await.exec = exec.into();
         let file = self._systemd[0]
             .object_server()
@@ -225,7 +232,7 @@ impl FakeManager {
 
 /// The unit's service, as a unit file in the image defines it, whose main process is `pid`,
 /// running `exec`.
-struct FakeService {
+pub struct FakeService {
     pid: u32,
     exec: String,
 }

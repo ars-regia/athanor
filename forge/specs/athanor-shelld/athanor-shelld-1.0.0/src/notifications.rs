@@ -81,6 +81,9 @@ pub struct State {
     bar: Option<OwnedUniqueName>,
     /// The same for Settings, which is sent no notification's content.
     settings: Option<OwnedUniqueName>,
+    /// The senders whose admission is being asked, once per call; [`forget_sender`] takes out one
+    /// that leaves the bus meanwhile, and its call is then refused ([`Private::admit`]).
+    asking: Vec<OwnedUniqueName>,
 }
 
 impl State {
@@ -98,6 +101,7 @@ impl State {
             known: Known::default(),
             bar: None,
             settings: None,
+            asking: Vec::new(),
         }
     }
 
@@ -178,10 +182,12 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
 
 /// Forgets the identity of `name`, which left the bus (NC4), and sends it no more signals. When
 /// it was the bar, no bar reports fullscreen windows any more (NC6); a bar started since has
-/// already taken its place, and its report stays.
+/// already taken its place, and its report stays. A call of `name` still being admitted is
+/// refused.
 pub fn forget_sender(state: &Shared, name: &str) {
     let mut state = lock(state);
     state.known.forget(name);
+    state.asking.retain(|asking| *asking != name);
     for client in BOTH {
         let destination = state.destination(client);
         if destination.as_ref().is_some_and(|held| *held == name) {
@@ -668,20 +674,34 @@ impl Private {
     /// destination (NC8). A call with no sender, or one [`BarUnit::admit`] refuses, is
     /// `AccessDenied` and records nothing; the reason of a refusal is logged, not returned.
     /// Every method calls this before it reads its arguments.
+    ///
+    /// A caller that leaves the bus meanwhile is refused too, so that what it reports never
+    /// outlives it. It is noted in [`State`]'s `asking` before the bus is asked who it is: if it
+    /// has left by then, the bus knows no such name and the admission fails; if it leaves later,
+    /// [`forget_sender`] runs after the note, and either takes the note out before the answer is
+    /// recorded, or finds the destination recorded. The caller must act on the admission without
+    /// awaiting first.
     async fn admit(&self, header: &Header<'_>, allowed: &[Caller]) -> fdo::Result<()> {
         let sender = sender_of(header)?;
-        match self.bar.admit(sender.as_str(), allowed).await {
-            Ok(client) => {
-                lock(&self.state).admitted(client, sender);
-                Ok(())
-            }
-            Err(why) => {
-                tracing::warn!(%sender, "refused on the private interface: {why}");
-                Err(fdo::Error::AccessDenied(
-                    "this caller may not call this method".into(),
-                ))
-            }
+        lock(&self.state).asking.push(sender.clone());
+        let answer = self.bar.admit(sender.as_str(), allowed).await;
+        let mut state = lock(&self.state);
+        let noted = state.asking.iter().position(|asking| *asking == sender);
+        if let Some(at) = noted {
+            state.asking.swap_remove(at);
         }
+        let why = match answer {
+            Ok(client) if noted.is_some() => {
+                state.admitted(client, sender);
+                return Ok(());
+            }
+            Ok(_) => "it left the bus".to_owned(),
+            Err(why) => why,
+        };
+        tracing::warn!(%sender, "refused on the private interface: {why}");
+        Err(fdo::Error::AccessDenied(
+            "this caller may not call this method".into(),
+        ))
     }
 }
 
