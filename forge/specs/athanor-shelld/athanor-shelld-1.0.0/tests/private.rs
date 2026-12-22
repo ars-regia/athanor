@@ -14,7 +14,7 @@ use athanor_shelld::wire::WireNotification;
 use common::{held, notify, proxy, public, Bus, Daemon, BAR, SETTINGS};
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use zbus::{Connection, MessageStream, Proxy};
+use zbus::{Connection, DBusError, MessageStream, Proxy};
 
 const DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
@@ -49,6 +49,8 @@ fn error(answer: zbus::Result<zbus::Message>) -> String {
     match answer {
         Ok(_) => OK.into(),
         Err(zbus::Error::MethodError(name, _, _)) => name.as_str().to_owned(),
+        // A proxy turns the standard names into their variants.
+        Err(zbus::Error::FDO(err)) => err.name().as_str().to_owned(),
         Err(other) => panic!("not a method error: {other}"),
     }
 }

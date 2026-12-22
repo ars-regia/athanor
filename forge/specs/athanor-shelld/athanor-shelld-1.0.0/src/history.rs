@@ -584,7 +584,7 @@ mod tests {
         let bound = usize::try_from(MAX_BYTES).expect("bound");
         for (name, len, moved) in [("at", bound, false), ("past", bound + 1, true)] {
             let dir = Scratch::new(name);
-            fs::write(dir.file(), format!("{good:len$}")).expect("write");
+            fs::write(dir.file(), good.to_owned() + &" ".repeat(len - good.len())).expect("write");
             dir.load(0);
             assert_eq!(dir.0.join(CORRUPT).exists(), moved, "{name}");
         }
