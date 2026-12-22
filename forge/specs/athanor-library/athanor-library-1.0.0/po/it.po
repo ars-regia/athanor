@@ -8,6 +8,48 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:268
+#: ../../../../system/athanor-apps/src/entries.rs:270
+msgid "Unknown application"
+msgstr "Applicazione sconosciuta"
+
+#: ../../../../system/athanor-apps/src/entries.rs:111
+#, rust-format
+msgid "{app}: {title}"
+msgstr "{app}: {title}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:117
+#, rust-format
+msgid "{app} ({count} windows)"
+msgstr "{app} ({count} finestre)"
+
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:326
+msgid "Untitled window"
+msgstr "Finestra senza titolo"
+
+#: ../../../../system/athanor-apps/src/entries.rs:144
+msgid "Launcher"
+msgstr "Avvio applicazioni"
+
+#: ../../../../system/athanor-apps/src/entries.rs:145 src/ui/mod.rs:252
+msgid "Applications"
+msgstr "Applicazioni"
+
+#: ../../../../system/athanor-apps/src/entries.rs:146
+msgid "Workspaces"
+msgstr "Spazi di lavoro"
+
+#: ../../../../system/athanor-apps/src/entries.rs:198
+#, rust-format
+msgid "{name} could not start"
+msgstr "Impossibile avviare {name}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:199
+msgid "The reason is in the system journal."
+msgstr "Il motivo è nel registro di sistema."
+
 #: src/ui/actions.rs:158
 msgid "New group"
 msgstr "Nuovo gruppo"
@@ -32,33 +74,24 @@ msgstr "Il nome è vuoto o è già di un altro gruppo"
 msgid "The groups could not be saved"
 msgstr "Impossibile salvare i gruppi"
 
-#: src/ui/actions.rs:313
-#, rust-format
-msgid "{name} could not be opened"
-msgstr "Impossibile aprire {name}"
-
-#: src/ui/actions.rs:314
-msgid "The reason is in the system journal."
-msgstr "Il motivo è nel registro di sistema."
-
-#: src/ui/actions.rs:339
+#: src/ui/actions.rs:303
 msgid "Open"
 msgstr "Apri"
 
-#: src/ui/actions.rs:340
+#: src/ui/actions.rs:304
 msgid "New window"
 msgstr "Nuova finestra"
 
-#: src/ui/actions.rs:347
+#: src/ui/actions.rs:311
 msgid "Add to dock favourites"
 msgstr "Aggiungi ai preferiti del dock"
 
-#: src/ui/actions.rs:348
+#: src/ui/actions.rs:312
 #, rust-format
 msgid "Add to group {group}"
 msgstr "Aggiungi al gruppo {group}"
 
-#: src/ui/actions.rs:349
+#: src/ui/actions.rs:313
 msgid "Add to a new group"
 msgstr "Aggiungi a un nuovo gruppo"
 
@@ -129,10 +162,6 @@ msgstr "Cerca applicazioni"
 #: src/ui/mod.rs:249
 msgid "Views"
 msgstr "Viste"
-
-#: src/ui/mod.rs:252
-msgid "Applications"
-msgstr "Applicazioni"
 
 #: src/ui/mod.rs:513
 #, rust-format

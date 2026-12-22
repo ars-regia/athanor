@@ -1,0 +1,20 @@
+# #2080: an application is started as a transient unit in two places only, the compositor's
+# client (`unit.rs`, behind a security context) and the compositor itself (`session_calls.rs`).
+# A third caller would start programs without that context, with its own unit properties and its
+# own way of reporting a failure. No verify.py check reads which call starts a unit. The broker
+# (SD7) is not allowed here.
+rules:
+  - id: transient-unit-outside-client
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A transient unit is started outside the two places that may (#2080): start the program
+      through athanor_sulphur_client (the bar's row does, through athanor_apps::entries::launch).
+    paths:
+      exclude:
+        - /system/athanor-sulphur-client/src/unit.rs
+        - /forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/session_calls.rs
+    pattern-either:
+      - pattern: '"StartTransientUnit"'
+      # A zbus proxy names the method in snake case.
+      - pattern-regex: \bstart_transient_unit\s*[(<]

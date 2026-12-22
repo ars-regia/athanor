@@ -8,6 +8,48 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:268
+#: ../../../../system/athanor-apps/src/entries.rs:270
+msgid "Unknown application"
+msgstr "Unknown application"
+
+#: ../../../../system/athanor-apps/src/entries.rs:111
+#, rust-format
+msgid "{app}: {title}"
+msgstr "{app}: {title}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:117
+#, rust-format
+msgid "{app} ({count} windows)"
+msgstr "{app} ({count} windows)"
+
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:326
+msgid "Untitled window"
+msgstr "Untitled window"
+
+#: ../../../../system/athanor-apps/src/entries.rs:144
+msgid "Launcher"
+msgstr "Launcher"
+
+#: ../../../../system/athanor-apps/src/entries.rs:145 src/ui/mod.rs:252
+msgid "Applications"
+msgstr "Applications"
+
+#: ../../../../system/athanor-apps/src/entries.rs:146
+msgid "Workspaces"
+msgstr "Workspaces"
+
+#: ../../../../system/athanor-apps/src/entries.rs:198
+#, rust-format
+msgid "{name} could not start"
+msgstr "{name} could not start"
+
+#: ../../../../system/athanor-apps/src/entries.rs:199
+msgid "The reason is in the system journal."
+msgstr "The reason is in the system journal."
+
 #: src/ui/actions.rs:158
 msgid "New group"
 msgstr "New group"
@@ -32,33 +74,24 @@ msgstr "The name is empty or another group's"
 msgid "The groups could not be saved"
 msgstr "The groups could not be saved"
 
-#: src/ui/actions.rs:313
-#, rust-format
-msgid "{name} could not be opened"
-msgstr "{name} could not be opened"
-
-#: src/ui/actions.rs:314
-msgid "The reason is in the system journal."
-msgstr "The reason is in the system journal."
-
-#: src/ui/actions.rs:339
+#: src/ui/actions.rs:303
 msgid "Open"
 msgstr "Open"
 
-#: src/ui/actions.rs:340
+#: src/ui/actions.rs:304
 msgid "New window"
 msgstr "New window"
 
-#: src/ui/actions.rs:347
+#: src/ui/actions.rs:311
 msgid "Add to dock favourites"
 msgstr "Add to dock favourites"
 
-#: src/ui/actions.rs:348
+#: src/ui/actions.rs:312
 #, rust-format
 msgid "Add to group {group}"
 msgstr "Add to group {group}"
 
-#: src/ui/actions.rs:349
+#: src/ui/actions.rs:313
 msgid "Add to a new group"
 msgstr "Add to a new group"
 
@@ -129,10 +162,6 @@ msgstr "Search applications"
 #: src/ui/mod.rs:249
 msgid "Views"
 msgstr "Views"
-
-#: src/ui/mod.rs:252
-msgid "Applications"
-msgstr "Applications"
 
 #: src/ui/mod.rs:513
 #, rust-format

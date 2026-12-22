@@ -13,162 +13,195 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../../../system/athanor-preview/src/lib.rs:137
+#: ../../../../system/athanor-apps/src/entries.rs:95
+#: ../../../../system/athanor-apps/src/entries.rs:268
+#: ../../../../system/athanor-apps/src/entries.rs:270
+msgid "Unknown application"
+msgstr "Applicazione sconosciuta"
+
+#: ../../../../system/athanor-apps/src/entries.rs:111
+#, rust-format
+msgid "{app}: {title}"
+msgstr "{app}: {title}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:117
+#, rust-format
+msgid "{app} ({count} windows)"
+msgstr "{app} ({count} finestre)"
+
+#: ../../../../system/athanor-apps/src/entries.rs:127
+#: ../../../../system/athanor-apps/src/entries.rs:326
+msgid "Untitled window"
+msgstr "Finestra senza titolo"
+
+#: ../../../../system/athanor-apps/src/entries.rs:144
+msgid "Launcher"
+msgstr "Avvio applicazioni"
+
+#: ../../../../system/athanor-apps/src/entries.rs:145 src/ui/rows.rs:31
+msgid "Applications"
+msgstr "Applicazioni"
+
+#: ../../../../system/athanor-apps/src/entries.rs:146
+msgid "Workspaces"
+msgstr "Spazi di lavoro"
+
+#: ../../../../system/athanor-apps/src/entries.rs:198
+#, rust-format
+msgid "{name} could not start"
+msgstr "Impossibile avviare {name}"
+
+#: ../../../../system/athanor-apps/src/entries.rs:199
+msgid "The reason is in the system journal."
+msgstr "Il motivo è nel registro di sistema."
+
+#: ../../../../system/athanor-preview/src/lib.rs:161
 #, rust-format
 msgid "Exchange rates of {date}"
 msgstr "Tassi di cambio del {date}"
 
-#: ../../../../system/athanor-preview/src/lib.rs:164
+#: ../../../../system/athanor-preview/src/lib.rs:183
 msgid "System image"
 msgstr "Immagine di sistema"
 
-#: ../../../../system/athanor-preview/src/lib.rs:165
+#: ../../../../system/athanor-preview/src/lib.rs:184
 msgid "Installed by you"
 msgstr "Installata da te"
 
-#: src/ui/actions.rs:117
+#: src/ui/actions.rs:113
 msgid "Actions"
 msgstr "Azioni"
 
-#: src/ui/actions.rs:243
+#: src/ui/actions.rs:299
 msgid "Switch to"
 msgstr "Passa alla finestra"
 
-#: src/ui/actions.rs:244
+#: src/ui/actions.rs:300
 msgid "Run in terminal"
 msgstr "Esegui nel terminale"
 
-#: src/ui/actions.rs:245
+#: src/ui/actions.rs:301
 msgid "Search the web"
 msgstr "Cerca sul web"
 
-#: src/ui/actions.rs:246
+#: src/ui/actions.rs:302
 msgid "Open"
 msgstr "Apri"
 
-#: src/ui/actions.rs:249
+#: src/ui/actions.rs:307
 #, rust-format
 msgid "Open with {app}"
 msgstr "Apri con {app}"
 
-#: src/ui/actions.rs:251
+#: src/ui/actions.rs:312
 msgid "Show in folder"
 msgstr "Mostra nella cartella"
 
-#: src/ui/actions.rs:252
+#: src/ui/actions.rs:313
 msgid "Copy path"
 msgstr "Copia percorso"
 
-#: src/ui/actions.rs:253
+#: src/ui/actions.rs:314
 msgid "Copy link"
 msgstr "Copia link"
 
-#: src/ui/actions.rs:254
+#: src/ui/actions.rs:315
 msgid "Copy name"
 msgstr "Copia nome"
 
-#: src/ui/actions.rs:255
+#: src/ui/actions.rs:316
 msgid "Copy title"
 msgstr "Copia titolo"
 
-#: src/ui/actions.rs:256
+#: src/ui/actions.rs:317
 msgid "Copy"
 msgstr "Copia"
 
-#: src/ui/actions.rs:269
-#, rust-format
-msgid "{name} could not be opened"
-msgstr "Impossibile aprire {name}"
-
-#: src/ui/mod.rs:102 src/ui/mod.rs:104
+#: src/ui/mod.rs:236
 msgid "Search"
 msgstr "Cerca"
 
-#: src/ui/mod.rs:107
+#: src/ui/mod.rs:239
 msgid "Results"
 msgstr "Risultati"
 
-#: src/ui/mod.rs:113
+#: src/ui/mod.rs:244
 msgid "Enter to open · Ctrl+Enter to show in folder · Ctrl+C to copy · Tab for actions · Esc to close"
 msgstr "Invio per aprire · Ctrl+Invio per mostrare nella cartella · Ctrl+C per copiare · Tab per le azioni · Esc per chiudere"
 
-#: src/ui/mod.rs:415
+#: src/ui/mod.rs:578
 #, rust-format
 msgid "Results: {count}"
 msgstr "Risultati: {count}"
 
-#: src/ui/rows.rs:15 src/ui/rows.rs:29
+#: src/ui/rows.rs:16 src/ui/rows.rs:30
 msgid "Command"
 msgstr "Comando"
 
-#: src/ui/rows.rs:16
+#: src/ui/rows.rs:17
 msgid "Application"
 msgstr "Applicazione"
 
-#: src/ui/rows.rs:17
+#: src/ui/rows.rs:18
 msgid "Window"
 msgstr "Finestra"
 
-#: src/ui/rows.rs:18
+#: src/ui/rows.rs:19
 msgid "Calculation"
 msgstr "Calcolo"
 
-#: src/ui/rows.rs:19
+#: src/ui/rows.rs:20
 msgid "Settings page"
 msgstr "Pagina delle impostazioni"
 
-#: src/ui/rows.rs:20
+#: src/ui/rows.rs:21
 msgid "File"
 msgstr "File"
 
-#: src/ui/rows.rs:21
+#: src/ui/rows.rs:22
 msgid "Search result"
 msgstr "Risultato di ricerca"
 
-#: src/ui/rows.rs:22
+#: src/ui/rows.rs:23
 msgid "Web search"
 msgstr "Ricerca sul web"
 
-#: src/ui/rows.rs:30
-msgid "Applications"
-msgstr "Applicazioni"
-
-#: src/ui/rows.rs:31
+#: src/ui/rows.rs:32
 msgid "Windows"
 msgstr "Finestre"
 
-#: src/ui/rows.rs:32
+#: src/ui/rows.rs:33
 msgid "Calculator"
 msgstr "Calcolatrice"
 
-#: src/ui/rows.rs:33
+#: src/ui/rows.rs:34
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/ui/rows.rs:34
+#: src/ui/rows.rs:35
 msgid "Files"
 msgstr "File"
 
-#: src/ui/rows.rs:35
+#: src/ui/rows.rs:36
 msgid "Web"
 msgstr "Web"
 
-#: src/ui/rows.rs:41
+#: src/ui/rows.rs:42
 msgid "Type a command after >"
 msgstr "Scrivi un comando dopo >"
 
-#: src/ui/rows.rs:42
+#: src/ui/rows.rs:43
 msgid "This command is too long to run"
 msgstr "Questo comando è troppo lungo per essere eseguito"
 
-#: src/ui/rows.rs:43
+#: src/ui/rows.rs:44
 msgid "This command holds hidden characters and is not run"
 msgstr "Questo comando contiene caratteri nascosti e non viene eseguito"
 
-#: src/ui/rows.rs:44
+#: src/ui/rows.rs:45
 msgid "This command has an unclosed quote or escape and is not run"
 msgstr "Questo comando ha virgolette o un escape non chiusi e non viene eseguito"
 
-#: src/ui/rows.rs:87
+#: src/ui/rows.rs:112
 msgid "Indexing files…"
 msgstr "Indicizzazione dei file…"
