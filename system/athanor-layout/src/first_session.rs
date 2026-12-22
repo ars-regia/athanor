@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::atomic::write_atomically;
 use crate::document::Document;
 use crate::loader::{Resolved, UserState};
 use crate::placement::{Output, Shape};
@@ -68,7 +69,7 @@ pub fn run(
     if let Some(dir) = marker.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(marker, format!("{}\n", preset.id()))?;
+    write_atomically(marker, &format!("{}\n", preset.id()))?;
     Ok(outcome)
 }
 
@@ -153,6 +154,20 @@ mod tests {
         fs::remove_file(&s.paths.user_file).expect("the user deletes the document");
         assert_eq!(run_on(&s, &[screen(1366, 768)]), Outcome::AlreadyRan);
         assert!(!s.paths.user_file.exists());
+    }
+
+    #[test]
+    fn the_marker_replaces_a_link_and_never_writes_through_it() {
+        let s = scene("linked-marker");
+        let dir = s.marker.parent().expect("dir");
+        fs::create_dir_all(dir).expect("mkdir");
+        // Dangling: a link to a file that exists reads as a marker, and nothing is written.
+        let victim = dir.join("victim");
+        std::os::unix::fs::symlink(&victim, &s.marker).expect("link");
+        run_on(&s, &[screen(1366, 768)]);
+        assert!(!victim.exists(), "written through the link");
+        assert!(!fs::symlink_metadata(&s.marker).expect("stat").is_symlink());
+        assert_eq!(fs::read_to_string(&s.marker).expect("read"), "bar\n");
     }
 
     #[test]

@@ -6,11 +6,11 @@
 #
 # Semgrep cannot know which path is state, so the rule is scoped to the crates that keep state
 # (unit, idle, settings-core, search, sulphur, update-notify, shelld, library, apps, style), and to code
-# outside `mod tests`, the `tests/` directories and sulphur's fixtures, which write files to
-# set up a case. A crate that starts keeping state is added to `paths.include`; layout and
-# sulphur-client are not yet, as each still writes a marker or a backup by hand. A write that is
-# not state (a log, a socket's lock file) is `// nosemgrep: state-write-outside-atomic` with the
-# reason beside it.
+# outside `mod tests` (and `mod store_tests`), the `tests/` directories and sulphur's fixtures,
+# which write files to set up a case. A crate that starts keeping state is added to
+# `paths.include`, as layout and sulphur-client were (#2101). A write that is not state (a log,
+# a lock file, shared memory) is `// nosemgrep: state-write-outside-atomic` with the reason
+# beside it.
 rules:
   - id: state-write-outside-atomic
     languages: [rust]
@@ -31,6 +31,8 @@ rules:
         - /forge/specs/athanor-library/
         - /system/athanor-apps/
         - /system/athanor-style/
+        - /system/athanor-layout/
+        - /system/athanor-sulphur-client/
       exclude:
         - tests/
         - fixture.rs
@@ -54,3 +56,6 @@ rules:
           - pattern: $O.create_new(true)
       - pattern-not-inside: |
           mod tests { ... }
+      # sulphur-client's shortcuts.rs keeps the tests of its store beside its other tests.
+      - pattern-not-inside: |
+          mod store_tests { ... }
