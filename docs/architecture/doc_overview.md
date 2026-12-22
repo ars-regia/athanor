@@ -371,7 +371,7 @@ Applied with the approval of this document.
 
 - **`shell-features.md`, Workspace overview:**
   - F-overview-11 goes from `have` to `missing`, with the reason (no hot corner in cosmic-comp or cosmic-settings 1.8.0), and back to `have` at OV19 step 4 (decision 6).
-  - F-overview-12 becomes `partial`: four-finger workspace switching exists, and goes to `have` when the own compositor's three-finger swipe ships (amendment of 2026-10-31).
+  - F-overview-12 becomes `partial`: four-finger workspace switching exists, and goes to `have` when the own compositor's three-finger swipe ships (amendment of 2026-10-31). *Amended on 2026-12-22 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* it stays `partial` after that swipe, until athanor-sulphur has the four-finger swipes of OV13 too.
   - F-overview-09's source becomes OV9 at the switch, replacing cosmic-launcher.
   - F-overview-13 goes to `have` at step 3.
   - F-overview-07, 14 and 16 become `excluded`, with the reasons of OV15.
