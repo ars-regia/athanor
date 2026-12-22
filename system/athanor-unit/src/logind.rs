@@ -1,7 +1,7 @@
 //! The session of this process, found through logind (doc_lock_and_prompts.md, LP2): the lock
 //! and the polkit agent find it the same way, with this one copy. It is also the one owner of
 //! logind's `Session` proxy and of the session's `LockedHint` for every other reader: each
-//! finds the session the lock sets the hint on, the user's `Display`, by [`display_session`].
+//! finds the session the lock sets the hint on, the user's `Display`, by [`display`].
 
 use std::collections::HashMap;
 use std::fmt;
@@ -57,17 +57,23 @@ pub async fn session(
         .await
 }
 
-/// The user's display session, `None` when the user has none. It is the session the lock sets
-/// `LockedHint` on ([`our_session`]), so a reader of the hint reads the session its writer
-/// writes; logind's `session/auto` alias names the caller's own session first, which a user
-/// unit outside the session does not have.
-pub async fn display_session(query: &Connection) -> zbus::Result<Option<OwnedObjectPath>> {
+/// The id and the path of the user's display session, `None` when the user has none. It is the
+/// session the lock sets `LockedHint` on ([`our_session`]), so a reader of the hint reads the
+/// session its writer writes; logind's `session/auto` alias names the caller's own session
+/// first, which a user unit outside the session does not have. The id is what the manager's
+/// `LockSession` takes.
+pub async fn display(query: &Connection) -> zbus::Result<Option<(String, OwnedObjectPath)>> {
     let user = UserProxy::builder(query)
         .cache_properties(CacheProperties::No)
         .build()
         .await?;
     let (id, path) = user.display().await?;
-    Ok((!id.is_empty()).then_some(path))
+    Ok((!id.is_empty()).then_some((id, path)))
+}
+
+/// The path of the user's display session ([`display`]), `None` when the user has none.
+pub async fn display_session(query: &Connection) -> zbus::Result<Option<OwnedObjectPath>> {
+    Ok(display(query).await?.map(|(_, path)| path))
 }
 
 /// The `LockedHint` of the session at `path`, read now.
@@ -141,14 +147,9 @@ impl fmt::Display for Refused {
 
 /// The session of `Display`, if it is a Wayland session of this process's uid (LP2).
 pub async fn our_session(query: &Connection) -> zbus::Result<Result<OwnedObjectPath, Refused>> {
-    let user = UserProxy::builder(query)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    let (id, path) = user.display().await?;
-    if id.is_empty() {
+    let Some((id, path)) = display(query).await? else {
         return Ok(Err(Refused::NoDisplay));
-    }
+    };
     let session = SessionProxy::builder(query)
         .path(path.clone())
         .cache_properties(CacheProperties::No)
@@ -389,9 +390,9 @@ mod tests {
         }
     }
 
-    /// `display_session` and `locked_hint` against a fake logind whose user's `Display` is
-    /// `id` at [`SESSION`], with `LockedHint` `locked`.
-    fn read(id: &str, locked: bool) -> (Option<OwnedObjectPath>, Option<bool>) {
+    /// `display`, and `locked_hint` of `display_session`, against a fake logind whose user's
+    /// `Display` is `id` at [`SESSION`], with `LockedHint` `locked`.
+    fn read(id: &str, locked: bool) -> (Option<(String, OwnedObjectPath)>, Option<bool>) {
         let bus = Bus::start();
         zbus::block_on(async {
             let logind = zbus::connection::Builder::address(bus.address.as_str())
@@ -403,12 +404,14 @@ mod tests {
                 .await
                 .expect("query connection");
             let server = logind.object_server();
-            let display = (
-                id.to_owned(),
-                OwnedObjectPath::try_from(SESSION).expect("path"),
-            );
+            let user = FakeUser {
+                display: (
+                    id.to_owned(),
+                    OwnedObjectPath::try_from(SESSION).expect("path"),
+                ),
+            };
             server
-                .at("/org/freedesktop/login1/user/self", FakeUser { display })
+                .at("/org/freedesktop/login1/user/self", user)
                 .await
                 .expect("user");
             server
@@ -419,21 +422,29 @@ mod tests {
                 .request_name("org.freedesktop.login1")
                 .await
                 .expect("name");
+            let found = display(&query).await.expect("logind answered");
             let path = display_session(&query).await.expect("logind answered");
-            let hint = match &path {
-                Some(path) => Some(locked_hint(&query, path.clone()).await.expect("hint")),
+            let hint = match path {
+                Some(path) => Some(locked_hint(&query, path).await.expect("hint")),
                 None => None,
             };
-            (path, hint)
+            (found, hint)
         })
+    }
+
+    /// #2149: the id is what athanor-idle hands to the manager's `LockSession`.
+    #[test]
+    fn display_returns_the_id_and_the_path() {
+        let session = OwnedObjectPath::try_from(SESSION).expect("path");
+        assert_eq!(read("c1", true).0, Some(("c1".to_owned(), session)));
+        assert_eq!(read("", true).0, None);
     }
 
     #[test]
     fn the_display_session_s_locked_hint_is_read_and_no_display_is_none() {
-        let session = OwnedObjectPath::try_from(SESSION).expect("path");
-        assert_eq!(read("c1", true), (Some(session.clone()), Some(true)));
-        assert_eq!(read("c1", false), (Some(session), Some(false)));
-        assert_eq!(read("", true), (None, None));
+        assert_eq!(read("c1", true).1, Some(true));
+        assert_eq!(read("c1", false).1, Some(false));
+        assert_eq!(read("", true).1, None);
     }
 
     #[test]

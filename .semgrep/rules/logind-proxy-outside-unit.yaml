@@ -18,10 +18,7 @@
 # Excluded: athanor-a11y's `systemd1.Manager` proxy, which athanor-unit does not own yet.
 #
 # The second rule, `logind-user-proxy-outside-unit`, flags a `zbus::proxy` of logind's `User`,
-# whose `Display` names the session the lock sets the hint on (`display_session`). It excludes
-# athanor-idle's `bus.rs`, whose `User` proxy finds the user by `GetUserByPID` and needs the
-# display session's id as well as its path for `LockSession`, which `display_session` does not
-# return; the first rule still reads that file.
+# whose `Display` names the session the lock sets the hint on (`display`, `display_session`).
 rules:
   - id: logind-proxy-outside-unit
     languages: [rust]
@@ -44,9 +41,8 @@ rules:
     severity: ERROR
     message: >-
       A zbus proxy of org.freedesktop.login1.User is declared outside athanor-unit (#2060): find
-      the user's display session with athanor_unit::logind::display_session.
+      the user's display session with athanor_unit::logind::display or display_session.
     paths:
       exclude:
         - /system/athanor-unit/
-        - /system/athanor-idle/src/bus.rs
     pattern-regex: '#\[\s*(?:zbus::)?proxy\s*\([^\]]*?interface\s*=\s*"org\.freedesktop\.login1\.User"'
