@@ -5,7 +5,8 @@
 # transient unit behind a security context (doc_bar.md, BR2), a Terminal=true entry runs in
 # the default terminal, and the opener of cosmic-workspaces starts and shows it. Deploys
 # cc-probe from .scratch/shell-rig/bin (build it with forge/test/shell/rig.sh
-# build-compositor-client). With no argument it runs every stage in order; with arguments, only those, in the order given. Prints PASS <stage> or
+# build-compositor-client). With no argument it runs every stage in order; with
+# arguments, only those, in the order given. Prints PASS <stage> or
 # FAIL <stage>: <what was read>, and exits non-zero on the first failure. Screenshots go to
 # .scratch/compositor-acceptance/; whether an opener showed its surface is read from them.
 set -euo pipefail
