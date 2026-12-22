@@ -155,6 +155,10 @@ impl Compositor for Sal<'_> {
     fn offers_session_lock(&self) -> bool {
         self.0.offers("ext_session_lock_manager_v1")
     }
+
+    fn send_keys_to(&mut self, surface: SurfaceId) {
+        self.0.send_lock_keys_to(surface);
+    }
 }
 
 impl Application for Lock {
@@ -186,6 +190,11 @@ impl Application for Lock {
             }
             _ => {}
         }
+    }
+
+    fn pointer(&mut self, shell: &mut Shell, surface: SurfaceId, inside: bool) {
+        self.screen
+            .pointer(&mut Sal(shell, &mut self.group), surface, inside);
     }
 
     fn key(

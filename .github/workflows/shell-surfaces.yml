@@ -776,6 +776,12 @@ jobs:
         run: bash forge/test/shell/rig.sh build-compositor-client
       - name: End to end under athanor-sulphur (Lock, kill -9, Unlock, passwords, status, menu, layout)
         run: bash forge/test/shell/rig.sh lock-e2e
+      - name: Build and test the greeter
+        run: bash forge/test/shell/rig.sh build-greeter
+      - name: Build and test the toolkit, whose test pointer moves between the outputs
+        run: bash forge/test/shell/rig.sh build-toolkit
+      - name: The password card follows the pointer between two outputs, at the greeter and at the lock
+        run: bash forge/test/shell/rig.sh card-e2e
       - name: Accessibility tree of the locked screen
         run: bash forge/test/shell/rig.sh atspi lock
       - name: Accessibility tree of the locked screen in Italian
@@ -793,6 +799,7 @@ jobs:
           path: |
             .scratch/shell-rig/*.log
             .scratch/shell-rig/lock-e2e*.trace
+            .scratch/shell-rig/card-e2e-*
             .scratch/shell-rig/orca-*.txt
             .scratch/shell-rig/atspi-lock*.json
             .scratch/shell-rig/lock-*.png
