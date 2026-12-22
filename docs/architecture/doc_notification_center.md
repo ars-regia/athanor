@@ -56,7 +56,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-09.** Revision 1 was
 - **What an entry holds.** *Amended on 2026-12-22 (proposed, to be approved by the maintainer with the pull request that records it, #1941):*
   - The summary, the body and the labels are kept as the daemon holds them, cleaned and bounded, not as the bytes received. Reading the file cleans and bounds them again, and drops an entry whose id or application identity is none the daemon gives.
   - An entry of an unproven sender also keeps the name the sender declared, which NC4 shows with it.
-  - A notification of an application whose rule is `allowed=false` is not kept (NC5).
+  - A notification of an application whose rule is `allowed=false` is not kept (NC5). Those kept before the application was muted stay until the retention drops them *(maintainer decision, 2026-12-22)*.
   - A replaced notification is kept once, as its newest form. A transient one that replaces a kept one removes it.
   - A temporary file that a killed writer of the history left is removed at the next start, so that no notification stays on disk outside the retention.
   - A shorter retention applies at once. While nothing arrives, an entry leaves the file at most an hour after its time.
