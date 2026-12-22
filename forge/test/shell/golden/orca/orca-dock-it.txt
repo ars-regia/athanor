@@ -1,6 +1,7 @@
 Lettore schermo attivo.
 Dock
 Avvio applicazioni pulsante
+Spazi di lavoro pulsante
 Impostazioni di COSMIC contratto pulsante
 apre un popup
 CC Window: cc-window-1 contratto pulsante
@@ -11,6 +12,7 @@ In esecuzione
 apre un popup
 Applicazioni pulsante
 Avvio applicazioni pulsante
+Spazi di lavoro pulsante
 Impostazioni di COSMIC contratto pulsante
 apre un popup
 CC Window: cc-window-1 contratto pulsante

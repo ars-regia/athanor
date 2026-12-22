@@ -168,7 +168,7 @@ async fn step(
                 "workspaces" => Opener::Workspaces,
                 other => return Err(format!("no opener named {other}")),
             };
-            client.open(opener, None).await.map_err(|e| error(&e))?;
+            client.open(opener).await.map_err(|e| error(&e))?;
             println!("{}", json!({"opened": format!("{opener:?}")}));
         }
         other => return Err(format!("no step named {other}")),

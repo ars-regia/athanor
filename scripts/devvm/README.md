@@ -142,9 +142,8 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
 - `compositor-acceptance.sh [stage...]` deploys `cc-probe` from `.scratch/shell-rig/bin`
   (build it with `forge/test/shell/rig.sh build-compositor-client`) and checks, in the VM's
   session, the launch of package 2a (`doc_bar.md`, BR2 and BR3): an application on its own
-  restricted socket in a transient unit, a `Terminal=true` entry through `xdg-terminal-exec`,
-  and the opener of cosmic-workspaces, cold and warm. Screenshots land in
-  `.scratch/compositor-acceptance/`; look at the opener's ones.
+  restricted socket in a transient unit, and a `Terminal=true` entry through
+  `xdg-terminal-exec`, whose screenshot lands in `.scratch/compositor-acceptance/`.
 - `lock-acceptance.sh [stage...]` checks the session lock of LP18 step 3,
   `athanor-lock.service`, and the polkit agent of release 0.9 on the image as installed
   (`doc_lock_and_prompts.md`, ADR-0115): the unit and its presets, the sleep inhibitor,

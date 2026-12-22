@@ -1,7 +1,7 @@
 # The files the CachyOS base and its patches change, add or remove against vanilla in the
 # protected paths, with their mode and the sha256 of their content (doc_kernel_build.md,
 # section 8). Rewritten by build.sh --stage refresh; every line is reviewed before it is committed.
-100644 ca577f8df29dda670aed43415773872eb20b6639484d8d6f59604889b5914c2c  Makefile
+100644 0984dcb459e38325a3f6232a4d1d890ee65d6ed1f8a89cc4bb00e5819784ec47  Makefile
 100644 7a2a848d5f5cc18ac488c6b558e854ddc2c2bd539eeb4513e792a7161c59caca  arch/x86/Kconfig.cpu
 100644 49ae5ce66c90bf1f44d4424b9ef7525a9460921b8bc6dbe35a02d776390503a6  arch/x86/Makefile
 100644 955ec3c53ce9c554685314740cd6137f4e772580fcba806b22bb4107e0b5e440  arch/x86/include/asm/pci.h
@@ -28,13 +28,12 @@
 100644 788aa3e1a3b3d3cea268de4475884893eeabcdd13a8477175c3b929e830fdb69  drivers/pci/vgaarb.c
 100644 65641fa30e7a941635fe7c878b98a29ce44889427e285e4940adc1c78790b2a5  init/Kconfig
 100644 260bbedfda5909c41e351b2aa4c8dc5411b62b3617edda99f7a62b11acbbc3de  kernel/exit.c
-100644 2059c6385de0a6bf74e2c424ec5b22c476a9aa3c10ecb620325fca8ea4bf5cbb  kernel/fork.c
+100644 29d476c4ce0e0f37c48308844bd56e84981eb900abfd37e1db2133f3a97cac55  kernel/fork.c
 100644 060251053703d8b5e3a2f478875ace599d2f0619f895dd22cf42533bb367206a  mm/compaction.c
-100644 cb6ffa45cebb3bba098d9c9073f478b951ec2bce6eb034dcd96d41b932f95bac  mm/huge_memory.c
+100644 775a37091b612a0107d1eedb9f439a5b167fc9a6b5459340ce0511e7d63d8492  mm/huge_memory.c
 100644 f0592dee4db71fb71e474e0d283af72247b70536c02da0f2eed711bcca4dc933  mm/page_alloc.c
 100644 f1860bb7d1ab8b9cd28158e8f6250e33d15054a97ee39f068e556f4c06090afc  mm/swap_state.c
-100644 95f814f5118213a608d8366d027b78e0dbadac2de83bf8a6aee8b767dcdfbba1  mm/vmscan.c
-100644 e167a6159afec1f5ffab1d616117a4b59a09862fd56bed5f44a5ca53970dffa1  scripts/Makefile.autofdo
+100644 35662ed0aa6619c8876a35ed54936b107586ffa58a4827ebe5de022b34126a91  mm/vmscan.c
 100644 fdaef31bb36b948764de33fb1ce917cac288df418ca4c708ee20b51f54d694ad  scripts/package/PKGBUILD
 100644 fc1d420bc75b28fa735fe5cee87c3f13c48a7362c121a20b17ec8079cc21ddfa  security/integrity/platform_certs/keyring_handler.h
 100644 fc1b1a578890916602b3397adcb95e4f26e1ab9919bb437e736a207bd1825348  security/integrity/platform_certs/load_uefi.c

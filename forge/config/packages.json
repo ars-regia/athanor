@@ -142,7 +142,6 @@
     "espeak-ng"
   ],
   "upstream_desktop": [
-    "cosmic-workspaces",
     "cosmic-settings",
     "cosmic-randr",
     "cosmic-icon-theme",

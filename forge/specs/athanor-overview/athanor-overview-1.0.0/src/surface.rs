@@ -394,6 +394,7 @@ impl Overview {
         let was = self.thumbs.state.view().clone();
         match call {
             Call::Show => self.thumbs.state.show(),
+            Call::Hide => self.thumbs.state.hide(),
             Call::Toggle => self.thumbs.state.toggle(),
             Call::ShowApplication(app_id) => self.thumbs.state.show_application(&app_id),
         }

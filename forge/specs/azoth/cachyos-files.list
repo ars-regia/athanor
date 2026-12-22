@@ -52,8 +52,6 @@ M  drivers/gpu/drm/amd/amdgpu/amdgpu.h
 M  drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
 M  drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c
 M  drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
-M  drivers/gpu/drm/amd/amdgpu/amdgpu_psp.c
-M  drivers/gpu/drm/amd/amdgpu/amdgpu_psp.h
 M  drivers/gpu/drm/amd/display/Kconfig
 M  drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
 M  drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.h
@@ -71,7 +69,6 @@ M  drivers/gpu/drm/amd/display/dc/hwss/dcn10/dcn10_hwseq.c
 M  drivers/gpu/drm/amd/display/dc/link/link_detection.c
 M  drivers/gpu/drm/amd/display/modules/inc/mod_info_packet.h
 M  drivers/gpu/drm/amd/display/modules/info_packet/info_packet.c
-M  drivers/gpu/drm/amd/pm/swsmu/amdgpu_smu.c
 M  drivers/gpu/drm/amd/pm/swsmu/smu11/smu_v11_0.c
 M  drivers/gpu/drm/drm_atomic_uapi.c
 M  drivers/gpu/drm/drm_connector.c
@@ -245,6 +242,7 @@ M  kernel/sched/fair.c
 M  kernel/sched/sched.h
 M  kernel/sched/syscalls.c
 M  kernel/trace/ftrace.c
+M  lib/xarray.c
 M  mm/compaction.c
 M  mm/huge_memory.c
 M  mm/page_alloc.c
@@ -262,7 +260,6 @@ M  net/ipv4/tcp_input.c
 M  net/ipv4/tcp_minisocks.c
 M  net/ipv4/tcp_output.c
 M  net/ipv4/tcp_timer.c
-M  scripts/Makefile.autofdo
 M  scripts/package/PKGBUILD
 M  security/integrity/platform_certs/keyring_handler.h
 M  security/integrity/platform_certs/load_uefi.c

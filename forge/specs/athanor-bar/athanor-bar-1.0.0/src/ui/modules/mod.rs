@@ -156,6 +156,11 @@ pub trait Module {
         false
     }
 
+    /// Whether the control center is open, for the module that follows its `Open` (CC9).
+    fn control_center_open(&self) -> bool {
+        false
+    }
+
     /// The popover closed, by Escape, a press outside it, its button or a reply.
     fn closed(&mut self) {}
 

@@ -2947,7 +2947,7 @@ SHELL_BUDGETS = {
     "forge/scripts": 14,
     "forge/test": 8,
     "forge/tools": 0,
-    "scripts": 40,
+    "scripts": 39,
     "system": 7,
 }
 # The same constructs in the steps of a workflow or of an action, with `continue-on-error`.

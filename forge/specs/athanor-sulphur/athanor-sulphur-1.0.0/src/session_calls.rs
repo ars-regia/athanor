@@ -60,6 +60,29 @@ pub(crate) const CONTROL_CENTER: Call = Call {
     coalesce: true,
 };
 
+/// Super+W and XF86LaunchA: the overview shows, or hides when shown (doc_overview.md OV33,
+/// `athanor-overview-1.0.0/src/bus.rs`).
+pub(crate) const OVERVIEW: Call = Call {
+    destination: "os.athanor.Overview1",
+    path: "/os/athanor/Overview1",
+    interface: "os.athanor.Overview1",
+    method: "Toggle",
+    while_locked: false,
+    coalesce: true,
+};
+
+/// The three-finger swipe up: the overview shows, and stays shown when it is (OV33).
+pub(crate) const OVERVIEW_SHOW: Call = Call {
+    method: "Show",
+    ..OVERVIEW
+};
+
+/// The three-finger swipe down: the overview hides, and stays hidden when it is (OV33).
+pub(crate) const OVERVIEW_HIDE: Call = Call {
+    method: "Hide",
+    ..OVERVIEW
+};
+
 /// Alt+Tab: the window switcher opens on the window used before, or its selection moves on
 /// (doc_overview.md OV21, `athanor-switcher-1.0.0/src/bus.rs`). Every press is sent, held Tabs
 /// included, so it is not coalesced.
@@ -573,6 +596,29 @@ mod tests {
             ),
         ] {
             assert!(source.contains(&command), "{call:?}: {command}");
+        }
+    }
+
+    /// The overview's calls name what athanor-overview serves (doc_overview.md OV33): its name,
+    /// path and interface, and a method for each.
+    #[test]
+    fn the_overview_calls_are_its_programs() {
+        let overview = include_str!("../../../athanor-overview/athanor-overview-1.0.0/src/bus.rs");
+        for (call, function) in [
+            (&OVERVIEW, "toggle"),
+            (&OVERVIEW_SHOW, "show"),
+            (&OVERVIEW_HIDE, "hide"),
+        ] {
+            assert_eq!(call.method.to_ascii_lowercase(), function, "{call:?}");
+            for needle in [
+                format!("NAME: &str = \"{}\"", call.destination),
+                format!("PATH: &str = \"{}\"", call.path),
+                format!("#[interface(name = \"{}\")]", call.interface),
+                format!("async fn {function}(&self)"),
+            ] {
+                assert!(overview.contains(&needle), "{call:?}: {needle}");
+            }
+            assert!(!call.while_locked && call.coalesce, "{call:?}");
         }
     }
 

@@ -18,8 +18,8 @@ use crate::input_settings::{follow_file, table};
 use crate::session_calls::{
     AIRPLANE, BRIGHTNESS_DOWN, BRIGHTNESS_UP, CONTROL_CENTER, CYCLE_KEYBOARD_BRIGHTNESS,
     KEYBOARD_BRIGHTNESS_DOWN, KEYBOARD_BRIGHTNESS_UP, LAUNCHER, LIBRARY, LOG_OUT, MIC_MUTE, MUTE,
-    NEXT, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT, SWITCHER_PREVIOUS,
-    VOLUME_DOWN, VOLUME_UP,
+    NEXT, OVERVIEW, PLAY_PAUSE, POWER_OFF, PREVIOUS, SCREEN_READER, SWITCHER_NEXT,
+    SWITCHER_PREVIOUS, VOLUME_DOWN, VOLUME_UP,
 };
 use crate::state::State;
 use crate::tiling::Direction;
@@ -107,7 +107,20 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
         "window_switcher_previous",
         Some(Action::Call(&SWITCHER_PREVIOUS)),
     ),
-    ("workspace_overview", None),
+    ("workspace_overview", Some(Action::Call(&OVERVIEW))),
+];
+
+/// The commands of the system actions Athanor carries out itself that are not the user's choice:
+/// COSMIC's stock ones and the one Athanor wrote into COSMIC's file. A file an earlier import
+/// wrote may hold one; the action keeps its default. The client's list is the same (os13-bindings.toml).
+const STOCK: &[(&str, &str)] = &[
+    ("app_library", "cosmic-app-library"),
+    ("launcher", "cosmic-launcher"),
+    (
+        "launcher",
+        "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
+    ),
+    ("workspace_overview", "cosmic-workspaces"),
 ];
 
 /// What one `[[binding]]` table does.
@@ -274,6 +287,9 @@ pub(crate) fn parse(text: &str) -> Result<(UserBindings, Vec<String>), String> {
                     (None, _) => skipped.push(format!("system_actions.{name}: unknown")),
                     (Some(_), _) if ["lock_screen", "screen_reader"].contains(&name.as_str()) => {
                         skipped.push(format!("system_actions.{name}: not the user's to replace"))
+                    }
+                    (Some((system, _)), Some(line)) if STOCK.contains(&(*system, line)) => {
+                        skipped.push(format!("system_actions.{name}: COSMIC's stock command"))
                     }
                     (Some((system, _)), Some(line)) => {
                         replaced.push((system, commands.len()));
@@ -456,6 +472,37 @@ mod tests {
             panic!("terminal")
         };
         assert_eq!(bindings.command(n), Some("foot"));
+    }
+
+    /// COSMIC's stock command, which an earlier import may have stored, leaves the default in
+    /// place, and `STOCK` is the client's list of them (the `gdbus` line there is Athanor's own).
+    #[test]
+    fn a_stock_cosmic_command_keeps_the_default() {
+        let (bindings, skipped) = parse(
+            "schema = 1\n[system_actions]\nworkspace_overview = \"cosmic-workspaces\"\n\
+             launcher = \"cosmic-launcher\"\napp_library = \"my-library\"\n",
+        )
+        .expect("read");
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert_eq!(
+            action(&bindings, SUPER, Keysym::w),
+            Some(Action::Call(&OVERVIEW))
+        );
+        assert_eq!(bindings.super_alone(), Action::Call(&LAUNCHER));
+        assert_eq!(bindings.command(0), Some("my-library"));
+
+        let copy = table(include_str!(
+            "../../../../../system/athanor-sulphur-client/data/os13-bindings.toml"
+        ))
+        .expect("the client's copy");
+        let mut listed = Vec::new();
+        for (system, lines) in copy["cosmic"]["system_actions"].as_table().expect("table") {
+            for line in lines.as_array().expect("list") {
+                listed.push((system.as_str(), line.as_str().expect("string")));
+            }
+        }
+        listed.sort_unstable();
+        assert_eq!(listed, STOCK);
     }
 
     /// Super alone shows the launcher, or runs the user's command for it, which no key binds.

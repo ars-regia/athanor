@@ -43,12 +43,12 @@ directory e come si usa.
 <!-- pins:begin (table written by bump.py apply) -->
 | pin | value |
 | --- | --- |
-| `FEDORA_KERNEL_NVR` | `7.3.8-300.fc45` |
+| `FEDORA_KERNEL_NVR` | `7.3.9-300.fc45` |
 | `FEDORA_KEY_FPR` | `4f50a6114cd5c6976a7f1179655a4b02f577861e` |
 | `KERNEL_CHANNEL` | `stable` |
-| `CACHYOS_RELEASE` | `cachyos-7.3.8-1` |
+| `CACHYOS_RELEASE` | `cachyos-7.3.9-1` |
 | `CACHYOS_CONFIG_COMMIT` | `d16eb41f38a434414c4c8e9bfdc5a1c3d7c81ed5` |
-| `CACHYOS_PATCHES_COMMIT` | `7bde5ca560b9d246588623ff5db74a17dd74743d` |
+| `CACHYOS_PATCHES_COMMIT` | `3fb94332113005a051a58b3e0e03700e088ae128` |
 | `NVIDIA_OPEN_VERSION` | `615.78.08` |
 | `NVIDIA_OPEN_COMMIT` | `1a82fbfda8f321b056eb3568850f9316c5e465c5` |
 | `NVIDIA_LEGACY_VERSION` | `580.196.07` |

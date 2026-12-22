@@ -358,3 +358,38 @@ fn greeter_start_plan_keymap_is_the_environment_s() {
     assert_eq!(compose.status(), xkb::compose::Status::Composed);
     assert_eq!(compose.utf8().as_deref(), Some("é"));
 }
+
+/// In the greeter's mode no overview runs: the compositor keeps a three-finger swipe up or
+/// down, which calls nothing and never reaches the greeter (doc_overview.md OV33); a
+/// two-finger swipe still does.
+#[test]
+fn a_three_finger_swipe_calls_nothing_in_the_greeters_mode() {
+    use wayland_protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1;
+    let mut run = greeter_mode();
+    let (mut greeter, _surface) = card(&mut run);
+    let seat: wl_seat::WlSeat = greeter.bind(1);
+    let qh = greeter.queue.handle();
+    let pointer = seat.get_pointer(&qh, ());
+    let gestures: zwp_pointer_gestures_v1::ZwpPointerGesturesV1 = greeter.bind(1);
+    let _swipe = gestures.get_swipe_gesture(&pointer, &qh, ());
+    greeter.roundtrip(&mut run);
+    run.state.pointer_to(Point::from((100.0, 100.0)), InputTime::now());
+    greeter.pump(&mut run, "the pointer enters the card", |client, _| {
+        client.pointer_enter.is_some()
+    });
+    for (fingers, travel) in [(3, -200.0), (3, 200.0), (2, -200.0)] {
+        run.state.swipe_begin(InputTime::now(), fingers);
+        run.state.swipe_update(InputTime::now(), Point::from((0.0, travel)));
+        run.state.swipe_end(InputTime::now(), false);
+    }
+    greeter.pump(&mut run, "the two-finger swipe arrives", |client, _| {
+        client.devices.swipe_ended == 1
+    });
+    assert_eq!(
+        greeter.client.devices.swipe_fingers,
+        [2],
+        "no three-finger swipe reaches the greeter"
+    );
+    assert!(run.state.fired.is_empty(), "{:?}", run.state.fired);
+    run.stop();
+}

@@ -92,7 +92,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
   - A binary holds the GTK4 surfaces of the overview. The window switcher is not in this crate and uses neither GTK4 nor gtk4-layer-shell: it is a Sal client (OV20; maintainer decision, 2026-11-06).
   - No new shared crate is created.
 - **Resident and hidden,** as LA1 and CC2: a cold GTK4 start cannot meet ST5's 100 ms. The switcher is resident too, as a Sal client (OV20; proposed, revision 3).
-  - It owns `os.athanor.Overview1` at `/os/athanor/Overview1`, with three methods: `Show()` (shows, and leaves it shown when it already is), `Toggle()` and `ShowApplication(s app_id)` (OV11).
+  - It owns `os.athanor.Overview1` at `/os/athanor/Overview1`, with three methods: `Show()` (shows, and leaves it shown when it already is), `Toggle()` and `ShowApplication(s app_id)` (OV11). *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* a fourth, `Hide()`, hides the overview and leaves it hidden when it already is, refused as the other three are; the three-finger swipe down of OV33 calls it.
   - A D-Bus activation file with `SystemdService=athanor-overview.service` starts the unit when it is down, so the program never runs outside its unit (LA8).
 - **Renderer: Cairo,** pinned in code, as the other resident surfaces (SH4, LA1).
   - The process creates no Vulkan instance and links neither wgpu nor ash. The loader race of cosmic-workspaces therefore has nothing to race in this process.
@@ -277,13 +277,13 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 
 **OV17. Retiring cosmic-workspaces.** In one change at the switch (OV19, step 5):
 
-- remove `cosmic-workspaces` from `forge/config/packages.json#upstream_desktop`;
-- point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs#Opener`, `#show_call`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
+- remove the COSMIC overview's package from the `upstream_desktop` list of `forge/config/packages.json`;
+- point `Opener::Workspaces` at `os.athanor.Overview1.Show` (`launch.rs#Opener`; the bar's module and the dock at `athanor-dock-1.0.0/src/ui/surface.rs#Surface::place` follow without change);
 - set the `WorkspaceOverview` entry of the `system_actions` file under `/usr/share/athanor/cosmic-defaults` (LN9's bullet "The `system_actions` file", the single owner by the ruling of 2026-10-05) to a `gdbus call` of `os.athanor.Overview1.Toggle`, written as LA8 writes the launcher's;
-- update `scripts/devvm/compositor-acceptance.sh#stage_openers`, which opens cosmic-workspaces;
+- update `scripts/devvm/compositor-acceptance.sh`, which opens cosmic-workspaces;
 - enable `athanor-overview.service` by preset.
 
-The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the last step, the preset that enables `athanor-overview.service`, comes before the switch, in the change that builds the workspace indicator (OV12) and the hot corner (OV14), which act before any call and so need the process started with the session; the unit stays D-Bus-activated as well (OV2). The switch's change keeps the other steps.
+The NVIDIA crash of cosmic-workspaces leaves with it. No interim fix to cosmic-workspaces is designed: the replacement is the fix. *Amended on 2026-12-18 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the last step, the preset that enables `athanor-overview.service`, comes before the switch, in the change that builds the workspace indicator (OV12) and the hot corner (OV14), which act before any call and so need the process started with the session; the unit stays D-Bus-activated as well (OV2). The switch's change keeps the other steps. *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the first step names the list without a symbol citation, since the change it orders leaves the list without the name; the third step is not taken, since that file serves a session the image no longer offers, and COSMIC's stock Super+W command is kept out of the import (`os13-bindings.toml`, `[cosmic]`) for as long as COSMIC settings are imported, whatever sessions the image ships; a `bindings.toml` of an earlier import that holds the command keeps the default, in the compositor and in Settings' list. *Amended on 2026-12-22 (proposed, to be approved by the maintainer with the pull request that records it; #1590):* the second and fourth steps name their files without the function that showed a COSMIC component and without the stage that opened one: both left with the last COSMIC components the shell opened.
 
 **OV18. Tests.**
 
@@ -371,7 +371,7 @@ Applied with the approval of this document.
 
 - **`shell-features.md`, Workspace overview:**
   - F-overview-11 goes from `have` to `missing`, with the reason (no hot corner in cosmic-comp or cosmic-settings 1.8.0), and back to `have` at OV19 step 4 (decision 6).
-  - F-overview-12 becomes `partial`: four-finger workspace switching exists, and goes to `have` when the own compositor's three-finger swipe ships (amendment of 2026-10-31).
+  - F-overview-12 becomes `partial`: four-finger workspace switching exists, and goes to `have` when the own compositor's three-finger swipe ships (amendment of 2026-10-31). *Amended on 2026-12-22 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* it stays `partial` after that swipe, until athanor-sulphur has the four-finger swipes of OV13 too.
   - F-overview-09's source becomes OV9 at the switch, replacing cosmic-launcher.
   - F-overview-13 goes to `have` at step 3.
   - F-overview-07, 14 and 16 become `excluded`, with the reasons of OV15.
@@ -574,7 +574,7 @@ The upstream candidate is cosmic-launcher's switcher. It is iced and libcosmic, 
 1. **docs:** this revision and the amendments of section 3 owed to it.
 2. **Sal:** the prerequisites of OV27.
 3. **The crate:** `athanor-switcher` with its unit, activation file, Landlock, its allow-list line, its entries in `forge/config/packages.json`, the rig's surface cases and the AT-SPI golden; disabled, opened by hand with `gdbus`. Its code does not write cosmic-comp's shortcuts: the unit's `ConfigurationDirectory=` and `StateDirectory=` and the write of the system actions come with step 6.
-4. **athanor-sulphur's binding** (OV21), with its fixture test, the lifting of the escape of OV24, the README's paragraph on bindings and the preset that enables the unit.
+4. **athanor-sulphur's binding** (OV21), with its fixture test, the lifting of the escape of OV24, the README's paragraph on bindings and the preset that enables the unit. *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; maintainer decision, 2026-12-18):* no preset enables the unit. It stays started by its D-Bus activation file at the first call (OV20), since nothing needs the process before the first Alt+Tab, and a preset would keep it resident for no gain.
 5. **The compositor client's shortcuts:** the lock and the one locked pass of OV21 in `shortcuts.rs`, with the launcher moved onto them and a test of two writers at once that loses no action.
 6. **cosmic-comp's binding:** the system actions of OV21 and the unit's grant for that one write (OV26), judged under cosmic-comp on its own.
 7. **The launcher switch** of LA12 (`doc_launcher.md`), as ADR-0138 decision 2 places it: `athanor-launcher`, rewritten in Sal in 1.0, becomes the default, `athanor-library` takes the application library's place, and cosmic-launcher, pop-launcher and cosmic-app-library leave in that one change, only once the acceptance below holds and the launcher's and the library's own acceptance holds in `doc_launcher.md`.
@@ -617,6 +617,8 @@ On the reference laptop athanor-ref and on the maintainer's desktop, judged by t
 14. Memory stays within OV26's budget.
 15. SH1's rule holds in both sessions: the switcher passes `doc_shell_standard.md` (the gate of ST2, with scenarios, accessibility and languages and the maintainer's aesthetic signature) under athanor-sulphur and under cosmic-comp, before OV28 step 7.
 16. After OV28 step 7, `rpm -q cosmic-launcher pop-launcher cosmic-app-library` reports all three absent, and Alt+Tab still switches windows in both sessions.
+
+*Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1588):* items 15 and 16 are not judged with the switcher's own pull requests. Item 15 is judged under athanor-sulphur alone (OV35), on the reference laptop with the other manual checks at the end of release 1.0 (#2095); item 16 is judged with the launcher switch of OV28 step 7 (#1590).
 
 ## 9. Revision 4: the overview in release 1.0, on athanor-sulphur and Sal
 
@@ -702,7 +704,11 @@ revision 4). In the change of OV19, step 5:
   `os.athanor.Overview1.Toggle`, coalesced and not while locked, as the launcher's call is; a
   vertical three-finger swipe up calls `Show()` and down hides the overview. Each has its fixture
   test (`doc_own_stack.md` OS13), and the keys that `doc_own_stack.md` decision 28 left unbound are
-  bound then.
+  bound then. *Amended on 2026-12-19 (proposed, to be approved by the maintainer with the pull request that records it; #1587):* the swipe down calls `Hide()` (OV2). The compositor takes
+  every three-finger swipe from the clients, sideways ones included, and acts at its end: one that
+  travelled far enough, mostly up or mostly down, calls the overview, and any other does nothing
+  (`forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/bindings.rs#swipe`). In the greeter's mode, where no
+  overview runs, the compositor keeps the three-finger swipe as well: it is consumed and calls nothing.
 - `Opener::Workspaces` (`system/athanor-sulphur-client/src/launch.rs#Opener`) calls
   `os.athanor.Overview1.Show` instead of starting cosmic-workspaces.
 - The bar's workspaces module and the dock's workspaces button show again under athanor-sulphur.

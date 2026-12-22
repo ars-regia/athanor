@@ -1543,21 +1543,21 @@ atspi)
             bash -c "$enable && exec /out/bin/athanor-sal-chooser"
         ;;
     bar-modules)
-        # 11 interactive widgets under float with every fixture: the 7 of `bar`, and audio,
+        # 12 interactive widgets under float with every fixture: the 8 of `bar`, and audio,
         # Bluetooth, network and battery. The fixtures start first, so the settle is longer.
         stage_greeter_icons
         seed_bar "$out/seed-atspi-bar-modules" float top visible light
         atspi_variant "$out/seed-atspi-bar-modules"
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${variant_env[@]}" RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=12 RIG_CONFIG_SEED=/out/seed-atspi-bar-modules \
             RIG_DATA_OVERLAY="$bar_overlay" \
-            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-bar 11" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-bar 12" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-bar-modules -- \
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --fixtures --unit"
         surface_not_closed atspi bar-modules atspi-bar-modules
         ;;
     bar | bar-*)
-        # 7 interactive widgets under float: applications, clock, input source, accessibility,
-        # tiling, power, the shield; decision 28 of doc_own_stack.md hides workspaces (#835). bar-<popover>, any bar surface of
+        # 8 interactive widgets under float: workspaces, applications, clock, input source,
+        # accessibility, tiling, power, the shield. bar-<popover>, any bar surface of
         # capture_bar's but bar-popups, opens that popover in bar_scene's scene, whose tree the
         # Orca walk of `bar` never reaches; at least the same widgets, and the popover's. The
         # clock's is bar-calendar.
@@ -1578,26 +1578,26 @@ atspi)
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${variant_env[@]}" "${lang[@]}" RIG_SETTLE="$settle" RIG_STABLE="$stable" \
             RIG_CONFIG_SEED="/out/seed-atspi-$2" RIG_DATA_OVERLAY="$bar_overlay" ATSPI_REQUIRED_NAME="$required" "${opened[@]}" \
             ATSPI_TRANSCRIPT="/out/atspi-$2${3:+-$3}.json" \
-            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-bar 7" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-bar 8" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 "atspi-$2" -- \
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --unit --client /out/bin/athanor-bar ${scene_args[*]}"
         surface_not_closed atspi "$2" "atspi-$2"
-        # The tree must hold all the reference holds, recorded under cosmic-comp; the buttons
-        # decision 28 hides are exempt under the float preset (`own`).
+        # The tree must hold all the reference holds, recorded under cosmic-comp; the controls
+        # golden_report.py's HIDDEN names are exempt (`own`).
         in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/atspi_compare.py \
             "/repo/forge/test/shell/golden/atspi/atspi-$2${3:+-$3}.json" "/out/atspi-$2${3:+-$3}.json" "${own[@]}"
         ;;
     dock)
-        # 3 interactive widgets under float: launcher, the pinned COSMIC Settings of the seed,
-        # applications; decision 28 hides workspaces (#835), which the reference, recorded under
-        # cosmic-comp, holds. It holds all the GTK dock's held (dock plan task 7); to record it
-        # again, copy <out>/atspi-dock[-it].json into golden/atspi/.
+        # 4 interactive widgets under float: launcher, workspaces, the pinned COSMIC
+        # Settings of the seed, applications. The reference, recorded under cosmic-comp, holds
+        # all the GTK dock's held (dock plan task 7); to record it again, copy
+        # <out>/atspi-dock[-it].json into golden/atspi/.
         transcript=atspi-dock${3:+-$3}.json own=(--own-compositor - visible "${3:-en}")
         seed_bar "$out/seed-atspi-dock" float top visible light
         atspi_variant "$out/seed-atspi-dock"
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${variant_env[@]}" "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-atspi-dock \
             ATSPI_REQUIRED_NAME="$required" ATSPI_TRANSCRIPT="/out/$transcript" \
-            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-dock 3" \
+            RIG_HOLD="python3 /repo/forge/test/shell/atspi_check.py athanor-dock 4" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 atspi-dock -- \
             bash -c "$enable && exec python3 /repo/forge/test/shell/bar_session.py --client /out/bin/athanor-dock --unit"
         surface_not_closed atspi dock atspi-dock
@@ -1871,19 +1871,18 @@ orca)
         ;;
     dock)
         # The reference is athanor-sal's dock under athanor-sulphur less Orca's key echoes, which
-        # holds all the GTK dock's transcript held but the button decision 28 hides (dock
-        # plan task 7).
+        # holds all the GTK dock's transcript held (dock plan task 7).
         # orca_dock.py runs the test window and a minimised second app, then starts the dock
         # again. A layer surface takes the keyboard on a click or on Ctrl+Alt+Tab (AX7), not
-        # when it maps, so the walk starts with that key. The dock shows five buttons (Workspaces
-        # is hidden, decision 28, and the reference does not hold it): Tab*7 goes
+        # when it maps, so the walk starts with that key. The dock shows six buttons, Workspaces
+        # among them since the overview came (doc_overview.md OV33): Tab*9 goes
         # round to the test window, whose menu Shift+F10 opens, the arrows walk, and Escape
         # closes, and orca_dock.py fails the walk unless the first button Orca says after Escape
         # is the one whose menu closed (AX7). KP_Enter, "where am I", is Orca's own command,
         # which reaches Orca through the keyboard monitor; orca_dock.py fails the walk when Orca
         # does not answer.
         seed_bar "$out/seed-orca-dock" float top visible light
-        walk=(ctrl+alt+Tab Tab*7 KP_Enter shift+F10 Down*4 Escape)
+        walk=(ctrl+alt+Tab Tab*9 KP_Enter shift+F10 Down*4 Escape)
         in_rig "$(rig_image)" env GTK_A11Y=atspi "${lang[@]}" RIG_SETTLE=8 RIG_CONFIG_SEED=/out/seed-orca-dock \
             RIG_HOLD="python3 /repo/forge/test/shell/orca_dock.py athanor-dock /out/$transcript ${walk[*]}" \
             dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 orca-dock -- \
@@ -1891,9 +1890,9 @@ orca)
         surface_not_closed orca dock orca-dock
         ;;
     bar)
-        # Seven modules under float, one button each: Applications, Clock, Input source,
-        # Accessibility, Tiling, Power, the Shield (as `atspi bar`; decision 28 hides Workspaces,
-        # exempt through `own`). Ctrl+Alt+Tab reaches Applications and the seven Tabs go round.
+        # Eight modules under float, one button each: Workspaces, Applications, Clock, Input
+        # source, Accessibility, Tiling, Power, the Shield (as `atspi bar`). Ctrl+Alt+Tab
+        # reaches the first and the seven Tabs go to the eighth.
         stage_greeter_icons
         seed_bar "$out/seed-orca-bar" float top visible light
         own=(--own-compositor float - "${3:-en}")
@@ -1938,8 +1937,8 @@ orca)
         bar-running) walk=(Tab*3 shift+F10 Down*4 Escape) ;;
         *) echo "rig.sh orca: $2 has no walk; name its keys here" >&2; exit 2 ;;
         esac
-        # No exemption of decision 28: a popover's walk, and bar-running's, which starts on the
-        # launcher, reach none of the buttons it hides, and orca_compare refuses an exemption
+        # No exemption of golden_report.py's HIDDEN: a popover's walk, and bar-running's, which
+        # starts on the launcher, reach no bar button, and orca_compare refuses an exemption
         # that names no utterance of the reference.
         walk=(ctrl+alt+Tab "${walk[@]}")
         opened=()

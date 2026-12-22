@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import golden_report as gr
@@ -381,6 +382,20 @@ class LauncherResultsTest(unittest.TestCase):
                 )
 
 
+# golden_report.HIDDEN is empty since the overview came (#835): the rule is checked on two
+# sample controls.
+SAMPLE = {
+    "bar-workspaces": ("a sample control the bar hides", 835),
+    "dock-workspaces": ("a sample button the dock hides", 835),
+}
+SAMPLE_NAMES = {
+    "bar-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
+    "dock-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
+}
+
+
+@mock.patch.dict(gr.HIDDEN, SAMPLE)
+@mock.patch.dict(gr.NAMES, SAMPLE_NAMES)
 class HiddenTest(unittest.TestCase):
     """doc_own_stack.md, decision 28 item 3: under the own compositor the buttons it hides are
     exempt, each with the decision and its control's issue, from golden_report.exemptions."""
@@ -394,7 +409,7 @@ class HiddenTest(unittest.TestCase):
                 self.assertEqual(len(compare.compare(reference, spoken)[1]), 1, (surface, lang))
                 lines, failures = compare.compare(reference, spoken, exempt, lang)
                 self.assertEqual(failures, [], (surface, lang))
-                self.assertEqual(sum(" hidden; decision 28 hides " in line for line in lines), 1)
+                self.assertEqual(sum(" hidden; a sample control the bar hides " in line for line in lines), 1)
 
     def test_the_bar_walk_under_the_own_compositor_speaks_the_tiling_button(self):
         # athanor-sulphur serves athanor_workspace_tiling_v1, so the bar shows its tiling
@@ -416,22 +431,23 @@ class HiddenTest(unittest.TestCase):
                                 contextlib.redirect_stderr(io.StringIO()):
                             self.assertEqual(compare.main([str(ref), str(said), *own]), code)
 
-    def test_the_docks_reference_speaks_no_button_decision_28_hides(self):
-        # Recorded under athanor-sulphur, so rig.sh compares the dock with no exemption.
+    def test_the_docks_reference_speaks_its_workspaces_button(self):
+        # Recorded under athanor-sulphur, where the button shows since the overview came
+        # (doc_overview.md OV33), so rig.sh compares the dock with no exemption.
         for lang, golden in (("en", "orca-dock.txt"), ("it", "orca-dock-it.txt")):
             with self.subTest(lang=lang):
                 reference = (GOLDEN / golden).read_text().splitlines()
-                hidden = {f"{name} {compare.BUTTON[lang]}" for name in gr.exemptions(None, "visible", lang)}
-                self.assertTrue(hidden)
-                self.assertFalse(hidden & set(reference))
+                names = {f"{name} {compare.BUTTON[lang]}" for name in gr.exemptions(None, "visible", lang)}
+                self.assertTrue(names)
+                self.assertLessEqual(names, set(reference))
 
     def test_an_exemption_for_a_spoken_or_absent_button_fails(self):
-        # The dock's walk under cosmic-comp, which speaks the button decision 28 hides.
-        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines() + ["Workspaces button"]
+        # The dock's walk, which speaks its workspaces button.
+        reference = (GOLDEN / "orca-dock.txt").read_text().splitlines()
         exempt = gr.exemptions(None, "visible", "en")
         self.assertEqual(
             compare.compare(reference, reference, exempt)[1],
-            ["'Workspaces button': spoken, but exempt: decision 28 hides the dock's workspaces button (#835)"],
+            ["'Workspaces button': spoken, but exempt: a sample button the dock hides (#835)"],
         )
         self.assertEqual(
             compare.compare(REFERENCE, REFERENCE, exempt)[1],
