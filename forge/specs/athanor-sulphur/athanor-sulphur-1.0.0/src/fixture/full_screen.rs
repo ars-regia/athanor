@@ -965,6 +965,47 @@ fn a_confined_window_keeps_its_border_inside_the_edge() {
     run.stop();
 }
 
+/// Version 2 of athanor-toplevel-state-v1 sends the fullscreen state when the window enters and
+/// leaves it, and first of all for a window already fullscreen; a client of version 1 hears of
+/// none of it.
+#[test]
+fn the_fullscreen_state_goes_to_version_2_only() {
+    let mut run = Running::start(None);
+    let mut old = Dock::connect(&mut run);
+    let mut new = Local::connect(&mut run, None);
+    let _list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = new.bind(1);
+    let manager: athanor_toplevel::athanor_toplevel_manager_v1::AthanorToplevelManagerV1 =
+        new.bind(2);
+    let (mut app, toplevel, _window) = window(&mut run);
+    toplevel.set_title("film".into());
+    app.roundtrip(&mut run);
+    let qh = new.queue.handle();
+    let listed = old.local.handle(&mut run, "film");
+    let first = old
+        .manager
+        .get_toplevel_state(&listed, &old.local.queue.handle(), ());
+    let handle = new.handle(&mut run, "film");
+    let second = manager.get_toplevel_state(&handle, &qh, ());
+    assert_eq!((first.version(), second.version()), (1, 2));
+    let activated = [StateEvent::State(1), StateEvent::Done];
+    let fullscreen = [StateEvent::State(5), StateEvent::Done];
+    assert_eq!(old.local.state_events(&mut run, &first), activated);
+    assert_eq!(new.state_events(&mut run, &second), activated);
+
+    enter(&mut run, &mut app, &toplevel, None);
+    assert_eq!(new.state_events(&mut run, &second), fullscreen, "entered");
+    second.destroy();
+    let again = manager.get_toplevel_state(&handle, &qh, ());
+    assert_eq!(new.state_events(&mut run, &again), fullscreen, "already");
+    answer(&mut run, &mut app, |_| toplevel.unset_fullscreen());
+    assert_eq!(new.state_events(&mut run, &again), activated, "left");
+
+    // The new client's events prove that the state was sent; the old one's would be in by now.
+    old.local.roundtrip(&mut run);
+    assert_eq!(received(&old.local, &first), [], "version 1");
+    run.stop();
+}
+
 /// The place a full-screen window goes back to stays whole on the output.
 #[test]
 fn an_output_that_shrinks_keeps_a_full_screen_windows_place_whole() {
