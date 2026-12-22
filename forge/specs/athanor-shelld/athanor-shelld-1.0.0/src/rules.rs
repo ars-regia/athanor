@@ -371,6 +371,12 @@ impl Lines {
             .collect()
     }
 
+    /// The times of NC6's window, one missing or bad at its default.
+    fn window(&self) -> (Time, Time) {
+        let time = |key, default| self.get(key).and_then(clock).unwrap_or(default);
+        (time("dnd_from", FROM), time("dnd_to", TO))
+    }
+
     /// Every key's value under `keys`, a key missing or bad at its default; one journal line per
     /// unknown key and per bad value, naming `file`.
     fn values(&self, keys: &[(&'static str, Kind)], file: &Path) -> HashMap<&'static str, Value> {
@@ -566,11 +572,7 @@ impl Global {
             Some(Value::Seconds(Some(s))) => *s,
             _ => TIMEOUT_S,
         };
-        let time = |key, default| match values.get(key) {
-            Some(Value::Clock(time)) => *time,
-            _ => default,
-        };
-        let (mut from, mut to) = (time("dnd_from", FROM), time("dnd_to", TO));
+        let (mut from, mut to) = lines.window();
         if from == to {
             tracing::warn!(file = %file.display(), "dnd_from equals dnd_to: both take their defaults");
             (from, to) = (FROM, TO);
@@ -788,25 +790,13 @@ pub fn set_rule(dir: &Path, group: &Group, key: &str, value: &str) -> Result<(),
 }
 
 /// Sets `key` to `value` in `notifications.conf` beneath `dir`, validated as the file is read: a
-/// `dnd_from` or `dnd_to` equal to the other in effect is a bad value (NC6), since the file would
-/// then be read with both at their defaults.
+/// `dnd_from` or `dnd_to` that leaves the two equal in the file is a bad value (NC6), since both
+/// would then be read at their defaults.
 ///
 /// # Errors
 ///
 /// [`Refused`]; nothing is written then.
 pub fn set_setting(dir: &Path, key: &str, value: &str) -> Result<(), Refused> {
-    let other = |schedule: Schedule| match key {
-        "dnd_from" => Some(schedule.to),
-        "dnd_to" => Some(schedule.from),
-        _ => None,
-    };
-    if let Some(time) = clock(value) {
-        if other(Global::read(dir).schedule) == Some(time) {
-            return Err(Refused::BadValue(format!(
-                "{value:?} for {key}: the window would start when it ends"
-            )));
-        }
-    }
     write(&dir.join(GLOBAL), &GLOBAL_KEYS, key, value, false)
 }
 
@@ -835,6 +825,14 @@ fn write(
         None => Lines::default(),
     };
     lines.set(key, value);
+    if matches!(key, "dnd_from" | "dnd_to") {
+        let (from, to) = lines.window();
+        if from == to {
+            return Err(Refused::BadValue(format!(
+                "{value:?} for {key}: the window would start when it ends"
+            )));
+        }
+    }
     let defaults_only = lines.0.iter().all(|(line_key, line_value)| {
         keys.iter()
             .any(|(known, kind)| known == line_key && kind.is_default(line_value))
@@ -1117,6 +1115,31 @@ mod tests {
             Path::new(GLOBAL),
         );
         assert_eq!((equal.schedule.from, equal.schedule.to), (FROM, TO));
+    }
+
+    /// Equal times written by hand are read as the defaults, but it is the file's lines that a
+    /// setting must leave different.
+    #[test]
+    fn a_time_equal_to_the_other_line_is_refused_and_a_different_one_mends_the_file() {
+        let dir = Scratch::new("equal-times");
+        let file = dir.0.join(GLOBAL);
+        let equal = "dnd_from=08:00\ndnd_to=08:00\n";
+        for (key, mended) in [
+            ("dnd_from", "dnd_from=07:00\ndnd_to=08:00\n"),
+            ("dnd_to", "dnd_from=08:00\ndnd_to=07:00\n"),
+        ] {
+            fs::write(&file, equal).expect("hand edit");
+            assert!(matches!(
+                set_setting(&dir.0, key, "08:00"),
+                Err(Refused::BadValue(_))
+            ));
+            assert_eq!(fs::read_to_string(&file).expect("file"), equal, "{key}");
+            // Another key is not held back by them.
+            set_setting(&dir.0, key, "07:00").expect("a different time");
+            assert_eq!(fs::read_to_string(&file).expect("file"), mended, "{key}");
+        }
+        fs::write(&file, equal).expect("hand edit");
+        set_setting(&dir.0, "dnd_schedule", "true").expect("another key");
     }
 
     #[test]
