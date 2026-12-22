@@ -51,67 +51,67 @@ msgstr ""
 msgid "Balanced"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Mute output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Mute microphone"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:273
+#: ../../../../system/athanor-controls/src/sal/audio.rs:334
 msgid "Applications"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:367
+#: ../../../../system/athanor-controls/src/sal/audio.rs:428
 #, rust-format
 msgid "{application} volume"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:368
+#: ../../../../system/athanor-controls/src/sal/audio.rs:429
 #, rust-format
 msgid "Mute {application}"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:375
+#: ../../../../system/athanor-controls/src/sal/audio.rs:436
 #, rust-format
 msgid "{device}, in use"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Next track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Pause"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Previous track"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Play"
 msgstr ""
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -269,7 +269,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:329
+#: src/pages/sound.rs:349
 msgid "Sound"
 msgstr ""
 
@@ -358,7 +358,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
-#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
+#: src/pages/datetime.rs:382 src/pages/datetime.rs:393
 msgid "Date and Time"
 msgstr ""
 
@@ -868,44 +868,97 @@ msgstr ""
 msgid "Accent colour"
 msgstr ""
 
-#: src/pages/datetime.rs:231
+#: src/pages/datetime.rs:112
+msgid "Previous month"
+msgstr ""
+
+#: src/pages/datetime.rs:113
+msgid "Next month"
+msgstr ""
+
+#: src/pages/datetime.rs:114
+msgid "Previous year"
+msgstr ""
+
+#: src/pages/datetime.rs:115
+msgid "Next year"
+msgstr ""
+
+#: src/pages/datetime.rs:287 src/pages/datetime.rs:289
+msgid "Time"
+msgstr ""
+
+#: src/pages/datetime.rs:290
+msgid "Hours"
+msgstr ""
+
+#: src/pages/datetime.rs:291
+msgid "Minutes"
+msgstr ""
+
+#: src/pages/datetime.rs:292
+msgid "AM"
+msgstr ""
+
+#: src/pages/datetime.rs:293
+msgid "PM"
+msgstr ""
+
+#: src/pages/datetime.rs:298 src/pages/datetime.rs:398
+#: src/pages/datetime.rs:411 src/pages/region.rs:528
+msgid "Asks for an administrator's password"
+msgstr ""
+
+#: src/pages/datetime.rs:300
+msgid "Turn off the automatic time to set them by hand"
+msgstr ""
+
+#: src/pages/datetime.rs:303
+msgid "Set the date and the time"
+msgstr ""
+
+#: src/pages/datetime.rs:304
+msgid "Set"
+msgstr ""
+
+#: src/pages/datetime.rs:333
+msgid "This date and time do not exist"
+msgstr ""
+
+#: src/pages/datetime.rs:388
 #, rust-format
 msgid "The time settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/datetime.rs:240
+#: src/pages/datetime.rs:397
 msgid "Set the time automatically"
 msgstr ""
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:528
-msgid "Asks for an administrator's password"
-msgstr ""
-
-#: src/pages/datetime.rs:250
+#: src/pages/datetime.rs:410
 msgid "Time zone"
 msgstr ""
 
-#: src/pages/datetime.rs:257
+#: src/pages/datetime.rs:417
 msgid "Clock"
 msgstr ""
 
-#: src/pages/datetime.rs:261
+#: src/pages/datetime.rs:421
 msgid "24-hour"
 msgstr ""
 
-#: src/pages/datetime.rs:262
+#: src/pages/datetime.rs:422
 msgid "12-hour"
 msgstr ""
 
-#: src/pages/datetime.rs:265
+#: src/pages/datetime.rs:425
 msgid "Clock format"
 msgstr ""
 
-#: src/pages/datetime.rs:283
+#: src/pages/datetime.rs:443
 msgid "Week numbers"
 msgstr ""
 
-#: src/pages/datetime.rs:284
+#: src/pages/datetime.rs:444
 msgid "Show the number of the week in the calendar"
 msgstr ""
 
@@ -1554,33 +1607,45 @@ msgstr ""
 msgid "Log Out"
 msgstr ""
 
-#: src/pages/sound.rs:175
+#: src/pages/sound.rs:180
 msgid "Devices"
 msgstr ""
 
-#: src/pages/sound.rs:183
+#: src/pages/sound.rs:188
 #, rust-format
 msgid "Balance of {}"
 msgstr ""
 
-#: src/pages/sound.rs:184
+#: src/pages/sound.rs:189
 msgid "From the left to the right channel"
 msgstr ""
 
-#: src/pages/sound.rs:202
+#: src/pages/sound.rs:207
 #, rust-format
 msgid "Profile of {}"
 msgstr ""
 
-#: src/pages/sound.rs:215 src/pages/sound.rs:218
+#: src/pages/sound.rs:220
+msgid "Volume"
+msgstr ""
+
+#: src/pages/sound.rs:223
+msgid "Volume above 100%"
+msgstr ""
+
+#: src/pages/sound.rs:224
+msgid "Let the output go up to 150%; the sound can distort"
+msgstr ""
+
+#: src/pages/sound.rs:234 src/pages/sound.rs:237
 msgid "Event sounds"
 msgstr ""
 
-#: src/pages/sound.rs:219
+#: src/pages/sound.rs:238
 msgid "Play a sound for alerts and other events"
 msgstr ""
 
-#: src/pages/sound.rs:237
+#: src/pages/sound.rs:256
 msgid "Sound theme"
 msgstr ""
 

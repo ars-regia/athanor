@@ -252,6 +252,27 @@ impl Ui {
         true
     }
 
+    /// The day selected on calendar `id`, or `None` for another kind.
+    ///
+    /// # Panics
+    ///
+    /// When `id` names no widget of this `Ui`.
+    pub fn date(&self, id: WidgetId) -> Option<Date> {
+        self.calendar_state(id).map(|calendar| calendar.selected)
+    }
+
+    /// Selects `date` on calendar `id`, on its month, the mark of today where it is, and raises
+    /// no event, as a day set by the application is not the person's; `false`, and nothing
+    /// changes, for another kind or no widget. Call [`Ui::layout`] afterwards.
+    pub fn set_date(&mut self, id: WidgetId, date: Date) -> bool {
+        let Some(Kind::Calendar(calendar)) = self.widgets.get_mut(id).map(|w| &mut w.kind) else {
+            return false;
+        };
+        calendar.selected = valid(date);
+        self.refresh_calendar(id);
+        true
+    }
+
     fn calendar_state(&self, id: WidgetId) -> Option<&Calendar> {
         match &self.widgets[id].kind {
             Kind::Calendar(calendar) => Some(calendar),
@@ -453,6 +474,28 @@ mod tests {
         let id = ui.calendar(Ui::ROOT, &text(), &[image(), image()], first, today);
         ui.layout();
         (ui, id)
+    }
+
+    #[test]
+    fn the_application_reads_and_sets_the_selected_day_and_today_stays_marked() {
+        let (mut ui, id) = calendar(false, 1, date(2026, 12, 22));
+        assert_eq!(ui.date(id), Some(date(2026, 12, 22)));
+        assert!(ui.set_date(id, date(2027, 2, 31)));
+        assert_eq!(ui.date(id), Some(date(2027, 2, 28)), "within its month");
+        assert!(ui.set_date(id, date(2026, 12, 3)));
+        let marked = |ui: &Ui| {
+            let Kind::Calendar(c) = &ui.widget(id).kind else {
+                panic!("a calendar");
+            };
+            c.days.iter().any(|&day| {
+                matches!(&ui.widget(day).kind, Kind::CalendarCell(cell)
+                    if cell.text == "22" && cell.day.is_some_and(|mark| mark.today && !mark.selected))
+            })
+        };
+        assert!(marked(&ui));
+        let label = ui.add(Ui::ROOT, Kind::Label("a label".into()));
+        assert_eq!(ui.date(label), None);
+        assert!(!ui.set_date(label, date(2026, 12, 3)));
     }
 
     fn cells(ui: &Ui, id: super::super::WidgetId) -> Vec<String> {

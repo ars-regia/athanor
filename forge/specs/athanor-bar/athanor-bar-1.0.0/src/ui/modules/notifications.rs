@@ -46,6 +46,9 @@ const TICK: Duration = Duration::from_millis(250);
 const EARLY_SIGNALS: usize = 256;
 const EXPIRED: u32 = 1;
 const DISMISSED: u32 = 2;
+/// The body of `DoNotDisturbChanged` (doc_notification_center.md NC8): on, the reason, until
+/// when, and the triggers that are unavailable.
+type DndChanged = (bool, String, u64, HashMap<String, String>);
 const PICTURE: u16 = 32;
 const CARD_WIDTH: f32 = 360.0;
 /// A popup card's corners and padding, as calmo's `.notification-card`; the list's cards take
@@ -389,6 +392,12 @@ impl Service {
                 Some((id, _reason)) => self.closed(id),
                 None => tracing::warn!("athanor-shelld sent Closed with an unexpected type"),
             },
+            "DoNotDisturbChanged" => match parameters.get::<DndChanged>() {
+                Some((on, ..)) => self.dnd_is(on),
+                None => tracing::warn!(
+                    "athanor-shelld sent DoNotDisturbChanged with an unexpected type"
+                ),
+            },
             _ => {}
         }
     }
@@ -474,16 +483,16 @@ impl Service {
     }
 
     fn call(&self, method: &'static str, args: glib::Variant) {
-        self.call_then(method, args, |_| {});
+        self.call_then(method, args, |_, _| {});
     }
 
-    /// `call`, then `done` once the daemon accepted it, unless the daemon changed since. A
-    /// refused call redraws, so a switch shows the service's state, not the refused wish.
+    /// `call`, then `done` with the reply once the daemon accepted it, unless the daemon changed
+    /// since. A refused call redraws, so a switch shows the service's state, not the refused wish.
     fn call_then(
         &self,
         method: &'static str,
         args: glib::Variant,
-        done: impl FnOnce(&Service) + 'static,
+        done: impl FnOnce(&Service, &glib::Variant) + 'static,
     ) {
         if self.state.get() != State::Live {
             return;
@@ -512,7 +521,7 @@ impl Service {
                 return;
             };
             match reply {
-                Ok(_) => done(&service),
+                Ok(reply) => done(&service, &reply),
                 Err(err) => {
                     tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
                     service.changed();
@@ -550,17 +559,45 @@ impl Service {
         self.call("InvokeAction", (id, key.as_str(), token).to_variant());
     }
 
-    /// The daemon sends no signal for do not disturb, so the bar takes the new state only
-    /// once the daemon accepted it; a refused call leaves the switch as the daemon has it.
+    /// The bar takes the new state only once the daemon accepted it; a refused call leaves the
+    /// switch as the daemon has it.
     fn set_dnd(&self, on: bool) {
-        self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service| {
-            service.dnd.set(on);
-            if on {
-                let ended = service.popups.borrow_mut().end_non_critical();
-                service.ended(&ended);
-            }
+        self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service, _| {
+            service.dnd_is(on);
             service.changed();
         });
+    }
+
+    /// Do not disturb is now `on` in the daemon, whoever changed it: the bar, Settings or a
+    /// schedule. Turned on, it ends the popups it silences, and only the daemon knows which they
+    /// are: an application's rule can bypass it (NC5).
+    fn dnd_is(&self, on: bool) {
+        if self.dnd_turned_on(on) {
+            self.call_then("Silenced", ().to_variant(), |service, reply| {
+                service.silence(reply);
+            });
+        }
+    }
+
+    /// Takes the state and says whether it went from off to on: only that ends popups, not
+    /// another reason or end of one already on.
+    fn dnd_turned_on(&self, on: bool) -> bool {
+        !self.dnd.replace(on) && on
+    }
+
+    /// Ends the popups in `reply`, the daemon's `Silenced` after do not disturb turned on.
+    fn silence(&self, reply: &glib::Variant) {
+        let Some((silenced,)) = reply.get::<(Vec<u32>,)>() else {
+            tracing::warn!(
+                reply_type = reply.type_().as_str(),
+                "athanor-shelld answered Silenced with an unexpected type; the popups end at their \
+                 time"
+            );
+            return;
+        };
+        let ended = self.popups.borrow_mut().end_silenced(&silenced);
+        self.ended(&ended);
+        self.changed();
     }
 
     fn clear_all(&self) {
@@ -1347,6 +1384,52 @@ impl Module for Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NC8: a change the bar did not ask for, as a schedule's, moves its switch; a body of another
+    /// type moves nothing. Turned on, it ends the popups the daemon says it silences and no other,
+    /// and one already on ends none.
+    #[test]
+    fn the_bar_follows_a_do_not_disturb_it_did_not_set() {
+        let context = glib::MainContext::new();
+        let followed = context.with_thread_default(|| {
+            let service = Service::start(Rc::new(|_| {}), None);
+            service.state.set(State::Live);
+            assert!(service.popups.borrow_mut().show(1, 60_000, false));
+            assert!(service.popups.borrow_mut().show(2, 60_000, true));
+            assert!(service.popups.borrow_mut().show(3, 60_000, false));
+            let none = HashMap::<String, String>::new();
+            let body = |on: bool| (on, "schedule", 0u64, none.clone()).to_variant();
+            service.signal("DoNotDisturbChanged", &(true,).to_variant());
+            assert!(!service.dnd.get());
+            service.signal("DoNotDisturbChanged", &body(true));
+            assert!(service.dnd.get());
+            let shown = || {
+                let mut shown = service.popups.borrow().visible();
+                shown.sort_unstable();
+                shown
+            };
+            assert_eq!(
+                shown(),
+                [1, 2, 3],
+                "until the daemon says which are silenced"
+            );
+            service.silence(&(Vec::<u32>::new(),).to_variant());
+            assert_eq!(shown(), [1, 2, 3], "off again before the answer");
+            service.silence(&(true,).to_variant());
+            assert_eq!(shown(), [1, 2, 3], "an answer of another type");
+            // 4 has no popup here.
+            service.silence(&(vec![3u32, 4],).to_variant());
+            assert_eq!(shown(), [1, 2]);
+            // On already: another reason, or another end.
+            service.signal("DoNotDisturbChanged", &body(true));
+            assert_eq!(shown(), [1, 2]);
+            assert!(!service.dnd_turned_on(true), "on already");
+            service.signal("DoNotDisturbChanged", &body(false));
+            assert!(!service.dnd.get());
+            assert!(!service.dnd_turned_on(false) && service.dnd_turned_on(true));
+        });
+        followed.expect("the thread's context");
+    }
 
     #[test]
     fn the_popups_sit_on_the_panels_edge_at_the_end_corner() {

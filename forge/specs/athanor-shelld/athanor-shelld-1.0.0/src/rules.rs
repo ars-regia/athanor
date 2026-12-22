@@ -78,6 +78,16 @@ impl Group {
         }
     }
 
+    /// The name [`Group::parse`] reads back.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Group::App(id) => id.as_str(),
+            Group::Other => ":other",
+            Group::System => ":system",
+        }
+    }
+
     /// The group's file beneath `dir`.
     #[must_use]
     pub fn path(&self, dir: &Path) -> PathBuf {
@@ -102,6 +112,8 @@ enum Kind {
     Clock(Time),
     /// A comma-separated, non-empty list of `mon` to `sun`; all seven by default.
     Days,
+    /// One of [`RETENTIONS`]; seven days by default.
+    Retention,
     /// Known, stored, and not applied yet (NC8: they apply with later steps of NC16); kept as
     /// written, with the default given here.
     Later(&'static str),
@@ -134,7 +146,7 @@ const GLOBAL_KEYS: [(&str, Kind); 12] = [
     ("dnd_days", Kind::Days),
     ("dnd_fullscreen", Kind::Bool(true)),
     ("dnd_screen_sharing", Kind::Bool(true)),
-    ("retention", Kind::Later("7")),
+    ("retention", Kind::Retention),
     ("sound", Kind::Later("true")),
     ("popup_corner", Kind::Later("bar")),
     ("private_popups", Kind::Later("false")),
@@ -164,6 +176,16 @@ impl Days {
         }
         (days != 0).then_some(Days(days))
     }
+
+    /// The days as [`Days::parse`] reads them, from Monday.
+    fn text(self) -> String {
+        let names: Vec<&str> = DAY_NAMES
+            .iter()
+            .filter(|(_, day)| self.has(*day))
+            .map(|(name, _)| *name)
+            .collect();
+        names.join(",")
+    }
 }
 
 /// The file's names of the weekdays.
@@ -190,6 +212,46 @@ fn bit(day: Weekday) -> u8 {
     }
 }
 
+/// The values of `retention`, each with the days it keeps; `cleared` keeps an entry until the
+/// user clears it.
+const RETENTIONS: [(&str, Option<i64>); 4] = [
+    ("1", Some(1)),
+    ("7", Some(7)),
+    ("30", Some(30)),
+    ("cleared", None),
+];
+
+/// How long the history keeps an entry (NC3): `None`, until it is cleared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retention(Option<i64>);
+
+impl Default for Retention {
+    fn default() -> Retention {
+        Retention(Some(7))
+    }
+}
+
+impl Retention {
+    /// A value of [`RETENTIONS`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Retention> {
+        let (_, days) = RETENTIONS.iter().find(|(name, _)| *name == value)?;
+        Some(Retention(*days))
+    }
+
+    /// The value as [`Retention::parse`] reads it.
+    fn text(self) -> String {
+        self.0
+            .map_or_else(|| "cleared".to_owned(), |days| days.to_string())
+    }
+
+    /// The age at which an entry leaves; `None` for never.
+    #[must_use]
+    pub fn milliseconds(self) -> Option<i64> {
+        self.0.map(|days| days.saturating_mul(24 * 3600 * 1000))
+    }
+}
+
 /// One parsed value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Value {
@@ -197,6 +259,7 @@ enum Value {
     Seconds(Option<u32>),
     Clock(Time),
     Days(Days),
+    Retention(Retention),
     Later,
 }
 
@@ -214,6 +277,7 @@ impl Kind {
             Kind::SecondsOrApp => seconds(value).map(|s| Value::Seconds(Some(s))),
             Kind::Clock(_) => clock(value).map(Value::Clock),
             Kind::Days => Days::parse(value).map(Value::Days),
+            Kind::Retention => Retention::parse(value).map(Value::Retention),
             Kind::Later(_) => Some(Value::Later),
         }
     }
@@ -226,6 +290,7 @@ impl Kind {
             Kind::SecondsOrApp => Value::Seconds(None),
             Kind::Clock(time) => Value::Clock(time),
             Kind::Days => Value::Days(Days::ALL),
+            Kind::Retention => Value::Retention(Retention::default()),
             Kind::Later(_) => Value::Later,
         }
     }
@@ -304,6 +369,12 @@ impl Lines {
             .iter()
             .map(|(key, value)| format!("{key}={value}\n"))
             .collect()
+    }
+
+    /// The times of NC6's window, one missing or bad at its default.
+    fn window(&self) -> (Time, Time) {
+        let time = |key, default| self.get(key).and_then(clock).unwrap_or(default);
+        (time("dnd_from", FROM), time("dnd_to", TO))
     }
 
     /// Every key's value under `keys`, a key missing or bad at its default; one journal line per
@@ -435,6 +506,24 @@ impl Rule {
             },
         }
     }
+
+    /// Every key the daemon applies for `group`, with its effective value as the file holds it
+    /// (NC8's `Rules`). `bypass_dnd` is absent for "Other applications", where it never applies.
+    #[must_use]
+    pub fn entries(&self, group: &Group) -> HashMap<String, String> {
+        let timeout = self
+            .timeout_s
+            .map_or_else(|| "app".to_owned(), |s| s.to_string());
+        let mut entries = HashMap::from([
+            ("allowed".to_owned(), self.allowed.to_string()),
+            ("popups".to_owned(), self.popups.to_string()),
+            ("timeout".to_owned(), timeout),
+        ]);
+        if *group != Group::Other {
+            entries.insert("bypass_dnd".to_owned(), self.bypass_dnd.to_string());
+        }
+        entries
+    }
 }
 
 /// The do-not-disturb schedule of NC6.
@@ -463,6 +552,8 @@ pub struct Global {
     pub fullscreen: bool,
     /// `dnd_screen_sharing`: whether screen sharing turns do not disturb on.
     pub screen_sharing: bool,
+    /// `retention`: how long the history keeps an entry.
+    pub retention: Retention,
 }
 
 impl Default for Global {
@@ -481,11 +572,7 @@ impl Global {
             Some(Value::Seconds(Some(s))) => *s,
             _ => TIMEOUT_S,
         };
-        let time = |key, default| match values.get(key) {
-            Some(Value::Clock(time)) => *time,
-            _ => default,
-        };
-        let (mut from, mut to) = (time("dnd_from", FROM), time("dnd_to", TO));
+        let (mut from, mut to) = lines.window();
         if from == to {
             tracing::warn!(file = %file.display(), "dnd_from equals dnd_to: both take their defaults");
             (from, to) = (FROM, TO);
@@ -504,7 +591,37 @@ impl Global {
             },
             fullscreen: flag("dnd_fullscreen"),
             screen_sharing: flag("dnd_screen_sharing"),
+            retention: match values.get("retention") {
+                Some(Value::Retention(retention)) => *retention,
+                _ => Retention::default(),
+            },
         }
+    }
+
+    /// Reads `notifications.conf` beneath `dir`.
+    fn read(dir: &Path) -> Global {
+        let path = dir.join(GLOBAL);
+        Global::from_lines(&read_lines(&path), &path)
+    }
+
+    /// Every key the daemon applies, with its effective value as the file holds it (NC8's
+    /// `Settings`).
+    #[must_use]
+    pub fn entries(&self) -> HashMap<String, String> {
+        let time = |time: Time| format!("{:02}:{:02}", time.hour(), time.minute());
+        [
+            ("timeout_low", self.timeout_low_s.to_string()),
+            ("timeout_normal", self.timeout_normal_s.to_string()),
+            ("dnd_schedule", self.schedule.on.to_string()),
+            ("dnd_from", time(self.schedule.from)),
+            ("dnd_to", time(self.schedule.to)),
+            ("dnd_days", self.schedule.days.text()),
+            ("dnd_fullscreen", self.fullscreen.to_string()),
+            ("dnd_screen_sharing", self.screen_sharing.to_string()),
+            ("retention", self.retention.text()),
+        ]
+        .map(|(key, value)| (key.to_owned(), value))
+        .into()
     }
 }
 
@@ -556,7 +673,7 @@ pub fn decide(
 }
 
 /// The rules in memory: `notifications.conf` read at once, a rule file read when first needed,
-/// and each read again after [`Rules::forget`].
+/// and each read again by [`Rules::reread`].
 #[derive(Debug)]
 pub struct Rules {
     /// The configuration directory.
@@ -571,11 +688,9 @@ impl Rules {
     /// Reads `notifications.conf` beneath `dir`.
     #[must_use]
     pub fn load(dir: PathBuf) -> Rules {
-        let path = dir.join(GLOBAL);
-        let global = Global::from_lines(&read_lines(&path), &path);
         Rules {
+            global: Global::read(&dir),
             dir,
-            global,
             groups: HashMap::new(),
         }
     }
@@ -597,15 +712,51 @@ impl Rules {
         rule
     }
 
-    /// Reads what `changed` names again: the global settings now, a rule file when next needed.
-    pub fn forget(&mut self, changed: &Changed) {
-        match changed {
-            Changed::Global => *self = Rules::load(self.dir.clone()),
-            Changed::Group(group) => {
-                self.groups.remove(group);
+    /// Reads what `changed` names again and returns the groups whose rule is not the one in
+    /// memory before, a group not read before included: so the daemon's own write, already in
+    /// memory ([`Rules::set_rule`]), names none when its file event comes.
+    pub fn reread(&mut self, changed: &Changed) -> Vec<Group> {
+        let groups = match changed {
+            Changed::Global => {
+                self.global = Global::read(&self.dir);
+                return Vec::new();
             }
-            Changed::All => *self = Rules::load(self.dir.clone()),
-        }
+            Changed::Group(group) => vec![group.clone()],
+            Changed::All => {
+                self.global = Global::read(&self.dir);
+                self.groups.keys().cloned().collect()
+            }
+        };
+        groups
+            .into_iter()
+            .filter(|group| {
+                let before = self.groups.remove(group);
+                before != Some(self.rule(group))
+            })
+            .collect()
+    }
+
+    /// [`set_rule`] in this directory; the rule in memory is then the file's.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`]; nothing is written and nothing changes in memory then.
+    pub fn set_rule(&mut self, group: &Group, key: &str, value: &str) -> Result<(), Refused> {
+        set_rule(&self.dir, group, key, value)?;
+        self.groups.remove(group);
+        self.rule(group);
+        Ok(())
+    }
+
+    /// [`set_setting`] in this directory; the settings in memory are then the file's.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`]; nothing is written and nothing changes in memory then.
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<(), Refused> {
+        set_setting(&self.dir, key, value)?;
+        self.global = Global::read(&self.dir);
+        Ok(())
     }
 }
 
@@ -638,7 +789,9 @@ pub fn set_rule(dir: &Path, group: &Group, key: &str, value: &str) -> Result<(),
     write(&group.path(dir), &RULE_KEYS, key, value, true)
 }
 
-/// Sets `key` to `value` in `notifications.conf` beneath `dir`, validated as the file is read.
+/// Sets `key` to `value` in `notifications.conf` beneath `dir`, validated as the file is read: a
+/// `dnd_from` or `dnd_to` that leaves the two equal in the file is a bad value (NC6), since both
+/// would then be read at their defaults.
 ///
 /// # Errors
 ///
@@ -672,6 +825,14 @@ fn write(
         None => Lines::default(),
     };
     lines.set(key, value);
+    if matches!(key, "dnd_from" | "dnd_to") {
+        let (from, to) = lines.window();
+        if from == to {
+            return Err(Refused::BadValue(format!(
+                "{value:?} for {key}: the window would start when it ends"
+            )));
+        }
+    }
     let defaults_only = lines.0.iter().all(|(line_key, line_value)| {
         keys.iter()
             .any(|(known, kind)| known == line_key && kind.is_default(line_value))
@@ -956,6 +1117,31 @@ mod tests {
         assert_eq!((equal.schedule.from, equal.schedule.to), (FROM, TO));
     }
 
+    /// Equal times written by hand are read as the defaults, but it is the file's lines that a
+    /// setting must leave different.
+    #[test]
+    fn a_time_equal_to_the_other_line_is_refused_and_a_different_one_mends_the_file() {
+        let dir = Scratch::new("equal-times");
+        let file = dir.0.join(GLOBAL);
+        let equal = "dnd_from=08:00\ndnd_to=08:00\n";
+        for (key, mended) in [
+            ("dnd_from", "dnd_from=07:00\ndnd_to=08:00\n"),
+            ("dnd_to", "dnd_from=08:00\ndnd_to=07:00\n"),
+        ] {
+            fs::write(&file, equal).expect("hand edit");
+            assert!(matches!(
+                set_setting(&dir.0, key, "08:00"),
+                Err(Refused::BadValue(_))
+            ));
+            assert_eq!(fs::read_to_string(&file).expect("file"), equal, "{key}");
+            // Another key is not held back by them.
+            set_setting(&dir.0, key, "07:00").expect("a different time");
+            assert_eq!(fs::read_to_string(&file).expect("file"), mended, "{key}");
+        }
+        fs::write(&file, equal).expect("hand edit");
+        set_setting(&dir.0, "dnd_schedule", "true").expect("another key");
+    }
+
     #[test]
     fn the_defaults_are_the_specification_s() {
         let global = Global::default();
@@ -1064,8 +1250,12 @@ mod tests {
             Err(Refused::BadValue(_))
         ));
         assert!(matches!(
-            set_setting(&dir.0, "retention", "1"),
+            set_setting(&dir.0, "sound", "false"),
             Err(Refused::NotApplied(_))
+        ));
+        assert!(matches!(
+            set_setting(&dir.0, "retention", "2"),
+            Err(Refused::BadValue(_))
         ));
         assert!(matches!(
             set_setting(&dir.0, "dnd_days", ""),

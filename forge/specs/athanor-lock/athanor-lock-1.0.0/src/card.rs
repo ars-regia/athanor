@@ -25,7 +25,7 @@ use crate::look;
 /// hicolor, which every theme inherits.
 pub const ICON_THEME: &str = "Adwaita";
 /// The seal's size, in logical pixels, as the greeter's.
-const SEAL_ICON: u16 = 24;
+pub(crate) const SEAL_ICON: u16 = 24;
 /// The scale the seal is drawn at, whatever the output's: Sal scales it when it draws.
 const ICON_SCALE: u16 = 2;
 /// The most characters a line of the notice takes, and its most lines: PAM's text can be as

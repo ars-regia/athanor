@@ -39,9 +39,9 @@ RuntimeDirectory=athanor-settings dconf
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 # The SE6 directories of the home directory, which Landlock then grants (main.rs). Under
-# ProtectHome=read-only these are the only writable directories in it. ~/.config/athanor holds
-# the layout document and the preference store.
-ConfigurationDirectory=athanor
+# ProtectHome=read-only these are the only writable directories in it: the layout document's and
+# the preference store's, never ~/.config/athanor, which holds the notification rules too (TM3).
+ConfigurationDirectory=athanor/bar athanor/sulphur
 # The copies of the user's wallpapers (SE13). systemd has no directory setting for
 # $XDG_DATA_HOME, so it is made before the sandbox, as athanor-launcher-rates.service makes
 # qalculate's; "-" on both keeps a failure from failing the unit, and Settings then runs

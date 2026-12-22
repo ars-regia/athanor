@@ -41,7 +41,7 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
             self.assertIn("RIG_PTRACE=1 in_rig ", body)
         self.assertIn('surface_not_closed orca "$2" "orca-$2"', case("greeter", "orca"))
 
-    def test_rig_ptrace_is_set_at_the_four_greeter_scenes_and_lock_memory_only(self):
+    def test_rig_ptrace_is_set_at_the_four_greeter_scenes_card_e2e_and_lock_memory_only(self):
         # CAP_SYS_PTRACE weakens the rig's attach checks: every site that sets it is counted.
         text = RIG.read_text(encoding="utf-8")
         sets = [line.strip() for line in text.splitlines()
@@ -49,10 +49,13 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
         greeter = [line for line in sets if line.startswith("RIG_PTRACE=1 in_rig ")]
         self.assertEqual(len(greeter), 4, sets)
         others = [line for line in sets if line not in greeter]
-        self.assertEqual(len(others), 1, sets)
-        memory = text[text.index("\nlock-memory)\n"):]
-        memory = memory[: memory.index("\n    ;;\n")]
-        self.assertIn(others[0], memory)
+        self.assertEqual(len(others), 2, sets)
+        for line, recipe in zip(others, ("card-e2e", "lock-memory")):
+            body = text[text.index(f"\n{recipe})\n"):]
+            body = body[: body.index("\n    ;;\n")]
+            self.assertIn(line, body)
+        # card-e2e's greeter scene, on two outputs.
+        self.assertIn("RIG_HEADLESS_OUTPUTS=2 RIG_PTRACE=1", others[0])
 
 
 class AtspiReferences(unittest.TestCase):

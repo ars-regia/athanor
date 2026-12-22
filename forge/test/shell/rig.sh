@@ -81,6 +81,7 @@
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
 #                           fails on a difference without an explanation in golden/athanor-differences.toml, and on an explanation without a difference
 #   rig.sh build-lock       clippy, tests and release build of athanor-lock into <out>/bin
+#   rig.sh card-e2e         the password card follows the pointer between two outputs, and a password typed there arrives whole: the greeter under athanor-sulphur, the lock under sway (card_e2e.py; run build-greeter, build-lock, build-compositor and build-toolkit first)
 #   rig.sh build-switcher   clippy, tests and release build of athanor-switcher into <out>/bin
 #   rig.sh switcher-e2e     athanor-switcher under athanor-sulphur as its unit, called with gdbus: quick presses activate by the order of use, 100 openings make and destroy their layer surface without a protocol error, and a call is refused while a fake logind reports the session locked or before it answers; then nested in sway, Alt+Tab and Alt+Shift+Tab pressed on sway's keyboard call it through athanor-sulphur's bindings (switcher_e2e.py; run build-switcher, build-compositor and build-compositor-client first)
 #   rig.sh build-overview   clippy, tests and release build of athanor-overview into <out>/bin
@@ -2246,6 +2247,24 @@ lock-e2e)
     in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=2 RIG_NESTED=1 \
         RIG_CONFIG_SEED=/out/lock-e2e-seed RIG_HOLD="python3 -B /repo/forge/test/shell/lock_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 lock-e2e-nested -- sleep 600
+    ;;
+card-e2e)
+    # doc_lock_and_prompts.md LP6 and D44 (#2175): the password card on the output the pointer goes
+    # to, at the greeter under athanor-sulphur and at the lock under sway, whose virtual keys and
+    # motions reach a locked session (card_e2e.py).
+    require athanor-greeter-ui build-greeter
+    require athanor-lock build-lock
+    require athanor-sulphur build-compositor
+    require athanor-sal-pointer build-toolkit
+    stage_greeter_icons
+    stage_hearth
+    RIG_HEADLESS_OUTPUTS=2 RIG_PTRACE=1 in_rig "$(rig_image)" "${with_greeter[@]}" \
+        env RIG_LOCALE=en_US.UTF-8 RIG_DATA_OVERLAY=/out/greeter-icons GREETD_SOCK=/tmp/greetd.sock \
+        RIG_HOLD="python3 -B /repo/forge/test/shell/card_e2e.py greeter" \
+        dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 card-e2e-greeter -- \
+        python3 /repo/forge/test/shell/bar_session.py --client athanor-greeter-ui --unit
+    in_rig "$(rig_image)" "${lock_account[@]}" env XDG_RUNTIME_DIR=/run/user/1000 \
+        dbus-run-session -- python3 -B /repo/forge/test/shell/card_e2e.py lock
     ;;
 lock-timing)
     # LP14, amended 2026-12-12, and LP15: RIG_LOCK_TIMING (20) cycles of logind's Lock and Unlock in

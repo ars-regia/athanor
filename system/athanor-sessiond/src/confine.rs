@@ -277,4 +277,33 @@ mod tests {
         );
         std::fs::remove_dir_all(&base).expect("cleanup");
     }
+
+    /// #2151: `$XDG_CONFIG_HOME/dconf` is the user's to write, so a stray file there must not
+    /// end the daemon; it gets no rule.
+    #[test]
+    fn a_file_at_config_dconf_does_not_stop_confinement() {
+        let base = std::env::temp_dir().join(format!(
+            "athanor-sessiond-dconf-file-{}",
+            std::process::id()
+        ));
+        let (config, runtime) = (base.join("config"), base.join("runtime"));
+        let dconf = config.join("dconf");
+        std::fs::create_dir_all(&config).expect("mkdir");
+        std::fs::write(&dconf, b"not a directory").expect("write");
+        let var = move |name: &str| match name {
+            "XDG_CONFIG_HOME" => Some(config.clone().into_os_string()),
+            "XDG_RUNTIME_DIR" => Some(runtime.clone().into_os_string()),
+            _ => None,
+        };
+        let grants = daemon(var, None).expect("grants");
+        assert!(grants.read.contains(&dconf), "{grants:?}");
+        let read = std::thread::spawn(move || {
+            grants.apply().map_err(|error| error.to_string())?;
+            Ok::<_, String>(std::fs::read(dconf).map_err(|error| error.kind()))
+        })
+        .join()
+        .expect("sandboxed thread");
+        assert_eq!(read, Ok(Err(std::io::ErrorKind::PermissionDenied)));
+        std::fs::remove_dir_all(&base).expect("cleanup");
+    }
 }

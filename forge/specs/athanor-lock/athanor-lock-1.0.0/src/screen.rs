@@ -35,7 +35,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use athanor_auth::{Refusal, Secret};
-use athanor_sal::{is_invisible_format, Key, KeyModifiers, Kind, Priority, TextStyle, Ui, WidgetId};
+use athanor_sal::{
+    is_invisible_format, Image, Key, KeyModifiers, Kind, Priority, TextStyle, Ui, WidgetId,
+};
 use athanor_style::sal::{font, size};
 use athanor_style::variant::Variant;
 use athanor_trust_state::Badge;
@@ -94,6 +96,8 @@ pub trait Compositor {
     /// (`Shell::offers`): athanor-sulphur announces it only to the client its allow-list grants
     /// it (LP3).
     fn offers_session_lock(&self) -> bool;
+    /// Hands the keys of every lock surface to `surface` (`Shell::send_lock_keys_to`).
+    fn send_keys_to(&mut self, surface: Self::Surface);
 }
 
 /// The widgets of one lock surface.
@@ -171,8 +175,14 @@ pub fn lock_ui(
     let mut ui = Ui::new(&tr("Screen locked"), look::theme(face.variant), i18n::is_rtl());
     let top = ui.add(Ui::ROOT, Kind::CenterBox);
     let top_start = ui.inline(top, [0.0, 0.0]);
-    ui.inline(top, [0.0, 0.0]);
+    let middle = ui.inline(top, [0.0, 0.0]);
     let top_end = ui.inline(top, [0.0, 0.0]);
+    // Without the card, the room of its seal: the time stays in its place when the card moves.
+    if card.is_none() {
+        if let Ok(room) = Image::from_rgba8(1, 1, vec![0; 4]) {
+            ui.image(middle, room, f32::from(card::SEAL_ICON), "");
+        }
+    }
     let (time, date) = texts.map_or(("", ""), |(time, date)| (time.as_str(), date.as_str()));
     let time = card::centred(&mut ui, Ui::ROOT, Kind::Label(time.to_owned()));
     ui.set_text_style(
@@ -247,6 +257,8 @@ pub struct Screen<S> {
     /// The widgets of the surface `lock_surface` built last, until `opened` names it.
     built: Option<Widgets>,
     shown: Vec<Shown<S>>,
+    /// The lock surface the pointer is on.
+    under_pointer: Option<S>,
     next_key: Surface,
     attempt: Option<Attempt>,
     /// What the last refusal said, for `Notice::Refused`.
@@ -305,6 +317,7 @@ impl<S: Copy + Eq> Screen<S> {
             clock: Clock::new(),
             built: None,
             shown: Vec::new(),
+            under_pointer: None,
             next_key: 0,
             attempt: None,
             refusal: Refusal::WrongPassword,
@@ -535,6 +548,9 @@ impl<S: Copy + Eq> Screen<S> {
         let Some(widgets) = self.built.take() else {
             return;
         };
+        if widgets.card.is_some() {
+            shell.send_keys_to(surface);
+        }
         let key = self.next_key;
         self.next_key = self.next_key.wrapping_add(1);
         self.shown.push(Shown {
@@ -550,36 +566,90 @@ impl<S: Copy + Eq> Screen<S> {
         }
     }
 
+    /// The pointer entered (`inside`) or left `surface` (`Application::pointer`). The card
+    /// follows it to another lock surface, unless something holds the card where it is; a move
+    /// held back waits for the next entry (LP6, "The card follows the pointer").
+    pub fn pointer<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S, inside: bool) {
+        if !inside {
+            self.under_pointer = self.under_pointer.filter(|&under| under != surface);
+            return;
+        }
+        // A popup of the card is no lock surface.
+        if self.key(surface).is_none() {
+            return;
+        }
+        self.under_pointer = Some(surface);
+        let Some((from, _)) = self.card().filter(|&(from, _)| from != surface) else {
+            return;
+        };
+        if self.holds_card(shell) {
+            return;
+        }
+        // The surface left is built again without a card, at the size the compositor gave it.
+        let (mut plain, widgets) = lock_ui(&self.face, None, self.clock.texts().as_ref());
+        if let Some(ui) = shell.ui_mut(from) {
+            (plain.min_width, plain.min_height) = (ui.min_width, ui.min_height);
+            plain.layout();
+            *ui = plain;
+        }
+        if let Some(shown) = self.shown.iter_mut().find(|s| s.surface == from) {
+            shown.widgets = widgets;
+        }
+        self.give_card(shell, surface);
+    }
+
+    /// Whether the card stays where it is, wherever the pointer goes: its field holds text, which
+    /// is never copied to another surface, a password is being checked, or its menu or the
+    /// confirmation of a power action is open.
+    fn holds_card<C: Compositor<Surface = S>>(&self, shell: &C) -> bool {
+        let typed = self.field().is_some_and(|(surface, id)| {
+            let text = shell.ui(surface).and_then(|ui| ui.password_text(id));
+            text.is_some_and(|text| !text.is_empty())
+        });
+        typed || self.attempt.is_some() || self.opener.is_some() || self.asking.is_some()
+    }
+
+    /// Puts the card on `surface`, which has none, with its notice and its field in the state
+    /// they had, and hands it the keys.
+    fn give_card<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S) {
+        let aids = self.aids.rows();
+        // Field by field, as `shows` would borrow the whole screen beside `shown`.
+        let shows = Shows {
+            badge: self.badge,
+            layout: self.layout.as_deref(),
+            switchable: self.switchable,
+            status: self.status,
+            aids: &aids,
+        };
+        if let Some(shown) = self.shown.iter_mut().find(|s| s.surface == surface) {
+            if let Some(ui) = shell.ui_mut(surface) {
+                let tops = (shown.widgets.top_start, shown.widgets.top_end);
+                shown.widgets.card = Some(card::add_card(ui, tops, &self.face, &shows));
+                ui.layout();
+            }
+        }
+        shell.send_keys_to(surface);
+        let notice = std::mem::take(&mut self.notice);
+        self.show_notice(shell, &notice);
+        self.field_sensitive(shell, self.sensitive && !self.held);
+    }
+
     /// A lock surface closed with its output (`Application::closed`). When it carried the
-    /// field, the first surface left takes the field and the notice, in the state they had.
+    /// field, the surface the pointer is on, or else the first one left, takes the field and the
+    /// notice, in the state they had.
     pub fn closed<C: Compositor<Surface = S>>(&mut self, shell: &mut C, surface: S) {
         let Some(at) = self.shown.iter().position(|s| s.surface == surface) else {
             return;
         };
         let gone = self.shown.remove(at);
+        self.under_pointer = self.under_pointer.filter(|&under| under != surface);
         if gone.widgets.card.is_some() {
             self.asking = None;
             self.opener = None;
-            let aids = self.aids.rows();
-            // Field by field, as `shows` would borrow the whole screen beside `shown`.
-            let shows = Shows {
-                badge: self.badge,
-                layout: self.layout.as_deref(),
-                switchable: self.switchable,
-                status: self.status,
-                aids: &aids,
-            };
-            if let Some(first) = self.shown.first_mut() {
-                if let Some(ui) = shell.ui_mut(first.surface) {
-                    let tops = (first.widgets.top_start, first.widgets.top_end);
-                    let card = card::add_card(ui, tops, &self.face, &shows);
-                    first.widgets.card = Some(card);
-                    ui.layout();
-                }
+            let first = self.shown.first().map(|s| s.surface);
+            if let Some(to) = self.under_pointer.or(first) {
+                self.give_card(shell, to);
             }
-            let notice = std::mem::take(&mut self.notice);
-            self.show_notice(shell, &notice);
-            self.field_sensitive(shell, self.sensitive && !self.held);
         }
         self.handle(shell, Event::SurfaceRemoved(gone.key));
     }
@@ -609,6 +679,7 @@ impl<S: Copy + Eq> Screen<S> {
     /// `Application::finished`: the driver has answered it and closed the lock surfaces.
     pub fn finished<C: Compositor<Surface = S>>(&mut self, shell: &mut C) {
         self.shown.clear();
+        self.under_pointer = None;
         self.opener = None;
         // The next lock's field takes input only once that lock holds.
         self.sensitive = false;
@@ -818,6 +889,7 @@ impl<S: Copy + Eq> Screen<S> {
             Action::Unlock => {
                 shell.unlock()?;
                 self.shown.clear();
+                self.under_pointer = None;
                 self.asking = None;
                 self.opener = None;
                 self.held = false;
@@ -1075,6 +1147,8 @@ mod tests {
         refuse_bind: bool,
         /// The groups asked for, in order.
         groups: Vec<u32>,
+        /// The surface the keys were last handed to.
+        keys: Option<u32>,
     }
 
     impl Compositor for Fake {
@@ -1128,6 +1202,10 @@ mod tests {
 
         fn offers_session_lock(&self) -> bool {
             !self.refuse_lock
+        }
+
+        fn send_keys_to(&mut self, surface: u32) {
+            self.keys = Some(surface);
         }
     }
 
@@ -1511,6 +1589,183 @@ mod tests {
         let (surface, field) = rig.field();
         assert_eq!(surface, 2);
         assert!(rig.shell.ui(2).expect("ui").is_sensitive(field));
+    }
+
+    /// The pointer goes to `surface`, as Sal tells it: the leave first.
+    fn point(rig: &mut Rig, surface: u32) {
+        if let Some(before) = rig.screen.under_pointer {
+            rig.screen.pointer(&mut rig.shell, before, false);
+        }
+        rig.screen.pointer(&mut rig.shell, surface, true);
+    }
+
+    /// The one surface with a password field, which is the one the keys go to.
+    fn card_on(rig: &Rig) -> u32 {
+        let with: Vec<u32> = rig
+            .screen
+            .shown
+            .iter()
+            .filter(|shown| shown.widgets.card.is_some())
+            .map(|shown| shown.surface)
+            .collect();
+        assert_eq!(with.len(), 1, "one card: {with:?}");
+        assert_eq!(rig.shell.keys, Some(with[0]), "the keys go to the card");
+        with[0]
+    }
+
+    #[test]
+    fn the_card_follows_the_pointer_with_an_empty_field() {
+        let mut rig = Rig::locked(unreachable());
+        assert_eq!(card_on(&rig), 1, "no pointer: the first surface");
+        for ui in rig.shell.uis.iter_mut().map(|(_, ui)| ui) {
+            (ui.min_width, ui.min_height) = (1920.0, 1080.0);
+        }
+        point(&mut rig, 1);
+        assert_eq!(card_on(&rig), 1);
+        for to in [2, 1, 2] {
+            point(&mut rig, to);
+            assert_eq!(card_on(&rig), to);
+            let (_, field) = rig.field();
+            let ui = rig.shell.ui(to).expect("ui");
+            assert!(ui.is_sensitive(field), "it takes input");
+            assert_eq!(ui.focus(), Some(field), "with no click");
+            let left = rig.screen.shown.iter().find(|s| s.surface != to).expect("left");
+            let ui = rig.shell.ui(left.surface).expect("ui");
+            assert_eq!((ui.min_width, ui.min_height), (1920.0, 1080.0), "its size");
+            let Kind::Label(time) = &ui.widget(left.widgets.time).kind else {
+                panic!("the time is no label");
+            };
+            assert!(!time.is_empty(), "the time stays on the surface left");
+            let card = rig.shell.ui(to).expect("ui");
+            let card_time = rig.screen.shown.iter().find(|s| s.surface == to).expect("shown");
+            assert_eq!(
+                ui.widget(left.widgets.time).rect,
+                card.widget(card_time.widgets.time).rect,
+                "in its place"
+            );
+            assert!(ui.focus().is_none(), "and nothing takes a key there");
+        }
+        assert_eq!(rig.shell.failed, None);
+    }
+
+    #[test]
+    fn the_card_is_where_the_pointer_rests_when_the_lock_is_asked_for() {
+        let mut rig = Rig::new(unreachable());
+        rig.report(Report::Ready { locked_hint: false });
+        rig.report(Report::Event(Event::Lock));
+        rig.open(1);
+        rig.open(2);
+        point(&mut rig, 2);
+        let (surface, field) = rig.field();
+        assert_eq!((surface, card_on(&rig)), (2, 2));
+        let sensitive = |rig: &Rig| rig.shell.ui(2).expect("ui").is_sensitive(field);
+        assert!(!sensitive(&rig), "not locked yet");
+        rig.screen.locked(&mut rig.shell);
+        assert!(sensitive(&rig));
+    }
+
+    #[test]
+    fn the_card_stays_while_its_field_holds_text_and_the_text_is_in_no_other() {
+        let mut rig = Rig::locked(unreachable());
+        let (_, field) = rig.field();
+        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "hunt");
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 1);
+        assert_eq!(rig.shell.ui(1).expect("ui").password_text(field), Some("hunt"));
+        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "");
+        assert_eq!(card_on(&rig), 1, "a move held back is not made up for");
+        point(&mut rig, 1);
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 2, "it moves at the next entry");
+        let (_, field) = rig.field();
+        assert_eq!(rig.shell.ui(2).expect("ui").password_text(field), Some(""));
+    }
+
+    #[test]
+    fn the_card_stays_while_a_password_is_checked_and_shows_the_refusal() {
+        let (socket, served) = helper(b"FAILURE\n");
+        let mut rig = Rig::locked(socket);
+        rig.type_and_submit("hunter2");
+        assert!(rig.screen.attempt.is_some(), "a check under way");
+        let (_, field) = rig.field();
+        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "");
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 1, "with no text left in the field");
+        rig.until_answered();
+        served.join().expect("the helper");
+        assert_eq!(card_on(&rig), 1, "the refusal stays in view");
+        let refusal = rig.notice();
+        assert!(!refusal.is_empty());
+        // The wait after the refusal holds nothing: it goes with the card.
+        point(&mut rig, 1);
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 2);
+        assert_eq!(rig.notice(), refusal, "with its message");
+        let (_, field) = rig.field();
+        let sensitive = |rig: &Rig| rig.shell.ui(2).expect("ui").is_sensitive(field);
+        assert!(!sensitive(&rig), "and its wait");
+        rig.after_floor();
+        assert!(sensitive(&rig));
+    }
+
+    #[test]
+    fn the_card_stays_while_its_menu_or_a_confirmation_is_open() {
+        let mut rig = Rig::locked(unreachable());
+        let card = rig.screen.card().expect("a card").1;
+        for (open, close) in [
+            (card.menu_button, card.menu_button),
+            (card.restart, card.cancel),
+            (card.power_off, card.cancel),
+        ] {
+            rig.screen.clicked(&mut rig.shell, 1, open);
+            point(&mut rig, 2);
+            assert_eq!(card_on(&rig), 1, "held by {open:?}");
+            rig.screen.clicked(&mut rig.shell, 1, close);
+            point(&mut rig, 1);
+        }
+        point(&mut rig, 2);
+        assert_eq!(card_on(&rig), 2, "closed, they hold nothing");
+    }
+
+    #[test]
+    fn the_card_goes_where_the_pointer_is_when_its_output_leaves() {
+        let mut rig = Rig::locked(unreachable());
+        rig.open(3);
+        assert_eq!(card_on(&rig), 1, "a new surface does not take it");
+        let (_, field) = rig.field();
+        rig.shell.ui_mut(1).expect("ui").set_field_text(field, "hunt");
+        point(&mut rig, 3);
+        assert_eq!(card_on(&rig), 1, "held by the text");
+        rig.shell.uis.retain(|(surface, _)| *surface != 1);
+        rig.screen.closed(&mut rig.shell, 1);
+        assert_eq!(card_on(&rig), 3, "the pointer's, not the first one left");
+        let (_, field) = rig.field();
+        assert_eq!(rig.shell.ui(3).expect("ui").password_text(field), Some(""), "dropped");
+        // Another output leaves, the one the compositor gives the keyboard to as well.
+        rig.shell.uis.retain(|(surface, _)| *surface != 2);
+        rig.screen.closed(&mut rig.shell, 2);
+        assert_eq!(card_on(&rig), 3, "the card stays");
+    }
+
+    #[test]
+    fn the_card_of_a_new_lock_starts_on_the_first_surface() {
+        let mut rig = Rig::locked(unreachable());
+        point(&mut rig, 2);
+        rig.shell.uis.clear();
+        rig.screen.finished(&mut rig.shell);
+        assert_eq!(rig.screen.under_pointer, None, "no surface entered yet");
+        rig.open(3);
+        rig.open(4);
+        assert_eq!(card_on(&rig), 3);
+    }
+
+    #[test]
+    fn the_card_stays_for_a_pointer_on_something_else() {
+        let mut rig = Rig::locked(unreachable());
+        // A popup of the card, such as its field's menu, is no lock surface.
+        rig.screen.pointer(&mut rig.shell, 99, true);
+        assert_eq!(card_on(&rig), 1);
+        assert_eq!(rig.screen.under_pointer, None);
     }
 
     #[test]

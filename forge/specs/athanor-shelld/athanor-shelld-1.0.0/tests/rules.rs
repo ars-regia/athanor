@@ -81,10 +81,16 @@ async fn the_rule_of_the_proven_application_applies_and_other_senders_keep_their
     let (timeout, left) = find(&listed, from_other);
     assert_eq!(timeout, 7_000, "other.conf's timeout");
     assert!(left > 0 && left <= 7_000, "{left}");
+    let silenced = || async {
+        let ids: Vec<u32> = private.call("Silenced", &()).await.expect("Silenced");
+        ids
+    };
+    assert!(silenced().await.is_empty(), "do not disturb is off");
     private
         .call::<_, _, ()>("SetDoNotDisturb", &(true,))
         .await
         .expect("set");
+    assert_eq!(silenced().await, [from_other], "foo has no popup to end");
     let listed = list().await;
     assert_eq!(
         find(&listed, from_other).1,
@@ -174,6 +180,11 @@ async fn the_rules_directory_removed_ends_the_daemon_with_a_failure() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // The second comes before the history's next write is due: only the stop writes it (NC3).
+    let sender = public(&bus.client().await).await;
+    notify(&sender, "written while it ran").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    notify(&sender, "written at the stop").await;
     // The daemon makes `apps/` again as soon as the removal takes it (`Watch::watch_apps`), so
     // the directory can be refilled between the removal's last unlink and its rmdir: retry.
     let removing = Instant::now();
@@ -198,6 +209,12 @@ async fn the_rules_directory_removed_ends_the_daemon_with_a_failure() {
     assert!(
         shown.contains("the watch of the notification rules ended"),
         "{shown}"
+    );
+    let history = bus.dir.join("state/athanor/shelld/notifications.json");
+    let history = std::fs::read_to_string(history).expect("the history");
+    assert!(
+        history.contains("written while it ran") && history.contains("written at the stop"),
+        "{history}"
     );
 }
 /// allowed=false: `Notify` returns an id and the bar hears nothing of it (NC5).
