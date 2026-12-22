@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process};
 
 use athanor_shelld::sender::{BAR as BAR_SERVICE, SETTINGS as SETTINGS_SERVICE};
-use athanor_shelld::server::{self, Config};
+use athanor_shelld::server::{self, Config, Running};
 use zbus::connection::Builder;
 use zbus::Connection;
 use zbus::{Fd, OwnedObjectPath, Proxy, Variant};
@@ -103,7 +103,7 @@ impl Bus {
         .await
         .expect("daemon");
         Daemon {
-            _connection: running.connection,
+            running,
             _systemd: vec![systemd],
             _system_bus: None,
         }
@@ -129,12 +129,17 @@ impl Bus {
 
 /// A running daemon and the fakes it asks; dropped together.
 pub struct Daemon {
-    _connection: Connection,
+    running: Running,
     pub _systemd: Vec<Connection>,
     _system_bus: Option<Bus>,
 }
 
 impl Daemon {
+    /// What the daemon's `main` does as it stops.
+    pub fn save_history(&self) {
+        self.running.save_history();
+    }
+
     /// From now on the user's systemd places every pidfd in `unit`. An identity already proven
     /// for a sender's name stays as it was (NC4); an admission asks again at each call. The unit
     /// runs Settings' executable when it is Settings', else the bar's.

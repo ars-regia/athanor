@@ -14,6 +14,8 @@ pub mod dnd;
 mod fd;
 /// The hints of `Notify` the daemon reads, decoded without storing the rest.
 pub mod hints;
+/// The notification history, on disk (NC3), with no D-Bus and no clock.
+pub mod history;
 /// `app_icon` and `image-path`: an icon name or a local file, never a remote URL.
 pub mod icon;
 /// Who sent a notification: the unit systemd names for the sender (NC4).

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -23,6 +23,7 @@ use zbus::{Signature, Type};
 
 use crate::dnd::{self, Dnd, Reason as Why};
 use crate::hints::Hints;
+use crate::history::History;
 use crate::icon;
 use crate::identity::{Identity, Known};
 use crate::rules::{self, Changed, Group, Rules};
@@ -70,6 +71,10 @@ pub struct State {
     pub rules: Rules,
     /// The senders' identities answered so far (NC4).
     known: Known,
+    /// What outlives the daemon (NC3).
+    history: History,
+    /// Asks the history's writer ([`keep_history`]) for a write.
+    unsaved: Arc<tokio::sync::Notify>,
     /// The unique name of the bar's last admitted call, which its signals are unicast to (NC8).
     /// `None` — no bar has called yet, or it left the bus — means they go nowhere: a
     /// notification's content is never for a wider audience than that.
@@ -79,10 +84,13 @@ pub struct State {
 }
 
 impl State {
-    /// A state over `store`, `dnd` and `rules`, whose clock starts now, with no destination yet.
-    pub fn new(store: Store, dnd: Dnd, rules: Rules) -> State {
+    /// A state over `history`, `dnd` and `rules`, holding no notification, whose clock starts now,
+    /// with no destination yet. Ids continue above the history's.
+    pub fn new(history: History, dnd: Dnd, rules: Rules) -> State {
         State {
-            store,
+            store: Store::continuing(history.last_id()),
+            history,
+            unsaved: Arc::default(),
             dnd,
             wake: Arc::new(tokio::sync::Notify::new()),
             started: Instant::now(),
@@ -91,6 +99,13 @@ impl State {
             bar: None,
             settings: None,
         }
+    }
+
+    /// Drops from the history what the retention no longer keeps, and has the writer follow.
+    fn prune_history(&mut self) {
+        let retention = self.rules.global().retention;
+        self.history.prune(Timestamp::now(), retention);
+        self.unsaved.notify_one();
     }
 
     /// Where `client`'s signals go.
@@ -188,6 +203,7 @@ pub async fn rules_changed(state: &Shared, conn: &Connection, changed: &Changed)
         let groups = state.rules.reread(changed);
         if matches!(changed, Changed::Global | Changed::All) {
             state.dnd_changed();
+            state.prune_history();
         }
         groups
     };
@@ -202,6 +218,32 @@ pub fn evaluate_dnd(state: &Shared) -> (Timestamp, DndBody, Arc<tokio::sync::Not
     let mut state = lock(state);
     let next = state.evaluate_dnd();
     (next, state.dnd_body(), Arc::clone(&state.wake))
+}
+
+/// The longest the history's writer sleeps: an entry past its retention leaves the file within
+/// this, also while nothing is received.
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+
+/// Writes the history if a write is due, without what the retention no longer keeps, and returns
+/// how long until it is due again, with the handle that asks earlier.
+pub fn keep_history(state: &Shared) -> (Duration, Arc<tokio::sync::Notify>) {
+    let mut state = lock(state);
+    let retention = state.rules.global().retention;
+    state.history.prune(Timestamp::now(), retention);
+    let now = Instant::now();
+    if state.history.due(now).is_some_and(|due| due <= now) {
+        state.history.save(now);
+    }
+    let wait = state
+        .history
+        .due(now)
+        .map_or(PRUNE_EVERY, |due| due.saturating_duration_since(now));
+    (wait, Arc::clone(&state.unsaved))
+}
+
+/// Writes what the history's file still lacks, whenever the last write was: the daemon stops.
+pub fn save_history(state: &Shared) {
+    lock(state).history.save(Instant::now());
 }
 
 /// Tells the bar and Settings what do not disturb is now. The driver alone calls it, once per
@@ -307,7 +349,7 @@ pub fn content(
 
 /// A key returns to the application unchanged, so a bad one is refused, not cleaned: it must
 /// be 1 to [`ACTION_KEY_BYTES`] bytes with no character that `text::is_hidden` names.
-fn is_action_key(key: &str) -> bool {
+pub(crate) fn is_action_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= ACTION_KEY_BYTES && !key.chars().any(text::is_hidden)
 }
 
@@ -503,6 +545,15 @@ impl Notifications {
             content.bypass_dnd = decision.bypass_dnd;
             let now = state.now_ms();
             let outcome = state.store.notify(content, replaces_id, now);
+            let sender = header.sender().map_or("", |sender| sender.as_str());
+            state.history.add(
+                &outcome.notification,
+                &identity,
+                sender,
+                Timestamp::now(),
+                global.retention,
+            );
+            state.unsaved.notify_one();
             let wire = WireNotification::new(&outcome.notification, now, state.dnd.on());
             (outcome, wire)
         };
@@ -818,6 +869,7 @@ impl Private {
         let mut state = lock(&self.state);
         state.rules.set_setting(key, value).map_err(refused)?;
         state.dnd_changed();
+        state.prune_history();
         Ok(())
     }
 
@@ -963,7 +1015,11 @@ mod tests {
     fn a_sender_that_left_the_bus_is_forgotten() {
         let dir = std::env::temp_dir().join(format!("athanor-shelld-forget-{}", std::process::id()));
         let state: Shared = Arc::new(Mutex::new(State::new(
-            Store::default(),
+            History::load(
+                dir.join("state"),
+                Timestamp::now(),
+                rules::Retention::default(),
+            ),
             Dnd::load(dir.join("state"), Timestamp::now()),
             Rules::load(dir.join("config")),
         )));

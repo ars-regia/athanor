@@ -112,6 +112,8 @@ enum Kind {
     Clock(Time),
     /// A comma-separated, non-empty list of `mon` to `sun`; all seven by default.
     Days,
+    /// One of [`RETENTIONS`]; seven days by default.
+    Retention,
     /// Known, stored, and not applied yet (NC8: they apply with later steps of NC16); kept as
     /// written, with the default given here.
     Later(&'static str),
@@ -144,7 +146,7 @@ const GLOBAL_KEYS: [(&str, Kind); 12] = [
     ("dnd_days", Kind::Days),
     ("dnd_fullscreen", Kind::Bool(true)),
     ("dnd_screen_sharing", Kind::Bool(true)),
-    ("retention", Kind::Later("7")),
+    ("retention", Kind::Retention),
     ("sound", Kind::Later("true")),
     ("popup_corner", Kind::Later("bar")),
     ("private_popups", Kind::Later("false")),
@@ -210,6 +212,46 @@ fn bit(day: Weekday) -> u8 {
     }
 }
 
+/// The values of `retention`, each with the days it keeps; `cleared` keeps an entry until the
+/// user clears it.
+const RETENTIONS: [(&str, Option<i64>); 4] = [
+    ("1", Some(1)),
+    ("7", Some(7)),
+    ("30", Some(30)),
+    ("cleared", None),
+];
+
+/// How long the history keeps an entry (NC3): `None`, until it is cleared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retention(Option<i64>);
+
+impl Default for Retention {
+    fn default() -> Retention {
+        Retention(Some(7))
+    }
+}
+
+impl Retention {
+    /// A value of [`RETENTIONS`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Retention> {
+        let (_, days) = RETENTIONS.iter().find(|(name, _)| *name == value)?;
+        Some(Retention(*days))
+    }
+
+    /// The value as [`Retention::parse`] reads it.
+    fn text(self) -> String {
+        self.0
+            .map_or_else(|| "cleared".to_owned(), |days| days.to_string())
+    }
+
+    /// The age at which an entry leaves; `None` for never.
+    #[must_use]
+    pub fn milliseconds(self) -> Option<i64> {
+        self.0.map(|days| days.saturating_mul(24 * 3600 * 1000))
+    }
+}
+
 /// One parsed value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Value {
@@ -217,6 +259,7 @@ enum Value {
     Seconds(Option<u32>),
     Clock(Time),
     Days(Days),
+    Retention(Retention),
     Later,
 }
 
@@ -234,6 +277,7 @@ impl Kind {
             Kind::SecondsOrApp => seconds(value).map(|s| Value::Seconds(Some(s))),
             Kind::Clock(_) => clock(value).map(Value::Clock),
             Kind::Days => Days::parse(value).map(Value::Days),
+            Kind::Retention => Retention::parse(value).map(Value::Retention),
             Kind::Later(_) => Some(Value::Later),
         }
     }
@@ -246,6 +290,7 @@ impl Kind {
             Kind::SecondsOrApp => Value::Seconds(None),
             Kind::Clock(time) => Value::Clock(time),
             Kind::Days => Value::Days(Days::ALL),
+            Kind::Retention => Value::Retention(Retention::default()),
             Kind::Later(_) => Value::Later,
         }
     }
@@ -501,6 +546,8 @@ pub struct Global {
     pub fullscreen: bool,
     /// `dnd_screen_sharing`: whether screen sharing turns do not disturb on.
     pub screen_sharing: bool,
+    /// `retention`: how long the history keeps an entry.
+    pub retention: Retention,
 }
 
 impl Default for Global {
@@ -542,6 +589,10 @@ impl Global {
             },
             fullscreen: flag("dnd_fullscreen"),
             screen_sharing: flag("dnd_screen_sharing"),
+            retention: match values.get("retention") {
+                Some(Value::Retention(retention)) => *retention,
+                _ => Retention::default(),
+            },
         }
     }
 
@@ -565,6 +616,7 @@ impl Global {
             ("dnd_days", self.schedule.days.text()),
             ("dnd_fullscreen", self.fullscreen.to_string()),
             ("dnd_screen_sharing", self.screen_sharing.to_string()),
+            ("retention", self.retention.text()),
         ]
         .map(|(key, value)| (key.to_owned(), value))
         .into()
@@ -1175,8 +1227,12 @@ mod tests {
             Err(Refused::BadValue(_))
         ));
         assert!(matches!(
-            set_setting(&dir.0, "retention", "1"),
+            set_setting(&dir.0, "sound", "false"),
             Err(Refused::NotApplied(_))
+        ));
+        assert!(matches!(
+            set_setting(&dir.0, "retention", "2"),
+            Err(Refused::BadValue(_))
         ));
         assert!(matches!(
             set_setting(&dir.0, "dnd_days", ""),

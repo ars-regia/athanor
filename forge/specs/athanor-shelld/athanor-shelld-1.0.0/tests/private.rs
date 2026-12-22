@@ -276,6 +276,7 @@ async fn settings_reads_and_writes_the_keys_the_daemon_applies() {
         ("dnd_days", "mon,tue,wed,thu,fri,sat,sun"),
         ("dnd_fullscreen", "true"),
         ("dnd_screen_sharing", "true"),
+        ("retention", "7"),
     ];
     let read = || async {
         settings
@@ -293,6 +294,7 @@ async fn settings_reads_and_writes_the_keys_the_daemon_applies() {
         ("nonsense", "1", INVALID),
         ("timeout_low", "0", INVALID),
         ("timeout_low", "121", INVALID),
+        ("retention", "2", INVALID),
         ("dnd_days", "", INVALID),
         ("dnd_from", "25:00", INVALID),
         // The window's end, in effect by default: NC6's "never equal".

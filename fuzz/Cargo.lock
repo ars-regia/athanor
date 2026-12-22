@@ -422,6 +422,7 @@ dependencies = [
  "jiff",
  "nix 0.32.0",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "zbus 6.2.1",

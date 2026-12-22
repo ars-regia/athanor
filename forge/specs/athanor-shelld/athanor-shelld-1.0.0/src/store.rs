@@ -109,7 +109,8 @@ pub struct Outcome {
     pub evicted: Vec<u32>,
 }
 
-/// The notifications held, in memory only; the first id given is 1.
+/// The notifications held, in memory only; the first id given is 1, or the one after the
+/// history's ([`Store::continuing`]).
 #[derive(Debug, Default)]
 pub struct Store {
     /// Oldest first; a replaced notification moves to the back.
@@ -119,6 +120,14 @@ pub struct Store {
 }
 
 impl Store {
+    /// An empty store whose first id follows `last_id`, the highest the history kept (NC3).
+    #[must_use]
+    pub fn continuing(last_id: u32) -> Store {
+        Store {
+            last_id,
+            ..Store::default()
+        }
+    }
 
     /// A replaced notification keeps its id, arrives again (its popup restarts) and becomes
     /// the newest. An unknown `replaces_id` gets a new id, as the specification says. When the

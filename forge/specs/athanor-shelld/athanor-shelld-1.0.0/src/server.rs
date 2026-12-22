@@ -18,10 +18,10 @@ use zbus::Connection;
 
 use crate::clock::{self, Alarm, Wake};
 use crate::dnd::Dnd;
+use crate::history::History;
 use crate::notifications::{self, DndBody, Notifications, Private, Shared, State};
 use crate::rules::{Rules, Watch};
 use crate::sender::BarUnit;
-use crate::store::Store;
 use crate::watcher::{self, Watcher};
 
 /// The well-known name of the notifications server, which the private interface shares.
@@ -56,17 +56,26 @@ pub struct Running {
     /// failure, for systemd to start it again: the rules' directory was removed or moved away,
     /// or its watch failed ([`Watch::changed`]).
     pub stop: tokio::sync::oneshot::Receiver<String>,
+    /// What the objects share.
+    state: Shared,
+}
+
+impl Running {
+    /// Writes what the history's file still lacks: the daemon is about to end (NC3).
+    pub fn save_history(&self) {
+        notifications::save_history(&self.state);
+    }
 }
 
 /// `query` builds the second connection, the one the watcher asks the bus through (issue #1035).
 ///
-/// Reads the do-not-disturb state and the rules, evaluates do not disturb, builds the query
-/// connection and the bar's admission, then builds the serving connection from `builder` with
+/// Reads the do-not-disturb state, the rules and the history, evaluates do not disturb, builds the
+/// query connection and the bar's admission, then builds the serving connection from `builder` with
 /// the three objects, subscribes to name owner changes ([`watcher::follow_owners`]), which also
 /// forget a sender's identity, watches the rules' directory ([`Watch`]), starts the
-/// do-not-disturb driver ([`drive_dnd`]), and requests [`NOTIFICATIONS_NAME`] and
-/// [`WATCHER_NAME`] without queueing; a refused name aborts those tasks, so the connection
-/// closes and releases a name already taken. A watch that cannot be set up is logged: the rules
+/// do-not-disturb driver ([`drive_dnd`]), requests [`NOTIFICATIONS_NAME`] and [`WATCHER_NAME`]
+/// without queueing, and starts the history's writer ([`write_history`]); a refused name aborts
+/// those tasks, so the connection closes and releases a name already taken. A watch that cannot be set up is logged: the rules
 /// then apply as read at start. A watch that ends later is [`Running::stop`].
 ///
 /// # Errors
@@ -78,9 +87,14 @@ pub async fn start(
     query: Builder<'_>,
     config: Config,
 ) -> zbus::Result<Running> {
-    let dnd = Dnd::load(config.state_dir, jiff::Timestamp::now());
+    let dnd = Dnd::load(config.state_dir.clone(), jiff::Timestamp::now());
     let rules = Rules::load(config.config_dir.clone());
-    let state = Arc::new(Mutex::new(State::new(Store::default(), dnd, rules)));
+    let history = History::load(
+        config.state_dir.clone(),
+        jiff::Timestamp::now(),
+        rules.global().retention,
+    );
+    let state = Arc::new(Mutex::new(State::new(history, dnd, rules)));
     // In effect before the first call, not when the driver first runs.
     let (_, dnd, _) = notifications::evaluate_dnd(&state);
     let alarm = Alarm::new().map_err(|err| {
@@ -120,7 +134,7 @@ pub async fn start(
         dnd,
     );
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let watch = watch_rules(&config.config_dir, state, conn.clone(), stop);
+    let watch = watch_rules(&config.config_dir, Arc::clone(&state), conn.clone(), stop);
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
         if let Err(err) = conn
             .request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
@@ -136,10 +150,27 @@ pub async fn start(
             return Err(err);
         }
     }
+    // Only the daemon that owns the names writes: one refused them would replace the owner's file.
+    write_history(Arc::clone(&state));
     Ok(Running {
         connection: conn,
         stop: stopped,
+        state,
     })
+}
+
+/// Writes the history's file as [`notifications::keep_history`] says, at each change and as entries
+/// grow old, for as long as the daemon runs.
+fn write_history(state: Shared) {
+    tokio::spawn(async move {
+        loop {
+            let (wait, wake) = notifications::keep_history(&state);
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = wake.notified() => {}
+            }
+        }
+    });
 }
 
 /// Reads a rule file again once it changes on disk (NC5), for as long as the daemon runs; `None`,
