@@ -209,6 +209,10 @@ fn main() -> ExitCode {
         Err(err) => tracing::error!(error = %err, "cannot start the runtime of the models"),
     }
     i18n::init();
+    // The calendar of Date and Time names its months and days in the person's time locale.
+    if let Err(err) = athanor_i18n::use_time_locale() {
+        tracing::warn!(error = %err, "cannot load the time locale; dates are in the C locale");
+    }
     let registry = Registry::new();
     let state_dir = dirs.unit_runtime.clone();
     // A run that ended with its window open reopens it (SE5).

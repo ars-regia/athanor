@@ -349,7 +349,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr "language;region;locale;formats;translation;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
-#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
+#: src/pages/datetime.rs:382 src/pages/datetime.rs:393
 msgid "Date and Time"
 msgstr "Date and Time"
 
@@ -859,44 +859,97 @@ msgstr "Stronger colours and outlines"
 msgid "Accent colour"
 msgstr "Accent colour"
 
-#: src/pages/datetime.rs:231
+#: src/pages/datetime.rs:112
+msgid "Previous month"
+msgstr "Previous month"
+
+#: src/pages/datetime.rs:113
+msgid "Next month"
+msgstr "Next month"
+
+#: src/pages/datetime.rs:114
+msgid "Previous year"
+msgstr "Previous year"
+
+#: src/pages/datetime.rs:115
+msgid "Next year"
+msgstr "Next year"
+
+#: src/pages/datetime.rs:287 src/pages/datetime.rs:289
+msgid "Time"
+msgstr "Time"
+
+#: src/pages/datetime.rs:290
+msgid "Hours"
+msgstr "Hours"
+
+#: src/pages/datetime.rs:291
+msgid "Minutes"
+msgstr "Minutes"
+
+#: src/pages/datetime.rs:292
+msgid "AM"
+msgstr "AM"
+
+#: src/pages/datetime.rs:293
+msgid "PM"
+msgstr "PM"
+
+#: src/pages/datetime.rs:298 src/pages/datetime.rs:398
+#: src/pages/datetime.rs:411 src/pages/region.rs:528
+msgid "Asks for an administrator's password"
+msgstr "Asks for an administrator's password"
+
+#: src/pages/datetime.rs:300
+msgid "Turn off the automatic time to set them by hand"
+msgstr "Turn off the automatic time to set them by hand"
+
+#: src/pages/datetime.rs:303
+msgid "Set the date and the time"
+msgstr "Set the date and the time"
+
+#: src/pages/datetime.rs:304
+msgid "Set"
+msgstr "Set"
+
+#: src/pages/datetime.rs:333
+msgid "This date and time do not exist"
+msgstr "This date and time do not exist"
+
+#: src/pages/datetime.rs:388
 #, rust-format
 msgid "The time settings cannot be read: {}"
 msgstr "The time settings cannot be read: {}"
 
-#: src/pages/datetime.rs:240
+#: src/pages/datetime.rs:397
 msgid "Set the time automatically"
 msgstr "Set the time automatically"
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:528
-msgid "Asks for an administrator's password"
-msgstr "Asks for an administrator's password"
-
-#: src/pages/datetime.rs:250
+#: src/pages/datetime.rs:410
 msgid "Time zone"
 msgstr "Time zone"
 
-#: src/pages/datetime.rs:257
+#: src/pages/datetime.rs:417
 msgid "Clock"
 msgstr "Clock"
 
-#: src/pages/datetime.rs:261
+#: src/pages/datetime.rs:421
 msgid "24-hour"
 msgstr "24-hour"
 
-#: src/pages/datetime.rs:262
+#: src/pages/datetime.rs:422
 msgid "12-hour"
 msgstr "12-hour"
 
-#: src/pages/datetime.rs:265
+#: src/pages/datetime.rs:425
 msgid "Clock format"
 msgstr "Clock format"
 
-#: src/pages/datetime.rs:283
+#: src/pages/datetime.rs:443
 msgid "Week numbers"
 msgstr "Week numbers"
 
-#: src/pages/datetime.rs:284
+#: src/pages/datetime.rs:444
 msgid "Show the number of the week in the calendar"
 msgstr "Show the number of the week in the calendar"
 

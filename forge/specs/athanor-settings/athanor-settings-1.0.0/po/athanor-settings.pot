@@ -358,7 +358,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr ""
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
-#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
+#: src/pages/datetime.rs:382 src/pages/datetime.rs:393
 msgid "Date and Time"
 msgstr ""
 
@@ -868,44 +868,97 @@ msgstr ""
 msgid "Accent colour"
 msgstr ""
 
-#: src/pages/datetime.rs:231
+#: src/pages/datetime.rs:112
+msgid "Previous month"
+msgstr ""
+
+#: src/pages/datetime.rs:113
+msgid "Next month"
+msgstr ""
+
+#: src/pages/datetime.rs:114
+msgid "Previous year"
+msgstr ""
+
+#: src/pages/datetime.rs:115
+msgid "Next year"
+msgstr ""
+
+#: src/pages/datetime.rs:287 src/pages/datetime.rs:289
+msgid "Time"
+msgstr ""
+
+#: src/pages/datetime.rs:290
+msgid "Hours"
+msgstr ""
+
+#: src/pages/datetime.rs:291
+msgid "Minutes"
+msgstr ""
+
+#: src/pages/datetime.rs:292
+msgid "AM"
+msgstr ""
+
+#: src/pages/datetime.rs:293
+msgid "PM"
+msgstr ""
+
+#: src/pages/datetime.rs:298 src/pages/datetime.rs:398
+#: src/pages/datetime.rs:411 src/pages/region.rs:528
+msgid "Asks for an administrator's password"
+msgstr ""
+
+#: src/pages/datetime.rs:300
+msgid "Turn off the automatic time to set them by hand"
+msgstr ""
+
+#: src/pages/datetime.rs:303
+msgid "Set the date and the time"
+msgstr ""
+
+#: src/pages/datetime.rs:304
+msgid "Set"
+msgstr ""
+
+#: src/pages/datetime.rs:333
+msgid "This date and time do not exist"
+msgstr ""
+
+#: src/pages/datetime.rs:388
 #, rust-format
 msgid "The time settings cannot be read: {}"
 msgstr ""
 
-#: src/pages/datetime.rs:240
+#: src/pages/datetime.rs:397
 msgid "Set the time automatically"
 msgstr ""
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:528
-msgid "Asks for an administrator's password"
-msgstr ""
-
-#: src/pages/datetime.rs:250
+#: src/pages/datetime.rs:410
 msgid "Time zone"
 msgstr ""
 
-#: src/pages/datetime.rs:257
+#: src/pages/datetime.rs:417
 msgid "Clock"
 msgstr ""
 
-#: src/pages/datetime.rs:261
+#: src/pages/datetime.rs:421
 msgid "24-hour"
 msgstr ""
 
-#: src/pages/datetime.rs:262
+#: src/pages/datetime.rs:422
 msgid "12-hour"
 msgstr ""
 
-#: src/pages/datetime.rs:265
+#: src/pages/datetime.rs:425
 msgid "Clock format"
 msgstr ""
 
-#: src/pages/datetime.rs:283
+#: src/pages/datetime.rs:443
 msgid "Week numbers"
 msgstr ""
 
-#: src/pages/datetime.rs:284
+#: src/pages/datetime.rs:444
 msgid "Show the number of the week in the calendar"
 msgstr ""
 
