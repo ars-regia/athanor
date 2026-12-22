@@ -42,7 +42,7 @@ use crate::ui::modules::{self, Around, Cx, Reply, Wake, Wakeup, ICON};
 
 /// The program's name: of its failed-start notifications, as the GTK bar's (`Host::APP`).
 const APP: &str = "athanor-bar";
-/// The layer shell namespace cosmic-comp and the rig know the bar by.
+/// The layer shell namespace the compositor and the rig know the bar by.
 const NAMESPACE: &str = "athanor-bar";
 /// Editors write a file in several steps: the bar acts this long after the last event.
 const DEBOUNCE: Duration = Duration::from_millis(250);

@@ -137,7 +137,7 @@ impl<K: Copy + Eq> Card<K> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     Alt,
-    /// Super, when it alone is held: Super+Tab under cosmic-comp.
+    /// Super, when it alone is held: Super+Tab.
     Super,
 }
 

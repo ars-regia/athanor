@@ -39,7 +39,6 @@
     "keylime",
     "recovery",
     "kernel-forge",
-    "cosmic-comp",
     "greenboot-rs",
     "polkit",
     "unlockd",
@@ -65,7 +64,6 @@
     "dart-sass",
     "keylime",
     "kernel-forge",
-    "cosmic-comp",
     "greenboot-rs"
   ],
   "custom_tier3": [
@@ -150,7 +148,6 @@
     "pop-launcher",
     "cosmic-settings",
     "cosmic-randr",
-    "cosmic-greeter",
     "cosmic-icon-theme",
     "adw-gtk3-theme",
     "fontawesome-fonts-all",

@@ -318,10 +318,10 @@ class Start(unittest.TestCase):
             def run(self, cmd):
                 if cmd.startswith("getconf"):
                     return b"100"
-                if cmd.startswith("pgrep"):
-                    return b"42"
+                if cmd.startswith("systemctl"):
+                    return b"42\n"
                 if cmd.startswith("cat /proc"):
-                    return b"42 (cosmic-comp) " + b" ".join([b"0"] * 19) + b" 500"
+                    return b"42 (athanor-sulphur) " + b" ".join([b"0"] * 19) + b" 500"
                 if cmd.startswith("python3"):
                     return b"9000000000 4000000000"
                 return b""

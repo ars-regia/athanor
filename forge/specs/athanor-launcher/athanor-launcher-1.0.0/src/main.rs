@@ -83,7 +83,7 @@ fn main() -> glib::ExitCode {
     }
     // Super is ours only where the user left it to the system, and only at the first start
     // with a state directory (doc_launcher.md, LA8 and §6): the marker sits beside the usage.
-    // It runs before the ruleset, which then leaves cosmic-comp's shortcuts read-only.
+    // It runs before the ruleset, which then leaves COSMIC's shortcuts read-only.
     let bound = match (given_up, loader::state_home()) {
         (false, Some(state)) => {
             shortcuts::set_system_action_once("Launcher", bus::SHOW_COMMAND, &state.join("athanor/search/super-bound"))

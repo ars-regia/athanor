@@ -25,11 +25,10 @@ ARG TIER2_DIGEST
 ARG TIER3_DIGEST
 # Packages Athanor builds and serves from tier 2 that Fedora also ships. Every dnf
 # transaction after tier 2 hides Fedora's builds with these options, so no later
-# install, --allowerasing or newer Fedora release can replace Athanor's: Fedora's
-# cosmic-comp 1.9.0 did, through the tier 3 transaction, on 2026-10-08. The installed
-# packages still satisfy what other packages require; the release assertions in the
-# system stage stay as the check.
-ARG ATHANOR_OWNED_EXCLUDES="--exclude=cosmic-comp --exclude=greenboot --exclude=greenboot-default-health-checks"
+# install, --allowerasing or newer Fedora release can replace Athanor's: one did, through
+# the tier 3 transaction, on 2026-10-08. The installed packages still satisfy what other
+# packages require; the release assertions in the system stage stay as the check.
+ARG ATHANOR_OWNED_EXCLUDES="--exclude=greenboot --exclude=greenboot-default-health-checks"
 # Two builds of the same tree must write the same layers, or an upgrade downloads them again
 # (doc_update_delivery.md, UD34; #146). SOURCE_DATE_EPOCH is the time the stages that install
 # packages give rpm's install times, the last-change field sysusers and useradd write to
@@ -324,8 +323,6 @@ RUN for pkg in cosmic-panel cosmic-applets cosmic-notifications athanor-layout-t
         test -L "/etc/systemd/user/athanor-session.target.wants/$unit.service" \
             || { echo "$unit.service is not enabled for every user" >&2; exit 1; }; \
     done && \
-    case $(rpm -q --qf '%{RELEASE}' cosmic-comp) in *.athanor*) ;; \
-        *) echo "cosmic-comp is not Athanor's build: $(rpm -q cosmic-comp)" >&2; exit 1;; esac && \
     for name in org.freedesktop.Notifications org.kde.StatusNotifierWatcher; do \
         owners=$(for dir in /usr/share/athanor/cosmic-defaults/dbus-1/services /usr/local/share/dbus-1/services /usr/share/dbus-1/services; do \
             if [ -d "$dir" ]; then find -H "$dir" -maxdepth 1 -xtype f -name '*.service' \

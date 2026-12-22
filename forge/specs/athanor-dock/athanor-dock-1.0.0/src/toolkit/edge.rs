@@ -20,15 +20,15 @@ pub fn strip(anchor: Anchor, size: (f32, f32)) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// The layer shell namespace cosmic-comp and the rig know the dock by.
+/// The layer shell namespace the compositor and the rig know the dock by.
 pub const NAMESPACE: &str = "athanor-dock";
 
 /// The layer surface of `placement`, `depth` logical pixels deep across its edge, which
 /// reserves its depth unless it `hides` by intellihide, and takes no input while it is not
 /// `shown`, until the fade gives it its [`strip`]: `set_layer` commits, so a hidden dock rebuilt
 /// never takes the pointer for a frame.
-/// An output without a dock keeps an empty surface that takes no input: cosmic-comp closes the
-/// connection of a client that unmaps a layer surface and maps it again (`ui/surface.rs`).
+/// An output without a dock keeps an empty surface that takes no input, so the
+/// surface is never unmapped and mapped again (`ui/surface.rs`).
 pub fn layer(placement: Option<Placement>, depth: i32, hides: bool, shown: bool) -> LayerOptions {
     let mut options = LayerOptions::new(Layer::Top);
     options.namespace = NAMESPACE.to_owned();
