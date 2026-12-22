@@ -21,8 +21,8 @@ Provides:       athanor-sulphur(greeter-mode)
 BuildRequires:  rust cargo gcc pkgconf-pkg-config systemd-devel libxkbcommon-devel mesa-libgbm-devel pixman-devel libseat-devel libinput-devel
 # The renderer loads libEGL at run time; the session script calls systemctl, loginctl,
 # busctl and gsettings, starts athanor-session.target (athanor-system-services), and sources
-# the reader of the import list and the user's language, region and cursor, reads that list
-# and runs the USBGuard hook (athanor-system-config).
+# the reader of the import list and the user's language, region and cursor, and reads that
+# list (athanor-system-config).
 Requires:       systemd glib2 mesa-libEGL mesa-dri-drivers athanor-system-services
 # 74 ships the reader of the import list and the user's environment it sources.
 Requires:       athanor-system-config >= 1.0.0-74
