@@ -6,9 +6,8 @@ Summary:        The Athanor on-screen display
 License:        GPL-3.0-or-later
 
 BuildRequires:  rust cargo gcc pkgconf-pkg-config glib2-devel fontconfig-devel libxkbcommon-devel pulseaudio-libs-devel gettext
-# Inter, the interface font, and the symbolic icons the overlay draws; gdbus, which cosmic-comp's
-# rebound system actions run (doc_osd.md OD3).
-Requires:       athanor-calmo adwaita-icon-theme glib2
+# Inter, the interface font, and the symbolic icons the overlay draws.
+Requires:       athanor-calmo adwaita-icon-theme
 # It takes the indicators, the end-of-session dialogs and the client name of cosmic-osd, which
 # leaves the image in the same change (doc_osd.md OD15, OD17 step 5).
 Obsoletes:      cosmic-osd < 1:0
@@ -23,8 +22,7 @@ a backlight change or a radio block the hardware made and each change of the key
 or of the compositor's touchpad switch. It asks before a log out, a restart or a shut down,
 with a 60 second countdown and the inhibitors that would be interrupted, holds logind's
 power-key inhibitor so the power key asks too, and numbers the outputs when asked or when the
-enabled outputs change. In cosmic-comp's session it rebinds that compositor's system actions to
-its methods once per user. It is confined with Landlock at start. Its user preset starts it
+enabled outputs change. It is confined with Landlock at start. Its user preset starts it
 with the session, and the bus starts it on a key while it is down. /usr/bin/cosmic-osd is a
 link to it: started under that name it is a one-shot client that numbers the outputs or
 dismisses the numbers.
