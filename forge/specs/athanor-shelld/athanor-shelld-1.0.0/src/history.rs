@@ -155,6 +155,7 @@ impl History {
     #[must_use]
     pub fn load(dir: PathBuf, now: Timestamp, retention: Retention) -> History {
         let entries = read(&dir.join(FILE)).unwrap_or_else(|err| {
+            // nosemgrep: state-write-outside-atomic (moves aside a file that cannot be read; no state is written)
             match std::fs::rename(dir.join(FILE), dir.join(CORRUPT)) {
                 Ok(()) => {
                     tracing::warn!(dir = %dir.display(), error = %err, "the notification history cannot be read: moved to {CORRUPT}, and it starts empty");
