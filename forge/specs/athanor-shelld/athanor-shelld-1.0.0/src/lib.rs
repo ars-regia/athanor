@@ -1,5 +1,5 @@
 //! athanor-shelld (doc_bar.md BR1): the session's notifications server and StatusNotifier
-//! watcher, and the private interface the bar reads them through. Every module but the
+//! watcher, and the private interface the bar and Settings reach them through. Every module but the
 //! D-Bus layer is plain Rust, tested without a bus. The bar does not link this crate: it
 //! decodes [`wire::WireNotification`] as a plain tuple of its own, and a test on each side
 //! pins the field order. `athanor-fuzz-entries` links it for the decoders of `Notify`'s
@@ -20,13 +20,13 @@ pub mod icon;
 pub mod identity;
 /// The `image-data` hint: validated against its length, then scaled down.
 pub mod image;
-/// `org.freedesktop.Notifications` and the bar's `os.athanor.Notifications1`.
+/// `org.freedesktop.Notifications` and the private `os.athanor.Notifications1`.
 pub mod notifications;
 /// The rules and settings of notifications, their files and the decision they make (NC5).
 pub mod rules;
 /// LN9's seed of the preference store's `keyboard.toml` from systemd-localed.
 pub mod seed;
-/// The admission of callers of `os.athanor.Notifications1`: the bar's unit only.
+/// The admission of callers of `os.athanor.Notifications1`: the bar's unit and Settings'.
 pub mod sender;
 /// Builds the connections, serves the objects and requests the names.
 pub mod server;

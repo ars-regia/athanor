@@ -18,7 +18,7 @@ use zbus::Connection;
 
 use crate::clock::{self, Alarm, Wake};
 use crate::dnd::Dnd;
-use crate::notifications::{self, Notifications, Private, Shared, State};
+use crate::notifications::{self, DndBody, Notifications, Private, Shared, State};
 use crate::rules::{Rules, Watch};
 use crate::sender::BarUnit;
 use crate::store::Store;
@@ -82,13 +82,12 @@ pub async fn start(
     let rules = Rules::load(config.config_dir.clone());
     let state = Arc::new(Mutex::new(State::new(Store::default(), dnd, rules)));
     // In effect before the first call, not when the driver first runs.
-    notifications::evaluate_dnd(&state);
+    let (_, dnd, _) = notifications::evaluate_dnd(&state);
     let alarm = Alarm::new().map_err(|err| {
         zbus::Error::Failure(format!("cannot create the do-not-disturb alarm: {err}"))
     })?;
     let query = query.build().await?;
-    let driver = drive_dnd(alarm, config.system_address.clone(), Arc::clone(&state));
-    let bar = Arc::new(BarUnit::new(&query, config.system_address).await?);
+    let bar = Arc::new(BarUnit::new(&query, config.system_address.clone()).await?);
     let conn = builder
         .serve_at(
             NOTIFICATIONS_PATH,
@@ -112,14 +111,22 @@ pub async fn start(
         notifications::forget_sender(&senders, name);
     })
     .await?;
+    // The driver and the watch emit signals, so they start once there is a connection to emit on.
+    let driver = drive_dnd(
+        alarm,
+        config.system_address,
+        Arc::clone(&state),
+        conn.clone(),
+        dnd,
+    );
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let watch = watch_rules(&config.config_dir, state, stop);
+    let watch = watch_rules(&config.config_dir, state, conn.clone(), stop);
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
         if let Err(err) = conn
             .request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
             .await
         {
-            // The task holds a clone of the connection: abort it, so the connection closes
+            // Each task holds a clone of the connection: abort them, so the connection closes
             // and the bus releases any name already taken (#1727).
             follower.abort();
             driver.abort();
@@ -142,6 +149,7 @@ pub async fn start(
 fn watch_rules(
     dir: &std::path::Path,
     state: Shared,
+    conn: Connection,
     stop: tokio::sync::oneshot::Sender<String>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let mut watch = match Watch::new(dir) {
@@ -156,7 +164,7 @@ fn watch_rules(
             match watch.changed().await {
                 Ok(changes) => {
                     for changed in &changes {
-                        notifications::rules_changed(&state, changed);
+                        notifications::rules_changed(&state, &conn, changed).await;
                     }
                 }
                 Err(err) => {
@@ -172,18 +180,22 @@ fn watch_rules(
 }
 
 /// Evaluates do not disturb at once, then again at each time it names, when the wall clock is
-/// set, when it is asked to ([`State`]'s `wake`, by `SetDoNotDisturb` and a change of the global
-/// settings), on resume and on a new time zone ([`hear_system`]); for as long as the daemon
-/// runs.
+/// set, when it is asked to ([`State`]'s `wake`, by a call that changes it, a change of the global
+/// settings and the bar leaving the bus), on resume and on a new time zone ([`hear_system`]); for
+/// as long as the daemon runs. Each evaluation that gives another state than `published`, the one
+/// the clients have, is sent to them on `conn` (NC8's `DoNotDisturbChanged`): here alone, so once
+/// per change.
 /// An alarm that cannot be armed is logged and the driver waits for the next request; one that
 /// cannot be read is logged and not used again.
 fn drive_dnd(
     alarm: Alarm,
     system_address: Option<String>,
     state: Shared,
+    conn: Connection,
+    mut published: DndBody,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let (_, wake) = notifications::evaluate_dnd(&state);
+        let (_, _, wake) = notifications::evaluate_dnd(&state);
         // Its own task, so that a system bus that never answers cannot keep the alarm unarmed.
         let _heard = AbortOnDrop(tokio::spawn(hear_system(
             system_address,
@@ -192,7 +204,11 @@ fn drive_dnd(
         // An alarm that cannot be read is dropped for good, so that a broken one never spins.
         let mut alarm = Some(alarm);
         loop {
-            let (next, _) = notifications::evaluate_dnd(&state);
+            let (next, dnd, _) = notifications::evaluate_dnd(&state);
+            if dnd != published {
+                notifications::emit_dnd_changed(&conn, &state, &dnd).await;
+                published = dnd;
+            }
             let armed = alarm.as_ref().is_some_and(|alarm| match alarm.arm(next) {
                 Ok(()) => true,
                 Err(err) => {

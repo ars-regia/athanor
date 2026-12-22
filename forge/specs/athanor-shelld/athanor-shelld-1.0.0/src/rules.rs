@@ -78,6 +78,16 @@ impl Group {
         }
     }
 
+    /// The name [`Group::parse`] reads back.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Group::App(id) => id.as_str(),
+            Group::Other => ":other",
+            Group::System => ":system",
+        }
+    }
+
     /// The group's file beneath `dir`.
     #[must_use]
     pub fn path(&self, dir: &Path) -> PathBuf {
@@ -163,6 +173,16 @@ impl Days {
             days |= bit(day);
         }
         (days != 0).then_some(Days(days))
+    }
+
+    /// The days as [`Days::parse`] reads them, from Monday.
+    fn text(self) -> String {
+        let names: Vec<&str> = DAY_NAMES
+            .iter()
+            .filter(|(_, day)| self.has(*day))
+            .map(|(name, _)| *name)
+            .collect();
+        names.join(",")
     }
 }
 
@@ -435,6 +455,24 @@ impl Rule {
             },
         }
     }
+
+    /// Every key the daemon applies for `group`, with its effective value as the file holds it
+    /// (NC8's `Rules`). `bypass_dnd` is absent for "Other applications", where it never applies.
+    #[must_use]
+    pub fn entries(&self, group: &Group) -> HashMap<String, String> {
+        let timeout = self
+            .timeout_s
+            .map_or_else(|| "app".to_owned(), |s| s.to_string());
+        let mut entries = HashMap::from([
+            ("allowed".to_owned(), self.allowed.to_string()),
+            ("popups".to_owned(), self.popups.to_string()),
+            ("timeout".to_owned(), timeout),
+        ]);
+        if *group != Group::Other {
+            entries.insert("bypass_dnd".to_owned(), self.bypass_dnd.to_string());
+        }
+        entries
+    }
 }
 
 /// The do-not-disturb schedule of NC6.
@@ -506,6 +544,31 @@ impl Global {
             screen_sharing: flag("dnd_screen_sharing"),
         }
     }
+
+    /// Reads `notifications.conf` beneath `dir`.
+    fn read(dir: &Path) -> Global {
+        let path = dir.join(GLOBAL);
+        Global::from_lines(&read_lines(&path), &path)
+    }
+
+    /// Every key the daemon applies, with its effective value as the file holds it (NC8's
+    /// `Settings`).
+    #[must_use]
+    pub fn entries(&self) -> HashMap<String, String> {
+        let time = |time: Time| format!("{:02}:{:02}", time.hour(), time.minute());
+        [
+            ("timeout_low", self.timeout_low_s.to_string()),
+            ("timeout_normal", self.timeout_normal_s.to_string()),
+            ("dnd_schedule", self.schedule.on.to_string()),
+            ("dnd_from", time(self.schedule.from)),
+            ("dnd_to", time(self.schedule.to)),
+            ("dnd_days", self.schedule.days.text()),
+            ("dnd_fullscreen", self.fullscreen.to_string()),
+            ("dnd_screen_sharing", self.screen_sharing.to_string()),
+        ]
+        .map(|(key, value)| (key.to_owned(), value))
+        .into()
+    }
 }
 
 /// What the daemon decides for one notification from its sender's rule (NC15's decision table).
@@ -556,7 +619,7 @@ pub fn decide(
 }
 
 /// The rules in memory: `notifications.conf` read at once, a rule file read when first needed,
-/// and each read again after [`Rules::forget`].
+/// and each read again by [`Rules::reread`].
 #[derive(Debug)]
 pub struct Rules {
     /// The configuration directory.
@@ -571,11 +634,9 @@ impl Rules {
     /// Reads `notifications.conf` beneath `dir`.
     #[must_use]
     pub fn load(dir: PathBuf) -> Rules {
-        let path = dir.join(GLOBAL);
-        let global = Global::from_lines(&read_lines(&path), &path);
         Rules {
+            global: Global::read(&dir),
             dir,
-            global,
             groups: HashMap::new(),
         }
     }
@@ -597,15 +658,51 @@ impl Rules {
         rule
     }
 
-    /// Reads what `changed` names again: the global settings now, a rule file when next needed.
-    pub fn forget(&mut self, changed: &Changed) {
-        match changed {
-            Changed::Global => *self = Rules::load(self.dir.clone()),
-            Changed::Group(group) => {
-                self.groups.remove(group);
+    /// Reads what `changed` names again and returns the groups whose rule is not the one in
+    /// memory before, a group not read before included: so the daemon's own write, already in
+    /// memory ([`Rules::set_rule`]), names none when its file event comes.
+    pub fn reread(&mut self, changed: &Changed) -> Vec<Group> {
+        let groups = match changed {
+            Changed::Global => {
+                self.global = Global::read(&self.dir);
+                return Vec::new();
             }
-            Changed::All => *self = Rules::load(self.dir.clone()),
-        }
+            Changed::Group(group) => vec![group.clone()],
+            Changed::All => {
+                self.global = Global::read(&self.dir);
+                self.groups.keys().cloned().collect()
+            }
+        };
+        groups
+            .into_iter()
+            .filter(|group| {
+                let before = self.groups.remove(group);
+                before != Some(self.rule(group))
+            })
+            .collect()
+    }
+
+    /// [`set_rule`] in this directory; the rule in memory is then the file's.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`]; nothing is written and nothing changes in memory then.
+    pub fn set_rule(&mut self, group: &Group, key: &str, value: &str) -> Result<(), Refused> {
+        set_rule(&self.dir, group, key, value)?;
+        self.groups.remove(group);
+        self.rule(group);
+        Ok(())
+    }
+
+    /// [`set_setting`] in this directory; the settings in memory are then the file's.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`]; nothing is written and nothing changes in memory then.
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<(), Refused> {
+        set_setting(&self.dir, key, value)?;
+        self.global = Global::read(&self.dir);
+        Ok(())
     }
 }
 
@@ -638,12 +735,26 @@ pub fn set_rule(dir: &Path, group: &Group, key: &str, value: &str) -> Result<(),
     write(&group.path(dir), &RULE_KEYS, key, value, true)
 }
 
-/// Sets `key` to `value` in `notifications.conf` beneath `dir`, validated as the file is read.
+/// Sets `key` to `value` in `notifications.conf` beneath `dir`, validated as the file is read: a
+/// `dnd_from` or `dnd_to` equal to the other in effect is a bad value (NC6), since the file would
+/// then be read with both at their defaults.
 ///
 /// # Errors
 ///
 /// [`Refused`]; nothing is written then.
 pub fn set_setting(dir: &Path, key: &str, value: &str) -> Result<(), Refused> {
+    let other = |schedule: Schedule| match key {
+        "dnd_from" => Some(schedule.to),
+        "dnd_to" => Some(schedule.from),
+        _ => None,
+    };
+    if let Some(time) = clock(value) {
+        if other(Global::read(dir).schedule) == Some(time) {
+            return Err(Refused::BadValue(format!(
+                "{value:?} for {key}: the window would start when it ends"
+            )));
+        }
+    }
     write(&dir.join(GLOBAL), &GLOBAL_KEYS, key, value, false)
 }
 
