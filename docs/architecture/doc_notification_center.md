@@ -58,6 +58,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-09.** Revision 1 was
   - An entry of an unproven sender also keeps the name the sender declared, which NC4 shows with it.
   - A notification of an application whose rule is `allowed=false` is not kept (NC5).
   - A replaced notification is kept once, as its newest form. A transient one that replaces a kept one removes it.
+  - A temporary file that a killed writer of the history left is removed at the next start, so that no notification stays on disk outside the retention.
   - A shorter retention applies at once. While nothing arrives, an entry leaves the file at most an hour after its time.
 
 **NC4. Who sent it.** `athanor-shelld` takes the sender's application identity from its cgroup, which the sender cannot forge:

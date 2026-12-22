@@ -91,7 +91,10 @@ async fn the_history_outlives_a_stop_and_ids_continue_above_it() {
     let state = bus.dir.join("state");
     fs::create_dir_all(&state).expect("state dir");
     fs::write(state.join(FILE), "{").expect("a file cut short");
+    let leftover = state.join(format!(".{FILE}.7.0.athanor-tmp"));
+    fs::write(&leftover, "{").expect("a write cut short");
     let _daemon = bus.daemon(BAR).await;
+    assert!(!leftover.exists(), "what a killed writer left");
     let moved = fs::read_to_string(state.join(CORRUPT)).expect("moved away");
     assert_eq!(moved, "{");
     notify(&public(&bus.client().await).await, "again").await;

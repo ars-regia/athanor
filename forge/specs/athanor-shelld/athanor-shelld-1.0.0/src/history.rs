@@ -213,6 +213,34 @@ impl History {
         history
     }
 
+    /// Removes the temporary files that writers killed before their rename left beside the file:
+    /// they hold notifications outside any retention. Only the daemon that owns the names calls
+    /// it, before its first write, so none of them is in use.
+    pub fn remove_leftovers(&self) {
+        let failed = |err: io::Error| {
+            tracing::warn!(dir = %self.dir.display(), error = %err, "cannot remove a temporary file of the notification history");
+        };
+        let files = match std::fs::read_dir(&self.dir) {
+            Ok(files) => files,
+            // Made at the first write.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return,
+            Err(err) => return failed(err),
+        };
+        for file in files {
+            let removed = file.and_then(|file| {
+                // Neither the type nor the removal follows a link.
+                if file.file_name().to_str().is_some_and(is_leftover) && file.file_type()?.is_file()
+                {
+                    std::fs::remove_file(file.path())?;
+                }
+                Ok(())
+            });
+            if let Err(err) = removed {
+                failed(err);
+            }
+        }
+    }
+
     /// The highest id kept, 0 for none: new ids continue above it.
     #[must_use]
     pub fn last_id(&self) -> u32 {
@@ -312,6 +340,18 @@ impl History {
         })?;
         atomic::write_atomically_mode(&self.dir.join(FILE), &text, 0o600)
     }
+}
+
+/// Whether `name` is that of a temporary file of [`FILE`], as `athanor_unit::atomic` names them:
+/// `.notifications.json.<pid>.<n>.athanor-tmp`.
+fn is_leftover(name: &str) -> bool {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|name| name.strip_prefix(FILE))
+        .and_then(|name| name.strip_prefix('.'))
+        .and_then(|name| name.strip_suffix(".athanor-tmp"))
+        .and_then(|name| name.split_once('.'))
+        .is_some_and(|(pid, n)| number(pid) && number(n))
 }
 
 /// The entries of `path`, each checked, an id kept once; none when it does not exist.
@@ -664,6 +704,46 @@ mod tests {
         nix::unistd::mkfifo(&dir.file(), nix::sys::stat::Mode::S_IRWXU).expect("pipe");
         assert_eq!(dir.load(0).entries.len(), 0);
         assert!(!dir.file().exists());
+    }
+
+    #[test]
+    fn only_the_history_s_own_leftovers_are_removed() {
+        let dir = Scratch::new("leftovers");
+        let history = dir.load(0);
+        let ours = [
+            ".notifications.json.1.0.athanor-tmp",
+            ".notifications.json.4194304.77.athanor-tmp",
+        ];
+        let others = [
+            ".do-not-disturb.1.2.athanor-tmp",
+            ".notifications.json.1.athanor-tmp",
+            ".notifications.json.1..athanor-tmp",
+            ".notifications.json.1.x.athanor-tmp",
+            ".notifications.json.1.2.3.athanor-tmp",
+            ".notifications.json.1.2.athanor-tmp.bak",
+            ".notifications.json.corrupt.1.2.athanor-tmp",
+            "notifications.json.1.2.athanor-tmp",
+            FILE,
+            CORRUPT,
+        ];
+        for name in ours.iter().chain(&others) {
+            fs::write(dir.0.join(name), "text").expect("write");
+        }
+        let link = dir.0.join(".notifications.json.8.8.athanor-tmp");
+        symlink(dir.0.join(CORRUPT), &link).expect("link");
+        let directory = dir.0.join(".notifications.json.9.9.athanor-tmp");
+        fs::create_dir(&directory).expect("directory");
+        history.remove_leftovers();
+        for name in ours {
+            assert!(!dir.0.join(name).exists(), "{name}");
+        }
+        for name in others {
+            assert!(dir.0.join(name).exists(), "{name}");
+        }
+        assert!(link.is_symlink() && directory.is_dir());
+        // A state directory not made yet.
+        fs::remove_dir_all(&dir.0).expect("remove");
+        history.remove_leftovers();
     }
 
     #[test]

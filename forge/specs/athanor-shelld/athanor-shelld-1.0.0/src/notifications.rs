@@ -241,6 +241,11 @@ pub fn keep_history(state: &Shared) -> (Duration, Arc<tokio::sync::Notify>) {
     (wait, Arc::clone(&state.unsaved))
 }
 
+/// Removes what killed writers of the history's file left ([`History::remove_leftovers`]).
+pub fn remove_history_leftovers(state: &Shared) {
+    lock(state).history.remove_leftovers();
+}
+
 /// Writes what the history's file still lacks, whenever the last write was: the daemon stops.
 pub fn save_history(state: &Shared) {
     lock(state).history.save(Instant::now());

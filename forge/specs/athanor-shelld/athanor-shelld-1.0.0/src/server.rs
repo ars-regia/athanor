@@ -150,7 +150,9 @@ pub async fn start(
             return Err(err);
         }
     }
-    // Only the daemon that owns the names writes: one refused them would replace the owner's file.
+    // Only the daemon that owns the names writes: one refused them would replace the owner's file,
+    // or remove the temporary one the owner is writing.
+    notifications::remove_history_leftovers(&state);
     write_history(Arc::clone(&state));
     Ok(Running {
         connection: conn,
