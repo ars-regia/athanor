@@ -242,8 +242,11 @@ mod tests {
         let newer = b"schema = 2\n\xff\xfe\n";
         fs::write(&p.user_file, newer).expect("write");
         fs::set_permissions(&p.user_file, fs::Permissions::from_mode(0o640)).expect("chmod");
-        save(&p.user_file, &Document::default(), Some(2)).expect("save");
         let backup = p.user_file.with_file_name("layout.toml.2");
+        let victim = p.user_file.with_file_name("victim");
+        std::os::unix::fs::symlink(&victim, &backup).expect("link");
+        save(&p.user_file, &Document::default(), Some(2)).expect("save");
+        assert!(!victim.exists(), "written through the link");
         assert_eq!(fs::read(&backup).expect("backup"), newer);
         let mode = fs::metadata(&backup).expect("stat").permissions().mode();
         assert_eq!(mode & 0o7777, 0o640);

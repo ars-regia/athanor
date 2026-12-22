@@ -1,8 +1,9 @@
 # #2080: an application is started as a transient unit in two places only, the compositor's
 # client (`unit.rs`, behind a security context) and the compositor itself (`session_calls.rs`).
 # A third caller would start programs without that context, with its own unit properties and its
-# own way of reporting a failure. No verify.py check reads which call starts a unit. The broker
-# (SD7) is not allowed here.
+# own way of reporting a failure. `systemd-run` is not matched: it starts helpers, not
+# applications (athanor-preview's decoder, Sulphur's xwayland-satellite). No verify.py check
+# reads which call starts a unit. The broker (SD7) is not allowed here.
 rules:
   - id: transient-unit-outside-client
     languages: [rust]
