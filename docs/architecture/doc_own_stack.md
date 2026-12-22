@@ -525,7 +525,11 @@ follows the one that takes its session off the greeter, and its manual items are
    the entries of #1994 and #2128 to #2131 must; the report fails on a bounded case with more
    differing pixels outside the regions of its entries than the tolerance of `compare.py` that an
    unbounded case keeps, with more than an entry's `pixels` inside its regions, or with none
-   there (`forge/test/shell/golden_report.py#check_bounds`).
+   there (`forge/test/shell/golden_report.py#check_bounds`). *Amended on 2026-12-22 (proposed, to
+   be approved by the maintainer with the pull request that records it; #1602):* with the outgoing
+   compositor out of the image, the rig draws every case under this one, and the goldens stay as
+   they are, its frozen baseline; the second set is recorded with the manual items at the end of
+   1.0 (#2095).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
    interactive widgets (7 under decision 28, the workspaces module hidden until the overview

@@ -27,8 +27,7 @@ doc_bar.md cosmic-panel #1355 2027-01-31 1
 doc_bar.md cosmic-randr #1355 2027-01-31 2
 doc_bar.md cosmic-settings #1355 2027-01-31 2
 doc_bar.md cosmic-workspaces #1355 2027-01-31 2
-doc_build_system.md cosmic-comp #1355 2027-01-31 2
-doc_ci.md cosmic-comp #1355 2027-01-31 14
+doc_ci.md cosmic-comp #1355 2027-01-31 2
 doc_compositor.md cosmic-comp #1355 2027-01-31 23
 doc_control_center.md cosmic-comp #1355 2027-01-31 2
 doc_control_center.md cosmic-settings #1355 2027-01-31 1
@@ -97,7 +96,6 @@ doc_own_stack.md cosmic-randr #1355 2027-01-31 1
 doc_own_stack.md cosmic-settings #1355 2027-01-31 7
 doc_own_stack.md cosmic-workspaces #1355 2027-01-31 8
 doc_own_stack.md gtk4 #1355 2027-01-31 5
-doc_pipeline.md cosmic-comp #1355 2027-01-31 4
 doc_platform_experience.md cosmic-comp #1355 2027-01-31 3
 doc_platform_experience.md gtk4 #1355 2027-01-31 1
 doc_portal.md cosmic-comp #1355 2027-01-31 3

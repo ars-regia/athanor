@@ -91,6 +91,8 @@ register, which cosmic-comp cannot host and upstream declines.** A fork starts f
 
 *Note (ADR-0141 (`docs/decisions/0141-everything-own-in-1-0.md`), 2026-11-18; amended 2026-11-19): no COSMIC package is in the 1.0 image. cosmic-comp's session leaves the greeter in 1.0, and `forge/specs/cosmic-comp`, its patches and `scripts/cosmic-comp-rebase` leave tier 2 with it, in the change that `doc_own_stack.md` decision 28 ties to OS19, the overview and the window switcher (ADR-0141 decision 4). Until that change CO1 to CO4 hold for the cosmic-comp that ships. After it this document is a record: the compositor is Sulphur, specified by `doc_own_stack.md`, and the open questions of section 3 close.*
 
+*Amended on 2026-12-22 (proposed, to be approved by the maintainer with the pull request that records it; #1602):* that change is made. The package, its patches, its bump and its rebase drill have left the repository, and the package has left the image, so CO1 to CO4 no longer bind anything and this document is a record.
+
 ## 3. Open questions
 
 - **Rebase cost.** No cosmic-comp release has yet been rebased with the patch set in place. The maintainer approved CO3 on 2026-10-08 before the measurement: the first rebase measures the cost and reopens CO3 if it exceeds the budget.

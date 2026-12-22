@@ -9,7 +9,7 @@
 
 **Target.** This document describes the workflows as they are. The architecture they converge on, and the plan that gets there, is [doc_pipeline.md](doc_pipeline.md) (ADR-0080).
 
-There are 30 workflow files at `9587d06e`: CI1 to CI31, of which CI23 is retired and has no file. The count was 24 on 2026-10-06. Section 3.5 of [doc_pipeline.md](doc_pipeline.md) lists every workflow file, checked by `verify.py docs`.
+A retired entry (CI16, CI17, CI18, CI23, CI24) keeps its number and has no file. Section 3.5 of [doc_pipeline.md](doc_pipeline.md) lists every workflow file, checked by `verify.py docs`.
 
 ## 1. The pipeline
 
@@ -85,7 +85,7 @@ Two rulesets (`.github/settings/rulesets.json`, active) apply on top of the bran
 | Rust Security & FFI Audit | CI22 | through CI27 when `changes.json` selects `rust_audit`: a `.rs` file, a `Cargo.toml`, `Cargo.lock`, `rust-toolchain`, `rust-toolchain.toml`, `clippy.toml` or `.clippy.toml` in any directory, `.cargo/`, `deny.toml`, the builder (`forge/builder/`, `flake.nix`, `flake.lock`), `scripts/ci/security-audit.sh`, `scripts/ci/audited-lockfiles.txt` or `rust-security-audit.yml` changes | through `gate` | clippy, cargo-deny advisories (`deny.toml`) over the root lockfile, `cargo audit --deny yanked` over the vendored lockfiles of `scripts/ci/audited-lockfiles.txt`; licences, bans and sources run in CI27 (`just check-deny`) |
 | Shell surfaces | CI15 | through CI27 when `changes.json` selects `shell`: a crate the rig draws, `forge/test/shell/**`, `Cargo.toml`, `Cargo.lock` or `.cargo/` changes, but not a root `Cargo.toml` that only adds workspace members or a root `Cargo.lock` that only adds packages of the workspace (no `source`); the push filter on `iso-v0` still lists both files | through `gate` | rig tests of the greeter, layout, compositor client, shelld, bar, dock, launcher, toolkit; also CI2 |
 
-CI2 (actionlint, `scripts/verify.py`, the unit test suites) has no trigger of its own: on a PR to `iso-v0` it runs through CI15 and the `check-static`, `check-system` and `check-other` jobs of CI27; on a PR to `main` also through CI8, whose `Kernel gate` requires it. `just check` (the `check-*` jobs of CI27 together) covers what CI2 runs and adds the remaining `verify.py` checks and the four test directories CI2 leaves out (those of `scripts/ci`, the runner, session memory and the cosmic-comp rebase drill); CI2 goes once CI8 no longer runs on pull requests to `main` (doc_pipeline.md section 3.4).
+CI2 (actionlint, `scripts/verify.py`, the unit test suites) has no trigger of its own: on a PR to `iso-v0` it runs through CI15 and the `check-static`, `check-system` and `check-other` jobs of CI27; on a PR to `main` also through CI8, whose `Kernel gate` requires it. `just check` (the `check-*` jobs of CI27 together) covers what CI2 runs and adds the remaining `verify.py` checks and the three test directories CI2 leaves out (those of `scripts/ci`, the runner and session memory); CI2 goes once CI8 no longer runs on pull requests to `main` (doc_pipeline.md section 3.4).
 
 ## 2. The workflows
 
@@ -215,35 +215,23 @@ Health is not recorded here: a list of run ids is out of date as soon as it is w
 
 ### CI15 Shell surfaces
 
-- **File:** `shell-surfaces.yml`. **Purpose:** builds the shell programs in the rig image and runs their surface, AT-SPI and end-to-end tests (doc_shell.md, SH13); its job `control-center` builds the control center (`rig.sh build-control-center`), and its job `no-gtk` builds, lints and tests `athanor-apps`, `athanor-sulphur-client`, `athanor-style` and `athanor-dock` without their `gtk` feature and fails when their tree still names a GTK crate (`rig.sh no-gtk`), then runs the toolkit's GPU tests on llvmpipe (`rig.sh toolkit-gpu`), which fails when no adapter is found or no test ran; its job `toolkit-clipboard` builds the toolkit and runs its text field against `wl-copy` and `wl-paste` under cosmic-comp (`rig.sh toolkit-clipboard`), which fails when the rig image lacks `wl-clipboard`; its job `toolkit-surfaces` builds athanor-sulphur and the toolkit and runs the toolkit's gallery and chooser cases against their goldens under athanor-sulphur (`rig.sh surface toolkit-gallery`, `rig.sh surface toolkit-chooser`), and its layer surfaces, popups and a layer surface's motion on its frame callbacks under headless sway (`rig.sh toolkit-layer`, `rig.sh toolkit-popup`, `rig.sh toolkit-motion`) (maintainer decision, 2026-11-07). The jobs `greeter`, `layout`, `bar`, `dock`, `launcher` and `toolkit-surfaces` compare Orca's speech for a scripted walk of their surface, in English and in Italian, with the transcripts in `forge/test/shell/golden/orca/` (`rig.sh orca <surface> [it]`; the dock's and the launcher's under athanor-sulphur, which those jobs build); `forge/test/shell/tests/test_orca_workflow.py` fails when a transcript has no such step.
+- **File:** `shell-surfaces.yml`. **Purpose:** builds the shell programs in the rig image and runs their surface, AT-SPI and end-to-end tests (doc_shell.md, SH13); its job `control-center` builds the control center (`rig.sh build-control-center`), and its job `no-gtk` builds, lints and tests `athanor-apps`, `athanor-sulphur-client`, `athanor-style` and `athanor-dock` without their `gtk` feature and fails when their tree still names a GTK crate (`rig.sh no-gtk`), then runs the toolkit's GPU tests on llvmpipe (`rig.sh toolkit-gpu`), which fails when no adapter is found or no test ran; its job `toolkit-clipboard` builds the toolkit and runs its text field against `wl-copy` and `wl-paste` under athanor-sulphur (`rig.sh toolkit-clipboard`), which fails when the rig image lacks `wl-clipboard`; its job `toolkit-surfaces` builds athanor-sulphur and the toolkit and runs the toolkit's gallery and chooser cases against their goldens under athanor-sulphur (`rig.sh surface toolkit-gallery`, `rig.sh surface toolkit-chooser`), and its layer surfaces, popups and a layer surface's motion on its frame callbacks under headless sway (`rig.sh toolkit-layer`, `rig.sh toolkit-popup`, `rig.sh toolkit-motion`) (maintainer decision, 2026-11-07). The jobs `greeter`, `layout`, `bar`, `dock`, `launcher` and `toolkit-surfaces` compare Orca's speech for a scripted walk of their surface, in English and in Italian, with the transcripts in `forge/test/shell/golden/orca/` (`rig.sh orca <surface> [it]`; the dock's and the launcher's under athanor-sulphur, which those jobs build); `forge/test/shell/tests/test_orca_workflow.py` fails when a transcript has no such step.
 - **Triggers:** push to `iso-v0` on the shell crates (among them `system/athanor-controls`, `system/athanor-services` and `forge/specs/athanor-control-center`), the toolkit (`system/athanor-sal`) and athanor-sulphur (`forge/specs/athanor-sulphur`), `forge/test/shell/**` and the Cargo files; `workflow_call` from CI27 job `shell` when `changes.json` selects `shell` (the same paths, kept equal by `scripts/ci/tests/test_pr_workflow.py`); dispatch. **Outputs:** artifacts `shell-rig-<job>`.
 - **Secrets, variables:** `GITHUB_TOKEN` (the `compositor` job passes it as `GH_TOKEN` to read the rules of a `rebase/*` base branch; the alert job also, with `issues: write`). **PL51 alert:** its last job `alert` runs only on a push to `iso-v0`, through `.github/actions/alert` with the `GITHUB_TOKEN` and `issues: write` on that job only (`pr.yml`'s `shell` job grants the same as a ceiling to the called workflow); it runs `scripts/ci/ci_alert.py`, and its output is the `ci-alert` issue of a failed job of the push run. **Environment:** none. **Runner:** hosted. **Concurrency:** on a push, `shell-surfaces-<ref>`, cancelling in progress, so a push to `iso-v0` cancels the run of the push before it; any other run, a dispatch or a call from CI27, is alone in `shell-surfaces-<run id>`, apart from CI27's `pr-<PR or ref>` and from the `<workflow>-<ref>` that CI22 takes when CI27 calls it.
 - **Scripts:** `forge/test/shell/rig.sh`.
 - **Health:** `gh run list --workflow shell-surfaces.yml --branch iso-v0 --limit 5`.
 
-### CI16 Shell layout, two outputs
+### CI16 Shell layout, two outputs (retired)
 
-- **File:** `shell-layout-outputs.yml`. **Purpose:** the six two-output layout cases on vkms in a KVM guest (SH13). Blocks nothing.
-- **Triggers:** cron `0 4 * * 1`; dispatch. **Output:** artifact `layout-two-outputs`.
-- **Secrets, variables:** `GITHUB_TOKEN` (the alert job only). **PL51 alert:** its last job `alert` runs `scripts/ci/ci_alert.py` through `.github/actions/alert` with the `GITHUB_TOKEN` and `issues: write` on that job only; its output is the `ci-alert` issue of a failed job. **Environment:** none. **Runner:** hosted with KVM. **Concurrency:** none.
-- **Scripts:** `forge/test/shell/rig.sh`, `forge/test/shell/kvm/guest.sh`, `forge/scripts/retry.sh`.
-- **Health:** `gh run list --workflow shell-layout-outputs.yml --branch iso-v0 --limit 5`.
+- **File:** none; the workflow was deleted (#1602). It ran the six two-output layout cases on vkms in a KVM guest, because the compositor the rig drew under had no headless backend. The rig draws them under athanor-sulphur, on two headless outputs, in the `layout` job of CI15 (SH13).
 
-### CI17 cosmic-comp Bump
+### CI17 cosmic-comp Bump (retired)
 
-- **File:** `cosmic-comp-bump.yml`. **Purpose:** follows Fedora's stable cosmic-comp build and opens a PR, never auto-merged.
-- **Triggers:** cron `43 5 * * *`; dispatch; push of its file. **Outputs:** PR, artifact `cosmic-comp-bump`.
-- **Secrets, variables:** `BOT_APP_PRIVATE_KEY`, `BOT_APP_CLIENT_ID`, `GITHUB_TOKEN` (the alert job only). **PL51 alert:** its last job `alert` runs `scripts/ci/ci_alert.py` through `.github/actions/alert` with the `GITHUB_TOKEN` and `issues: write` on that job only; its output is the `ci-alert` issue of a failed job. **Environment:** `bots`. **Runner:** hosted. **Concurrency:** `cosmic-comp-bump`, no cancel.
-- **Scripts:** `forge/specs/azoth/bump.py`, `open_bump_pr.sh`.
-- **Health:** `gh run list --workflow cosmic-comp-bump.yml --branch iso-v0 --limit 5`.
+- **File:** none; the workflow was deleted with the package it bumped (#1602).
 
-### CI18 cosmic-comp rebase drill
+### CI18 cosmic-comp rebase drill (retired)
 
-- **File:** `cosmic-comp-rebase.yml`. **Purpose:** tries Athanor's cosmic-comp patches on the newest upstream tag and reports which apply (doc_compositor.md, CO3). Changes nothing.
-- **Triggers:** cron `23 5 * * 1`; dispatch. **Output:** artifact `cosmic-comp-rebase`.
-- **Secrets, variables:** `GITHUB_TOKEN` (the alert job only). **PL51 alert:** its last job `alert` runs `scripts/ci/ci_alert.py` through `.github/actions/alert` with the `GITHUB_TOKEN` and `issues: write` on that job only; its output is the `ci-alert` issue of a failed job. **Environment:** none. **Runner:** hosted. **Concurrency:** none.
-- **Scripts:** `scripts/cosmic-comp-rebase/rebase.py`.
-- **Health:** `gh run list --workflow cosmic-comp-rebase.yml --branch iso-v0 --limit 5`.
+- **File:** none; the workflow was deleted with the patches it tried on each upstream release (#1602).
 
 ### CI19 nixpkgs Registry Bump
 
@@ -410,8 +398,8 @@ Every name below is described in the secrets inventory, `docs/operations/secrets
 | `GITHUB_TOKEN` | automatic token | GitHub | CI1, CI3-CI9, CI10-CI13, CI20, CI25, CI26, CI30, CI32 |
 | `KERNEL_BUMP_TOKEN` | secret (PAT), retired 2026-10-09 and replaced by `BOT_APP_PRIVATE_KEY`; the rename to `BOT_PR_TOKEN` of [ADR-0098](../decisions/0098-update-delivery-ci-operations-batch-4.md) is void | repository | none |
 | `SPECS_UPDATE_TOKEN` | secret (PAT), retired 2026-10-09 and replaced by `BOT_APP_PRIVATE_KEY` | repository | none |
-| `BOT_APP_PRIVATE_KEY` | secret (private key of the bots GitHub App) | environment `bots` | CI9, CI17, CI19, CI20, CI30, CI32, CI34, CI35 |
-| `BOT_APP_CLIENT_ID` | variable, no default | environment `bots` | CI9, CI17, CI19, CI20, CI30, CI32, CI34, CI35 |
+| `BOT_APP_PRIVATE_KEY` | secret (private key of the bots GitHub App) | environment `bots` | CI9, CI19, CI20, CI30, CI32, CI34, CI35 |
+| `BOT_APP_CLIENT_ID` | variable, no default | environment `bots` | CI9, CI19, CI20, CI30, CI32, CI34, CI35 |
 | `FORGE_PAT` | secret (PAT, delete:packages) | repository | CI21 |
 | `SECUREBOOT_SIGNING_KEY` | secret | environments `signing-kernel` and `signing` | CI1 |
 | `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD` | secret | environments `signing-images` and `signing` | CI1 |
