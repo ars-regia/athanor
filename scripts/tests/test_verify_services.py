@@ -23,10 +23,27 @@ def problems(files, exempt=None):
 class ServicesTest(unittest.TestCase):
     def test_the_whole_configuration_directory_of_athanor_is_never_granted(self):
         hardened = UNIT + "NoNewPrivileges=yes\n"
-        for value in ("athanor", "athanor/", "athanor/bar athanor", "athanor:alias"):
+        for value in (
+            "athanor",
+            "athanor/",
+            "athanor/bar athanor",
+            "athanor:alias",
+            '"athanor"',
+            "./athanor",
+        ):
             with self.subTest(value=value):
                 text = hardened + f"ConfigurationDirectory={value}\n"
                 self.assertEqual(len(problems({PATH: text})), 1)
+        for value in (
+            "%h/.config/athanor",
+            "-%E/athanor/",
+            "/run %h/.config/./athanor",
+        ):
+            with self.subTest(value=value):
+                text = hardened + f"ReadWritePaths={value}\n"
+                self.assertEqual(len(problems({PATH: text})), 1)
+        text = hardened + "ReadWritePaths=%h/.config/athanor/bar\n"
+        self.assertEqual(problems({PATH: text}), [])
         dropin = f"{PATH}.d/50-config.conf"
         text = "[Service]\nConfigurationDirectory=athanor\n"
         self.assertEqual(len(problems({PATH: hardened, dropin: text})), 1)

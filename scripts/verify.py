@@ -5667,6 +5667,13 @@ def service_units(files):
     return units
 
 
+# Athanor's whole configuration directory, as each setting that makes it writable names it.
+WHOLE_CONFIG = {
+    "ConfigurationDirectory": {"athanor"},
+    "ReadWritePaths": {"%h/.config/athanor", "%E/athanor"},
+}
+
+
 def service_problems(files):
     """Services among {relative path: text} that set neither NoNewPrivileges= nor an allow-list
     capability bound, after every drop-in that applies to them (dropin_dirs) is merged in file
@@ -5728,12 +5735,15 @@ def service_problems(files):
     texts = {ident: text for ident, (_, text) in units.items()}
     texts |= {p: files[p] for paths in dropins.values() for p in paths}
     problems += [
-        f"{ident}: ConfigurationDirectory= names `athanor` whole; name the subdirectories the "
+        f"{ident}: grants the whole `athanor` configuration directory; name the subdirectories the "
         f"service writes (doc_threat_model.md, TM3)"
         for ident, text in sorted(texts.items())
         if any(
-            key == "ConfigurationDirectory"
-            and any(word.split(":")[0].rstrip("/") == "athanor" for word in unit_words(value))
+            key in WHOLE_CONFIG
+            and any(
+                os.path.normpath(word.strip("\"'").lstrip("-+").split(":")[0]) in WHOLE_CONFIG[key]
+                for word in unit_words(value)
+            )
             for key, value in unit_directives(text)
         )
     ]
