@@ -110,12 +110,16 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
     ("workspace_overview", Some(Action::Call(&OVERVIEW))),
 ];
 
-/// COSMIC's stock commands for the system actions Athanor carries out itself. Not the user's
-/// choice: a file an earlier import wrote may hold one, and its program leaves the image
-/// (OV17), so the action keeps its default.
+/// The commands of the system actions Athanor carries out itself that are not the user's choice:
+/// COSMIC's stock ones and the one Athanor wrote into COSMIC's file. A file an earlier import
+/// wrote may hold one; the action keeps its default. The client's list is the same (os13-bindings.toml).
 const STOCK: &[(&str, &str)] = &[
     ("app_library", "cosmic-app-library"),
     ("launcher", "cosmic-launcher"),
+    (
+        "launcher",
+        "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
+    ),
     ("workspace_overview", "cosmic-workspaces"),
 ];
 
@@ -494,10 +498,7 @@ mod tests {
         let mut listed = Vec::new();
         for (system, lines) in copy["cosmic"]["system_actions"].as_table().expect("table") {
             for line in lines.as_array().expect("list") {
-                let line = line.as_str().expect("string");
-                if !line.starts_with("gdbus ") {
-                    listed.push((system.as_str(), line));
-                }
+                listed.push((system.as_str(), line.as_str().expect("string")));
             }
         }
         listed.sort_unstable();
