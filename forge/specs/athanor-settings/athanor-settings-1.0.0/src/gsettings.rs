@@ -83,11 +83,10 @@ impl Store {
         {
             return Err(absent);
         }
-        Ok(gio::Settings::new_full(
-            &schema,
-            self.backend.as_ref(),
-            None::<&str>,
-        ))
+        let settings = || gio::Settings::new_full(&schema, self.backend.as_ref(), None::<&str>);
+        #[cfg(test)]
+        let settings = || testing::on_own_context(settings);
+        Ok(settings())
     }
 
     /// The value of the key of `handle`.
@@ -149,6 +148,23 @@ pub(crate) mod testing {
         }
     }
 
+    /// Makes a GSettings object under a main context of its own, which nothing iterates. GLib
+    /// binds the object to the thread's default context. On a test's thread that is the process's,
+    /// which the tests of `pages::sysbus::fake` iterate on theirs: a keyfile backend's file monitor
+    /// ran there on the backend being freed here, and a write took the context from them (#2155).
+    /// A write's change notice is never delivered, and keeps its backend until the process ends.
+    pub fn on_own_context<T>(make: impl FnOnce() -> T) -> T {
+        glib::MainContext::new()
+            .with_thread_default(make)
+            .expect("a new context is free to own")
+    }
+
+    /// The backend that writes the keys beneath `root` to `keyfile`.
+    fn keyfile_backend(keyfile: &Path, root: &str) -> gio::SettingsBackend {
+        let keyfile = keyfile.to_str().expect("a UTF-8 path");
+        on_own_context(|| gio::keyfile_settings_backend_new(keyfile, root, None))
+    }
+
     /// Athanor's idle schema.
     pub fn idle_schema() -> String {
         let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join(
@@ -192,11 +208,7 @@ pub(crate) mod testing {
             source: Some(
                 gio::SettingsSchemaSource::from_directory(&dir, None, false).expect("source"),
             ),
-            backend: Some(gio::keyfile_settings_backend_new(
-                keyfile.to_str().expect("a UTF-8 path"),
-                root,
-                None,
-            )),
+            backend: Some(keyfile_backend(&keyfile, root)),
         };
         (store, keyfile, TempDir(dir))
     }
@@ -249,11 +261,7 @@ pub(crate) mod testing {
                     gio::SettingsSchemaSource::from_directory(&self.dir, None, false)
                         .expect("source"),
                 ),
-                backend: Some(gio::keyfile_settings_backend_new(
-                    self.dir.join("keyfile").to_str().expect("a UTF-8 path"),
-                    &self.root,
-                    None,
-                )),
+                backend: Some(keyfile_backend(&self.dir.join("keyfile"), &self.root)),
             }
         }
     }
@@ -367,6 +375,25 @@ mod tests {
         store.write(&per_output, map.clone()).expect("written");
         assert_eq!(store.read(&per_output), Ok(map.clone()));
         assert_eq!(private.store().read(&per_output), Ok(map), "from the keyfile");
+    }
+
+    #[test]
+    fn nothing_of_a_store_runs_on_the_context_of_its_caller() {
+        // Stands for the default context, which another test's thread iterates (#2155).
+        crate::pages::test_harness::on_context(|context| {
+            let schema = idle_schema();
+            let schemas = [("org.athanor.desktop.idle.gschema.xml", schema.as_str())];
+            let private = testing::private("context", &schemas, "/");
+            let blank = handle::<u32>("power", IDLE, "blank-after").expect("in the table");
+            let store = private.store();
+            private.store().write(&blank, 600).expect("written");
+            // GLib's file monitor would read the keyfile again well within this second.
+            for _ in 0..100 {
+                assert!(!context.iteration(false), "the store left work here");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(store.read(&blank), Ok(300), "the keyfile was read again");
+        });
     }
 
     #[test]
