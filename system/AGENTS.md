@@ -34,8 +34,8 @@ pipeline and installation; the image is specified in
 - **The polkit subject identifies the caller**, not the bus connection, and every action the
   code checks is declared in a `.policy` file (`verify.py polkit polkit-subject`).
 - **Shared dependency versions** come from `[workspace.dependencies]` in the root `Cargo.toml`;
-  a version only one crate uses (Sal, `athanor-fuzz-entries`) may be its own. The `workspace-deps`
-  check arrives with #1713.
+  a crate only one member uses may be its own. `verify.py workspace-deps` enforces it, except for
+  `OWN_VERSIONS` and the normal and build dependencies of `athanor-sal` (ADR-0126).
 - **`system/.gitignore` hides, among others, `output`, `test_*/`, `*.log`, `logs_*`, `mnt_*/` and
   `ctr_id` at any depth.** After adding files, run `git status --porcelain --ignored -- <dir>` and
   add a narrow negation for anything it hides.
@@ -56,5 +56,5 @@ python3 scripts/verify.py kickstart   # a missing ksvalidator is only noted loca
 python3 scripts/decode-drm-panic.py '<url or payload>'   # a kernel panic read from a QR code
 ```
 
-Crates that link GTK build and test in the shell rig:
+Crates that depend on `athanor-sal` build and test in the shell rig:
 `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.

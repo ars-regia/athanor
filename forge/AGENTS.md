@@ -52,5 +52,5 @@ bash forge/scripts/run_spec_build.sh <builder image> specs/<package>
 
 The builder image comes from `forge/scripts/resolve_builder_image.sh`; the host needs x86-64-v3.
 
-A package with Python tests keeps them in `forge/specs/<package>/tests/`. Shell crates that
-link GTK build and test in the rig: `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.
+A package with Python tests keeps them in `forge/specs/<package>/tests/`. Crates that
+depend on `athanor-sal` build and test in the rig: `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.
