@@ -35,8 +35,6 @@ done < forge/specs/athanor-control-center/athanor-control-center-1.0.0/po/LINGUA
 install -D -m 0755 target/release/athanor-control-center %{buildroot}/usr/bin/athanor-control-center
 install -D -m 0644 forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center.service \
     %{buildroot}/usr/lib/systemd/user/athanor-control-center.service
-install -D -m 0644 forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/athanor-control-center-shortcut.service \
-    %{buildroot}/usr/lib/systemd/user/athanor-control-center-shortcut.service
 install -D -m 0644 forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/os.athanor.ControlCenter1.service \
     %{buildroot}/usr/share/dbus-1/services/os.athanor.ControlCenter1.service
 install -D -m 0644 forge/specs/athanor-control-center/athanor-control-center-1.0.0/data/80-athanor-control-center.preset \
@@ -50,7 +48,6 @@ rm -rf locale-build
 %files -f athanor-control-center.lang
 /usr/bin/athanor-control-center
 /usr/lib/systemd/user/athanor-control-center.service
-/usr/lib/systemd/user/athanor-control-center-shortcut.service
 /usr/lib/systemd/user-preset/80-athanor-control-center.preset
 /usr/share/dbus-1/services/os.athanor.ControlCenter1.service
 

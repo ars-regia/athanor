@@ -5779,9 +5779,6 @@ SESSION_UNITS = {
     "athanor-overview.service": ("surface", True, "preset"),
     "athanor-update-notify.service": ("surface", False, "preset"),
     "athanor-sessiond.service": ("guard", False, "preset"),
-    # SN6 names no class for the Super+C oneshot (doc_control_center.md, CC9); it runs once
-    # per login and never restarts, as a session step does.
-    "athanor-control-center-shortcut.service": ("step", False, "preset"),
     # Its file chooser, dialogs and pickers are windows (doc_portal.md).
     "xdg-desktop-portal-athanor.service": ("helper", True, "activated"),
     "athanor-desktop.service": ("step", False, "target"),
@@ -5851,10 +5848,6 @@ SESSION_EXEMPT = {
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
     ("athanor-settings.service", f"RestartSec=200ms, {SURFACE_WANTS} 0.1"):
         "doc_settings.md SE5 sets RestartSec=200ms",
-    (
-        "athanor-control-center-shortcut.service",
-        f"headless, so neither After= nor Requisite=athanor-desktop.service {SN3_CITE}",
-    ): "SN6 names no class for it, and SN3 does not say whether it connects to the compositor",
     ("athanor-update-notify.service", f"RestartSec=30, {SURFACE_WANTS} 0.1"):
         "SN13 step 1 changes only its [Install]",
     ("athanor-update-notify.service", f"StartLimitBurst=(unset), {SURFACE_WANTS} 10"):
