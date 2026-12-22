@@ -828,6 +828,7 @@ dependencies = [
 name = "athanor-services"
 version = "1.0.0"
 dependencies = [
+ "athanor-style",
  "athanor-unit",
  "futures-util",
  "libc",

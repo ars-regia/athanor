@@ -190,10 +190,17 @@ const POWER: &[Entry] = &[
     entry("power", IDLE, "suspend-after-ac", Type::UInt(0, 14400)),
 ];
 
-/// Sound (SE10): the event sounds, and the sound theme NC7 plays them from.
+/// Sound (SE10): the event sounds, the sound theme NC7 plays them from, and CC5's opt-in, which
+/// `athanor_services::audio` reads.
 const SOUND: &[Entry] = &[
     entry("sound", SOUND_SCHEMA, "event-sounds", Type::Bool),
     entry("sound", SOUND_SCHEMA, "theme-name", Type::Str),
+    entry(
+        "sound",
+        SOUND_SCHEMA,
+        "allow-volume-above-100-percent",
+        Type::Bool,
+    ),
 ];
 
 /// Every entry of the table, page by page.
@@ -390,17 +397,14 @@ mod tests {
     }
 
     #[test]
-    fn the_sound_page_writes_the_event_sounds_and_their_theme_alone() {
+    fn the_sound_page_writes_the_event_sounds_their_theme_and_the_amplification_alone() {
         assert_eq!(
             keys_of("sound"),
             [
                 "org.gnome.desktop.sound event-sounds",
-                "org.gnome.desktop.sound theme-name"
+                "org.gnome.desktop.sound theme-name",
+                "org.gnome.desktop.sound allow-volume-above-100-percent"
             ]
-        );
-        assert!(
-            handle::<bool>("sound", SOUND_SCHEMA, "allow-volume-above-100-percent").is_none(),
-            "no Athanor code reads it (SE10's row is absent)"
         );
     }
 

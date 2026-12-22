@@ -367,6 +367,27 @@ fn the_tiles_follow_their_models_and_send_the_persons_presses() {
                 ..
             })
         ));
+        // Above 100 % only with CC5's opt-in, which the slider follows.
+        for (amplified, percent) in [(false, 100), (true, 140), (false, 100)] {
+            rig.audio.send_replace(AudioState {
+                amplified,
+                ..audio_state()
+            });
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            assert_eq!(ui.value(output), Some(40.0));
+            let event = ui.set_value(output, 140.0).expect("the slider moves");
+            panel.event(&mut ui, &event);
+            assert_eq!(
+                rig.audio_commands.try_recv(),
+                Ok(AudioCommand::Volume {
+                    sink: true,
+                    name: "speakers".to_owned(),
+                    percent,
+                }),
+                "amplified {amplified}"
+            );
+        }
         press(&mut panel, &mut ui, mute);
         assert!(matches!(
             rig.audio_commands.try_recv(),

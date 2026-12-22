@@ -4653,6 +4653,8 @@ STORE_NAMERS = {
         "ConfigurationDirectory= of the bar's unit, which makes the directory its appearance writes to (ADR-0150, BR1)",
     "forge/specs/athanor-shelld/athanor-shelld-1.0.0/data/athanor-shelld.service":
         "ConfigurationDirectory= of shelld's unit, which makes the keyboard's directory its seed writes to (ADR-0150 point 6, LN9)",
+    "forge/specs/athanor-settings/athanor-settings-1.0.0/data/athanor-settings.service":
+        "ConfigurationDirectory= of Settings' unit, which makes the directory its pages write to (ADR-0150, SE6)",
 }
 # A file of the store a writer module of the client names: `pub const FILE: &str = "input.toml";`.
 STORE_WRITER_FILE = re.compile(r'^pub const (\w+): &str = "([\w-]+\.toml)";', re.M)
@@ -5665,6 +5667,13 @@ def service_units(files):
     return units
 
 
+# Athanor's whole configuration directory, as each setting that makes it writable names it.
+WHOLE_CONFIG = {
+    "ConfigurationDirectory": {"athanor"},
+    "ReadWritePaths": {"%h/.config/athanor", "%E/athanor"},
+}
+
+
 def service_problems(files):
     """Services among {relative path: text} that set neither NoNewPrivileges= nor an allow-list
     capability bound, after every drop-in that applies to them (dropin_dirs) is merged in file
@@ -5674,7 +5683,11 @@ def service_problems(files):
     dash prefix, a template, `service.d`) counts as a service of its own when it adds a command
     (EXEC_KEYS) or changes the unit's privileges (PRIVILEGE_KEYS): that command or privilege is
     ours. The upstream unit's own settings are not visible, so the drop-in alone must meet the
-    rule."""
+    rule.
+
+    A `ConfigurationDirectory=` that names `athanor` itself fails too, in a unit or a drop-in: it
+    makes every store beneath it writable, the notification rules among them (TM3, #2081). The
+    Landlock half is Rust, which the confined test of athanor-settings covers."""
     dropins = {}
     for path in files:
         parent = Path(path).parent.name
@@ -5718,6 +5731,21 @@ def service_problems(files):
         f"{ident}: exempt in SERVICE_EXEMPT but meets the rule or no longer exists; "
         f"remove the entry"
         for ident in sorted(SERVICE_EXEMPT.keys() - failing)
+    ]
+    texts = {ident: text for ident, (_, text) in units.items()}
+    texts |= {p: files[p] for paths in dropins.values() for p in paths}
+    problems += [
+        f"{ident}: grants the whole `athanor` configuration directory; name the subdirectories the "
+        f"service writes (doc_threat_model.md, TM3)"
+        for ident, text in sorted(texts.items())
+        if any(
+            key in WHOLE_CONFIG
+            and any(
+                os.path.normpath(word.strip("\"'").lstrip("-+").split(":")[0]) in WHOLE_CONFIG[key]
+                for word in unit_words(value)
+            )
+            for key, value in unit_directives(text)
+        )
     ]
     return problems
 

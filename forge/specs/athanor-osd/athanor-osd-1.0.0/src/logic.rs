@@ -271,10 +271,8 @@ pub fn keyboard_level(key: Key, level: u32, max: u32) -> u32 {
 }
 
 /// The keys' logic and the overlay's state, driven by the bus, the audio model and the clock.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Core {
-    /// CC5's opt-in, which lets the keys raise the volume to 150 %.
-    amplify: bool,
     output: Option<Target>,
     input: Option<Target>,
     /// The model's count of refused commands when the targets were set.
@@ -319,42 +317,6 @@ pub struct Core {
 }
 
 impl Core {
-    pub fn new(amplify: bool) -> Self {
-        Core {
-            amplify,
-            output: None,
-            input: None,
-            refused: 0,
-            battery: BatteryState::default(),
-            screen: None,
-            keyboard: None,
-            battery_refused: 0,
-            shown: None,
-            network: None,
-            airplane: None,
-            network_refused: 0,
-            media: MediaState::default(),
-            own_compositor: None,
-            layouts: Vec::new(),
-            hide_at: None,
-            announce_at: None,
-            held: Vec::new(),
-            hold_until: None,
-            gave_up: false,
-            battery_known: false,
-            held_lights: Vec::new(),
-            lights_until: None,
-        }
-    }
-
-    fn ceiling(&self) -> f64 {
-        if self.amplify {
-            AMPLIFIED_CEILING
-        } else {
-            CEILING
-        }
-    }
-
     /// The pending volume of an audio source; `None` for a backlight.
     fn target(&mut self, source: Source) -> Option<&mut Option<Target>> {
         match source {
@@ -479,14 +441,13 @@ impl Core {
             Key::ToggleMicMute => Source::Input,
             _ => Source::Output,
         };
-        let ceiling = self.ceiling();
         let Some((device, percent, muted)) = self.seen(source, state, now) else {
             tracing::info!(?key, "no default device for the key; nothing is done");
             return Vec::new();
         };
         let sink = source == Source::Output;
         let (new_percent, new_muted) = match key {
-            Key::VolumeUp => (step_up(percent, ceiling), false),
+            Key::VolumeUp => (step_up(percent, state.output_ceiling()), false),
             Key::VolumeDown => (step_down(percent), muted),
             Key::ToggleMute | Key::ToggleMicMute => (percent, !muted),
             // `key` sends the other keys elsewhere and never holds them.
@@ -936,7 +897,8 @@ impl Core {
             });
         }
         let device = device(state, source)?;
-        let max = if self.amplify || device.percent > CEILING {
+        let amplified = source == Source::Output && state.amplified;
+        let max = if amplified || device.percent > CEILING {
             AMPLIFIED_CEILING
         } else {
             CEILING
@@ -1101,7 +1063,7 @@ mod tests {
 
     #[test]
     fn five_quick_presses_move_the_volume_by_25() {
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let now = Instant::now();
         let seen = state(40.0, false);
         let mut sent = Vec::new();
@@ -1123,14 +1085,14 @@ mod tests {
     fn a_target_the_model_reached_refused_or_outlived_is_dropped() {
         let now = Instant::now();
         // Reached, then changed by a mixer: the next key starts from the mixer's value.
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         core.key(Key::VolumeUp, &state(40.0, false), now);
         core.observe(&state(45.0, false), Instant::now());
         core.observe(&state(20.0, false), Instant::now());
         let effects = core.key(Key::VolumeUp, &state(20.0, false), now);
         assert_eq!(commands(&effects), vec![volume(25)]);
         // Refused: the next key starts from what the model holds.
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         core.key(Key::VolumeUp, &state(40.0, false), now);
         let refused = AudioState {
             refused: 1,
@@ -1142,7 +1104,7 @@ mod tests {
             vec![volume(45)]
         );
         // Outlived: a target older than PENDING_FOR no longer stands.
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         core.key(Key::VolumeUp, &state(40.0, false), now);
         let later = now + PENDING_FOR;
         let effects = core.key(Key::VolumeUp, &state(40.0, false), later);
@@ -1152,17 +1114,17 @@ mod tests {
     #[test]
     fn raising_a_muted_sink_unmutes_it_and_lowering_keeps_it_muted() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert_eq!(
             commands(&core.key(Key::VolumeUp, &state(40.0, true), now)),
             vec![volume(45), mute(false)]
         );
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert_eq!(
             commands(&core.key(Key::VolumeDown, &state(40.0, true), now)),
             vec![volume(35)]
         );
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert_eq!(
             commands(&core.key(Key::VolumeUp, &state(100.0, true), now)),
             vec![mute(false)],
@@ -1173,7 +1135,7 @@ mod tests {
     #[test]
     fn the_mute_keys_toggle_their_own_device_and_build_on_the_target() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let seen = state(40.0, false);
         assert_eq!(
             commands(&core.key(Key::ToggleMute, &seen, now)),
@@ -1196,23 +1158,39 @@ mod tests {
     #[test]
     fn a_key_always_shows_and_the_ceiling_follows_the_opt_in() {
         let now = Instant::now();
-        for amplify in [false, true] {
-            let mut core = Core::new(amplify);
-            let seen = state(if amplify { 150.0 } else { 100.0 }, false);
+        for amplified in [false, true] {
+            let mut core = Core::default();
+            let at = |percent| AudioState {
+                amplified,
+                ..state(percent, false)
+            };
+            let effects = core.key(Key::VolumeUp, &at(100.0), now);
+            let raised = AudioCommand::Volume {
+                sink: true,
+                name: "speakers".into(),
+                percent: 105,
+            };
+            assert_eq!(commands(&effects) == [raised], amplified);
+
+            let mut core = Core::default();
+            let seen = at(if amplified { 150.0 } else { 100.0 });
             let effects = core.key(Key::VolumeUp, &seen, now);
-            assert!(commands(&effects).is_empty(), "amplify {amplify}");
+            assert!(commands(&effects).is_empty(), "amplified {amplified}");
             let shown = effects.iter().find_map(|e| match e {
                 Effect::View(View::Show(level)) => Some(level.clone()),
                 _ => None,
             });
-            let max = if amplify { 150.0 } else { 100.0 };
+            let max = if amplified { 150.0 } else { 100.0 };
             assert_eq!(
                 shown.map(|level| (level.percent, level.max)),
                 Some((max, max)),
-                "amplify {amplify}: the full bar at the ceiling"
+                "amplified {amplified}: the full bar at the ceiling"
             );
         }
-        let mut core = Core::new(false);
+        let mut core = Core::default();
+        let up = core.key(Key::VolumeUp, &state(130.0, false), now);
+        assert!(commands(&up).is_empty(), "amplified elsewhere: not raised");
+        let mut core = Core::default();
         let effects = core.key(Key::VolumeDown, &state(130.0, false), now);
         assert!(
             effects.contains(&Effect::View(View::Show(Level {
@@ -1228,7 +1206,7 @@ mod tests {
 
     #[test]
     fn without_a_device_a_key_does_nothing() {
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let empty = AudioState {
             settled: true,
             ..AudioState::default()
@@ -1240,7 +1218,7 @@ mod tests {
     #[test]
     fn a_change_shows_only_while_a_key_shows_the_overlay() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(
             core.observe(&state(30.0, false), Instant::now()).is_empty(),
             "a mixer's change"
@@ -1256,7 +1234,7 @@ mod tests {
     #[test]
     fn five_presses_are_announced_once_and_the_overlay_hides_after_the_last() {
         let start = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let mut seen = state(40.0, false);
         let mut announced = Vec::new();
         let mut hidden = 0;
@@ -1340,7 +1318,7 @@ mod tests {
     #[test]
     fn keys_before_the_model_settles_wait_and_replay_in_order() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let unsettled = AudioState::default();
         assert!(core.key(Key::VolumeUp, &unsettled, now).is_empty());
         assert!(core.key(Key::VolumeUp, &unsettled, now).is_empty());
@@ -1355,7 +1333,7 @@ mod tests {
     #[test]
     fn held_keys_act_on_the_state_as_it_is_after_the_wait() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let unsettled = AudioState::default();
         assert!(core.key(Key::VolumeUp, &unsettled, now).is_empty());
         assert!(core.tick(&unsettled, now).is_empty(), "not yet");
@@ -1375,7 +1353,7 @@ mod tests {
     #[test]
     fn later_keys_do_not_extend_the_wait_from_the_first_key_held() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let unsettled = AudioState::default();
         assert!(core.key(Key::VolumeUp, &unsettled, now).is_empty());
         let mid = now + SETTLE_WAIT / 2;
@@ -1394,7 +1372,7 @@ mod tests {
     #[test]
     fn no_more_than_the_bus_queue_waits() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         for _ in 0..bus::KEYS + 4 {
             core.key(Key::VolumeUp, &AudioState::default(), now);
         }
@@ -1404,7 +1382,7 @@ mod tests {
     #[test]
     fn held_keys_act_on_an_unsettled_state_that_has_a_device() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let unsettled = AudioState {
             settled: false,
             ..state(40.0, false)
@@ -1421,7 +1399,7 @@ mod tests {
     #[test]
     fn a_key_after_the_state_settled_goes_after_the_held_ones() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(core
             .key(Key::VolumeUp, &AudioState::default(), now)
             .is_empty());
@@ -1506,7 +1484,7 @@ mod tests {
 
     #[test]
     fn five_quick_brightness_presses_build_on_the_target_and_show() {
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let now = Instant::now();
         core.observe_battery(&lights(40, 0), &state(50.0, false), now);
         let mut sent = Vec::new();
@@ -1531,7 +1509,7 @@ mod tests {
     #[test]
     fn a_brightness_key_at_either_end_commands_nothing_and_shows() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         core.observe_battery(&lights(100, 2), &state(50.0, false), now);
         let effects = core.key(Key::BrightnessUp, &state(50.0, false), now);
         assert!(battery_commands(&effects).is_empty());
@@ -1552,7 +1530,7 @@ mod tests {
     #[test]
     fn without_a_backlight_its_keys_do_nothing() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let desktop = BatteryState {
             keyboard: None,
             ..lights(50, 0)
@@ -1573,7 +1551,7 @@ mod tests {
 
     #[test]
     fn a_brightness_key_before_the_first_battery_state_waits_for_it_and_shows() {
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let now = Instant::now();
         assert!(core.key(Key::BrightnessUp, &state(50.0, false), now).is_empty());
         assert_eq!(core.deadline(), Some(now + SETTLE_WAIT));
@@ -1587,7 +1565,7 @@ mod tests {
         assert!(core.held_lights.is_empty());
 
         // Without a state in time, the held key acts on none, and no later key waits.
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(core
             .key(Key::BrightnessUp, &state(50.0, false), now)
             .is_empty());
@@ -1603,7 +1581,7 @@ mod tests {
 
     #[test]
     fn brightness_keys_do_not_wait_for_the_audio_model() {
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let now = Instant::now();
         core.observe_battery(&lights(40, 0), &state(50.0, false), now);
         let unsettled = AudioState::default();
@@ -1615,7 +1593,7 @@ mod tests {
     fn a_backlight_change_the_model_did_not_command_shows() {
         let now = Instant::now();
         let audio = state(50.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(core.observe_battery(&lights(40, 1), &audio, now).is_empty());
         assert!(
             core.observe_battery(&lights(45, 1), &audio, now).is_empty(),
@@ -1640,7 +1618,7 @@ mod tests {
     fn a_refused_brightness_drops_its_target() {
         let now = Instant::now();
         let audio = state(50.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         core.observe_battery(&lights(40, 0), &audio, now);
         assert_eq!(
             battery_commands(&core.key(Key::BrightnessUp, &audio, now)),
@@ -1706,7 +1684,7 @@ mod tests {
     fn the_airplane_key_acts_on_the_state_it_sees_and_shows_the_models() {
         let now = Instant::now();
         let audio = state(40.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(
             core.key(Key::ToggleAirplane, &audio, now).is_empty(),
             "without NetworkManager nothing is done"
@@ -1747,7 +1725,7 @@ mod tests {
     #[test]
     fn a_hardware_switch_shows_and_a_change_from_a_shell_control_does_not() {
         let now = Instant::now();
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(
             core.observe_network(Some(&network(false, false)), now)
                 .is_empty(),
@@ -1803,7 +1781,7 @@ mod tests {
     fn a_media_key_shows_its_action_with_the_players_name() {
         let now = Instant::now();
         let audio = state(40.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(
             core.key(Key::PlayPause, &audio, now).is_empty(),
             "no player: nothing is done"
@@ -1829,7 +1807,7 @@ mod tests {
     fn the_touchpad_key_writes_the_override_only_in_cosmic_comps_session() {
         let now = Instant::now();
         let audio = state(40.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         assert!(
             core.key(Key::ToggleTouchpad, &audio, now).is_empty(),
             "unknown"
@@ -1855,7 +1833,7 @@ mod tests {
     fn a_layout_change_shows_the_layouts_name_and_is_announced_once() {
         let now = Instant::now();
         let audio = state(40.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let names = vec![
             "English (US)".to_owned(),
             "Italian".to_owned(),
@@ -1883,7 +1861,7 @@ mod tests {
     fn a_display_mode_shows_as_a_notice_with_the_timeout_and_one_announcement() {
         let now = Instant::now();
         let audio = state(40.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         let effects = core.compositor(Compositor::DisplayMode(Mode::Mirror), now);
         assert_eq!(
             notice(&effects),
@@ -1914,7 +1892,7 @@ mod tests {
     fn a_volume_key_replaces_a_notice_on_screen() {
         let now = Instant::now();
         let audio = state(40.0, false);
-        let mut core = Core::new(false);
+        let mut core = Core::default();
         core.compositor(Compositor::Touchpad(true), now);
         let effects = core.key(Key::VolumeUp, &audio, now);
         assert!(effects

@@ -150,6 +150,7 @@ pub(crate) mod fake {
 <interface name="org.freedesktop.timedate1">
 <method name="SetNTP"><arg type="b" direction="in"/><arg type="b" direction="in"/></method>
 <method name="SetTimezone"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
+<method name="SetTime"><arg type="x" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="in"/></method>
 <method name="ListTimezones"><arg type="as" direction="out"/></method>
 <property name="NTP" type="b" access="read"/><property name="Timezone" type="s" access="read"/>
 </interface>

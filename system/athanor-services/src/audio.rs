@@ -10,12 +10,14 @@
 //! while the server is healthy nothing retries.
 
 use std::collections::HashMap;
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self as events, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use athanor_style::dconf::{self, Changes, Value};
 use athanor_unit::text::{line, NAME_CHARS};
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::channelmap::Map;
@@ -27,6 +29,8 @@ use libpulse_binding::direction::FlagSet as Direction;
 use libpulse_binding::mainloop::threaded::Mainloop;
 use libpulse_binding::proplist::{properties, Proplist};
 use libpulse_binding::volume::{ChannelVolumes, Volume};
+use tokio::io::unix::AsyncFd;
+use tokio::io::Interest;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
@@ -35,8 +39,12 @@ use crate::headset::{self, Choice, Plan};
 /// The sound server's 100 %, `PA_VOLUME_NORM`.
 pub const NORMAL: u32 = 0x10000;
 /// The highest volume the model reads or sets, in percent: CC5's opt-in amplifies up to 150 %
-/// (doc_control_center.md CC5, doc_osd.md OD6). A slider that stops at 100 % clamps itself.
+/// (doc_control_center.md CC5, doc_osd.md OD6). A surface takes the output's ceiling from
+/// [`AudioState::output_ceiling`]; the other sliders stop at 100 %.
 pub const MAX_PERCENT: f64 = 150.0;
+/// CC5's opt-in, GNOME's key: whether the output may be set above 100 %.
+const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
+const AMPLIFY_KEY: &str = "allow-volume-above-100-percent";
 pub const MAX_DEVICES: usize = 16;
 /// The most playback streams the model lists; the cards are as many as [`MAX_DEVICES`].
 pub const MAX_STREAMS: usize = 32;
@@ -203,6 +211,31 @@ pub struct AudioState {
     /// Counts the times the server was reached; it changes when the server returns after a
     /// loss, so a reader can apply again what the server forgot (mono audio's message).
     pub connection: u32,
+    /// CC5's opt-in, `org.gnome.desktop.sound allow-volume-above-100-percent`: the output may be
+    /// set above 100 %. Followed in dconf, whether or not the server is there.
+    pub amplified: bool,
+}
+
+impl AudioState {
+    /// The highest volume a surface may set an output to, in percent: [`MAX_PERCENT`] with
+    /// [`AudioState::amplified`], else 100.
+    pub fn output_ceiling(&self) -> f64 {
+        if self.amplified {
+            MAX_PERCENT
+        } else {
+            100.0
+        }
+    }
+
+    /// The volume to send when a person moves an output's slider from `current` to `wanted`: at
+    /// most [`AudioState::output_ceiling`], or `current` when it is above already, so that a
+    /// volume amplified elsewhere is kept or lowered and never raised.
+    pub fn output_percent(&self, wanted: f64, current: f64) -> u32 {
+        // Down, so that a volume between two percents is not raised by the rounding. Between 0
+        // and `MAX_PERCENT`, so the cast cannot truncate; NaN is 0.
+        let top = self.output_ceiling().max(current.min(MAX_PERCENT)).floor();
+        wanted.round().clamp(0.0, top) as u32
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -404,6 +437,7 @@ impl Shared {
                 refused: state.refused,
                 settled: true,
                 connection: state.connection,
+                amplified: state.amplified,
                 ..AudioState::default()
             };
             let changed = *state != next;
@@ -451,6 +485,7 @@ impl Shared {
                 refused: state.refused,
                 settled: true,
                 connection: self.connections.load(Ordering::Relaxed),
+                amplified: state.amplified,
             };
             let changed = *state != next;
             *state = next;
@@ -1198,6 +1233,7 @@ pub fn spawn(
         connections: AtomicU32::new(0),
         events: tx.clone(),
     });
+    let opt_in = Arc::downgrade(&shared);
     if let Err(err) = thread::Builder::new()
         .name("athanor-audio".to_owned())
         .spawn(move || run(inbox, shared))
@@ -1213,7 +1249,74 @@ pub fn spawn(
             }
         }
     });
+    handle.spawn(follow_opt_in(opt_in));
     (rx, commands)
+}
+
+/// CC5's opt-in as dconf holds it now; off where its schema is not installed.
+fn opted_in() -> bool {
+    let store = dconf::Store::system();
+    let Some(schema) = store.schema(SOUND_SCHEMA) else {
+        return false;
+    };
+    let value = store.snapshot().read(&schema, AMPLIFY_KEY);
+    matches!(value, Some(Value::Flag(true)))
+}
+
+/// Registers `changes` with the reactor for its events.
+#[allow(unsafe_code)]
+fn register(changes: Changes) -> io::Result<AsyncFd<Changes>> {
+    // SAFETY: the `AsyncFd` owns the `Changes`, which owns its inotify descriptor and closes it
+    // only when dropped, so the descriptor stays open and the same for the `AsyncFd`'s lifetime.
+    let registered = unsafe { AsyncFd::register_with_interest(changes, Interest::READABLE) };
+    Ok(registered?)
+}
+
+/// Publishes CC5's opt-in as [`AudioState::amplified`] at the start and at each change, while
+/// the model of `shared` runs.
+async fn follow_opt_in(shared: Weak<Shared>) {
+    let publish = || {
+        let Some(shared) = shared.upgrade() else {
+            return false;
+        };
+        let amplified = opted_in();
+        shared.state.send_if_modified(|state| {
+            std::mem::replace(&mut state.amplified, amplified) != amplified
+        });
+        true
+    };
+    // Watched before the first read, so no change falls between the two.
+    let changes = Changes::new().and_then(register);
+    if !publish() {
+        return;
+    }
+    let changes = match changes {
+        Ok(changes) => changes,
+        Err(error) => {
+            tracing::warn!(%error, "the volume's ceiling is not followed; a change applies at the next start");
+            return;
+        }
+    };
+    loop {
+        // `take` answers "nothing" rather than `WouldBlock`, so the readiness is cleared here:
+        // events that come later make the descriptor ready again.
+        let taken = match changes.readable().await {
+            Ok(mut ready) => {
+                ready.clear_ready();
+                changes.get_ref().take()
+            }
+            Err(error) => Err(error),
+        };
+        match taken {
+            Ok(false) => {}
+            Ok(true) if publish() => {}
+            Ok(true) => return,
+            Err(error) => {
+                tracing::warn!(%error, "the volume's ceiling is no longer followed");
+                return;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1242,6 +1345,24 @@ mod tests {
                 ("application.id", "os.athanor.Osd"),
             ]
         );
+    }
+
+    #[test]
+    fn the_output_goes_above_100_only_with_the_opt_in_and_is_never_raised_without() {
+        let off = AudioState::default();
+        assert_eq!(off.output_ceiling(), 100.0);
+        assert_eq!(off.output_percent(130.0, 40.0), 100);
+        assert_eq!(off.output_percent(140.0, 130.6), 130, "kept, not raised");
+        assert_eq!(off.output_percent(120.0, 130.6), 120, "lowered");
+        assert_eq!(off.output_percent(f64::NAN, 130.0), 0);
+        let on = AudioState {
+            amplified: true,
+            ..AudioState::default()
+        };
+        assert_eq!(on.output_ceiling(), 150.0);
+        assert_eq!(on.output_percent(130.4, 40.0), 130);
+        assert_eq!(on.output_percent(400.0, 40.0), 150);
+        assert_eq!(on.output_percent(-3.0, 40.0), 0);
     }
 
     #[test]
