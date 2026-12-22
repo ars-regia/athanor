@@ -142,10 +142,7 @@
     "espeak-ng"
   ],
   "upstream_desktop": [
-    "cosmic-app-library",
     "cosmic-workspaces",
-    "cosmic-launcher",
-    "pop-launcher",
     "cosmic-settings",
     "cosmic-randr",
     "cosmic-icon-theme",
