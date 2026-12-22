@@ -622,7 +622,7 @@ stage_other() {
     evidence "appendRule as $OTHER is refused without an administrator: $(tr '\n' ' ' <<< "$out")"
     remove_other_account || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER's session ended"
-    pass "other: a non-wheel account's session lists devices and needs an administrator to change the policy"
+    pass "other: a non-wheel account's session lists devices, may ask for applyDevicePolicy and needs an administrator to append a rule"
 }
 
 # Every device the run plugged, every unit it started, every rule naming its sticks. Each step

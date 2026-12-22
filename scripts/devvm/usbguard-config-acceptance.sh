@@ -21,7 +21,7 @@
 #   hotplug   11: at the greeter a usb-kbd and a usb-hub are blocked; signed in as the wheel user,
 #             InsertedDevicePolicy turns apply-policy and a second usb-kbd and usb-hub are allowed
 #   nonwheel  12: InsertedDevicePolicy is block at the greeter and turns apply-policy once a
-#             non-wheel account has signed in (#1649); the target of a usb-kbd added then (recorded)
+#             non-wheel account has signed in (#1649); a usb-kbd added then is allowed
 #   health    14: no SELinux denial naming usbguard, no failed unit
 #
 # Run 1, the unedited machine (the guest on the published image, nobody signed in):
@@ -265,8 +265,8 @@ stage_nonwheel() {
     wait_until 30 applying ||
         fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy) 30 s after $OTHER signed in"
     plug usb-kbd ATHKBD3 3
-    sleep 5
-    recorded "a usb-kbd added in $OTHER's session: $(device_line ATHKBD3)"
+    wait_until 20 target_is ATHKBD3 allow || fail "the keyboard in $OTHER's session is not allowed: $(device_line ATHKBD3)"
+    evidence "$(device_line ATHKBD3)"
     unplug_all
     remove_other || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER signed out"
