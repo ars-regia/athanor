@@ -10,10 +10,7 @@
 # The exit trap removes every device and account the run added. Screenshots go to
 # .scratch/usbguard-config-acceptance/.
 #
-#   before    9, recorded, on the published image: the daemon's IPC and policy lines and rules;
-#             then, from InsertedDevicePolicy=block, `athanor-usbguard-hook unlock` as the wheel
-#             user and as a non-wheel account, with the parameter after each; the parameter is
-#             put back
+#   before    9, recorded, on the published image: the daemon's IPC and policy lines and rules
 #   edit      13: appends a comment line to /etc/usbguard/usbguard-daemon.conf, before the switch
 #   upgrade   13, recorded, after the switch: whether each file equals Athanor's, and whether the
 #             edit is still there
@@ -23,8 +20,8 @@
 #             stopped, it leaves every controller blocking new devices (#1955); it is started again
 #   hotplug   11: at the greeter a usb-kbd and a usb-hub are blocked; signed in as the wheel user,
 #             InsertedDevicePolicy turns apply-policy and a second usb-kbd and usb-hub are allowed
-#   nonwheel  12, recorded: from InsertedDevicePolicy=block, a non-wheel account signed in at the
-#             greeter; the parameter after the sign-in and the target of a usb-kbd added then
+#   nonwheel  12: a non-wheel account signed in at the greeter: InsertedDevicePolicy turns
+#             apply-policy (#1649); the target of a usb-kbd added then (recorded)
 #   health    14: no SELinux denial naming usbguard, no failed unit
 #
 # Run 1, the unedited machine (the guest on the published image, nobody signed in):
@@ -64,7 +61,7 @@ OTHER_CREATED=
 PROBES_PUSHED=
 
 fail() { die "FAIL  $STAGE: $*"; }
-pass() { echo "PASS  $STAGE${1:+: $1}"; }
+pass() { echo "PASS  $STAGE"; }
 recorded() { echo "RECORDED  $STAGE: $*"; }
 evidence() { echo "EVIDENCE  $STAGE: $*"; }
 
@@ -180,28 +177,10 @@ remove_other() {
     OTHER_CREATED=
 }
 
-# The hook as USER (the session calls it at sign-in), from InsertedDevicePolicy=block.
-hook_as() { # hook_as USER
-    local rc=0 out
-    guest_ssh sudo usbguard set-parameter InsertedDevicePolicy block > /dev/null
-    out=$(guest_ssh sudo -u "$1" usbguard get-parameter InsertedDevicePolicy 2>&1) || rc=$?
-    recorded "as $1: usbguard get-parameter InsertedDevicePolicy: $out (exit $rc)"
-    rc=0
-    out=$(guest_ssh sudo -u "$1" athanor-usbguard-hook unlock 2>&1) || rc=$?
-    recorded "as $1: athanor-usbguard-hook unlock: exit $rc $out; InsertedDevicePolicy after it: $(parameter InsertedDevicePolicy)"
-}
-
 stage_before() {
-    local initial
     recorded "$(guest_ssh sudo grep -E "'^(IPC|InsertedDevicePolicy|ImplicitPolicyTarget|PresentDevicePolicy|RestoreControllerDeviceState)'" /etc/usbguard/usbguard-daemon.conf | tr '\n' ' ')"
     recorded "rules: $(guest_ssh sudo usbguard list-rules | tr '\n' ' ')"
-    initial=$(parameter InsertedDevicePolicy)
-    hook_as "$(guest_ssh id -un)"
-    create_other
-    hook_as "$OTHER"
-    remove_other || fail "$OTHER could not be removed"
-    guest_ssh sudo usbguard set-parameter InsertedDevicePolicy "$initial" > /dev/null
-    pass "the parameter put back to $initial"
+    pass
 }
 
 stage_edit() {
@@ -242,7 +221,8 @@ stage_inforce() {
     out=$(guest_ssh sudo journalctl -b -q -o cat -u usbguard.service) || fail "cannot read usbguard's journal"
     ! grep -qi 'permission' <<< "$out" || fail "usbguard logged a permission error: $(grep -i permission <<< "$out")"
     # RestoreControllerDeviceState=false (#1955): the daemon's IPC does not give this setting, so
-    # read what a stopped daemon leaves. usbguard-dbus stops with the daemon and starts it again.
+    # read what a stopped daemon leaves. usbguard-dbus stops with the daemon and starts it
+    # again; athanor-usbguard-policy, wanted by the daemon, comes back with it.
     guest_ssh sudo systemctl stop usbguard.service || fail "cannot stop usbguard.service"
     out=$(guest_ssh "cat /sys/bus/usb/devices/usb*/authorized_default") || fail "cannot read authorized_default: $out"
     guest_ssh sudo systemctl start usbguard-dbus.service || fail "cannot start usbguard-dbus.service"
@@ -277,13 +257,11 @@ stage_hotplug() {
 
 stage_nonwheel() {
     nobody_signed_in || fail "someone is signed in: this stage starts at the greeter"
-    # A fresh boot's value: nothing sets block again when a session ends until LP18 step 10.
-    guest_ssh sudo usbguard set-parameter InsertedDevicePolicy block > /dev/null
     create_other
     guest_ssh sudo systemctl restart greetd
     sign_in "$OTHER" "$OTHER_FULL"
-    sleep 10 # the session's hook runs at its start
-    recorded "InsertedDevicePolicy in $OTHER's session: $(parameter InsertedDevicePolicy)"
+    wait_until 30 applying ||
+        fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy) 30 s after $OTHER signed in"
     plug usb-kbd ATHKBD3 3
     sleep 5
     recorded "a usb-kbd added in $OTHER's session: $(device_line ATHKBD3)"

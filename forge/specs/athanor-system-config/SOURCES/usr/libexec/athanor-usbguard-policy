@@ -1,0 +1,135 @@
+#!/usr/bin/python3
+"""USBGuard follows the lock (doc_lock_and_prompts.md LP4 and LP18 step 10, #1649).
+
+InsertedDevicePolicy is apply-policy only while the active session of seat0 is a user's and
+logind's LockedHint is false on it, and block in every other case. block is set before anything
+is read, and every value written is read back. An error sets block and ends the service with
+status 1; systemd starts it again, and it sets block first.
+"""
+
+import subprocess
+import sys
+
+USBGUARD = "/usr/bin/usbguard"
+PARAMETER = "InsertedDevicePolicy"
+BLOCK = "block"
+APPLY = "apply-policy"
+TIMEOUT = 5  # seconds, for each usbguard run and each D-Bus call
+
+LOGIN1 = "org.freedesktop.login1"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+
+
+def usbguard(*args):
+    done = subprocess.run(
+        [USBGUARD, *args],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=TIMEOUT,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def set_policy(value):
+    usbguard("set-parameter", PARAMETER, value)
+    found = usbguard("get-parameter", PARAMETER)
+    if found != value:
+        raise RuntimeError(f"{PARAMETER} is {found!r} after setting {value}")
+
+
+def active_session(call):
+    """The logind properties of seat0's active session; none when it has no active session."""
+    (seat,) = call("/org/freedesktop/login1", f"{LOGIN1}.Manager", "GetSeat", "seat0")
+    ((session, path),) = call(
+        seat, PROPERTIES, "Get", f"{LOGIN1}.Seat", "ActiveSession"
+    )
+    if not session:
+        return {}
+    (properties,) = call(path, PROPERTIES, "GetAll", f"{LOGIN1}.Session")
+    return properties
+
+
+def policy_for(session):
+    """apply-policy for a user's active, unlocked session; a property that is missing or of
+    another type is not one."""
+    unlocked = (
+        session.get("Class") == "user"
+        and session.get("Active") is True
+        and session.get("LockedHint") is False
+    )
+    return APPLY if unlocked else BLOCK
+
+
+def connect():
+    """(call, wait) on the system bus: call a method of logind, and wait until it signals."""
+    # Imported here: a gi that does not load must not come before the first block.
+    from gi.repository import Gio, GLib
+
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    context = GLib.MainContext.default()
+    signals = []
+
+    def signalled(*_args):
+        signals.append(True)
+
+    def call(path, interface, method, *args):
+        return bus.call_sync(
+            LOGIN1,
+            path,
+            interface,
+            method,
+            GLib.Variant(f"({'s' * len(args)})", args),
+            None,
+            Gio.DBusCallFlags.NONE,
+            TIMEOUT * 1000,
+            None,
+        ).unpack()
+
+    def wait():
+        while not signals:
+            context.iteration(True)
+        while context.iteration(False):
+            pass
+        # Emptied before the caller reads: a change during the read ends the next wait.
+        signals.clear()
+
+    # Every signal of logind, and logind leaving or taking its name. Subscribed before the
+    # first read, so no change falls between the two.
+    none = Gio.DBusSignalFlags.NONE
+    bus.signal_subscribe(LOGIN1, None, None, None, None, none, signalled)
+    bus.signal_subscribe(
+        "org.freedesktop.DBus",
+        "org.freedesktop.DBus",
+        "NameOwnerChanged",
+        "/org/freedesktop/DBus",
+        LOGIN1,
+        none,
+        signalled,
+    )
+    return call, wait
+
+
+def follow():
+    set_policy(BLOCK)
+    call, wait = connect()
+    while True:
+        set_policy(policy_for(active_session(call)))
+        wait()
+
+
+def main():
+    try:
+        follow()
+    except Exception as error:
+        print(f"<3>{error!r}: setting {BLOCK}", file=sys.stderr, flush=True)
+    try:
+        set_policy(BLOCK)
+    except Exception as error:
+        print(f"<2>{BLOCK} is not set: {error!r}", file=sys.stderr, flush=True)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -11,6 +11,7 @@ enable athanor-flatpak-update.timer
 enable usbguard.service
 enable usbguard-dbus.service
 enable athanor-usbguard-internal.service
+enable athanor-usbguard-policy.service
 enable boltd.service
 
 # Accounts are classic. Fedora's 90-systemd.preset enables homed, and this file sorts first.

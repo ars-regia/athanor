@@ -173,8 +173,7 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
   user in at the greeter itself.
 - `usbguard-config-acceptance.sh [stage...]` checks that Athanor's `usbguard-daemon.conf` and
   `rules.conf` are in force (#1948): `before` records, on the published image, what the daemon
-  runs on and whether `athanor-usbguard-hook` works for a wheel and a non-wheel account; on an
-  image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`, the files
+  runs on; on an image built with `local-image.sh --push-to-vm forge/specs/athanor-system-config`, the files
   equal Athanor's, the daemon blocks a `usb-kbd` and a `usb-hub` added at the greeter and allows
   them after the wheel user signs in, and `upgrade` records which files an update replaced
   (run twice, the second time after `edit`). The script's header gives both runs. It signs

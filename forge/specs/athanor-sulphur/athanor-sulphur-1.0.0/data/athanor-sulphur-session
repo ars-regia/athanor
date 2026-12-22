@@ -130,10 +130,6 @@ if [ -z "${XDG_SESSION_ID:-}" ] ||
     hand_off "the session class cannot be read from logind (XDG_SESSION_ID=${XDG_SESSION_ID:-})"
 fi
 export XDG_SESSION_CLASS="$class"
-# The USB policy is relaxed for an unlocked session.
-if ! /usr/bin/athanor-usbguard-hook unlock; then
-    hand_off "athanor-usbguard-hook unlock failed"
-fi
 
 # 5. The discriminator athanor-control-center-shortcut tests (ConditionEnvironment=), and the
 # system's keyboard setting, from which the compositor's keymap reads XKB_DEFAULT_* when the

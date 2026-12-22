@@ -116,6 +116,11 @@ class BaselineTest(unittest.TestCase):
             ["RestoreControllerDeviceState=false"],
         )
 
+    def test_only_root_reaches_the_daemon(self):
+        # The hook that needed wheel is gone (doc_lock_and_prompts.md LP18 step 10).
+        conf = (SOURCES / "usbguard-daemon.conf").read_text().splitlines()
+        self.assertEqual([line for line in conf if line.startswith("IPC")], ["IPCAllowedUsers=root"])
+
 
 def raw_descriptors(configurations):
     """The descriptors attribute of a device in sysfs: the device descriptor, then each

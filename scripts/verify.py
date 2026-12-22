@@ -7580,8 +7580,6 @@ CITATION_LINES_KEPT = {
         "an SELinux CIL policy, a kind of file with no symbol",
     "forge/specs/athanor-shelld/athanor-shelld-1.0.0/data/athanor-shelld.service":
         "a systemd unit, whose settings have no symbol",
-    "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/athanor-sulphur-session":
-        "a script whose cited lines are top-level statements, outside any function",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/globals":
         "a data file, a list of globals",
     "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/data/privileged-clients":
