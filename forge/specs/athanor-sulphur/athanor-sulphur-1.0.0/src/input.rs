@@ -407,7 +407,8 @@ impl State {
                 let factor = self.scroll_factor(&event.device());
                 scroll(self, &pointer, &event, factor);
             }
-            // A gesture goes to the focused surface; one still disarms Super alone (D4).
+            // A gesture goes to the focused surface, the three-finger swipe to the compositor
+            // (`gestures.rs`); one still disarms Super alone (D4).
             event @ (InputEvent::GestureSwipeBegin { .. }
             | InputEvent::GestureSwipeUpdate { .. }
             | InputEvent::GestureSwipeEnd { .. }

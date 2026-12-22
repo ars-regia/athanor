@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cases
@@ -32,6 +33,16 @@ BOUND = {"case": "a", "cause": "the badge", "issue": 591, "regions": [[10, 10, 2
 def measured(case, outside, box, inside, differing=200):
     """A differing case of the launcher whose bounds were measured."""
     return gr.Result("launcher", case, differing, 64, False, (outside, box, inside))
+
+# HIDDEN is empty since the overview came (#835): the rule is checked on two sample controls.
+SAMPLE = {
+    "bar-workspaces": ("a sample control the bar hides", 835),
+    "dock-workspaces": ("a sample button the dock hides", 835),
+}
+SAMPLE_NAMES = {
+    "bar-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
+    "dock-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
+}
 
 
 class GoldenReportTest(unittest.TestCase):
@@ -370,6 +381,14 @@ class GoldenReportTest(unittest.TestCase):
             self.assertTrue(entry["reason"].strip(), entry["item"])
         self.assertTrue(all("#1147" in e["reason"] for e in items if e["item"] in (5, 6)))
 
+    def test_no_control_is_hidden_since_the_overview_came(self):
+        self.assertEqual(gr.HIDDEN, {})
+        self.assertEqual(gr.NAMES, {})
+        for surface, tag in gr.expected(gr.surfaces()):
+            self.assertEqual(gr.hidden(surface, tag), set(), tag)
+        self.assertEqual(gr.exemptions("float", "visible", "en"), {})
+
+    @mock.patch.dict(gr.HIDDEN, SAMPLE)
     def test_the_controls_decision_28_hides_follow_the_presets(self):
         bar_ws, dock_ws = "bar-workspaces", "dock-workspaces"
         self.assertEqual(gr.hidden("bar", "bar-light-1.0-en"), set())
@@ -404,6 +423,7 @@ class GoldenReportTest(unittest.TestCase):
         bar = {name.strip() for names in bar for name in names.split("|")} - {"bar-running"}
         self.assertEqual(bar, set(gr.BAR_PRESET_SURFACES))
 
+    @mock.patch.dict(gr.HIDDEN, SAMPLE)
     def test_a_differing_case_names_each_control_decision_28_hides(self):
         tag = "layout-float-top-visible-2o-1.5-land"
         entries = hidden_entries("layout", tag)
@@ -414,6 +434,7 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("decision 28", problems[0])
 
+    @mock.patch.dict(gr.HIDDEN, SAMPLE)
     def test_a_decision_28_entry_for_a_control_the_case_does_not_draw_fails(self):
         tag = "bar-light-1.0-en"
         stray = {"case": tag, "cause": gr.HIDDEN["bar-workspaces"][0], "issue": gr.HIDDEN["bar-workspaces"][1]}
@@ -421,6 +442,7 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("does not draw", problems[0])
 
+    @mock.patch.dict(gr.HIDDEN, SAMPLE)
     def test_a_decision_28_entry_names_its_controls_issue(self):
         tag = "dock-light-1.0-en"
         entries = hidden_entries("dock", tag)
@@ -450,6 +472,8 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(gr.report(results, entries)[1], [])
 
 
+    @mock.patch.dict(gr.HIDDEN, SAMPLE)
+    @mock.patch.dict(gr.NAMES, SAMPLE_NAMES)
     def test_the_comparators_exempt_by_the_same_rule(self):
         bar_ws, dock_ws = gr.HIDDEN["bar-workspaces"], gr.HIDDEN["dock-workspaces"]
         self.assertEqual(gr.exemptions("float", "-", "en"), {"Workspaces": bar_ws})

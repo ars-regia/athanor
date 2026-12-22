@@ -1,6 +1,7 @@
 Screen reader on.
 Dock
 Launcher button
+Workspaces button
 COSMIC Settings collapsed button
 opens popup
 CC Window: cc-window-1 collapsed button
@@ -11,6 +12,7 @@ Running
 opens popup
 Applications button
 Launcher button
+Workspaces button
 COSMIC Settings collapsed button
 opens popup
 CC Window: cc-window-1 collapsed button

@@ -1,5 +1,6 @@
-//! `os.athanor.Overview1` at `/os/athanor/Overview1` (doc_overview.md OV2): `Show()`, `Toggle()`
-//! and `ShowApplication(s app_id)`, returning nothing. Any peer of the session bus may call; a
+//! `os.athanor.Overview1` at `/os/athanor/Overview1` (doc_overview.md OV2): `Show()`, `Hide()`,
+//! `Toggle()` and `ShowApplication(s app_id)`, returning nothing. `Hide()` is the three-finger
+//! swipe down's (OV33), and leaves a hidden overview as it is. Any peer of the session bus may call; a
 //! call can only show or hide the overview on the user's own screen (OV16). A method reads the
 //! session's lock state on the system bus and awaits no reply on the connection that serves it
 //! (#1035). Each call is answered in the order it came:
@@ -41,6 +42,8 @@ pub const CALLS: usize = 16;
 pub enum Call {
     /// `Show()`.
     Show,
+    /// `Hide()`.
+    Hide,
     /// `Toggle()`.
     Toggle,
     /// `ShowApplication(app_id)`.
@@ -84,6 +87,10 @@ impl Overview {
     // `&self`: the interface is not held across the lock state's round trips.
     async fn show(&self) -> fdo::Result<()> {
         self.ordered(Call::Show, self.locked()).await
+    }
+
+    async fn hide(&self) -> fdo::Result<()> {
+        self.ordered(Call::Hide, self.locked()).await
     }
 
     async fn toggle(&self) -> fdo::Result<()> {
@@ -284,9 +291,10 @@ mod tests {
         )
     }
 
-    fn every_call() -> [Call; 3] {
+    fn every_call() -> [Call; 4] {
         [
             Call::Show,
+            Call::Hide,
             Call::Toggle,
             Call::ShowApplication("org.example.App".into()),
         ]

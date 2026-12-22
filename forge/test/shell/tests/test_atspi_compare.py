@@ -664,6 +664,20 @@ class GalleryTest(unittest.TestCase):
             )
 
 
+# golden_report.HIDDEN is empty since the overview came (#835): the rule is checked on two
+# sample controls.
+SAMPLE = {
+    "bar-workspaces": ("a sample control the bar hides", 835),
+    "dock-workspaces": ("a sample button the dock hides", 835),
+}
+SAMPLE_NAMES = {
+    "bar-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
+    "dock-workspaces": {"en": "Workspaces", "it": "Spazi di lavoro"},
+}
+
+
+@mock.patch.dict(gr.HIDDEN, SAMPLE)
+@mock.patch.dict(gr.NAMES, SAMPLE_NAMES)
 class HiddenTest(unittest.TestCase):
     """doc_own_stack.md, decision 28 item 3: under the own compositor the controls it hides are
     exempt, each with the decision and its control's issue, from golden_report.exemptions."""
@@ -685,7 +699,7 @@ class HiddenTest(unittest.TestCase):
             lines, failures = compare.compare(reference, transcript, exempt)
             self.assertEqual(failures, [])
             self.assertIn(
-                f"button {names[0]!r}: hidden; decision 28 hides the dock's workspaces button (#835)",
+                f"button {names[0]!r}: hidden; a sample button the dock hides (#835)",
                 lines,
             )
 
@@ -702,7 +716,7 @@ class HiddenTest(unittest.TestCase):
         self.assertEqual(
             compare.compare(reference, reference, exempt)[1],
             [
-                "button 'Workspaces': present, but exempt: decision 28 hides the dock's workspaces button (#835)",
+                "button 'Workspaces': present, but exempt: a sample button the dock hides (#835)",
             ],
         )
 

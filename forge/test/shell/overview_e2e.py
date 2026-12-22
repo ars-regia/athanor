@@ -10,7 +10,7 @@ with gdbus. Each expectation is printed; the script exits 1 if one fails.
 - It owns os.athanor.Overview1, and its WAYLAND_DEBUG trace binds athanor_workspace_manager_v1
   with no protocol error (OV3, OV32).
 - Before a fake logind owns org.freedesktop.login1 every call is AccessDenied: a failed read of
-  the lock state counts as locked. With LockedHint false Show, Toggle and ShowApplication are
+  the lock state counts as locked. With LockedHint false Show, Hide, ShowApplication and Toggle are
   answered, and its trace opens the overview's layer surfaces and the hot corner's (OV4, OV14);
   a malformed app id is InvalidArgs (D5). With LockedHint true every call is AccessDenied, and the refusal is logged
   at info (OV10, D4).
@@ -66,7 +66,7 @@ print("ready", flush=True)
 GLib.MainLoop().run()
 """
 BIND = re.compile(r'wl_registry@\d+\.bind\(\d+, Some\("athanor_workspace_manager_v1"\)')
-CALLS = (("Show",), ("Toggle",), ("ShowApplication", "'org.example.App'"))
+CALLS = (("Show",), ("Hide",), ("ShowApplication", "'org.example.App'"), ("Toggle",))
 # libwayland prints a new object as "new id zwlr_layer_surface_v1@21" and wayland-rs without
 # "new id "; either may write "#" for "@".
 SURFACE = re.compile(
@@ -218,7 +218,7 @@ def main():
         text(TRACE)[-2000:],
     )
     # Only the shown state takes the keyboard; hidden and leaving give it back (OV4).
-    for (method, *args), shown in zip(CALLS, (True, False, True)):
+    for (method, *args), shown in zip(CALLS, (True, False, True, False)):
         keyboard = f"set_keyboard_interactivity({1 if shown else 0})"
         before = surface_requests(keyboard)
         code, error = call(method, *args)
@@ -228,6 +228,14 @@ def main():
             until(lambda: surface_requests(keyboard) > before, 10),
             text(TRACE)[-2000:],
         )
+    before = surface_requests("set_keyboard_interactivity(1)")
+    code, error = call("Hide")
+    expect("Hide while hidden is answered", code == 0, (code, error))
+    expect(
+        "Hide while hidden does not show the overview",
+        not until(lambda: surface_requests("set_keyboard_interactivity(1)") > before, 2),
+        text(TRACE)[-2000:],
+    )
     expect(
         "showing and hiding raise no protocol error",
         not re.search(r"wl_display@1\.error\(", text(TRACE)),
@@ -248,7 +256,7 @@ def main():
         len(
             re.findall(r"(INFO|<6>).*the session is locked; the call is refused", text(TRACE))
         )
-        >= 6,
+        >= 2 * len(CALLS),
         text(TRACE)[-2000:],
     )
     LOCKED.write_text("false", encoding="utf-8")

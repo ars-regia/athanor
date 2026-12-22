@@ -11683,26 +11683,30 @@ fn super_alt_escape_ends_the_compositor_even_locked() {
     run.stop();
 }
 
-/// Decision 28's keys stay unbound until what they open is built: Super+W and XF86LaunchA (the
-/// overview) and Super+V (the clipboard history) reach the focused client, and the compositor
-/// does nothing. The magnifier's Super+= and Super+- are bound
-/// (`a11y::super_equal_and_minus_step_the_magnifier`).
+/// Super+W and XF86LaunchA, which decision 28 left unbound until the overview came, call its
+/// `Toggle` at every press, and the client is sent only Super (doc_overview.md OV33); while
+/// locked both reach the lock surface and nothing is called. The magnifier's Super+= and
+/// Super+- are bound too (`a11y::super_equal_and_minus_step_the_magnifier`).
 #[test]
-fn decision_28_keys_reach_the_client_and_do_nothing() {
+fn super_w_and_launch_a_toggle_the_overview_and_not_while_locked() {
+    use crate::bindings::Action;
+    use crate::session_calls::OVERVIEW;
     let mut run = Running::start(None);
     let (mut window, _) = focused_window(&mut run);
-    for (codes, what) in [
-        (&[KEY_LEFTMETA, KEY_W][..], "Super+W"),
-        (&[KEY_SCALE], "XF86LaunchA"),
-        (&[KEY_LEFTMETA, KEY_V], "Super+V"),
-    ] {
-        reaches(&mut window, &mut run, codes, what);
+    let keys = [(&[KEY_LEFTMETA, KEY_W][..], "Super+W"), (&[KEY_SCALE], "XF86LaunchA")];
+    for (codes, what) in keys {
+        acts(&mut window, &mut run, codes, Some(Action::Call(&OVERVIEW)), what);
+    }
+    let (mut locker, _lock) = lock_session(&mut run);
+    for (codes, what) in keys {
+        reaches(&mut locker, &mut run, codes, &format!("locked {what}"));
     }
     run.stop();
 }
 
-/// The keys whose target is not built stay unbound (D12): Super+N (no `ToggleNotifications`)
-/// and Super+Alt+A (no entry point of the bar's accessibility menu).
+/// The keys whose target is not built stay unbound (D12): Super+N (no `ToggleNotifications`),
+/// Super+Alt+A (no entry point of the bar's accessibility menu) and Super+V (no clipboard
+/// history, decision 28).
 #[test]
 fn the_unbuilt_targets_do_nothing() {
     let mut run = Running::start(None);
@@ -11710,6 +11714,7 @@ fn the_unbuilt_targets_do_nothing() {
     for (codes, what) in [
         (&[KEY_LEFTMETA, KEY_N][..], "Super+N"),
         (&[KEY_LEFTMETA, KEY_LEFTALT, KEY_A], "Super+Alt+A"),
+        (&[KEY_LEFTMETA, KEY_V], "Super+V"),
     ] {
         reaches(&mut window, &mut run, codes, what);
     }
