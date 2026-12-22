@@ -55,7 +55,7 @@ impl Client {
                 return Ok(());
             };
             globals.cosmic = bind(registry, qh, 2..=3);
-            globals.athanor = bind(registry, qh, 1..=1);
+            globals.athanor = bind(registry, qh, 1..=2);
             globals.list = Some(list);
         }
         self.announce()?;
@@ -66,6 +66,19 @@ impl Client {
             )
         });
         Ok(())
+    }
+
+    /// Whether the windows this client watches carry `WindowState::fullscreen`: they do through
+    /// cosmic-comp's toplevel info and from version 2 of athanor-sulphur's toplevel manager.
+    /// False before the first watch.
+    pub fn observes_fullscreen(&self) -> bool {
+        let state = self.inner.state.borrow();
+        let globals = &state.globals.windows;
+        globals.cosmic.is_some()
+            || globals
+                .athanor
+                .as_ref()
+                .is_some_and(|manager| manager.version() >= 2)
     }
 }
 
@@ -155,10 +168,10 @@ pub(crate) mod tests {
         out
     }
 
-    /// A compositor speaking the wire protocol: it offers `offered`, answers each sync, records
-    /// the interface of every bind, and announces one window on the toplevel list, until the
-    /// client hangs up.
-    fn serve(mut stream: UnixStream, offered: &[&str], bound: &Mutex<Vec<String>>) {
+    /// A compositor speaking the wire protocol: it offers `offered`, each at `version`, answers
+    /// each sync, records the interface of every bind, and announces one window on the toplevel
+    /// list, until the client hangs up.
+    fn serve(mut stream: UnixStream, offered: &[&str], version: u32, bound: &Mutex<Vec<String>>) {
         let word = |bytes: &[u8], at: usize| {
             u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("word"))
         };
@@ -175,7 +188,7 @@ pub(crate) mod tests {
                     let id = word(&body, 0);
                     registry = Some(id);
                     for (name, interface) in (1u32..).zip(offered) {
-                        let version = 1u32.to_ne_bytes();
+                        let version = version.to_ne_bytes();
                         let args = [&name.to_ne_bytes()[..], &string(interface), &version].concat();
                         reply.extend(message(id, 0, &args));
                     }
@@ -217,10 +230,19 @@ pub(crate) mod tests {
         offered: &'static [&'static str],
         connect: fn(&Connection) -> Result<Client, Error>,
     ) -> (Connection, Client, Arc<Mutex<Vec<String>>>) {
+        connect_to_version(offered, 1, connect)
+    }
+
+    /// As [`connect_with`], every global being offered at `version`.
+    fn connect_to_version(
+        offered: &'static [&'static str],
+        version: u32,
+        connect: fn(&Connection) -> Result<Client, Error>,
+    ) -> (Connection, Client, Arc<Mutex<Vec<String>>>) {
         let (ours, theirs) = UnixStream::pair().expect("socket pair");
         let bound = Arc::new(Mutex::new(Vec::new()));
         let record = bound.clone();
-        std::thread::spawn(move || serve(theirs, offered, &record));
+        std::thread::spawn(move || serve(theirs, offered, version, &record));
         let connection = Connection::from_socket(ours).expect("connection");
         let client = connect(&connection).expect("client");
         (connection, client, bound)
@@ -268,6 +290,29 @@ pub(crate) mod tests {
                 1,
                 "{bound:?}"
             );
+        }
+    }
+
+    /// The windows carry their fullscreen state from version 2 of athanor-sulphur's manager, and
+    /// through cosmic-comp's info; the answer is of what was bound, so none before the watch.
+    #[test]
+    fn the_fullscreen_state_is_observed_from_version_2() {
+        let _context = crate::MAIN_CONTEXT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        const COSMIC: &str = "zcosmic_toplevel_info_v1";
+        let cases: [(&'static [&'static str], u32, bool); 4] = [
+            (&[TOPLEVEL_LIST, TOPLEVEL_MANAGER], 1, false),
+            (&[TOPLEVEL_LIST, TOPLEVEL_MANAGER], 2, true),
+            (&[TOPLEVEL_LIST, COSMIC], 2, true),
+            (&[TOPLEVEL_LIST], 2, false),
+        ];
+        for (offered, version, observed) in cases {
+            let (_connection, client, _bound) =
+                connect_to_version(offered, version, Client::connect_wayland);
+            assert!(!client.observes_fullscreen(), "not watched yet");
+            client.watch_windows().expect("watch the windows");
+            assert_eq!(client.observes_fullscreen(), observed, "{offered:?} {version}");
         }
     }
 
