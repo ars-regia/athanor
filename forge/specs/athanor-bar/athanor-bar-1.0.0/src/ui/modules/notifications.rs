@@ -483,16 +483,16 @@ impl Service {
     }
 
     fn call(&self, method: &'static str, args: glib::Variant) {
-        self.call_then(method, args, |_| {});
+        self.call_then(method, args, |_, _| {});
     }
 
-    /// `call`, then `done` once the daemon accepted it, unless the daemon changed since. A
-    /// refused call redraws, so a switch shows the service's state, not the refused wish.
+    /// `call`, then `done` with the reply once the daemon accepted it, unless the daemon changed
+    /// since. A refused call redraws, so a switch shows the service's state, not the refused wish.
     fn call_then(
         &self,
         method: &'static str,
         args: glib::Variant,
-        done: impl FnOnce(&Service) + 'static,
+        done: impl FnOnce(&Service, &glib::Variant) + 'static,
     ) {
         if self.state.get() != State::Live {
             return;
@@ -521,7 +521,7 @@ impl Service {
                 return;
             };
             match reply {
-                Ok(_) => done(&service),
+                Ok(reply) => done(&service, &reply),
                 Err(err) => {
                     tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
                     service.changed();
@@ -562,20 +562,50 @@ impl Service {
     /// The bar takes the new state only once the daemon accepted it; a refused call leaves the
     /// switch as the daemon has it.
     fn set_dnd(&self, on: bool) {
-        self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service| {
+        self.call_then("SetDoNotDisturb", (on,).to_variant(), move |service, _| {
             service.dnd_is(on);
             service.changed();
         });
     }
 
     /// Do not disturb is now `on` in the daemon, whoever changed it: the bar, Settings or a
-    /// schedule. On, it ends the popups it silences.
+    /// schedule. Turned on, it ends the popups it silences, and only the daemon knows which they
+    /// are: an application's rule can bypass it (NC5).
     fn dnd_is(&self, on: bool) {
-        self.dnd.set(on);
-        if on {
-            let ended = self.popups.borrow_mut().end_non_critical();
-            self.ended(&ended);
+        if self.dnd_turned_on(on) {
+            self.call_then("List", ().to_variant(), |service, reply| {
+                service.silence(reply);
+            });
         }
+    }
+
+    /// Takes the state and says whether it went from off to on: only that ends popups, not
+    /// another reason or end of one already on.
+    fn dnd_turned_on(&self, on: bool) -> bool {
+        !self.dnd.replace(on) && on
+    }
+
+    /// Ends the popups that `reply`, the daemon's `List` after do not disturb turned on, gives no
+    /// time any more; none when it is off again.
+    fn silence(&self, reply: &glib::Variant) {
+        let Some((on, list)) = decode_list(reply) else {
+            tracing::warn!(
+                reply_type = reply.type_().as_str(),
+                "athanor-shelld answered List with an unexpected type; the popups end at their time"
+            );
+            return;
+        };
+        if !on {
+            return;
+        }
+        let silenced: Vec<u32> = list
+            .iter()
+            .filter(|notice| notice.popup_ms_left == 0)
+            .map(|notice| notice.id)
+            .collect();
+        let ended = self.popups.borrow_mut().end_silenced(&silenced);
+        self.ended(&ended);
+        self.changed();
     }
 
     fn clear_all(&self) {
@@ -1359,8 +1389,9 @@ impl Module for Notifications {
 mod tests {
     use super::*;
 
-    /// NC8: a change the bar did not ask for, as a schedule's, moves its switch and ends the
-    /// popups it silences; a body of another type moves nothing.
+    /// NC8: a change the bar did not ask for, as a schedule's, moves its switch; a body of another
+    /// type moves nothing. Turned on, it ends the popups the daemon gives no time any more, not
+    /// those of an application that bypasses it, and one already on ends none.
     #[test]
     fn the_bar_follows_a_do_not_disturb_it_did_not_set() {
         let context = glib::MainContext::new();
@@ -1369,16 +1400,49 @@ mod tests {
             service.state.set(State::Live);
             assert!(service.popups.borrow_mut().show(1, 60_000, false));
             assert!(service.popups.borrow_mut().show(2, 60_000, true));
+            assert!(service.popups.borrow_mut().show(3, 60_000, false));
             let none = HashMap::<String, String>::new();
             let body = |on: bool| (on, "schedule", 0u64, none.clone()).to_variant();
             service.signal("DoNotDisturbChanged", &(true,).to_variant());
             assert!(!service.dnd.get());
             service.signal("DoNotDisturbChanged", &body(true));
             assert!(service.dnd.get());
-            let ended = service.popups.borrow_mut().end_non_critical();
-            assert!(ended.is_empty(), "the popup had ended already");
+            let reply = |on: bool, left: &[(u32, u32)]| {
+                let wire = |&(id, left): &(u32, u32)| {
+                    let none = Vec::<(String, String)>::new();
+                    let picture = Vec::<u8>::new();
+                    (
+                        id, "Files", "Copied", "", none, 1u8, false, false, "", "", "", 0u32, 0u32,
+                        picture, 60_000u32, left,
+                    )
+                };
+                (on, left.iter().map(wire).collect::<Vec<_>>()).to_variant()
+            };
+            let shown = || {
+                let mut shown = service.popups.borrow().visible();
+                shown.sort_unstable();
+                shown
+            };
+            assert_eq!(
+                shown(),
+                [1, 2, 3],
+                "until the daemon says which are silenced"
+            );
+            // 1 bypasses do not disturb, 2 is critical, 3 is silenced, 4 has no popup.
+            let left = [(1, 59_000), (2, u32::MAX), (3, 0), (4, 0)];
+            service.silence(&reply(false, &left));
+            assert_eq!(shown(), [1, 2, 3], "off again before the answer");
+            service.silence(&(true,).to_variant());
+            assert_eq!(shown(), [1, 2, 3], "an answer of another type");
+            service.silence(&reply(true, &left));
+            assert_eq!(shown(), [1, 2]);
+            // On already: another reason, or another end.
+            service.signal("DoNotDisturbChanged", &body(true));
+            assert_eq!(shown(), [1, 2]);
+            assert!(!service.dnd_turned_on(true), "on already");
             service.signal("DoNotDisturbChanged", &body(false));
             assert!(!service.dnd.get());
+            assert!(!service.dnd_turned_on(false) && service.dnd_turned_on(true));
         });
         followed.expect("the thread's context");
     }

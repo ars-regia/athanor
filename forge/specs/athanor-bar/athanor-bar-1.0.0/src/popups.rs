@@ -66,15 +66,17 @@ impl Popups {
         ended
     }
 
-    /// Do not disturb: every popup but a critical one ends (BR4).
-    pub fn end_non_critical(&mut self) -> Vec<u32> {
-        let ended = self
-            .live
-            .iter()
-            .filter(|live| !live.critical)
-            .map(|live| live.id)
-            .collect();
-        self.live.retain(|live| live.critical);
+    /// Do not disturb: the popups in `silenced` end, but never a critical one (BR4). Returns the
+    /// ids of those that ended.
+    pub fn end_silenced(&mut self, silenced: &[u32]) -> Vec<u32> {
+        let mut ended = Vec::new();
+        self.live.retain(|live| {
+            let ends = !live.critical && silenced.contains(&live.id);
+            if ends {
+                ended.push(live.id);
+            }
+            !ends
+        });
         ended
     }
 
@@ -282,12 +284,12 @@ mod tests {
     }
 
     #[test]
-    fn do_not_disturb_keeps_only_critical_popups() {
+    fn do_not_disturb_ends_the_silenced_popups_but_a_critical_one() {
         let mut popups = Popups::default();
         popups.show(1, WAITS, false);
         popups.show(2, WAITS, true);
         popups.show(3, 4000, false);
-        assert_eq!(popups.end_non_critical(), [1, 3]);
-        assert_eq!(popups.visible(), [2]);
+        assert_eq!(popups.end_silenced(&[1, 2, 7]), [1], "3 is not silenced");
+        assert_eq!(popups.visible(), [3, 2]);
     }
 }
