@@ -20,6 +20,7 @@ paths:
   - "system/athanor-apps/**"
   - "system/athanor-sal/**"
   - "system/athanor-wallpaper/**"
+  - "system/athanor-idle/**"
   - "forge/specs/athanor-library/**"
   - "forge/specs/athanor-lock/**"
   - "forge/specs/athanor-osd/**"

@@ -33,8 +33,8 @@ pipeline and installation; the image is specified in
   OD17 step 5. Both leave as their families move to the preference store under `$XDG_CONFIG_HOME/athanor/sulphur/` (ADR-0150), which only `athanor-sulphur-client` writes; `src/focus_theme.rs` already has, and reads the store.
 - **The polkit subject identifies the caller**, not the bus connection, and every action the
   code checks is declared in a `.policy` file (`verify.py polkit polkit-subject`).
-- **Shared dependency versions** come from `[workspace.dependencies]` in the root `Cargo.toml`;
-  a crate only one member uses may be its own. `verify.py workspace-deps` enforces it, except for
+- **A crate listed in `[workspace.dependencies]`** of the root `Cargo.toml` is used as
+  `{ workspace = true }`; `verify.py workspace-deps` fails on any other version, except for
   `OWN_VERSIONS` and the normal and build dependencies of `athanor-sal` (ADR-0126).
 - **`system/.gitignore` hides, among others, `output`, `test_*/`, `*.log`, `logs_*`, `mnt_*/` and
   `ctr_id` at any depth.** After adding files, run `git status --porcelain --ignored -- <dir>` and
@@ -56,5 +56,5 @@ python3 scripts/verify.py kickstart   # a missing ksvalidator is only noted loca
 python3 scripts/decode-drm-panic.py '<url or payload>'   # a kernel panic read from a QR code
 ```
 
-Crates that depend on `athanor-sal` build and test in the shell rig:
+Crates that link a system library, as `athanor-sal` and its dependents do, build and test in the rig:
 `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.

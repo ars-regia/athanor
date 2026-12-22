@@ -30,9 +30,9 @@ system is specified in `docs/architecture/doc_build_system.md` and package devel
   `OWN_LICENCE_EXCEPTIONS`; upstream specs a valid SPDX expression, and a new upstream spec
   joins `UPSTREAM_SPECS`.
 - **Rust crates under `specs/`** take the versions they share from `[workspace.dependencies]` in
-  the root `Cargo.toml` (`name = { workspace = true }`); a version only that crate uses may be
-  its own. The documented exception is the zbus 5 of `athanor-layout-chooser`, which keeps the
-  workspace's tokio runtime out.
+  the root `Cargo.toml` (`name = { workspace = true }`); a crate not listed there may have
+  its own version. `verify.py workspace-deps` fails on any other version of a listed one without an
+  `OWN_VERSIONS` entry, such as the zbus 5 of `athanor-layout-chooser`, which keeps tokio out.
 - **Stop and ask** before editing `forge/scripts/sign_attest.sh`, `forge/specs/polkit`,
   `forge/specs/athanor-lock`, `forge/specs/athanor-polkit-agent`, `forge/specs/athanor-unlockd`,
   `forge/specs/athanor-greeter-ui` (the login path), PAM or token validation (signing, polkit and
@@ -53,4 +53,4 @@ bash forge/scripts/run_spec_build.sh <builder image> specs/<package>
 The builder image comes from `forge/scripts/resolve_builder_image.sh`; the host needs x86-64-v3.
 
 A package with Python tests keeps them in `forge/specs/<package>/tests/`. Crates that
-depend on `athanor-sal` build and test in the rig: `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.
+link a system library, as `athanor-sal`, its dependents and `athanor-sulphur` do, build and test in the rig: `forge/test/shell/rig.sh cargo test -p <crate>`, after `forge/test/shell/rig.sh build-image`.
