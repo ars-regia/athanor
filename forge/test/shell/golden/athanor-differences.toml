@@ -5,13 +5,12 @@
 # may bound its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
 # `pixels`, the most differing pixels they hold (golden_report.py); the entries of #1994 and #2128
 # to #2131 must. The bounds of #1994 were measured from the golden report of 2026-12-19 (#2133):
-# each mask's bounding box, or at 1.5 left to right the badge's and the sheet's, 2 px wider on
-# each side, and a tenth more pixels than they held. Causes seen on the images:
+# the bounding box of the sheet's mask, 2 px wider on each side, and a tenth more pixels than it
+# held. Causes seen on the images:
 #
 #   #737: cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)
 #   #918: at scale 1.5 both compositors place a window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)
 #   #744: cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)
-#   #1994: under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge
 #   #1994: at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it
 #   #136: the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down; bounded as #1994 is, from the run of 2026-12-22 (#1602)
 #
@@ -1252,34 +1251,6 @@ cause = "decision 28 hides the dock's workspaces button"
 issue = 835
 
 [[difference]]
-case = "bar-shield-light-1.0-en"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1223, 762, 57, 38]]
-pixels = 466
-
-[[difference]]
-case = "bar-shield-light-1.0-de"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1223, 762, 57, 38]]
-pixels = 466
-
-[[difference]]
-case = "bar-shield-light-1.0-rtl"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[0, 762, 57, 38]]
-pixels = 467
-
-[[difference]]
-case = "bar-shield-light-1.5-en"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1195, 729, 85, 70]]
-pixels = 1342
-
-[[difference]]
 case = "bar-shield-light-1.5-en"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
@@ -1288,52 +1259,10 @@ pixels = 37431
 
 [[difference]]
 case = "bar-shield-light-1.5-de"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1195, 729, 85, 70]]
-pixels = 1346
-
-[[difference]]
-case = "bar-shield-light-1.5-de"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
 regions = [[814, 281, 466, 455]]
 pixels = 44931
-
-[[difference]]
-case = "bar-shield-light-1.5-rtl"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[0, 743, 85, 56]]
-pixels = 1180
-
-[[difference]]
-case = "bar-shield-dark-1.0-en"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1223, 762, 57, 38]]
-pixels = 465
-
-[[difference]]
-case = "bar-shield-dark-1.0-de"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1223, 762, 57, 38]]
-pixels = 465
-
-[[difference]]
-case = "bar-shield-dark-1.0-rtl"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[0, 762, 57, 38]]
-pixels = 465
-
-[[difference]]
-case = "bar-shield-dark-1.5-en"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1195, 729, 85, 70]]
-pixels = 1273
 
 [[difference]]
 case = "bar-shield-dark-1.5-en"
@@ -1344,24 +1273,10 @@ pixels = 36677
 
 [[difference]]
 case = "bar-shield-dark-1.5-de"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[1195, 729, 85, 70]]
-pixels = 1274
-
-[[difference]]
-case = "bar-shield-dark-1.5-de"
 cause = "at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it"
 issue = 1994
 regions = [[814, 282, 466, 453]]
 pixels = 44136
-
-[[difference]]
-case = "bar-shield-dark-1.5-rtl"
-cause = "under athanor-sulphur the trust shield of the bar-shield scene draws a focus ring and the amber warning badge where cosmic-comp's golden draws the green verified badge"
-issue = 1994
-regions = [[0, 743, 85, 56]]
-pixels = 1169
 
 [[difference]]
 case = "control-center-light-1.0-en"
