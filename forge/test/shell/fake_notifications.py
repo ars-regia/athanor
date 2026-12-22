@@ -45,6 +45,7 @@ NODE = Gio.DBusNodeInfo.new_for_xml(f"""
     <method name="List">
       <arg type="b" direction="out"/><arg type="a{WIRE}" direction="out"/>
     </method>
+    <method name="Silenced"><arg type="au" direction="out"/></method>
     <method name="Close"><arg type="u" direction="in"/><arg type="u" direction="in"/></method>
     <method name="InvokeAction">
       <arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
@@ -164,6 +165,9 @@ class Daemon:
         elif method == "List":
             listed = [self.wire(n) for n in self.held]
             invocation.return_value(GLib.Variant(f"(ba{WIRE})", (self.dnd, listed)))
+        elif method == "Silenced":
+            ids = [n["id"] for n in self.held if self.dnd and n["urgency"] != CRITICAL]
+            invocation.return_value(GLib.Variant("(au)", (ids,)))
         elif method == "Close":
             id_, reason = parameters.unpack()
             log(f"Close {id_} {reason}")

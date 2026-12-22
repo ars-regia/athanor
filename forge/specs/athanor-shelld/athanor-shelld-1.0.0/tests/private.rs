@@ -24,8 +24,9 @@ const IO_ERROR: &str = "org.freedesktop.DBus.Error.IOError";
 const OK: &str = "";
 
 /// Every method of the interface, in the order [`call_all`] calls them.
-const METHODS: [&str; 11] = [
+const METHODS: [&str; 12] = [
     "List",
+    "Silenced",
     "Close",
     "InvokeAction",
     "ReportFullscreen",
@@ -169,6 +170,7 @@ async fn each_method_answers_the_units_nc8_admits_and_no_other() {
     let expected = [
         // An admitted `Close`, `InvokeAction` and `SetDoNotDisturbUntil` refuse the argument.
         ("List", OK, DENIED),
+        ("Silenced", OK, DENIED),
         ("Close", INVALID, DENIED),
         ("InvokeAction", INVALID, DENIED),
         ("ReportFullscreen", OK, DENIED),

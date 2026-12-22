@@ -725,6 +725,19 @@ impl Private {
         ))
     }
 
+    /// The held notifications whose popup do not disturb ends, none while it is off. `List` cannot
+    /// say it: there a popup whose time ran out has no time left either, while the bar, which
+    /// pauses its own count, may still show it.
+    async fn silenced(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<Vec<u32>> {
+        self.admit(&header, &BAR_ONLY).await?;
+        let state = lock(&self.state);
+        if !state.dnd.on() {
+            return Ok(Vec::new());
+        }
+        let ended = state.store.iter().filter(|n| store::silenced(&n.content));
+        Ok(ended.map(|n| n.id).collect())
+    }
+
     /// `reason` is 1 (the popup of a transient notification ended) or 2 (the user closed it).
     /// The bar alone expires notifications, and only a transient one expires (BR4): reason 1
     /// for any other is refused and closes nothing. Any other reason, or an id not held, is

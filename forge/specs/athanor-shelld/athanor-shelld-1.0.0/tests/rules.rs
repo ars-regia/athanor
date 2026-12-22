@@ -81,10 +81,16 @@ async fn the_rule_of_the_proven_application_applies_and_other_senders_keep_their
     let (timeout, left) = find(&listed, from_other);
     assert_eq!(timeout, 7_000, "other.conf's timeout");
     assert!(left > 0 && left <= 7_000, "{left}");
+    let silenced = || async {
+        let ids: Vec<u32> = private.call("Silenced", &()).await.expect("Silenced");
+        ids
+    };
+    assert!(silenced().await.is_empty(), "do not disturb is off");
     private
         .call::<_, _, ()>("SetDoNotDisturb", &(true,))
         .await
         .expect("set");
+    assert_eq!(silenced().await, [from_other], "foo has no popup to end");
     let listed = list().await;
     assert_eq!(
         find(&listed, from_other).1,

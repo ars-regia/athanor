@@ -214,6 +214,13 @@ pub fn timeout_ms(expire_timeout: i32, urgency: Urgency, default_ms: u32) -> u32
     }
 }
 
+/// Whether do not disturb ends the popup of `content`, whatever time it has left: none for one
+/// without a popup, for a critical one (BR4) and for one that bypasses it (NC5).
+#[must_use]
+pub fn silenced(content: &Content) -> bool {
+    content.popups && content.urgency != Urgency::Critical && !content.bypass_dnd
+}
+
 /// What remains of the popup at `now_ms`: `u32::MAX` while it waits for the user, 0 once it
 /// has ended and the notification lives in the list only. A rule with `popups=false` gives no
 /// popup at all, and do not disturb ends every popup but a critical one's (BR4) and one that
@@ -227,7 +234,7 @@ pub fn popup_ms_left(notification: &Notification, now_ms: u64, dnd: bool) -> u32
     if content.urgency == Urgency::Critical {
         return u32::MAX;
     }
-    if dnd && !content.bypass_dnd {
+    if dnd && silenced(content) {
         return 0;
     }
     if content.timeout_ms == 0 {
@@ -363,5 +370,20 @@ pub(crate) mod tests {
             0,
             "DND ends a sticky popup too"
         );
+    }
+
+    #[test]
+    fn do_not_disturb_silences_neither_a_critical_popup_nor_one_that_bypasses_it() {
+        let normal = content("x", Urgency::Normal, 5000);
+        assert!(silenced(&normal));
+        assert!(!silenced(&content("x", Urgency::Critical, 0)));
+        assert!(!silenced(&Content {
+            bypass_dnd: true,
+            ..normal.clone()
+        }));
+        assert!(!silenced(&Content {
+            popups: false,
+            ..normal
+        }));
     }
 }
