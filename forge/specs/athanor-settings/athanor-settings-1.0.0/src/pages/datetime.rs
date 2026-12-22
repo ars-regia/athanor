@@ -83,17 +83,11 @@ fn wall(now: &glib::DateTime) -> Option<(Date, Time)> {
     Some((date, time))
 }
 
-/// The clock at `now` with the date and the time of `chosen` in place of its own, in the
-/// microseconds since the epoch of `SetTime`: what a person did not choose goes on running. `None`
-/// for a time the zone skips; of one it repeats, the one in the offset of `now`.
-fn microseconds(now: &glib::DateTime, chosen: (Option<Date>, Option<Time>)) -> Option<i64> {
-    let since_epoch = |at: &glib::DateTime| {
-        let micros = at.to_unix().checked_mul(1_000_000)?;
-        micros.checked_add(i64::from(at.microsecond()))
-    };
-    if chosen == (None, None) {
-        return since_epoch(now);
-    }
+/// The microseconds and the `relative` of `SetTime` that put the date and the time of `chosen` in
+/// place of the clock's own at `now`. With no time chosen they are a difference, so that the clock
+/// keeps running while the administrator's password is asked. `None` for a time the zone skips; of
+/// one it repeats, the one in the offset of `now`.
+fn to_send(now: &glib::DateTime, chosen: (Option<Date>, Option<Time>)) -> Option<(i64, bool)> {
     let (today, clock) = wall(now)?;
     let asked = (chosen.0.unwrap_or(today), chosen.1.unwrap_or(clock));
     let (date, time) = asked;
@@ -112,7 +106,11 @@ fn microseconds(now: &glib::DateTime, chosen: (Option<Date>, Option<Time>)) -> O
     }
     let shift = glib::TimeSpan(at.utc_offset().0 - now.utc_offset().0);
     let twin = at.add(shift).ok().filter(|twin| wall(twin) == Some(asked));
-    since_epoch(twin.as_ref().unwrap_or(&at))
+    let at = twin.unwrap_or(at);
+    if chosen.1.is_none() {
+        return Some((at.difference(now).0, true));
+    }
+    Some((at.to_unix().checked_mul(1_000_000)?, false))
 }
 
 /// The names the calendar shows, in the language of the time locale; `None` when GLib cannot
@@ -352,6 +350,8 @@ impl DateTime {
         if self.state.borrow().ntp != Some(false) {
             return;
         }
+        // Read now: the page can be left, or the choice changed, before the zone is known.
+        let chosen = self.state.borrow().chosen;
         let (state, dirty) = (self.state.clone(), ctx.dirty.clone());
         sysbus::system(&self.bus, move |bus| {
             let refuse = |state: &RefCell<State>, dirty: &Notifier, error: String| {
@@ -369,19 +369,20 @@ impl DateTime {
                     Ok(zone) => zone.str().map(str::to_owned),
                     Err(error) => return refuse(&state, &dirty, error),
                 };
-                let chosen = state.borrow().chosen;
                 let sent = zone
                     .as_deref()
                     .and_then(|zone| glib::TimeZone::from_identifier(Some(zone)))
                     .and_then(|zone| glib::DateTime::now(&zone).ok())
-                    .and_then(|now| microseconds(&now, chosen));
+                    .and_then(|now| to_send(&now, chosen));
                 state.borrow_mut().timezone = zone;
-                let Some(sent) = sent else {
+                let Some((micros, relative)) = sent else {
                     return refuse(&state, &dirty, tr("This date and time do not exist"));
                 };
-                let call = ("SetTime", (sent, false, true).to_variant());
-                Self::send(&lent, state, dirty, Control::SetTime, call, |state| {
-                    state.chosen = (None, None);
+                let call = ("SetTime", (micros, relative, true).to_variant());
+                Self::send(&lent, state, dirty, Control::SetTime, call, move |state| {
+                    if state.chosen == chosen {
+                        state.chosen = (None, None);
+                    }
                 });
             };
             sysbus::property(&bus, TIMEDATED, TIMEDATED_PATH, TIMEDATED, "Timezone", read);
@@ -682,6 +683,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_page_left_at_once_still_sends_what_was_chosen() {
+        let (mut page, fake, mut harness, _private) = ready("datetime-left-at-once");
+        turn_ntp_off(&mut page, &fake, &mut harness);
+        let button = choose_time(&mut page, &mut harness, DATE, TIME);
+        *fake.timezone.borrow_mut() = "UTC".to_owned();
+        harness.event(&mut page, &Event::Clicked(button));
+        page.leave();
+        pump(|| !calls(&fake, "SetTime").is_empty());
+        assert_eq!(
+            calls(&fake, "SetTime"),
+            [("(1815636600000000, false, true)".to_owned(), true)]
+        );
+    }
+
     /// The instant `utc` (day, hour, minute, second of October 2027) in Europe/Rome.
     fn rome(day: i32, hour: i32, minute: i32, second: f64) -> glib::DateTime {
         let zone = glib::TimeZone::from_identifier(Some("Europe/Rome")).expect("the zone");
@@ -693,12 +709,13 @@ mod tests {
     #[test]
     fn what_was_not_chosen_is_the_clock_s_own_when_it_is_sent() {
         let now = rome(20, 8, 20, 42.0);
-        let of = |at: &glib::DateTime| Some(at.to_unix() * 1_000_000);
-        assert_eq!(microseconds(&now, (None, None)), of(&now));
+        assert_eq!(to_send(&now, (None, None)), Some((0, true)));
         let date = Date { year: 2027, month: 10, day: 22 };
-        assert_eq!(microseconds(&now, (Some(date), None)), of(&rome(22, 8, 20, 42.0)));
+        let two_days = 2 * 86_400_000_000;
+        assert_eq!(to_send(&now, (Some(date), None)), Some((two_days, true)));
         let time = Time { hour: 7, minute: 5 };
-        assert_eq!(microseconds(&now, (None, Some(time))), of(&rome(20, 5, 5, 0.0)));
+        let at = rome(20, 5, 5, 0.0).to_unix() * 1_000_000;
+        assert_eq!(to_send(&now, (None, Some(time))), Some((at, false)));
     }
 
     #[test]
@@ -706,13 +723,13 @@ mod tests {
         let at = |hour, minute| Some(Time { hour, minute });
         // Europe/Rome skips 02:00 to 03:00 on 28 March 2027.
         let spring = Some(Date { year: 2027, month: 3, day: 28 });
-        assert_eq!(microseconds(&rome(20, 8, 0, 0.0), (spring, at(2, 30))), None);
-        assert!(microseconds(&rome(20, 8, 0, 0.0), (spring, at(3, 0))).is_some());
+        assert_eq!(to_send(&rome(20, 8, 0, 0.0), (spring, at(2, 30))), None);
+        assert!(to_send(&rome(20, 8, 0, 0.0), (spring, at(3, 0))).is_some());
         // It has 02:30 twice on 31 October 2027: at 00:30 and at 01:30 UTC.
         let (first, second) = (rome(31, 0, 30, 0.0), rome(31, 1, 30, 0.0));
-        let of = |at: &glib::DateTime| Some(at.to_unix() * 1_000_000);
-        assert_eq!(microseconds(&first, (None, at(2, 30))), of(&first));
-        assert_eq!(microseconds(&second, (None, at(2, 30))), of(&second));
+        let of = |at: &glib::DateTime| Some((at.to_unix() * 1_000_000, false));
+        assert_eq!(to_send(&first, (None, at(2, 30))), of(&first));
+        assert_eq!(to_send(&second, (None, at(2, 30))), of(&second));
     }
 
     #[test]
