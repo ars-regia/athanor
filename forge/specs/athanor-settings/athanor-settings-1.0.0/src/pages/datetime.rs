@@ -67,6 +67,8 @@ struct State {
     /// The date and the time chosen and not sent yet, each once a person changed it, kept while
     /// the page is drawn again.
     chosen: (Option<Date>, Option<Time>),
+    /// Whether a `SetTime` has no answer yet: another would move the date twice, as a difference.
+    setting: bool,
 }
 
 /// The date and the time of `now`.
@@ -258,6 +260,9 @@ impl DateTime {
         sysbus::system(bus, move |bus| {
             let answer = move |reply: Result<(), String>| {
                 let mut state = state.borrow_mut();
+                if control == Control::SetTime {
+                    state.setting = false;
+                }
                 match reply {
                     Ok(()) => {
                         state.saved = Some(control);
@@ -345,18 +350,25 @@ impl DateTime {
 
     /// Sends the date and the time chosen, unless automatic time is on: timedated refuses them
     /// then, after it has asked for the password. The time zone is read again first: another
-    /// program can have changed it since the page read it.
+    /// program can have changed it since the page read it. A press before the answer to the last
+    /// one does nothing.
     fn set_time(&self, ctx: &Ctx) {
-        if self.state.borrow().ntp != Some(false) {
-            return;
-        }
         // Read now: the page can be left, or the choice changed, before the zone is known.
-        let chosen = self.state.borrow().chosen;
+        let chosen = {
+            let mut state = self.state.borrow_mut();
+            if state.ntp != Some(false) || state.setting {
+                return;
+            }
+            state.setting = true;
+            state.chosen
+        };
         let (state, dirty) = (self.state.clone(), ctx.dirty.clone());
         sysbus::system(&self.bus, move |bus| {
             let refuse = |state: &RefCell<State>, dirty: &Notifier, error: String| {
                 tracing::error!(%error, "the time was not set");
-                state.borrow_mut().refused = Some((Control::SetTime, error));
+                let mut state = state.borrow_mut();
+                state.setting = false;
+                state.refused = Some((Control::SetTime, error));
                 dirty.notify();
             };
             let bus = match bus {
@@ -696,6 +708,22 @@ mod tests {
             calls(&fake, "SetTime"),
             [("(1815636600000000, false, true)".to_owned(), true)]
         );
+    }
+
+    #[test]
+    fn a_second_press_before_the_answer_sends_nothing() {
+        let (mut page, fake, mut harness, _private) = ready("datetime-pressed-twice");
+        turn_ntp_off(&mut page, &fake, &mut harness);
+        let state = page.state.clone();
+        // Refused, then accepted: each answer lets the next press through.
+        for (deny, sent) in [(true, 1), (false, 2)] {
+            fake.deny.set(deny);
+            let button = choose_time(&mut page, &mut harness, DATE, TIME);
+            harness.event(&mut page, &Event::Clicked(button));
+            harness.event(&mut page, &Event::Clicked(button));
+            pump(|| !state.borrow().setting);
+            assert_eq!(calls(&fake, "SetTime").len(), sent);
+        }
     }
 
     /// The instant `utc` (day, hour, minute, second of October 2027) in Europe/Rome.
