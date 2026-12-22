@@ -254,7 +254,7 @@ async fn only_a_transient_notification_closes_as_expired() {
 }
 
 #[tokio::test]
-async fn private_signals_reach_only_the_bar_that_listed() {
+async fn private_signals_reach_only_the_bar_s_last_admitted_caller() {
     let bus = Bus::start("unicast");
     let _daemon = bus.daemon(BAR).await;
     let client = bus.client().await;
@@ -266,7 +266,7 @@ async fn private_signals_reach_only_the_bar_that_listed() {
     let mut added = private.receive_signal("Added").await.expect("subscribe");
 
     // A second connection with a broad match rule for the private interface, but never
-    // admitted (it never called List): without unicast it would see every notification's
+    // admitted (it made no call): without unicast it would see every notification's
     // content, exactly what BR1's private interface must never hand out.
     let bystander = bus.client().await;
     let rule = zbus::MatchRule::builder()
@@ -296,12 +296,12 @@ async fn private_signals_reach_only_the_bar_that_listed() {
 }
 
 #[tokio::test]
-async fn no_private_signal_is_sent_before_any_bar_has_listed() {
+async fn no_private_signal_is_sent_before_any_admitted_call() {
     let bus = Bus::start("unlisted");
     let _daemon = bus.daemon(BAR).await;
     let client = bus.client().await;
     let (public, private) = (public(&client).await, private(&client).await);
-    // No List call yet: the daemon has no destination for the private interface's signals,
+    // No admitted call yet: the daemon has no destination for the private interface's signals,
     // so it must emit none at all, fail closed rather than broadcast.
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -317,13 +317,24 @@ async fn no_private_signal_is_sent_before_any_bar_has_listed() {
     let nothing = tokio::time::timeout(Duration::from_millis(300), eavesdrop.next()).await;
     assert!(
         nothing.is_err(),
-        "a private signal was sent while no bar had listed"
+        "a private signal was sent while no bar had called"
     );
-    // The notification itself is unaffected: it is still held.
+    // Any admitted call names the destination (NC8), not `List` alone.
     private
-        .call::<_, _, (bool, Vec<WireNotification>)>("List", &())
+        .call::<_, _, ()>("SetDoNotDisturb", &(false,))
         .await
-        .expect("List");
+        .expect("SetDoNotDisturb");
+    let id = notify(&public, 0, "heard", "", &[], HashMap::new()).await;
+    let heard = tokio::time::timeout(Duration::from_secs(5), eavesdrop.next())
+        .await
+        .expect("a signal after an admitted call")
+        .expect("open")
+        .expect("message");
+    let heard: WireNotification = heard.body().deserialize().expect("Added");
+    assert_eq!(heard.id, id);
+    // The first notification is unaffected: it is still held.
+    let (_, listed): (bool, Vec<WireNotification>) = private.call("List", &()).await.expect("List");
+    assert_eq!(listed.len(), 2);
 }
 
 #[tokio::test]

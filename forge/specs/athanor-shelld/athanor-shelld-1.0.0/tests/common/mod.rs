@@ -11,13 +11,15 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, process};
 
-use athanor_shelld::sender::BAR as BAR_SERVICE;
-use athanor_shelld::server::{self, Config};
+use athanor_shelld::sender::{BAR as BAR_SERVICE, SETTINGS as SETTINGS_SERVICE};
+use athanor_shelld::server::{self, Config, Running};
 use zbus::connection::Builder;
+use zbus::object_server::InterfaceRef;
 use zbus::Connection;
 use zbus::{Fd, OwnedObjectPath, Proxy, Variant};
 
 pub const BAR: &str = BAR_SERVICE.unit;
+pub const SETTINGS: &str = SETTINGS_SERVICE.unit;
 pub const APP: &str = "app-athanor-foo@0123.service";
 
 pub struct Bus {
@@ -102,7 +104,7 @@ impl Bus {
         .await
         .expect("daemon");
         Daemon {
-            _connection: running.connection,
+            running,
             _systemd: vec![systemd],
             _system_bus: None,
         }
@@ -128,15 +130,49 @@ impl Bus {
 
 /// A running daemon and the fakes it asks; dropped together.
 pub struct Daemon {
-    _connection: Connection,
+    running: Running,
     pub _systemd: Vec<Connection>,
     _system_bus: Option<Bus>,
 }
 
 impl Daemon {
+    /// What the daemon's `main` does as it stops.
+    pub fn save_history(&self) {
+        self.running.save_history();
+    }
+
     /// From now on the user's systemd places every pidfd in `unit`. An identity already proven
-    /// for a sender's name stays as it was (NC4); an admission asks again at each call.
+    /// for a sender's name stays as it was (NC4); an admission asks again at each call. The unit
+    /// runs Settings' executable when it is Settings', else the bar's.
     pub async fn place_in(&self, unit: &str) {
+        let exec = if unit == SETTINGS {
+            SETTINGS_SERVICE.exec
+        } else {
+            BAR_SERVICE.exec
+        };
+        self.place(unit, exec).await;
+    }
+
+    /// The unit's service, whose main process the user's systemd does not tell while a `get_mut` of
+    /// it is held.
+    pub async fn service(&self) -> InterfaceRef<FakeService> {
+        self._systemd[0]
+            .object_server()
+            .interface(UNIT_PATH)
+            .await
+            .expect("the unit's service")
+    }
+
+    /// As `place_in`, the unit running `exec`.
+    pub async fn place(&self, unit: &str, exec: &str) {
+        let service = self.service().await;
+        service.get_mut().await.exec = exec.into();
+        let file = self._systemd[0]
+            .object_server()
+            .interface::<_, FakeUnit>(UNIT_PATH)
+            .await
+            .expect("the unit");
+        file.get_mut().await.unit = unit.into();
         let manager = self._systemd[0]
             .object_server()
             .interface::<_, FakeManager>("/org/freedesktop/systemd1")
@@ -194,10 +230,11 @@ impl FakeManager {
     }
 }
 
-/// The unit's service, as the bar's unit file in the image defines it, whose main process is
-/// `pid`.
-struct FakeService {
+/// The unit's service, as a unit file in the image defines it, whose main process is `pid`,
+/// running `exec`.
+pub struct FakeService {
     pid: u32,
+    exec: String,
 }
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Service")]
@@ -210,18 +247,31 @@ impl FakeService {
     #[zbus(property, name = "ExecStart")]
     #[allow(clippy::type_complexity)]
     fn exec_start(&self) -> Vec<(String, Vec<String>, bool, u64, u64, u64, u64, u32, i32, i32)> {
-        let exec = BAR_SERVICE.exec.to_owned();
-        vec![(exec.clone(), vec![exec], false, 0, 0, 0, 0, 0, 0, 0)]
+        vec![(
+            self.exec.clone(),
+            vec![self.exec.clone()],
+            false,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )]
     }
 }
 
-struct FakeUnit;
+/// The unit's file, in the image's directory.
+struct FakeUnit {
+    unit: String,
+}
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Unit")]
 impl FakeUnit {
     #[zbus(property, name = "FragmentPath")]
     fn fragment_path(&self) -> String {
-        "/usr/lib/systemd/user/athanor-bar.service".into()
+        format!("/usr/lib/systemd/user/{}", self.unit)
     }
 
     #[zbus(property, name = "DropInPaths")]
@@ -245,10 +295,19 @@ async fn fake_systemd(bus: &Bus, unit: &str, pid: u32) -> Connection {
         .await
         .expect("manager");
     server
-        .at(UNIT_PATH, FakeService { pid })
+        .at(
+            UNIT_PATH,
+            FakeService {
+                pid,
+                exec: BAR_SERVICE.exec.into(),
+            },
+        )
         .await
         .expect("service");
-    server.at(UNIT_PATH, FakeUnit).await.expect("unit");
+    server
+        .at(UNIT_PATH, FakeUnit { unit: unit.into() })
+        .await
+        .expect("unit");
     c.request_name("org.freedesktop.systemd1")
         .await
         .expect("name");

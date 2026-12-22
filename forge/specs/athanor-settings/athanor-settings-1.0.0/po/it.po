@@ -43,67 +43,67 @@ msgstr "Prestazioni"
 msgid "Balanced"
 msgstr "Bilanciato"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Mute output"
 msgstr "Silenzia l'uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output"
 msgstr "Uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:132
+#: ../../../../system/athanor-controls/src/sal/audio.rs:178
 msgid "Output volume"
 msgstr "Volume di uscita"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input"
 msgstr "Ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Input volume"
 msgstr "Volume di ingresso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:133
+#: ../../../../system/athanor-controls/src/sal/audio.rs:179
 msgid "Mute microphone"
 msgstr "Silenzia il microfono"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:273
+#: ../../../../system/athanor-controls/src/sal/audio.rs:334
 msgid "Applications"
 msgstr "Applicazioni"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:367
+#: ../../../../system/athanor-controls/src/sal/audio.rs:428
 #, rust-format
 msgid "{application} volume"
 msgstr "Volume di {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:368
+#: ../../../../system/athanor-controls/src/sal/audio.rs:429
 #, rust-format
 msgid "Mute {application}"
 msgstr "Silenzia {application}"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:375
+#: ../../../../system/athanor-controls/src/sal/audio.rs:436
 #, rust-format
 msgid "{device}, in use"
 msgstr "{device}, in uso"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Next track"
 msgstr "Brano successivo"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Pause"
 msgstr "Pausa"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:449
+#: ../../../../system/athanor-controls/src/sal/audio.rs:510
 msgid "Previous track"
 msgstr "Brano precedente"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:759
+#: ../../../../system/athanor-controls/src/sal/audio.rs:823
 msgid "Play"
 msgstr "Riproduci"
 
-#: ../../../../system/athanor-controls/src/sal/audio.rs:1303
+#: ../../../../system/athanor-controls/src/sal/audio.rs:1423
 #: ../../../../system/athanor-controls/src/sal/bluetooth.rs:867
 #: ../../../../system/athanor-controls/src/sal/network.rs:671
 #: ../../../../system/athanor-controls/src/sal/widgets.rs:108
@@ -261,7 +261,7 @@ msgid "display;monitor;screen;resolution;refresh rate;scale;rotation;night light
 msgstr "schermo;monitor;display;risoluzione;frequenza di aggiornamento;scala;rotazione;luce notturna;luminosità;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:133
-#: src/pages/sound.rs:329
+#: src/pages/sound.rs:349
 msgid "Sound"
 msgstr "Audio"
 
@@ -350,7 +350,7 @@ msgid "language;region;locale;formats;translation;"
 msgstr "lingua;regione;localizzazione;formati;traduzione;"
 
 #: ../../../../system/athanor-settings-core/src/registry.rs:143
-#: src/pages/datetime.rs:225 src/pages/datetime.rs:236
+#: src/pages/datetime.rs:382 src/pages/datetime.rs:393
 msgid "Date and Time"
 msgstr "Data e ora"
 
@@ -860,44 +860,97 @@ msgstr "Colori e contorni più marcati"
 msgid "Accent colour"
 msgstr "Colore d'accento"
 
-#: src/pages/datetime.rs:231
+#: src/pages/datetime.rs:112
+msgid "Previous month"
+msgstr "Mese precedente"
+
+#: src/pages/datetime.rs:113
+msgid "Next month"
+msgstr "Mese successivo"
+
+#: src/pages/datetime.rs:114
+msgid "Previous year"
+msgstr "Anno precedente"
+
+#: src/pages/datetime.rs:115
+msgid "Next year"
+msgstr "Anno successivo"
+
+#: src/pages/datetime.rs:287 src/pages/datetime.rs:289
+msgid "Time"
+msgstr "Ora"
+
+#: src/pages/datetime.rs:290
+msgid "Hours"
+msgstr "Ore"
+
+#: src/pages/datetime.rs:291
+msgid "Minutes"
+msgstr "Minuti"
+
+#: src/pages/datetime.rs:292
+msgid "AM"
+msgstr "AM"
+
+#: src/pages/datetime.rs:293
+msgid "PM"
+msgstr "PM"
+
+#: src/pages/datetime.rs:298 src/pages/datetime.rs:398
+#: src/pages/datetime.rs:411 src/pages/region.rs:528
+msgid "Asks for an administrator's password"
+msgstr "Richiede la password di un amministratore"
+
+#: src/pages/datetime.rs:300
+msgid "Turn off the automatic time to set them by hand"
+msgstr "Disattiva l'ora automatica per impostarle a mano"
+
+#: src/pages/datetime.rs:303
+msgid "Set the date and the time"
+msgstr "Imposta la data e l'ora"
+
+#: src/pages/datetime.rs:304
+msgid "Set"
+msgstr "Imposta"
+
+#: src/pages/datetime.rs:333
+msgid "This date and time do not exist"
+msgstr "Questa data e ora non esistono"
+
+#: src/pages/datetime.rs:388
 #, rust-format
 msgid "The time settings cannot be read: {}"
 msgstr "Non è possibile leggere le impostazioni dell'ora: {}"
 
-#: src/pages/datetime.rs:240
+#: src/pages/datetime.rs:397
 msgid "Set the time automatically"
 msgstr "Imposta l'ora automaticamente"
 
-#: src/pages/datetime.rs:241 src/pages/datetime.rs:251 src/pages/region.rs:528
-msgid "Asks for an administrator's password"
-msgstr "Richiede la password di un amministratore"
-
-#: src/pages/datetime.rs:250
+#: src/pages/datetime.rs:410
 msgid "Time zone"
 msgstr "Fuso orario"
 
-#: src/pages/datetime.rs:257
+#: src/pages/datetime.rs:417
 msgid "Clock"
 msgstr "Orologio"
 
-#: src/pages/datetime.rs:261
+#: src/pages/datetime.rs:421
 msgid "24-hour"
 msgstr "24 ore"
 
-#: src/pages/datetime.rs:262
+#: src/pages/datetime.rs:422
 msgid "12-hour"
 msgstr "12 ore"
 
-#: src/pages/datetime.rs:265
+#: src/pages/datetime.rs:425
 msgid "Clock format"
 msgstr "Formato dell'orologio"
 
-#: src/pages/datetime.rs:283
+#: src/pages/datetime.rs:443
 msgid "Week numbers"
 msgstr "Numeri della settimana"
 
-#: src/pages/datetime.rs:284
+#: src/pages/datetime.rs:444
 msgid "Show the number of the week in the calendar"
 msgstr "Mostra il numero della settimana nel calendario"
 
@@ -1546,33 +1599,45 @@ msgstr "Si applica al prossimo accesso"
 msgid "Log Out"
 msgstr "Esci"
 
-#: src/pages/sound.rs:175
+#: src/pages/sound.rs:180
 msgid "Devices"
 msgstr "Dispositivi"
 
-#: src/pages/sound.rs:183
+#: src/pages/sound.rs:188
 #, rust-format
 msgid "Balance of {}"
 msgstr "Bilanciamento di {}"
 
-#: src/pages/sound.rs:184
+#: src/pages/sound.rs:189
 msgid "From the left to the right channel"
 msgstr "Dal canale sinistro al destro"
 
-#: src/pages/sound.rs:202
+#: src/pages/sound.rs:207
 #, rust-format
 msgid "Profile of {}"
 msgstr "Profilo di {}"
 
-#: src/pages/sound.rs:215 src/pages/sound.rs:218
+#: src/pages/sound.rs:220
+msgid "Volume"
+msgstr "Volume"
+
+#: src/pages/sound.rs:223
+msgid "Volume above 100%"
+msgstr "Volume oltre il 100%"
+
+#: src/pages/sound.rs:224
+msgid "Let the output go up to 150%; the sound can distort"
+msgstr "L'uscita può arrivare al 150%; il suono può distorcersi"
+
+#: src/pages/sound.rs:234 src/pages/sound.rs:237
 msgid "Event sounds"
 msgstr "Suoni degli eventi"
 
-#: src/pages/sound.rs:219
+#: src/pages/sound.rs:238
 msgid "Play a sound for alerts and other events"
 msgstr "Riproduci un suono per gli avvisi e gli altri eventi"
 
-#: src/pages/sound.rs:237
+#: src/pages/sound.rs:256
 msgid "Sound theme"
 msgstr "Tema dei suoni"
 

@@ -828,6 +828,7 @@ dependencies = [
 name = "athanor-services"
 version = "1.0.0"
 dependencies = [
+ "athanor-style",
  "athanor-unit",
  "futures-util",
  "libc",
@@ -900,6 +901,7 @@ dependencies = [
  "jiff 1.1.1",
  "nix 0.32.0",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "zbus 6.2.1",

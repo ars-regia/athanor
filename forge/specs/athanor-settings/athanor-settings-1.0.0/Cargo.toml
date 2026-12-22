@@ -22,7 +22,8 @@ athanor-sulphur-client = { path = "../../../../system/athanor-sulphur-client", d
 athanor-trust-state = { path = "../../../../system/athanor-trust-state" }
 athanor-unit = { path = "../../../../system/athanor-unit" }
 gio = { workspace = true }
-glib = { workspace = true }
+# TimeZone::from_identifier, which reports an unknown zone instead of silently giving UTC.
+glib = { workspace = true, features = ["v2_68"] }
 nix = { workspace = true, features = ["fs", "time"] }
 toml = { workspace = true }
 tracing = { workspace = true }

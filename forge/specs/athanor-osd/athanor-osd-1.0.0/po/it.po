@@ -44,7 +44,7 @@ msgstr "Spegni"
 msgid "Restart to Firmware Setup"
 msgstr "Riavvia nelle impostazioni del firmware"
 
-#: src/dialog.rs:189 src/headset.rs:33 src/pairing.rs:59
+#: src/dialog.rs:189 src/headset.rs:44 src/pairing.rs:59
 msgid "Cancel"
 msgstr "Annulla"
 
@@ -68,19 +68,19 @@ msgstr "Spegnimento tra {seconds} secondi"
 msgid "{who}: {why}"
 msgstr "{who}: {why}"
 
-#: src/headset.rs:30
+#: src/headset.rs:41
 msgid "What did you plug in?"
 msgstr "Che cosa hai collegato?"
 
-#: src/headset.rs:31
+#: src/headset.rs:42
 msgid "Headphones"
 msgstr "Cuffie"
 
-#: src/headset.rs:32
+#: src/headset.rs:43
 msgid "Headset with microphone"
 msgstr "Cuffie con microfono"
 
-#: src/headset.rs:34
+#: src/headset.rs:45
 msgid "Apply"
 msgstr "Applica"
 
@@ -117,64 +117,64 @@ msgstr "Luminosità {percent} per cento"
 msgid "Keyboard brightness {percent} percent"
 msgstr "Luminosità della tastiera {percent} per cento"
 
-#: src/logic.rs:608
+#: src/logic.rs:569
 #, rust-format
 msgid "Pause {player}"
 msgstr "Pausa su {player}"
 
-#: src/logic.rs:613
+#: src/logic.rs:574
 #, rust-format
 msgid "Play {player}"
 msgstr "Riproduci su {player}"
 
-#: src/logic.rs:618
+#: src/logic.rs:579
 #, rust-format
 msgid "Next track in {player}"
 msgstr "Brano successivo su {player}"
 
-#: src/logic.rs:623
+#: src/logic.rs:584
 #, rust-format
 msgid "Previous track in {player}"
 msgstr "Brano precedente su {player}"
 
-#: src/logic.rs:696
+#: src/logic.rs:657
 #, rust-format
 msgid "Layout {number}"
 msgstr "Layout {number}"
 
-#: src/logic.rs:713
+#: src/logic.rs:674
 msgid "Touchpad on"
 msgstr "Touchpad attivo"
 
-#: src/logic.rs:715
+#: src/logic.rs:676
 msgid "Touchpad off"
 msgstr "Touchpad disattivato"
 
-#: src/logic.rs:961
+#: src/logic.rs:923
 msgid "Built-in display only"
 msgstr "Solo schermo integrato"
 
-#: src/logic.rs:962
+#: src/logic.rs:924
 msgid "External display only"
 msgstr "Solo schermo esterno"
 
-#: src/logic.rs:963
+#: src/logic.rs:925
 msgid "Displays mirrored"
 msgstr "Schermi duplicati"
 
-#: src/logic.rs:964
+#: src/logic.rs:926
 msgid "Displays extended"
 msgstr "Schermi estesi"
 
-#: src/logic.rs:979
+#: src/logic.rs:941
 msgid "Airplane mode on, by the hardware switch"
 msgstr "Modalità aereo attiva, dall'interruttore hardware"
 
-#: src/logic.rs:981
+#: src/logic.rs:943
 msgid "Airplane mode on"
 msgstr "Modalità aereo attiva"
 
-#: src/logic.rs:982
+#: src/logic.rs:944
 msgid "Airplane mode off"
 msgstr "Modalità aereo disattivata"
 

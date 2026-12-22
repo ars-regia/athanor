@@ -1,10 +1,10 @@
 //! Sound (doc_settings.md SE10): the `athanor-controls` Audio page without its media controls
 //! (outputs, inputs, volumes, the applications' streams), then the rows Settings adds: the
-//! balance of each device with a left and a right channel, the profile of each card, the event
-//! sounds and their theme. The devices' rows are commands of the one audio model of the
-//! process; the event sounds are `org.gnome.desktop.sound`'s keys, written through SE7's table.
-//! `allow-volume-above-100-percent` is absent: no Athanor code reads it, and the shared slider
-//! stops at 100 %.
+//! amplification above 100 % (`doc_control_center.md` CC5), the balance of each device with a
+//! left and a right channel, the profile of each card, the event sounds and their theme. The
+//! devices' rows are commands of the one audio model of the process; the amplification and the
+//! event sounds are `org.gnome.desktop.sound`'s keys, written through SE7's table. The model
+//! follows `allow-volume-above-100-percent`, and with it the slider of every surface.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ const BALANCE_STEP: f64 = 5.0;
 /// What a control of the page's own rows does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
+    Amplify,
     EventSounds,
     Theme,
     /// The balance of [`Rows::devices`]' device at this index.
@@ -45,7 +46,11 @@ impl Bind for Control {
     /// A refused write of a key is shown on its row; a command the sound server refuses is
     /// shown by the Audio page's note, as in the bar.
     fn slot(self) -> Option<Control> {
-        matches!(self, Control::EventSounds | Control::Theme).then_some(self)
+        let key = matches!(
+            self,
+            Control::Amplify | Control::EventSounds | Control::Theme
+        );
+        key.then_some(self)
     }
 }
 
@@ -207,6 +212,20 @@ impl Sound {
         }
     }
 
+    /// CC5's opt-in to raise the output above 100 %.
+    fn amplification(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId) {
+        let Some(on) = self.get::<bool>("allow-volume-above-100-percent") else {
+            return;
+        };
+        let group = group(ctx, ui, body, &tr("Volume"));
+        let row = RowSpec {
+            control: Control::Amplify,
+            title: &tr("Volume above 100%"),
+            note: tr("Let the output go up to 150%; the sound can distort"),
+        };
+        self.bound.switch(ui, group, row, on);
+    }
+
     /// The event sounds' switch, and the theme's drop-down when two or more are installed.
     fn events(&mut self, ctx: &Ctx, ui: &mut Ui, body: WidgetId) {
         let Some(on) = self.get::<bool>("event-sounds") else {
@@ -288,13 +307,14 @@ impl Sound {
                     profile: profile.clone(),
                 })
             }
-            Control::EventSounds | Control::Theme => None,
+            Control::Amplify | Control::EventSounds | Control::Theme => None,
         }
     }
 
     /// Writes the key of `control`, drawn as `id`.
     fn write(&self, ui: &Ui, id: WidgetId, control: Control) -> Result<(), String> {
         match control {
+            Control::Amplify => self.set("allow-volume-above-100-percent", ui.is_active(id)),
             Control::EventSounds => self.set("event-sounds", ui.is_active(id)),
             Control::Theme => match ui.chosen(id).and_then(|at| self.themes.get(at)) {
                 Some((theme, _)) => self.set("theme-name", theme.clone()),
@@ -338,6 +358,7 @@ impl Page for Sound {
                 .get_or_insert_with(|| audio::Page::without_media(services))
                 .build(ui, body, None, &look);
             let state = services.audio.0.borrow().clone();
+            self.amplification(ctx, ui, body);
             self.devices(ctx, ui, body, &state);
         }
         self.events(ctx, ui, body);
@@ -789,6 +810,41 @@ mod tests {
                 .collect();
             assert_eq!(keys, ["event-sounds=false", "theme-name='ocean'"]);
             assert!(!harness.dirty.take(), "the writes succeeded");
+        });
+    }
+
+    #[test]
+    fn the_amplification_is_written_read_back_and_absent_without_its_schema() {
+        on_context(|context| {
+            let models = Models::new();
+            let (mut page, keyfile, _dir) = page("amplify", "/", &[]);
+            let mut harness = harness(context, &models, &page, state());
+            harness.draw(&mut page);
+            let amplify = harness.switch("Volume above 100%");
+            assert!(!harness.ui.is_active(amplify), "off by default");
+            harness.toggle(&mut page, "Volume above 100%", true);
+            assert!(written(&keyfile).contains("allow-volume-above-100-percent=true"));
+            assert!(page.bound.error(Control::Amplify).is_none());
+
+            // Settings starts again: another page on the same store.
+            let mut again = Sound {
+                store: page.store,
+                audio: RefCell::new(None),
+                rows: Rows::default(),
+                themes: Vec::new(),
+                bound: Bound::default(),
+            };
+            harness.draw(&mut again);
+            let amplify = again.bound.widget(Control::Amplify).expect("the switch");
+            assert!(harness.ui.is_active(amplify), "read back");
+
+            let other =
+                r#"<schemalist><schema id="org.example" path="/org/example/"/></schemalist>"#;
+            let schemas = [("org.example.gschema.xml", other.to_owned())];
+            let (store, _, _dir) = testing::store("sound-no-schema", &schemas, "/");
+            again.store = store;
+            harness.draw(&mut again);
+            assert!(again.bound.widget(Control::Amplify).is_none(), "no schema");
         });
     }
 

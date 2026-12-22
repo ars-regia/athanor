@@ -17,7 +17,7 @@ use tokio::time::{self, MissedTickBehavior};
 
 use crate::notify;
 
-/// Pings the manager's watchdog from a task of the current Tokio runtime, at half of
+/// Pings the manager's watchdog from a task of the current Tokio runtime, at a third of
 /// `WATCHDOG_USEC`, each ping after `org.freedesktop.DBus.GetId` on `connection` has been
 /// answered. Spawns nothing without `WatchdogSec=` in the unit or outside systemd, and warns,
 /// spawning nothing, when the manager set a watchdog that this process cannot ping. The task runs
@@ -107,10 +107,11 @@ where
     }
 }
 
-/// Half of the manager's timeout, so that one ping that is late or skipped still leaves the next
-/// within it.
+/// A third of the manager's timeout (#2046): a roundtrip that stalls one period after the last
+/// ping is reported after two, and the next, sent at once, has a third period to answer in. A
+/// second stall in a row reaches the timeout.
 fn ping_period(timeout: Option<Duration>) -> Option<Duration> {
-    timeout.and_then(|timeout| timeout.checked_div(2))
+    timeout.and_then(|timeout| timeout.checked_div(3))
 }
 
 fn ping(socket: &OsStr) {
@@ -211,12 +212,76 @@ mod tests {
     }
 
     #[test]
-    fn the_ping_comes_at_half_of_the_managers_timeout() {
+    fn the_ping_comes_at_a_third_of_the_managers_timeout() {
         assert_eq!(
             ping_period(Some(Duration::from_secs(30))),
-            Some(Duration::from_secs(15))
+            Some(Duration::from_secs(10))
         );
         assert_eq!(ping_period(None), None);
+    }
+
+    /// The bus of the test below, for the process it starts.
+    const CHILD_BUS: &str = "ATHANOR_UNIT_WATCHDOG_BUS";
+    /// The manager's timeout in that process.
+    const TIMEOUT: Duration = Duration::from_secs(3);
+
+    /// #2046, through `spawn_with` in a process of its own, whose environment names the watchdog
+    /// and whose log is its stderr.
+    #[tokio::test]
+    async fn a_single_stalled_roundtrip_is_logged_and_the_next_ping_beats_the_deadline() {
+        let (path, listener) = notify_socket("stall");
+        let bus = Bus::start(path.parent().expect("dir"));
+        let child = Command::new(env::current_exe().expect("the test binary"))
+            .args(["--exact", "watchdog::tests::stalls_once", "--ignored"])
+            .arg("--nocapture")
+            .env(CHILD_BUS, &bus.address)
+            .env("NOTIFY_SOCKET", &path)
+            .env("WATCHDOG_USEC", TIMEOUT.as_micros().to_string())
+            .env_remove("WATCHDOG_PID")
+            .env_remove("RUST_LOG")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the child");
+        let first = next(&listener, Duration::from_secs(30)).await;
+        // A sixth of the timeout is the margin: at half of the timeout the ping lands on it.
+        let second = next(&listener, TIMEOUT * 5 / 6).await;
+        let out = child.wait_with_output().expect("the child ends");
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(first.as_deref(), Some(&b"WATCHDOG=1"[..]), "{log}");
+        assert_eq!(
+            second.as_deref(),
+            Some(&b"WATCHDOG=1"[..]),
+            "no ping before the deadline: {log}"
+        );
+        assert_eq!(log.matches("did not return").count(), 1, "{log}");
+    }
+
+    /// The process of the test above: its second check never answers, every other one does.
+    #[tokio::test]
+    #[ignore = "run by the test above in a process of its own"]
+    async fn stalls_once() {
+        let Ok(address) = env::var(CHILD_BUS) else {
+            return;
+        };
+        crate::journal::init();
+        let connection = zbus::connection::Builder::address(address.as_str())
+            .build()
+            .await
+            .expect("connect");
+        let mut calls = 0;
+        spawn_with(&connection, move || {
+            calls += 1;
+            let stalled = calls == 2;
+            async move {
+                if stalled {
+                    std::future::pending::<()>().await;
+                }
+                Ok::<(), Infallible>(())
+            }
+        });
+        // Long enough for the ping after the stall, and an end if the parent is gone.
+        time::sleep(TIMEOUT).await;
     }
 
     #[tokio::test]

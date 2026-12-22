@@ -1,7 +1,7 @@
 //! The daemon's Landlock (BR1, NC3) under the grants of `athanor_shelld::confine`: nothing under
 //! `/proc` is read, not even this process's environment, a write beneath the configuration
-//! directory and the do-not-disturb state's beneath the state directory succeed, a write outside
-//! the state and configuration directories is refused, and the bar is still admitted, through
+//! directory and the do-not-disturb state's and the history's beneath the state directory
+//! succeed, a write outside the state and configuration directories is refused, and the bar is still admitted, through
 //! the bus and systemd alone (issue #1047), and `apps/` removed is made and watched again. A
 //! configuration directory reached through a link the user could have put there is refused
 //! before anything is confined.
@@ -20,12 +20,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use athanor_shelld::history::FILE;
 use athanor_shelld::rules::{self, Group};
 use athanor_shelld::server::PRIVATE_PATH;
 use athanor_shelld::wire::WireNotification;
 use athanor_sulphur_client::store::Store;
 use athanor_sulphur_client::{import, keyboard};
-use common::{applies, public, Bus, APP, BAR};
+use common::{applies, notify, public, Bus, APP, BAR};
 use zbus::Proxy;
 
 const CHILD: &str = "ATHANOR_SHELLD_CONFINED_CHILD";
@@ -154,6 +155,18 @@ fn child() {
                 .expect("a write beneath the state directory");
             assert_eq!(switch.is_file(), on);
         }
+        // The history, by a temporary file and a rename too, of the user alone (NC3).
+        let id = notify(&public(&bus.client().await).await, "kept while confined").await;
+        let history = bus.dir.join("state").join(FILE);
+        let received = Instant::now();
+        while !history.is_file() {
+            assert!(received.elapsed() < Duration::from_secs(5), "not written");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let text = fs::read_to_string(&history).expect("the history");
+        assert!(text.contains(&format!("{{\"id\":{id},")), "{text}");
+        let mode = fs::metadata(&history).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
     });
     eprintln!("{RAN}");
 }

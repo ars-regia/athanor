@@ -9,9 +9,12 @@
 //! written past GSettings can leave, and which the appearance's readers treat as unknown alike.
 
 use std::io;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+
+use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
 
 pub use crate::gvariant::Value;
 
@@ -40,6 +43,97 @@ fn config_home() -> Option<PathBuf> {
 /// replaces a database in at each change.
 pub fn user_dir() -> Option<PathBuf> {
     Some(config_home()?.join("dconf"))
+}
+
+/// An inotify watch on [`user_dir`], where dconf's service replaces the user's database at each
+/// change, and on its parent until the directory exists. Its descriptor is readable when
+/// [`Changes::take`] has something to take.
+#[derive(Debug)]
+pub struct Changes {
+    inotify: Inotify,
+    dir: PathBuf,
+    /// The watch on the directory's parent, which reports the directory's creation.
+    parent: Option<WatchDescriptor>,
+}
+
+impl Changes {
+    /// The watch; an error when there is no home directory or inotify refuses.
+    pub fn new() -> io::Result<Changes> {
+        let dir = user_dir()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home directory"))?;
+        let home = dir.parent().unwrap_or(&dir);
+        let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+        // A parent the confinement hides still leaves the database's own directory followed.
+        let parent = inotify
+            .add_watch(
+                home,
+                AddWatchFlags::IN_CREATE | AddWatchFlags::IN_MOVED_TO | AddWatchFlags::IN_ONLYDIR,
+            )
+            .inspect_err(|error| {
+                tracing::warn!(%error, dir = %home.display(), "a dconf directory made later is not followed")
+            })
+            .ok();
+        let changes = Changes {
+            inotify,
+            dir,
+            parent,
+        };
+        changes.follow_dir();
+        Ok(changes)
+    }
+
+    /// Watches the database's directory, when it exists.
+    fn follow_dir(&self) {
+        let flags = AddWatchFlags::IN_CLOSE_WRITE
+            | AddWatchFlags::IN_MOVED_TO
+            | AddWatchFlags::IN_MOVED_FROM
+            | AddWatchFlags::IN_CREATE
+            | AddWatchFlags::IN_DELETE
+            | AddWatchFlags::IN_ONLYDIR;
+        match self.inotify.add_watch(&self.dir, flags) {
+            Ok(_) | Err(nix::errno::Errno::ENOENT) => {}
+            Err(error) => tracing::warn!(
+                %error,
+                dir = %self.dir.display(),
+                "dconf is not followed; a change applies at the next start"
+            ),
+        }
+    }
+
+    /// Takes the events that came, without waiting: whether a database may have changed. A
+    /// directory made since is followed from now on, and counts as a change, since a database
+    /// written in it before is not reported.
+    pub fn take(&self) -> io::Result<bool> {
+        let events = match self.inotify.read_events() {
+            Ok(events) => events,
+            Err(nix::errno::Errno::EAGAIN) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let (mut created, mut seen) = (false, false);
+        for event in events {
+            if Some(event.wd) != self.parent {
+                seen = true;
+            } else if event.name.as_deref() == Some("dconf".as_ref()) {
+                created = true;
+            }
+        }
+        if created {
+            self.follow_dir();
+        }
+        Ok(created || seen)
+    }
+}
+
+impl AsFd for Changes {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.inotify.as_fd()
+    }
+}
+
+impl AsRawFd for Changes {
+    fn as_raw_fd(&self) -> RawFd {
+        self.as_fd().as_raw_fd()
+    }
 }
 
 /// The directories GIO looks for compiled schemas in, first found first used:

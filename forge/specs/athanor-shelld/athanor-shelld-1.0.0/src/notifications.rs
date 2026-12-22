@@ -1,11 +1,13 @@
 //! The two notification interfaces (doc_bar.md BR1, BR4): the specification's, open to
-//! every application, and the bar's, which answers athanor-bar.service only. Both live on
+//! every application, and the private one, which answers athanor-bar.service and
+//! athanor-settings.service only, method by method (doc_notification_center.md NC8). Both live on
 //! one connection and share one store. Each notification follows its sender's rule
 //! (doc_notification_center.md NC5), chosen by the sender's proven identity (NC4).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -19,12 +21,13 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection};
 use zbus::{Signature, Type};
 
-use crate::dnd::Dnd;
+use crate::dnd::{self, Dnd, Reason as Why};
 use crate::hints::Hints;
+use crate::history::History;
 use crate::icon;
 use crate::identity::{Identity, Known};
-use crate::rules::{self, Changed, Rules};
-use crate::sender::{BarUnit, BAR};
+use crate::rules::{self, Changed, Group, Rules};
+use crate::sender::{BarUnit, Caller};
 use crate::server::{NOTIFICATIONS_PATH, PRIVATE_PATH};
 use crate::store::{self, Content, Reason, Store, Urgency, Visual};
 use crate::wire::WireNotification;
@@ -43,6 +46,17 @@ pub const ACTION_KEY_BYTES: usize = 64;
 /// The most characters of an activation token passed on, after hidden characters are removed.
 pub const TOKEN_CHARS: usize = 256;
 
+/// The clients of the methods that carry a notification's content, and of the bar's report.
+const BAR_ONLY: [Caller; 1] = [Caller::Bar];
+/// The clients of the rules and the settings.
+const SETTINGS_ONLY: [Caller; 1] = [Caller::Settings];
+/// The clients of do not disturb.
+const BOTH: [Caller; 2] = [Caller::Bar, Caller::Settings];
+
+/// Do not disturb as NC8's `DoNotDisturb` returns it: whether it is on, why, until when in UTC
+/// seconds (0 for no end), and the triggers that are unavailable, each with its reason.
+pub type DndBody = (bool, String, u64, HashMap<String, String>);
+
 /// What both notification interfaces share, behind one [`Shared`] lock.
 pub struct State {
     /// The notifications held.
@@ -57,25 +71,91 @@ pub struct State {
     pub rules: Rules,
     /// The senders' identities answered so far (NC4).
     known: Known,
-    /// The unique name of the last caller `List` admitted (BR1): the bar's own connection,
-    /// which the private interface's signals are unicast to. `None` — no bar has listed yet —
-    /// means they go nowhere: this content is never for a wider audience than that.
-    bar_destination: Option<OwnedUniqueName>,
+    /// What outlives the daemon (NC3).
+    history: History,
+    /// Asks the history's writer ([`keep_history`]) for a write.
+    unsaved: Arc<tokio::sync::Notify>,
+    /// The unique name of the bar's last admitted call, which its signals are unicast to (NC8).
+    /// `None` — no bar has called yet, or it left the bus — means they go nowhere: a
+    /// notification's content is never for a wider audience than that.
+    bar: Option<OwnedUniqueName>,
+    /// The same for Settings, which is sent no notification's content.
+    settings: Option<OwnedUniqueName>,
+    /// The senders whose admission is being asked, once per call; [`forget_sender`] takes out one
+    /// that leaves the bus meanwhile, and its call is then refused ([`Private::admit`]).
+    asking: Vec<OwnedUniqueName>,
 }
 
 impl State {
-    /// A state over `store`, `dnd` and `rules`, whose clock starts now, with no bar destination
-    /// yet.
-    pub fn new(store: Store, dnd: Dnd, rules: Rules) -> State {
+    /// A state over `history`, `dnd` and `rules`, holding no notification, whose clock starts now,
+    /// with no destination yet. Ids continue above the history's.
+    pub fn new(history: History, dnd: Dnd, rules: Rules) -> State {
         State {
-            store,
+            store: Store::continuing(history.last_id()),
+            history,
+            unsaved: Arc::default(),
             dnd,
             wake: Arc::new(tokio::sync::Notify::new()),
             started: Instant::now(),
             rules,
             known: Known::default(),
-            bar_destination: None,
+            bar: None,
+            settings: None,
+            asking: Vec::new(),
         }
+    }
+
+    /// Drops from the history what the retention no longer keeps, and has the writer follow.
+    fn prune_history(&mut self) {
+        let retention = self.rules.global().retention;
+        self.history.prune(Timestamp::now(), retention);
+        self.unsaved.notify_one();
+    }
+
+    /// Where `client`'s signals go.
+    fn destination(&mut self, client: Caller) -> &mut Option<OwnedUniqueName> {
+        match client {
+            Caller::Bar => &mut self.bar,
+            Caller::Settings => &mut self.settings,
+        }
+    }
+
+    /// `client`'s signals go to `name` from now on, the sender of an admitted call. What another
+    /// bar reported before does not hold for a new one.
+    fn admitted(&mut self, client: Caller, name: OwnedUniqueName) {
+        let before = self.destination(client).replace(name.clone());
+        if client == Caller::Bar && before.is_some_and(|before| before != name) {
+            self.dnd.bar_gone();
+            self.dnd_changed();
+        }
+    }
+
+    /// Brings a change of do not disturb, or of what it depends on, into effect at once, and has
+    /// the driver publish it ([`Private::do_not_disturb_changed`]) and arm its alarm again.
+    fn dnd_changed(&mut self) {
+        self.evaluate_dnd();
+        self.wake.notify_one();
+    }
+
+    /// Do not disturb as last evaluated.
+    fn dnd_body(&self) -> DndBody {
+        let reason = self.dnd.reason().map_or("", Why::name);
+        let until = self
+            .dnd
+            .until()
+            .and_then(|until| u64::try_from(until.as_second()).ok());
+        let unavailable = self
+            .dnd
+            .unavailable()
+            .iter()
+            .map(|(source, why)| (source.name().to_owned(), (*why).to_owned()))
+            .collect();
+        (
+            self.dnd.on(),
+            reason.to_owned(),
+            until.unwrap_or(0),
+            unavailable,
+        )
     }
 
     /// Evaluates do not disturb now, in the system's time zone, and returns when it is due again.
@@ -100,26 +180,118 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Forgets the identity of `name`, which left the bus (NC4).
+/// Forgets the identity of `name`, which left the bus (NC4), and sends it no more signals. When
+/// it was the bar, no bar reports fullscreen windows any more (NC6); a bar started since has
+/// already taken its place, and its report stays. A call of `name` still being admitted is
+/// refused.
 pub fn forget_sender(state: &Shared, name: &str) {
-    lock(state).known.forget(name);
-}
-
-/// Reads again what `changed` names, after a change on disk (NC5); a change of the global
-/// settings has do not disturb evaluated again, since the schedule may have changed.
-pub fn rules_changed(state: &Shared, changed: &Changed) {
     let mut state = lock(state);
-    state.rules.forget(changed);
-    if matches!(changed, Changed::Global | Changed::All) {
-        state.wake.notify_one();
+    state.known.forget(name);
+    state.asking.retain(|asking| *asking != name);
+    for client in BOTH {
+        let destination = state.destination(client);
+        if destination.as_ref().is_some_and(|held| *held == name) {
+            *destination = None;
+            if client == Caller::Bar {
+                state.dnd.bar_gone();
+                state.dnd_changed();
+            }
+        }
     }
 }
 
-/// Evaluates do not disturb now ([`State::evaluate_dnd`]), and returns when it is due again with
-/// the handle that asks for an earlier evaluation.
-pub fn evaluate_dnd(state: &Shared) -> (Timestamp, Arc<tokio::sync::Notify>) {
+/// Reads again what `changed` names, after a change on disk (NC5), and announces each rule that
+/// changed; a change of the global settings has do not disturb evaluated again, since the
+/// schedule may have changed.
+pub async fn rules_changed(state: &Shared, conn: &Connection, changed: &Changed) {
+    let groups = {
+        let mut state = lock(state);
+        let groups = state.rules.reread(changed);
+        if matches!(changed, Changed::Global | Changed::All) {
+            state.dnd_changed();
+            state.prune_history();
+        }
+        groups
+    };
+    for group in &groups {
+        emit_rules_changed(conn, state, group).await;
+    }
+}
+
+/// Evaluates do not disturb now ([`State::evaluate_dnd`]), and returns when it is due again, what
+/// it is, and the handle that asks for an earlier evaluation.
+pub fn evaluate_dnd(state: &Shared) -> (Timestamp, DndBody, Arc<tokio::sync::Notify>) {
     let mut state = lock(state);
-    (state.evaluate_dnd(), Arc::clone(&state.wake))
+    let next = state.evaluate_dnd();
+    (next, state.dnd_body(), Arc::clone(&state.wake))
+}
+
+/// The longest the history's writer sleeps: an entry past its retention leaves the file within
+/// this, also while nothing is received.
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+
+/// Writes the history if a write is due, without what the retention no longer keeps, and returns
+/// how long until it is due again, with the handle that asks earlier.
+pub fn keep_history(state: &Shared) -> (Duration, Arc<tokio::sync::Notify>) {
+    let mut state = lock(state);
+    let retention = state.rules.global().retention;
+    state.history.prune(Timestamp::now(), retention);
+    let now = Instant::now();
+    if state.history.due(now).is_some_and(|due| due <= now) {
+        state.history.save(now);
+    }
+    let wait = state
+        .history
+        .due(now)
+        .map_or(PRUNE_EVERY, |due| due.saturating_duration_since(now));
+    (wait, Arc::clone(&state.unsaved))
+}
+
+/// Removes what killed writers of the history's file left ([`History::remove_leftovers`]).
+pub fn remove_history_leftovers(state: &Shared) {
+    lock(state).history.remove_leftovers();
+}
+
+/// Writes what the history's file still lacks, whenever the last write was: the daemon stops.
+pub fn save_history(state: &Shared) {
+    lock(state).history.save(Instant::now());
+}
+
+/// Tells the bar and Settings what do not disturb is now. The driver alone calls it, once per
+/// change, whatever made it: a call, the schedule, a report, a hand edit or the bar leaving.
+pub async fn emit_dnd_changed(conn: &Connection, state: &Shared, dnd: &DndBody) {
+    let (on, reason, until, unavailable) = dnd;
+    for client in BOTH {
+        let sent = async {
+            match emitter(state, conn, client).await? {
+                Some(emitter) => {
+                    Private::do_not_disturb_changed(&emitter, *on, reason, *until, unavailable)
+                        .await
+                }
+                None => Ok(()),
+            }
+        }
+        .await;
+        if let Err(err) = sent {
+            tracing::warn!(?client, error = %err, "cannot tell a client that do not disturb changed");
+        }
+    }
+}
+
+/// Tells the bar and Settings that `group`'s rule changed.
+async fn emit_rules_changed(conn: &Connection, state: &Shared, group: &Group) {
+    for client in BOTH {
+        let sent = async {
+            match emitter(state, conn, client).await? {
+                Some(emitter) => Private::rules_changed(&emitter, group.name()).await,
+                None => Ok(()),
+            }
+        }
+        .await;
+        if let Err(err) = sent {
+            tracing::warn!(?client, error = %err, "cannot tell a client that a rule changed");
+        }
+    }
 }
 
 /// The time now in the system's time zone; UTC, with one journal line, when that cannot be read.
@@ -188,7 +360,7 @@ pub fn content(
 
 /// A key returns to the application unchanged, so a bad one is refused, not cleaned: it must
 /// be 1 to [`ACTION_KEY_BYTES`] bytes with no character that `text::is_hidden` names.
-fn is_action_key(key: &str) -> bool {
+pub(crate) fn is_action_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= ACTION_KEY_BYTES && !key.chars().any(text::is_hidden)
 }
 
@@ -232,20 +404,29 @@ impl<'de> Visitor<'de> for ActionsVisitor {
     }
 }
 
-/// The bar's destination for the private interface's signals: the unique name of the last
-/// caller `List` admitted, unicast so no other client sharing the bus ever sees this content
-/// (`os.athanor.Notifications1`'s security boundary). `None` while no bar has listed yet —
-/// nothing is sent, rather than broadcasting it.
-async fn bar_emitter(
+/// Where the private interface's signals for `client` go: the unique name of its last admitted
+/// call, unicast so no other client sharing the bus ever sees them
+/// (`os.athanor.Notifications1`'s security boundary). `None` while it has made no call — nothing
+/// is sent, rather than broadcasting it.
+async fn emitter(
     state: &Shared,
     conn: &Connection,
+    client: Caller,
 ) -> zbus::Result<Option<SignalEmitter<'static>>> {
-    let Some(destination) = lock(state).bar_destination.clone() else {
+    let Some(destination) = lock(state).destination(client).clone() else {
         return Ok(None);
     };
     Ok(Some(
         SignalEmitter::new(conn, PRIVATE_PATH)?.set_destination(destination.into()),
     ))
+}
+
+/// [`emitter`] for the bar.
+async fn bar_emitter(
+    state: &Shared,
+    conn: &Connection,
+) -> zbus::Result<Option<SignalEmitter<'static>>> {
+    emitter(state, conn, Caller::Bar).await
 }
 
 /// Tells both sides a notification closed: applications listen on the specification's
@@ -358,6 +539,8 @@ impl Notifications {
         };
         let (outcome, wire) = {
             let mut state = lock(&self.state);
+            // The store asks the history while it changes.
+            let state = &mut *state;
             let rule = state.rules.rule(&identity.group());
             let global = state.rules.global();
             let decision = rules::decide(
@@ -368,13 +551,24 @@ impl Notifications {
                 expire_timeout,
             );
             if !decision.allowed {
-                return state.store.give_id();
+                return state.store.give_id(|id| state.history.holds(id));
             }
             content.timeout_ms = decision.timeout_ms;
             content.popups = decision.popups;
             content.bypass_dnd = decision.bypass_dnd;
             let now = state.now_ms();
-            let outcome = state.store.notify(content, replaces_id, now);
+            let outcome = state
+                .store
+                .notify(content, replaces_id, now, |id| state.history.holds(id));
+            let sender = header.sender().map_or("", |sender| sender.as_str());
+            state.history.add(
+                &outcome.notification,
+                &identity,
+                sender,
+                Timestamp::now(),
+                global.retention,
+            );
+            state.unsaved.notify_one();
             let wire = WireNotification::new(&outcome.notification, now, state.dnd.on());
             (outcome, wire)
         };
@@ -437,8 +631,37 @@ impl Notifications {
     ) -> zbus::Result<()>;
 }
 
+/// The unique name a call came from; a call with none is `AccessDenied`.
+fn sender_of(header: &Header<'_>) -> fdo::Result<OwnedUniqueName> {
+    header
+        .sender()
+        .map(|sender| sender.to_owned().into())
+        .ok_or_else(|| fdo::Error::AccessDenied("a call with no sender".into()))
+}
+
+/// The group `app` names (NC5); any other name is `InvalidArgs`.
+fn group_of(app: &str) -> fdo::Result<Group> {
+    Group::parse(app).ok_or_else(|| {
+        fdo::Error::InvalidArgs(format!(
+            "{app:?} is neither an application id nor a group's name"
+        ))
+    })
+}
+
+/// NC8's error for a rule or a setting that was not written.
+fn refused(why: rules::Refused) -> fdo::Error {
+    match why {
+        rules::Refused::Unknown(why) | rules::Refused::BadValue(why) => {
+            fdo::Error::InvalidArgs(why)
+        }
+        rules::Refused::NotApplied(why) => fdo::Error::NotSupported(why),
+        rules::Refused::Io(err) => fdo::Error::IOError(format!("cannot write the file: {err}")),
+    }
+}
+
 /// The object at [`PRIVATE_PATH`]: `os.athanor.Notifications1`, which admits only the main
-/// process of `athanor-bar.service` (BR1) and sends its signals to the bar alone.
+/// processes of `athanor-bar.service` (BR1) and `athanor-settings.service`, each for its own
+/// methods (NC8), and sends its signals to them alone: a notification's content to the bar only.
 pub struct Private {
     /// The state it shares with [`Notifications`].
     pub state: Shared,
@@ -447,38 +670,50 @@ pub struct Private {
 }
 
 impl Private {
-    /// The caller's unique name, once admitted: `list` records it as the private signals'
-    /// destination. A call with no sender, or one [`BarUnit::admit`] refuses, is
-    /// `AccessDenied`; the reason of a refusal is logged, not returned.
-    async fn admit(&self, header: &Header<'_>) -> fdo::Result<OwnedUniqueName> {
-        let sender = header
-            .sender()
-            .ok_or_else(|| fdo::Error::AccessDenied("a call with no sender".into()))?;
-        match self.bar.admit(sender.as_str()).await {
-            Ok(()) => Ok(sender.to_owned().into()),
-            Err(why) => {
-                tracing::warn!(%sender, "refused on the private interface: {why}");
-                Err(fdo::Error::AccessDenied(format!(
-                    "only {} may call this interface",
-                    BAR.unit
-                )))
-            }
+    /// Admits a caller that is one of `allowed`, and records its unique name as that client's
+    /// destination (NC8). A call with no sender, or one [`BarUnit::admit`] refuses, is
+    /// `AccessDenied` and records nothing; the reason of a refusal is logged, not returned.
+    /// Every method calls this before it reads its arguments.
+    ///
+    /// A caller that leaves the bus meanwhile is refused too, so that what it reports never
+    /// outlives it. It is noted in [`State`]'s `asking` before the bus is asked who it is: if it
+    /// has left by then, the bus knows no such name and the admission fails; if it leaves later,
+    /// [`forget_sender`] runs after the note, and either takes the note out before the answer is
+    /// recorded, or finds the destination recorded. The caller must act on the admission without
+    /// awaiting first.
+    async fn admit(&self, header: &Header<'_>, allowed: &[Caller]) -> fdo::Result<()> {
+        let sender = sender_of(header)?;
+        lock(&self.state).asking.push(sender.clone());
+        let answer = self.bar.admit(sender.as_str(), allowed).await;
+        let mut state = lock(&self.state);
+        let noted = state.asking.iter().position(|asking| *asking == sender);
+        if let Some(at) = noted {
+            state.asking.swap_remove(at);
         }
+        let why = match answer {
+            Ok(client) if noted.is_some() => {
+                state.admitted(client, sender);
+                return Ok(());
+            }
+            Ok(_) => "it left the bus".to_owned(),
+            Err(why) => why,
+        };
+        tracing::warn!(%sender, "refused on the private interface: {why}");
+        Err(fdo::Error::AccessDenied(
+            "this caller may not call this method".into(),
+        ))
     }
 }
 
 #[interface(name = "os.athanor.Notifications1")]
 impl Private {
-    // Admitting this call also makes the caller the private signals' destination (BR1): the
-    // bar lists on start and on restart, so this is where its unique name is (re)recorded.
     /// The do-not-disturb switch, and every notification held, oldest first.
     async fn list(
         &self,
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<(bool, Vec<WireNotification>)> {
-        let sender = self.admit(&header).await?;
-        let mut state = lock(&self.state);
-        state.bar_destination = Some(sender);
+        self.admit(&header, &BAR_ONLY).await?;
+        let state = lock(&self.state);
         let (now, dnd) = (state.now_ms(), state.dnd.on());
         Ok((
             dnd,
@@ -488,6 +723,19 @@ impl Private {
                 .map(|n| WireNotification::new(n, now, dnd))
                 .collect(),
         ))
+    }
+
+    /// The held notifications whose popup do not disturb ends, none while it is off. `List` cannot
+    /// say it: there a popup whose time ran out has no time left either, while the bar, which
+    /// pauses its own count, may still show it.
+    async fn silenced(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<Vec<u32>> {
+        self.admit(&header, &BAR_ONLY).await?;
+        let state = lock(&self.state);
+        if !state.dnd.on() {
+            return Ok(Vec::new());
+        }
+        let ended = state.store.iter().filter(|n| store::silenced(&n.content));
+        Ok(ended.map(|n| n.id).collect())
     }
 
     /// `reason` is 1 (the popup of a transient notification ended) or 2 (the user closed it).
@@ -501,7 +749,7 @@ impl Private {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> fdo::Result<()> {
-        self.admit(&header).await?;
+        self.admit(&header, &BAR_ONLY).await?;
         let reason = match reason {
             1 => Reason::Expired,
             2 => Reason::Dismissed,
@@ -542,7 +790,7 @@ impl Private {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> fdo::Result<()> {
-        self.admit(&header).await?;
+        self.admit(&header, &BAR_ONLY).await?;
         let resident = {
             let state = lock(&self.state);
             let held = state
@@ -575,24 +823,143 @@ impl Private {
 
     /// Turns the do-not-disturb switch on with no end, or off (NC6), and keeps it across
     /// sessions; an off while an automatic source is active is held until those sources change.
-    /// When it cannot be kept the call is `IOError` and the state is unchanged. No signal is
-    /// sent.
+    /// When it cannot be kept the call is `IOError` and the state is unchanged.
     async fn set_do_not_disturb(
         &self,
         on: bool,
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<()> {
-        self.admit(&header).await?;
+        self.admit(&header, &BOTH).await?;
         let mut state = lock(&self.state);
         let global = state.rules.global();
         state
             .dnd
             .set(on, &global, &local_now())
             .map_err(|err| fdo::Error::IOError(format!("cannot keep the switch: {err}")))?;
-        state.evaluate_dnd();
-        state.wake.notify_one();
+        state.dnd_changed();
         Ok(())
     }
+
+    /// Do not disturb: whether it is on, why (empty, `manual`, `schedule`, `fullscreen` or
+    /// `screen-sharing`), until when in UTC seconds (0 for no end), and the triggers that are
+    /// unavailable, each with its reason.
+    async fn do_not_disturb(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<DndBody> {
+        self.admit(&header, &BOTH).await?;
+        Ok(lock(&self.state).dnd_body())
+    }
+
+    /// Turns the do-not-disturb switch on until `until`, in UTC seconds. A time already past, or
+    /// more than 25 hours ahead, is `InvalidArgs`; a state that cannot be kept is `IOError`.
+    /// Nothing changes then.
+    async fn set_do_not_disturb_until(
+        &self,
+        until: u64,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header, &BOTH).await?;
+        let until = i64::try_from(until)
+            .ok()
+            .and_then(|until| Timestamp::from_second(until).ok())
+            .ok_or_else(|| fdo::Error::InvalidArgs(format!("{until} is not a time")))?;
+        let mut state = lock(&self.state);
+        state
+            .dnd
+            .set_until(until, Timestamp::now())
+            .map_err(|refused| match refused {
+                dnd::Refused::Invalid(why) => fdo::Error::InvalidArgs(why),
+                dnd::Refused::Io(err) => {
+                    fdo::Error::IOError(format!("cannot keep the switch: {err}"))
+                }
+            })?;
+        state.dnd_changed();
+        Ok(())
+    }
+
+    /// The bar's report (NC6): whether it can observe fullscreen windows, and whether one is
+    /// fullscreen and activated.
+    async fn report_fullscreen(
+        &self,
+        available: bool,
+        active: bool,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header, &BAR_ONLY).await?;
+        let mut state = lock(&self.state);
+        state.dnd.report_fullscreen(available, active);
+        state.dnd_changed();
+        Ok(())
+    }
+
+    /// Every global setting the daemon applies, with its effective value (NC5).
+    async fn settings(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<HashMap<String, String>> {
+        self.admit(&header, &SETTINGS_ONLY).await?;
+        Ok(lock(&self.state).rules.global().entries())
+    }
+
+    /// Writes one global setting. An unknown key or a bad value is `InvalidArgs`, a key not
+    /// applied yet `NotSupported`, a failed write `IOError`; nothing changes then.
+    async fn set_setting(
+        &self,
+        key: &str,
+        value: &str,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header, &SETTINGS_ONLY).await?;
+        let mut state = lock(&self.state);
+        state.rules.set_setting(key, value).map_err(refused)?;
+        state.dnd_changed();
+        state.prune_history();
+        Ok(())
+    }
+
+    /// Every key the daemon applies in the rule of `app`, an application id, `:other` or
+    /// `:system`, with its effective value; any other name is `InvalidArgs`.
+    async fn rules(
+        &self,
+        app: &str,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<HashMap<String, String>> {
+        self.admit(&header, &SETTINGS_ONLY).await?;
+        let group = group_of(app)?;
+        Ok(lock(&self.state).rules.rule(&group).entries(&group))
+    }
+
+    /// Writes one key of the rule of `app`, then sends `RulesChanged`. The errors are those of
+    /// `SetSetting`; `bypass_dnd` for `:other` is `InvalidArgs`, since it never applies there.
+    async fn set_rule(
+        &self,
+        app: &str,
+        key: &str,
+        value: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> fdo::Result<()> {
+        self.admit(&header, &SETTINGS_ONLY).await?;
+        let group = group_of(app)?;
+        lock(&self.state)
+            .rules
+            .set_rule(&group, key, value)
+            .map_err(refused)?;
+        emit_rules_changed(conn, &self.state, &group).await;
+        Ok(())
+    }
+
+    /// Do not disturb changed: the body of `DoNotDisturb`, sent to the bar and to Settings.
+    #[zbus(signal)]
+    pub async fn do_not_disturb_changed(
+        emitter: &SignalEmitter<'_>,
+        on: bool,
+        reason: &str,
+        until: u64,
+        unavailable: &HashMap<String, String>,
+    ) -> zbus::Result<()>;
+
+    /// The rule of `app` changed, by a call or on disk, sent to the bar and to Settings.
+    #[zbus(signal)]
+    pub async fn rules_changed(emitter: &SignalEmitter<'_>, app: &str) -> zbus::Result<()>;
 
     /// A new notification, sent to the bar alone.
     #[zbus(signal)]
@@ -690,7 +1057,11 @@ mod tests {
     fn a_sender_that_left_the_bus_is_forgotten() {
         let dir = std::env::temp_dir().join(format!("athanor-shelld-forget-{}", std::process::id()));
         let state: Shared = Arc::new(Mutex::new(State::new(
-            Store::default(),
+            History::load(
+                dir.join("state"),
+                Timestamp::now(),
+                rules::Retention::default(),
+            ),
             Dnd::load(dir.join("state"), Timestamp::now()),
             Rules::load(dir.join("config")),
         )));
@@ -700,5 +1071,26 @@ mod tests {
         forget_sender(&state, ":1.7");
         assert_eq!(lock(&state).known.get(":1.7"), None);
         assert_eq!(lock(&state).known.get(":1.8"), Some(Identity::System));
+    }
+
+    /// NC8: a call with no sender is refused before anything is asked. No bus delivers one, so
+    /// the message is built here.
+    #[test]
+    fn a_call_with_no_sender_is_refused() {
+        let call = |sender: Option<&str>| {
+            let mut call = zbus::Message::method_call(PRIVATE_PATH, "List");
+            if let Some(sender) = sender {
+                call = call.sender(sender);
+            }
+            call.build(&()).expect("message")
+        };
+        assert!(matches!(
+            sender_of(&call(None).header()),
+            Err(fdo::Error::AccessDenied(_))
+        ));
+        assert_eq!(
+            sender_of(&call(Some(":1.7")).header()).expect("a sender"),
+            ":1.7"
+        );
     }
 }

@@ -62,9 +62,6 @@ use wayland_client::Connection;
 use session::Session;
 use surface::{Input, Osd};
 
-/// CC5's opt-in to amplify above 100 %. It has no store yet (doc_control_center.md CC5), so
-/// the keys stop at 100 %.
-const AMPLIFY: bool = false;
 /// What the core may hand the surfaces ahead of the main thread: past it, the core waits.
 const VIEWS: usize = 16;
 /// The compositor client's events queued for the core at most: past it, one is dropped.
@@ -185,7 +182,7 @@ fn main() -> ExitCode {
             answers: answer_rx,
         };
         drive(
-            Core::new(AMPLIFY),
+            Core::default(),
             (key_rx, ask_rx, headset_rx),
             from_surface,
             models,

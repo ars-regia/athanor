@@ -45,7 +45,7 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
         # CAP_SYS_PTRACE under athanor-sulphur only: the cosmic-comp scenes of CI never take it.
         self.assertIn('greeter_ptrace=0\nif [ "${RIG_COMPOSITOR:-}" = athanor ]; then\n    greeter_ptrace=1\nfi\n', text)
 
-    def test_rig_ptrace_is_set_at_the_three_greeter_scenes_and_lock_memory_only(self):
+    def test_rig_ptrace_is_set_at_the_three_greeter_scenes_card_e2e_and_lock_memory_only(self):
         # CAP_SYS_PTRACE weakens the rig's attach checks: every site that sets it is counted.
         text = RIG.read_text(encoding="utf-8")
         sets = [line.strip() for line in text.splitlines()
@@ -53,10 +53,13 @@ class GreeterUnderTheOwnCompositor(unittest.TestCase):
         greeter = [line for line in sets if line.startswith("RIG_PTRACE=$greeter_ptrace in_rig ")]
         self.assertEqual(len(greeter), 3, sets)
         others = [line for line in sets if line not in greeter]
-        self.assertEqual(len(others), 1, sets)
-        memory = text[text.index("\nlock-memory)\n"):]
-        memory = memory[: memory.index("\n    ;;\n")]
-        self.assertIn(others[0], memory)
+        self.assertEqual(len(others), 2, sets)
+        for line, recipe in zip(others, ("card-e2e", "lock-memory")):
+            body = text[text.index(f"\n{recipe})\n"):]
+            body = body[: body.index("\n    ;;\n")]
+            self.assertIn(line, body)
+        # card-e2e's greeter scene, under athanor-sulphur whatever the caller's RIG_COMPOSITOR.
+        self.assertIn("RIG_COMPOSITOR=athanor RIG_HEADLESS_OUTPUTS=2 RIG_PTRACE=1", others[0])
 
 
 class AtspiReferences(unittest.TestCase):

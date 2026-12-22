@@ -57,6 +57,8 @@ impl Compositor for Offering {
     fn offers_session_lock(&self) -> bool {
         self.0
     }
+
+    fn send_keys_to(&mut self, _: Self::Surface) {}
 }
 
 /// The next report that is not the trust state, which a lock asks for alongside.

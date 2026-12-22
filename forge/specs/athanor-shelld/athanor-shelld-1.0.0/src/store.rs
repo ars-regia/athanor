@@ -109,7 +109,8 @@ pub struct Outcome {
     pub evicted: Vec<u32>,
 }
 
-/// The notifications held, in memory only; the first id given is 1.
+/// The notifications held, in memory only; the first id given is 1, or the one after the
+/// history's ([`Store::continuing`]).
 #[derive(Debug, Default)]
 pub struct Store {
     /// Oldest first; a replaced notification moves to the back.
@@ -119,17 +120,31 @@ pub struct Store {
 }
 
 impl Store {
+    /// An empty store whose first id follows `last_id`, the highest the history kept (NC3).
+    #[must_use]
+    pub fn continuing(last_id: u32) -> Store {
+        Store {
+            last_id,
+            ..Store::default()
+        }
+    }
 
     /// A replaced notification keeps its id, arrives again (its popup restarts) and becomes
     /// the newest. An unknown `replaces_id` gets a new id, as the specification says. When the
     /// store then holds more than [`CAPACITY`], the oldest leave and their ids are returned in
-    /// [`Outcome::evicted`].
-    pub fn notify(&mut self, content: Content, replaces_id: u32, now_ms: u64) -> Outcome {
+    /// [`Outcome::evicted`]. A new id is none that `kept` names, the history's.
+    pub fn notify(
+        &mut self,
+        content: Content,
+        replaces_id: u32,
+        now_ms: u64,
+        kept: impl Fn(u32) -> bool,
+    ) -> Outcome {
         let replaced = replaces_id != 0 && self.remove(replaces_id).is_some();
         let id = if replaced {
             replaces_id
         } else {
-            self.next_id()
+            self.next_id(kept)
         };
         let notification = Notification {
             id,
@@ -147,9 +162,9 @@ impl Store {
     }
 
     /// A new id for a notification that is not held, one its sender's rule does not allow (NC5):
-    /// `Notify` still returns an id.
-    pub fn give_id(&mut self) -> u32 {
-        self.next_id()
+    /// `Notify` still returns an id, none that `kept` names.
+    pub fn give_id(&mut self, kept: impl Fn(u32) -> bool) -> u32 {
+        self.next_id(kept)
     }
 
     /// Removes and returns notification `id`; `None` when it is not held.
@@ -174,12 +189,13 @@ impl Store {
         self.held.remove(at)
     }
 
-    /// The id after the last one given, skipping 0 and ids still held. At most CAPACITY ids
-    /// are held, so the loop ends within CAPACITY + 2 turns.
-    fn next_id(&mut self) -> u32 {
+    /// The id after the last one given, skipping 0, ids still held and those `kept` names. At most
+    /// CAPACITY ids are held and `history::CAPACITY` kept, so the loop ends within their sum and
+    /// 2 turns.
+    fn next_id(&mut self, kept: impl Fn(u32) -> bool) -> u32 {
         loop {
             self.last_id = self.last_id.wrapping_add(1);
-            if self.last_id != 0 && self.get(self.last_id).is_none() {
+            if self.last_id != 0 && self.get(self.last_id).is_none() && !kept(self.last_id) {
                 return self.last_id;
             }
         }
@@ -198,6 +214,13 @@ pub fn timeout_ms(expire_timeout: i32, urgency: Urgency, default_ms: u32) -> u32
     }
 }
 
+/// Whether do not disturb ends the popup of `content`, whatever time it has left: none for one
+/// without a popup, for a critical one (BR4) and for one that bypasses it (NC5).
+#[must_use]
+pub fn silenced(content: &Content) -> bool {
+    content.popups && content.urgency != Urgency::Critical && !content.bypass_dnd
+}
+
 /// What remains of the popup at `now_ms`: `u32::MAX` while it waits for the user, 0 once it
 /// has ended and the notification lives in the list only. A rule with `popups=false` gives no
 /// popup at all, and do not disturb ends every popup but a critical one's (BR4) and one that
@@ -211,7 +234,7 @@ pub fn popup_ms_left(notification: &Notification, now_ms: u64, dnd: bool) -> u32
     if content.urgency == Urgency::Critical {
         return u32::MAX;
     }
-    if dnd && !content.bypass_dnd {
+    if dnd && silenced(content) {
         return 0;
     }
     if content.timeout_ms == 0 {
@@ -248,19 +271,19 @@ pub(crate) mod tests {
     fn ids_start_at_one_and_a_replace_keeps_the_id_and_moves_it_last() {
         let mut store = Store::default();
         let first = store
-            .notify(content("a", Urgency::Normal, 5000), 0, 0)
+            .notify(content("a", Urgency::Normal, 5000), 0, 0, |_| false)
             .notification
             .id;
         let second = store
-            .notify(content("b", Urgency::Normal, 5000), 0, 0)
+            .notify(content("b", Urgency::Normal, 5000), 0, 0, |_| false)
             .notification
             .id;
         assert_eq!((first, second), (1, 2));
-        let again = store.notify(content("a2", Urgency::Normal, 5000), first, 10);
+        let again = store.notify(content("a2", Urgency::Normal, 5000), first, 10, |_| false);
         assert!(again.replaced);
         assert_eq!(again.notification.id, first);
         assert_eq!(store.iter().map(|n| n.id).collect::<Vec<_>>(), [2, 1]);
-        let unknown = store.notify(content("c", Urgency::Normal, 5000), 999, 0);
+        let unknown = store.notify(content("c", Urgency::Normal, 5000), 999, 0, |_| false);
         assert!(!unknown.replaced);
         assert_eq!(unknown.notification.id, 3);
     }
@@ -270,11 +293,11 @@ pub(crate) mod tests {
         let mut store = Store::default();
         for n in 0..CAPACITY {
             assert!(store
-                .notify(content(&n.to_string(), Urgency::Low, 1), 0, 0)
+                .notify(content(&n.to_string(), Urgency::Low, 1), 0, 0, |_| false)
                 .evicted
                 .is_empty());
         }
-        let outcome = store.notify(content("new", Urgency::Low, 1), 0, 0);
+        let outcome = store.notify(content("new", Urgency::Low, 1), 0, 0, |_| false);
         assert_eq!(outcome.evicted, [1]);
         assert_eq!(store.iter().count(), CAPACITY);
     }
@@ -286,14 +309,14 @@ pub(crate) mod tests {
             ..Store::default()
         };
         let held = store
-            .notify(content("x", Urgency::Low, 1), 0, 0)
+            .notify(content("x", Urgency::Low, 1), 0, 0, |_| false)
             .notification
             .id;
         assert_eq!(held, u32::MAX);
         store.last_id = u32::MAX - 1;
         assert_eq!(
             store
-                .notify(content("y", Urgency::Low, 1), 0, 0)
+                .notify(content("y", Urgency::Low, 1), 0, 0, |_| false)
                 .notification
                 .id,
             1,
@@ -347,5 +370,20 @@ pub(crate) mod tests {
             0,
             "DND ends a sticky popup too"
         );
+    }
+
+    #[test]
+    fn do_not_disturb_silences_neither_a_critical_popup_nor_one_that_bypasses_it() {
+        let normal = content("x", Urgency::Normal, 5000);
+        assert!(silenced(&normal));
+        assert!(!silenced(&content("x", Urgency::Critical, 0)));
+        assert!(!silenced(&Content {
+            bypass_dnd: true,
+            ..normal.clone()
+        }));
+        assert!(!silenced(&Content {
+            popups: false,
+            ..normal
+        }));
     }
 }

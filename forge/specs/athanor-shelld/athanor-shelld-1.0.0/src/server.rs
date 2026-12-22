@@ -18,10 +18,10 @@ use zbus::Connection;
 
 use crate::clock::{self, Alarm, Wake};
 use crate::dnd::Dnd;
-use crate::notifications::{self, Notifications, Private, Shared, State};
+use crate::history::History;
+use crate::notifications::{self, DndBody, Notifications, Private, Shared, State};
 use crate::rules::{Rules, Watch};
 use crate::sender::BarUnit;
-use crate::store::Store;
 use crate::watcher::{self, Watcher};
 
 /// The well-known name of the notifications server, which the private interface shares.
@@ -56,17 +56,26 @@ pub struct Running {
     /// failure, for systemd to start it again: the rules' directory was removed or moved away,
     /// or its watch failed ([`Watch::changed`]).
     pub stop: tokio::sync::oneshot::Receiver<String>,
+    /// What the objects share.
+    state: Shared,
+}
+
+impl Running {
+    /// Writes what the history's file still lacks: the daemon is about to end (NC3).
+    pub fn save_history(&self) {
+        notifications::save_history(&self.state);
+    }
 }
 
 /// `query` builds the second connection, the one the watcher asks the bus through (issue #1035).
 ///
-/// Reads the do-not-disturb state and the rules, evaluates do not disturb, builds the query
-/// connection and the bar's admission, then builds the serving connection from `builder` with
+/// Reads the do-not-disturb state, the rules and the history, evaluates do not disturb, builds the
+/// query connection and the bar's admission, then builds the serving connection from `builder` with
 /// the three objects, subscribes to name owner changes ([`watcher::follow_owners`]), which also
 /// forget a sender's identity, watches the rules' directory ([`Watch`]), starts the
-/// do-not-disturb driver ([`drive_dnd`]), and requests [`NOTIFICATIONS_NAME`] and
-/// [`WATCHER_NAME`] without queueing; a refused name aborts those tasks, so the connection
-/// closes and releases a name already taken. A watch that cannot be set up is logged: the rules
+/// do-not-disturb driver ([`drive_dnd`]), requests [`NOTIFICATIONS_NAME`] and [`WATCHER_NAME`]
+/// without queueing, and starts the history's writer ([`write_history`]); a refused name aborts
+/// those tasks, so the connection closes and releases a name already taken. A watch that cannot be set up is logged: the rules
 /// then apply as read at start. A watch that ends later is [`Running::stop`].
 ///
 /// # Errors
@@ -78,17 +87,21 @@ pub async fn start(
     query: Builder<'_>,
     config: Config,
 ) -> zbus::Result<Running> {
-    let dnd = Dnd::load(config.state_dir, jiff::Timestamp::now());
+    let dnd = Dnd::load(config.state_dir.clone(), jiff::Timestamp::now());
     let rules = Rules::load(config.config_dir.clone());
-    let state = Arc::new(Mutex::new(State::new(Store::default(), dnd, rules)));
+    let history = History::load(
+        config.state_dir.clone(),
+        jiff::Timestamp::now(),
+        rules.global().retention,
+    );
+    let state = Arc::new(Mutex::new(State::new(history, dnd, rules)));
     // In effect before the first call, not when the driver first runs.
-    notifications::evaluate_dnd(&state);
+    let (_, dnd, _) = notifications::evaluate_dnd(&state);
     let alarm = Alarm::new().map_err(|err| {
         zbus::Error::Failure(format!("cannot create the do-not-disturb alarm: {err}"))
     })?;
     let query = query.build().await?;
-    let driver = drive_dnd(alarm, config.system_address.clone(), Arc::clone(&state));
-    let bar = Arc::new(BarUnit::new(&query, config.system_address).await?);
+    let bar = Arc::new(BarUnit::new(&query, config.system_address.clone()).await?);
     let conn = builder
         .serve_at(
             NOTIFICATIONS_PATH,
@@ -112,14 +125,22 @@ pub async fn start(
         notifications::forget_sender(&senders, name);
     })
     .await?;
+    // The driver and the watch emit signals, so they start once there is a connection to emit on.
+    let driver = drive_dnd(
+        alarm,
+        config.system_address,
+        Arc::clone(&state),
+        conn.clone(),
+        dnd,
+    );
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let watch = watch_rules(&config.config_dir, state, stop);
+    let watch = watch_rules(&config.config_dir, Arc::clone(&state), conn.clone(), stop);
     for name in [NOTIFICATIONS_NAME, WATCHER_NAME] {
         if let Err(err) = conn
             .request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE)
             .await
         {
-            // The task holds a clone of the connection: abort it, so the connection closes
+            // Each task holds a clone of the connection: abort them, so the connection closes
             // and the bus releases any name already taken (#1727).
             follower.abort();
             driver.abort();
@@ -129,10 +150,29 @@ pub async fn start(
             return Err(err);
         }
     }
+    // Only the daemon that owns the names writes: one refused them would replace the owner's file,
+    // or remove the temporary one the owner is writing.
+    notifications::remove_history_leftovers(&state);
+    write_history(Arc::clone(&state));
     Ok(Running {
         connection: conn,
         stop: stopped,
+        state,
     })
+}
+
+/// Writes the history's file as [`notifications::keep_history`] says, at each change and as entries
+/// grow old, for as long as the daemon runs.
+fn write_history(state: Shared) {
+    tokio::spawn(async move {
+        loop {
+            let (wait, wake) = notifications::keep_history(&state);
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = wake.notified() => {}
+            }
+        }
+    });
 }
 
 /// Reads a rule file again once it changes on disk (NC5), for as long as the daemon runs; `None`,
@@ -142,6 +182,7 @@ pub async fn start(
 fn watch_rules(
     dir: &std::path::Path,
     state: Shared,
+    conn: Connection,
     stop: tokio::sync::oneshot::Sender<String>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let mut watch = match Watch::new(dir) {
@@ -156,7 +197,7 @@ fn watch_rules(
             match watch.changed().await {
                 Ok(changes) => {
                     for changed in &changes {
-                        notifications::rules_changed(&state, changed);
+                        notifications::rules_changed(&state, &conn, changed).await;
                     }
                 }
                 Err(err) => {
@@ -172,18 +213,22 @@ fn watch_rules(
 }
 
 /// Evaluates do not disturb at once, then again at each time it names, when the wall clock is
-/// set, when it is asked to ([`State`]'s `wake`, by `SetDoNotDisturb` and a change of the global
-/// settings), on resume and on a new time zone ([`hear_system`]); for as long as the daemon
-/// runs.
+/// set, when it is asked to ([`State`]'s `wake`, by a call that changes it, a change of the global
+/// settings and the bar leaving the bus), on resume and on a new time zone ([`hear_system`]); for
+/// as long as the daemon runs. Each evaluation that gives another state than `published`, the one
+/// the clients have, is sent to them on `conn` (NC8's `DoNotDisturbChanged`): here alone, so once
+/// per change.
 /// An alarm that cannot be armed is logged and the driver waits for the next request; one that
 /// cannot be read is logged and not used again.
 fn drive_dnd(
     alarm: Alarm,
     system_address: Option<String>,
     state: Shared,
+    conn: Connection,
+    mut published: DndBody,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let (_, wake) = notifications::evaluate_dnd(&state);
+        let (_, _, wake) = notifications::evaluate_dnd(&state);
         // Its own task, so that a system bus that never answers cannot keep the alarm unarmed.
         let _heard = AbortOnDrop(tokio::spawn(hear_system(
             system_address,
@@ -192,7 +237,11 @@ fn drive_dnd(
         // An alarm that cannot be read is dropped for good, so that a broken one never spins.
         let mut alarm = Some(alarm);
         loop {
-            let (next, _) = notifications::evaluate_dnd(&state);
+            let (next, dnd, _) = notifications::evaluate_dnd(&state);
+            if dnd != published {
+                notifications::emit_dnd_changed(&conn, &state, &dnd).await;
+                published = dnd;
+            }
             let armed = alarm.as_ref().is_some_and(|alarm| match alarm.arm(next) {
                 Ok(()) => true,
                 Err(err) => {

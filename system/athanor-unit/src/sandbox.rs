@@ -10,7 +10,7 @@ use std::error::Error;
 use std::os::fd::AsFd;
 use std::path::Path;
 
-use crate::dirs::{Checked, CheckedNode};
+use crate::dirs::{not_granted, Checked, CheckedNode};
 use landlock::{
     Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
     RulesetAttr, RulesetCreatedAttr, Scope, ABI,
@@ -29,27 +29,25 @@ pub fn ensure_single_threaded() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Read-only beneath each of `read` that exists, read-write beneath each directory `write`
-/// holds open, nothing else. A write grant is a `dirs::Checked` descriptor, not a path, so the
-/// directory granted is the one `dirs` checked, whatever the path names now.
+/// Read-only beneath each of `read` that is a directory, links followed, read-write beneath each
+/// directory `write` holds open, nothing else. A path of `read` that is missing gets no rule, nor
+/// does one that is something else, a file the user put there for example, which a warning names
+/// (#2151). A write grant is a `dirs::Checked` descriptor, not a path, so the directory granted
+/// is the one `dirs` checked, whatever the path names now.
 /// A kernel that cannot enforce the ruleset is an error, not a best effort.
 pub fn restrict(read: &[&Path], write: &[Checked]) -> Result<(), Box<dyn Error>> {
-    let all = AccessFs::from_all(ABI::V1);
-    let mut ruleset = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(all)?
-        .create()?;
-    for path in read.iter().filter(|path| path.exists()) {
-        ruleset = ruleset.add_rule(PathBeneath::new(
-            PathFd::new(path)?,
-            AccessFs::from_read(ABI::V1),
-        ))?;
+    restrict_with_read_dirs(read, &[], write)
+}
+
+/// Whether `path` is a directory, links followed; a warning when it is something else. A rule for
+/// a file would need rights of its own, and the user would choose the file those rights reach.
+fn is_read_tree(path: &Path) -> bool {
+    let tree = path.is_dir();
+    if !tree && path.exists() {
+        let error = not_granted(path, std::io::ErrorKind::NotADirectory.into());
+        tracing::warn!(%error, "a read tree is skipped until the next start");
     }
-    for dir in write {
-        ruleset = ruleset.add_rule(PathBeneath::new(dir.as_fd(), all))?;
-    }
-    ruleset.restrict_self()?;
-    Ok(())
+    tree
 }
 
 /// Reads stay open. Every write access beneath each directory `write` holds open; writing to
@@ -115,7 +113,7 @@ pub fn restrict_with_read_dirs(
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(all)?
         .create()?;
-    for path in read.iter().filter(|path| path.exists()) {
+    for path in read.iter().filter(|path| is_read_tree(path)) {
         ruleset = ruleset.add_rule(PathBeneath::new(
             PathFd::new(path)?,
             AccessFs::from_read(ABI::V1),
@@ -263,6 +261,53 @@ mod tests {
         .join()
         .expect("sandboxed thread");
         std::fs::remove_dir_all(base).expect("cleanup");
+    }
+
+    /// #2151: a regular file, or a link to one, where a read tree goes gets no rule and a warning,
+    /// and the ruleset still applies, with the directory beside it granted.
+    #[test]
+    fn a_file_in_a_read_tree_is_not_granted_and_does_not_stop_the_sandbox() {
+        let base =
+            std::env::temp_dir().join(format!("athanor-unit-landlock-file-{}", std::process::id()));
+        for with_read_dirs in [false, true] {
+            let (tree, file, link) = (base.join("tree"), base.join("file"), base.join("link"));
+            std::fs::create_dir_all(&tree).expect("mkdir");
+            std::fs::write(tree.join("file"), b"x").expect("write");
+            std::fs::write(&file, b"x").expect("write");
+            std::os::unix::fs::symlink(&file, &link).expect("symlink");
+            // Opened before the ruleset, so the confined thread can still log to it.
+            let log =
+                std::sync::Arc::new(std::fs::File::create(base.join("log")).expect("the log"));
+            std::thread::spawn(move || {
+                let read = [tree.as_path(), file.as_path(), link.as_path()];
+                tracing::subscriber::with_default(crate::journal::subscriber(log), || {
+                    if with_read_dirs {
+                        restrict_with_read_dirs(&read, &[], &[])
+                    } else {
+                        restrict(&read, &[])
+                    }
+                })
+                .expect("a file does not stop the sandbox");
+                assert!(std::fs::read(tree.join("file")).is_ok(), "the tree is read");
+                for path in [&file, &link] {
+                    assert_eq!(
+                        std::fs::read(path).expect_err("not granted").kind(),
+                        std::io::ErrorKind::PermissionDenied
+                    );
+                }
+            })
+            .join()
+            .expect("sandboxed thread");
+            let log = std::fs::read_to_string(base.join("log")).expect("the log");
+            let named = |name: &str| {
+                let kind = std::io::ErrorKind::NotADirectory;
+                let refusal = not_granted(&base.join(name), kind.into()).to_string();
+                log.lines()
+                    .any(|line| line.starts_with("<4>") && line.contains(&refusal))
+            };
+            assert!(named("file") && named("link") && !named("tree"), "{log}");
+            std::fs::remove_dir_all(&base).expect("cleanup");
+        }
     }
 
     #[test]

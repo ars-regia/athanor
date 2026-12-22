@@ -45,7 +45,8 @@ pub fn spawn_restart_reset(after: Duration) -> io::Result<()> {
 
 /// The timeout of the manager's watchdog for this process, from `WATCHDOG_USEC`, as
 /// sd_watchdog_enabled(3) reads it: `None` without `WatchdogSec=`, or when `WATCHDOG_PID` names
-/// another process. A process that pings it sends `WATCHDOG=1` at half of it.
+/// another process. A process that pings it sends `WATCHDOG=1` at a fraction of it: `watchdog`
+/// at a third.
 pub fn watchdog_timeout() -> Option<Duration> {
     let usec = env::var("WATCHDOG_USEC").ok()?;
     let pid = env::var("WATCHDOG_PID").ok();
