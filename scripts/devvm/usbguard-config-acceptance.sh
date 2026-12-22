@@ -20,8 +20,8 @@
 #             stopped, it leaves every controller blocking new devices (#1955); it is started again
 #   hotplug   11: at the greeter a usb-kbd and a usb-hub are blocked; signed in as the wheel user,
 #             InsertedDevicePolicy turns apply-policy and a second usb-kbd and usb-hub are allowed
-#   nonwheel  12: a non-wheel account signed in at the greeter: InsertedDevicePolicy turns
-#             apply-policy (#1649); the target of a usb-kbd added then (recorded)
+#   nonwheel  12: InsertedDevicePolicy is block at the greeter and turns apply-policy once a
+#             non-wheel account has signed in (#1649); the target of a usb-kbd added then (recorded)
 #   health    14: no SELinux denial naming usbguard, no failed unit
 #
 # Run 1, the unedited machine (the guest on the published image, nobody signed in):
@@ -104,6 +104,7 @@ unplug_all() {
 # --- The daemon, as root -----------------------------------------------------------------------
 parameter() { guest_ssh sudo usbguard get-parameter "$1"; }
 applying() { [[ $(parameter InsertedDevicePolicy) == apply-policy ]]; }
+blocking() { [[ $(parameter InsertedDevicePolicy) == block ]]; }
 device_line() { guest_ssh sudo usbguard list-devices | grep -F "serial \"$1\""; }
 target_is() { device_line "$1" | grep -q "^[0-9]*: $2 "; }
 # Whether /etc/usbguard/NAME equals Athanor's source.
@@ -259,6 +260,7 @@ stage_nonwheel() {
     nobody_signed_in || fail "someone is signed in: this stage starts at the greeter"
     create_other
     guest_ssh sudo systemctl restart greetd
+    wait_until 30 blocking || fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy) at the greeter"
     sign_in "$OTHER" "$OTHER_FULL"
     wait_until 30 applying ||
         fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy) 30 s after $OTHER signed in"
