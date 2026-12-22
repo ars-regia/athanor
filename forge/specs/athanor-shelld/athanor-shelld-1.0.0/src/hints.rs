@@ -1,5 +1,6 @@
 //! The hints of `Notify` the daemon honours; every other hint is skipped without being
-//! decoded into memory. A hint of the wrong type is ignored, as if it were absent.
+//! decoded into memory. A hint of the wrong type is ignored, as if it were absent, but an
+//! integer `transient` counts.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -21,7 +22,9 @@ pub struct Hints {
     /// The `urgency` byte as sent, when it is a `y`; [`crate::store::Urgency::from_hint`]
     /// maps it.
     pub urgency: Option<u8>,
-    /// The `transient` boolean; `false` when absent or not a `b`.
+    /// The `transient` hint: a true `b`, or an integer other than 0, as `notify-send -h
+    /// int:transient:1` sends it, since a transient text is never written to disk (NC3).
+    /// `false` when absent or of any other type.
     pub transient: bool,
     /// The `resident` boolean; `false` when absent or not a `b`.
     pub resident: bool,
@@ -68,7 +71,7 @@ impl<'de> Visitor<'de> for HintsVisitor {
         while let Some(key) = map.next_key::<&str>()? {
             match key {
                 "urgency" => hints.urgency = map.next_value::<Hint<u8>>()?.0,
-                "transient" => hints.transient = map.next_value::<Hint<bool>>()?.0.unwrap_or(false),
+                "transient" => hints.transient = map.next_value::<Flag>()?.0,
                 "resident" => hints.resident = map.next_value::<Hint<bool>>()?.0.unwrap_or(false),
                 "desktop-entry" => {
                     hints.desktop_entry = map
@@ -127,6 +130,47 @@ struct Hint<T>(Option<T>);
 impl<'de, T: Deserialize<'de> + Type> Deserialize<'de> for Hint<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Hint<T>, D::Error> {
         deserializer.deserialize_seq(HintVisitor(PhantomData))
+    }
+}
+
+/// One variant read as a flag: whether it holds true or an integer other than 0.
+struct Flag(bool);
+
+impl<'de> Deserialize<'de> for Flag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Flag, D::Error> {
+        deserializer.deserialize_seq(FlagVisitor)
+    }
+}
+
+/// Reads a variant's signature first, and its value as the boolean or the integer it names.
+struct FlagVisitor;
+
+impl<'de> Visitor<'de> for FlagVisitor {
+    type Value = Flag;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a variant")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Flag, A::Error> {
+        let signature: Signature = seq
+            .next_element()?
+            .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+        let set = match signature {
+            Signature::Bool => seq.next_element::<bool>()?,
+            Signature::U8 => seq.next_element::<u8>()?.map(|n| n != 0),
+            Signature::I16 => seq.next_element::<i16>()?.map(|n| n != 0),
+            Signature::U16 => seq.next_element::<u16>()?.map(|n| n != 0),
+            Signature::I32 => seq.next_element::<i32>()?.map(|n| n != 0),
+            Signature::U32 => seq.next_element::<u32>()?.map(|n| n != 0),
+            Signature::I64 => seq.next_element::<i64>()?.map(|n| n != 0),
+            Signature::U64 => seq.next_element::<u64>()?.map(|n| n != 0),
+            _ => {
+                seq.next_element::<IgnoredAny>()?;
+                None
+            }
+        };
+        Ok(Flag(set.unwrap_or(false)))
     }
 }
 
@@ -208,6 +252,34 @@ mod tests {
         assert_eq!(hints.desktop_entry.as_deref(), Some("org.gnome.Nautilus"));
         assert_eq!(hints.image_path, Some(Icon::File("/a.png".into())));
         assert_eq!(hints.image.map(|i| (i.width, i.height)), Some((2, 2)));
+    }
+
+    #[test]
+    fn transient_is_a_true_boolean_or_an_integer_other_than_0() {
+        for (value, transient) in [
+            (Variant::Bool(true), true),
+            (Variant::Bool(false), false),
+            (Variant::U8(1), true),
+            (Variant::U8(0), false),
+            (Variant::I16(-1), true),
+            (Variant::U16(1), true),
+            (Variant::I32(1), true),
+            (Variant::I32(0), false),
+            (Variant::U32(256), true),
+            (Variant::I64(1 << 32), true),
+            (Variant::U64(1 << 32), true),
+            (Variant::from("1"), false),
+            (Variant::F64(1.0), false),
+        ] {
+            let sent = format!("{value:?}");
+            // The hint after it is still read.
+            let hints = decode(HashMap::from([
+                ("transient", value),
+                ("urgency", Variant::U8(2)),
+            ]));
+            assert_eq!(hints.transient, transient, "{sent}");
+            assert_eq!(hints.urgency, Some(2), "{sent}");
+        }
     }
 
     #[test]

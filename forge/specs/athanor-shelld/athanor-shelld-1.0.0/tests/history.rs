@@ -127,6 +127,10 @@ async fn settings_chooses_how_long_and_nothing_muted_or_passing_is_kept() {
     daemon.place_in(BAR).await;
     let sender = public(&bus.client().await).await;
     send(&sender, "passing", "transient", Variant::from(true)).await;
+    // As `notify-send -h int:transient:1` and `-h byte:transient:1` send it.
+    send(&sender, "passing int", "transient", Variant::from(1i32)).await;
+    send(&sender, "passing byte", "transient", Variant::from(1u8)).await;
+    send(&sender, "lasting", "transient", Variant::from(0i32)).await;
     let pixels = (
         1i32,
         1i32,
@@ -142,6 +146,7 @@ async fn settings_chooses_how_long_and_nothing_muted_or_passing_is_kept() {
         !text.contains("muted") && !text.contains("passing"),
         "{text}"
     );
+    assert!(text.contains("lasting"), "{text}");
     assert!(!text.contains("202"), "{text}");
 
     daemon.place_in(SETTINGS).await;
