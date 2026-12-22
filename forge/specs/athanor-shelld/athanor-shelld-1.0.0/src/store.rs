@@ -132,13 +132,19 @@ impl Store {
     /// A replaced notification keeps its id, arrives again (its popup restarts) and becomes
     /// the newest. An unknown `replaces_id` gets a new id, as the specification says. When the
     /// store then holds more than [`CAPACITY`], the oldest leave and their ids are returned in
-    /// [`Outcome::evicted`].
-    pub fn notify(&mut self, content: Content, replaces_id: u32, now_ms: u64) -> Outcome {
+    /// [`Outcome::evicted`]. A new id is none that `kept` names, the history's.
+    pub fn notify(
+        &mut self,
+        content: Content,
+        replaces_id: u32,
+        now_ms: u64,
+        kept: impl Fn(u32) -> bool,
+    ) -> Outcome {
         let replaced = replaces_id != 0 && self.remove(replaces_id).is_some();
         let id = if replaced {
             replaces_id
         } else {
-            self.next_id()
+            self.next_id(kept)
         };
         let notification = Notification {
             id,
@@ -156,9 +162,9 @@ impl Store {
     }
 
     /// A new id for a notification that is not held, one its sender's rule does not allow (NC5):
-    /// `Notify` still returns an id.
-    pub fn give_id(&mut self) -> u32 {
-        self.next_id()
+    /// `Notify` still returns an id, none that `kept` names.
+    pub fn give_id(&mut self, kept: impl Fn(u32) -> bool) -> u32 {
+        self.next_id(kept)
     }
 
     /// Removes and returns notification `id`; `None` when it is not held.
@@ -183,12 +189,13 @@ impl Store {
         self.held.remove(at)
     }
 
-    /// The id after the last one given, skipping 0 and ids still held. At most CAPACITY ids
-    /// are held, so the loop ends within CAPACITY + 2 turns.
-    fn next_id(&mut self) -> u32 {
+    /// The id after the last one given, skipping 0, ids still held and those `kept` names. At most
+    /// CAPACITY ids are held and `history::CAPACITY` kept, so the loop ends within their sum and
+    /// 2 turns.
+    fn next_id(&mut self, kept: impl Fn(u32) -> bool) -> u32 {
         loop {
             self.last_id = self.last_id.wrapping_add(1);
-            if self.last_id != 0 && self.get(self.last_id).is_none() {
+            if self.last_id != 0 && self.get(self.last_id).is_none() && !kept(self.last_id) {
                 return self.last_id;
             }
         }
@@ -257,19 +264,19 @@ pub(crate) mod tests {
     fn ids_start_at_one_and_a_replace_keeps_the_id_and_moves_it_last() {
         let mut store = Store::default();
         let first = store
-            .notify(content("a", Urgency::Normal, 5000), 0, 0)
+            .notify(content("a", Urgency::Normal, 5000), 0, 0, |_| false)
             .notification
             .id;
         let second = store
-            .notify(content("b", Urgency::Normal, 5000), 0, 0)
+            .notify(content("b", Urgency::Normal, 5000), 0, 0, |_| false)
             .notification
             .id;
         assert_eq!((first, second), (1, 2));
-        let again = store.notify(content("a2", Urgency::Normal, 5000), first, 10);
+        let again = store.notify(content("a2", Urgency::Normal, 5000), first, 10, |_| false);
         assert!(again.replaced);
         assert_eq!(again.notification.id, first);
         assert_eq!(store.iter().map(|n| n.id).collect::<Vec<_>>(), [2, 1]);
-        let unknown = store.notify(content("c", Urgency::Normal, 5000), 999, 0);
+        let unknown = store.notify(content("c", Urgency::Normal, 5000), 999, 0, |_| false);
         assert!(!unknown.replaced);
         assert_eq!(unknown.notification.id, 3);
     }
@@ -279,11 +286,11 @@ pub(crate) mod tests {
         let mut store = Store::default();
         for n in 0..CAPACITY {
             assert!(store
-                .notify(content(&n.to_string(), Urgency::Low, 1), 0, 0)
+                .notify(content(&n.to_string(), Urgency::Low, 1), 0, 0, |_| false)
                 .evicted
                 .is_empty());
         }
-        let outcome = store.notify(content("new", Urgency::Low, 1), 0, 0);
+        let outcome = store.notify(content("new", Urgency::Low, 1), 0, 0, |_| false);
         assert_eq!(outcome.evicted, [1]);
         assert_eq!(store.iter().count(), CAPACITY);
     }
@@ -295,14 +302,14 @@ pub(crate) mod tests {
             ..Store::default()
         };
         let held = store
-            .notify(content("x", Urgency::Low, 1), 0, 0)
+            .notify(content("x", Urgency::Low, 1), 0, 0, |_| false)
             .notification
             .id;
         assert_eq!(held, u32::MAX);
         store.last_id = u32::MAX - 1;
         assert_eq!(
             store
-                .notify(content("y", Urgency::Low, 1), 0, 0)
+                .notify(content("y", Urgency::Low, 1), 0, 0, |_| false)
                 .notification
                 .id,
             1,

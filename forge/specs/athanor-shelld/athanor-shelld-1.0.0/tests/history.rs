@@ -172,6 +172,37 @@ async fn settings_chooses_how_long_and_nothing_muted_or_passing_is_kept() {
     assert_eq!(now["retention"], "1");
 }
 
+/// NC3: past the last id the count starts again, and neither a notification shown nor a muted one
+/// takes the id of an entry, which it would replace.
+#[tokio::test]
+async fn an_id_the_history_keeps_is_not_given_again() {
+    let bus = Bus::start("history-ids");
+    let file = bus.dir.join("state").join(FILE);
+    fs::create_dir_all(bus.dir.join("state")).expect("state dir");
+    let now = Timestamp::now().as_millisecond();
+    let kept = [
+        entry(u32::MAX, "the last", now),
+        entry(1, "the first", now),
+        entry(3, "the third", now),
+    ];
+    let text = format!(r#"{{"version":1,"entries":[{}]}}"#, kept.join(","));
+    fs::write(&file, text).expect("the history");
+    let apps = bus.config_dir().join("apps");
+    fs::create_dir_all(&apps).expect("config dir");
+    fs::write(apps.join("foo.conf"), "allowed=false\n").expect("rule");
+
+    let daemon = bus.daemon(APP).await;
+    let muted = notify(&public(&bus.client().await).await, "muted").await;
+    assert_eq!(muted, 2, "1 is kept");
+    daemon.place_in(BAR).await;
+    let shown = notify(&public(&bus.client().await).await, "shown").await;
+    assert_eq!(shown, 4, "3 is kept");
+    let text = written(&file, |text| text.contains("shown")).await;
+    for summary in ["the last", "the first", "the third"] {
+        assert!(text.contains(summary), "{text}");
+    }
+}
+
 async fn send(proxy: &Proxy<'_>, summary: &str, hint: &str, value: Variant<'_>) {
     let hints = HashMap::from([(hint, value)]);
     proxy

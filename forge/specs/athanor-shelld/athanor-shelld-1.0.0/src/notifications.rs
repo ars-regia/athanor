@@ -533,6 +533,8 @@ impl Notifications {
         };
         let (outcome, wire) = {
             let mut state = lock(&self.state);
+            // The store asks the history while it changes.
+            let state = &mut *state;
             let rule = state.rules.rule(&identity.group());
             let global = state.rules.global();
             let decision = rules::decide(
@@ -543,13 +545,15 @@ impl Notifications {
                 expire_timeout,
             );
             if !decision.allowed {
-                return state.store.give_id();
+                return state.store.give_id(|id| state.history.holds(id));
             }
             content.timeout_ms = decision.timeout_ms;
             content.popups = decision.popups;
             content.bypass_dnd = decision.bypass_dnd;
             let now = state.now_ms();
-            let outcome = state.store.notify(content, replaces_id, now);
+            let outcome = state
+                .store
+                .notify(content, replaces_id, now, |id| state.history.holds(id));
             let sender = header.sender().map_or("", |sender| sender.as_str());
             state.history.add(
                 &outcome.notification,

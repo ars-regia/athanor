@@ -247,6 +247,12 @@ impl History {
         self.entries.iter().map(|entry| entry.id).max().unwrap_or(0)
     }
 
+    /// Whether an entry has `id`, which a new notification would otherwise replace.
+    #[must_use]
+    pub fn holds(&self, id: u32) -> bool {
+        self.entries.iter().any(|entry| entry.id == id)
+    }
+
     /// The entries, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter()
@@ -786,7 +792,7 @@ mod tests {
         history.prune(Timestamp::MAX, Retention::default());
         // The ids given after it: past the last one, none held is given again.
         let mut store = crate::store::Store::continuing(history.last_id());
-        assert_eq!(store.give_id(), 1);
+        assert_eq!(store.give_id(|id| history.holds(id)), 1);
     }
 
     #[test]
