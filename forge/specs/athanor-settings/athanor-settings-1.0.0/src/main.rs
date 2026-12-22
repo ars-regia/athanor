@@ -112,11 +112,13 @@ fn data_home(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 }
 
 /// The user configuration and data directories SE6 grants for writing (`doc_settings.md:68-70`).
-/// The preference store directory comes from `athanor_sulphur_client::store::Store` (ADR-0150).
+/// Under `athanor`, the layout document's directory alone: `athanor` whole would open the
+/// notification rules, which only athanor-shelld writes (TM3). `se6_grant` adds the preference
+/// store, whose directory only its client names (ADR-0150).
 /// `$XDG_CONFIG_HOME/autostart` (`doc_settings.md:71`), a persistence path of TM3, is not
 /// granted yet: its grant comes back with the Autostart page that writes there (SD10).
 fn se6_write_dirs(dirs: &Dirs, data_home: Option<&Path>) -> Vec<PathBuf> {
-    let mut paths = vec![dirs.config.join("athanor")];
+    let mut paths = vec![dirs.config.join("athanor/bar")];
     if let Some(data) = data_home {
         paths.push(data.join("backgrounds"));
     }
@@ -136,6 +138,22 @@ fn create_se6_dirs(paths: &[PathBuf]) {
             tracing::warn!(%error, "cannot create an SE6 directory");
         }
     }
+}
+
+/// The directories of `se6_write_dirs`, created when missing, and the preference store as its
+/// client creates and resolves it, a link followed: every user directory `main` grants beside
+/// the cache.
+fn se6_grant(dirs: &Dirs, data_home: Option<&Path>) -> Vec<PathBuf> {
+    let mut se6 = se6_write_dirs(dirs, data_home);
+    create_se6_dirs(&se6);
+    match Store::from_env().and_then(|store| store.dir_for_confinement()) {
+        Ok(store_dir) => se6.push(store_dir),
+        Err(err) => tracing::warn!(
+            error = %err,
+            "cannot resolve sulphur preference store directory for confinement",
+        ),
+    }
+    se6
 }
 
 fn main() -> ExitCode {
@@ -166,15 +184,7 @@ fn main() -> ExitCode {
     // the SE6 user configuration/data directories, created first when missing
     // (`doc_settings.md:65-73`).
     let mut write = dirs::private_dirs(&dirs.runtime, &["athanor-settings", "dconf"]);
-    let mut se6 = se6_write_dirs(&dirs, data_home(|name| env::var_os(name)).as_deref());
-    create_se6_dirs(&se6);
-    match Store::from_env().and_then(|store| store.dir_for_confinement()) {
-        Ok(store_dir) => se6.push(store_dir),
-        Err(err) => tracing::warn!(
-            error = %err,
-            "cannot resolve sulphur preference store directory for confinement",
-        ),
-    }
+    let se6 = se6_grant(&dirs, data_home(|name| env::var_os(name)).as_deref());
     let mut existing_dirs: Vec<&Path> = Vec::with_capacity(se6.len().saturating_add(1));
     existing_dirs.push(dirs.cache.as_path());
     existing_dirs.extend(se6.iter().map(PathBuf::as_path));
@@ -359,7 +369,7 @@ mod tests {
         assert_eq!(
             se6_write_dirs(&dirs, data.as_deref()),
             vec![
-                PathBuf::from("/home/ada/.config/athanor"),
+                PathBuf::from("/home/ada/.config/athanor/bar"),
                 PathBuf::from("/home/ada/.local/share/backgrounds"),
             ]
         );
@@ -396,16 +406,17 @@ mod tests {
         // is left ungranted, with no parent granted in its place.
         fs::create_dir(&home).expect("create the test home");
         fs::write(home.join(".config"), "").expect("a file in place of .config");
-        let blocked = vec![dirs.config.join("athanor")];
+        let blocked = vec![dirs.config.join("athanor/bar")];
         create_se6_dirs(&blocked);
         let blocked_paths: Vec<&Path> = blocked.iter().map(PathBuf::as_path).collect();
         assert!(dirs::existing(&blocked_paths, dirs::owned_dir).is_empty());
         fs::remove_dir_all(&home).expect("remove the test home");
     }
 
-    /// SE6's grant against the client's own writer, with Landlock as `main` applies it: a layout
-    /// write makes `keyboard.toml` in the store's keyboard directory and replaces it; nothing is
-    /// written under `cosmic` or beside the store. The writer reads `XDG_CONFIG_HOME`, so the
+    /// SE6's grant, as `main` builds it, against the writers Settings uses, with Landlock: a
+    /// keyboard layout write makes `keyboard.toml` in the store's keyboard directory and replaces
+    /// it, and the layout document is saved; nothing is written in the notification rules (TM3),
+    /// under `cosmic` or beside the two directories. The store reads `XDG_CONFIG_HOME`, so the
     /// confined part runs in a process of its own that is given one, and no test here changes
     /// the environment the others read.
     #[test]
@@ -418,6 +429,8 @@ mod tests {
         let output = std::process::Command::new(env::current_exe().expect("test binary"))
             .args(["--exact", "tests::confined_keyboard_child", "--ignored"])
             .args(["--nocapture", "--test-threads", "1"])
+            .env("HOME", &home)
+            .env("XDG_RUNTIME_DIR", home.join("run"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env(CONFINED_CHILD, "1")
             .output()
@@ -439,20 +452,31 @@ mod tests {
     #[test]
     #[ignore = "run by a_confined_layout_write_succeeds_and_no_directory_or_file_beside_it"]
     fn confined_keyboard_child() {
+        use athanor_layout::document::Document;
+        use athanor_layout::loader::Paths;
+        use athanor_layout::preset::Preset;
+        use athanor_layout::user;
         use athanor_sulphur_client::keyboard::{self, Layout, XkbLayouts};
 
         if env::var_os(CONFINED_CHILD).is_none() {
             return;
         }
         let config = PathBuf::from(env::var_os("XDG_CONFIG_HOME").expect("set by the parent"));
+        let dirs = Dirs::from_vars("athanor-settings", |name| env::var_os(name)).expect("dirs");
+        let se6 = se6_grant(&dirs, None);
+        let athanor = config.join("athanor");
         let store = Store::from_env()
             .and_then(|store| store.dir_for_confinement())
             .expect("the store");
+        let rules = athanor.join("notifications");
+        fs::create_dir(&rules).expect("the notification rules' directory");
+        fs::write(rules.join("rules.toml"), "").expect("the notification rules");
         let cosmic = config.join("cosmic");
         fs::create_dir_all(&cosmic).expect("cosmic-config's directory");
         std::thread::spawn(move || {
-            let write = dirs::existing(&[store.as_path()], dirs::owned_dir);
-            assert_eq!(write.len(), 1, "the store is granted");
+            let se6: Vec<&Path> = se6.iter().map(PathBuf::as_path).collect();
+            let write = dirs::existing(&se6, dirs::owned_dir);
+            assert_eq!(write.len(), se6.len(), "every directory is granted");
             sandbox::restrict_writes(&write, &[]).expect("Landlock must be enforced, not skipped");
             let layouts = |names: &[&str]| XkbLayouts {
                 layouts: names
@@ -471,6 +495,13 @@ mod tests {
                 keyboard::read().expect("read").layouts,
                 layouts(&["us", "de"]).layouts
             );
+            let document = Document {
+                preset: Some(Preset::Minimal),
+                ..Document::default()
+            };
+            let layout = Paths::for_config_home(&config).user_file;
+            user::save(&layout, &document, None).expect("the layout document is written");
+            user::save(&layout, &document, Some(9)).expect("and replaced, a newer one kept");
             let denied = |result: io::Result<()>, what: &str| {
                 assert_eq!(
                     result.expect_err(what).kind(),
@@ -480,7 +511,12 @@ mod tests {
             };
             denied(fs::write(cosmic.join("file"), b"x"), "a file under cosmic");
             denied(fs::create_dir(cosmic.join("v1")), "a directory under cosmic");
-            denied(fs::write(config.join("file"), b"x"), "a file beside the store");
+            denied(fs::write(rules.join("file"), b"x"), "a new notification rule");
+            let changed = fs::write(rules.join("rules.toml"), b"x");
+            denied(changed, "a changed notification rule");
+            denied(fs::write(athanor.join("file"), b"x"), "a file beside the store");
+            denied(fs::create_dir(athanor.join("dir")), "a directory beside it");
+            denied(fs::write(config.join("file"), b"x"), "a file beside athanor");
         })
         .join()
         .expect("the confined thread");
