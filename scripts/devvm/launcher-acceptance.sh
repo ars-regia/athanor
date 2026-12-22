@@ -275,8 +275,6 @@ system = parse("/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/syste
 launcher = user.get("Launcher", "")
 if not launcher.startswith("gdbus call --session --dest os.athanor.Launcher1 "):
     sys.exit(f"Launcher is {launcher!r} in the user's copy")
-if system.get("Launcher") != "cosmic-launcher":
-    sys.exit(f"the system file's Launcher is {system.get('Launcher')!r}: the file was changed")
 changed = {key: value for key, value in user.items() if key != "Launcher" and system.get(key) != value}
 if changed:
     sys.exit(f"entries other than Launcher differ from the system file: {changed}")

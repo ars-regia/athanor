@@ -159,8 +159,8 @@ stage_packages() {
     for pkg in cosmic-panel cosmic-applets cosmic-notifications athanor-layout-translator; do
         if run rpm -q --quiet "$pkg"; then fail "$pkg is installed"; fi
     done
-    run rpm -q --quiet athanor-sulphur cosmic-launcher cosmic-app-library || fail "athanor-sulphur, the launcher or the app library is missing"
-    pass "item 2: the COSMIC shell packages are gone; athanor-sulphur, the launcher and the app library stay"
+    run rpm -q --quiet athanor-sulphur || fail "athanor-sulphur is missing"
+    pass "item 2: the COSMIC shell packages are gone; athanor-sulphur stays"
 }
 
 stage_owners() {
@@ -200,8 +200,8 @@ stage_launcher() {
     vm_only "launcher needs the VM's QEMU monitor" || return 0
     local keys process press
     for keys in meta_l meta_l-a; do
-        process=cosmic-launcher
-        [[ $keys == meta_l-a ]] && process=cosmic-app-library
+        process=athanor-launcher
+        [[ $keys == meta_l-a ]] && process=athanor-library
         for press in 1 2; do
             printf 'sendkey %s\n' "$keys" | socat - "unix:$STATE/monitor.sock" > /dev/null
             sleep 2
@@ -210,7 +210,7 @@ stage_launcher() {
         shot "p4-$process"
         printf 'sendkey esc\n' | socat - "unix:$STATE/monitor.sock" > /dev/null
     done
-    pass "P4: Super opens cosmic-launcher and Super+A cosmic-app-library without cosmic-panel"
+    pass "P4: Super opens athanor-launcher and Super+A athanor-library without cosmic-panel"
 }
 
 # Review Focus 1: the first-session marker stops a second pick, and the COSMIC panel
