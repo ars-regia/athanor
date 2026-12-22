@@ -501,7 +501,7 @@ fn new_app(
         cursor_shape: CursorShapeManager::bind(globals, qh).ok(),
         cursor_shape_device: None,
         pointer_seat: None,
-        released_keyboard: None,
+        released_keyboards: Vec::new(),
         // Optional: without it, text comes from the keyboard alone.
         text_input_manager: globals.bind(qh, 1..=1, TextInput).ok(),
         text_input: None,
@@ -2801,11 +2801,12 @@ struct App {
     cursor_shape_device: Option<WpCursorShapeDeviceV1>,
     /// The seat of the pointer, which moving a window by its title bar names.
     pointer_seat: Option<wl_seat::WlSeat>,
-    /// The last keyboard the seat lost, kept until it loses another. smithay-client-toolkit's
-    /// repeat data removes its timer from the event loop when it is dropped, which panics while
-    /// the loop reads the compositor's `delete_id` for the keyboard; held here, it outlives that.
-    /// Goes with the first release after 0.21.1 (Smithay/client-toolkit#553).
-    released_keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// The keyboards the seat lost. smithay-client-toolkit's repeat data removes its timer from
+    /// the event loop when it is dropped, which panics while the loop reads the compositor's
+    /// `delete_id` for the keyboard; held here, it outlives that.
+    /// shortcut: grows by one keyboard at each loss, since nothing tells when `delete_id` was
+    /// read; goes with the first release after 0.21.1 (Smithay/client-toolkit#553).
+    released_keyboards: Vec<wl_keyboard::WlKeyboard>,
     text_input_manager: Option<ZwpTextInputManagerV3>,
     text_input: Option<ZwpTextInputV3>,
     ime: Ime,
@@ -3945,7 +3946,13 @@ impl SeatHandler for App {
                         &seat,
                         None,
                         self.loop_handle.clone(),
-                        Box::new(|app: &mut App, _, event| app.repeat(event)),
+                        Box::new(|app: &mut App, keyboard, event| {
+                            // The toolkit's timer outlives the keyboard when the seat loses it
+                            // with a key held: a lost keyboard types nothing more.
+                            if app.shell.keyboard.as_ref() == Some(keyboard) {
+                                app.repeat(event);
+                            }
+                        }),
                     )
                     .map(|k| self.shell.keyboard = Some(k))
                     .map_err(Into::into)
@@ -3981,7 +3988,7 @@ impl SeatHandler for App {
             Capability::Keyboard => {
                 if let Some(keyboard) = self.shell.keyboard.take() {
                     keyboard.release();
-                    self.released_keyboard = Some(keyboard);
+                    self.released_keyboards.push(keyboard);
                 }
                 // No leave follows a released keyboard: the surface that had it loses it here.
                 if let Some(id) = self.keyboard_focus {
