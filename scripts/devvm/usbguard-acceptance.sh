@@ -2,8 +2,8 @@
 # usbguard-acceptance.sh [stage...]
 # usbguard-dbus on the dev VM: criteria 5 to 15 of #1650 and spike S6 (a), (b), (d), (e) and
 # (f) of docs/architecture/doc_disks.md section 4 item 9, on an image built from the branch
-# (local-image.sh --push-to-vm forge/specs/athanor-system-config). S6 (c) waits for the
-# polkit rule of DK21 (#1596). The stick is a read-only raw image attached through QEMU's
+# (local-image.sh --push-to-vm forge/specs/athanor-system-config). S6 (c)
+# has no stage: pkcheck answers the same for AUTH_SELF and auth_admin (#2095). The stick is a read-only raw image attached through QEMU's
 # monitor to the guest's XHCI controller (drive_add, then device_add usb-storage), unplugged
 # with device_del; QEMU drops the drive with the device, so every plug adds a new one. Calls
 # of the session user run in transient units of its user manager, so polkit sees the active
@@ -17,8 +17,8 @@
 # unplugs every device the run added and removes every rule naming its sticks.
 #
 #   image      5: usbguard and usbguard-dbus of one version-release; the preset's wants link
-#              and the dbus-org.usbguard.service alias; the drop-in in `systemctl cat`; no
-#              polkit rule naming usbguard
+#              and the dbus-org.usbguard.service alias; the drop-in in `systemctl cat`;
+#              the polkit rule of DK21, and no other naming usbguard
 #   s6a        6, S6 (a): the daemon's effective parameters and files (recorded); usbguard-dbus
 #              active, its interface on the bus, back after a restart of usbguard.service
 #              (recorded)
@@ -238,7 +238,7 @@ stage_image() {
         grep -qx '# /usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf' ||
         fail "systemctl cat usbguard-dbus.service does not show the drop-in"
     rules=$(guest_ssh sudo find /usr/share/polkit-1/rules.d /etc/polkit-1/rules.d -name "'*usbguard*'")
-    [[ -z $rules ]] || fail "a polkit rule names usbguard: $rules"
+    [[ $rules == /usr/share/polkit-1/rules.d/20-athanor-usbguard.rules ]] || fail "the polkit rules naming usbguard: ${rules:-none}"
     pass "image"
 }
 
@@ -303,7 +303,7 @@ stage_policy() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
     out=$(guest_ssh 'pkcheck --action-id '"$action"' --process $$ 2>&1; echo rc=$?')
     [[ $out == *rc=1 ]] || fail "pkcheck for an SSH login: expected rc=1, got $out"
-    pass "policy: active auth_admin for the wheel user, an SSH login not authorised"
+    pass "policy: the active session of the wheel user is asked for a password, an SSH login not authorised"
 }
 
 stage_blocked() {
@@ -622,7 +622,7 @@ stage_other() {
     evidence "appendRule as $OTHER is refused without an administrator: $(tr '\n' ' ' <<< "$out")"
     remove_other_account || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER's session ended"
-    pass "other: a non-wheel account's session lists devices and needs an administrator to change the policy"
+    pass "other: a non-wheel account's session lists devices, may ask for applyDevicePolicy and needs an administrator to append a rule"
 }
 
 # Every device the run plugged, every unit it started, every rule naming its sticks. Each step

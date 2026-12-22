@@ -1,0 +1,50 @@
+[Unit]
+Description=Block new USB devices unless seat0's session is unlocked
+Documentation=https://github.com/ars-regia/athanor/blob/iso-v0/docs/architecture/doc_lock_and_prompts.md
+Requires=usbguard.service
+After=usbguard.service dbus.service systemd-logind.service
+# No limit on the restarts: usbguard-daemon keeps the last value set, so a service that gave up
+# would leave devices blocked until the next boot.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/libexec/athanor-usbguard-policy
+# However the script ends, SIGKILL and a stop included, the daemon is left on block.
+ExecStopPost=/usr/bin/usbguard set-parameter InsertedDevicePolicy block
+Restart=always
+RestartSec=1s
+TimeoutStopSec=10s
+# A root client of usbguard-daemon's IPC, which accepts it because its uid is 0, and of logind on
+# the system bus. PrivateUsers= would hide uid 0 from the daemon; PrivateNetwork= would likely cut
+# libqb's abstract Unix sockets; PrivateIPC= would hide its shared memory in /dev/shm.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+# With the daemon, not with multi-user.target: a daemon that is stopped and started again takes
+# this service with it (Requires= stops it, this starts it).
+WantedBy=usbguard.service

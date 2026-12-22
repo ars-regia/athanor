@@ -31,6 +31,7 @@ mkdir -p %{buildroot}/usr/lib/tmpfiles.d
 cp -a %{_sourcedir}/usr/lib/environment.d/10-athanor-wayland.conf %{buildroot}/usr/lib/environment.d/
 cp -a %{_sourcedir}/usr/share/pipewire/pipewire.conf.d/10-low-latency.conf %{buildroot}/usr/share/pipewire/pipewire.conf.d/
 cp -a %{_sourcedir}/etc/polkit-1/rules.d/10-athanor-wheel-admin.rules %{buildroot}/usr/share/polkit-1/rules.d/
+cp -a %{_sourcedir}/etc/polkit-1/rules.d/20-athanor-usbguard.rules %{buildroot}/usr/share/polkit-1/rules.d/
 cp -a %{_sourcedir}/usr/lib/sysctl.d/99-network-security.conf %{buildroot}/usr/lib/sysctl.d/
 cp -a %{_sourcedir}/usr/lib/tmpfiles.d/99-azoth-sysfs.conf %{buildroot}/usr/lib/tmpfiles.d/
 cp -a %{_sourcedir}/etc/NetworkManager/conf.d/99-mac-randomization.conf %{buildroot}/etc/NetworkManager/conf.d/
@@ -48,6 +49,7 @@ cp -a %{_sourcedir}/usr/lib/NetworkManager/conf.d/50-athanor-hostname.conf %{bui
 /usr/lib/environment.d/10-athanor-wayland.conf
 /usr/share/pipewire/pipewire.conf.d/10-low-latency.conf
 /usr/share/polkit-1/rules.d/10-athanor-wheel-admin.rules
+/usr/share/polkit-1/rules.d/20-athanor-usbguard.rules
 /usr/lib/sysctl.d/99-network-security.conf
 /usr/lib/tmpfiles.d/99-azoth-sysfs.conf
 /usr/lib/NetworkManager/conf.d/50-athanor-hostname.conf
