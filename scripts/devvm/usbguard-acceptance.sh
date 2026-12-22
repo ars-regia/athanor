@@ -215,11 +215,10 @@ apply_with_password() {
     evidence "reply: $(user_result "$1" | tr '\n' ' ')"
 }
 
-# --- The lock: athanor-lock's LockedHint, or cosmic-greeter's marker (lock-acceptance.sh) ----
+# --- The lock: athanor-lock's LockedHint (lock-acceptance.sh) ----
 lock_state() {
     # shellcheck disable=SC2016 # expanded by the guest's shell
-    guest_ssh "if [ \"\$(loginctl show-session $SESSION -p LockedHint --value)\" = yes ] ||
-        test -e /run/user/\$(id -u)/cosmic-greeter-$SESSION.lock; then echo locked; else echo unlocked; fi"
+    guest_ssh "if [ \"\$(loginctl show-session $SESSION -p LockedHint --value)\" = yes ]; then echo locked; else echo unlocked; fi"
 }
 locked() { [[ $(lock_state) == locked ]]; }
 unlocked() { [[ $(lock_state) == unlocked ]]; }

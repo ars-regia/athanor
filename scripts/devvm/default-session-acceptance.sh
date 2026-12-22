@@ -26,8 +26,7 @@
 #   default    items 9 and 10: the greeter shows no session menu; a sign-in starts the own
 #              compositor's session: the compositor, the gate, shelld, the bar, the dock, athanor-osd,
 #              athanor-polkit-agent, athanor-lock.service and
-#              athanor-idle.service active,
-#              athanor-control-center-shortcut inactive with its condition unmet; an X11 client
+#              athanor-idle.service active; an X11 client
 #              (x11_handshake.py) completes the connection setup through DISPLAY; with lingering, the bar's logout brings the
 #              greeter back with the end state of item 10 (the
 #              session's units inactive, its variables gone, ATHANOR_OWN_COMPOSITOR and
@@ -121,7 +120,6 @@ PROBE_DIR=/run/greeter-acceptance
 SCRIPT=/usr/bin/athanor-sulphur-session
 COMPOSITOR=athanor-sulphur.service
 GATE=athanor-desktop.service
-SHORTCUT=athanor-control-center-shortcut.service
 LOCK=athanor-lock.service
 LOCKED_LINE='athanor-lock: locked'
 IDLE=athanor-idle.service
@@ -605,7 +603,7 @@ stage_account() {
 }
 
 stage_default() {
-    local unit result display xauthority started
+    local unit display xauthority started
     linger_on
     expect_no_menu
     shot card
@@ -615,9 +613,6 @@ stage_default() {
         athanor-polkit-agent.service; do
         wait_until 20 is_active "$unit" || fail "$unit is not active in the default session"
     done
-    result=$(in_session systemctl --user show -p ActiveState -p ConditionResult "$SHORTCUT" | sort | paste -sd ' ') ||
-        fail "systemctl --user show $SHORTCUT failed"
-    [[ $result == "ActiveState=inactive ConditionResult=no" ]] || fail "$SHORTCUT: '$result', not inactive with its condition unmet"
     read_environment
     display=$(sed -n 's/^DISPLAY=//p' <<< "$ENVIRONMENT")
     [[ -n $display ]] || fail "no DISPLAY in the user manager"
@@ -1088,7 +1083,7 @@ handed_off_for() { # handed_off_for CAUSE
     terminated
 }
 
-# Writes TEXT to cosmic-comp's filter record as the account, or removes it with `absent`: the
+# Writes TEXT to COSMIC's filter record as the account, or removes it with `absent`: the
 # bar copies it into org.athanor.desktop.a11y while that schema's `migrated` is false.
 filter_set() { # filter_set TEXT|absent
     FILTER_SET=1
@@ -1120,7 +1115,7 @@ stage_a11y() {
     wait_until 30 compositor_logged 'magnifier on=true' ||
         fail "the key is true and the compositor did not turn the magnifier on 30 s after the session"
     wait_until 30 in_session_is "$filters" migrated true ||
-        fail "the bar did not mark cosmic-comp's colour filter copied 30 s after the session"
+        fail "the bar did not mark COSMIC's colour filter copied 30 s after the session"
     in_session_is "$filters" color-inversion true ||
         fail "the bar did not copy the stored inversion into $filters"
     ! compositor_logged "the colour filter's shader did not compile" ||

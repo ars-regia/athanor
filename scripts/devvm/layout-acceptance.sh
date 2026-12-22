@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # layout-acceptance.sh [stage...]
 # Acceptance item 10 of docs/architecture/doc_shell.md (the layout) in the dev VM's real
-# session: athanor-bar and athanor-dock under systemd --user, the real cosmic-comp,
+# session: athanor-bar and athanor-dock under systemd --user, the real athanor-sulphur,
 # rotation. Each check reads the "layout applied" line the bar and the dock log, with the
 # layout's Debug form, whenever the layout they draw changes. Deploys the release binaries
 # from .scratch/shell-rig/bin (build them with forge/test/shell/rig.sh build-bar and
@@ -210,13 +210,13 @@ stage_rotation() {
     document preset=float panel=bottom
     applied 10 "$since" 'preset: Float, panel: Bottom, dock: Visible'
     local comp bar dock
-    comp=$(in_session pidof cosmic-comp)
+    comp=$(pid_of athanor-sulphur)
     bar=$(pid_of athanor-bar)
     dock=$(pid_of athanor-dock)
     shot rotation-landscape
     mode --scale 1 --transform rotate90
     shot rotation-portrait
-    [[ $(in_session pidof cosmic-comp) == "$comp" ]] || fail "cosmic-comp restarted"
+    [[ $(pid_of athanor-sulphur) == "$comp" ]] || fail "athanor-sulphur restarted"
     [[ $(pid_of athanor-bar) == "$bar" ]] || fail "athanor-bar restarted"
     [[ $(pid_of athanor-dock) == "$dock" ]] || fail "athanor-dock restarted"
     mode --scale 1 --transform normal

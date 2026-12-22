@@ -159,8 +159,8 @@ stage_packages() {
     for pkg in cosmic-panel cosmic-applets cosmic-notifications athanor-layout-translator; do
         if run rpm -q --quiet "$pkg"; then fail "$pkg is installed"; fi
     done
-    run rpm -q --quiet cosmic-comp cosmic-launcher cosmic-app-library || fail "cosmic-comp, the launcher or the app library is missing"
-    pass "item 2: the COSMIC shell packages are gone; cosmic-comp, the launcher and the app library stay"
+    run rpm -q --quiet athanor-sulphur cosmic-launcher cosmic-app-library || fail "athanor-sulphur, the launcher or the app library is missing"
+    pass "item 2: the COSMIC shell packages are gone; athanor-sulphur, the launcher and the app library stay"
 }
 
 stage_owners() {

@@ -10,11 +10,8 @@
 # without a restart (the surface of an output that leaves is destroyed, shown or hidden, and
 # four unplugs stay within an 8 MB PSS gate; Review Focus 4), keeps the keyboard focus right when it
 # toggles its layer surfaces (stage focus), and runs without files and providers after a crash loop (SH8).
-# Needs Athanor's cosmic-comp (the layer-surface focus patch, forge/specs/cosmic-comp) in the
-# guest. Before any stage the script checks the guest's /usr/bin/cosmic-comp: either the
-# installed package's release carries ".athanor" (a real image), or its sha256 equals
-# COSMIC_COMP_SHA256, which the operator passes for a scratch deploy (scripts/devvm/deploy.sh
-# of a locally built binary, which keeps Fedora's NVR). Otherwise the run stops at once.
+# Needs Sulphur's session in the guest: before any stage the script checks that
+# athanor-sulphur.service runs it, and otherwise stops at once.
 # Deploys the binaries from .scratch/shell-rig/bin (rig.sh build-launcher) and the units
 # and the activation file from forge/specs/athanor-launcher.
 # With no argument it runs every stage in order; with arguments, only those, in the order
@@ -98,8 +95,7 @@ clear_failures() {
 
 stop_clean() {
     if loaded athanor-launcher; then
-        # A launcher that dies while it is shown leaves the compositor without a keyboard
-        # for the next one until a new login (cosmic-comp, reported): hide it first.
+        # Hide it first: a launcher stopped while shown takes the keyboard's focus with it.
         close_launcher || fail "the launcher does not close before it is stopped"
         unit stop || fail "systemctl --user stop athanor-launcher"
     fi
@@ -212,7 +208,7 @@ stage_deploy() {
     mkdir -p "$SHOTS"
     # The compositor the run measures, as the documents that cite the run name it.
     local compositor
-    compositor=$(guest_ssh rpm -q cosmic-comp) || fail "rpm -q cosmic-comp found no compositor package"
+    compositor=$(guest_ssh rpm -q athanor-sulphur) || fail "rpm -q athanor-sulphur found no compositor package"
     echo "compositor: $compositor"
     "$HERE/deploy.sh" \
         "$BIN/athanor-launcher:/usr/bin/athanor-launcher" \
@@ -312,19 +308,7 @@ stage_activation() {
         fail "the closed launcher stays on screen, $(same_frame before-show after-close 2>&1) (.scratch/launcher-acceptance/after-close.ppm)"
     count=$(shown_count "$since")
     type_keys @super
-    if wait_until 5 shown; then
-        echo "super: live, the binding worked without a new login"
-    else
-        echo "super: nothing until a new login: logging in again once"
-        relogin
-        since=$(now)
-        count=0
-        type_keys @super
-        wait_until 15 shown ||
-            fail "Super did nothing after the new login: $(launcher_journal "$since" | tail -n 3)"
-        echo "super: after the new login"
-        pid=$(unit show -p MainPID --value)
-    fi
+    wait_until 5 shown || fail "Super did not show the launcher: $(launcher_journal "$since" | tail -n 3)"
     # The count is only read once the launcher is shown: the first line is the show time.
     wait_until 5 in_session "test \$(journalctl --user -u athanor-launcher --since @$since -o cat | grep -c ': shown ms=') -gt $count" ||
         fail "no second 'shown' after Super (before: $count)"
@@ -348,8 +332,7 @@ stage_search() {
     type_keys @tab
     wait_until 5 eval "rows | section 4 | grep -qxF 'menu: Actions'" ||
         fail "Tab did not show a menu named Actions: $(rows | section 4 | tr '\n' '|')"
-    # cosmic-comp ends a popup grab that a key press asked for within 100 ms: the menu has no
-    # grab, so it is still there after a second, Down moves it, and Escape closes only it.
+    # The menu is still there after a second, Down moves it, and Escape closes only it.
     sleep 1
     rows | section 4 | grep -qxF "menu: Actions" || fail "the menu is gone a second after Tab: $(rows | section 4 | tr '\n' '|')"
     type_keys @down
@@ -447,27 +430,14 @@ stage_windows() {
     in_session "rm -f $a $b"
 }
 
-require_patched_compositor() {
-    local release sha recorded
-    release=$(guest_ssh "rpm -q --qf '%{RELEASE}' cosmic-comp") || fail "rpm -q cosmic-comp failed in the guest"
-    sha=$(guest_ssh "sha256sum /usr/bin/cosmic-comp | cut -d' ' -f1") || fail "cannot hash /usr/bin/cosmic-comp in the guest"
-    if [[ $release == *.athanor* ]]; then
-        # The package is ours; a binary overlaid on it (deploy.sh) must still be the packaged one.
-        # The digest the package records, not rpm -V: ostree gives the files their own mtimes.
-        recorded=$(guest_ssh "rpm -q --qf '[%{FILEDIGESTS} %{FILENAMES}\\n]' cosmic-comp") || fail "cannot read the file digests of cosmic-comp"
-        recorded=$(awk '$2 == "/usr/bin/cosmic-comp" { print $1 }' <<< "$recorded")
-        [[ -n $recorded && $sha == "$recorded" ]] ||
-            fail "the release is ours ($release) but /usr/bin/cosmic-comp ($sha) is not the packaged file ($recorded): another binary was deployed over it"
-        return 0
-    fi
-    [[ -n ${COSMIC_COMP_SHA256:-} && $sha == "$COSMIC_COMP_SHA256" ]] && return 0
-    fail "the guest's cosmic-comp is not Athanor's patched build (release $release, sha256 $sha): deploy it, or pass its sha256 in COSMIC_COMP_SHA256"
+require_sulphur() {
+    in_session systemctl --user is-active --quiet athanor-sulphur.service ||
+        fail "athanor-sulphur.service is not active: the guest does not run Sulphur's session"
 }
 
-# The two defects of cosmic-comp 1.8.0 that Athanor's patch fixes (keyboard focus that does not
-# follow keyboard_interactivity on a mapped layer surface). The launcher now opens its surface at
-# each Show and closes it at the hide (LA5 amended 2026-12-15), so the checks guard the new
-# surface's focus at show and the window's focus after the hide.
+# The keyboard focus follows the launcher's surface, which it opens at each Show and closes at
+# the hide (LA5 amended 2026-12-15): the new surface has it at show, with no window open too, and
+# the window has it back after the hide.
 stage_focus() {
     local a=/tmp/athanor-launcher-acceptance-focus
     [[ $(unit is-active) == active ]] || fresh_start
@@ -478,14 +448,13 @@ stage_focus() {
     start_term acceptance-focus $a
     sleep 3
     end_terms
-    # The precondition: the terminal's window is gone, so the focus stack is empty. Without it
-    # the check would pass on a stock compositor.
+    # The precondition: the terminal's window is gone, so the focus stack is empty.
     wait_until 10 eval '! in_session "pgrep -x ptyxis" > /dev/null' || fail "a terminal is still open: check 1 needs a workspace with no window"
     sleep 3
     open_launcher
     type_keys '2+2*3'
     wait_until 10 has_row "8, Calculation" ||
-        fail "compositor defect: with the last window closed, the shown launcher got no keys (cosmic-comp without the layer-surface focus patch): rows '$(rows | section 1 | tr '\n' '|')'"
+        fail "compositor defect: with the last window closed, the shown launcher got no keys: rows '$(rows | section 1 | tr '\n' '|')'"
     close_launcher || fail "the launcher does not close"
     # Check 2: Escape must give the keyboard back to the window, not leave it on the closed surface.
     start_term acceptance-focus $a
@@ -495,7 +464,7 @@ stage_focus() {
     sleep 1
     type_keys qqqq @enter
     wait_until 8 in_session "test \"\$(cat $a)\" = qqqq" ||
-        fail "compositor defect: after Escape the keys went to the hidden launcher, not to the window (cosmic-comp without the layer-surface focus patch): '$(in_session "cat $a")'"
+        fail "compositor defect: after Escape the keys went to the hidden launcher, not to the window: '$(in_session "cat $a")'"
     end_terms
     in_session "rm -f $a"
 }
@@ -973,7 +942,7 @@ stage_memory() {
 
 HEAD2=/sys/class/drm/card1-Virtual-2/status
 
-# The second virtio head: status on or off, then a change uevent, which cosmic-comp needs
+# The second virtio head: status on or off, then a change uevent, which the compositor needs
 # to see the output come or go (the forced status alone raises none).
 second_head() { # second_head on|off|detect
     guest_ssh "echo $1 | sudo tee $HEAD2 > /dev/null && sudo udevadm trigger --action=change /sys/class/drm/card1"
@@ -1001,10 +970,9 @@ same_process() { [[ $(unit show -p MainPID --value) == "$1" ]]; }
 # An output that comes and goes: the launcher keeps its process, shows on the compositor's
 # active output (it names none, LA5 amended 2026-12-15), and loses the surface of an output
 # that leaves while it is shown: the toolkit's driver destroys it when the output goes. While
-# hidden there is no surface. The GTK launcher kept an empty window instead, because
-# cosmic-comp 1.8.0 closed the connection of a client that destroyed a departed output's layer
-# surface; the unchanged MainPID after each removal is what shows that the compositor no
-# longer does. The width of the shown surface stands for its output (shown_width).
+# hidden there is no surface. The unchanged MainPID after each removal shows that the compositor
+# keeps the connection of a client that destroys a departed output's layer surface. The width of the
+# shown surface stands for its output (shown_width).
 stage_hotplug() {
     local pid restarts a=/tmp/athanor-launcher-acceptance-window-a pss0 pss1 pss2 pss3 since cycle first_width second_width
     guest_ssh "test -e $HEAD2" || fail "one head: start the dev VM with GPU_OUTPUTS=2 (devvm.env)"
@@ -1197,7 +1165,7 @@ done
 # A lone cleanup must work on any guest, a stock one included.
 if [[ ${run[*]} != cleanup ]]; then
     STAGE=precondition
-    require_patched_compositor
+    require_sulphur
 fi
 trap cleanup_on_exit EXIT
 if [[ ${run[*]} != cleanup ]]; then

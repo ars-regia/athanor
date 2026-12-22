@@ -34,8 +34,8 @@
 #   secret     the wrong password of `wrong` occurs in no journal, and no core dump since sign-in
 #              (item 2; the dev VM's password is the user's name, which every journal names)
 #   grant      with Sulphur's debug log on (debug-on, then sign out and in): the lock's connection
-#              is granted the session lock, a hand-run cosmic-greeter in its old scope is granted
-#              nothing and the next lock is the lock's, and a second athanor-lock.service is refused
+#              is granted the session lock, a hand-run wayland-info, which no line names, is granted
+#              nothing, and a second athanor-lock.service is refused
 #   polkit     the login left the user's pam_faillock tally, /run/faillock/$USER, and with it
 #              present `pkexec true` from the session succeeds once the password is typed into
 #              the agent. Fails on images built before #445 merged: polkit-agent-helper@.service
@@ -442,24 +442,9 @@ connection() { # connection LOG PATH
     awk -v path="executable: \"$2\"" 'index($0, "a client connected") && index($0, path) { last = $0 } END { if (last != "") print last }' <<< "$1"
 }
 
-connected_greeter() {
+connected_stranger() {
     local log
-    log=$(compositor_log) && [[ -n $(connection "$log" /usr/bin/cosmic-greeter) ]]
-}
-
-# Stops the hand-run cosmic-greeter's scope. A scope ends with its process, and the greeter
-# refused the session lock may have exited already: systemctl's status 5, "not loaded", is then
-# the scope already stopped. Any other failure fails the stage.
-stop_greeter_scope() {
-    local out status
-    out=$(in_session "systemctl --user stop cosmic-greeter-locker.scope 2>&1; echo \"status=\$?\"") ||
-        fail "cannot run systemctl to stop cosmic-greeter-locker.scope"
-    status=${out##*status=}
-    case $status in
-    0) ;;
-    5) grep -q 'not loaded' <<< "$out" || fail "systemctl stop cosmic-greeter-locker.scope, status 5: ${out%status=*}" ;;
-    *) fail "systemctl stop cosmic-greeter-locker.scope, status $status: ${out%status=*}" ;;
-    esac
+    log=$(compositor_log) && [[ -n $(connection "$log" /usr/bin/wayland-info) ]]
 }
 
 stage_grant() {
@@ -470,19 +455,13 @@ stage_grant() {
     line=$(connection "$log" /usr/bin/athanor-lock)
     [[ -n $line ]] || fail "no connection line of /usr/bin/athanor-lock"
     grep -q SessionLock <<< "$line" || fail "the lock's connection is not granted the session lock: $line"
-    # The old locker, by hand, in the scope its line named (doc_session.md, SN15).
-    in_session "systemd-run --user --scope --unit=cosmic-greeter-locker.scope /usr/bin/cosmic-greeter \
-        < /dev/null > \$XDG_RUNTIME_DIR/lock-acceptance-greeter.log 2>&1 &"
-    trap stop_greeter_scope EXIT
-    wait_until 10 connected_greeter || fail "no connection of the hand-run cosmic-greeter in 10 s"
+    # The negative control: a client the allow-list does not name.
+    in_session wayland-info > /dev/null || fail "cannot run wayland-info in the session"
+    wait_until 10 connected_stranger || fail "no connection of the hand-run wayland-info in 10 s"
     log=$(compositor_log) || fail "cannot read the compositor's journal"
-    line=$(connection "$log" /usr/bin/cosmic-greeter)
+    line=$(connection "$log" /usr/bin/wayland-info)
     grep -qF 'grants=Grants { exempt: [], by_origin: [] }' <<< "$line" ||
-        fail "the hand-run cosmic-greeter was granted something: $line"
-    lock_now
-    unlock_now
-    stop_greeter_scope
-    trap - EXIT
+        fail "the hand-run wayland-info was granted something: $line"
     out=$(in_session "systemd-run --user --unit=$LOCK /usr/bin/true 2>&1; echo \"status=\$?\"") || fail "cannot run systemd-run"
     status=${out##*status=}
     [[ $status != 0 ]] || fail "systemd-run started a second $LOCK"

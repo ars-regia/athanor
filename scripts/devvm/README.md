@@ -5,19 +5,21 @@ change. Pick the fastest tier that can show the change:
 
 | Tier | Where                                                       | Turnaround | For                                                                                                   |
 | ---- | ----------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------- |
-| A    | `nested.sh`: cosmic-comp in a window on the host            | seconds    | a Wayland client (shell, settings, applets) against the real compositor                               |
+| A    | `nested.sh`: athanor-sulphur in a window on the host        | seconds    | an application's window (settings, the toolkit's examples) against the real compositor                |
 | B    | this VM: the published image under KVM, `deploy.sh` into it | minutes    | anything that needs the real system: greetd and the session, units, sandboxing, polkit, `/usr` layout |
 | C    | CI image build, `bootc upgrade` on the desktop              | hours      | the image itself, the kernel, drivers, what only real hardware shows                                  |
 
 ## Tier A
 
 ```sh
-scripts/devvm/nested.sh ./target/debug/athanor-bar
+scripts/devvm/nested.sh ./target/debug/athanor-settings
 ```
 
-cosmic-comp detects the parent Wayland session, opens its own socket (`wayland-2`) and
-starts the command with that `WAYLAND_DISPLAY`. Close the window to end it. The client
-talks to the host's session bus and user services, not to an Athanor session.
+athanor-sulphur detects the parent Wayland session and opens its own socket (`wayland-2`);
+the script starts the command with that `WAYLAND_DISPLAY` and ends the compositor with it. The
+client talks to the host's session bus and user services, not to an Athanor session. The
+compositor grants the layer shell only to the units of its allow-list, so the bar, the dock and
+the other surfaces of the shell need tier B or the shell rig (`forge/test/shell/rig.sh`).
 
 ## Tier B
 
