@@ -28,7 +28,7 @@ use athanor_sal::{
 };
 use athanor_style::appearance::Appearance;
 use athanor_style::sal;
-use athanor_sulphur_client::Client;
+use athanor_sulphur_client::{Client, WindowState};
 use gio::{glib, prelude::*};
 use gio_unix::DesktopAppInfo;
 
@@ -96,6 +96,8 @@ struct Service {
     revision: Cell<u64>,
     popups: RefCell<Popups>,
     dnd: Cell<bool>,
+    /// The last `ReportFullscreen` sent to this owner, none before the first.
+    reported: Cell<Option<(bool, bool)>>,
     ticking: Cell<bool>,
     last_tick: Cell<Option<Instant>>,
     /// A popover of the bar is open, or the pointer is over a popup: set by the module at
@@ -164,6 +166,7 @@ impl Service {
                 revision: Cell::new(0),
                 popups: RefCell::new(Popups::default()),
                 dnd: Cell::new(false),
+                reported: Cell::new(None),
                 ticking: Cell::new(false),
                 last_tick: Cell::new(None),
                 paused: Cell::new(false),
@@ -579,6 +582,30 @@ impl Service {
         }
     }
 
+    /// Tells the daemon whether a window is fullscreen and activated (NC6), once per change of
+    /// the answer. Without a compositor, or with one whose windows do not carry the state, the
+    /// answer is that the bar cannot observe it, which NC6 publishes as `not-reported`; silence
+    /// would leave `no-bar`.
+    fn report_fullscreen(&self) {
+        let now = self.client.as_ref().map_or((false, false), |client| {
+            let windows = client.windows();
+            fullscreen(
+                client.observes_fullscreen(),
+                windows.iter().map(|window| window.state),
+            )
+        });
+        if self.to_report(now) {
+            self.call("ReportFullscreen", now.to_variant());
+        }
+    }
+
+    /// Whether `now` is to be sent, and records it: only to a daemon that listed, and only when
+    /// it differs from the last. A refused call is not sent again before the next change, since
+    /// its failure wakes the bar, which would call at every turn.
+    fn to_report(&self, now: (bool, bool)) -> bool {
+        self.state.get() == State::Live && self.reported.replace(Some(now)) != Some(now)
+    }
+
     /// Takes the state and says whether it went from off to on: only that ends popups, not
     /// another reason or end of one already on.
     fn dnd_turned_on(&self, on: bool) -> bool {
@@ -624,6 +651,7 @@ impl Service {
     fn reset(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
         self.retried.set(false);
+        self.reported.set(None);
         self.subscription.take();
         self.peer.take();
         self.early.borrow_mut().clear();
@@ -677,6 +705,13 @@ impl Service {
             Act::ClearAll => self.clear_all(),
         }
     }
+}
+
+/// The body of `ReportFullscreen` (NC8): whether the bar can observe the fullscreen state, and
+/// whether one of `windows` is fullscreen and activated.
+fn fullscreen(observed: bool, mut windows: impl Iterator<Item = WindowState>) -> (bool, bool) {
+    let active = observed && windows.any(|window| window.fullscreen && window.activated);
+    (observed, active)
 }
 
 /// The `List` reply: do not disturb, and the last `CAPACITY` notifications, oldest first.
@@ -961,7 +996,12 @@ struct List {
 
 /// The list popover: the header with "Clear all", the cards by application, newest first,
 /// and do not disturb. The cards scroll once they are taller than `LIST_HEIGHT`.
-fn build_list(cx: &mut Cx, service: &Service, pictures: &mut Pictures, style: &Style) -> (Ui, List) {
+fn build_list(
+    cx: &mut Cx,
+    service: &Service,
+    pictures: &mut Pictures,
+    style: &Style,
+) -> (Ui, List) {
     let name = tr("Notifications");
     let (mut ui, frame) = look::popover(&name, cx.theme.clone(), cx.rtl, cx.top);
     let ink = cx.theme.text;
@@ -1266,6 +1306,8 @@ impl Module for Notifications {
             .retain(|_, window| shell.ui(window.id).is_some());
         let inside = self.windows.values().any(|window| window.inside);
         self.service.paused.set(around.popover || inside);
+        // Every change of a window, and the list's arrival, bring a turn of the bar here.
+        self.service.report_fullscreen();
         let visible = self.service.visible();
         let outputs: Vec<(String, u16)> = shell
             .outputs()
@@ -1429,6 +1471,47 @@ mod tests {
             assert!(!service.dnd_turned_on(false) && service.dnd_turned_on(true));
         });
         followed.expect("the thread's context");
+    }
+
+    /// NC6's trigger: one window both fullscreen and activated, never of a compositor whose
+    /// windows do not carry the state.
+    #[test]
+    fn a_window_counts_when_it_is_fullscreen_and_activated() {
+        let window = |fullscreen, activated| WindowState {
+            fullscreen,
+            activated,
+            ..WindowState::default()
+        };
+        let split = [window(true, false), window(false, true)];
+        assert_eq!(fullscreen(true, split.into_iter()), (true, false));
+        let film = [window(false, false), window(true, true)];
+        assert_eq!(fullscreen(true, film.into_iter()), (true, true));
+        assert_eq!(fullscreen(true, [].into_iter()), (true, false));
+        assert_eq!(fullscreen(false, film.into_iter()), (false, false));
+    }
+
+    /// NC8: the report follows `List`, then each change of the value, and starts again with a
+    /// daemon that returns.
+    #[test]
+    fn the_fullscreen_report_goes_after_the_list_and_on_change() {
+        let context = glib::MainContext::new();
+        let reported = context.with_thread_default(|| {
+            let service = Service::start(Rc::new(|_| {}), None);
+            for _ in 0..2 {
+                service.state.set(State::Listing);
+                assert!(!service.to_report((true, false)), "before the list");
+                let list = "(false, @a(usssa(ss)ybbsssuuayuu) [])";
+                service.listed(Ok(glib::Variant::parse(None, list).expect("a list")));
+                assert!(service.to_report((true, false)), "after the list");
+                assert!(!service.to_report((true, false)), "no change");
+                assert!(service.to_report((true, true)));
+                assert!(!service.to_report((true, true)));
+                assert!(service.to_report((true, false)));
+                service.vanished();
+                assert!(!service.to_report((true, false)), "no daemon");
+            }
+        });
+        reported.expect("the thread's context");
     }
 
     #[test]

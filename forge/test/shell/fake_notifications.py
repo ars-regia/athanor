@@ -10,7 +10,8 @@ daemon's: the bar subscribes by sender, so it cannot tell.
 
 It starts holding four notifications, all waiting for the user, so the captures show three
 popups and "+1 waiting". Every call that acts is appended to /out/$RIG_TAG-notifications.log:
-"Close <id> <reason>", "InvokeAction <id> <key> token|no-token", "SetDoNotDisturb True|False".
+"Close <id> <reason>", "InvokeAction <id> <key> token|no-token", "SetDoNotDisturb True|False",
+"ReportFullscreen <available> <active>".
 """
 
 import os
@@ -51,6 +52,9 @@ NODE = Gio.DBusNodeInfo.new_for_xml(f"""
       <arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
     </method>
     <method name="SetDoNotDisturb"><arg type="b" direction="in"/></method>
+    <method name="ReportFullscreen">
+      <arg type="b" direction="in"/><arg type="b" direction="in"/>
+    </method>
     <signal name="Added"><arg type="{WIRE}"/></signal>
     <signal name="Replaced"><arg type="{WIRE}"/></signal>
     <signal name="Closed"><arg type="u"/><arg type="u"/></signal>
@@ -193,6 +197,10 @@ class Daemon:
             (on,) = parameters.unpack()
             log(f"SetDoNotDisturb {on}")
             self.dnd = on
+            invocation.return_value(None)
+        elif method == "ReportFullscreen":
+            available, active = parameters.unpack()
+            log(f"ReportFullscreen {available} {active}")
             invocation.return_value(None)
 
 

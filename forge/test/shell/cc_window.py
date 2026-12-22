@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""cc_window.py N [maximized] - one GTK window with the app id org.athanor.CcWindowN and the
-title cc-window-N: a subject the compositor client can find, act on and close; maximized, it
-covers the output. SIGUSR1 retitles every window with the text of /tmp/cc-window-N.title."""
+"""cc_window.py N [maximized|fullscreen] - one GTK window with the app id
+org.athanor.CcWindowN and the title cc-window-N: a subject the compositor client can find, act
+on and close; maximized or fullscreen, it covers the output. SIGUSR1 retitles every window with
+the text of /tmp/cc-window-N.title."""
 
 import signal
 import sys
@@ -14,6 +15,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 number = sys.argv[1]
 maximized = sys.argv[2:] == ["maximized"]
+fullscreen = sys.argv[2:] == ["fullscreen"]
 app = Gtk.Application(application_id=f"org.athanor.CcWindow{number}")
 
 
@@ -22,6 +24,8 @@ def present(application):
     window.set_default_size(320, 200)
     if maximized:
         window.maximize()
+    if fullscreen:
+        window.fullscreen()
     window.present()
 
 
