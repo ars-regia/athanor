@@ -2,8 +2,8 @@
 
 Athanor is an immutable desktop operating system delivered as a bootc image. The image is
 built on Fedora's `base-atomic:45`, carries its own kernel, Azoth (the Fedora kernel with
-CachyOS patches, built with clang), and a desktop shell written in Rust and GTK4 on the
-cosmic-comp compositor. Packages are compiled for x86-64-v3.
+CachyOS patches, built with clang), and a desktop shell written in Rust on its own
+compositor, Sulphur. Packages are compiled for x86-64-v3.
 
 ## Status
 
@@ -53,5 +53,5 @@ See [CONTRIBUTING](.github/CONTRIBUTING.md) and the [security policy](.github/SE
 
 Athanor's own code is licensed under the GNU General Public License, version 3 or
 (at your option) any later version (`GPL-3.0-or-later`); see [LICENSE](LICENSE).
-Packages that Athanor only redistributes, such as the patched `cosmic-comp`
-(GPL-3.0-only), keep the licence of their upstream.
+Packages that Athanor only redistributes, such as the patched `greenboot-rs`,
+keep the licence of their upstream.

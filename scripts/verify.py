@@ -3749,7 +3749,7 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
         if (built, executable) == SERVER:
             continue
         if built not in bins:
-            # Built from a source outside the tree (cosmic-comp, matugen), unless the spec
+            # Built from a source outside the tree (matugen), unless the spec
             # carries a crate: then no bin target of the tree has the name it installs, or
             # the name is a shell variable, a glob or a macro this check cannot expand.
             if in_tree and re.search(r"[$*?\[{%`]", built):
@@ -4337,7 +4337,6 @@ def manifest_spec_problems(root=None):
 # kernel's, and still raise Release by hand on a payload change (forge/AGENTS.md).
 RELEASE_BY_HAND = {
     "forge/specs/azoth/microvm/azoth-microvm.spec",
-    "forge/specs/cosmic-comp/cosmic-comp.spec",
     "forge/specs/greenboot-rs/greenboot-rs.spec",
     "forge/specs/polkit/polkit.spec",
 }
@@ -5221,7 +5220,6 @@ UPSTREAM_SPECS = {
     "forge/specs/athanor-matugen/athanor-matugen.spec",
     "forge/specs/athanor-tetragon/athanor-tetragon.spec",
     "forge/specs/azoth/microvm/azoth-microvm.spec",
-    "forge/specs/cosmic-comp/cosmic-comp.spec",
     "forge/specs/greenboot-rs/greenboot-rs.spec",
     "forge/specs/polkit/polkit.spec",
 }
@@ -7387,7 +7385,7 @@ def section_lines(rows, ident):
 # n) with the reason: one entry covers one citation, the n-th (from 1) of the document that has the
 # same path, lines and token. An entry that matches no finding fails, so the list only shrinks.
 CITATION_FINDINGS_KEPT = {
-    ("doc_tetragon.md", "system/Containerfile", "248", "tmpfiles.d", 1):
+    ("doc_tetragon.md", "system/Containerfile", "247", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
     ("doc_languages.md", "system/athanor-sulphur-client/src/connection.rs", "#set_keyboard_group",
      "zcosmic_keyboard_layout_manager_v1", 1):
@@ -7605,8 +7603,6 @@ CITATION_LINES_KEPT = {
         "an RPM spec file",
     "forge/specs/azoth/nvidia-publish.sh":
         "a script whose cited lines are top-level statements, outside any function",
-    "forge/specs/cosmic-comp/cosmic-comp.spec":
-        "an RPM spec file",
     "forge/test/iso/collaudo.ks":
         "a kickstart file",
     "forge/test/shell/Containerfile":
