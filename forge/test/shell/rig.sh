@@ -2320,13 +2320,15 @@ toolkit-foreign)
     ;;
 toolkit-a11y)
     # Sal's requirement S2 (doc_osd.md OD11, OD18, OD19): what an on-screen display and its
-    # dialogs need of the accessibility tree, read through AT-SPI (toolkit_a11y_check.py).
+    # dialogs need of the accessibility tree, read through AT-SPI (toolkit_a11y_check.py). The
+    # example runs as the unit athanor-osd, which the allow-list grants the overlay layer.
     require athanor-sal-a11y build-toolkit
     in_rig "$(rig_image)" env RIG_LOCALE=en_US.UTF-8 RIG_SETTLE=4 \
         RIG_HOLD="python3 /repo/forge/test/shell/toolkit_a11y_check.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 toolkit-a11y -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
-                 && exec /out/bin/athanor-sal-a11y"
+                 && cp /out/bin/athanor-sal-a11y /usr/bin/athanor-osd \
+                 && exec /repo/forge/test/shell/in-unit.sh athanor-osd.service /usr/bin/athanor-osd"
     ;;
 toolkit-popup)
     require athanor-sulphur build-compositor
