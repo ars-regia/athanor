@@ -16,7 +16,7 @@ permissions; `CODEOWNERS` or a ruleset; the merge rule and its tooling (`.claude
 `CLAUDE.md`, `AGENTS.md`, `scripts/merge_card*`). When in doubt, it is heavy. The `auditor`
 subagent audits a heavy pull request at its head,
 and every MINOR or BLOCKING finding is fixed and the fix audited again, until the verdict
-is CLEAN. Every other pull request is light: one audit; a BLOCKING finding is fixed and
+is CLEAN. The `auditor` grades its findings in Italian: `CRITICO` and `ALTO` are BLOCKING, `MEDIO` is MINOR, and a report with no finding is CLEAN *(maintainer decision, 2026-12-22)*. Every other pull request is light: one audit; a BLOCKING finding is fixed and
 the fix audited again; MINOR findings are fixed, the tests and checks are run again, and
 Claude reads the delta itself. A fix that touches a heavy area makes the pull request
 heavy. A pull request whose files are all Markdown under `docs/` gets no audit unless it changes an
