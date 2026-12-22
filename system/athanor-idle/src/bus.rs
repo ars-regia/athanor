@@ -27,18 +27,7 @@ pub const ASK: Duration = Duration::from_secs(2);
 )]
 trait Manager {
     fn lock_session(&self, session_id: &str) -> zbus::Result<()>;
-    #[zbus(name = "GetUserByPID")]
-    fn get_user_by_pid(&self, pid: u32) -> zbus::Result<OwnedObjectPath>;
     fn suspend(&self, interactive: bool) -> zbus::Result<()>;
-}
-
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.User",
-    default_service = "org.freedesktop.login1"
-)]
-trait User {
-    #[zbus(property)]
-    fn display(&self) -> zbus::Result<(String, OwnedObjectPath)>;
 }
 
 #[zbus::proxy(
@@ -95,21 +84,9 @@ impl System {
 
     /// The display session of the user: the one the lock itself uses.
     async fn display(&self) -> zbus::Result<(String, OwnedObjectPath)> {
-        // `/org/freedesktop/login1/user/_<uid>`, as logind names the user of this process.
-        let manager = self.manager().await?;
-        let user = within(ASK, manager.get_user_by_pid(std::process::id())).await?;
-        let user = UserProxy::builder(&self.query)
-            .path(user)
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await?;
-        let (id, path) = within(ASK, user.display()).await?;
-        if id.is_empty() {
-            return Err(zbus::Error::Failure(
-                "the user has no display session".into(),
-            ));
-        }
-        Ok((id, path))
+        within(ASK, logind::display(&self.query))
+            .await?
+            .ok_or_else(|| zbus::Error::Failure("the user has no display session".into()))
     }
 
     /// The display session's `LockedHint`; a read that fails is `Unknown`, which counts as
