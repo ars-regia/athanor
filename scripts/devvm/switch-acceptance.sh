@@ -25,6 +25,9 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # restore_policy, REPO, ACC_STATE.
 # shellcheck source-path=SCRIPTDIR
 source "$HERE/acceptance/lib.sh"
+# a11y_on, a11y_restore.
+# shellcheck source-path=SCRIPTDIR
+source "$HERE/a11y-bus.sh"
 
 SHOTS=$ROOT/.scratch/switch-acceptance
 # The shield's badge titles (2b.5, ui/shield.rs, English locale): the button's accessible
@@ -148,6 +151,10 @@ restore_greetd() {
 # Every check runs, each in a subshell since die exits; any failure fails the run.
 cleanup() {
     local status=0
+    (a11y_restore) || {
+        echo "FAIL  the accessibility bus was not put back" >&2
+        status=1
+    }
     (restore_policy) || status=1
     (restore_greetd) || status=1
     (no_acceptance_units) || status=1
@@ -205,6 +212,9 @@ app_surfaces_are() { # app_surfaces_are APP COUNT
 stage_launcher() {
     vm_only "launcher needs the VM's QEMU monitor" || return 0
     local keys process
+    # A Sal client publishes the tree bar_surfaces.py reads only while this is on; cleanup
+    # puts it back.
+    a11y_on || fail "the accessibility bus cannot be enabled"
     for keys in meta_l meta_l-a; do
         process=athanor-launcher
         [[ $keys == meta_l-a ]] && process=athanor-library
