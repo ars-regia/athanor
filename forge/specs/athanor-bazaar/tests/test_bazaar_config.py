@@ -16,7 +16,7 @@ CONFIG = PKG / "SOURCES/usr/share/athanor/bazaar"
 SHIPPED = "/usr/share/athanor/bazaar/"
 
 
-# The top-level keys Bazaar 0.10.1 reads from the main configuration (Bz.MainConfig in
+# The top-level keys Bazaar 0.10.2 reads from the main configuration (Bz.MainConfig in
 # src/config-types.vala). The upstream source is not in the checkout, so a bump of Version in
 # the spec must update this list from that file; Bazaar drops a configuration it cannot
 # parse with only a g_warning, so an unknown key must fail here and not in the field.
