@@ -94,7 +94,7 @@ pub enum Manual {
 /// What the daemon knows of fullscreen windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fullscreen {
-    /// No bar is connected to report it: unavailable, `no-bar`.
+    /// No bar has reported it, or the one that did is gone: unavailable, `no-bar`.
     NoBar,
     /// The bar reports that it cannot observe it: unavailable, `not-reported`.
     NotObservable,
@@ -130,11 +130,9 @@ pub struct Dnd {
     manual: Manual,
     /// The manual off held, when one is.
     held: Option<Held>,
-    /// What the bar last reported.
+    /// What the bar last reported. Until a bar reports, after a start or after the last one left,
+    /// a held off counts the fullscreen source as unchanged (NC6).
     fullscreen: Fullscreen,
-    /// Whether the bar reported since the start: until then a held off counts the fullscreen
-    /// source as unchanged (NC6).
-    reported: bool,
     /// Why it is on, as last evaluated; `None` while off.
     on: Option<Reason>,
     /// The sources last published as unavailable, with why.
@@ -183,7 +181,6 @@ impl Dnd {
             manual,
             held,
             fullscreen: Fullscreen::NoBar,
-            reported: false,
             on: None,
             unavailable: Vec::new(),
             schedule: None,
@@ -225,13 +222,11 @@ impl Dnd {
         } else {
             Fullscreen::NotObservable
         };
-        self.reported = true;
     }
 
     /// No bar is connected any more. Takes effect at the next evaluation.
     pub fn bar_gone(&mut self) {
         self.fullscreen = Fullscreen::NoBar;
-        self.reported = true;
     }
 
     /// The sources active at `now` under `global`'s schedule and triggers.
@@ -282,7 +277,7 @@ impl Dnd {
         }
         if let Some(held) = &self.held {
             let mut seen = active.clone();
-            if !self.reported {
+            if self.fullscreen == Fullscreen::NoBar {
                 seen.remove(&Source::Fullscreen);
                 if held.sources.contains(&Source::Fullscreen) {
                     seen.insert(Source::Fullscreen);
@@ -733,7 +728,8 @@ mod tests {
     }
 
     /// NC6's second example: turned off during a fullscreen video, it stays off until the video
-    /// ends; after a restart, the bar's first report does not end a hold on its own.
+    /// ends; after a restart of the daemon or of the bar, the bar's first report does not end a
+    /// hold on its own.
     #[test]
     fn a_manual_off_during_fullscreen_holds_until_it_ends() {
         let dir = Scratch::new("held-fullscreen");
@@ -755,6 +751,14 @@ mod tests {
         again.report_fullscreen(true, true);
         again.evaluate(&global, &now);
         assert!(!again.on(), "still the same video");
+        // The bar restarts during the video.
+        again.bar_gone();
+        again.evaluate(&global, &now);
+        assert!(!again.on());
+        assert!(dir.0.join(HELD_FILE).exists(), "held without a bar");
+        again.report_fullscreen(true, true);
+        again.evaluate(&global, &now);
+        assert!(!again.on(), "still the same video after the bar's restart");
         again.report_fullscreen(true, false);
         again.evaluate(&global, &now);
         assert!(!again.on());
