@@ -16,9 +16,9 @@
 #   #918: at scale 1.5 both compositors place a window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)
 #   #744: cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)
 #   #1994: at scale 1.5 the trust shield's open sheet lands one physical pixel away from where cosmic-comp places it
-#   #2129: under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all
+#   #2129: under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu
 #   #2130: at scale 1.5 the notifications popover sits one physical pixel off the golden's place, one right and one down left to right and one down right to left, by rounding (accepted, maintainer decision, 2026-12-22)
-#   #2131: under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels, at most 72x220 pixels and 6632 pixels in all
+#   #2131: under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels
 #   #136: the night light tile, offered only where the compositor runs night light (doc_control_center.md CC4), stands in the panel, and what follows it moves down; bounded as #1994 is, from the run of 2026-12-22 (#1602)
 
 [[difference]]
@@ -485,98 +485,98 @@ pixels = 40500
 
 [[difference]]
 case = "bar-tray-light-1.0-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[914, 4, 239, 40], [965, 40, 209, 201]]
 pixels = 28947
 
 [[difference]]
 case = "bar-tray-light-1.0-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[914, 4, 239, 40], [965, 40, 209, 201]]
 pixels = 28947
 
 [[difference]]
 case = "bar-tray-light-1.0-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[127, 4, 239, 40], [107, 40, 209, 201]]
 pixels = 28871
 
 [[difference]]
 case = "bar-tray-light-1.5-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[494, 7, 594, 58], [808, 61, 312, 300]]
 pixels = 70210
 
 [[difference]]
 case = "bar-tray-light-1.5-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[494, 7, 594, 58], [808, 61, 312, 300]]
 pixels = 70210
 
 [[difference]]
 case = "bar-tray-light-1.5-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[191, 7, 594, 58], [162, 61, 312, 300]]
 pixels = 70035
 
 [[difference]]
 case = "bar-tray-dark-1.0-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[914, 4, 239, 40], [965, 40, 209, 201]]
 pixels = 28868
 
 [[difference]]
 case = "bar-tray-dark-1.0-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[914, 4, 239, 40], [965, 40, 209, 201]]
 pixels = 28868
 
 [[difference]]
 case = "bar-tray-dark-1.0-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[127, 4, 239, 40], [107, 40, 209, 201]]
 pixels = 28790
 
 [[difference]]
 case = "bar-tray-dark-1.5-en"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[494, 7, 594, 58], [808, 61, 312, 300]]
 pixels = 69583
 
 [[difference]]
 case = "bar-tray-dark-1.5-de"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[494, 7, 594, 58], [808, 61, 312, 300]]
 pixels = 69589
 
 [[difference]]
 case = "bar-tray-dark-1.5-rtl"
-cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu, at most 63827 pixels in all"
+cause = "under athanor-sulphur the bar's right island holds a notifications bell that cosmic-comp's golden lacks, so the tray's menu and the island's buttons before the bell sit one button over and, at scale 1.5, the wider island pushes the clock aside; the difference lies within the bar and the menu"
 issue = 2129
 regions = [[191, 7, 593, 58], [162, 61, 312, 300]]
 pixels = 69393
 
 [[difference]]
 case = "layout-float-bottom-auto-hide-1o-1.0-land"
-cause = "under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels, at most 72x220 pixels and 6632 pixels in all"
+cause = "under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels"
 issue = 2131
 regions = [[4, 420, 64, 212]]
 pixels = 7296
 
 [[difference]]
 case = "layout-minimal-bottom-auto-hide-1o-1.0-land"
-cause = "under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels, at most 72x220 pixels and 6632 pixels in all"
+cause = "under athanor-sulphur the auto-hidden dock of the bottom layout sits lower on the left edge than in cosmic-comp's golden; the difference lies within the left 72 pixels"
 issue = 2131
 regions = [[4, 432, 64, 200]]
 pixels = 5951

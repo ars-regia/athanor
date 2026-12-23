@@ -72,7 +72,7 @@ Result = namedtuple("Result", "surface case differing allowed closed bounds own"
 # in the bar's workspaces module drawn beside them (#2133, the audit of #1588).
 BOUNDED_ISSUES = (136, 737, 744, 918, 1994, 2128, 2129, 2130, 2131)
 # The issues whose regions cover most of a panel (the audit of #2197).
-OWN_ISSUES = (136, 2129, 2130)
+OWN_ISSUES = (136, 1994, 2129, 2130)
 
 
 def toolkit(surface):
