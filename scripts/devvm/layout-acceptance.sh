@@ -167,6 +167,7 @@ stage_deploy() {
     for surface in "${SURFACES[@]}"; do
         in_session systemctl --user cat "$surface" > /dev/null || fail "systemctl --user cat $surface found no unit"
     done
+    login # the surfaces already running are the image's binaries, not the deployed ones
 }
 
 first_session() { # first_session PRESET LAYOUT SINCE : the pick, its marker, the drawing

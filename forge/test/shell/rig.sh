@@ -2387,6 +2387,10 @@ chooser-e2e)
 surface | update-goldens)
     surface=${2:?usage: rig.sh $1 <surface>}
     golden=$rig/golden/$surface
+    if [ "$1" = update-goldens ] && python3 -B "$rig/golden_report.py" surfaces | grep -qxF -- "$surface"; then
+        echo "rig.sh: the goldens of $surface are frozen as cosmic-comp drew them; explain a difference in golden/athanor-differences.toml" >&2
+        exit 1
+    fi
     if [ "$1" = update-goldens ] && [ -n "$(git -C "$root" status --porcelain -- "$golden")" ]; then
         echo "rig.sh: $golden has uncommitted changes; commit or discard them first" >&2
         exit 1
