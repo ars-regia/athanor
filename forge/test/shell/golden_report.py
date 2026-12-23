@@ -14,6 +14,9 @@ bounded fails on more differing pixels outside every region of its explanations 
 tolerance (compare.py's, as for an unbounded case), on an explanation whose regions hold more than
 its `pixels`, and on one whose regions hold none. Either every
 explanation of a case is bounded or none is, and those of BOUNDED_ISSUES are.
+A count cannot tell a moved panel from one that lost a control, so a case explained by an issue
+of OWN_ISSUES must also match, within the case's tolerance, golden/own/<surface>/<case>.png: its
+capture under athanor-sulphur, copied from --out after `rig.sh surface` and looked at.
 A differing case that draws a control decision 28 hides under the own compositor names it with
 that control's cause and issue (HIDDEN), and no case names a control it does not draw.
 
@@ -36,6 +39,7 @@ import compare
 HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "golden"
 EXPLANATIONS = GOLDEN / "athanor-differences.toml"
+OWN = GOLDEN / "own"
 # The toolkit's surfaces have no cosmic-comp golden to match: OS10 compares them with the GTK twin.
 # The polkit agent's dialog is Sal's alone, with no GTK twin: its goldens are its own first run under
 # athanor-sulphur (`rig.sh surface polkit-agent`), and so are the lock's (`rig.sh surface lock`
@@ -61,11 +65,14 @@ LAYOUTS = {case.tag: case for case in cases.layout_cases()}
 
 # differing is None when there is no capture to compare. bounds, for a case whose explanations are
 # bounded, is (the pixels outside every region, their bounding box as WxH+X+Y, the pixels inside
-# the regions of each explanation in their order), and None when nothing measured them.
-Result = namedtuple("Result", "surface case differing allowed closed bounds", defaults=(None,))
+# the regions of each explanation in their order), and None when nothing measured them. own is the
+# pixels that differ from the case's reference in OWN, None when none was compared.
+Result = namedtuple("Result", "surface case differing allowed closed bounds own", defaults=(None, None))
 # The issues whose explanations bound their difference: a capture waived whole hid a regression
 # in the bar's workspaces module drawn beside them (#2133, the audit of #1588).
 BOUNDED_ISSUES = (136, 737, 744, 918, 1994, 2128, 2129, 2130, 2131)
+# The issues whose regions cover most of a panel (the audit of #2197).
+OWN_ISSUES = (136, 2129, 2130)
 
 
 def toolkit(surface):
@@ -221,6 +228,19 @@ def check_bounds(r, entries):
     return found
 
 
+def has_own(entries):
+    return any(e.get("issue") in OWN_ISSUES for e in entries)
+
+
+def check_own(r):
+    """What is wrong with a case of OWN_ISSUES against its reference in OWN."""
+    if r.own is None:
+        return [f"{r.case}: no reference golden/own/{r.surface}/{r.case}.png was compared"]
+    if not compare.verdict(r.own, r.allowed):
+        return [f"{r.case}: {r.own} pixel(s) differ from golden/own/{r.surface}/{r.case}.png (tolerance {r.allowed})"]
+    return []
+
+
 def report(results, explanations):
     """The report's text and its problems; pure."""
     by_case, problems = check_explanations(explanations)
@@ -232,6 +252,8 @@ def report(results, explanations):
             note, count = "no capture", "-"
         else:
             count = str(r.differing)
+            if has_own(by_case.get(r.case, [])):
+                problems += check_own(r)
             if differs(r):
                 differing += 1
                 if r.case in by_case:
@@ -320,7 +342,7 @@ def measure(out, wanted, since, by_case=None):
             sys.exit(f"golden_report.py: no golden image {golden}")
         actual = out / f"{tag}.png"
         allowed = compare.tolerance(golden.parent, tag)
-        count = bounds = None
+        count = bounds = own = None
         entries = (by_case or {}).get(tag, [])
         # An image older than the run is a capture of an earlier one.
         if actual.exists() and actual.stat().st_mtime >= since:
@@ -329,6 +351,9 @@ def measure(out, wanted, since, by_case=None):
                 count = compare.differing_pixels(golden, actual, diff)
                 if entries and all(bounded(e) for e in entries):
                     bounds = measure_bounds(diff, entries)
+                reference = OWN / surface / f"{tag}.png"
+                if has_own(entries) and reference.exists():
+                    own = compare.differing_pixels(reference, actual, out / f"{tag}-own-diff.png")
             except RuntimeError as error:
                 print(f"golden_report.py: {tag}: {error}", file=sys.stderr)
         log = out / f"{tag}-compositor.log"
@@ -338,7 +363,7 @@ def measure(out, wanted, since, by_case=None):
             and log.stat().st_mtime >= since
             and CLOSED in log.read_text(encoding="utf-8", errors="replace")
         )
-        results.append(Result(surface, tag, count, allowed, closed, bounds))
+        results.append(Result(surface, tag, count, allowed, closed, bounds, own))
     return results
 
 

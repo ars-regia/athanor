@@ -187,6 +187,23 @@ class GoldenReportTest(unittest.TestCase):
         self.assertTrue(held)
         self.assertEqual([e["case"] for e in held if not gr.bounded(e)], [])
 
+    def test_a_case_of_an_own_issue_must_match_its_own_reference(self):
+        entry = dict(BOUND, issue=gr.OWN_ISSUES[0])
+        case = measured("a", 0, "", (150,))
+        self.assertEqual(gr.report([case._replace(own=64)], [entry])[1], [])
+        for own, said in ((65, "65 pixel(s) differ from golden/own/launcher/a.png"), (None, "no reference")):
+            _, problems = gr.report([case._replace(own=own)], [entry])
+            self.assertEqual(len(problems), 1, own)
+            self.assertIn(said, problems[0])
+
+    def test_the_own_references_are_those_of_the_own_issues(self):
+        import tomllib
+
+        entries = tomllib.loads(gr.EXPLANATIONS.read_text(encoding="utf-8")).get("difference", [])
+        held = {e["case"] for e in entries if e.get("issue") in gr.OWN_ISSUES}
+        wanted = {f"{surface}/{tag}.png" for surface, tag in gr.expected(gr.surfaces()) if tag in held}
+        self.assertEqual({str(p.relative_to(gr.OWN)) for p in gr.OWN.rglob("*") if p.is_file()}, wanted)
+
     def test_the_toolkits_tolerance_applies(self):
         self.assertTrue(gr.differs(result("a", 17, allowed=16)))
         self.assertFalse(gr.differs(result("a", 16, allowed=16)))
@@ -467,7 +484,7 @@ class GoldenReportTest(unittest.TestCase):
             return (0, "", tuple(e["pixels"] for e in held)) if held and all(map(gr.bounded, held)) else None
 
         results = [
-            gr.Result(s, t, 10**6 if t in listed else 0, 64, False, bounds(t)) for s, t in gr.expected(gr.surfaces())
+            gr.Result(s, t, 10**6 if t in listed else 0, 64, False, bounds(t), 0) for s, t in gr.expected(gr.surfaces())
         ]
         self.assertEqual(gr.report(results, entries)[1], [])
 
