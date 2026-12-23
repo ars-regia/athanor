@@ -195,20 +195,25 @@ stage_activation() {
     pass "Review Focus 3: both names activate athanor-shelld"
 }
 
-# P4 (4): Super and Super+A without cosmic-panel. A cold first press only starts the process.
+# The surfaces APP shows (bar_surfaces.py). Both programs run from login, so only a shown
+# surface proves the shortcut.
+app_surfaces_are() { # app_surfaces_are APP COUNT
+    [[ $(in_session "python3 - $1" < "$HERE/bar_surfaces.py") == "$2" ]]
+}
+
+# P4 (4): Super and Super+A show their surface at the first press, and Escape hides it.
 stage_launcher() {
     vm_only "launcher needs the VM's QEMU monitor" || return 0
-    local keys process press
+    local keys process
     for keys in meta_l meta_l-a; do
         process=athanor-launcher
         [[ $keys == meta_l-a ]] && process=athanor-library
-        for press in 1 2; do
-            printf 'sendkey %s\n' "$keys" | socat - "unix:$STATE/monitor.sock" > /dev/null
-            sleep 2
-        done
-        in_session "pidof $process" > /dev/null || fail "$process did not start from its shortcut ($press presses)"
+        wait_until 10 app_surfaces_are "$process" 0 || fail "$process is shown before its shortcut is pressed"
+        printf 'sendkey %s\n' "$keys" | socat - "unix:$STATE/monitor.sock" > /dev/null
+        wait_until 10 app_surfaces_are "$process" 1 || fail "$process shows no surface after its shortcut"
         shot "p4-$process"
         printf 'sendkey esc\n' | socat - "unix:$STATE/monitor.sock" > /dev/null
+        wait_until 10 app_surfaces_are "$process" 0 || fail "$process stays shown after Escape"
     done
     pass "P4: Super opens athanor-launcher and Super+A athanor-library without cosmic-panel"
 }
