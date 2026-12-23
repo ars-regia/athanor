@@ -2,7 +2,7 @@
 sign-in to the recovery console when it cannot start (doc_session.md, SN14, SN15 and SN17)
 (python3 -B -m unittest discover -s forge/specs/athanor-sulphur/tests -v).
 
-systemctl, systemd-cat, loginctl, busctl, gsettings, the compositor, the USBGuard hook,
+systemctl, systemd-cat, loginctl, busctl, gsettings, the compositor
 and the recovery console are stand-ins that record their arguments; the script's absolute paths
 are rewritten to them. The reader of the import list and the list are the real ones, from
 athanor-system-config. Since LP18 step 3 the script supervises nothing: the lock is a guard
@@ -98,7 +98,6 @@ class CompositorSession(unittest.TestCase):
             'case "$*" in *X11Layout) echo \'s "it"\' ;; *) echo \'s ""\' ;; esac',
         )
         self.stub("gsettings", "echo false")
-        self.stub("athanor-usbguard-hook", "")
         # The signals the console inherits ignored, from its own status, and its environment.
         self.stub(
             "session-console",
@@ -108,9 +107,6 @@ class CompositorSession(unittest.TestCase):
         for path in (READER, ENVIRONMENT, IMPORT_LIST):
             self.assertIn(path, text)
             text = text.replace(path, str(CONFIG_SOURCES / path.lstrip("/")))
-        hook = "/usr/bin/athanor-usbguard-hook"
-        self.assertIn(hook, text)
-        text = text.replace(hook, str(self.bin / "athanor-usbguard-hook"))
         self.assertIn(CONSOLE, text)
         text = text.replace(CONSOLE, str(self.bin / "session-console"))
         self.text = text
@@ -178,7 +174,6 @@ class CompositorSession(unittest.TestCase):
                     *(n for n in NAMES if n not in ("WAYLAND_DISPLAY", "DISPLAY")),
                 ]
             ),
-            "athanor-usbguard-hook unlock",
         ):
             self.assertIn(call, calls)
         start = calls.index("systemctl --user start --wait athanor-sulphur.service")
@@ -372,12 +367,11 @@ class CompositorSession(unittest.TestCase):
             ("busctl-fails", "ok", "busctl get-property org.freedesktop.locale1 X11Layout failed"),
             ("loginctl", "ok",
              "the session class cannot be read from logind (XDG_SESSION_ID=3)"),
-            ("athanor-usbguard-hook", "ok", "athanor-usbguard-hook unlock failed"),
         ]
         for fault, start, cause in cases:
             with self.subTest(fault=fault):
                 self.setUp()
-                if fault in ("loginctl", "athanor-usbguard-hook"):
+                if fault == "loginctl":
                     self.stub(fault, "exit 1")
                 elif fault != "start":
                     (self.work / fault).write_text("")

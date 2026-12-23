@@ -52,7 +52,7 @@ msgstr ""
 msgid "Restart to Firmware Setup"
 msgstr ""
 
-#: src/dialog.rs:189 src/headset.rs:33 src/pairing.rs:59
+#: src/dialog.rs:189 src/headset.rs:44 src/pairing.rs:59
 msgid "Cancel"
 msgstr ""
 
@@ -76,19 +76,19 @@ msgstr ""
 msgid "{who}: {why}"
 msgstr ""
 
-#: src/headset.rs:30
+#: src/headset.rs:41
 msgid "What did you plug in?"
 msgstr ""
 
-#: src/headset.rs:31
+#: src/headset.rs:42
 msgid "Headphones"
 msgstr ""
 
-#: src/headset.rs:32
+#: src/headset.rs:43
 msgid "Headset with microphone"
 msgstr ""
 
-#: src/headset.rs:34
+#: src/headset.rs:45
 msgid "Apply"
 msgstr ""
 
@@ -125,64 +125,64 @@ msgstr ""
 msgid "Keyboard brightness {percent} percent"
 msgstr ""
 
-#: src/logic.rs:608
+#: src/logic.rs:569
 #, rust-format
 msgid "Pause {player}"
 msgstr ""
 
-#: src/logic.rs:613
+#: src/logic.rs:574
 #, rust-format
 msgid "Play {player}"
 msgstr ""
 
-#: src/logic.rs:618
+#: src/logic.rs:579
 #, rust-format
 msgid "Next track in {player}"
 msgstr ""
 
-#: src/logic.rs:623
+#: src/logic.rs:584
 #, rust-format
 msgid "Previous track in {player}"
 msgstr ""
 
-#: src/logic.rs:696
+#: src/logic.rs:657
 #, rust-format
 msgid "Layout {number}"
 msgstr ""
 
-#: src/logic.rs:713
+#: src/logic.rs:674
 msgid "Touchpad on"
 msgstr ""
 
-#: src/logic.rs:715
+#: src/logic.rs:676
 msgid "Touchpad off"
 msgstr ""
 
-#: src/logic.rs:961
+#: src/logic.rs:923
 msgid "Built-in display only"
 msgstr ""
 
-#: src/logic.rs:962
+#: src/logic.rs:924
 msgid "External display only"
 msgstr ""
 
-#: src/logic.rs:963
+#: src/logic.rs:925
 msgid "Displays mirrored"
 msgstr ""
 
-#: src/logic.rs:964
+#: src/logic.rs:926
 msgid "Displays extended"
 msgstr ""
 
-#: src/logic.rs:979
+#: src/logic.rs:941
 msgid "Airplane mode on, by the hardware switch"
 msgstr ""
 
-#: src/logic.rs:981
+#: src/logic.rs:943
 msgid "Airplane mode on"
 msgstr ""
 
-#: src/logic.rs:982
+#: src/logic.rs:944
 msgid "Airplane mode off"
 msgstr ""
 

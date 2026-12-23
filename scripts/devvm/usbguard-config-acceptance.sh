@@ -10,26 +10,27 @@
 # The exit trap removes every device and account the run added. Screenshots go to
 # .scratch/usbguard-config-acceptance/.
 #
-#   before    9, recorded, on the published image: the daemon's IPC and policy lines and rules;
-#             then, from InsertedDevicePolicy=block, `athanor-usbguard-hook unlock` as the wheel
-#             user and as a non-wheel account, with the parameter after each; the parameter is
-#             put back
+#   before    9, recorded, on the published image: the daemon's IPC and policy lines and rules
 #   edit      13: appends a comment line to /etc/usbguard/usbguard-daemon.conf, before the switch
 #   upgrade   13, recorded, after the switch: whether each file equals Athanor's, and whether the
 #             edit is still there
 #   inforce   10: before any sign-in, both files equal Athanor's, their SELinux labels are the
 #             policy's, the daemon applies InsertedDevicePolicy=block and ImplicitPolicyTarget=block,
-#             lists the hub rule first, then the baseline in order, and logged no permission error
+#             lists the hub rule twice first, then the baseline in order, and logged no permission error;
+#             stopped, it leaves every controller blocking new devices (#1955); it is started again
 #   hotplug   11: at the greeter a usb-kbd and a usb-hub are blocked; signed in as the wheel user,
 #             InsertedDevicePolicy turns apply-policy and a second usb-kbd and usb-hub are allowed
-#   nonwheel  12, recorded: from InsertedDevicePolicy=block, a non-wheel account signed in at the
-#             greeter; the parameter after the sign-in and the target of a usb-kbd added then
+#   nonwheel  12: InsertedDevicePolicy is block at the greeter and turns apply-policy once a
+#             non-wheel account has signed in (#1649); a usb-kbd added then is allowed
+#   permanent S6 (d) of doc_disks.md: at the greeter, a permanent decision on a usb-kbd and on a
+#             usb-hub is refused and changes neither the device nor a rule file; one for this
+#             connection only is taken
 #   health    14: no SELinux denial naming usbguard, no failed unit
 #
 # Run 1, the unedited machine (the guest on the published image, nobody signed in):
 #   usbguard-config-acceptance.sh before
 #   local-image.sh --push-to-vm forge/specs/athanor-system-config
-#   usbguard-config-acceptance.sh upgrade inforce hotplug nonwheel health
+#   usbguard-config-acceptance.sh upgrade inforce hotplug nonwheel permanent health
 # Run 2, the edited machine: reset.sh, start.sh and upgrade.sh, then
 #   usbguard-config-acceptance.sh edit
 #   local-image.sh --push-to-vm forge/specs/athanor-system-config
@@ -46,7 +47,7 @@ source "$HERE/a11y-bus.sh"
 
 SOURCES=$ROOT/forge/specs/athanor-system-config/SOURCES/etc/usbguard
 FILES=(usbguard-daemon.conf rules.conf)
-# rules.conf's first line, `allow with-interface equals { 09:*:* }`, as `usbguard list-rules`
+# rules.conf's rule, there twice, `allow with-interface equals { 09:*:* }`, as `usbguard list-rules`
 # prints it: the daemon writes a one-value `equals` set in its short form (dev VM, 2026-12-13).
 HUB_RULE='allow with-interface 09:*:*'
 EDIT_MARK='# edited by usbguard-config-acceptance.sh'
@@ -55,7 +56,7 @@ PROBE_DIR=/run/greeter-acceptance
 OTHER=uma
 OTHER_UID=1007
 OTHER_FULL=Uma
-STAGES=(upgrade inforce hotplug nonwheel health)
+STAGES=(upgrade inforce hotplug nonwheel permanent health)
 STAGE=
 PLUGGED=()
 PLUGS=0
@@ -63,7 +64,7 @@ OTHER_CREATED=
 PROBES_PUSHED=
 
 fail() { die "FAIL  $STAGE: $*"; }
-pass() { echo "PASS  $STAGE${1:+: $1}"; }
+pass() { echo "PASS  $STAGE"; }
 recorded() { echo "RECORDED  $STAGE: $*"; }
 evidence() { echo "EVIDENCE  $STAGE: $*"; }
 
@@ -106,6 +107,7 @@ unplug_all() {
 # --- The daemon, as root -----------------------------------------------------------------------
 parameter() { guest_ssh sudo usbguard get-parameter "$1"; }
 applying() { [[ $(parameter InsertedDevicePolicy) == apply-policy ]]; }
+blocking() { [[ $(parameter InsertedDevicePolicy) == block ]]; }
 device_line() { guest_ssh sudo usbguard list-devices | grep -F "serial \"$1\""; }
 target_is() { device_line "$1" | grep -q "^[0-9]*: $2 "; }
 # Whether /etc/usbguard/NAME equals Athanor's source.
@@ -179,28 +181,10 @@ remove_other() {
     OTHER_CREATED=
 }
 
-# The hook as USER (the session calls it at sign-in), from InsertedDevicePolicy=block.
-hook_as() { # hook_as USER
-    local rc=0 out
-    guest_ssh sudo usbguard set-parameter InsertedDevicePolicy block > /dev/null
-    out=$(guest_ssh sudo -u "$1" usbguard get-parameter InsertedDevicePolicy 2>&1) || rc=$?
-    recorded "as $1: usbguard get-parameter InsertedDevicePolicy: $out (exit $rc)"
-    rc=0
-    out=$(guest_ssh sudo -u "$1" athanor-usbguard-hook unlock 2>&1) || rc=$?
-    recorded "as $1: athanor-usbguard-hook unlock: exit $rc $out; InsertedDevicePolicy after it: $(parameter InsertedDevicePolicy)"
-}
-
 stage_before() {
-    local initial
     recorded "$(guest_ssh sudo grep -E "'^(IPC|InsertedDevicePolicy|ImplicitPolicyTarget|PresentDevicePolicy|RestoreControllerDeviceState)'" /etc/usbguard/usbguard-daemon.conf | tr '\n' ' ')"
     recorded "rules: $(guest_ssh sudo usbguard list-rules | tr '\n' ' ')"
-    initial=$(parameter InsertedDevicePolicy)
-    hook_as "$(guest_ssh id -un)"
-    create_other
-    hook_as "$OTHER"
-    remove_other || fail "$OTHER could not be removed"
-    guest_ssh sudo usbguard set-parameter InsertedDevicePolicy "$initial" > /dev/null
-    pass "the parameter put back to $initial"
+    pass
 }
 
 stage_edit() {
@@ -231,15 +215,23 @@ stage_inforce() {
     [[ $(parameter InsertedDevicePolicy) == block ]] || fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy)"
     [[ $(parameter ImplicitPolicyTarget) == block ]] || fail "ImplicitPolicyTarget is $(parameter ImplicitPolicyTarget)"
     rules=$(guest_ssh sudo usbguard list-rules | sed 's/^[0-9]*: //')
-    [[ $(head -1 <<< "$rules") == "$HUB_RULE" ]] || fail "the first rule is not the hub rule: $rules"
+    [[ $(head -2 <<< "$rules") == "$HUB_RULE"$'\n'"$HUB_RULE" ]] || fail "the first two rules are not the hub rule: $rules"
     # The baseline's rules, in order, after it; the first boot's internal devices may follow.
     expected=$(grep -vE '^[[:space:]]*(#|$)' "$SOURCES/rules.d/10-athanor-baseline.conf")
     while IFS= read -r line; do
         i=$((i + 1))
-        [[ $(sed -n "$((i + 1))p" <<< "$rules") == "$line" ]] || fail "rule $((i + 1)) is not the baseline's '$line': $rules"
+        [[ $(sed -n "$((i + 2))p" <<< "$rules") == "$line" ]] || fail "rule $((i + 2)) is not the baseline's '$line': $rules"
     done <<< "$expected"
     out=$(guest_ssh sudo journalctl -b -q -o cat -u usbguard.service) || fail "cannot read usbguard's journal"
     ! grep -qi 'permission' <<< "$out" || fail "usbguard logged a permission error: $(grep -i permission <<< "$out")"
+    # RestoreControllerDeviceState=false (#1955): the daemon's IPC does not give this setting, so
+    # read what a stopped daemon leaves. usbguard-dbus stops with the daemon and starts it
+    # again; athanor-usbguard-policy, wanted by the daemon, comes back with it.
+    guest_ssh sudo systemctl stop usbguard.service || fail "cannot stop usbguard.service"
+    out=$(guest_ssh "cat /sys/bus/usb/devices/usb*/authorized_default") || fail "cannot read authorized_default: $out"
+    guest_ssh sudo systemctl start usbguard-dbus.service || fail "cannot start usbguard-dbus.service"
+    [[ $(sort -u <<< "$out") == 0 ]] || fail "a controller admits devices with the daemon stopped: $(tr '\n' ' ' <<< "$out")"
+    evidence "authorized_default of every controller is 0 with the daemon stopped"
     pass
 }
 
@@ -269,19 +261,42 @@ stage_hotplug() {
 
 stage_nonwheel() {
     nobody_signed_in || fail "someone is signed in: this stage starts at the greeter"
-    # A fresh boot's value: nothing sets block again when a session ends until LP18 step 10.
-    guest_ssh sudo usbguard set-parameter InsertedDevicePolicy block > /dev/null
     create_other
     guest_ssh sudo systemctl restart greetd
+    wait_until 30 blocking || fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy) at the greeter"
     sign_in "$OTHER" "$OTHER_FULL"
-    sleep 10 # the session's hook runs at its start
-    recorded "InsertedDevicePolicy in $OTHER's session: $(parameter InsertedDevicePolicy)"
+    wait_until 30 applying ||
+        fail "InsertedDevicePolicy is $(parameter InsertedDevicePolicy) 30 s after $OTHER signed in"
     plug usb-kbd ATHKBD3 3
-    sleep 5
-    recorded "a usb-kbd added in $OTHER's session: $(device_line ATHKBD3)"
+    wait_until 20 target_is ATHKBD3 allow || fail "the keyboard in $OTHER's session is not allowed: $(device_line ATHKBD3)"
+    evidence "$(device_line ATHKBD3)"
     unplug_all
     remove_other || fail "$OTHER could not be removed"
     wait_until 60 greeter_up || fail "no greeter 60 s after $OTHER signed out"
+    pass
+}
+
+rule_files() { guest_ssh "sudo sha256sum /etc/usbguard/rules.conf /etc/usbguard/rules.d/10-athanor-baseline.conf"; }
+
+stage_permanent() {
+    local serial id before after out
+    nobody_signed_in || fail "someone is signed in: this stage starts at the greeter"
+    before=$(rule_files) || fail "cannot read the rule files: $before"
+    plug usb-kbd ATHKBD4 3
+    plug usb-hub ATHHUB4 4
+    for serial in ATHKBD4 ATHHUB4; do
+        wait_until 20 target_is "$serial" block || fail "$serial at the greeter is not blocked: $(device_line "$serial")"
+        id=$(device_line "$serial" | cut -d: -f1)
+        ! out=$(guest_ssh "sudo usbguard allow-device --permanent $id 2>&1") || fail "a permanent decision on $serial was taken: $out"
+        [[ $out == *'multiple matching rules'* ]] || fail "the permanent decision on $serial failed for another reason: $out"
+        target_is "$serial" block || fail "$serial changed target: $(device_line "$serial")"
+        after=$(rule_files) || fail "cannot read the rule files: $after"
+        [[ $after == "$before" ]] || fail "a rule file changed: $before, then $after"
+        evidence "$serial: $out"
+        guest_ssh sudo usbguard allow-device "$id" || fail "a decision for this connection on $serial was refused"
+        wait_until 20 target_is "$serial" allow || fail "$serial is not allowed: $(device_line "$serial")"
+    done
+    unplug_all
     pass
 }
 

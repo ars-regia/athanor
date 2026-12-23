@@ -320,6 +320,8 @@ fn lock_writer(path: &Path) -> Result<fs::File, FavoritesError> {
     let target = write_target(path).map_err(unwritable)?;
     let dir = target.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir).map_err(unwritable)?;
+    // A lock file, not state: it is never read or replaced, only held.
+    // nosemgrep: state-write-outside-atomic
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)

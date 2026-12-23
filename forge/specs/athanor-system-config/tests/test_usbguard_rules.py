@@ -34,10 +34,13 @@ def seeded_rules_conf():
     return (SOURCES / "rules.conf").read_text().splitlines()
 
 
-def rules():
+def baseline():
+    return (SOURCES / "rules.d/10-athanor-baseline.conf").read_text().splitlines()
+
+
+def rules(lines=None):
     found = []
-    lines = seeded_rules_conf() + (SOURCES / "rules.d/10-athanor-baseline.conf").read_text().splitlines()
-    for line in lines:
+    for line in seeded_rules_conf() + baseline() if lines is None else lines:
         if not line.strip() or line.startswith("#"):
             continue
         m = RULE.match(line)
@@ -54,19 +57,34 @@ def implicit_target():
     raise AssertionError("ImplicitPolicyTarget is not set")
 
 
+def matches(rule, interfaces):
+    _, quantifier, patterns = rule
+    hits = [any(fnmatch.fnmatchcase(i, p) for i in interfaces) for p in patterns]
+    if quantifier == "equals":
+        return len(interfaces) == len(patterns) and all(hits) and all(
+            any(fnmatch.fnmatchcase(i, p) for p in patterns) for i in interfaces
+        )
+    return all(hits) if quantifier == "all-of" else any(hits)
+
+
 def evaluate(interfaces):
     """The target for a device that presents these interfaces ("class:subclass:protocol", lower case hex)."""
-    for target, quantifier, patterns in rules():
-        hits = [any(fnmatch.fnmatchcase(i, p) for i in interfaces) for p in patterns]
-        if quantifier == "equals":
-            matched = len(interfaces) == len(patterns) and all(hits) and all(
-                any(fnmatch.fnmatchcase(i, p) for p in patterns) for i in interfaces
-            )
-        else:
-            matched = all(hits) if quantifier == "all-of" else any(hits)
-        if matched:
-            return target
+    for rule in rules():
+        if matches(rule, interfaces):
+            return rule[0]
     return implicit_target()
+
+
+def permanent_decision(interfaces):
+    """What a permanent applyDevicePolicy does to the shipped rules (usbguard 1.1.4,
+    Policy::upsertRule and RuleSet::upsertRule): the first file with a rule that matches the
+    device decides, where one match is replaced and more are refused; with none, the rule is
+    appended to the last file."""
+    for lines in (seeded_rules_conf(), baseline()):
+        count = sum(matches(rule, interfaces) for rule in rules(lines))
+        if count:
+            return "replaced" if count == 1 else "refused"
+    return "appended"
 
 
 KEYBOARD = "03:01:01"
@@ -99,14 +117,47 @@ class BaselineTest(unittest.TestCase):
         # The seeded rules.conf line comes first but admits only a device that is a hub and nothing else.
         found = rules()
         first_reject = [r[0] for r in found].index("reject")
-        self.assertEqual(found[:first_reject], [("allow", "equals", ["09:*:*"])])
+        self.assertEqual(found[:first_reject], [("allow", "equals", ["09:*:*"])] * 2)
         after = [r[0] for r in found[first_reject:]]
         self.assertLess(max(i for i, t in enumerate(after) if t == "reject"), after.index("allow"))
+
+    def test_no_permanent_decision_replaces_a_shipped_rule(self):
+        for name, device in {
+            "keyboard": [KEYBOARD],
+            "composite keyboard": [KEYBOARD, "03:00:00"],
+            "keyboard with a vendor interface": [KEYBOARD, "ff:00:00"],
+            "mouse receiver": [KEYBOARD, MOUSE, "03:00:00"],
+            "hub": [HUB],
+            "hub of another subclass": ["09:01:00"],
+            "hub with two settings": ["09:00:01", "09:00:02"],
+            "hub with a keyboard": [HUB, KEYBOARD],
+            "storage with HID": [STORAGE, KEYBOARD],
+            "network with HID": ["02:02:00", KEYBOARD],
+            "wireless with HID": ["e0:01:01", KEYBOARD],
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(permanent_decision(device), "refused")
+
+    def test_a_permanent_decision_on_a_stick_is_appended(self):
+        self.assertEqual(permanent_decision([STORAGE]), "appended")
 
     def test_inserted_devices_are_blocked_and_present_ones_follow_the_rules(self):
         conf = (SOURCES / "usbguard-daemon.conf").read_text()
         self.assertIn("\nInsertedDevicePolicy=block\n", conf)
         self.assertIn("\nPresentDevicePolicy=apply-policy\n", conf)
+
+    def test_a_daemon_that_stops_does_not_restore_the_controllers(self):
+        # usbguard-daemon.conf(5): true could bring back the kernel's permissive default (#1955).
+        conf = (SOURCES / "usbguard-daemon.conf").read_text().splitlines()
+        self.assertEqual(
+            [line for line in conf if line.startswith("RestoreControllerDeviceState")],
+            ["RestoreControllerDeviceState=false"],
+        )
+
+    def test_only_root_reaches_the_daemon(self):
+        # The hook that needed wheel is gone (doc_lock_and_prompts.md LP18 step 10).
+        conf = (SOURCES / "usbguard-daemon.conf").read_text().splitlines()
+        self.assertEqual([line for line in conf if line.startswith("IPC")], ["IPCAllowedUsers=root"])
 
 
 def raw_descriptors(configurations):
@@ -872,6 +923,8 @@ class BaselineUnchangedTest(unittest.TestCase):
                 "reject with-interface all-of { 02:*:* 03:*:* }",
                 "reject with-interface all-of { e0:*:* 03:*:* }",
                 "allow with-interface one-of { 09:00:* }",
+                "allow with-interface one-of { 09:00:* }",
+                "allow with-interface one-of { 03:*:* }",
                 "allow with-interface one-of { 03:*:* }",
             ],
         )

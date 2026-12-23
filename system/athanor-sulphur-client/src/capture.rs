@@ -202,6 +202,8 @@ fn shm_file(len: u32, dir: Option<&Path>) -> std::io::Result<File> {
         None => shell_dir()?,
     };
     let path = dir.join(format!("capture-{}", unit::random()));
+    // Shared memory, not state: a new file, unlinked at once.
+    // nosemgrep: state-write-outside-atomic
     let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
     std::fs::remove_file(&path)?;
     file.set_len(u64::from(len))?;

@@ -761,38 +761,39 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// The store and `evdev.xml` of a test, in a directory of its own.
 #[cfg(test)]
-pub(crate) fn test_store(name: &str, record: Option<&str>) -> Store {
-    let dir = std::env::temp_dir().join(format!("athanor-xkb-{name}-{}", std::process::id()));
-    fs::create_dir_all(&dir).expect("test directory");
-    let evdev = dir.join("evdev.xml");
-    fs::write(&evdev, TEST_EVDEV).expect("evdev.xml");
-    let store = Store {
-        changing: Some(cosmic_config::component(&dir.join("user"), COMPONENT).join(KEY)),
-        dirs: vec![dir.join("user"), dir.join("system")],
-        evdev,
-    };
-    if let Some(record) = record {
-        replace(&store.changing(), record);
-    }
-    store
-}
+pub(crate) mod tests {
+    use super::*;
 
-/// Replaces a test's store as cosmic-config and the rig do: a swap file renamed over it.
-#[cfg(test)]
-pub(crate) fn replace(path: &std::path::Path, record: &str) {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).expect("store directory");
+    /// The store and `evdev.xml` of a test, in a directory of its own.
+    pub(crate) fn test_store(name: &str, record: Option<&str>) -> Store {
+        let dir = std::env::temp_dir().join(format!("athanor-xkb-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("test directory");
+        let evdev = dir.join("evdev.xml");
+        fs::write(&evdev, TEST_EVDEV).expect("evdev.xml");
+        let store = Store {
+            changing: Some(cosmic_config::component(&dir.join("user"), COMPONENT).join(KEY)),
+            dirs: vec![dir.join("user"), dir.join("system")],
+            evdev,
+        };
+        if let Some(record) = record {
+            replace(&store.changing(), record);
+        }
+        store
     }
-    let swap = path.with_extension("swap");
-    fs::write(&swap, record).expect("swap");
-    fs::rename(&swap, path).expect("rename");
-}
 
-/// The shape of xkeyboard-config's `evdev.xml`, with its names.
-#[cfg(test)]
-const TEST_EVDEV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+    /// Replaces a test's store as cosmic-config and the rig do: a swap file renamed over it.
+    pub(crate) fn replace(path: &std::path::Path, record: &str) {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).expect("store directory");
+        }
+        let swap = path.with_extension("swap");
+        fs::write(&swap, record).expect("swap");
+        fs::rename(&swap, path).expect("rename");
+    }
+
+    /// The shape of xkeyboard-config's `evdev.xml`, with its names.
+    const TEST_EVDEV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <xkbConfigRegistry version="1.1">
   <modelList><model><configItem><name>pc105</name><description>Generic 105-key PC</description></configItem></model></modelList>
   <layoutList>
@@ -832,11 +833,6 @@ const TEST_EVDEV: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </optionList>
 </xkbConfigRegistry>
 "#;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
 
     const PRETTY: &str = "(\n    rules: \"\",\n    model: \"pc105\",\n    layout: \"us,it\",\n    variant: \"intl,\",\n    options: Some(\"grp:a,b\"),\n    repeat_delay: 600,\n    repeat_rate: 25,\n)";
 

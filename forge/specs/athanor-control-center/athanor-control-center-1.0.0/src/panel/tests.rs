@@ -367,6 +367,27 @@ fn the_tiles_follow_their_models_and_send_the_persons_presses() {
                 ..
             })
         ));
+        // Above 100 % only with CC5's opt-in, which the slider follows.
+        for (amplified, percent) in [(false, 100), (true, 140), (false, 100)] {
+            rig.audio.send_replace(AudioState {
+                amplified,
+                ..audio_state()
+            });
+            settle(context);
+            panel.turn(&mut ui, &mut icons);
+            assert_eq!(ui.value(output), Some(40.0));
+            let event = ui.set_value(output, 140.0).expect("the slider moves");
+            panel.event(&mut ui, &event);
+            assert_eq!(
+                rig.audio_commands.try_recv(),
+                Ok(AudioCommand::Volume {
+                    sink: true,
+                    name: "speakers".to_owned(),
+                    percent,
+                }),
+                "amplified {amplified}"
+            );
+        }
         press(&mut panel, &mut ui, mute);
         assert!(matches!(
             rig.audio_commands.try_recv(),
@@ -608,5 +629,42 @@ fn the_night_light_tile_shows_the_state_and_a_press_writes_until_alone() {
         assert_eq!(settings.int64("until"), 0, "the second press gives the schedule back");
         panel.turn(&mut ui, &mut icons);
         assert_eq!(subtitle(&ui, tile), "On");
+    });
+}
+
+#[test]
+fn an_offline_network_and_a_muted_sink_show_as_such() {
+    on_context(|context| {
+        let rig = rig();
+        let mut icons = Icons::new(Theme::default().text);
+        let mut panel = Panel::new(Some(rig.services.clone()), None, false, false);
+        rig.network.send(Some(wifi_state())).unwrap();
+        rig.audio.send(audio_state()).unwrap();
+        settle(context);
+        let mut ui = view(&mut panel, &mut icons);
+        panel.turn(&mut ui, &mut icons);
+        let wifi = named(&ui, "Wi-Fi");
+        let mute = named(&ui, "Mute output");
+        assert!(ui.is_active(wifi) && !ui.is_active(mute));
+        assert_eq!(subtitle(&ui, wifi), "On");
+
+        // No wire and the radio off, and the output muted by someone else.
+        let mut offline = wifi_state();
+        if let Some(radio) = &mut offline.wifi {
+            radio.enabled = false;
+        }
+        let mut muted = audio_state();
+        muted.outputs[0].muted = true;
+        rig.network.send(Some(offline)).unwrap();
+        rig.audio.send(muted).unwrap();
+        settle(context);
+        panel.turn(&mut ui, &mut icons);
+        assert!(!ui.is_active(wifi), "the offline network shows off");
+        assert_eq!(subtitle(&ui, wifi), "Off");
+        assert!(ui.is_active(mute), "the muted sink shows muted");
+        assert!(
+            !ui.is_active(named(&ui, "Mute microphone")),
+            "only the sink that is muted"
+        );
     });
 }

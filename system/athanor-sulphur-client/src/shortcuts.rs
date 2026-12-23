@@ -78,7 +78,7 @@ fn once(marker: &Path, bind: impl FnOnce() -> Result<Binding, ShortcutError>) ->
         return Ok(None);
     }
     let binding = bind()?;
-    let created = marker.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| File::create(marker));
+    let created = marker.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| athanor_layout::atomic::write_atomically(marker, ""));
     if let Err(err) = created {
         // The binding stands; without the marker the next start checks the entry again.
         tracing::warn!(marker = %marker.display(), "the marker of the one-time binding was not written: {err}");
@@ -1040,7 +1040,12 @@ mod tests {
         let path = scratch("once");
         let marker = path.with_file_name("state/super-bound");
         let bind = || set_in(&path, "Launcher", "ours", STOCK);
+        // A dangling link at the marker's name is replaced, never written through.
+        let victim = path.with_file_name("victim");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&victim, &marker).unwrap();
         assert_eq!(once(&marker, bind).unwrap(), Some(Binding::Added));
+        assert!(!victim.exists(), "written through the link");
         assert!(marker.exists());
         // The user removes the entry: a second start leaves it removed.
         std::fs::remove_file(&path).unwrap();

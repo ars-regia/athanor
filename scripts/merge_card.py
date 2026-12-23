@@ -26,8 +26,8 @@ pulls/<n>/files (the number must equal changedFiles and stay under the API's 300
 reviews from pulls/<n>/reviews, the checks from commits/<head>/check-runs and /status. The
 head, the base, its sha, the state and the reviews are read again at the end and must not
 have changed. Without a merge_queue rule on the base, the checks must have run on the current
-base: the head must contain the base head (ancestry only; the other way of workflow.md, the
-timing of each run, is not used, so the reading fails closed on every base without a queue).
+base: the head must contain the base head (.claude/rules/workflow.md), so the reading fails
+closed on every base without a queue.
 
 Run it from a checkout of the base. The categories come from scripts/merge_card_categories.json
 at the base sha. A table missing at the base is a refusal, unless --local-categories names the

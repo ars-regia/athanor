@@ -105,13 +105,59 @@ enum Direction {
     Input,
 }
 
+/// The range of an output's volume slider, whose widget the caller keeps: up to
+/// [`AudioState::output_ceiling`], or to [`audio::MAX_PERCENT`] when the volume is above 100 %
+/// already.
+#[derive(Debug, Default)]
+pub struct OutputRange {
+    /// The device shown last, and the opt-in it was shown with.
+    shown: (String, bool),
+    wide: bool,
+}
+
+impl OutputRange {
+    /// Shows the volume of `device`, an output of `state`, on `slider`.
+    pub fn show(&mut self, ui: &mut Ui, slider: WidgetId, state: &AudioState, device: &Device) {
+        let shown = (device.name.clone(), state.amplified);
+        // Once wide, it stays so for the device: a slider dragged below 100 % does not change
+        // its scale under the pointer.
+        let kept = self.wide && self.shown == shown;
+        self.wide = state.amplified || device.percent > 100.0 || kept;
+        self.shown = shown;
+        let top = if self.wide { audio::MAX_PERCENT } else { 100.0 };
+        // Never refused: a slider, with one of two constant ranges.
+        let _ = ui.set_range(slider, 0.0, top, 1.0);
+        // As the sound server gives it, off the steps, as gtk_range_set_value keeps it.
+        let _ = ui.set_exact_value(slider, device.percent);
+    }
+}
+
+/// The volume to send for the person's change of `slider`, which shows `device`, an output of
+/// `state`: as [`AudioState::output_percent`] gives it, with the slider put back when that is
+/// lower than where it was moved.
+pub fn output_percent(
+    ui: &mut Ui,
+    slider: WidgetId,
+    state: &AudioState,
+    device: &Device,
+) -> Option<u32> {
+    let wanted = ui.value(slider)?;
+    let percent = state.output_percent(wanted, device.percent);
+    if f64::from(percent) < wanted.round() {
+        let _ = ui.set_exact_value(slider, f64::from(percent));
+    }
+    Some(percent)
+}
+
 /// One direction's widgets: a volume slider, a mute switch, and the devices when there are
 /// several.
 struct Channel {
     direction: Direction,
     section: WidgetId,
-    /// None only if athanor-sal refused the slider's range, which is a constant.
+    /// None only if athanor-sal refused the slider's first range, which is a constant.
     slider: Option<WidgetId>,
+    /// The output slider's range; the input's stays at 100 %.
+    range: OutputRange,
     mute: WidgetId,
     /// The device rows, (name, button), and what they show, (name, label, in use).
     devices: Vec<(String, WidgetId)>,
@@ -152,6 +198,7 @@ impl Channel {
             direction,
             section,
             slider,
+            range: OutputRange::default(),
             mute,
             devices,
             shown,
@@ -167,9 +214,14 @@ impl Channel {
         ui.set_visible(self.section, chosen.is_some());
         self.chosen = chosen.map(|device| device.name.clone());
         if let Some(device) = chosen {
-            if let Some(slider) = self.slider {
-                // As the sound server gives it, off the steps, as gtk_range_set_value keeps it.
-                ui.set_exact_value(slider, device.percent);
+            match (self.slider, self.direction) {
+                (Some(slider), Direction::Output) => self.range.show(ui, slider, state, device),
+                (Some(slider), Direction::Input) => {
+                    // As the sound server gives it, off the steps, as gtk_range_set_value keeps
+                    // it.
+                    ui.set_exact_value(slider, device.percent);
+                }
+                (None, _) => {}
             }
             if ui.is_active(self.mute) != device.muted {
                 ui.set_active(self.mute, device.muted);
@@ -187,15 +239,24 @@ impl Channel {
     }
 
     /// The command for the person's `event` on this channel's widgets.
-    fn command(&self, ui: &Ui, event: &Event) -> Option<AudioCommand> {
+    fn command(&self, ui: &mut Ui, state: &AudioState, event: &Event) -> Option<AudioCommand> {
         let sink = self.direction == Direction::Output;
         match *event {
-            Event::Changed(id) if Some(id) == self.slider => Some(AudioCommand::Volume {
-                sink,
-                name: self.chosen.clone()?,
-                // Clamped, so the cast cannot truncate; NaN is 0.
-                percent: ui.value(id)?.clamp(0.0, 100.0).round() as u32,
-            }),
+            Event::Changed(id) if Some(id) == self.slider => {
+                let name = self.chosen.clone()?;
+                let percent = if sink {
+                    let device = state.outputs.iter().find(|device| device.name == name)?;
+                    output_percent(ui, id, state, device)?
+                } else {
+                    // Clamped, so the cast cannot truncate; NaN is 0.
+                    ui.value(id)?.clamp(0.0, 100.0).round() as u32
+                };
+                Some(AudioCommand::Volume {
+                    sink,
+                    name,
+                    percent,
+                })
+            }
             Event::Toggled(id) if id == self.mute => Some(AudioCommand::Mute {
                 sink,
                 name: self.chosen.clone()?,
@@ -652,11 +713,14 @@ impl Page {
         let Some(ids) = &self.ids else {
             return false;
         };
-        if let Some(command) = [&ids.output, &ids.input]
-            .into_iter()
-            .find_map(|channel| channel.command(ui, event))
-            .or_else(|| ids.streams.command(ui, event))
-        {
+        let command = {
+            let state = self.service.state.borrow();
+            [&ids.output, &ids.input]
+                .into_iter()
+                .find_map(|channel| channel.command(ui, &state, event))
+                .or_else(|| ids.streams.command(ui, event))
+        };
+        if let Some(command) = command {
             self.service.command(command);
             return true;
         }
@@ -842,6 +906,62 @@ mod tests {
             Kind::Label(text) | Kind::Button(text) => text,
             _ => "",
         }
+    }
+
+    /// CC5's opt-in moves the end of the output's slider alone. Without it a volume amplified
+    /// elsewhere is shown, and the slider lowers it and never raises it.
+    #[test]
+    fn the_output_slider_goes_above_100_only_with_the_opt_in() {
+        let (mut page, mut received) = page();
+        let mut state = speakers_and_headset();
+        publish(&page, state.clone());
+        let mut ui = Ui::new("Sound", Theme::default(), false);
+        page.build(&mut ui, Ui::ROOT, None, &Look::plain());
+        let ids = page.ids.as_ref().expect("built");
+        let output = ids.output.slider.expect("the output's slider");
+        let input = ids.input.slider.expect("the input's slider");
+        // Moves a slider as the person does: the volume sent, and where the slider is then.
+        let mut slide = |page: &mut Page, ui: &mut Ui, slider, to| {
+            let event = ui.set_value(slider, to).expect("the slider moves");
+            assert!(page.event(ui, &event));
+            let Ok(AudioCommand::Volume { percent, .. }) = received.try_recv() else {
+                panic!("a volume is sent");
+            };
+            (percent, ui.value(slider))
+        };
+        assert_eq!(slide(&mut page, &mut ui, output, 140.0), (100, Some(100.0)));
+        assert_eq!(slide(&mut page, &mut ui, input, 140.0), (100, Some(100.0)));
+
+        // The opt-in is turned on in Settings: the slider follows in place.
+        state.amplified = true;
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(ui.value(output), Some(70.0), "the volume stays");
+        assert_eq!(slide(&mut page, &mut ui, output, 140.0), (140, Some(140.0)));
+        assert_eq!(slide(&mut page, &mut ui, output, 400.0), (150, Some(150.0)));
+        assert_eq!(slide(&mut page, &mut ui, input, 140.0), (100, Some(100.0)));
+
+        // It is turned off with the headset at 130 %.
+        state.amplified = false;
+        state.outputs[1].percent = 130.0;
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(ui.value(output), Some(130.0), "shown as it is");
+        assert_eq!(slide(&mut page, &mut ui, output, 145.0), (130, Some(130.0)));
+        assert_eq!(slide(&mut page, &mut ui, output, 90.0), (90, Some(90.0)));
+        // The server reports it: the slider keeps its scale, and still stops at 100 %.
+        state.outputs[1].percent = 90.0;
+        publish(&page, state.clone());
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        assert_eq!(ui.value(output), Some(90.0));
+        assert_eq!(slide(&mut page, &mut ui, output, 120.0), (100, Some(100.0)));
+
+        // Another output: 100 % is the slider's end again.
+        state.default_output = Some("speakers".into());
+        publish(&page, state);
+        assert_eq!(page.turn(&mut ui), Turn::Updated);
+        ui.set_value(output, 120.0);
+        assert_eq!(ui.value(output), Some(100.0));
     }
 
     /// A stream that comes or goes moves no focus: the rows follow in place, the page is not

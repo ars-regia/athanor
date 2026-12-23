@@ -1,17 +1,21 @@
-"""usbguard-dbus, its preset and its hardening drop-in (doc_disks.md DK20 D (1) to (3), #1650)
+"""usbguard-dbus, its preset, its hardening drop-in and its polkit rule (doc_disks.md DK20 D, #1650)
 (python3 -B -m unittest discover -s forge/specs/athanor-system-config/tests -v).
 
 The drop-in's directives are DROP_IN, verbatim: the candidate list of the #1650 criteria (D-2)
 until spike S6 (f) runs it in the dev VM stage of #1650; an option S6
-drops leaves both lists together. The polkit rule of DK21 is not shipped yet: it waits for #1596.
+drops leaves both lists together. The polkit rule is the block of DK21, byte for byte.
 """
 
 import re
+import textwrap
 import unittest
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 SPECS = PACKAGE.parent
+DISKS = PACKAGE.parents[2] / "docs/architecture/doc_disks.md"
+TWEAKS = SPECS / "athanor-system-tweaks"
+RULE = "etc/polkit-1/rules.d/20-athanor-usbguard.rules"
 SPEC = PACKAGE / "athanor-system-config.spec"
 PRESET = PACKAGE / "SOURCES/usr/lib/systemd/system-preset/80-athanor-system.preset"
 DROP_IN_PATH = (
@@ -106,15 +110,30 @@ class UsbguardDbus(unittest.TestCase):
         keys = {line.partition("=")[0] for line in directives(path)}
         self.assertFalse(keys & set(FORBIDDEN), keys & set(FORBIDDEN))
 
-    def test_no_polkit_rule_names_usbguard_yet(self):
-        # DK21's rule lands with or after #1596 (maintainer decision, 2026-12-13).
+    def test_the_polkit_rule_is_the_block_of_dk21(self):
+        blocks = re.findall(
+            rb"^  ```js\n(.*?)^  ```$", DISKS.read_bytes(), re.MULTILINE | re.DOTALL
+        )
+        self.assertEqual(len(blocks), 1)
+        rule = textwrap.dedent(blocks[0].decode()).encode()
+        self.assertEqual((TWEAKS / "SOURCES" / RULE).read_bytes(), rule)
+
+    def test_the_rule_is_installed(self):
+        spec = (TWEAKS / "athanor-system-tweaks.spec").read_text().splitlines()
+        self.assertIn(
+            f"cp -a %{{_sourcedir}}/{RULE} %{{buildroot}}/usr/share/polkit-1/rules.d/",
+            spec,
+        )
+        self.assertIn("/usr/share/polkit-1/rules.d/20-athanor-usbguard.rules", spec)
+
+    def test_no_other_polkit_rule_names_usbguard(self):
         named = [
             str(path.relative_to(SPECS))
             for path in SPECS.rglob("*.rules")
             if path.is_file()
             and re.search(r"org\.usbguard", path.read_text(errors="replace"))
         ]
-        self.assertEqual(named, [])
+        self.assertEqual(named, [f"athanor-system-tweaks/SOURCES/{RULE}"])
 
 
 if __name__ == "__main__":

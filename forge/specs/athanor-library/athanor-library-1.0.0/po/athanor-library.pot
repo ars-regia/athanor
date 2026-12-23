@@ -42,7 +42,7 @@ msgstr ""
 
 #: src/ui/actions.rs:313
 #, rust-format
-msgid "{name} could not be opened"
+msgid "{name} could not start"
 msgstr ""
 
 #: src/ui/actions.rs:314

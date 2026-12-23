@@ -310,7 +310,7 @@ async fn notify_failure(name: &str) {
         "Athanor",
         0u32,
         "dialog-error",
-        tr_with("{name} could not be opened", "name", name),
+        tr_with("{name} could not start", "name", name),
         tr("The reason is in the system journal."),
         Vec::<String>::new(),
         HashMap::<String, glib::Variant>::new(),

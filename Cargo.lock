@@ -591,6 +591,7 @@ dependencies = [
 name = "athanor-launcher"
 version = "1.0.0"
 dependencies = [
+ "athanor-apps",
  "athanor-i18n",
  "athanor-layout",
  "athanor-preview",
@@ -828,6 +829,7 @@ dependencies = [
 name = "athanor-services"
 version = "1.0.0"
 dependencies = [
+ "athanor-style",
  "athanor-unit",
  "futures-util",
  "libc",
