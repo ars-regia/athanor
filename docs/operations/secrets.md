@@ -238,7 +238,11 @@ because the Orchestrator, not a pull request, publishes the signed vmlinuz.
 
 The password of image key 1 (SEC4) was lost before the bootstrap (RL5). Key 1 still signs
 from the old `signing` environment, so the rotation of `doc_update_trust.md` UT3 replaces it
-before that environment is deleted, and no installed machine needs the out-of-band recovery:
+before that environment is deleted, and no installed machine needs the out-of-band recovery.
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* in the steps
+below, the first online key that the root certifies, ECDSA P-384, takes the place of key 2 in steps 2
+to 4. Key 2 signs nothing; `signing-images` receives the new key in its place at the ceremony, and
+`system/keys/athanor-image-2.pub` leaves in release 0.11:
 
 1. **Key 2 exists.** It was generated into the KC2 backup with a random password that lives only
    there and in `signing-images`, which holds key 2 as SEC3 and SEC4. Key 1 is archived without

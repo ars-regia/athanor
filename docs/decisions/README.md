@@ -246,7 +246,7 @@ confirmed by the status of ADR-Y.
 | ADR-0125 | 0125 | [A change of the Fedora base lands through a protected rebase integration branch](0125-rebase-integration-branches.md) | accepted | process, build, security |
 | ADR-0126 | 0126 | [The toolkit stays in this repository and is kept ready to leave it](0126-toolkit-ready-to-leave-the-repository.md) | amended by ADR-0134, ADR-0155 | shell, process, security |
 | ADR-0127 | 0127 | [Settle the release attestation and the open details of security-class updates](0127-release-attestation-and-ut13-details.md) | accepted | update, security, build, release |
-| ADR-0128 | 0128 | [Move row 7 and image key 2 to 1.0, with a transitional release 0.11](0128-row-7-and-key-2-in-1-0.md) | accepted | process, docs, security, update, build |
+| ADR-0128 | 0128 | [Move row 7 and image key 2 to 1.0, with a transitional release 0.11](0128-row-7-and-key-2-in-1-0.md) | amended by ADR-0160 | process, docs, security, update, build |
 | ADR-0129 | 0129 | [Release 0.9 ships without screenshot and screen share](0129-capture-leaves-0-9.md) | accepted | process, docs, shell |
 | ADR-0130 | 0130 | [The upgrade acceptance seeds a file the image ships and requires the attestation](0130-upgrade-acceptance-seed-and-attestation.md) | accepted | update, security, process |
 | ADR-0131 | 0131 | [The GitHub Release of each promotion, and release 0.9 without the VSA](0131-github-release-of-each-promotion.md) | accepted | build, release, process, security |
@@ -278,3 +278,4 @@ confirmed by the status of ADR-Y.
 | ADR-0157 | 0157 | [athanor-bots is no longer a bypass actor of product-review: every bot merge waits for the maintainer's review](0157-bots-lose-the-review-bypass.md) | accepted | process, security, build |
 | ADR-0158 | 0158 | [The session's agents leave the bar: the trusted prompt hosts the Wi-Fi secret agent and athanor-sessiond the Bluetooth agent, both in 1.0](0158-session-agents-leave-the-bar.md) | accepted | shell, security, network, release |
 | ADR-0159 | 0159 | [Sulphur persists the applied output configuration by monitor identity; Settings keeps the 15-second revert](0159-sulphur-persists-the-output-configuration.md) | accepted | compositor, settings, display |
+| ADR-0160 | 0160 | [No ECDSA P-256 in the image trust of 1.0: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused](0160-no-p256-in-the-image-trust.md) | accepted | security, update, release |
