@@ -16,7 +16,7 @@
 
 - English for everything committed, enterprise tone, Conventional Commits; no attribution, no model names, no co-author trailers.
 - Base every worktree on `origin/iso-v0` and report its commit; never push to `iso-v0` or `main`; one logical change per commit.
-- Stop-and-ask areas (`AGENTS.md`): signing, keys, Secure Boot and MOK (`forge/specs/azoth/keys/`, `system/keys/`, `system/sign-images.sh`, `system/promote.sh`, `forge/scripts/sign_attest.sh`, jobs that use `signing-kernel`, `signing-images` or `signing`), and the verification path of `athanor-update`. Every task that touches one of them starts with a **maintainer checkpoint** step and does not go past it until the maintainer approves in the conversation.
+- Stop-and-ask areas (`AGENTS.md`): signing, keys, Secure Boot and MOK (`forge/specs/azoth/keys/`, `system/keys/`, `system/sign-images.sh`, `system/promote.sh`, `forge/scripts/sign_attest.sh`, jobs that use `signing-kernel`, `signing-images` or `signing`), and the verification path of `athanor-update`. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* `system/trust-root/` too; the pull request that creates it adds the path to `scripts/merge_card_categories.json` and `system/AGENTS.md`. Every task that touches one of them starts with a **maintainer checkpoint** step and does not go past it until the maintainer approves in the conversation.
 - The agent never sees, lists or reads key material: no file under `forge/specs/azoth/keys/` or `system/keys/` is opened, no private key, no `.env*`, no credential store. Key generation, the backup and `gh secret set` are the maintainer's, offline (`doc_update_trust.md` D3, `secrets.md` KC3). Tests use throwaway keys derived inside the test, as `check.rs` `key_lifecycle` does, or created and deleted by `tests/vectors/make.sh`.
 - No fake security: a not-after date or a revocation is checked by real signature verification over the root's statement, or the key is not trusted. Never an unconditional `Ok`.
 - No `|| true`, no `continue-on-error`, no `2>/dev/null` that hides an error; no new `unwrap()`, `expect()` or `panic!` outside tests (`verify.py panics`).
@@ -50,7 +50,7 @@ Task B1 closes these points; Task B3 turns each answer into a test before any co
 
 ## Review Focus
 
-1. **The rotation order** (secrets.md section 4.1 as amended): a machine that skipped the transitional release is moved with `athanor-update recover-key`, and the dev-VM stages `rotate` and `recover` prove it. Test in Task B6.
+1. **The rotation order** (secrets.md section 4.1 as amended): a machine that skipped the transitional release is moved with `athanor-update recover-key`, and the dev-VM stages `rotate` and `recover` prove it. Test in Task B6. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* `recover-key` of 0.10 accepts P-256 keys alone, so 0.11 is a mandatory stop: the machine is moved to the retained 0.11 image as `secrets.md` section 4.1 states (`doc_update_trust.md` item 32).
 2. **A machine whose clock is wrong** (RTC reset to 1970, set years ahead). Expected: whatever Task B1 decides, a clock set back never makes an expired key trusted again without the root's statement, and the result is a named state, not a silent pass. Test in Task B3.
 3. **A revocation that reaches the machine after the image it revokes was staged.** Expected per Task B1; the staged deployment is not applied on a key the machine knows is revoked. Test in Task B3.
 

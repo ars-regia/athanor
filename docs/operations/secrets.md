@@ -145,7 +145,8 @@ gh secret set COSIGN_PASSWORD --env signing-images --repo "$REPO"   # prompts, n
 
 *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* `cosign generate-key-pair` makes P-256
 keys, so an online key of the hierarchy is generated with OpenSSL and imported, and its public half is not committed
-to `system/keys/`: the root certifies it. The commands are run with throwaway keys before the ceremony
+to `system/keys/`: the root's statement carries it and is committed under `system/trust-root/statements/`, where the
+pipeline's checks read it (`doc_update_trust.md` K8). The commands are run with throwaway keys before the ceremony
 (`doc_update_trust.md`, "What precedes the ceremony"); they have not been measured.
 
 ```bash
@@ -155,7 +156,7 @@ cosign import-key-pair --key "${KEYDIR:?}/online.key" --output-key-prefix "${KEY
 ```
 
 The root pair is generated in the same ceremony, on the machine and under the rules of KC3, each file encrypted with a
-passphrase typed at the prompt, and never uploaded:
+passphrase typed at the prompt, and never uploaded. The directory `system/trust-root/` is created first:
 
 ```bash
 # preamble of section 1.4 first
@@ -191,9 +192,10 @@ The custody model is definitive for the single-maintainer phase (ADR-0084, 2026-
 LUKS2 USB drives, a sealed letter, and a separate holder of the passphrase. It is revisited
 when a second maintainer joins. KC1-KC8 apply as written.
 *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* KC2, KC3, KC5 and KC7 also cover the
-two private keys of the root. KC2: each drive holds both, since losing either ends what the root can certify (K7). KC3 and
+two private keys of the root. KC2: each drive holds both with their passphrases, since losing either key or its passphrase ends what the root can
+certify (K7). KC3 and
 KC7: `openssl pkey -pubout` of each equals its file in `system/trust-root/`, and at the ceremony each signs and verifies a
-test blob. KC5: a drive out of control compromises both halves at once, and the way out is a new pair and
+test blob; the public half of SEC3 is compared with the key in its committed statement, as no `.pub` of it exists. KC5: a drive out of control compromises both halves at once, and the way out is a new pair and
 `athanor-update recover-key` on every machine; the two algorithms protect against a broken algorithm, not a stolen drive.
 Lines marked _(Proposal)_ take effect when a second maintainer joins.
 
@@ -301,6 +303,7 @@ signed with key 2: it is moved with `athanor-update recover-key` (`RECOVERY.md`)
 for the hierarchy. A machine that skips 0.11 trusts keys 1 and 2, knows no root, and its `recover-key` accepts P-256 keys
 alone, so 0.11 is a mandatory stop. Its image is signed with key 1, which such a machine trusts, and is never deleted: the
 registry keeps every promoted image under its tag `promoted-<run_id>` (doc_update_delivery.md UD8). An administrator moves the
-machine to that tag with `bootc switch --enforce-container-sigpolicy`, restarts, and returns to `stable` with the same
-command; 0.11 then verifies the online key. The two commands, with the run id, enter `RECOVERY.md` when 0.11 is promoted, and
+machine to that tag with `bootc switch --enforce-container-sigpolicy`, restarts, runs an update check, which fetches the
+statements newer than the image (K4), and returns to `stable` with the same command; 0.11 then verifies the online key.
+The commands, with the run id, enter `RECOVERY.md` when 0.11 is promoted, and
 item 32 of `doc_update_trust.md` tests them; they have not been tried.
