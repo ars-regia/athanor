@@ -34,8 +34,8 @@ msgstr "The groups could not be saved"
 
 #: src/ui/actions.rs:313
 #, rust-format
-msgid "{name} could not be opened"
-msgstr "{name} could not be opened"
+msgid "{name} could not start"
+msgstr "{name} could not start"
 
 #: src/ui/actions.rs:314
 msgid "The reason is in the system journal."

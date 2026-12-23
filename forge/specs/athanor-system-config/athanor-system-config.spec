@@ -24,6 +24,8 @@ Requires: athanor-greeter-ui
 Requires: athanor-calmo
 Requires: xdg-desktop-portal-athanor
 Requires: usbguard usbguard-dbus bolt
+# athanor-usbguard-policy reads logind through Gio.
+Requires: python3-gobject-base
 # athanor-uki-enroll reads the LUKS2 header, the Secure Boot state and PCR 7.
 Requires: cryptsetup mokutil python3 systemd
 # athanor-flatpak-update runs flatpak against the Flathub remote this package ships.
@@ -58,16 +60,17 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 %dir /usr/share/athanor-system-config
 /usr/share/athanor/i18n/LINGUAS
 %attr(0755,root,root) /usr/bin/athanor-greeter-session
-%attr(0755,root,root) /usr/bin/athanor-usbguard-hook
 %attr(0755,root,root) /usr/bin/athanor-uki-enroll
 %attr(0755,root,root) /usr/libexec/athanor-greeter-client
 %attr(0755,root,root) /usr/libexec/athanor-flatpak-update
 %attr(0755,root,root) /usr/libexec/athanor-flatpak-triggers
 %attr(0755,root,root) /usr/libexec/athanor-usbguard-internal
+%attr(0755,root,root) /usr/libexec/athanor-usbguard-policy
 %dir /usr/libexec/athanor
 /usr/libexec/athanor/session-import-names
 /usr/libexec/athanor/session-environment
 /usr/lib/systemd/system/athanor-usbguard-internal.service
+/usr/lib/systemd/system/athanor-usbguard-policy.service
 %dir /usr/lib/systemd/system/usbguard-dbus.service.d
 /usr/lib/systemd/system/usbguard-dbus.service.d/50-athanor-hardening.conf
 %dir /usr/share/athanor-system-config/flatpak-no-triggers

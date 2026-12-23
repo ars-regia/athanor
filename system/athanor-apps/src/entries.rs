@@ -188,8 +188,9 @@ pub async fn launch(client: &Client, info: &DesktopAppInfo, app: &str, token: Op
     }
 }
 
-async fn notify_failure(app: &str, name: &str) {
-    let args = (
+/// The arguments of the `Notify` call that says `name` did not start, sent as `app`.
+fn failure_notification(app: &str, name: &str) -> glib::Variant {
+    (
         app,
         0u32,
         "dialog-error-symbolic",
@@ -199,7 +200,13 @@ async fn notify_failure(app: &str, name: &str) {
         HashMap::<String, glib::Variant>::new(),
         -1i32,
     )
-        .to_variant();
+        .to_variant()
+}
+
+/// BR2.6, LA10: tells the user, under `app`, the program's name, that `name` could not
+/// start. A notification that cannot be sent is logged.
+pub async fn notify_failure(app: &str, name: &str) {
+    let args = failure_notification(app, name);
     let sent = async {
         let bus = gio::bus_get_future(gio::BusType::Session).await?;
         bus.call_future(
@@ -222,6 +229,17 @@ async fn notify_failure(app: &str, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_start_notifies_with_the_one_text() {
+        let args = failure_notification("Athanor", "Files");
+        let text = |i| args.child_value(i).get::<String>().expect("a string");
+        assert_eq!(args.type_().as_str(), "(susssasa{sv}i)");
+        assert_eq!(text(0), "Athanor");
+        assert_eq!(text(2), "dialog-error-symbolic");
+        assert_eq!(text(3), "Files could not start");
+        assert_eq!(text(4), "The reason is in the system journal.");
+    }
 
     fn open(title: &str) -> Open<u32> {
         Open {

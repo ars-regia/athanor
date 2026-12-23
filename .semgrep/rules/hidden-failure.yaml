@@ -36,10 +36,6 @@ rules:
       # Deliberate. azoth/nvidia.sh cc_option(), Kbuild's cc-option: clang refusing a flag is
       # the answer, and its error for each flag it refuses is noise.
       - pattern-not-regex: 'clang -Werror "\$@" -c -x c /dev/null -o /dev/null 2> /dev/null'
-      # Deliberate. athanor-usbguard-hook: doc_lock_and_prompts.md LP4 declares that its unlock
-      # call fails silently for a user outside `wheel`, whose session would otherwise not start,
-      # until athanor-usbguard-policy replaces the hook (LP18 step 10). Only that call.
-      - pattern-not-regex: 'unlock\)\n(?:[ \t]*#[^\n]*\n)*[ \t]*usbguard set-parameter InsertedDevicePolicy apply-policy 2>/dev/null \|\| true'
       # Deliberate. athanor-greeter-session export_from(): a missing environment file is a
       # normal case, and the function returns with nothing to export (the greeter's start path,
       # which AGENTS.md reserves to the maintainer).

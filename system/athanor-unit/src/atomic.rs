@@ -1,4 +1,4 @@
-//! Atomic replacement of a small text file: a temporary in the same directory, fsync,
+//! Atomic replacement of a small file: a temporary in the same directory, fsync,
 //! rename, fsync of the directory. Every state file of the shell is written through it
 //! (`.semgrep/rules/state-write-outside-atomic.yaml`).
 
@@ -18,23 +18,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Upgrade path: remove matching temporaries older than a minute at start, if they are ever
 /// seen piling up.
 pub fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    write_with(path, text, None, sync_dir)
+    write_with(path, text.as_bytes(), None, sync_dir)
 }
 
 /// `write_atomically` with the file's permission bits fixed to `mode` (for example `0o600`),
 /// whatever the umask says.
 pub fn write_atomically_mode(path: &Path, text: &str, mode: u32) -> io::Result<()> {
-    write_with(path, text, Some(mode), sync_dir)
+    write_bytes_atomically_mode(path, text.as_bytes(), mode)
 }
 
-/// The one body of both writers; `sync` is a seam so a test can see the directory is synced.
+/// `write_atomically_mode` for bytes that need not be text, as a copy of a user's file.
+pub fn write_bytes_atomically_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    write_with(path, bytes, Some(mode), sync_dir)
+}
+
+/// The one body of the writers; `sync` is a seam so a test can see the directory is synced.
 fn write_with(
     path: &Path,
-    text: &str,
+    bytes: &[u8],
     mode: Option<u32>,
     sync: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    replace_with(path, text, mode)?;
+    replace_with(path, bytes, mode)?;
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         sync(dir)?;
     }
@@ -44,7 +49,7 @@ fn write_with(
 /// `write_atomically` without the fsync of the directory: a writer that replaces many files
 /// of one directory calls `sync_dir` once after the last.
 pub fn replace(path: &Path, text: &str) -> io::Result<()> {
-    replace_with(path, text, None)
+    replace_with(path, text.as_bytes(), None)
 }
 
 /// Creates `path` with `text` in one step, and never replaces what is at its name: the
@@ -59,7 +64,7 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
 /// When the temporary cannot be written or linked. There is no fallback on a filesystem
 /// without hard links: the creation fails there, and the caller reports it.
 pub fn create_atomically(path: &Path, text: &str) -> io::Result<bool> {
-    match place(path, text, None, true) {
+    match place(path, text.as_bytes(), None, true) {
         Ok(()) => {}
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
         Err(err) => return Err(err),
@@ -72,13 +77,13 @@ pub fn create_atomically(path: &Path, text: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-fn replace_with(path: &Path, text: &str, mode: Option<u32>) -> io::Result<()> {
-    place(path, text, mode, false)
+fn replace_with(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+    place(path, bytes, mode, false)
 }
 
 /// Writes a new temporary beside `path` and renames it over `path`, or, with `link`, links it
 /// to `path` and removes it.
-fn place(path: &Path, text: &str, mode: Option<u32>, link: bool) -> io::Result<()> {
+fn place(path: &Path, bytes: &[u8], mode: Option<u32>, link: bool) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path
         .file_name()
@@ -108,7 +113,7 @@ fn place(path: &Path, text: &str, mode: Option<u32>, link: bool) -> io::Result<(
             // The umask may have cleared bits of the creation mode.
             file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         if link {
             fs::hard_link(&temporary, path)?;
@@ -184,13 +189,13 @@ mod tests {
         let dir = scratch("dir-sync");
         let path = dir.join("state");
         let mut synced = None;
-        write_with(&path, "x", None, |d| {
+        write_with(&path, b"x", None, |d| {
             synced = Some((d.to_path_buf(), path.exists()));
             Ok(())
         })
         .expect("writes");
         assert_eq!(synced, Some((dir.clone(), true)));
-        let failed = write_with(&path, "y", None, |_| Err(io::Error::other("no sync")));
+        let failed = write_with(&path, b"y", None, |_| Err(io::Error::other("no sync")));
         assert!(failed.is_err());
     }
 

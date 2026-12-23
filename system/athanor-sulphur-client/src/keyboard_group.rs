@@ -131,6 +131,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyboard::tests::{replace, test_store};
 
     #[test]
     fn every_line_of_the_event_is_a_group() {
@@ -172,7 +173,7 @@ mod tests {
         assert!(client.inner.state.borrow().globals.keyboard_layouts.is_some());
         assert!(client.inner.store.borrow().is_none());
         assert!(!client.inner.state.borrow().layouts_from_store);
-        let store = crate::keyboard::test_store("watch", Some("(layout: \"us,it\", variant: \",\")"));
+        let store = test_store("watch", Some("(layout: \"us,it\", variant: \",\")"));
         let path = store.changing();
         client.follow_store(store);
         assert_eq!(client.keyboard_layouts(), ["English (US)", "Italian"]);
@@ -183,7 +184,7 @@ mod tests {
         assert_eq!(client.keyboard_layouts(), ["English (US)", "Italian"]);
         // A change reaches an open client; a closed one reads none.
         let follow = |record, layouts: &[&str]| {
-            crate::keyboard::replace(&path, record);
+            replace(&path, record);
             let context = glib::MainContext::default();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while std::time::Instant::now() < deadline && client.keyboard_layouts() != layouts {
@@ -201,7 +202,7 @@ mod tests {
     /// Under cosmic-comp, a virtual keyboard's keymap after the store's two layouts leaves two.
     #[test]
     fn a_virtual_keyboards_keymap_leaves_the_stores_layouts() {
-        let store = crate::keyboard::test_store("virtual", Some("(layout: \"us,it\", variant: \",\")"));
+        let store = test_store("virtual", Some("(layout: \"us,it\", variant: \",\")"));
         let mut state = State::default();
         state.store_layouts(store.names());
         state.keymap_layouts(vec!["English (US)".to_owned(), "Italian".to_owned()]);
@@ -213,7 +214,7 @@ mod tests {
     /// reads the store's two.
     #[test]
     fn a_client_started_after_a_one_layout_keymap_reads_the_store() {
-        let store = crate::keyboard::test_store("late", Some("(layout: \"us,it\", variant: \",\")"));
+        let store = test_store("late", Some("(layout: \"us,it\", variant: \",\")"));
         let mut state = State::default();
         state.store_layouts(store.names());
         state.keymap_layouts(vec!["English (US)".to_owned()]);

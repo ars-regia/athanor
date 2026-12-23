@@ -2,9 +2,9 @@
 //! start fails closed: a notification names it and the error is logged at err priority
 //! (LA10).
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
+use athanor_apps::entries::notify_failure;
 use athanor_launcher::menu::{self, Choice};
 use athanor_launcher::thumbnail;
 use athanor_preview::Subject;
@@ -54,7 +54,7 @@ impl Launcher {
                     Ok(()) => engine.record(&query, &hit.key),
                     Err(err) => {
                         tracing::error!(title = %hit.title, error = %err, "the result could not be opened");
-                        notify_failure(&hit.title).await;
+                        notify_failure("Athanor", &hit.title).await;
                     }
                 }
             });
@@ -315,43 +315,5 @@ fn label(choice: &Choice, action: &Action) -> String {
         (Choice::Copy, Action::Launch { .. }) => tr("Copy name"),
         (Choice::Copy, Action::Window { .. }) => tr("Copy title"),
         (Choice::Copy, _) => tr("Copy"),
-    }
-}
-
-/// LA10: a failed start fails closed and says so.
-async fn notify_failure(title: &str) {
-    let bus = match gio::bus_get_future(gio::BusType::Session).await {
-        Ok(bus) => bus,
-        Err(err) => {
-            tracing::error!(error = %err, "no session bus; the failure is only in the journal");
-            return;
-        }
-    };
-    let summary = tr_with("{name} could not be opened", "name", title);
-    let parameters = (
-        "Athanor",
-        0u32,
-        "dialog-error",
-        summary,
-        String::new(),
-        Vec::<String>::new(),
-        HashMap::<String, glib::Variant>::new(),
-        -1i32,
-    )
-        .to_variant();
-    let sent = bus
-        .call_future(
-            Some("org.freedesktop.Notifications"),
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            "Notify",
-            Some(&parameters),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await;
-    if let Err(err) = sent {
-        tracing::error!(error = %err, "the failure notification was not shown");
     }
 }
