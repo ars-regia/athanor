@@ -41,10 +41,12 @@ const TIMEOUT_MS: i32 = 5000;
 /// A `List` that failed for another reason than a refusal (a slow daemon at session start)
 /// is asked once more after this.
 const LIST_RETRY: Duration = Duration::from_secs(2);
-/// A `ReportFullscreen` that failed is sent again after this, and one answer is sent at most
-/// `REPORT_TRIES` times in a row.
+/// A `ReportFullscreen` that failed is sent again after `REPORT_RETRY`, and from the
+/// `REPORT_TRIES`th failure in a row after `REPORT_SLOW_RETRY`: never to stop, since the daemon
+/// may still hold the silence of a window that has closed.
 const REPORT_RETRY: Duration = Duration::from_secs(2);
 const REPORT_TRIES: u32 = 5;
+const REPORT_SLOW_RETRY: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_millis(250);
 /// Signals that arrive between the admission and the `List` reply (ruling 13).
 const EARLY_SIGNALS: usize = 256;
@@ -94,17 +96,14 @@ struct Report {
     accepted: Option<Answer>,
     /// The answer in flight, kept until its retry is due when it failed.
     in_flight: Option<Answer>,
-    /// The answer that failed last, and how many times in a row.
-    failed: Option<(Answer, u32)>,
+    /// How many reports in a row failed.
+    failures: u32,
 }
 
 impl Report {
     /// Whether `now` is to be sent, and records it as in flight.
     fn send(&mut self, now: Answer) -> bool {
-        let spent = self
-            .failed
-            .is_some_and(|(answer, tries)| answer == now && tries >= REPORT_TRIES);
-        let send = self.in_flight.is_none() && self.accepted != Some(now) && !spent;
+        let send = self.in_flight.is_none() && self.accepted != Some(now);
         if send {
             self.in_flight = Some(now);
         }
@@ -114,21 +113,22 @@ impl Report {
     /// The call in flight ended. One that failed stays in flight, so that nothing is sent, until
     /// `Service::retry_report`.
     fn answered(&mut self, accepted: bool) {
-        let Some(sent) = self.in_flight else {
-            return;
-        };
         if accepted {
-            self.accepted = Some(sent);
-            self.in_flight = None;
-            self.failed = None;
-            return;
+            self.accepted = self.in_flight.take();
+            self.failures = 0;
+        } else {
+            self.accepted = None;
+            self.failures = self.failures.saturating_add(1);
         }
-        let tries = match self.failed {
-            Some((answer, tries)) if answer == sent => tries.saturating_add(1),
-            _ => 1,
-        };
-        self.accepted = None;
-        self.failed = Some((sent, tries));
+    }
+
+    /// How long after the last failure the next report goes.
+    fn delay(&self) -> Duration {
+        if self.failures < REPORT_TRIES {
+            REPORT_RETRY
+        } else {
+            REPORT_SLOW_RETRY
+        }
     }
 }
 
@@ -671,7 +671,7 @@ impl Service {
     }
 
     /// The report in flight ended: the answer of now follows at once, or after a delay when the
-    /// report failed. The bar is not woken, since its turn would send the report again.
+    /// report failed. The bar is not woken: it draws nothing of the report.
     fn report_ended(&self, reply: Result<glib::Variant, glib::Error>) {
         self.report.borrow_mut().answered(reply.is_ok());
         let Err(err) = reply else {
@@ -680,8 +680,9 @@ impl Service {
         };
         tracing::warn!(error = %err, "athanor-shelld did not accept the fullscreen report");
         let (me, generation) = (self.me.clone(), self.generation.get());
+        let delay = self.report.borrow().delay();
         glib::spawn_future_local(async move {
-            glib::timeout_future(REPORT_RETRY).await;
+            glib::timeout_future(delay).await;
             Service::retry_report(&me, generation);
         });
     }
@@ -1654,30 +1655,35 @@ mod tests {
             assert_eq!(in_flight(), Some(NONE));
             service.report_ended(Ok(().to_variant()));
             assert_eq!(service.report.borrow().accepted, Some(NONE));
-            assert_eq!(service.report.borrow().failed, None);
+            assert_eq!(service.report.borrow().failures, 0);
         });
     }
 
-    /// A daemon that keeps refusing is asked `REPORT_TRIES` times and never by waking the bar;
-    /// another answer is sent still, and once it is accepted so is the first again.
+    /// A daemon that keeps refusing is asked less often, never by waking the bar, and never given
+    /// up: it may hold the silence of a window that has closed.
     #[test]
-    fn a_report_refused_again_and_again_waits_for_a_change() {
+    fn a_report_refused_again_and_again_is_sent_more_slowly() {
         live(|service, wakes| {
             let in_flight = || service.report.borrow().in_flight;
-            let mut sent = 0;
-            service.report_fullscreen();
-            while in_flight().is_some() && sent < REPORT_TRIES * 2 {
-                sent += 1;
-                service.report_ended(refused());
-                Service::retry_report(&service.me, service.generation.get());
-            }
-            assert_eq!(sent, REPORT_TRIES);
-            service.report_fullscreen();
-            assert_eq!(in_flight(), None, "no turn of the bar sends it");
-            assert_eq!(wakes.get(), 0, "a wake is a turn, which reports again");
-            assert!(service.to_report(FILM), "a change");
+            assert!(service.to_report(FILM));
             service.report_ended(Ok(().to_variant()));
-            assert_eq!(in_flight(), Some(NONE), "and back");
+            assert_eq!(in_flight(), Some(NONE), "the window has closed");
+            for failure in 1..=REPORT_TRIES * 2 {
+                service.report_ended(refused());
+                let slow = failure >= REPORT_TRIES;
+                let delay = if slow {
+                    REPORT_SLOW_RETRY
+                } else {
+                    REPORT_RETRY
+                };
+                assert_eq!(service.report.borrow().delay(), delay, "failure {failure}");
+                Service::retry_report(&service.me, service.generation.get());
+                assert_eq!(in_flight(), Some(NONE), "sent again");
+            }
+            assert_eq!(wakes.get(), 0, "the bar draws nothing of it");
+            service.report_ended(Ok(().to_variant()));
+            assert_eq!(service.report.borrow().accepted, Some(NONE));
+            assert_eq!(service.report.borrow().delay(), REPORT_RETRY, "afresh");
         });
     }
 
@@ -1695,7 +1701,7 @@ mod tests {
             assert!(Service::same_owner(&service.me, before).is_none());
             Service::retry_report(&service.me, before);
             assert_eq!(service.report.borrow().in_flight, Some(FILM));
-            assert_eq!(service.report.borrow().failed, None);
+            assert_eq!(service.report.borrow().failures, 0);
             let now = service.generation.get();
             assert!(Service::same_owner(&service.me, now).is_some());
         });
