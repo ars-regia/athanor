@@ -20,11 +20,10 @@ source "$HERE/devvm.env"
 BIN=$ROOT/.scratch/shell-rig/bin
 SPECS=$ROOT/forge/specs
 SHOTS=$ROOT/.scratch/layout-acceptance
-STAGES=(deploy first-session-small first-session-portrait rotation presets-live degrade
-    mandatory-mid-session crash-loop)
-# Every stage sets the output to this mode; the first-session stages change only scale and
-# transform on top of it.
-WIDTH=1920 HEIGHT=1080
+# The last three need an output mode no script can set yet (#2201): they come last, so that the
+# others run first.
+STAGES=(deploy presets-live degrade mandatory-mid-session crash-loop
+    first-session-small first-session-portrait rotation)
 SURFACES=(athanor-bar athanor-dock)
 # The user's files the stages replace, and where they wait to be put back. The guest's
 # shell expands the tilde.
@@ -63,10 +62,10 @@ shot() {
     "$HERE/screenshot.sh" "$SHOTS/$1.png" > /dev/null
 }
 
-# The first output's name; cosmic-randr colours its list even without a terminal.
-output() { in_session cosmic-randr list | sed 's/\x1b\[[0-9;]*m//g' | awk '/^[A-Za-z]/ { print $1; exit }'; }
-mode() { # mode [cosmic-randr mode options...]
-    in_session cosmic-randr mode "$@" "$(output)" "$WIDTH" "$HEIGHT"
+mode() { # mode --scale N --transform T
+    # Sulphur offers the output manager to cosmic-randr only inside Settings' unit
+    # (data/privileged-clients), so a call from here would wait for it without end (#2201).
+    fail "no client a script may run sets the output's mode under athanor-sulphur (#2201)"
 }
 
 now() { in_session date +%s; }
