@@ -41,6 +41,10 @@ const TIMEOUT_MS: i32 = 5000;
 /// A `List` that failed for another reason than a refusal (a slow daemon at session start)
 /// is asked once more after this.
 const LIST_RETRY: Duration = Duration::from_secs(2);
+/// A `ReportFullscreen` that failed is sent again after this, at most `REPORT_TRIES` times in all
+/// for one answer.
+const REPORT_RETRY: Duration = Duration::from_secs(2);
+const REPORT_TRIES: u32 = 5;
 const TICK: Duration = Duration::from_millis(250);
 /// Signals that arrive between the admission and the `List` reply (ruling 13).
 const EARLY_SIGNALS: usize = 256;
@@ -78,6 +82,56 @@ enum State {
     Live,
 }
 
+/// The body of `ReportFullscreen`, as `fullscreen` gives it.
+type Answer = (bool, bool);
+
+/// What one daemon was told of the fullscreen windows. One report at a time: the daemon admits
+/// each call in a task of its own, so two in flight could be applied in either order.
+#[derive(Default)]
+struct Report {
+    /// The answer the daemon holds; `None` before the first and after a failure, since a call
+    /// that timed out may have been applied.
+    accepted: Option<Answer>,
+    /// The answer in flight, kept until its retry is due when it failed.
+    in_flight: Option<Answer>,
+    /// The answer that failed last, and how many times in a row.
+    failed: Option<(Answer, u32)>,
+}
+
+impl Report {
+    /// Whether `now` is to be sent, and records it as in flight.
+    fn send(&mut self, now: Answer) -> bool {
+        let spent = self
+            .failed
+            .is_some_and(|(answer, tries)| answer == now && tries >= REPORT_TRIES);
+        let send = self.in_flight.is_none() && self.accepted != Some(now) && !spent;
+        if send {
+            self.in_flight = Some(now);
+        }
+        send
+    }
+
+    /// The call in flight ended. One that failed stays in flight, so that nothing is sent, until
+    /// `Service::retry_report`.
+    fn answered(&mut self, accepted: bool) {
+        let Some(sent) = self.in_flight else {
+            return;
+        };
+        if accepted {
+            self.accepted = Some(sent);
+            self.in_flight = None;
+            self.failed = None;
+            return;
+        }
+        let tries = match self.failed {
+            Some((answer, tries)) if answer == sent => tries.saturating_add(1),
+            _ => 1,
+        };
+        self.accepted = None;
+        self.failed = Some((sent, tries));
+    }
+}
+
 struct Service {
     wake: Wake,
     client: Option<Rc<Client>>,
@@ -96,8 +150,8 @@ struct Service {
     revision: Cell<u64>,
     popups: RefCell<Popups>,
     dnd: Cell<bool>,
-    /// The last `ReportFullscreen` sent to this owner, none before the first.
-    reported: Cell<Option<(bool, bool)>>,
+    /// The fullscreen reports to this owner.
+    report: RefCell<Report>,
     ticking: Cell<bool>,
     last_tick: Cell<Option<Instant>>,
     /// A popover of the bar is open, or the pointer is over a popup: set by the module at
@@ -166,7 +220,7 @@ impl Service {
                 revision: Cell::new(0),
                 popups: RefCell::new(Popups::default()),
                 dnd: Cell::new(false),
-                reported: Cell::new(None),
+                report: RefCell::new(Report::default()),
                 ticking: Cell::new(false),
                 last_tick: Cell::new(None),
                 paused: Cell::new(false),
@@ -497,6 +551,22 @@ impl Service {
         args: glib::Variant,
         done: impl FnOnce(&Service, &glib::Variant) + 'static,
     ) {
+        self.call_ended(method, args, move |service, reply| match reply {
+            Ok(reply) => done(service, &reply),
+            Err(err) => {
+                tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
+                service.changed();
+            }
+        });
+    }
+
+    /// `call`, then `done` with the reply or the failure, unless the daemon changed since.
+    fn call_ended(
+        &self,
+        method: &'static str,
+        args: glib::Variant,
+        done: impl FnOnce(&Service, Result<glib::Variant, glib::Error>) + 'static,
+    ) {
         if self.state.get() != State::Live {
             return;
         }
@@ -517,20 +587,16 @@ impl Service {
                     TIMEOUT_MS,
                 )
                 .await;
-            let Some(service) = me
-                .upgrade()
-                .filter(|service| service.generation.get() == generation)
-            else {
-                return;
-            };
-            match reply {
-                Ok(reply) => done(&service, &reply),
-                Err(err) => {
-                    tracing::warn!(error = %err, method, "athanor-shelld did not accept the call");
-                    service.changed();
-                }
+            if let Some(service) = Service::same_owner(&me, generation) {
+                done(&service, reply);
             }
         });
+    }
+
+    /// The service, unless it is gone or the daemon changed since `generation`.
+    fn same_owner(me: &Weak<Service>, generation: u64) -> Option<Rc<Service>> {
+        me.upgrade()
+            .filter(|service| service.generation.get() == generation)
     }
 
     /// Closes `id` here at once and asks the daemon to close it; its `Closed` then finds
@@ -582,8 +648,8 @@ impl Service {
         }
     }
 
-    /// Tells the daemon whether a window is fullscreen and activated (NC6), once per change of
-    /// the answer. Without a compositor, or with one whose windows do not carry the state, the
+    /// Tells the daemon whether a window is fullscreen and activated (NC6), when it does not hold
+    /// the answer yet. Without a compositor, or with one whose windows do not carry the state, the
     /// answer is that the bar cannot observe it, which NC6 publishes as `not-reported`; silence
     /// would leave `no-bar`.
     fn report_fullscreen(&self) {
@@ -595,15 +661,35 @@ impl Service {
             )
         });
         if self.to_report(now) {
-            self.call("ReportFullscreen", now.to_variant());
+            self.call_ended("ReportFullscreen", now.to_variant(), Service::report_ended);
         }
     }
 
-    /// Whether `now` is to be sent, and records it: only to a daemon that listed, and only when
-    /// it differs from the last. A refused call is not sent again before the next change, since
-    /// its failure wakes the bar, which would call at every turn.
-    fn to_report(&self, now: (bool, bool)) -> bool {
-        self.state.get() == State::Live && self.reported.replace(Some(now)) != Some(now)
+    /// Whether `now` is to be sent, and records it: only to a daemon that listed.
+    fn to_report(&self, now: Answer) -> bool {
+        self.state.get() == State::Live && self.report.borrow_mut().send(now)
+    }
+
+    /// The report in flight ended: the answer of now follows at once, or after a delay when the
+    /// report failed. The bar is not woken, since its turn would send the report again.
+    fn report_ended(&self, reply: Result<glib::Variant, glib::Error>) {
+        self.report.borrow_mut().answered(reply.is_ok());
+        let Err(err) = reply else {
+            self.report_fullscreen();
+            return;
+        };
+        tracing::warn!(error = %err, "athanor-shelld did not accept the fullscreen report");
+        let (me, generation) = (self.me.clone(), self.generation.get());
+        glib::timeout_add_local_once(REPORT_RETRY, move || {
+            Service::retry_report(&me, generation);
+        });
+    }
+
+    fn retry_report(me: &Weak<Service>, generation: u64) {
+        if let Some(service) = Service::same_owner(me, generation) {
+            service.report.borrow_mut().in_flight = None;
+            service.report_fullscreen();
+        }
     }
 
     /// Takes the state and says whether it went from off to on: only that ends popups, not
@@ -651,7 +737,7 @@ impl Service {
     fn reset(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
         self.retried.set(false);
-        self.reported.set(None);
+        self.report.take();
         self.subscription.take();
         self.peer.take();
         self.early.borrow_mut().clear();
@@ -709,7 +795,7 @@ impl Service {
 
 /// The body of `ReportFullscreen` (NC8): whether the bar can observe the fullscreen state, and
 /// whether one of `windows` is fullscreen and activated.
-fn fullscreen(observed: bool, mut windows: impl Iterator<Item = WindowState>) -> (bool, bool) {
+fn fullscreen(observed: bool, mut windows: impl Iterator<Item = WindowState>) -> Answer {
     let active = observed && windows.any(|window| window.fullscreen && window.activated);
     (observed, active)
 }
@@ -1502,16 +1588,116 @@ mod tests {
                 assert!(!service.to_report((true, false)), "before the list");
                 let list = "(false, @a(usssa(ss)ybbsssuuayuu) [])";
                 service.listed(Ok(glib::Variant::parse(None, list).expect("a list")));
-                assert!(service.to_report((true, false)), "after the list");
-                assert!(!service.to_report((true, false)), "no change");
-                assert!(service.to_report((true, true)));
-                assert!(!service.to_report((true, true)));
-                assert!(service.to_report((true, false)));
+                for answer in [(true, false), (true, true), (true, false)] {
+                    assert!(service.to_report(answer), "after the list, and on change");
+                    service.report.borrow_mut().answered(true);
+                    assert!(!service.to_report(answer), "no change");
+                }
                 service.vanished();
-                assert!(!service.to_report((true, false)), "no daemon");
+                assert!(!service.to_report((true, true)), "no daemon");
             }
         });
         reported.expect("the thread's context");
+    }
+
+    /// A service whose daemon listed, and how often it woke the bar. Without a client its answer
+    /// is `NONE`; a test sends another one through `to_report`. Its context never runs, so no
+    /// name watch and no timer of it does either.
+    fn live(test: impl FnOnce(Rc<Service>, Rc<Cell<u32>>)) {
+        let ran = glib::MainContext::new().with_thread_default(|| {
+            let wakes = Rc::new(Cell::new(0));
+            let woken = wakes.clone();
+            let service = Service::start(Rc::new(move |_| woken.set(woken.get() + 1)), None);
+            service.state.set(State::Live);
+            test(service, wakes);
+        });
+        ran.expect("the thread's context");
+    }
+
+    const NONE: Answer = (false, false);
+    const FILM: Answer = (true, true);
+
+    fn refused() -> Result<glib::Variant, glib::Error> {
+        Err(glib::Error::new(gio::DBusError::AccessDenied, "refused"))
+    }
+
+    /// The daemon can apply two calls in either order, so the second waits for the first.
+    #[test]
+    fn an_answer_that_changes_during_a_report_follows_its_reply() {
+        live(|service, _| {
+            let in_flight = || service.report.borrow().in_flight;
+            assert!(service.to_report(FILM));
+            service.report_fullscreen();
+            assert_eq!(in_flight(), Some(FILM), "one at a time");
+            service.report_ended(Ok(().to_variant()));
+            assert_eq!(in_flight(), Some(NONE), "no turn of the bar needed");
+            service.report_ended(Ok(().to_variant()));
+            assert_eq!(in_flight(), None);
+            assert_eq!(service.report.borrow().accepted, Some(NONE));
+        });
+    }
+
+    /// A report that failed is retried after the delay with the answer of then, even the one
+    /// accepted before it: a call that timed out may have been applied.
+    #[test]
+    fn a_failed_report_is_retried_with_the_answer_of_then() {
+        live(|service, _| {
+            let in_flight = || service.report.borrow().in_flight;
+            service.report_fullscreen();
+            service.report_ended(Ok(().to_variant()));
+            assert!(service.to_report(FILM));
+            service.report_ended(refused());
+            service.report_fullscreen();
+            assert_eq!(in_flight(), Some(FILM), "not before the delay");
+            Service::retry_report(&service.me, service.generation.get());
+            assert_eq!(in_flight(), Some(NONE));
+            service.report_ended(Ok(().to_variant()));
+            assert_eq!(service.report.borrow().accepted, Some(NONE));
+            assert_eq!(service.report.borrow().failed, None);
+        });
+    }
+
+    /// A daemon that keeps refusing is asked `REPORT_TRIES` times and never by waking the bar;
+    /// another answer is sent still, and once it is accepted so is the first again.
+    #[test]
+    fn a_report_refused_again_and_again_waits_for_a_change() {
+        live(|service, wakes| {
+            let in_flight = || service.report.borrow().in_flight;
+            let mut sent = 0;
+            service.report_fullscreen();
+            while in_flight().is_some() && sent < REPORT_TRIES * 2 {
+                sent += 1;
+                service.report_ended(refused());
+                Service::retry_report(&service.me, service.generation.get());
+            }
+            assert_eq!(sent, REPORT_TRIES);
+            service.report_fullscreen();
+            assert_eq!(in_flight(), None, "no turn of the bar sends it");
+            assert_eq!(wakes.get(), 0, "a wake is a turn, which reports again");
+            assert!(service.to_report(FILM), "a change");
+            service.report_ended(Ok(().to_variant()));
+            assert_eq!(in_flight(), Some(NONE), "and back");
+        });
+    }
+
+    /// A daemon that returns is told afresh, and the replies and retries of the one before it
+    /// change nothing.
+    #[test]
+    fn a_daemon_that_returns_is_told_afresh() {
+        live(|service, _| {
+            let before = service.generation.get();
+            assert!(service.to_report(FILM));
+            service.report_ended(refused());
+            service.vanished();
+            service.state.set(State::Live);
+            assert!(service.to_report(FILM), "the slot is free");
+            assert!(Service::same_owner(&service.me, before).is_none());
+            Service::retry_report(&service.me, before);
+            assert_eq!(service.report.borrow().in_flight, Some(FILM));
+            assert_eq!(service.report.borrow().failed, None);
+            let now = service.generation.get();
+            assert!(Service::same_owner(&service.me, now).is_some());
+        });
     }
 
     #[test]
