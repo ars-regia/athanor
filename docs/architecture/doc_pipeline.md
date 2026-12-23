@@ -74,7 +74,7 @@
   records restored caches on the release path as debt, since `call-dag-compile.yml` restores
   none and `verify.py workflows` checks the release path for them (section 15).
   Also amended 2026-12-23 (#1602; proposed, to be approved by the maintainer with the pull
-  request that records it): with cosmic-comp out of the image, `bots.yml` bumps it no more,
+  request that records it): with the former compositor out of the image, `bots.yml` bumps it no more,
   `maintenance.yml` loses the patch rebase drill and the two-output layout, which
   `shell-surfaces.yml` runs, section 3.5 loses their three workflows, and the shell rig
   no longer loads the builder image.
