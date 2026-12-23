@@ -39,11 +39,12 @@ impl WindowState {
     }
 
     /// Decodes the `state` bitfield of `athanor_toplevel_state_v1`. Bits this crate does not
-    /// know are ignored; version 1 carries neither `maximized` nor `fullscreen`.
+    /// know are ignored; no version carries `maximized`, and version 1 no `fullscreen`.
     pub(crate) fn from_athanor(flags: u32) -> Self {
         Self {
             activated: flags & 1 != 0,
             minimized: flags & 2 != 0,
+            fullscreen: flags & 4 != 0,
             ..Self::default()
         }
     }
@@ -345,6 +346,11 @@ mod tests {
                 ..WindowState::default()
             }
         );
+        let fullscreen = WindowState {
+            fullscreen: true,
+            ..WindowState::default()
+        };
+        assert_eq!(WindowState::from_athanor(4), fullscreen);
         assert_eq!(WindowState::from_athanor(8), WindowState::default());
     }
 

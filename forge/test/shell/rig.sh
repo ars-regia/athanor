@@ -41,7 +41,7 @@
 #   rig.sh bar-e2e          athanor-bar in a scene: READY, live layout, mandatory keys, running windows, the favourites import and pinning, the power menu against a fake logind, memory
 #   rig.sh bar-modules-e2e  athanor-bar's network, Bluetooth, audio and battery modules against dbusmock, PipeWire and an MPRIS player; memory with every module loaded
 #   rig.sh dock-e2e         athanor-dock in a scene: READY, openers, running windows, pinning, the favourites followed live, the knob and presets live, memory
-#   rig.sh notifications-e2e  athanor-bar against a fake of athanor-shelld's private interface: popups, list, actions, do not disturb, hostile input, restart, memory
+#   rig.sh notifications-e2e  athanor-bar against a fake of athanor-shelld's private interface: popups, list, actions, do not disturb, the fullscreen report, hostile input, restart, memory; RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the bar as its unit (run build-compositor first)
 #   rig.sh shield-e2e       athanor-bar's trust shield against trust_state.py's files and a fake os.athanor.Update1: seal, sheet, Restart to update, Go back, refusals, hostile strings
 #   rig.sh tray-e2e         athanor-bar as the tray host of athanor-shelld (run build-shelld first): items, dbusmenu menu, activation, the refused List, the watcher's restart, memory;
 #                           RIG_COMPOSITOR=athanor runs it under athanor-sulphur, the bar as its unit (run build-compositor first)
@@ -1477,6 +1477,11 @@ dock-e2e)
                  && exec python3 /repo/forge/test/shell/bar_session.py --client /out/bin/athanor-dock --window --pinnable ${session_unit[*]}"
     ;;
 notifications-e2e)
+    unit=""
+    if [ "${RIG_COMPOSITOR:-}" = athanor ]; then
+        require athanor-sulphur build-compositor
+        unit=--unit
+    fi
     stage_greeter_icons
     seed_bar "$out/seed-notifications-e2e" float top visible light
     rm -f "$out/notifications-e2e-notifications.log"
@@ -1486,7 +1491,7 @@ notifications-e2e)
         RIG_HOLD="python3 /repo/forge/test/shell/notifications_e2e.py" \
         dbus-run-session -- /repo/forge/test/shell/scene.sh 1280 800 1.0 notifications-e2e -- \
         bash -c "busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true \
-                 && exec python3 /repo/forge/test/shell/bar_session.py --notifications --respawn"
+                 && exec python3 /repo/forge/test/shell/bar_session.py $unit --notifications --respawn"
     ;;
 shield-e2e)
     stage_greeter_icons

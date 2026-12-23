@@ -26,8 +26,8 @@ tests and `forge/test/shell/rig.sh compositor-e2e`.
 ## Athanor's own descriptions
 
 `athanor-toplevel-state-v1.xml` is Athanor's own protocol (doc_own_stack.md OS5, decision 19):
-the state of each window the foreign toplevel list names, read through
-`athanor_toplevel_manager_v1`, and the shell's actions on it, through
+the state of each window the foreign toplevel list names, from its version 2 the fullscreen
+state, read through `athanor_toplevel_manager_v1`, and the shell's actions on it, through
 `athanor_toplevel_actions_v1`, two globals served by athanor-sulphur. It is MIT, 2026 Athanor Forge, and it is not in `SHA256SUMS`,
 which pins the vendored files only. A published version does not change: a change is a new
 interface version.

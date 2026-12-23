@@ -34,7 +34,7 @@
     version it knows.
   </description>
 
-  <interface name="athanor_toplevel_manager_v1" version="1">
+  <interface name="athanor_toplevel_manager_v1" version="2">
     <description summary="the state of windows">
       Makes the state object of a window. It acts on nothing: the actions are
       athanor_toplevel_actions_v1's.
@@ -109,7 +109,7 @@
     </request>
   </interface>
 
-  <interface name="athanor_toplevel_state_v1" version="1">
+  <interface name="athanor_toplevel_state_v1" version="2">
     <description summary="the state of one window">
       Events describe the window's state and outputs. They are applied together at done.
     </description>
@@ -122,6 +122,8 @@
       <entry name="activated" value="1"
         summary="the window is the active one; while a layer surface or the lock holds the keyboard it keeps this state"/>
       <entry name="minimized" value="2" summary="the window is minimised"/>
+      <entry name="fullscreen" value="4" since="2"
+        summary="the window is fullscreen; an object of version 1 is never sent it"/>
     </enum>
 
     <event name="state">
