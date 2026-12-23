@@ -40,14 +40,16 @@ that pulls the image.
 2. **The ML-DSA verifier is the planned `ml-dsa` crate of RustCrypto,** which has never been
    independently audited, on the two conditions `doc_update_trust.md` sets in section 4: NIST's
    vectors and OpenSSL's signatures in the tests, and the P-384 signature always required.
-3. **Online keys are ECDSA P-384** (K9): the download gate was measured to accept them.
+3. **Online keys are ECDSA P-384** (K9). skopeo 1.25.1 accepts them on the `dir:` transport; the
+   download gate of an installed machine is measured before the ceremony.
 4. **Online keys move to ML-DSA in two releases, under the same root.** The first ships
    container tools and an `athanor-update` that verify ML-DSA; only the next is signed with such
    a key, since one ML-DSA key makes today's tools refuse every image (K9). No release is named,
    because containers/image has no date.
 5. **Key 2 is retired unused, and its private half is destroyed once 0.11 is promoted and booted.**
-   Until then it stays on the two offline drives, the only key that installed machines trust and that
-   can be restored if key 1 is lost or leaks before 0.11 is signed. Task B1a of the row 7 plan writes
+   Until then it stays on the two offline drives, if Task A2 of the row 7 plan can write it there: the
+   backup is not made yet, and a key that cannot be written to it is lost. It is the only key that
+   installed machines trust and that can be restored if key 1 is lost or leaks before 0.11 is signed. Task B1a of the row 7 plan writes
    that procedure or, if it finds none, has key 2 destroyed at the ceremony. The cost is a trusted
    P-256 private key kept offline for that time. This amends
    ADR-0128: "key 2" in its items 1, 2 and 7 reads as the first online key the root certifies,

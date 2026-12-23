@@ -26,7 +26,8 @@ where a drive is kept; the places are written only in the sealed instructions of
   *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* 1.0 is signed with the first online
   key, ECDSA P-384, in place of key 2, and the first drill runs after the ceremony and before that key signs 1.0. In this
   runbook "image key 2" and "key 2" read as the online key in force, except in the row of image key 2 in KR5: it holds for that key
-  as long as its private half is on the drives ([secrets.md](secrets.md) section 4.1).
+  as long as its private half is on the drives ([secrets.md](secrets.md) section 4.1), and compares with the fingerprint in the
+  KC7 inventory, since `system/keys/athanor-image-2.pub` leaves in 0.11.
 - It comes in addition to the quarterly check of KC7 and does not replace it.
 
 ## KR2. What the drill proves
