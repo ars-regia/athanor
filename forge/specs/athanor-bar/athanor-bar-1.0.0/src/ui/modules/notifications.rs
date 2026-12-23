@@ -41,8 +41,8 @@ const TIMEOUT_MS: i32 = 5000;
 /// A `List` that failed for another reason than a refusal (a slow daemon at session start)
 /// is asked once more after this.
 const LIST_RETRY: Duration = Duration::from_secs(2);
-/// A `ReportFullscreen` that failed is sent again after this, at most `REPORT_TRIES` times in all
-/// for one answer.
+/// A `ReportFullscreen` that failed is sent again after this, and one answer is sent at most
+/// `REPORT_TRIES` times in a row.
 const REPORT_RETRY: Duration = Duration::from_secs(2);
 const REPORT_TRIES: u32 = 5;
 const TICK: Duration = Duration::from_millis(250);

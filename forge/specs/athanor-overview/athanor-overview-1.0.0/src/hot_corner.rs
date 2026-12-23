@@ -1,7 +1,8 @@
 //! The hot corner's rule (doc_overview.md OV14): a 1×1 surface in the top corner on the start
 //! side, the top-left one or the top-right one under right-to-left text, whose input region is
 //! empty while the setting is off, while the output's active workspace holds a fullscreen
-//! window, and while the overview is shown. The surface is never destroyed for it (OV4).
+//! window that is not minimised, and while the overview is shown. The surface is never destroyed
+//! for it (OV4).
 
 use crate::model::Strip;
 
@@ -23,8 +24,8 @@ pub fn corner(rtl: bool) -> Corner {
     }
 }
 
-/// Whether the corner's input region covers its pixel: the setting `enabled`, no fullscreen
-/// window on the output's active workspace, and the overview hidden.
+/// Whether the corner's input region covers its pixel: the setting `enabled`, the overview
+/// hidden, and `fullscreen` false, which is the answer of [`fullscreen`].
 pub fn takes_input(enabled: bool, fullscreen: bool, shown: bool) -> bool {
     enabled && !fullscreen && !shown
 }
