@@ -278,4 +278,4 @@ confirmed by the status of ADR-Y.
 | ADR-0157 | 0157 | [athanor-bots is no longer a bypass actor of product-review: every bot merge waits for the maintainer's review](0157-bots-lose-the-review-bypass.md) | accepted | process, security, build |
 | ADR-0158 | 0158 | [The session's agents leave the bar: the trusted prompt hosts the Wi-Fi secret agent and athanor-sessiond the Bluetooth agent, both in 1.0](0158-session-agents-leave-the-bar.md) | accepted | shell, security, network, release |
 | ADR-0159 | 0159 | [Sulphur persists the applied output configuration by monitor identity; Settings keeps the 15-second revert](0159-sulphur-persists-the-output-configuration.md) | accepted | compositor, settings, display |
-| ADR-0160 | 0160 | [No ECDSA P-256 in the image trust of 1.0: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused](0160-no-p256-in-the-image-trust.md) | accepted | security, update, release |
+| ADR-0160 | 0160 | [No new ECDSA P-256 key in the image trust: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused](0160-no-p256-in-the-image-trust.md) | accepted | security, update, release |

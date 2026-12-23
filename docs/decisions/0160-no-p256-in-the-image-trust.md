@@ -1,13 +1,13 @@
 ---
 id: ADR-0160
-title: "No ECDSA P-256 in the image trust of 1.0: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused"
+title: "No new ECDSA P-256 key in the image trust: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused"
 date: 2026-12-23
 status: accepted
 issues: [2199, 1658, 1659]
 areas: [security, update, release]
 ---
 
-# 0160. No ECDSA P-256 in the image trust of 1.0: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused
+# 0160. No new ECDSA P-256 key in the image trust: a P-384 and ML-DSA-87 root, P-384 online keys, key 2 retired unused
 
 *(Proposed, to be approved by the maintainer with the pull request that records it.)* The maintainer
 asked for this proposal on 2026-12-23, in conversation. Approving this record approves the decisions
@@ -36,22 +36,38 @@ that pulls the image.
 ## Decision
 
 1. **The root is two keys, ECDSA P-384 and ML-DSA-87, and a statement needs both signatures.**
-   `doc_update_trust.md` K8 states the rule and the verifier.
-2. **Online keys are ECDSA P-384** (K9): the download gate was measured to accept them, and it is
-   the interim type that Chrome's programme recommends. They move to ML-DSA at a renewal, under the
-   same root, once containers/image verifies it.
-3. **Key 2 is retired unused.** This amends ADR-0128: "key 2" in its items 1, 2 and 7 reads as the
-   first online key the root certifies. The order of its releases stands.
-4. **0.11 ships the P-384 and ML-DSA verifier with the anchor,** which widens the scope item 4 of
+   `doc_update_trust.md` K8 states the rule, the encodings and where the pair is pinned.
+2. **The ML-DSA verifier is the planned `ml-dsa` crate of RustCrypto,** which has never been
+   independently audited, on the two conditions `doc_update_trust.md` sets in section 4: NIST's
+   vectors and OpenSSL's signatures in the tests, and the P-384 signature always required.
+3. **Online keys are ECDSA P-384** (K9): the download gate was measured to accept them.
+4. **Online keys move to ML-DSA in two releases, under the same root.** The first ships
+   container tools and an `athanor-update` that verify ML-DSA; only the next is signed with such
+   a key, since one ML-DSA key makes today's tools refuse every image (K9). No release is named,
+   because containers/image has no date.
+5. **Key 2 is retired unused, and its private half is destroyed at the ceremony.** This amends
+   ADR-0128: "key 2" in its items 1, 2 and 7 reads as the first online key the root certifies,
+   and so it does in the context of ADR-0155. The order of its releases stands.
+6. **0.11 ships the P-384 and ML-DSA verifier with the anchor,** which widens the scope item 4 of
    ADR-0128 gave it. A 0.10 machine reads P-256 alone.
-5. **0.11 is cut as soon as its content is ready.** It is the last anchor delivered under a P-256
+7. **0.11 is a mandatory stop.** A machine that skipped it cannot verify 1.0, and goes through the
+   promoted 0.11 image, which the registry never deletes (`secrets.md` section 4.1).
+8. **0.11 is cut as soon as its content is ready.** It is the last anchor delivered under a P-256
    signature, so its value falls with time. It does not precede the LUKS2 backup, which stays before
    any ceremony (ADR-0128 item 8).
-6. **P-256 left in place, and why.** Key 1 signs until 1.0, since installed machines trust nothing
-   else. The keyless signature is a build record that no machine trusts (ADR-0096).
+9. **P-256 left in place, and why.**
+   - Key 1 signs up to 0.11, and 1.0 still trusts it: ADR-0128 item 5 retires it at the first
+     release after 1.0. **The residual risk is that a forged signature of key 1 passes the gate of
+     a 1.0 machine** until that release, which therefore follows 1.0 as soon as it can.
+   - Fedora's key for `base-atomic` is P-256 (ADR-0152 item 2) and is Fedora's to change. The
+     build trusts it; machines do not.
+   - The keyless signature is a build record that no machine trusts (ADR-0096).
 
 ## Alternatives rejected
 
+- **Drop key 1 from the policy of 1.0.** It would close the residual risk one release earlier. It
+  would also leave `recover-key` as the only way out if the hierarchy, in its first release,
+  refused every image. The order of ADR-0128 is kept.
 - **Rotate to P-384 at once, with key 1's trust and no hierarchy.** It needs a ceremony before the
   backup exists, and a second rotation when the hierarchy arrives.
 - **Wait for ML-DSA in the container tools.** P-256 would sign 1.0.
@@ -63,9 +79,13 @@ that pulls the image.
 
 ## Consequences
 
-- `doc_update_trust.md` UT2, UT5, K2, K8, K9 and items 27 to 30, `release-1.0.md` row 7 and section
-  4.2, and `secrets.md` section 4.1 carry the change.
-- The backup and the sealed letter of ADR-0084 hold two root private keys in place of one.
+- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 27 to 32, `release-1.0.md`
+  row 7 and sections 4.1 and 4.2, `secrets.md`, `key-restore-drill.md`, `doc_pipeline.md` PB4b and
+  PB5b and the plan of row 7 carry the change.
+- The backup and the sealed letter of ADR-0084 hold two root private keys in place of one, and
+  losing either ends what the root can certify (K7).
+- `RECOVERY.md` ships in the image and describes the code it ships with: it changes with that code,
+  in 0.11, for the root pair and for the machines that skipped the release.
 - The code, the ceremony and the signing change are separate, each a stop-and-ask.
 - The Secure Boot chain is outside this record. The shim's ML-DSA support is in a release candidate
   (17.0-rc1).

@@ -22,7 +22,7 @@ Workflow references are `file:line` under `.github/workflows/` at `e238b833` (`o
 | --- | --- | --- | --- | --- | --- |
 | SEC1 | `SECUREBOOT_SIGNING_KEY` | environment `signing-kernel` | X.509 private key, RSA 4096, PEM, unencrypted | `athanor-forge-orchestrator.yml` `nvidia-kmod-sign` (:190, environment :203), the sign-kernel job of D43, through `forge/specs/azoth/signer/run.sh sign`: written to a 0600 file for the one command, mounted read-only into the signer image run by digest without network, `sign-kernel.sh vmlinuz` signs the kernel's vmlinuz (`azoth-boot`). No image build sees it; 1.0 has no UKI (A2-8) | `forge/specs/azoth/keys/secureboot/athanor-secureboot.pem` and `.der` (the form `mokutil --import` takes) |
 | SEC2 | `MODULE_SIGNING_KEY` | environment `signing-kernel` | X.509 private key, RSA 4096, PEM, unencrypted | `athanor-forge-orchestrator.yml` `nvidia-kmod-sign`, as SEC1, through `forge/specs/azoth/signer/run.sh sign`, as SEC1; `sign-kernel.sh modules` signs the NVIDIA modules | `forge/specs/azoth/keys/modules/athanor-modules.pem`, compiled into Azoth (`kernel-local:42`, `CONFIG_SYSTEM_TRUSTED_KEYS`) |
-| SEC3 | `COSIGN_PRIVATE_KEY` | environment `signing-images` | cosign key pair, ECDSA P-256, private half encrypted with SEC4 | `release.yml` `sign-images` (PB13) through `system/sign-images.sh:34-49`; the key-based image signature of UT2 | `system/keys/athanor-image-1.pub`, rendered into the image policy (UT3) |
+| SEC3 | `COSIGN_PRIVATE_KEY` | environment `signing-images` | cosign key pair, ECDSA P-256, private half encrypted with SEC4 | `release.yml` `sign-images` (PB13) through `system/sign-images.sh:34-49`; the key-based image signature of UT2 | `system/keys/athanor-image-1.pub`, rendered into the image policy (UT3). *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* from the ceremony the secret of `signing-images` is the first online key, ECDSA P-384, whose public half travels in the root's statement (`doc_update_trust.md` K1, K4) |
 | SEC4 | `COSIGN_PASSWORD` | environment `signing-images` | passphrase of SEC3 | as SEC3 (:335) | none |
 | SEC7 | retired 2026-10-09 (replaced by SEC15; the maintainer deletes `KERNEL_BUMP_TOKEN`, then sets `retired` in `personal_tokens` of `actions.json`) | | | | |
 | SEC8 | retired 2026-10-09 (replaced by SEC15; the maintainer deletes `SPECS_UPDATE_TOKEN`, as for SEC7) | | | | |
@@ -37,6 +37,10 @@ Workflow references are `file:line` under `.github/workflows/` at `e238b833` (`o
 
 Keyless signatures (`forge/scripts/sign_attest.sh`, `cosign sign --yes`) use the workflow's
 OIDC identity and need no secret.
+
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* the root of the key hierarchy is two
+private keys, ECDSA P-384 and ML-DSA-87 (`doc_update_trust.md` K8). They are never a GitHub secret and have
+no row above: they exist only on the drives of KC2, and their public halves are in `system/trust-root/`.
 
 ### 1.2 Variables and environments
 
@@ -139,6 +143,28 @@ gh secret set COSIGN_PRIVATE_KEY --env signing-images --repo "$REPO" < "${KEYDIR
 gh secret set COSIGN_PASSWORD --env signing-images --repo "$REPO"   # prompts, nothing echoed
 ```
 
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* `cosign generate-key-pair` makes P-256
+keys, so an online key of the hierarchy is generated with OpenSSL and imported, and its public half is not committed
+to `system/keys/`: the root certifies it. The commands are run with throwaway keys before the ceremony
+(`doc_update_trust.md`, "What precedes the ceremony"); they have not been measured.
+
+```bash
+# preamble of section 1.4 first
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out "${KEYDIR:?}/online.key"
+cosign import-key-pair --key "${KEYDIR:?}/online.key" --output-key-prefix "${KEYDIR:?}/cosign"   # prompts for the password
+```
+
+The root pair is generated in the same ceremony, on the machine and under the rules of KC3, each file encrypted with a
+passphrase typed at the prompt, and never uploaded:
+
+```bash
+# preamble of section 1.4 first
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -aes-256-cbc -out "${KEYDIR:?}/root-p384.key"
+openssl genpkey -algorithm ML-DSA-87 -aes-256-cbc -out "${KEYDIR:?}/root-mldsa87.key"
+openssl pkey -in "${KEYDIR:?}/root-p384.key" -pubout -out system/trust-root/athanor-root-p384.pub
+openssl pkey -in "${KEYDIR:?}/root-mldsa87.key" -pubout -out system/trust-root/athanor-root-mldsa87.pub
+```
+
 Rotation follows UT3: key n+1 ships in the policy of an image signed with key n, and key n
 leaves one release after the first image signed with n+1. There is no revocation: after a
 compromise, recovery is out of band (`forge/specs/athanor-update/RECOVERY.md`,
@@ -164,6 +190,11 @@ the stored tokens cannot be read back from GitHub; the minimum each needs, from 
 The custody model is definitive for the single-maintainer phase (ADR-0084, 2026-10-07): two
 LUKS2 USB drives, a sealed letter, and a separate holder of the passphrase. It is revisited
 when a second maintainer joins. KC1-KC8 apply as written.
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* KC2, KC3, KC5 and KC7 also cover the
+two private keys of the root. KC2: each drive holds both, since losing either ends what the root can certify (K7). KC3 and
+KC7: `openssl pkey -pubout` of each equals its file in `system/trust-root/`, and at the ceremony each signs and verifies a
+test blob. KC5: a drive out of control compromises both halves at once, and the way out is a new pair and
+`athanor-update recover-key` on every machine; the two algorithms protect against a broken algorithm, not a stolen drive.
 Lines marked _(Proposal)_ take effect when a second maintainer joins.
 
 Today: one maintainer holds every key. `signing-kernel` and `signing-images` each have one
@@ -242,7 +273,9 @@ before that environment is deleted, and no installed machine needs the out-of-ba
 *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* in the steps
 below, the first online key that the root certifies, ECDSA P-384, takes the place of key 2 in steps 2
 to 4. Key 2 signs nothing; `signing-images` receives the new key in its place at the ceremony, and
-`system/keys/athanor-image-2.pub` leaves in release 0.11:
+`system/keys/athanor-image-2.pub` leaves in release 0.11. The private half of key 2 is then destroyed on both drives and in
+`signing-images`: images up to 0.10 trust its public half, so a copy kept is a risk that serves nothing. The D43 lint of
+step 2 infers the rotation from the two public files, so the pull request that removes key 2 changes that condition:
 
 1. **Key 2 exists.** It was generated into the KC2 backup with a random password that lives only
    there and in `signing-images`, which holds key 2 as SEC3 and SEC4. Key 1 is archived without
@@ -263,3 +296,11 @@ to 4. Key 2 signs nothing; `signing-images` receives the new key in its place at
 
 A machine that skips the transitional release still trusts key 1 only and refuses the images
 signed with key 2: it is moved with `athanor-update recover-key` (`RECOVERY.md`).
+
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* that last paragraph does not hold
+for the hierarchy. A machine that skips 0.11 trusts keys 1 and 2, knows no root, and its `recover-key` accepts P-256 keys
+alone, so 0.11 is a mandatory stop. Its image is signed with key 1, which such a machine trusts, and is never deleted: the
+registry keeps every promoted image under its tag `promoted-<run_id>` (doc_update_delivery.md UD8). An administrator moves the
+machine to that tag with `bootc switch --enforce-container-sigpolicy`, restarts, and returns to `stable` with the same
+command; 0.11 then verifies the online key. The two commands, with the run id, enter `RECOVERY.md` when 0.11 is promoted, and
+item 32 of `doc_update_trust.md` tests them; they have not been tried.

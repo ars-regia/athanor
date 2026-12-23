@@ -23,6 +23,9 @@ where a drive is kept; the places are written only in the sealed instructions of
 - **The first drill runs before key 2 signs 1.0.** 1.0 is the first release signed under the key hierarchy, with image key 2
   (ADR-0128 decision 5, row 7 of [release-1.0.md](release-1.0.md)), and the LUKS2 backup has not been restored since it was
   made (ADR-0128 decision 8). Signing 1.0 on a backup that has never been restored is not accepted.
+  *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* 1.0 is signed with the first online
+  key, ECDSA P-384, in place of key 2, and the first drill runs after the ceremony and before that key signs 1.0. In this
+  runbook "image key 2" and "key 2" read as the online key in force.
 - It comes in addition to the quarterly check of KC7 and does not replace it.
 
 ## KR2. What the drill proves
@@ -74,6 +77,8 @@ those of KC3 and KC7.
 | SEC2, module signing key | `openssl pkey -pubout` on the private key | `openssl x509 -pubkey -noout` on `forge/specs/azoth/keys/modules/athanor-modules.pem` |
 | SEC3, image key 2 (cosign) | `cosign public-key --key <key file>`, with its password in `COSIGN_PASSWORD` | `system/keys/athanor-image-2.pub` |
 | Image key 1 (archived, no password) | none can be derived | the SHA-256 of the file against the inventory; and `system/keys/athanor-image-1.pub` is still committed, until key 1 leaves ([secrets.md](secrets.md) section 4.1, step 4) |
+| Root of the key hierarchy, two keys (*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* `doc_update_trust.md` K8) | `openssl pkey -pubout` on each private key | `system/trust-root/athanor-root-p384.pub` and `system/trust-root/athanor-root-mldsa87.pub` |
+| Online key in force, in place of image key 2 (same amendment) | as SEC3 | the public key in its statement, whose two root signatures verify |
 
 The cosign key is in the encrypted sigstore format, which `openssl` cannot read. Every comparison is exact: a difference in one
 byte is a failure. Only the result is recorded, never a key or a derived value copied by hand.
@@ -81,7 +86,8 @@ byte is a failure. Only the result is recorded, never a key or a derived value c
 ## KR6. The restored key signs
 
 With the restored cosign key and its password, sign a test blob made for the drill and verify the signature with
-`system/keys/athanor-image-2.pub`, as KC3 does at the ceremony. The test blob and its signature are deleted with the scratch
+`system/keys/athanor-image-2.pub`, as KC3 does at the ceremony. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* with the
+online key, verify with the public key of its statement; each root key also signs and verifies a test blob with `openssl pkeyutl`. The test blob and its signature are deleted with the scratch
 directory. Nothing is uploaded and no workflow runs: the drill never calls `gh secret set`, and it never touches the
 environments of [secrets.md](secrets.md) section 1.2.
 
