@@ -248,7 +248,7 @@ The maintenance owner of each component below is the maintainer ([ADR-0097](../d
 - **The surface.** A second pinned layer surface on each output: `overlay` layer, anchored to the top corner on the start side (top-left, or top-right under right-to-left text), 1×1. It takes no keyboard. Entering it with the pointer calls `Show()`.
 - **Its input region is empty:**
   - while the setting is off;
-  - while the active workspace of that output holds a fullscreen window, read from `Window.state` and `Window.workspaces`;
+  - while the active workspace of that output holds a fullscreen window that is not minimised, read from `Window.state` and `Window.workspaces` (*amended on 2026-12-23, proposed, to be approved by the maintainer with the pull request that records it, #1941:* a minimised window keeps its fullscreen state and covers nothing, so it does not count);
   - while the overview is shown.
   - A drag never triggers it, because Wayland does not move pointer focus during a button grab.
 - **The setting.** It is the GNOME key `org.gnome.desktop.interface enable-hot-corners` (maintainer decision of 2026-10-08, ADR-0099), whose vendor default in Athanor is `false` (GNOME's own is true); the default is set by an override shipped with the image's system configuration, not by this program. The overview reads the key and ships no schema of its own. The Settings app shows it on its Desktop page (`doc_settings.md` SE14). Turning it off empties the input region and never destroys the surface (OV4).
