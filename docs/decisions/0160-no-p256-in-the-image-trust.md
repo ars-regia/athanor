@@ -91,7 +91,7 @@ that pulls the image.
 - The backup of ADR-0084 holds two root private keys and their passphrases in place of one, and
   losing either ends what the root can certify (K7).
 - `RECOVERY.md` ships in the image and describes the code it ships with: it changes with that code,
-  in 0.11, for the root pair and for the machines that skipped the release.
+  in 0.11, where its example no longer names key 2, for the root pair and for the machines that skipped the release.
 - This record decides the algorithms and the rules of trust, not how the pipeline applies them. That
   takes a further revision (Task B1a of the row 7 plan), before the ceremony and before 0.11.
 - The code, the ceremony and the signing change are separate, each a stop-and-ask.
