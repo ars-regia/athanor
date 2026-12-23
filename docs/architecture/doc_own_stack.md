@@ -1452,14 +1452,16 @@ compositor and that the own compositor did not yet offer:
     *Amended on 2026-12-22 (proposed, to be approved by the maintainer with the pull request that
     records it; maintainer decision, 2026-12-22, #1941):* `athanor_toplevel_state_v1` and
     `athanor_toplevel_manager_v1` have a version 2, which adds one state, `fullscreen`, and nothing
-    else: no window's place and no action. What the paragraph above declines stays declined, and
+    else. This takes the version 2 of the state interface that the paragraph above declines, for this
+    one boolean: a window's place and new actions on windows stay declined, and
     `athanor_toplevel_actions_v1` stays at version 1. The compositor sends the state when a window
     enters or leaves fullscreen, and first of all for a window already fullscreen; an object of
-    version 1 is never sent it. Who may bind the manager does not change, and since a grant goes by
-    global, every client that holds it, the bar, the dock, the launcher, the control center, the
-    switcher and the overview, can now read whether each window is fullscreen. The bar needs it for
-    the fullscreen trigger of do not disturb (`doc_notification_center.md` NC6), and the overview for
-    its hot corner (`doc_overview.md` OV14).
+    version 1 is never sent it. Who may bind the manager does not change. The reason that paragraph
+    gives still applies: a grant goes by global, so every client that holds the manager can now read
+    whether each window is fullscreen. The bar needs it for the fullscreen trigger of do not disturb
+    (`doc_notification_center.md` NC6), and the overview for its hot corner (`doc_overview.md` OV14).
+    The dock, the launcher, the control center and the switcher do not need it, and that they can
+    read this one boolean is accepted.
 
 33. **The second wave of protocols: cosmic-comp's set, and past it** (OS3, OS4, OS17; taken by
     the maintainer on 2026-11-11, with the pull request that records it). On 2026-11-11 the
