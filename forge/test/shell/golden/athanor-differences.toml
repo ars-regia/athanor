@@ -4,11 +4,13 @@
 # report fails on a difference without an entry and on an entry without a difference. An entry
 # may bound its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
 # `pixels`, the most differing pixels they hold (golden_report.py); the entries of #1994 and #2128
-# to #2131 must. The bounds of #1994 are the bounding box of the sheet's mask in the golden report
+# to #2131, #136, #737, #744 and #918 must. The bounds of #1994 are the bounding box of the sheet's mask in the golden report
 # of 2026-12-19 (#2133) and that of its arrow's tip in the one of 2026-12-23 (#1602), 2 px wider on
 # each side, and a tenth more pixels than both held. Those of #2129 to #2131 were measured on
 # 2026-12-22 on the branch of pull request #2137, from two runs with equal results for #2130, one
-# rectangle per separate place, with the same margins. Causes seen on the images:
+# rectangle per separate place, with the same margins. Those of #737, #744 and #918 were measured on the golden report of
+# 2026-12-23 (#1602), with the same margins: the window's frame and its corners, or the pointer.
+# Causes seen on the images:
 #
 #   #737: cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)
 #   #918: at scale 1.5 both compositors place a window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)
@@ -23,301 +25,421 @@
 case = "chooser-light-1.0-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[424, 95, 432, 4], [424, 398, 432, 10], [424, 95, 5, 307], [851, 95, 5, 307], [427, 97, 14, 14], [427, 386, 14, 14], [839, 97, 14, 14], [839, 386, 14, 14]]
+pixels = 3307
 
 [[difference]]
 case = "chooser-light-1.0-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[329, 95, 622, 4], [329, 398, 622, 10], [329, 95, 5, 307], [946, 95, 5, 307], [332, 97, 14, 14], [332, 386, 14, 14], [934, 97, 14, 14], [934, 386, 14, 14]]
+pixels = 4561
 
 [[difference]]
 case = "chooser-light-1.0-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[424, 95, 432, 4], [424, 398, 432, 10], [424, 95, 5, 307], [851, 95, 5, 307], [427, 97, 14, 14], [427, 386, 14, 14], [839, 97, 14, 14], [839, 386, 14, 14]]
+pixels = 3307
 
 [[difference]]
 case = "chooser-light-1.5-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[316, 93, 646, 10], [316, 548, 646, 14], [316, 99, 6, 453], [957, 99, 5, 453], [320, 101, 15, 19], [320, 524, 23, 26], [945, 101, 14, 16], [935, 526, 24, 24]]
+pixels = 9459
 
 [[difference]]
 case = "chooser-light-1.5-en"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[316, 93, 646, 10], [316, 548, 646, 14], [316, 99, 6, 453], [957, 99, 5, 453], [320, 101, 15, 19], [320, 524, 23, 26], [945, 101, 14, 16], [935, 526, 24, 24]]
+pixels = 9459
 
 [[difference]]
 case = "chooser-light-1.5-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[174, 93, 931, 10], [174, 548, 931, 14], [174, 99, 10, 453], [1093, 99, 12, 453], [182, 101, 11, 13], [182, 530, 18, 20], [1088, 101, 7, 10], [1078, 532, 17, 18]]
+pixels = 14620
 
 [[difference]]
 case = "chooser-light-1.5-de"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[174, 93, 931, 10], [174, 548, 931, 14], [174, 99, 10, 453], [1093, 99, 12, 453], [182, 101, 11, 13], [182, 530, 18, 20], [1088, 101, 7, 10], [1078, 532, 17, 18]]
+pixels = 14620
 
 [[difference]]
 case = "chooser-light-1.5-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[316, 93, 646, 10], [316, 548, 646, 14], [316, 99, 6, 453], [957, 99, 5, 453], [320, 101, 15, 19], [320, 524, 23, 26], [945, 101, 14, 16], [935, 526, 24, 24]]
+pixels = 9459
 
 [[difference]]
 case = "chooser-light-1.5-rtl"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[316, 93, 646, 10], [316, 548, 646, 14], [316, 99, 6, 453], [957, 99, 5, 453], [320, 101, 15, 19], [320, 524, 23, 26], [945, 101, 14, 16], [935, 526, 24, 24]]
+pixels = 9459
 
 [[difference]]
 case = "chooser-dark-1.0-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[420, 95, 440, 8], [420, 394, 440, 18], [420, 99, 13, 299], [847, 99, 13, 299], [431, 101, 7, 7], [431, 389, 7, 7], [842, 101, 7, 7], [842, 389, 7, 7]]
+pixels = 9058
 
 [[difference]]
 case = "chooser-dark-1.0-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[325, 95, 630, 8], [325, 394, 630, 18], [325, 99, 13, 299], [942, 99, 13, 299], [336, 101, 7, 7], [336, 389, 7, 7], [937, 101, 7, 7], [937, 389, 7, 7]]
+pixels = 11566
 
 [[difference]]
 case = "chooser-dark-1.0-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[420, 95, 440, 8], [420, 394, 440, 18], [420, 99, 13, 299], [847, 99, 13, 299], [431, 101, 7, 7], [431, 389, 7, 7], [842, 101, 7, 7], [842, 389, 7, 7]]
+pixels = 9058
 
 [[difference]]
 case = "chooser-dark-1.5-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[311, 93, 656, 10], [311, 540, 656, 27], [311, 99, 16, 445], [950, 99, 17, 445], [325, 101, 10, 9], [325, 532, 10, 10], [943, 101, 9, 10], [942, 532, 10, 10]]
+pixels = 21065
 
 [[difference]]
 case = "chooser-dark-1.5-en"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[311, 93, 656, 10], [311, 540, 656, 27], [311, 99, 16, 445], [950, 99, 17, 445], [325, 101, 10, 9], [325, 532, 10, 10], [943, 101, 9, 10], [942, 532, 10, 10]]
+pixels = 21065
 
 [[difference]]
 case = "chooser-dark-1.5-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[169, 93, 941, 10], [169, 540, 941, 27], [169, 99, 16, 445], [1093, 99, 17, 445], [183, 101, 10, 9], [183, 532, 10, 10], [1086, 101, 9, 10], [1085, 532, 10, 10]]
+pixels = 27795
 
 [[difference]]
 case = "chooser-dark-1.5-de"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[169, 93, 941, 10], [169, 540, 941, 27], [169, 99, 16, 445], [1093, 99, 17, 445], [183, 101, 10, 9], [183, 532, 10, 10], [1086, 101, 9, 10], [1085, 532, 10, 10]]
+pixels = 27795
 
 [[difference]]
 case = "chooser-dark-1.5-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[311, 93, 656, 10], [311, 540, 656, 27], [311, 99, 16, 445], [950, 99, 17, 445], [325, 101, 10, 9], [325, 532, 10, 10], [943, 101, 9, 10], [942, 532, 10, 10]]
+pixels = 21065
 
 [[difference]]
 case = "chooser-dark-1.5-rtl"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[311, 93, 656, 10], [311, 540, 656, 27], [311, 99, 16, 445], [950, 99, 17, 445], [325, 101, 10, 9], [325, 532, 10, 10], [943, 101, 9, 10], [942, 532, 10, 10]]
+pixels = 21065
 
 [[difference]]
 case = "bar-light-1.0-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[475, 90, 330, 4], [475, 296, 330, 4], [475, 90, 4, 210], [801, 90, 4, 210], [477, 92, 16, 16], [477, 284, 14, 14], [787, 92, 16, 16], [789, 284, 14, 14]]
+pixels = 132
 
 [[difference]]
 case = "bar-light-1.0-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[475, 90, 330, 4], [475, 296, 330, 4], [475, 90, 4, 210], [801, 90, 4, 210], [477, 92, 16, 16], [477, 284, 14, 14], [787, 92, 16, 16], [789, 284, 14, 14]]
+pixels = 132
 
 [[difference]]
 case = "bar-light-1.0-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[475, 90, 330, 4], [475, 296, 330, 4], [475, 90, 4, 210], [801, 90, 4, 210], [477, 92, 16, 16], [477, 284, 14, 14], [787, 92, 16, 16], [789, 284, 14, 14]]
+pixels = 132
 
 [[difference]]
 case = "bar-light-1.5-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[393, 87, 493, 10], [393, 389, 493, 11], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 384, 6, 7], [871, 95, 6, 7], [866, 380, 11, 11]]
+pixels = 1907
 
 [[difference]]
 case = "bar-light-1.5-en"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[393, 87, 493, 10], [393, 389, 493, 11], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 384, 6, 7], [871, 95, 6, 7], [866, 380, 11, 11]]
+pixels = 1907
 
 [[difference]]
 case = "bar-light-1.5-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[393, 87, 493, 10], [393, 389, 493, 11], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 384, 6, 7], [871, 95, 6, 7], [866, 380, 11, 11]]
+pixels = 1907
 
 [[difference]]
 case = "bar-light-1.5-de"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[393, 87, 493, 10], [393, 389, 493, 11], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 384, 6, 7], [871, 95, 6, 7], [866, 380, 11, 11]]
+pixels = 1907
 
 [[difference]]
 case = "bar-light-1.5-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[393, 87, 493, 10], [393, 389, 493, 11], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 384, 6, 7], [871, 95, 6, 7], [866, 380, 11, 11]]
+pixels = 1907
 
 [[difference]]
 case = "bar-light-1.5-rtl"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[393, 87, 493, 10], [393, 389, 493, 11], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 384, 6, 7], [871, 95, 6, 7], [866, 380, 11, 11]]
+pixels = 1907
 
 [[difference]]
 case = "bar-dark-1.0-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[475, 90, 330, 8], [475, 292, 330, 8], [475, 94, 8, 202], [797, 94, 8, 202], [481, 96, 7, 7], [481, 287, 7, 7], [792, 96, 7, 7], [792, 287, 7, 7]]
+pixels = 1259
 
 [[difference]]
 case = "bar-dark-1.0-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[475, 90, 330, 8], [475, 292, 330, 8], [475, 94, 8, 202], [797, 94, 8, 202], [481, 96, 7, 7], [481, 287, 7, 7], [792, 96, 7, 7], [792, 287, 7, 7]]
+pixels = 1259
 
 [[difference]]
 case = "bar-dark-1.0-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[475, 90, 330, 8], [475, 292, 330, 8], [475, 94, 8, 202], [797, 94, 8, 202], [481, 96, 7, 7], [481, 287, 7, 7], [792, 96, 7, 7], [792, 287, 7, 7]]
+pixels = 1259
 
 [[difference]]
 case = "bar-dark-1.5-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[393, 87, 493, 10], [393, 389, 493, 27], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 381, 9, 10], [868, 95, 9, 9], [867, 380, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "bar-dark-1.5-en"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[393, 87, 493, 10], [393, 389, 493, 27], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 381, 9, 10], [868, 95, 9, 9], [867, 380, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "bar-dark-1.5-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[393, 87, 493, 10], [393, 389, 493, 27], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 381, 9, 10], [868, 95, 9, 9], [867, 380, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "bar-dark-1.5-de"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[393, 87, 493, 10], [393, 389, 493, 27], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 381, 9, 10], [868, 95, 9, 9], [867, 380, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "bar-dark-1.5-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[393, 87, 493, 10], [393, 389, 493, 27], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 381, 9, 10], [868, 95, 9, 9], [867, 380, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "bar-dark-1.5-rtl"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[393, 87, 493, 10], [393, 389, 493, 27], [393, 93, 10, 300], [875, 93, 11, 300], [401, 95, 9, 9], [401, 381, 9, 10], [868, 95, 9, 9], [867, 380, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "dock-light-1.0-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[511, 95, 330, 4], [511, 301, 330, 4], [511, 95, 4, 210], [837, 95, 4, 210], [513, 97, 16, 16], [513, 289, 14, 14], [823, 97, 16, 16], [825, 289, 14, 14]]
+pixels = 132
 
 [[difference]]
 case = "dock-light-1.0-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[511, 95, 330, 4], [511, 301, 330, 4], [511, 95, 4, 210], [837, 95, 4, 210], [513, 97, 16, 16], [513, 289, 14, 14], [823, 97, 16, 16], [825, 289, 14, 14]]
+pixels = 132
 
 [[difference]]
 case = "dock-light-1.0-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[439, 95, 330, 4], [439, 301, 330, 4], [439, 95, 4, 210], [765, 95, 4, 210], [441, 97, 16, 16], [441, 289, 14, 14], [751, 97, 16, 16], [753, 289, 14, 14]]
+pixels = 132
 
 [[difference]]
 case = "dock-light-1.5-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[447, 93, 493, 10], [447, 395, 493, 11], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 390, 6, 7], [925, 101, 6, 7], [920, 386, 11, 11]]
+pixels = 2395
 
 [[difference]]
 case = "dock-light-1.5-en"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[447, 93, 493, 10], [447, 395, 493, 11], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 390, 6, 7], [925, 101, 6, 7], [920, 386, 11, 11]]
+pixels = 2395
 
 [[difference]]
 case = "dock-light-1.5-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[447, 93, 493, 10], [447, 395, 493, 11], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 390, 6, 7], [925, 101, 6, 7], [920, 386, 11, 11]]
+pixels = 2395
 
 [[difference]]
 case = "dock-light-1.5-de"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[447, 93, 493, 10], [447, 395, 493, 11], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 390, 6, 7], [925, 101, 6, 7], [920, 386, 11, 11]]
+pixels = 2395
 
 [[difference]]
 case = "dock-light-1.5-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[339, 93, 493, 10], [339, 395, 493, 11], [339, 99, 10, 300], [821, 99, 11, 300], [347, 101, 9, 9], [347, 390, 6, 7], [817, 101, 6, 7], [812, 386, 11, 11]]
+pixels = 2694
 
 [[difference]]
 case = "dock-light-1.5-rtl"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[339, 93, 493, 10], [339, 395, 493, 11], [339, 99, 10, 300], [821, 99, 11, 300], [347, 101, 9, 9], [347, 390, 6, 7], [817, 101, 6, 7], [812, 386, 11, 11]]
+pixels = 2694
 
 [[difference]]
 case = "dock-dark-1.0-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[511, 95, 330, 8], [511, 297, 330, 8], [511, 99, 8, 202], [833, 99, 8, 202], [517, 101, 7, 7], [517, 292, 7, 7], [828, 101, 7, 7], [828, 292, 7, 7]]
+pixels = 1259
 
 [[difference]]
 case = "dock-dark-1.0-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[511, 95, 330, 8], [511, 297, 330, 8], [511, 99, 8, 202], [833, 99, 8, 202], [517, 101, 7, 7], [517, 292, 7, 7], [828, 101, 7, 7], [828, 292, 7, 7]]
+pixels = 1259
 
 [[difference]]
 case = "dock-dark-1.0-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[439, 95, 330, 8], [439, 297, 330, 8], [439, 99, 8, 202], [761, 99, 8, 202], [445, 101, 7, 7], [445, 292, 7, 7], [756, 101, 7, 7], [756, 292, 7, 7]]
+pixels = 1259
 
 [[difference]]
 case = "dock-dark-1.5-en"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[447, 93, 493, 10], [447, 395, 493, 27], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 387, 9, 10], [922, 101, 9, 9], [921, 386, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "dock-dark-1.5-en"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[447, 93, 493, 10], [447, 395, 493, 27], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 387, 9, 10], [922, 101, 9, 9], [921, 386, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "dock-dark-1.5-de"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[447, 93, 493, 10], [447, 395, 493, 27], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 387, 9, 10], [922, 101, 9, 9], [921, 386, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "dock-dark-1.5-de"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[447, 93, 493, 10], [447, 395, 493, 27], [447, 99, 10, 300], [929, 99, 11, 300], [455, 101, 9, 9], [455, 387, 9, 10], [922, 101, 9, 9], [921, 386, 10, 11]]
+pixels = 7236
 
 [[difference]]
 case = "dock-dark-1.5-rtl"
 cause = "cosmic-comp draws a shadow of its own around a window it clips; athanor-sulphur draws none, and the client's own shadow stays (maintainer decision, 2026-11-01)"
 issue = 737
+regions = [[339, 93, 493, 10], [339, 395, 493, 27], [339, 99, 10, 300], [821, 99, 11, 300], [347, 101, 9, 9], [347, 387, 9, 10], [814, 101, 9, 9], [813, 386, 10, 11]]
+pixels = 7534
 
 [[difference]]
 case = "dock-dark-1.5-rtl"
 cause = "at scale 1.5 both compositors place the window at the same logical position and round it to physical pixels differently, so the window, its divider and the outline's inner edge land one physical pixel apart on one or more sides (accepted, maintainer decision, 2026-11-05)"
 issue = 918
+regions = [[339, 93, 493, 10], [339, 395, 493, 27], [339, 99, 10, 300], [821, 99, 11, 300], [347, 101, 9, 9], [347, 387, 9, 10], [814, 101, 9, 9], [813, 386, 10, 11]]
+pixels = 7534
 
 [[difference]]
 case = "layout-float-top-visible-2o-1.0-land"
 cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)"
 issue = 744
+regions = [[0, 0, 15, 25]]
+pixels = 183
 
 [[difference]]
 case = "layout-float-top-visible-2o-1.5-land"
 cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)"
 issue = 744
+regions = [[0, 0, 21, 36]]
+pixels = 369
 
 [[difference]]
 case = "layout-bar-bottom-2o-1.0-land"
 cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)"
 issue = 744
+regions = [[0, 0, 15, 24]]
+pixels = 174
 
 [[difference]]
 case = "layout-bar-bottom-2o-1.5-land"
 cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)"
 issue = 744
+regions = [[0, 0, 21, 35]]
+pixels = 355
 
 [[difference]]
 case = "layout-minimal-top-none-2o-1.0-land"
 cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)"
 issue = 744
+regions = [[0, 0, 15, 25]]
+pixels = 175
 
 [[difference]]
 case = "layout-minimal-top-none-2o-1.5-land"
 cause = "cosmic-comp 1.11 draws the pointer at the top left of the two-output captures, although the rig's grim -o asks for no cursor; athanor-sulphur draws it only in a capture that asks for cursors (paint_cursors), which grim -o does not (accepted, maintainer decision, 2026-11-05)"
 issue = 744
+regions = [[0, 0, 21, 36]]
+pixels = 361
 
 [[difference]]
 case = "bar-notifications-light-1.5-en"

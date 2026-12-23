@@ -65,7 +65,7 @@ LAYOUTS = {case.tag: case for case in cases.layout_cases()}
 Result = namedtuple("Result", "surface case differing allowed closed bounds", defaults=(None,))
 # The issues whose explanations bound their difference: a capture waived whole hid a regression
 # in the bar's workspaces module drawn beside them (#2133, the audit of #1588).
-BOUNDED_ISSUES = (1994, 2128, 2129, 2130, 2131)
+BOUNDED_ISSUES = (136, 737, 744, 918, 1994, 2128, 2129, 2130, 2131)
 
 
 def toolkit(surface):

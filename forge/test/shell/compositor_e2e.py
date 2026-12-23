@@ -223,6 +223,21 @@ def athanor():
            and any(not w["minimized"] and w["activated"] for w in first)
            and any(w["activated"] for w in second_changes), lines)
 
+    code, lines = probe("react", FIRST, "minimize", FIRST, "watch", "1", unit=True)
+    changed = [w["minimized"] for w in events(lines, "window_changed") if w["app_id"] == FIRST]
+    expect("athanor: a handler that acts from inside the callback works",
+           code == 0 and {"reacted": True} in lines and True in changed and changed[-1:] == [False],
+           lines)
+
+    # Another reader (here roundtrips on the connection's own queue) empties the socket after
+    # moving the client's events into its queue: they must still arrive, with no further
+    # traffic to wake anyone.
+    code, lines = probe("drain", "minimize", FIRST, "watch", "1", unit=True)
+    changed = [w["minimized"] for w in events(lines, "window_changed") if w["app_id"] == FIRST]
+    restored, _ = probe("unminimize", FIRST, unit=True)
+    expect("athanor: events another reader queued for the client are delivered",
+           code == 0 and True in changed and restored == 0, lines)
+
     code, lines = probe("close", SECOND, "watch", "2", "snapshot", unit=True)
     apps = {window["app_id"] for window in snapshot(lines).get("windows", [])}
     expect("athanor: close removes the window", code == 0 and events(lines, "window_removed")

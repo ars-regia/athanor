@@ -528,7 +528,8 @@ follows the one that takes its session off the greeter, and its manual items are
    there (`forge/test/shell/golden_report.py#check_bounds`). *Amended on 2026-12-22 (proposed, to
    be approved by the maintainer with the pull request that records it; #1602):* with the outgoing
    compositor out of the image, the rig draws every case under this one, and the goldens stay as
-   they are, its frozen baseline; the second set is recorded with the manual items at the end of
+   they are, its frozen baseline; the entries of #136, #737, #744 and #918 bound their difference
+   too, since CI now compares these cases with this report; the second set is recorded with the manual items at the end of
    1.0 (#2095).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
