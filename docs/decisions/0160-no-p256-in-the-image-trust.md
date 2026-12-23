@@ -45,7 +45,10 @@ that pulls the image.
    container tools and an `athanor-update` that verify ML-DSA; only the next is signed with such
    a key, since one ML-DSA key makes today's tools refuse every image (K9). No release is named,
    because containers/image has no date.
-5. **Key 2 is retired unused, and its private half is destroyed at the ceremony.** This amends
+5. **Key 2 is retired unused, and its private half is destroyed once 0.11 is promoted and booted.**
+   Until then it stays on the two offline drives, the only key that installed machines trust and that
+   can be restored if key 1 is lost or leaks before 0.11 is signed. The cost is a trusted P-256
+   private key kept offline for that time. This amends
    ADR-0128: "key 2" in its items 1, 2 and 7 reads as the first online key the root certifies,
    and so it does in the context of ADR-0155. The order of its releases stands.
 6. **0.11 ships the P-384 and ML-DSA verifier with the anchor,** which widens the scope item 4 of
@@ -79,7 +82,7 @@ that pulls the image.
 
 ## Consequences
 
-- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 27 to 32, `release-1.0.md`
+- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 27 to 33, `release-1.0.md`
   row 7 and sections 4.1 and 4.2, `secrets.md`, `key-restore-drill.md`, `doc_pipeline.md` PB4b and
   PB5b and the plan of row 7 carry the change.
 - The backup of ADR-0084 holds two root private keys and their passphrases in place of one, and
