@@ -9,6 +9,7 @@
 #   rig.sh publish-image    push the rig stage and print its digest (needs a registry login)
 #   rig.sh publish-build-image  push the build stage and print its digest (needs a registry login)
 #   rig.sh probe-sandbox    prove that bubblewrap, and with it glycin, works in the rig
+#   rig.sh css-parse        GTK parse gate over the generated stylesheets
 #   rig.sh cosmic-keys      every key COSMIC ships exists in our overlay
 #   rig.sh cosmic-preview   capture COSMIC Settings' appearance page under the Calmo defaults
 #   rig.sh build-greeter    release build of athanor-greeter-ui into <out>/bin
@@ -2448,7 +2449,8 @@ surface | update-goldens)
     ;;
 golden-report)
     # Every case runs in a scene of its own, about 20 seconds each: the whole report takes more than an hour.
-    mapfile -t known < <(python3 -B "$rig/golden_report.py" surfaces)
+    listing=$(python3 -B "$rig/golden_report.py" surfaces)
+    mapfile -t known <<<"$listing"
     if [ "$#" -gt 1 ]; then
         surfaces=("${@:2}")
         for surface in "${surfaces[@]}"; do
