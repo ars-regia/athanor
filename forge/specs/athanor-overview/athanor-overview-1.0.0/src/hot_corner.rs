@@ -29,13 +29,19 @@ pub fn takes_input(enabled: bool, fullscreen: bool, shown: bool) -> bool {
     enabled && !fullscreen && !shown
 }
 
-/// Whether the active workspace of the strip's output holds a fullscreen window.
+/// Whether the active workspace of the strip's output holds a fullscreen window. A minimised one
+/// keeps its fullscreen state and covers nothing, so it does not count.
 pub fn fullscreen<W, S>(strip: &Strip<W, S>) -> bool {
     strip
         .workspaces
         .iter()
         .filter(|space| space.active)
-        .any(|space| space.cards.iter().any(|card| card.fullscreen))
+        .any(|space| {
+            space
+                .cards
+                .iter()
+                .any(|card| card.fullscreen && !card.minimised)
+        })
 }
 
 #[cfg(test)]
@@ -63,6 +69,12 @@ mod tests {
         assert!(
             !fullscreen(&strips(&[full(2)], &workspaces)[0]),
             "on a workspace that is not the active one"
+        );
+        let mut minimised = full(1);
+        minimised.minimised = true;
+        assert!(
+            !fullscreen(&strips(&[minimised], &workspaces)[0]),
+            "minimised"
         );
         assert!(!fullscreen(&strips(&[window(1, &[1])], &workspaces)[0]));
     }
