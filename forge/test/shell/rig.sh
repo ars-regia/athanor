@@ -2387,7 +2387,9 @@ chooser-e2e)
 surface | update-goldens)
     surface=${2:?usage: rig.sh $1 <surface>}
     golden=$rig/golden/$surface
-    if [ "$1" = update-goldens ] && python3 -B "$rig/golden_report.py" surfaces | grep -qxF -- "$surface"; then
+    # Assigned first: inside the if, a failed list would read as "not frozen".
+    frozen=$(python3 -B "$rig/golden_report.py" surfaces)
+    if [ "$1" = update-goldens ] && grep -qxF -- "$surface" <<< "$frozen"; then
         echo "rig.sh: the goldens of $surface are frozen as cosmic-comp drew them; explain a difference in golden/athanor-differences.toml" >&2
         exit 1
     fi
@@ -2412,7 +2414,7 @@ surface | update-goldens)
             python3 -B -m unittest discover -s /repo/forge/test/shell/tests -p test_compare.py
         # The goldens of golden-report's surfaces are frozen as cosmic-comp drew them: each case
         # differs only as golden/athanor-differences.toml explains.
-        if python3 -B "$rig/golden_report.py" surfaces | grep -qxF -- "$surface"; then
+        if grep -qxF -- "$surface" <<< "$frozen"; then
             in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/golden_report.py report \
                 --out /out --since "$since" "$surface"
         else
