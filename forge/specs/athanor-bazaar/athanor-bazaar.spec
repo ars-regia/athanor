@@ -1,9 +1,9 @@
 %global debug_package %{nil}
 %global athanor_dir %{_datadir}/athanor/bazaar
-%global commit 8367d53aa6f662335add7d8d38015f4f710db850
+%global commit c81d63404be8834bbab2f4c7a7687f47a19f6e8f
 
 Name:           athanor-bazaar
-Version:        0.10.1
+Version:        0.10.2
 Release:        1%{?athanor_content}%{?dist}
 Summary:        Software store for Flatpak applications
 
