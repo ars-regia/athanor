@@ -531,7 +531,8 @@ follows the one that takes its session off the greeter, and its manual items are
    they are, its frozen baseline; the entries of #136, #737, #744 and #918 bound their difference
    too, since CI now compares these cases with this report, and the 30 cases of #136, #2129 and
    #2130, whose regions cover most of a panel, must also match their own captures under this
-   compositor in `golden/own/` (maintainer decision, 2026-12-23), as must the four of #1994,
+   compositor in `golden/own/` (maintainer decision, 2026-12-23), as must the four of #1994
+   (proposed, to be approved by the maintainer with the pull request that records it),
    whose regions cover the whole of the shield's sheet; the rest of the second set
    is recorded with the manual items at the end of 1.0 (#2095).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
