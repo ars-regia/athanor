@@ -680,7 +680,8 @@ impl Service {
         };
         tracing::warn!(error = %err, "athanor-shelld did not accept the fullscreen report");
         let (me, generation) = (self.me.clone(), self.generation.get());
-        glib::timeout_add_local_once(REPORT_RETRY, move || {
+        glib::spawn_future_local(async move {
+            glib::timeout_future(REPORT_RETRY).await;
             Service::retry_report(&me, generation);
         });
     }
@@ -1602,7 +1603,7 @@ mod tests {
 
     /// A service whose daemon listed, and how often it woke the bar. Without a client its answer
     /// is `NONE`; a test sends another one through `to_report`. Its context never runs, so no
-    /// name watch and no timer of it does either.
+    /// name watch and no retry of it does either.
     fn live(test: impl FnOnce(Rc<Service>, Rc<Cell<u32>>)) {
         let ran = glib::MainContext::new().with_thread_default(|| {
             let wakes = Rc::new(Cell::new(0));
