@@ -85,7 +85,7 @@ that pulls the image.
 
 ## Consequences
 
-- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 27 to 34, `release-1.0.md`
+- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 10, 25 and 27 to 34, `release-1.0.md`
   row 7 and sections 4.1 and 4.2, `secrets.md`, `key-restore-drill.md`, `doc_pipeline.md` PB4b and
   PB5b and the plan of row 7 carry the change.
 - The backup of ADR-0084 holds two root private keys and their passphrases in place of one, and
