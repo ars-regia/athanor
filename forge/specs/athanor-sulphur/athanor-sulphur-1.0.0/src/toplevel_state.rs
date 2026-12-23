@@ -79,7 +79,7 @@ struct Sent {
 
 /// Offers the manager and the actions, each to the clients the allow-list grants it.
 pub fn global(dh: &DisplayHandle) {
-    dh.create_global::<State, AthanorToplevelManagerV1, _>(1, ToplevelStates);
+    dh.create_global::<State, AthanorToplevelManagerV1, _>(2, ToplevelStates);
     dh.create_global::<State, AthanorToplevelActionsV1, _>(1, ToplevelActions);
 }
 
@@ -295,6 +295,9 @@ impl State {
         });
         flags.set(Flags::Activated, activated);
         flags.set(Flags::Minimized, self.is_minimised(&window));
+        // Version 2's flag: left out of the record too, so that a version 1 object hears nothing.
+        let fullscreen = object.version() >= 2 && crate::state::is_full_screen(&window);
+        flags.set(Flags::Fullscreen, fullscreen);
         // The outputs the window overlaps now, as `Space::refresh` finds them: its cache lags a
         // window mapped since the last frame. Only an output the client has bound counts as
         // sent, so that a later bind sends it.

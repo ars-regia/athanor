@@ -150,7 +150,8 @@ async fn settings_chooses_how_long_and_nothing_muted_or_passing_is_kept() {
         "{text}"
     );
     assert!(text.contains("lasting"), "{text}");
-    assert!(!text.contains("202"), "{text}");
+    // The pixels as JSON would hold them; one alone could be part of a time.
+    assert!(!text.contains("201,202,203,204"), "{text}");
 
     daemon.place_in(SETTINGS).await;
     let settings = proxy(

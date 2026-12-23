@@ -9,6 +9,7 @@ check and exits 1 if any fails.
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ from bar_e2e import (  # noqa: E402
     PID_FILE,
     PSS_LIMIT_KB,
     READY_FILE,
+    WINDOW,
     alive,
     buttons,
     buttons_matching,
@@ -333,6 +335,33 @@ def main():
         )
         check("the list closes at the end", toggle_list(app, Atspi, False))
     daemon_dnd(False)
+
+    # doc_notification_center.md NC6 and NC8: each of the three bars reported once after its
+    # List, whatever windows did meanwhile, and the last one reports each change.
+    def reported(*expected):
+        lines = log.read_text(encoding="utf-8").splitlines()
+        return [line for line in lines if line.startswith("ReportFullscreen")] == [
+            f"ReportFullscreen True {active}" for active in expected
+        ]
+
+    listed = [False] * 3
+    check(
+        "each bar reports no fullscreen window once",
+        wait_for(lambda: reported(*listed), 5),
+    )
+    film = subprocess.Popen(["python3", WINDOW, "9", "fullscreen"])
+    check(
+        "a fullscreen window is reported",
+        wait_for(lambda: reported(*listed, True), 10),
+        log.read_text(encoding="utf-8"),
+    )
+    film.terminate()
+    film.wait(timeout=10)
+    check(
+        "its end is reported",
+        wait_for(lambda: reported(*listed, True, False), 5),
+        log.read_text(encoding="utf-8"),
+    )
 
     text = client_log.read_text(encoding="utf-8")
     # A log file is not the journal: each line carries tracing's level after the timestamp.
