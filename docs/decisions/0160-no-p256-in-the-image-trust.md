@@ -47,8 +47,9 @@ that pulls the image.
    because containers/image has no date.
 5. **Key 2 is retired unused, and its private half is destroyed once 0.11 is promoted and booted.**
    Until then it stays on the two offline drives, the only key that installed machines trust and that
-   can be restored if key 1 is lost or leaks before 0.11 is signed. The cost is a trusted P-256
-   private key kept offline for that time. This amends
+   can be restored if key 1 is lost or leaks before 0.11 is signed. Task B1a of the row 7 plan writes
+   that procedure or, if it finds none, has key 2 destroyed at the ceremony. The cost is a trusted
+   P-256 private key kept offline for that time. This amends
    ADR-0128: "key 2" in its items 1, 2 and 7 reads as the first online key the root certifies,
    and so it does in the context of ADR-0155. The order of its releases stands.
 6. **0.11 ships the P-384 and ML-DSA verifier with the anchor,** which widens the scope item 4 of
@@ -82,13 +83,15 @@ that pulls the image.
 
 ## Consequences
 
-- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 27 to 33, `release-1.0.md`
+- `doc_update_trust.md` UT2, UT3, UT5, K1, K2, K4, K7, K8, K9 and items 27 to 34, `release-1.0.md`
   row 7 and sections 4.1 and 4.2, `secrets.md`, `key-restore-drill.md`, `doc_pipeline.md` PB4b and
   PB5b and the plan of row 7 carry the change.
 - The backup of ADR-0084 holds two root private keys and their passphrases in place of one, and
   losing either ends what the root can certify (K7).
 - `RECOVERY.md` ships in the image and describes the code it ships with: it changes with that code,
   in 0.11, for the root pair and for the machines that skipped the release.
+- This record decides the algorithms and the rules of trust, not how the pipeline applies them. That
+  takes a further revision (Task B1a of the row 7 plan), before the ceremony and before 0.11.
 - The code, the ceremony and the signing change are separate, each a stop-and-ask.
 - The Secure Boot chain is outside this record. The shim's ML-DSA support is in a release candidate
   (17.0-rc1).

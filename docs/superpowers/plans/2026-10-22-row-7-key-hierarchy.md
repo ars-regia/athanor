@@ -95,17 +95,29 @@ UT2 and ADR-0103 D5: the hierarchy depends on the LUKS2 backup of the keys (main
 - [ ] **Step 3: Check.** Run `python3 scripts/verify.py docs decisions` and `git diff --numstat`. Expected: both pass; only the replaced lines changed.
 - [ ] **Step 4: Commit** `docs(update): specify the image key hierarchy and the MOK key set (UT2)`. The pull request needs the maintainer's approval as any approved-document change does; no later task of part B starts before it merges (ADR-0115 item 6).
 
+### Task B1a: Settle the hierarchy in the pipeline and the runbooks (maintainer checkpoint: approved document, signing, keys)
+
+*Added on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160).* A revision of `doc_update_trust.md` K8, of `secrets.md` and of `doc_pipeline.md`, approved before Task B2, before any code of Task B4a and before release 0.11. It answers each point below against the code, and each answer names its files, its test and the task that builds it. Tasks B2 to B7 are then aligned with it.
+
+- [ ] **Statements.** Where the statements, the revocation list and the record of the digests an old key signed are committed, and their format. The command that writes and signs a statement or a revocation list with both root keys, offline, and the one that verifies it, which tool verifies ML-DSA-87, and in which jobs.
+- [ ] **Readers.** What `system/verify-images.sh`, `system/kernel-artifacts.sh`, `scripts/ci/release_attestation.py` (`prior` and `verify`) and `scripts/ci/promotion-record.sh` receive. A flat directory of keys cannot say that a key verifies some digests only; two of them select files by name; the record of a promotion must cover every file the verification reads.
+- [ ] **An empty `system/keys/`.** Key 2 leaves in 0.11 and key 1 after 1.0, and the directory then holds no key. What replaces it in `system/sign-images.sh`, `system/Containerfile`, `render-policy`, `scripts/verify.py` (`shipped` and the D43 lint), `scripts/switch-verified.sh` and `.github/workflows/release.yml`. Which task removes key 2 before 0.11.
+- [ ] **Key 1 lost or leaked before 0.11.** Which job signs 0.11 with key 2 restored from a drive, which keys that image carries, and how the drill proves key 2 can be restored; or that there is no such procedure, and key 2 is destroyed at the ceremony.
+- [ ] **Publishing outside a release.** How a statement and a revocation reach machines when no release runs, and how digests already published, `:stable` and `stable-previous` included, are signed again with a new key. KC5 receives the commands.
+- [ ] **`recover-key` for the root pair** (K7, item 34): the task that builds it, before 1.0.
+- [ ] **P-256 leaves `athanor-update`** with key 1: the task that removes it, after Task B7 Step 5.
+
 ### Task B2: Key ceremony for the offline root and the first online key (maintainer only: keys, signing)
 
 Key 2 is used as it is and never regenerated (`secrets.md` section 4.1 step 1). What is new is what Task B1 and open question 1 decide: expected, the offline root and the first online key. Needs the backup of Task A2.
 
 *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* the steps below change as follows.
 
-- Before Step 1, a pull request of its own adds the command that writes a statement or a revocation list and signs it with both root keys through OpenSSL, offline, and the command that verifies one (`doc_update_trust.md` K8), with tests on throwaway keys. It is signing code: it has its own maintainer checkpoint. The measurements of "What precedes the ceremony" in `doc_update_trust.md` section 4 use it.
+- It starts once Task B1a is approved and its signing and verifying commands have merged, with tests on throwaway keys. The measurements of "What precedes the ceremony" in `doc_update_trust.md` section 4 use them.
 - Step 2 also generates the root pair (`secrets.md` section 1.4), signs the first online key's statement and verifies it before anything is uploaded. KC3 then compares SEC3 with that statement.
-- Step 3: each renewal also signs and commits the new key's statement, and lists under `system/trust-root/signed/` the digests the old key signed that the pipeline still reads.
+- Step 3: each renewal also signs and commits the new key's statement, and records the digests the old key signed that the pipeline still reads (`doc_update_trust.md` K8, rule 4).
 - Step 4 commits the root's two public halves and the statement under `system/trust-root/`, and nothing under `system/keys/`.
-- Check: the verifying command accepts the committed statement and refuses it with either root signature removed; `test_render_policy.py` passes with the policy unchanged, since no root key and no statement enters `keyPaths`; key 2's private half is still on both drives.
+- Check: the verifying command accepts the committed statement and refuses it with either root signature removed, in place of the comparison with key 2 and of the new files under `system/keys/`.
 
 - [ ] **Step 1: Maintainer checkpoint.** Name what is generated, from Task B1's text and the answer to open question 1, and the role key 2 takes. Stop until approved.
 - [ ] **Step 2: Maintainer, offline.** Generate on tmpfs with the preamble of `secrets.md` section 1.4 and follow KC3 in order: write each key to both drives, close, unplug, reopen with the passphrase, compare by SHA-256; derive each public key (`cosign public-key --key <file>` with `COSIGN_PASSWORD`) and compare it with the file to be committed; sign and verify a test blob. Only then, and only for a new key that Task B1 says signs in CI, `gh secret set COSIGN_PRIVATE_KEY --env signing-images --repo ars-regia/athanor < <file>` and `gh secret set COSIGN_PASSWORD --env signing-images --repo ars-regia/athanor`; then shred the plaintext. If key 2 stays the signing key, nothing is uploaded. The root's private half is never uploaded (UT2: offline root).
@@ -136,7 +148,7 @@ Merges before the transitional release, and changes nothing that release is sign
 
 ### Task B4b: Switch signing to the hierarchy (maintainer checkpoint: signing)
 
-*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* here and in Task B4a, `sign-images.sh` signs and verifies nothing. The refusal of an image signed with key 1 belongs to `system/verify-images.sh`, in its own job and before any tag moves, and its test stays in `system/tests/test_sign_images.py`, which covers both scripts. This task also commits the list of the digests key 1 signed that the pipeline still reads (`doc_update_trust.md` K8, item 33).
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* here and in Task B4a, `sign-images.sh` signs and verifies nothing. Step 2 below therefore tests `system/verify-images.sh`, which refuses an image signed with key 1 in its own job and before any tag moves (`doc_update_trust.md` K8, item 33). This task also commits the record of the digests key 1 signed that the pipeline still reads.
 
 `secrets.md` section 4.1 step 3. Merges inside Task B7 Step 3: after the transitional release is promoted and the machines meant to keep updating have booted it (Task B7 Step 2), and before 1.0 is signed. Merged earlier, it makes `sign-images.sh` and `promote.sh` refuse the transitional release.
 

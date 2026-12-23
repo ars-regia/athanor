@@ -25,7 +25,8 @@ where a drive is kept; the places are written only in the sealed instructions of
   made (ADR-0128 decision 8). Signing 1.0 on a backup that has never been restored is not accepted.
   *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* 1.0 is signed with the first online
   key, ECDSA P-384, in place of key 2, and the first drill runs after the ceremony and before that key signs 1.0. In this
-  runbook "image key 2" and "key 2" read as the online key in force.
+  runbook "image key 2" and "key 2" read as the online key in force, except in the row of image key 2 in KR5: it holds for that key
+  as long as its private half is on the drives ([secrets.md](secrets.md) section 4.1).
 - It comes in addition to the quarterly check of KC7 and does not replace it.
 
 ## KR2. What the drill proves
@@ -95,7 +96,8 @@ environments of [secrets.md](secrets.md) section 1.2.
 
 - A drive that does not open, or whose files differ from the other drive's: the same day, rewrite it from the other drive,
   check it as KR4 to KR6 say, and destroy the failed drive (KC7). If neither drive opens, no restorable copy exists:
-  stop signing and rotate the keys while the ones in GitHub still sign (RL8 of [secrets.md](secrets.md)).
+  stop signing and rotate the keys while the ones in GitHub still sign (RL8 of [secrets.md](secrets.md)). *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):*
+  the root of the hierarchy is not in GitHub: RL8 gives its own way out and deadline.
 - A key whose public half does not match the published one: treat it as compromised (KC5), and do not sign with it.
 - The passphrase holder cannot produce the passphrase: renew it with KC6 and the letter with KC8, then repeat the drill.
 - A failed drill is repeated until both drives pass, and the first release that key 2 signs waits for it.
