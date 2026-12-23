@@ -25,7 +25,7 @@ doc_bar.md cosmic-osd #1355 2027-01-31 1
 doc_bar.md cosmic-panel #1355 2027-01-31 1
 doc_bar.md cosmic-randr #1355 2027-01-31 2
 doc_bar.md cosmic-settings #1355 2027-01-31 2
-doc_bar.md cosmic-workspaces #1355 2027-01-31 2
+doc_bar.md cosmic-workspaces #1355 2027-01-31 1
 doc_ci.md cosmic-comp #1355 2027-01-31 2
 doc_compositor.md cosmic-comp #1355 2027-01-31 23
 doc_control_center.md cosmic-comp #1355 2027-01-31 2
