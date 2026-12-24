@@ -43,8 +43,9 @@ OWN = GOLDEN / "own"
 # The toolkit's surfaces have no cosmic-comp golden to match: OS10 compares them with the GTK twin.
 # The polkit agent's dialog is Sal's alone, with no GTK twin: its goldens are its own first run under
 # athanor-sulphur (`rig.sh surface polkit-agent`), and so are the lock's (`rig.sh surface lock`
-# and `lock-menu`) and every Settings surface's (`rig.sh surface settings-<page>`, toolkit()).
-TOOLKIT = ("toolkit-chooser", "polkit-agent", "lock", "lock-menu")
+# and `lock-menu`), the application library's (`rig.sh surface library`) and every Settings
+# surface's (`rig.sh surface settings-<page>`, toolkit()).
+TOOLKIT = ("toolkit-chooser", "polkit-agent", "lock", "lock-menu", "library")
 # What the compositor logs when it closes a layer surface its client has no grant for (src/layer.rs).
 CLOSED = "not granted them was closed"
 

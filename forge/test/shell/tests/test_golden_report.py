@@ -215,9 +215,10 @@ class GoldenReportTest(unittest.TestCase):
         self.assertNotIn("polkit-agent", wanted)
         self.assertNotIn("lock", wanted)
         self.assertNotIn("lock-menu", wanted)
+        self.assertNotIn("library", wanted)
         self.assertEqual(
             set(wanted),
-            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "lock-menu"}
+            (set(cases.SURFACES) - {"toolkit-chooser", "polkit-agent", "lock", "lock-menu", "library"}
              - {s for s in cases.SURFACES if s.startswith("settings-")})
             | {"layout"},
         )
@@ -226,8 +227,8 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(len(found), len({tag for _, tag in found}))
         layout = [tag for surface, tag in found if surface == "layout"]
         self.assertEqual((len(layout), sum("-2o-" in tag for tag in layout)), (27, 6))
-        self.assertEqual(len(found) - len(layout), 24 * 12)
-        self.assertEqual(len(found), 315)
+        self.assertEqual(len(found) - len(layout), 23 * 12)
+        self.assertEqual(len(found), 303)
         # No cosmic component has a case (open question 1).
         self.assertFalse([s for s in wanted if s.startswith("cosmic")])
 
