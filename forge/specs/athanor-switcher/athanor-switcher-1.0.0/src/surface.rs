@@ -413,13 +413,14 @@ impl Application for Switcher {
 }
 
 /// The first output of the window activated last, the first of the order of use; with none,
-/// the first output Sal reports (OV22). The card is opened on an output it names.
+/// the first output Sal reports (OV22). The card is opened on an output it names, so one Sal
+/// does not know, as when its monitor has just gone, does not count.
 fn focused_output(windows: &[Window], order: &Order<WindowId>, shell: &Shell) -> Option<String> {
     let last = order.ids().first().copied();
-    let last = windows
-        .iter()
-        .find(|w| Some(w.id) == last)
-        .and_then(|w| w.outputs.first().cloned());
+    let last = windows.iter().find(|w| Some(w.id) == last).and_then(|w| {
+        let known = |name: &&String| shell.outputs().any(|o| o.name.as_ref() == Some(*name));
+        w.outputs.iter().find(known).cloned()
+    });
     last.or_else(|| shell.outputs().find_map(|o| o.name.clone()))
 }
 

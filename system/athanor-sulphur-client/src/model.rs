@@ -262,6 +262,10 @@ impl<K: Ord + Copy, T: Clone + PartialEq> Table<K, T> {
         self.committed.get_mut(key)
     }
 
+    pub(crate) fn committed_values(&mut self) -> impl Iterator<Item = &mut T> {
+        self.committed.values_mut()
+    }
+
     /// Makes the pending copy current. `None` when nothing a reader can see changed.
     pub(crate) fn commit(&mut self, key: &K) -> Option<Change<T>> {
         let next = self.pending.get(key)?;

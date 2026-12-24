@@ -634,7 +634,7 @@ impl State {
         }
         window
             .user_data()
-            .insert_if_missing(|| crate::workspace::PlacedOn(output));
+            .insert_if_missing(|| crate::workspace::PlacedOn(output.downgrade()));
         if let Some(toplevel) = window.toplevel() {
             let (title, app_id) = names(toplevel);
             let handle = self

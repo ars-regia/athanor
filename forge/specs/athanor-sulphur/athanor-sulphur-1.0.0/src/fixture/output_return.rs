@@ -910,3 +910,40 @@ fn a_window_is_paced_by_the_output_that_came_back() {
     drop(gone);
     run.stop();
 }
+
+/// The output a window was placed on is freed once its monitor is gone and its global is
+/// withdrawn, though the window stays open: nothing of the window's holds it.
+#[test]
+fn an_output_that_went_is_freed_while_its_window_stays() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let gone = plug(&mut run, "DP-9", (800, 600, 1.0));
+    run.state.last_output = Some(gone.clone());
+    let other = local.another(&mut run, "w");
+    let window = local.server_window(&run, &other.surface);
+    let placed = run
+        .state
+        .workspace_of(&window)
+        .and_then(|id| run.state.output_of_workspace(id));
+    assert!(
+        placed.as_ref() == Some(&gone),
+        "placed on the output that goes"
+    );
+    drop(placed);
+    unplug(&mut run, &gone);
+    // The next press names another output.
+    run.state.last_output = None;
+    local.roundtrip(&mut run);
+    let freed = gone.downgrade();
+    drop(gone);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while freed.is_alive() && Instant::now() < deadline {
+        local.roundtrip(&mut run);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !freed.is_alive(),
+        "something still holds the output that went"
+    );
+    run.stop();
+}
