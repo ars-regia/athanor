@@ -56,7 +56,8 @@ that pulls the image.
    ADR-0128: "key 2" in its items 1 and 2 reads as the first online key the root certifies,
    and so it does in the context of ADR-0155. The order of its releases stands.
 6. **0.11 ships the P-384 and ML-DSA verifier with the anchor,** which widens the scope item 4 of
-   ADR-0128 gave it. A 0.10 machine reads P-256 alone.
+   ADR-0128 gave it. A 0.10 machine reads P-256 alone. The anchor ships in `system/trust-root/`, beside
+   the policy and not "in its policy", as that item and UT2 say: `containers-policy.json` cannot express it (K1).
 7. **0.11 is a mandatory stop.** A machine that skipped it cannot verify 1.0, and goes through the
    promoted 0.11 image, which the registry never deletes (`secrets.md` section 4.1).
 8. **0.11 is cut as soon as its content is ready.** It is the last anchor delivered under a P-256

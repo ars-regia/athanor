@@ -4,7 +4,7 @@
 | --- | --- |
 | Purpose | How the maintainer restores the signing keys from the LUKS2 two-drive backup every six months, proves that the restored keys are the published ones, and records the result |
 | Owner | the maintainer (`@hr-mes`) |
-| Status | revision 1, 2026-12-13, proposed: the maintainer reviews this runbook before anyone runs it (signing and keys are a stop-and-ask area, `AGENTS.md`) |
+| Status | revision 1, 2026-12-13, proposed: the maintainer reviews this runbook before anyone runs it (signing and keys are a stop-and-ask area, `AGENTS.md`). *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* the root is two keys, and key 2 is retired |
 | Depends on | [secrets.md](secrets.md) (SEC1 to SEC4, KC2, KC3, KC5, KC7, KC8), [ADR-0084](../decisions/0084-key-custody-model.md), [ADR-0128](../decisions/0128-row-7-and-key-2-in-1-0.md), [release-1.0.md](release-1.0.md) (row 7) |
 | Defines | KR1 to KR8 |
 

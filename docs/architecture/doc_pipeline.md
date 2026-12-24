@@ -58,6 +58,8 @@
   `kernel-weekly.yml` and `maintenance.yml`, without waiting for PB2; the Orchestrator's follows
   in a separate pull request and is a named exception in `verify.py workflows`, which checks
   the rest.
+  *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199,
+  [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* "key 2" reads as the online key in force under the root.
   Also amended 2026-11-21 (#1353, [ADR-0146](../decisions/0146-merge-queue-builds-the-specs-only.md)),
   approved by the maintainer with the pull request that makes the change: the `merge_group` run
   builds the specs a change selects, and not the kernel or the shell (a shell entry costs about 45-50 minutes of wall clock and about 240 runner minutes; the push run of `shell-surfaces.yml` covers it after the merge and alerts on failure); PL44, M3, the `pr.yml`
