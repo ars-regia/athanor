@@ -150,7 +150,7 @@ Merges before the transitional release, and changes nothing that release is sign
 
 ### Task B4b: Switch signing to the hierarchy (maintainer checkpoint: signing)
 
-*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* here and in Task B4a, `sign-images.sh` signs and verifies nothing. Step 2 below therefore tests `system/verify-images.sh`, which refuses an image signed with key 1 in its own job and before any tag moves (`doc_update_trust.md` K8, item 33). This task also commits the record of the digests key 1 signed that the pipeline still reads.
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):* here and in Task B4a, `sign-images.sh` only signs and attests; it verifies nothing. Step 2 below therefore tests `system/verify-images.sh`, which refuses an image signed with key 1 in its own job and before any tag moves (`doc_update_trust.md` K8, item 33). This task also commits the record of the digests key 1 signed that the pipeline still reads.
 
 `secrets.md` section 4.1 step 3. Merges inside Task B7 Step 3: after the transitional release is promoted and the machines meant to keep updating have booted it (Task B7 Step 2), and before 1.0 is signed. Merged earlier, it makes `sign-images.sh` and `promote.sh` refuse the transitional release.
 
