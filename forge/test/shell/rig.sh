@@ -2415,12 +2415,13 @@ frames)
     esac
     require athanor-sulphur-tap build-frame-tap
     mkdir -p "$out/frames/$surface"
-    find "$out/frames/$surface" -name '*.rgba' -delete # about 4 MB each: an earlier run's would be read as this one's
+    rm -f "$out/$surface-frame.png"
+    find "$out/frames/$surface" -type f -delete # an earlier run's would be read as this one's
+    trap 'find "$out/frames/$surface" -type f -delete' EXIT # about 4 MB each
     tags=() frames=/out/frames/$surface
     capture_surface "$surface"
     in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/frame_check.py \
         "$frames" 1280 800 "/out/$surface-frame.png"
-    find "$out/frames/$surface" -name '*.rgba' -delete
     ;;
 surface | update-goldens)
     surface=${2:?usage: rig.sh $1 <surface>}

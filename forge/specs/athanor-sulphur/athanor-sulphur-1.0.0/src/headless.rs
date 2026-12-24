@@ -344,7 +344,7 @@ impl State {
         let frame_target = self.clock.now() + period;
         #[cfg(feature = "frame-tap")]
         {
-            headless.ticks += 1;
+            headless.ticks = headless.ticks.wrapping_add(1);
         }
         let mut frames = Vec::with_capacity(headless.outputs.len());
         let mut shown = 0;
@@ -377,7 +377,10 @@ impl State {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, output = index, "an output could not be drawn")
+                    tracing::warn!(%error, output = index, "an output could not be drawn");
+                    // The check would pass on the frames it did not see.
+                    #[cfg(feature = "frame-tap")]
+                    std::process::exit(1);
                 }
             }
         }
@@ -405,21 +408,26 @@ impl State {
 }
 
 /// Writes a frame that changed to `<ATHANOR_FRAME_TAP>/<output>-<tick>.rgba`. A frame that cannot be
-/// written ends the compositor: the check would pass on the frames it did not see.
+/// written ends the compositor: the check would pass on the frames it did not see. It takes its name
+/// once whole, for the scene may end the compositor while it writes.
 #[cfg(feature = "frame-tap")]
 fn tap(index: usize, tick: u64, drawn: &Drawn) {
-    let (true, Some(pixels)) = (drawn.damaged, &drawn.pixels) else {
+    if !drawn.damaged {
         return;
+    }
+    let write = || {
+        let pixels = drawn.pixels.as_ref();
+        let pixels = pixels.ok_or_else(|| std::io::Error::other("the frame was not read back"))?;
+        let dir = std::env::var_os("ATHANOR_FRAME_TAP")
+            .ok_or_else(|| std::io::Error::other("ATHANOR_FRAME_TAP is not set"))?;
+        let partial = Path::new(&dir).join("partial");
+        std::fs::write(&partial, pixels)?;
+        std::fs::rename(
+            &partial,
+            Path::new(&dir).join(format!("{index}-{tick:08}.rgba")),
+        )
     };
-    let written = std::env::var_os("ATHANOR_FRAME_TAP")
-        .ok_or_else(|| std::io::Error::other("ATHANOR_FRAME_TAP is not set"))
-        .and_then(|dir| {
-            std::fs::write(
-                Path::new(&dir).join(format!("{index}-{tick:08}.rgba")),
-                pixels,
-            )
-        });
-    if let Err(error) = written {
+    if let Err(error) = write() {
         tracing::error!(%error, "a frame could not be written");
         std::process::exit(1);
     }

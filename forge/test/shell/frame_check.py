@@ -7,7 +7,9 @@ with its rig-only feature `frame-tap`, writes every frame it draws as <output>-<
 first is the output before the surface opens, the last the output once it has settled; the box where
 the two differ is where the surface belongs, and every pixel a frame between them changes must lie
 in it. The first frame that breaks this goes to <png>. Fails too when the run proves nothing: fewer
-than three frames, or a settled box too small to be a surface.
+than three frames, frames of a second output, which nothing here reads, or a settled box too small to
+be a surface or wider than half the output, where a stray frame would hide: something else changed
+between the first frame and the last, or one of the two is itself stray.
 
 shortcut: a surface that slides in from outside its place breaks the rule by design; give it a box
 of its own when such a surface is added.
@@ -53,6 +55,8 @@ def check(files, width, height):
         return "the settled frame equals the first: no surface appeared", None, None
     if min(settled[2] - settled[0], settled[3] - settled[1]) + 1 < SMALLEST:
         return f"the settled frame changes only {settled}: no surface appeared", None, settled
+    if settled[2] - settled[0] + 1 > width // 2:
+        return f"the settled frame changes {settled}, wider than half the output", files[-1], settled
     for file in files[1:-1]:
         box = changed(first, file.read_bytes(), width, height)
         if box and not inside(box, settled):
@@ -77,7 +81,10 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     width, height = int(argv[1]), int(argv[2])
-    files = sorted(Path(argv[0]).glob("0-*.rgba"))
+    files = sorted(Path(argv[0]).glob("*.rgba"))
+    if others := [file.name for file in files if not file.name.startswith("0-")]:
+        print(f"FAIL {others[0]} is a frame of a second output", file=sys.stderr)
+        return 1
     wrong, frame, settled = check(files, width, height)
     if frame:
         Path(argv[3]).write_bytes(png(frame.read_bytes(), width, height))

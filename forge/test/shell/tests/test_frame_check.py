@@ -61,6 +61,28 @@ class FrameCheckTests(unittest.TestCase):
                 stray = frame(PANEL, (*pixel, *pixel))
                 self.assertEqual(self.run_on(frame(), stray, frame(PANEL))[0], 1)
 
+    def test_a_box_too_wide_to_protect_anything_fails(self):
+        band, corner = (0, 0, 319, 7), frame((8, 8, 137, 148))
+        for name, frames in (
+            ("a second element", (frame(), corner, frame(PANEL, band))),
+            ("a stray first frame", (corner, frame(), frame(PANEL))),
+            ("a stray last frame", (frame(), frame(PANEL), frame(PANEL, (8, 8, 137, 148)))),
+        ):
+            with self.subTest(name):
+                code, errors, shown = self.run_on(*frames)
+                self.assertEqual(code, 1)
+                self.assertIn("wider than half the output", errors)
+                self.assertIsNotNone(shown)
+
+    def test_a_frame_of_a_second_output_fails(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            for name, pixels in (("0-1", frame()), ("0-2", frame()), ("0-3", frame(PANEL)), ("1-2", frame())):
+                (Path(scratch) / f"{name}.rgba").write_bytes(pixels)
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(frame_check.main([scratch, str(WIDTH), str(HEIGHT), f"{scratch}/f.png"]), 1)
+            self.assertIn("1-2.rgba is a frame of a second output", errors.getvalue())
+
     def test_a_run_that_saw_nothing_fails(self):
         for name, frames, said in (
             ("no frame", (), "0 frame(s)"),
