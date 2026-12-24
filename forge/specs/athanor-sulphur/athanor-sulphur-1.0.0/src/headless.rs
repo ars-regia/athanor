@@ -421,7 +421,9 @@ fn tap(index: usize, tick: u64, drawn: &Drawn) {
         let dir = std::env::var_os("ATHANOR_FRAME_TAP")
             .ok_or_else(|| std::io::Error::other("ATHANOR_FRAME_TAP is not set"))?;
         let partial = Path::new(&dir).join("partial");
+        // nosemgrep: state-write-outside-atomic (a frame of a test run, not state)
         std::fs::write(&partial, pixels)?;
+        // nosemgrep: state-write-outside-atomic (the same frame; a sync of each would slow the run)
         std::fs::rename(
             &partial,
             Path::new(&dir).join(format!("{index}-{tick:08}.rgba")),
