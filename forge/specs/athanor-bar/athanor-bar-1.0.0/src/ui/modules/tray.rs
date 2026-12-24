@@ -32,6 +32,16 @@ const MENU_TIMEOUT_MS: i32 = 1000;
 const REFETCH_GAP: Duration = Duration::from_millis(250);
 /// The device pixels a pixmap is chosen for: 16 logical pixels up to scale 2.
 const WANTED_PX: u32 = 32;
+/// The waits before the watcher's list, or an item's properties, are asked for again after a
+/// failure: an application registers its item before it is ready to answer for it. After the
+/// last one, an item is read at its next signal and the list at the watcher's next start.
+const RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
 const FALLBACK: &str = "application-x-executable-symbolic";
 
 struct Known {
@@ -41,6 +51,8 @@ struct Known {
     item: Option<Item>,
     fetching: bool,
     again: bool,
+    /// The reads that failed since the last one that answered.
+    failures: usize,
     _subscription: gio::SignalSubscription,
 }
 
@@ -252,18 +264,29 @@ impl Host {
             {
                 tracing::warn!(error = %err, "the tray watcher did not register the bar as its host");
             }
-            let reply = connection
-                .call_future(
-                    Some(&owner),
-                    WATCHER_PATH,
-                    PROPERTIES,
-                    "Get",
-                    Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    TIMEOUT_MS,
-                )
-                .await;
+            let mut delays = RETRIES.into_iter();
+            let reply = loop {
+                let reply = connection
+                    .call_future(
+                        Some(&owner),
+                        WATCHER_PATH,
+                        PROPERTIES,
+                        "Get",
+                        Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
+                        None,
+                        gio::DBusCallFlags::NONE,
+                        TIMEOUT_MS,
+                    )
+                    .await;
+                // A watcher that left is not asked again: its successor starts a new generation.
+                let current = me
+                    .upgrade()
+                    .is_some_and(|host| host.generation.get() == generation);
+                match (&reply, delays.next()) {
+                    (Err(_), Some(delay)) if current => glib::timeout_future(delay).await,
+                    _ => break reply,
+                }
+            };
             let Some(host) = me.upgrade() else {
                 return;
             };
@@ -328,6 +351,7 @@ impl Host {
             item: None,
             fetching: false,
             again: false,
+            failures: 0,
             _subscription: subscription,
         });
         self.fetch(id);
@@ -373,6 +397,7 @@ impl Host {
     }
 
     fn fetched(&self, id: &str, reply: Result<glib::Variant, glib::Error>) {
+        let mut retry = None;
         let again = {
             let mut known = self.known.borrow_mut();
             let Some(entry) = known.iter_mut().find(|known| known.id == id) else {
@@ -380,23 +405,53 @@ impl Host {
             };
             entry.fetching = false;
             match reply {
-                Ok(reply) => match reply
-                    .try_child_value(0)
-                    .and_then(|props| sni::read(&props, WANTED_PX))
-                {
-                    Some(item) => entry.item = Some(item),
-                    None => tracing::warn!(
-                        "a tray item answered GetAll with an unexpected type; it stays hidden"
-                    ),
-                },
-                Err(err) => tracing::warn!(error = %err, "a tray item did not give its properties"),
+                Ok(reply) => {
+                    entry.failures = 0;
+                    match reply
+                        .try_child_value(0)
+                        .and_then(|props| sni::read(&props, WANTED_PX))
+                    {
+                        Some(item) => entry.item = Some(item),
+                        None => tracing::warn!(
+                            "a tray item answered GetAll with an unexpected type; it stays hidden"
+                        ),
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "a tray item did not give its properties");
+                    retry = RETRIES.get(entry.failures).copied();
+                    entry.failures += 1;
+                }
             }
             std::mem::take(&mut entry.again)
         };
         if again {
             self.fetch(id);
+        } else if let Some(delay) = retry {
+            self.fetch_later(id, delay);
         }
         self.changed();
+    }
+
+    /// Reads the item again after `delay`, unless a signal of it had it read meanwhile.
+    fn fetch_later(&self, id: &str, delay: Duration) {
+        let (me, id, generation) = (self.me.clone(), id.to_owned(), self.generation.get());
+        glib::timeout_add_local_once(delay, move || {
+            let Some(host) = me
+                .upgrade()
+                .filter(|host| host.generation.get() == generation)
+            else {
+                return;
+            };
+            let failed = host
+                .known
+                .borrow()
+                .iter()
+                .any(|known| known.id == id && known.failures > 0);
+            if failed {
+                host.fetch(&id);
+            }
+        });
     }
 
     fn reset(&self) {

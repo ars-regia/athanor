@@ -20,9 +20,11 @@ use zbus::names::BusName;
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
 use crate::props::{self, Change, Objects, Props, OBJECT_MANAGER, PROPERTIES};
+use crate::retry;
 
 /// How long a load waits for the service. A service that hangs is shown with no objects
-/// rather than holding the mirror; the load is retried at its next owner change.
+/// rather than holding the mirror; the load is retried a few times (`retry::delay`), and at its
+/// next owner change.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Changes that arrive within one frame at 60 Hz reach the readers as one publish.
 const COALESCE: Duration = Duration::from_millis(16);
@@ -40,6 +42,18 @@ pub enum Source {
 }
 
 impl Source {
+    /// The calls that load it.
+    fn requests(&self) -> Vec<Request> {
+        match self {
+            Source::Managed(root) => vec![(*root, None)],
+            Source::Fixed(list) => list
+                .iter()
+                .map(|(path, interface)| (*path, Some(*interface)))
+                .collect(),
+            Source::Only(path, interface, _) => vec![(*path, Some(*interface))],
+        }
+    }
+
     /// The properties of `interface` at `path` the mirror keeps: `None` for an interface it does
     /// not mirror, and `Some(None)` for all of them.
     fn kept(&self, path: &str, interface: &str) -> Option<Option<&'static [&'static str]>> {
@@ -173,6 +187,8 @@ async fn run(
         load: None,
         buffered: Vec::new(),
         publish_at: None,
+        failures: 0,
+        retry: None,
     };
     match dbus.get_name_owner(BusName::try_from(&*name)?).await {
         Ok(owner) => mirror.owner_changed(Some(owner.to_string())),
@@ -195,7 +211,8 @@ async fn run(
                     None => return Ok(()),
                 }
             }
-            events = loaded(&mut mirror.load) => mirror.loaded(events),
+            answers = loaded(&mut mirror.load) => mirror.loaded(answers),
+            () = until(mirror.retry.as_ref().map(|(at, _)| *at)) => mirror.load_again(),
             () = until(mirror.publish_at) => mirror.publish(),
             () = tx.closed() => return Ok(()),
         }
@@ -231,8 +248,13 @@ where
     rx
 }
 
-/// A load in flight: each reply with its receive position, or nothing for a call that failed.
-type Load = Pin<Box<dyn Future<Output = Vec<(Sequence, Event)>> + Send>>;
+/// One call of a load: `GetAll` of the interface at the path, or `GetManagedObjects` without one.
+type Request = (&'static str, Option<&'static str>);
+/// What a call came to: its reply with its receive position, nothing for a reply of the wrong
+/// type, or the request, to be asked again, when the service refused it or did not answer.
+type Answer = Result<Option<(Sequence, Event)>, Request>;
+/// A load in flight.
+type Load = Pin<Box<dyn Future<Output = Vec<Answer>> + Send>>;
 
 /// What reaches the objects, in the order the connection received it.
 enum Event {
@@ -259,6 +281,10 @@ struct Mirror<'a> {
     buffered: Vec<(Sequence, Change)>,
     /// When the changes applied since the last publish reach the readers.
     publish_at: Option<Instant>,
+    /// The loads that failed since the owner came, wholly or in part.
+    failures: usize,
+    /// The requests that failed, and when they are asked again.
+    retry: Option<(Instant, Vec<Request>)>,
 }
 
 impl Mirror<'_> {
@@ -273,7 +299,9 @@ impl Mirror<'_> {
         }
         self.load = owner
             .as_ref()
-            .map(|owner| load(&self.connection, &self.name, owner, &self.source));
+            .map(|owner| load(&self.connection, &self.name, owner, self.source.requests()));
+        self.failures = 0;
+        self.retry = None;
         self.buffered.clear();
         self.publish_at = None;
         self.owner.clone_from(&owner);
@@ -307,9 +335,36 @@ impl Mirror<'_> {
             .get_or_insert_with(|| Instant::now() + COALESCE);
     }
 
-    fn loaded(&mut self, mut events: Vec<(Sequence, Event)>) {
+    /// Asks again for what failed. The signals wait for the replies, as they do at a first load.
+    fn load_again(&mut self) {
+        if let (Some((_, requests)), Some(owner)) = (self.retry.take(), &self.owner) {
+            self.load = Some(load(&self.connection, &self.name, owner, requests));
+        }
+    }
+
+    fn loaded(&mut self, answers: Vec<Answer>) {
         self.load = None;
         self.publish_at = None;
+        let mut events = Vec::new();
+        let mut failed = Vec::new();
+        for answer in answers {
+            match answer {
+                Ok(event) => events.extend(event),
+                Err(request) => failed.push(request),
+            }
+        }
+        if !failed.is_empty() {
+            match retry::delay(self.failures) {
+                Some(delay) => self.retry = Some((Instant::now() + delay, failed)),
+                None => {
+                    tracing::warn!(
+                        name = &*self.name,
+                        "the service does not load; what failed is not shown until it restarts"
+                    );
+                }
+            }
+            self.failures += 1;
+        }
         events.extend(
             self.buffered
                 .drain(..)
@@ -348,31 +403,18 @@ impl Mirror<'_> {
 
 /// Loads the objects from `owner`, the unique name, so every reply comes from the instance
 /// this generation belongs to. The calls run together, each bounded by [`TIMEOUT`].
-fn load(connection: &Connection, name: &str, owner: &str, source: &Source) -> Load {
-    let requests: Vec<(&'static str, Option<&'static str>)> = match source {
-        Source::Managed(root) => vec![(*root, None)],
-        Source::Fixed(list) => list
-            .iter()
-            .map(|(path, interface)| (*path, Some(*interface)))
-            .collect(),
-        Source::Only(path, interface, _) => vec![(*path, Some(*interface))],
-    };
+fn load(connection: &Connection, name: &str, owner: &str, requests: Vec<Request>) -> Load {
     let (connection, owner, name) = (connection.clone(), owner.to_owned(), name.to_owned());
     Box::pin(async move {
         let calls = requests
             .into_iter()
-            .map(|(path, interface)| call(&connection, &name, &owner, path, interface));
-        join_all(calls).await.into_iter().flatten().collect()
+            .map(|request| call(&connection, &name, &owner, request));
+        join_all(calls).await
     })
 }
 
-async fn call(
-    connection: &Connection,
-    name: &str,
-    owner: &str,
-    path: &'static str,
-    interface: Option<&'static str>,
-) -> Option<(Sequence, Event)> {
+async fn call(connection: &Connection, name: &str, owner: &str, request: Request) -> Answer {
+    let (path, interface) = request;
     let reply = match interface {
         None => {
             timeout(
@@ -404,12 +446,12 @@ async fn call(
     let reply = match reply {
         Ok(Ok(reply)) => reply,
         Ok(Err(err)) => {
-            tracing::warn!(error = %err, name, path, "the service refused to load; it is shown with no objects until it restarts");
-            return None;
+            tracing::warn!(error = %err, name, path, "the service refused to load");
+            return Err(request);
         }
         Err(_) => {
-            tracing::warn!(name, path, "the service did not answer within 5 s; it is shown with no objects until it restarts");
-            return None;
+            tracing::warn!(name, path, "the service did not answer its load within 5 s");
+            return Err(request);
         }
     };
     let event = match interface {
@@ -427,10 +469,10 @@ async fn call(
             "the service answered its load with an unexpected type"
         );
     }
-    Some((reply.recv_position(), event?))
+    Ok(event.map(|event| (reply.recv_position(), event)))
 }
 
-async fn loaded(load: &mut Option<Load>) -> Vec<(Sequence, Event)> {
+async fn loaded(load: &mut Option<Load>) -> Vec<Answer> {
     match load {
         Some(load) => load.await,
         None => std::future::pending().await,
@@ -572,6 +614,26 @@ mod tests {
         assert_ne!(back.owner, first.owner);
         assert!(back.generation > gone.generation);
         assert!(!back.objects.contains_key("/root/a"));
+    }
+
+    /// A service owns its name before its objects are there, and refuses the first load. What
+    /// was refused is asked again; the interface that answered is not lost meanwhile.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_refused_load_is_asked_again() {
+        let (_bus, server, client) = testbus::start(NAME).await;
+        testbus::add_object(&server, "/root/a", "Alpha", 10).await;
+        let source = Source::Fixed(vec![
+            ("/root/a", testbus::INTERFACE),
+            ("/other", testbus::INTERFACE),
+        ]);
+        let mut rx = spawn(&Handle::current(), client, NAME, source);
+        let first = testbus::wait_for(&mut rx, |s| level(s, "/root/a") == Some(10)).await;
+        assert_eq!(level(&first, "/other"), None);
+        // Outside the object manager's root, so no signal announces it: only a load shows it.
+        testbus::add_object(&server, "/other", "Late", 7).await;
+        let snap = testbus::wait_for(&mut rx, |s| level(s, "/other") == Some(7)).await;
+        assert_eq!(level(&snap, "/root/a"), Some(10));
+        assert_eq!(snap.generation, first.generation, "the same owner");
     }
 
     #[tokio::test(flavor = "current_thread")]

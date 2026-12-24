@@ -27,6 +27,7 @@ use zbus::{OwnedObjectPath, Variant};
 
 use crate::mirror::{self, Snapshot, Source, TIMEOUT};
 use crate::props::{self, Objects, Props, PROPERTIES};
+use crate::retry;
 use crate::runtime::{Bus, Buses};
 
 pub const UPOWER: &str = "org.freedesktop.UPower";
@@ -593,11 +594,12 @@ impl PowerBattery {
 /// A search for the battery that powers the machine.
 type Finding = Pin<Box<dyn Future<Output = Option<PowerBattery>> + Send>>;
 
-/// The first device UPower lists that is a battery powering the machine; `None` when there is
-/// none, as on a desktop, and, with one journal line, when UPower does not answer.
+/// The first device UPower lists that is a battery powering the machine, or `Some(None)` when
+/// there is none, as on a desktop; `None`, with a journal line, when UPower or a device that may
+/// be the battery did not answer.
 // shortcut: a battery added after UPower started is followed only from UPower's next start;
 // follow `DeviceAdded` when a machine with a hot-swapped battery needs it.
-async fn power_battery(connection: Connection) -> Option<PowerBattery> {
+async fn power_battery(connection: Connection) -> Option<Option<PowerBattery>> {
     let listed = async {
         let upower = Proxy::new(&connection, UPOWER, UPOWER_PATH, UPOWER).await?;
         let paths: Vec<OwnedObjectPath> = upower.call("EnumerateDevices", &()).await?;
@@ -614,6 +616,7 @@ async fn power_battery(connection: Connection) -> Option<PowerBattery> {
             return None;
         }
     };
+    let mut skipped = false;
     for path in paths {
         let read = async {
             let device = Proxy::new(&connection, UPOWER, path.clone(), PROPERTIES).await?;
@@ -628,10 +631,12 @@ async fn power_battery(connection: Connection) -> Option<PowerBattery> {
             Ok(Ok(read)) => read,
             Ok(Err(err)) => {
                 tracing::warn!(device = %path.as_str(), error = %err, "a device of UPower could not be read; it is skipped");
+                skipped = true;
                 continue;
             }
             Err(_) => {
                 tracing::warn!(device = %path.as_str(), "a device of UPower did not answer within 5 s; it is skipped");
+                skipped = true;
                 continue;
             }
         };
@@ -640,14 +645,14 @@ async fn power_battery(connection: Connection) -> Option<PowerBattery> {
         {
             let path = path.as_str().to_owned();
             let interfaces = BTreeMap::from([(DEVICE_IFACE.to_owned(), props)]);
-            return Some(PowerBattery {
+            return Some(Some(PowerBattery {
                 objects: BTreeMap::from([(path.clone(), interfaces)]),
                 path,
                 signals,
-            });
+            }));
         }
     }
-    None
+    (!skipped).then_some(None)
 }
 
 async fn run(
@@ -715,7 +720,11 @@ async fn run(
         if generation != searched {
             searched = generation;
             power = None;
-            finding = owned.then(|| Box::pin(power_battery(connection.clone())) as Finding);
+            finding = owned.then(|| {
+                let connection = connection.clone();
+                let search = retry::retried(move || power_battery(connection.clone()));
+                Box::pin(async { search.await.flatten() }) as Finding
+            });
         }
         // Both backlights are read at start, and then only when something signals that they
         // changed, so the idle model wakes for no backlight (doc_osd.md OD13).
@@ -946,9 +955,7 @@ async fn execute(
     };
     timeout(bound, call)
         .await
-        .map_err(|_| {
-            zbus::Error::Failure(format!("no answer within {} s", bound.as_secs()))
-        })?
+        .map_err(|_| zbus::Error::Failure(format!("no answer within {} s", bound.as_secs())))?
         .map(|_| ())
 }
 #[cfg(test)]
@@ -1039,7 +1046,10 @@ mod tests {
             ("Percentage", Variant::from(50u32)),
         ]);
         assert_eq!(battery(&wrong), None);
-        assert_eq!(profiles(&device(&[("Profiles", Variant::from(3u32))])), None);
+        assert_eq!(
+            profiles(&device(&[("Profiles", Variant::from(3u32))])),
+            None
+        );
         let wrong = device(&[
             ("Capacity", Variant::from(90u32)),
             ("ChargeCycles", Variant::from(4u32)),
@@ -1410,7 +1420,10 @@ mod tests {
             .unwrap();
         let state = wait_for(&mut rx, |state| state.refused == 1).await;
         assert!(state.charge_limit.is_some_and(|limit| limit.enabled));
-        assert_eq!(state.limit_answered, 2, "the limit on, then the refused one off");
+        assert_eq!(
+            state.limit_answered, 2,
+            "the limit on, then the refused one off"
+        );
     }
 
     /// UPower listing `listed`, whose battery answers the charge limit after `answers_after`.
@@ -1448,6 +1461,34 @@ mod tests {
         );
         let state = wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
         assert_eq!(state.health.and_then(|health| health.cycles), Some(120));
+    }
+
+    /// UPower owns its name before the battery's object is there.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_battery_that_could_not_be_read_at_first_is_searched_for_again() {
+        let bus = TestBus::start();
+        let server = slow_battery(&bus, &[GONE], Duration::ZERO).await;
+        let (mut rx, _commands) = spawn(
+            &Handle::current(),
+            Buses::with(bus.client().await),
+            PathBuf::from("/nonexistent"),
+            PathBuf::from("/nonexistent"),
+        );
+        // Past the first search, which starts as UPower's owner is known, and before the second.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(rx.borrow().charge_limit.is_none());
+        let battery = FakeBattery {
+            kind: 2,
+            power_supply: true,
+            limited: false,
+            answers_after: Duration::ZERO,
+        };
+        server
+            .object_server()
+            .at(GONE, battery)
+            .await
+            .expect("the late battery");
+        wait_for(&mut rx, |state| state.charge_limit.is_some()).await;
     }
 
     #[tokio::test(flavor = "current_thread")]

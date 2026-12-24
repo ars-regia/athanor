@@ -6,7 +6,8 @@ icon name, and a dbusmenu at /MenuBar: "_Open window", a separator, the check it
 (on), the radio items "Low quality" (off) and "High quality" (on), the disabled "Sync
 now", the submenu "More" with "About", and "Hidden", which is invisible. A second item at
 /PassiveItem is Passive and registered by its path: the bar must not draw it. Both register
-with the watcher whenever it appears, so they survive athanor-shelld's restart.
+with the watcher whenever it appears, so they survive athanor-shelld's restart. After that
+restart the active item refuses its first GetAll, as an application that is not ready yet.
 
 Every call that acts is appended to /out/$RIG_TAG-tray.log: "Activate 0 0",
 "SecondaryActivate 0 0", "ContextMenu 0 0", "Scroll -120 vertical", "AboutToShow 0",
@@ -121,9 +122,17 @@ def layout():
     ])
 
 
+# How many times the items registered, and whether the next GetAll of the active one is refused.
+state = {"registrations": 0, "refuse": False}
+
+
 def on_call(_connection, _sender, path, interface, method, parameters, invocation):
     # With no get_property callback, GDBus hands the Properties calls to this function.
-    if interface == PROPERTIES and method == "GetAll":
+    if interface == PROPERTIES and method == "GetAll" and path == "/StatusNotifierItem" and state["refuse"]:
+        state["refuse"] = False
+        log("GetAll refused")
+        invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "not ready")
+    elif interface == PROPERTIES and method == "GetAll":
         invocation.return_value(GLib.Variant("(a{sv})", (props(path),)))
     elif interface == PROPERTIES and method == "Get":
         _, name = parameters.unpack()
@@ -154,6 +163,9 @@ def on_call(_connection, _sender, path, interface, method, parameters, invocatio
 
 
 def register(bus):
+    state["registrations"] += 1
+    state["refuse"] = state["registrations"] == 2
+
     def done(connection, result, service):
         try:
             connection.call_finish(result)

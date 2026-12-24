@@ -23,6 +23,7 @@ use zbus::{Connection, Message, Proxy};
 
 use crate::mirror::{self, Source, TIMEOUT};
 use crate::props::{self, Objects, Props};
+use crate::retry;
 use crate::runtime::{Bus, Buses};
 
 pub const NM: &str = "org.freedesktop.NetworkManager";
@@ -283,7 +284,12 @@ impl Reach {
 /// runtime: no device, access point, connection or secret is held, and there is no command
 /// channel.
 pub fn connected(handle: &Handle, connection: Connection) -> watch::Receiver<Option<Reach>> {
-    let manager = mirror::spawn(handle, connection, NM, Source::Only(NM_PATH, NM, &["State"]));
+    let manager = mirror::spawn(
+        handle,
+        connection,
+        NM,
+        Source::Only(NM_PATH, NM, &["State"]),
+    );
     mirror::map(handle, manager, |snapshot| {
         let manager = props::lookup(&snapshot.objects, NM_PATH, NM)?;
         props::get_u32(manager, "State").map(Reach::of)
@@ -599,7 +605,8 @@ async fn run(
                         info_tx.clone(),
                     );
                     handle.spawn(async move {
-                        let info = read_info(&connection, &owner, &path).await;
+                        let read = || read_info(&connection, &owner, &path);
+                        let info = retry::retried(read).await.flatten();
                         if info.is_none() {
                             tracing::warn!(
                                 path,
@@ -660,8 +667,19 @@ fn failure(why: &str) -> zbus::Error {
     zbus::Error::Failure(why.to_owned())
 }
 
-/// The settings of the profile at `path`, or `None`.
-async fn read_info(connection: &Connection, owner: &str, path: &str) -> Option<ConnectionInfo> {
+/// Whether the error `name` is a refusal to this user, from NetworkManager or from the bus.
+fn denied(name: &str) -> bool {
+    name.ends_with(".PermissionDenied") || name.ends_with(".AccessDenied")
+}
+
+/// The settings of the profile at `path`; `Some(None)` when they cannot be read however often
+/// they are asked for: a profile of another user, or settings that do not decode. `None` when
+/// NetworkManager failed or did not answer.
+async fn read_info(
+    connection: &Connection,
+    owner: &str,
+    path: &str,
+) -> Option<Option<ConnectionInfo>> {
     let call = connection.call_method(
         Some(owner),
         path,
@@ -669,9 +687,13 @@ async fn read_info(connection: &Connection, owner: &str, path: &str) -> Option<C
         "GetSettings",
         &(),
     );
-    let reply: Message = no_answer(timeout(TIMEOUT, call).await).ok()?;
-    let settings: BTreeMap<String, Props> = reply.body().deserialize().ok()?;
-    connection_info(&settings)
+    let reply: Message = match no_answer(timeout(TIMEOUT, call).await) {
+        Ok(reply) => reply,
+        Err(zbus::Error::MethodError(name, ..)) if denied(&name) => return Some(None),
+        Err(_) => return None,
+    };
+    let settings = reply.body().deserialize::<BTreeMap<String, Props>>().ok();
+    Some(settings.and_then(|settings| connection_info(&settings)))
 }
 
 impl Context {
@@ -749,7 +771,7 @@ async fn command_of(context: &Context, command: NetworkCommand) -> zbus::Result<
         }
         NetworkCommand::Details(path, reply) => {
             let info = match &context.owner {
-                Some(owner) => read_info(&context.connection, owner, &path).await,
+                Some(owner) => read_info(&context.connection, owner, &path).await.flatten(),
                 None => None,
             };
             // The asker has stopped waiting when the send fails.
@@ -1131,6 +1153,8 @@ mod tests {
         /// The identifier of each agent registration: there must be none.
         registered: Vec<String>,
         get_settings: HashMap<String, u32>,
+        /// `GetSettings` of `SAVED` fails the first time, as from a service not ready yet.
+        late: bool,
         /// Ssid, key-mgmt and psk of each `AddAndActivateConnection`.
         joined: Vec<(Vec<u8>, Option<String>, Option<String>)>,
         /// `DeactivateConnection` is refused.
@@ -1333,13 +1357,11 @@ mod tests {
         fn get_settings(
             &self,
         ) -> zbus::fdo::Result<HashMap<String, HashMap<String, OwnedVariant>>> {
-            *self
-                .log
-                .lock()
-                .unwrap()
-                .get_settings
-                .entry(self.path.to_owned())
-                .or_default() += 1;
+            let mut log = self.log.lock().unwrap();
+            *log.get_settings.entry(self.path.to_owned()).or_default() += 1;
+            if self.path == SAVED && std::mem::take(&mut log.late) {
+                return Err(zbus::fdo::Error::Failed("not ready".into()));
+            }
             if self.fail {
                 return Err(zbus::fdo::Error::AccessDenied("another user's".into()));
             }
@@ -1549,6 +1571,24 @@ mod tests {
         let log = rig.log.lock().unwrap();
         assert_eq!(log.get_settings[BROKEN], 1);
         assert_eq!(log.get_settings[SAVED], 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_profile_whose_first_read_failed_is_asked_again() {
+        let bus = TestBus::start();
+        let log = Shared::default();
+        log.lock().unwrap().late = true;
+        let _nm = serve(&bus, &log).await;
+        let client = bus.client().await;
+        let (mut states, _commands) = spawn(&Handle::current(), Buses::with(client));
+        wait_for(&mut states, |state| {
+            state
+                .wifi
+                .as_ref()
+                .is_some_and(|wifi| wifi.networks.iter().any(|n| n.saved.is_some()))
+        })
+        .await;
+        assert_eq!(log.lock().unwrap().get_settings[SAVED], 2);
     }
 
     #[tokio::test(flavor = "current_thread")]

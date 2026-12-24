@@ -173,6 +173,7 @@ def main():
         "the item shows again once it registered anew",
         wait_for(lambda: buttons(app, Atspi, "Test item"), 10),
     )
+    check("although it refused its first read", logged("GetAll refused")())
     check("the bar outlives the watcher", alive(pid))
 
     text = client_log.read_text(encoding="utf-8")
