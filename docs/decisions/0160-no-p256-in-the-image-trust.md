@@ -25,7 +25,8 @@ that pulls the image.
   statement was read through secondary sources: the publishers' sites did not answer.
 - NIST asks for a much faster move to post-quantum cryptography and announces earlier deprecation
   dates ([statement of 2026-12-03](https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security)).
-  Its report IR 8547, final in October 2026, deprecated ECDSA after 2030 and disallowed it after 2035.
+  Its report [IR 8547](https://csrc.nist.gov/pubs/ir/8547/final), final on 2026-10-27, deprecates ECDSA of every
+  strength from 112 bits up after 2030 and disallows it after 2035.
 - Chrome rejects TLS chains with a P-256 CA key from 2027-03-15 and recommends P-384, or RSA of at
   least 3072 bits, meanwhile ([announcement](https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o/m/F3coxh88BgAJ)).
 - containers/image verifies no ML-DSA signature, and [Sigstore](https://blog.sigstore.dev/pqc-sigstore/)
