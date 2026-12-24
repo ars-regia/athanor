@@ -615,9 +615,9 @@ alert of PL51; findings without a fix are listed in the weekly statistics.
 In 1.0 the job `image-vulnerabilities` (`scripts/ci/image_vulnerabilities.py`, #1173) scans
 `:stable` and `:latest` of every system image with grype. It verifies the digest with the
 project key, then reads its SBOM (PL17). A high, critical or unrated finding fails the job when it
-is in a Fedora RPM with a fixed build, or in a component inside a package this repository builds
-that has a fixed version; the failure raises the alert of PL51, and the report names the package
-and the fixed version. The other findings are only listed: those with no fix, those below high,
+is in a Fedora RPM with a fixed build, or in a component that has a fixed version and sits inside a
+package this repository builds or in no package at all; the failure raises the alert of PL51, and
+the report names the package and the fixed version. The other findings are only listed: those with no fix, those below high,
 and those in a component inside a package somebody else builds, which waits for that package.
 The packages the scanner cannot match, such as the Azoth kernel, are named. The job also fails
 when a signature, an SBOM or the vulnerability database cannot be read or verified, when no

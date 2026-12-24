@@ -14,9 +14,9 @@ and rebuilt packages, RPM Fusion, negativo17, NVIDIA): it is left out and named 
 
 A finding of high or critical severity, or that nobody has rated yet, fails the run when its fix
 can be shipped: a Fedora RPM with a fixed build, or a component compiled into a package this
-repository builds. A component inside a package somebody else builds waits for that package. That
-one, a finding without a fix and one below high severity are only listed. The report names packages,
-versions and advisories, never how one is exploited.
+repository builds or that no package holds. A component inside a package somebody else builds waits
+for that package. That one, a finding without a fix and one below high severity are only listed. The
+report names packages, versions and advisories, never how one is exploited.
 
 A run that saw nothing does not pass. It fails when the database, a signature or an SBOM cannot be
 had, when an SBOM holds no Fedora package, when the database holds no advisory for the image's
