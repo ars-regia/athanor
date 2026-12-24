@@ -12,8 +12,8 @@ runs the recovery console when it cannot (SN17).
 | Field | Value |
 | --- | --- |
 | Repository | https://github.com/Smithay/smithay |
-| Revision | `0316804243e4a37f200b98dfc0c63cc0418fa28f` |
-| Date | 2026-12-21 |
+| Revision | `907cdaa774f9d7d62a2767a4de98bd4c6780df12` |
+| Date | 2026-12-22 |
 
 The revision is pinned in `Cargo.toml`; `deny.toml` admits this repository and no other git
 source. A new revision changes both lines and this table in one commit.
