@@ -202,6 +202,33 @@ fn first_fault(
     seen.insert((connector, fault))
 }
 
+/// The EDID of `connector`, or none when it has no blob or cannot be read, which is logged.
+fn edid_of(
+    device: &impl ControlDevice,
+    connector: connector::Handle,
+    name: &str,
+    seen: &mut HashSet<(connector::Handle, EdidFault)>,
+) -> Option<Vec<u8>> {
+    match read_edid(device, connector) {
+        Ok(edid) => edid,
+        Err(error) => {
+            if first_fault(seen, connector, EdidFault::Unreadable) {
+                tracing::warn!(%error, output = name, "the EDID of a monitor could not be read");
+            } else {
+                tracing::debug!(%error, output = name, "the EDID of a monitor could not be read");
+            }
+            None
+        }
+    }
+}
+
+/// Whether `read`, the identity in the EDID of the connector that `output` shows, names another
+/// monitor than the one `output` was set up for. No identity read says nothing: a monitor whose
+/// EDID fails once is not taken down for it.
+fn is_another_monitor(output: &Output, read: Option<athanor_edid::Identity>) -> bool {
+    read.is_some_and(|read| crate::output_state::Identity::of(output) != read.into())
+}
+
 /// The output of `connector`, reporting the make, model and serial in its EDID
 /// (`athanor-edid`, so the strings equal athanor-osd's), or today's placeholder when the
 /// connector has no EDID blob, it cannot be read, or it does not parse.
@@ -212,17 +239,7 @@ fn connector_output(
     seen: &mut HashSet<(connector::Handle, EdidFault)>,
     mode: Mode,
 ) -> Output {
-    let edid = match read_edid(device, connector) {
-        Ok(edid) => edid,
-        Err(error) => {
-            if first_fault(seen, connector, EdidFault::Unreadable) {
-                tracing::warn!(%error, output = name, "the EDID of a monitor could not be read");
-            } else {
-                tracing::debug!(%error, output = name, "the EDID of a monitor could not be read");
-            }
-            None
-        }
-    };
+    let edid = edid_of(device, connector, name, seen);
     output_of(edid.as_deref(), name, connector, seen, mode)
 }
 
@@ -981,6 +998,7 @@ impl State {
                 return;
             }
         };
+        self.take_down_replaced();
         for event in events {
             match event {
                 DrmScanEvent::Connected {
@@ -1016,6 +1034,37 @@ impl State {
         self.retry_dark_monitors();
         // The record of the new set, once the scan has set up every monitor (ADR-0159).
         self.restore_outputs();
+    }
+
+    /// Takes down every monitor, shown or disabled, whose connector now holds another one, for
+    /// `retry_dark_monitors` to set that one up. A monitor swapped between two scans, as while
+    /// the machine slept, was never seen unplugged, and the scanner compares only the modes.
+    fn take_down_replaced(&mut self) {
+        let Backend::Drm(drm) = &mut self.backend else {
+            return;
+        };
+        let shown = drm.outputs.values().map(|head| &head.output);
+        let outputs: Vec<Output> = shown.chain(&self.output_management.disabled).cloned().collect();
+        let mut replaced = Vec::new();
+        for (info, crtc) in drm.scanner.crtcs() {
+            let handle = info.handle();
+            let Some(output) = outputs.iter().find(|output| connector_of(output) == Some(handle)) else {
+                continue;
+            };
+            if info.state() != connector::State::Connected {
+                continue;
+            }
+            let name = output.name();
+            let edid = edid_of(drm.heads.device(), handle, &name, &mut drm.edid_faults);
+            let read = identity_of(edid.as_deref(), &name, handle, &mut drm.edid_faults);
+            if is_another_monitor(output, read) {
+                tracing::info!(output = name, "another monitor took the place of this one");
+                replaced.push((info.clone(), crtc));
+            }
+        }
+        for (info, crtc) in replaced {
+            self.disconnected(&info, crtc);
+        }
     }
 
     /// The monitors the scanner holds plugged in that no output shows: one that had no CRTC to
@@ -2820,7 +2869,7 @@ impl DrmLeaseHandler for State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        first_fault, render_path, identity_of, kept_mode, kernel_refused, leftover, lock_shown,
+        first_fault, render_path, identity_of, is_another_monitor, kept_mode, kernel_refused, leftover, lock_shown,
         output_of, pacing, reset_may_fix, stays_lit, after_nothing_new, EdidFault, FailureLog, Frames, Leftover,
         LockFrames, NotSetUp, Role, Timing, Wake, CONNECTOR_OFF, CRTC_OFF, PLANE_OFF,
     };
@@ -2921,6 +2970,29 @@ pub(crate) mod tests {
             crate::output_state::Identity::of(&output),
             crate::output_state::Identity::Edid { .. }
         ));
+    }
+
+    /// Monitors of the same model and modes differ only in their serial, which the scanner does
+    /// not compare. An EDID that is missing or bad on a rescan takes nothing down.
+    #[test]
+    fn a_monitor_swapped_on_its_connector_is_another_one() {
+        let mode = smithay::output::Mode {
+            size: (1920, 1080).into(),
+            refresh: 60_000,
+        };
+        let read = |edid: &[u8]| identity_of(Some(edid), "DP-1", handle(), &mut Default::default());
+        let shown = |edid: Option<&[u8]>| output_of(edid, "DP-1", handle(), &mut Default::default(), mode);
+        let mut twin = dell();
+        twin[12] = 2;
+        twin[127] = twin[127].wrapping_sub(1);
+        let output = shown(Some(&dell()));
+        assert!(!is_another_monitor(&output, read(&dell())), "the same monitor");
+        assert!(is_another_monitor(&output, read(&twin)), "another serial");
+        assert!(!is_another_monitor(&output, None), "no EDID this time");
+        assert!(!is_another_monitor(&output, read(&[0; 128])), "a bad EDID this time");
+        let placeholder = shown(None);
+        assert!(!is_another_monitor(&placeholder, None), "still no EDID");
+        assert!(is_another_monitor(&placeholder, read(&dell())), "its EDID came later");
     }
 
     #[test]

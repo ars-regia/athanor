@@ -65,6 +65,16 @@ impl Identity {
     }
 }
 
+impl From<athanor_edid::Identity> for Identity {
+    fn from(read: athanor_edid::Identity) -> Self {
+        Self::Edid {
+            make: read.make,
+            model: read.model,
+            serial: read.serial,
+        }
+    }
+}
+
 /// One head of a record: what a configuration sets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
