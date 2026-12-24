@@ -8,12 +8,11 @@ case the count and the explanation from golden/athanor-differences.toml, or `une
 It fails on a difference without an explanation, on an explanation without a difference (a
 cause that was fixed, or never held), and on an explanation without a cause or an issue, so a
 difference never passes as tolerated noise. A case may have several explanations, one per cause.
-An explanation may bound its difference: `regions`, rectangles [x, y, width, height] in capture
-pixels, and `pixels`, the most differing pixels its regions hold. A case whose explanations are
-bounded fails on more differing pixels outside every region of its explanations than the case's
-tolerance (compare.py's, as for an unbounded case), on an explanation whose regions hold more than
-its `pixels`, and on one whose regions hold none. Either every
-explanation of a case is bounded or none is, and those of BOUNDED_ISSUES are.
+Every explanation bounds its difference: `regions`, rectangles [x, y, width, height] in capture
+pixels, and `pixels`, the most differing pixels its regions hold. An explained case fails on more
+differing pixels outside every region of its explanations than the case's tolerance (compare.py's),
+on an explanation whose regions hold more than its `pixels`, and on one whose regions hold none: a
+capture waived whole hid a regression in the bar's workspaces module (#2133, the audit of #1588).
 A count cannot tell a moved panel from one that lost a control, so a case explained by an issue
 of OWN_ISSUES must also match, within the case's tolerance, golden/own/<surface>/<case>.png: its
 capture under athanor-sulphur, copied from --out after `rig.sh surface` and looked at.
@@ -64,14 +63,11 @@ NAMES = {}
 BAR_PRESET_SURFACES = ("bar", "bar-shield")
 LAYOUTS = {case.tag: case for case in cases.layout_cases()}
 
-# differing is None when there is no capture to compare. bounds, for a case whose explanations are
-# bounded, is (the pixels outside every region, their bounding box as WxH+X+Y, the pixels inside
-# the regions of each explanation in their order), and None when nothing measured them. own is the
-# pixels that differ from the case's reference in OWN, None when none was compared.
+# differing is None when there is no capture to compare. bounds, for an explained case, is (the
+# pixels outside every region, their bounding box as WxH+X+Y, the pixels inside the regions of each
+# explanation in their order), and None when nothing measured them. own is the pixels that differ
+# from the case's reference in OWN, None when none was compared.
 Result = namedtuple("Result", "surface case differing allowed closed bounds own", defaults=(None, None))
-# The issues whose explanations bound their difference: a capture waived whole hid a regression
-# in the bar's workspaces module drawn beside them (#2133, the audit of #1588).
-BOUNDED_ISSUES = (136, 737, 744, 918, 1994, 2128, 2129, 2130, 2131)
 # The issues whose regions cover most of a panel (the audit of #2197).
 OWN_ISSUES = (136, 1994, 2129, 2130)
 
@@ -193,29 +189,21 @@ def check_explanations(explanations):
             problems.append(f"{case}: the explanation has no cause")
         if not isinstance(issue, int) or isinstance(issue, bool) or issue < 1:
             problems.append(f"{case}: the explanation names no issue (a number from 1)")
-        if ("regions" in entry or "pixels" in entry) and not bounded(entry):
+        if not bounded(entry):
             problems.append(
-                f"{case}: a bound takes regions, rectangles [x, y, width, height] from 1 px, and pixels, a number from 1"
+                f"{case}: an explanation takes regions, rectangles [x, y, width, height] from 1 px, and pixels, a number from 1"
             )
-        elif issue in BOUNDED_ISSUES and not bounded(entry):
-            problems.append(f"{case}: an explanation of #{issue} bounds its difference with regions and pixels")
-    problems += [
-        f"{case}: bound every explanation of the case or none"
-        for case, entries in by_case.items()
-        if len({bounded(e) for e in entries}) > 1
-    ]
     return by_case, problems
 
 
 def check_bounds(r, entries):
     """What is wrong with a differing case against the bounds of its explanations."""
     if not all(bounded(e) for e in entries):
-        return []
+        return []  # check_explanations reports it
     if r.bounds is None:
-        return [f"{r.case}: its explanations are bounded, and nothing measured its pixels against them"]
+        return [f"{r.case}: nothing measured its pixels against the bounds of its explanations"]
     outside, box, inside = r.bounds
     found = []
-    # Outside its regions a bounded case keeps the tolerance an unbounded one has, compare.py's.
     if outside > r.allowed:
         found.append(
             f"{r.case}: {outside} pixel(s) differ outside every region of its explanations (tolerance {r.allowed}), within {box}"

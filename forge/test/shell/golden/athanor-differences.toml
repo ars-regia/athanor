@@ -2,9 +2,8 @@
 # cosmic-comp's golden by more than compare.py's tolerance. One entry per case and cause: the
 # cause and the issue that tracks it. A case with several causes has several entries. The
 # report fails on a difference without an entry and on an entry without a difference. An entry
-# may bound its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
-# `pixels`, the most differing pixels they hold (golden_report.py); the entries of #1994 and #2128
-# to #2131, #136, #737, #744 and #918 must. The bounds of #1994 are the bounding box of the sheet's mask in the golden report
+# bounds its difference by `regions`, rectangles [x, y, width, height] in capture pixels, and
+# `pixels`, the most differing pixels they hold (golden_report.py). The bounds of #1994 are the bounding box of the sheet's mask in the golden report
 # of 2026-12-19 (#2133) and that of its arrow's tip in the one of 2026-12-23 (#1602), 2 px wider on
 # each side, and a tenth more pixels than both held. Those of #2129 to #2131 were measured on
 # 2026-12-22 on the branch of pull request #2137, from two runs with equal results for #2130, one

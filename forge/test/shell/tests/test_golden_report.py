@@ -16,17 +16,17 @@ import golden_report as gr
 
 def result(case, differing, allowed=64, closed=False, surface="launcher"):
     """A case of the launcher, which draws none of the controls decision 28 hides."""
-    return gr.Result(surface, case, differing, allowed, closed)
+    return gr.Result(surface, case, differing, allowed, closed, (0, "", (100, 100)))
 
 
 def hidden_entries(surface, case):
     return [
-        {"case": case, "cause": cause, "issue": issue}
+        {"case": case, "cause": cause, "issue": issue, "regions": [[0, 0, 10, 10]], "pixels": 100}
         for cause, issue in (gr.HIDDEN[c] for c in gr.hidden(surface, case))
     ]
 
 
-GOOD = {"case": "a", "cause": "the clear colour", "issue": 591}
+GOOD = {"case": "a", "cause": "the clear colour", "issue": 591, "regions": [[0, 0, 10, 10]], "pixels": 100}
 BOUND = {"case": "a", "cause": "the badge", "issue": 591, "regions": [[10, 10, 20, 10]], "pixels": 150}
 
 
@@ -64,16 +64,17 @@ class GoldenReportTest(unittest.TestCase):
         self.assertIn("does not run", problems[0])
 
     def test_an_explanation_needs_a_cause_and_an_issue(self):
-        for entry in (
-            {"case": "a", "issue": 591},
-            {"case": "a", "cause": " ", "issue": 591},
-            {"case": "a", "cause": "x"},
-            {"case": "a", "cause": "x", "issue": 0},
-            {"case": "a", "cause": "x", "issue": "591"},
-            {"case": "a", "cause": "x", "issue": True},
+        for change in (
+            {"cause": None},
+            {"cause": " "},
+            {"issue": None},
+            {"issue": 0},
+            {"issue": "591"},
+            {"issue": True},
         ):
+            entry = {k: v for k, v in dict(GOOD, **change).items() if v is not None}
             _, problems = gr.report([result("a", 100)], [entry])
-            self.assertTrue(problems, entry)
+            self.assertEqual(len(problems), 1, change)
 
     def test_an_explained_difference_passes(self):
         text, problems = gr.report([result("a", 100), result("b", 3)], [GOOD])
@@ -102,7 +103,7 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
 
     def test_a_case_may_have_several_causes(self):
-        other = {"case": "a", "cause": "shadows", "issue": 592}
+        other = dict(GOOD, cause="shadows", issue=592)
         text, problems = gr.report([result("a", 100)], [GOOD, other])
         self.assertEqual(problems, [])
         self.assertIn("the clear colour (#591); shadows (#592)", text)
@@ -123,8 +124,7 @@ class GoldenReportTest(unittest.TestCase):
         self.assertIn("(tolerance 64), within 9x8+40+40", problems[0])
 
     def test_a_bound_keeps_the_tolerance_outside_its_regions(self):
-        """Outside its regions a bounded case is held to compare.py's tolerance, as an unbounded
-        case is: its noise passes up to the tolerance, and one pixel more fails."""
+        """Outside its regions an explained case is held to compare.py's tolerance: its noise passes up to the tolerance, and one pixel more fails."""
         allowed = gr.compare.TOLERANCE
         _, problems = gr.report([measured("a", allowed, "8x8+40+40", (140,))], [BOUND])
         self.assertEqual(problems, [])
@@ -144,10 +144,13 @@ class GoldenReportTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn('"the sheet" (#591); remove the entry', problems[0])
 
-    def test_a_case_bounds_every_explanation_or_none(self):
-        other = {"case": "a", "cause": "shadows", "issue": 592}
-        _, problems = gr.report([measured("a", 0, "", (140,))], [BOUND, other])
-        self.assertEqual(problems, ["a: bound every explanation of the case or none"])
+    def test_an_explanation_without_a_bound_fails(self):
+        """Whatever its issue and whatever else explains the case: a capture is never waived whole."""
+        other = {"case": "a", "cause": "shadows", "issue": 99999}
+        for entries in ([other], [BOUND, other]):
+            _, problems = gr.report([measured("a", 0, "", (140,))], entries)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("an explanation takes regions", problems[0])
 
     def test_a_malformed_bound_fails(self):
         for change in (
@@ -166,26 +169,12 @@ class GoldenReportTest(unittest.TestCase):
             entry = {k: v for k, v in dict(BOUND, **change).items() if v is not None}
             _, problems = gr.check_explanations([entry])
             self.assertEqual(len(problems), 1, change)
-            self.assertIn("a bound takes regions", problems[0])
+            self.assertIn("an explanation takes regions", problems[0])
 
     def test_a_bounded_case_left_unmeasured_fails(self):
-        _, problems = gr.report([result("a", 200)], [BOUND])
+        _, problems = gr.report([result("a", 200)._replace(bounds=None)], [BOUND])
         self.assertEqual(len(problems), 1)
         self.assertIn("nothing measured", problems[0])
-
-    def test_the_bounded_issues_must_carry_a_bound(self):
-        for issue in gr.BOUNDED_ISSUES:
-            _, problems = gr.check_explanations([dict(GOOD, issue=issue)])
-            self.assertEqual(problems, [f"a: an explanation of #{issue} bounds its difference with regions and pixels"])
-            self.assertEqual(gr.check_explanations([dict(BOUND, issue=issue)])[1], [])
-
-    def test_the_committed_bounds_cover_the_bounded_issues(self):
-        import tomllib
-
-        entries = tomllib.loads(gr.EXPLANATIONS.read_text(encoding="utf-8")).get("difference", [])
-        held = [e for e in entries if e.get("issue") in gr.BOUNDED_ISSUES]
-        self.assertTrue(held)
-        self.assertEqual([e["case"] for e in held if not gr.bounded(e)], [])
 
     def test_a_case_of_an_own_issue_must_match_its_own_reference(self):
         entry = dict(BOUND, issue=gr.OWN_ISSUES[0])
@@ -455,7 +444,8 @@ class GoldenReportTest(unittest.TestCase):
     @mock.patch.dict(gr.HIDDEN, SAMPLE)
     def test_a_decision_28_entry_for_a_control_the_case_does_not_draw_fails(self):
         tag = "bar-light-1.0-en"
-        stray = {"case": tag, "cause": gr.HIDDEN["bar-workspaces"][0], "issue": gr.HIDDEN["bar-workspaces"][1]}
+        cause, issue = gr.HIDDEN["bar-workspaces"]
+        stray = dict(GOOD, case=tag, cause=cause, issue=issue)
         _, problems = gr.report([result(tag, 100, surface="bar")], hidden_entries("bar", tag) + [stray])
         self.assertEqual(len(problems), 1)
         self.assertIn("does not draw", problems[0])

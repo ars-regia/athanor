@@ -537,8 +537,8 @@ follows the one that takes its session off the greeter, and its manual items are
    there (`forge/test/shell/golden_report.py#check_bounds`). *Amended on 2026-12-22 (proposed, to
    be approved by the maintainer with the pull request that records it; #1602):* with the outgoing
    compositor out of the image, the rig draws every case under this one, and the goldens stay as
-   they are, its frozen baseline; the entries of #136, #737, #744 and #918 bound their difference
-   too, since CI now compares these cases with this report, and the 30 cases of #136, #2129 and
+   they are, its frozen baseline; every entry bounds its difference, whatever its issue,
+   since CI now compares these cases with this report, and the 30 cases of #136, #2129 and
    #2130, whose regions cover most of a panel, must also match their own captures under this
    compositor in `golden/own/` (maintainer decision, 2026-12-23), as must the four of #1994
    (proposed, to be approved by the maintainer with the pull request that records it),
