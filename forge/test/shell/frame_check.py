@@ -8,9 +8,10 @@ first is the empty output, of one colour, the last the output once it has settle
 TILE pixels where the two differ are where the surfaces belong, and every tile a frame between them
 changes must be one of these. The first frame that breaks this goes to <png>. Fails too when the run
 proves nothing: fewer than three frames, frames of a second output, which nothing here reads, a
-first frame that shows something, a settled change too small to be a surface, or one that covers
-the output, as behind a dialog that dims it, where no frame can stray. That the last frame
-holds nothing stray is for the goldens to say, which `rig.sh surface` compares.
+first frame that shows something, a settled change too small to be a surface, or one that leaves
+less than a quarter of the output free, as behind a dialog that dims it, where hardly a frame can
+stray. That the settled frame holds the surface and nothing stray is for `rig.sh frames` to say,
+which compares this run's picture with the one `rig.sh surface` held to the goldens.
 
 shortcut: a stray frame over another surface, as a popover's over the bar, is seen only where it
 leaves that surface; record the surface alone when one must be seen there.
@@ -63,8 +64,8 @@ def check(files, width, height):
     box = bounds(settled)
     if min(box[2] - box[0], box[3] - box[1]) + 1 < SMALLEST:
         return f"the settled frame changes only {box}: no surface appeared", None, box
-    if len(settled) == -(-width // TILE) * -(-height // TILE):
-        return "the settled frame covers the output: no frame could stray", None, box
+    if len(settled) * 4 > -(-width // TILE) * -(-height // TILE) * 3:
+        return "the settled frame leaves less than a quarter of the output free: hardly a frame could stray", None, box
     for file in files[1:-1]:
         stray = changed(first, file.read_bytes(), width, height) - settled
         if stray:

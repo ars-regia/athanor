@@ -78,7 +78,7 @@
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
 #   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-<page> (a page of cases.py's SETTINGS_PAGES; run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
-#   rig.sh frames <bar|bar-*|dock|launcher|library|control-center|control-center-*|settings-*>   every frame athanor-sulphur draws while the surface opens, none of which may draw outside the settled one; the first that does is kept in <out>/<surface>-frame.png (frame_check.py, #2174; run build-frame-tap, build-compositor and the build of the surface first)
+#   rig.sh frames <bar|bar-*|dock|launcher|library|control-center|control-center-*|settings-*>   every frame athanor-sulphur draws while the surface opens, none of which may draw outside the settled one; the first that does is kept in <out>/<surface>-frame.png (frame_check.py, #2174; and the settled one must be the picture `surface` took; run build-frame-tap, build-compositor, the build of the surface and `surface` first)
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
@@ -2421,15 +2421,26 @@ frames)
         exit 2
         ;;
     esac
+    # The patterns above take any suffix: cases.py knows the names, and what follows deletes files.
+    first=$(python3 -B "$rig/cases.py" "$surface")
+    first=${first%%$'\t'*}
     require athanor-sulphur-tap build-frame-tap
-    mkdir -p "$out/frames/$surface"
+    if [ ! -f "$out/$first.png" ]; then
+        echo "rig.sh: $out/$first.png is missing; run rig.sh surface $surface first" >&2
+        exit 1
+    fi
+    mkdir -p "$out/frames/$surface" "$out/frames-still/$surface"
     rm -f "$out/$surface-frame.png"
     find "$out/frames/$surface" -type f -delete # an earlier run's would be read as this one's
-    trap 'find "$out/frames/$surface" -type f -delete' EXIT # about 4 MB each
+    trap 'find "$out/frames/$surface" -type f -delete' EXIT # 4 to 8 MB each
     tags=() frames=/out/frames/$surface
     capture_surface "$surface"
     in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/frame_check.py \
         "$frames" "${size[@]}" "/out/$surface-frame.png"
+    # What settled is what the frames are held to, so it must be the picture `surface` compared.
+    cp "$out/$first.png" "$out/frames-still/$surface/frames-$first.png"
+    in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
+        "/out/frames-still/$surface" /out "frames-$first"
     ;;
 surface | update-goldens)
     surface=${2:?usage: rig.sh $1 <surface>}

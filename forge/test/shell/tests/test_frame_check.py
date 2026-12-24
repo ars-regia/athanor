@@ -69,10 +69,10 @@ class FrameCheckTests(unittest.TestCase):
         self.assertIn("0-00000002.rgba draws at", errors)
         self.assertEqual(self.run_on(frame(), frame(bar), frame(bar, popover))[0], 0)
 
-    def test_a_settled_frame_that_covers_the_output_fails(self):
-        code, errors, _ = self.run_on(frame(), frame(PANEL), frame((0, 0, 319, 199)))
+    def test_a_settled_frame_that_leaves_little_free_fails(self):
+        code, errors, _ = self.run_on(frame(), frame(PANEL), frame((0, 0, 319, 159)))
         self.assertEqual(code, 1)
-        self.assertIn("no frame could stray", errors)
+        self.assertIn("less than a quarter", errors)
 
     def test_a_first_frame_that_shows_something_fails(self):
         code, errors, shown = self.run_on(frame((8, 8, 137, 148)), frame(), frame(PANEL))
