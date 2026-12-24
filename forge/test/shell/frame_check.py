@@ -10,8 +10,9 @@ changes must be one of these. The first frame that breaks this goes to <png>, or
 one, when it shows anything. Fails too when the run proves nothing: fewer than three frames, frames
 of a second output, which nothing here reads, a first frame that shows something, a settled change
 too small to be a surface, or one that leaves less than a quarter of the output free, as behind a
-dialog that dims it, where hardly a frame can stray. That the settled frame holds the surface and nothing stray is for `rig.sh frames` to say,
-which compares it with the picture that `rig.sh surface` held to the goldens.
+dialog that dims it, where hardly a frame can stray. That the settled frame holds the surface and
+nothing stray is for `rig.sh frames` to say, which compares it with the picture that `rig.sh
+surface` held to the goldens.
 
 shortcut: a stray frame over another surface, as a popover's over the bar, is seen only where it
 leaves that surface; record the surface alone when one must be seen there.
