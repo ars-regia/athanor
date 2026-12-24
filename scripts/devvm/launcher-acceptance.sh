@@ -41,9 +41,6 @@ CLEANED=0
 STATE_DIR='$HOME/.cache/launcher-acceptance'
 FIXTURES='$HOME/Documents/athanor-acceptance'
 APPS='$HOME/.local/share/applications'
-SHORTCUTS='$HOME/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1'
-# The launcher binds Super once per user and then leaves this marker (LA8).
-SUPER_MARKER='$HOME/.local/state/athanor/search/super-bound'
 # The launch stage's entries, and the files they write.
 LAUNCH_ID=os.athanor.LauncherAcceptanceWaylandInfo
 GLOBALS=/tmp/athanor-launcher-acceptance-globals
@@ -220,18 +217,6 @@ stage_deploy() {
     in_session systemctl --user daemon-reload
     in_session busctl --user call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig > /dev/null
     unit cat > /dev/null || fail "systemctl --user cat athanor-launcher.service found no unit"
-    # The user's copy of system_actions is removed at cleanup only when it did not exist.
-    if ! in_session "test -e $SHORTCUTS/system_actions"; then
-        mark no-system-actions
-    fi
-    # Without the marker the activation's start is a first one, which binds Super; cleanup
-    # puts back a marker that was there and removes one this run created.
-    if in_session "test -e $SUPER_MARKER"; then
-        mark super-marker
-        in_session "rm $SUPER_MARKER"
-    else
-        mark no-super-marker
-    fi
 }
 
 seat_session() {
@@ -249,39 +234,6 @@ relogin() {
     wait_until 90 in_session "wayland-info > /dev/null" || fail "the compositor does not answer after the login"
 }
 
-# Compares the user's copy of system_actions with the system file: the launcher's entry is the
-# one change.
-check_shortcuts() {
-    in_session python3 - << 'EOF' || fail "system_actions: see above"
-import os
-import re
-import sys
-
-ENTRY = re.compile(r'^\s*(\w+):\s*"((?:[^"\\]|\\.)*)",?\s*$')
-
-
-def parse(path):
-    entries = {}
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            match = ENTRY.match(line)
-            if match:
-                entries[match.group(1)] = match.group(2)
-    return entries
-
-
-user = parse(os.path.expanduser("~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions"))
-system = parse("/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions")
-launcher = user.get("Launcher", "")
-if not launcher.startswith("gdbus call --session --dest os.athanor.Launcher1 "):
-    sys.exit(f"Launcher is {launcher!r} in the user's copy")
-changed = {key: value for key, value in user.items() if key != "Launcher" and system.get(key) != value}
-if changed:
-    sys.exit(f"entries other than Launcher differ from the system file: {changed}")
-print(f"Launcher: {launcher}")
-EOF
-}
-
 stage_activation() {
     local since pid ms count
     stop_clean
@@ -297,7 +249,6 @@ stage_activation() {
     ms=$(shown_ms "$since" | head -n 1)
     echo "show time: first Show (D-Bus activation) ${ms} ms"
     ((ms <= SHOW_LIMIT_MS)) || fail "shown ms=$ms is above $SHOW_LIMIT_MS (item 1)"
-    check_shortcuts
     # Super: hide it, press Super, and the journal gets a second 'shown'.
     close_launcher || fail "the launcher does not close"
     # The tree says hidden even when the compositor still shows the last frame: the pixels decide.
@@ -1128,15 +1079,6 @@ stage_cleanup() {
         step "restoring the https default" in_session "if test -e $STATE_DIR/mimeapps.orig; then cp $STATE_DIR/mimeapps.orig \$HOME/.config/mimeapps.list; else rm -f \$HOME/.config/mimeapps.list; fi; rm -f $STATE_DIR/mimeapps.orig $STATE_DIR/mimeapps.none $STATE_DIR/mimeapps-saved"
     fi
     step "removing the fixture files" in_session "rm -f $APPS/$HTTPS_ID.desktop $HTTPS_OUT $APPS/$LAUNCH_ID.desktop $APPS/os.athanor.LauncherAcceptanceHostile.desktop $GLOBALS $SAMPLES.* $TERM_SCRIPT $SAMPLER"
-    if marked no-system-actions; then
-        step "removing the user's system_actions" in_session "rm -f $SHORTCUTS/system_actions $STATE_DIR/no-system-actions"
-    fi
-    if marked no-super-marker; then
-        step "removing the Super marker" in_session "rm -f $SUPER_MARKER $STATE_DIR/no-super-marker"
-    fi
-    if marked super-marker; then
-        step "restoring the Super marker" in_session "mkdir -p \$(dirname $SUPER_MARKER) && touch $SUPER_MARKER && rm $STATE_DIR/super-marker"
-    fi
     step "putting the accessibility bus back" a11y_restore
     if marked set-session-class; then
         step "stopping localsearch" in_session "systemctl --user stop localsearch-3.service"

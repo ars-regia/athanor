@@ -438,8 +438,8 @@ action = "zoom_in"
 keys = "Super+minus"
 action = "zoom_out"
 
-# Athanor's own one-time writes into COSMIC's files (the launcher's and the control center's,
-# ADR-0150 point 6), and COSMIC's stock commands for the launcher, the application library and
+# The one-time writes Athanor made into COSMIC's files up to 0.10 (the launcher's and the control
+# center's, ADR-0150 point 6), and COSMIC's stock commands for the launcher, the application library and
 # the overview, which Super alone, Super+A and Super+W replace (LA12, OV33): the defaults above in COSMIC's form, which the
 # import does not import. Each system action lists the commands that are not the user's.
 [cosmic]

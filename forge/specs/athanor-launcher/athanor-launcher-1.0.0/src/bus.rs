@@ -4,9 +4,6 @@
 
 pub const NAME: &str = "os.athanor.Launcher1";
 pub const PATH: &str = "/os/athanor/Launcher1";
-/// The system action written into COSMIC's shortcuts at start.
-pub const SHOW_COMMAND: &str =
-    "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show";
 
 const XML: &str = r#"<node><interface name="os.athanor.Launcher1"><method name="Show"/></interface></node>"#;
 

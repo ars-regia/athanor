@@ -572,11 +572,16 @@ mod tests {
     #[test]
     fn the_launcher_call_is_its_programs() {
         let launcher = include_str!("../../../athanor-launcher/athanor-launcher-1.0.0/src/bus.rs");
-        let command = format!(
-            "--dest {} --object-path {} --method {}.{}",
-            LAUNCHER.destination, LAUNCHER.path, LAUNCHER.interface, LAUNCHER.method
-        );
-        assert!(launcher.contains(&command), "{command}");
+        for needle in [
+            format!("NAME: &str = \"{}\"", LAUNCHER.destination),
+            format!("PATH: &str = \"{}\"", LAUNCHER.path),
+            format!(
+                "<interface name=\"{}\"><method name=\"{}\"/>",
+                LAUNCHER.interface, LAUNCHER.method
+            ),
+        ] {
+            assert!(launcher.contains(&needle), "{needle}");
+        }
     }
 
     /// The control center's call names what athanor-control-center serves: its name and path,

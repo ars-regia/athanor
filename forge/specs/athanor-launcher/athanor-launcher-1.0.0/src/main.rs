@@ -14,7 +14,6 @@ use athanor_layout::loader;
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
 use athanor_sulphur_client::glib_loop::GlibSource;
-use athanor_sulphur_client::shortcuts::{self, Binding};
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{crash_loop, dirs, journal, sandbox};
@@ -80,23 +79,6 @@ fn main() -> glib::ExitCode {
     let usage_dir = usage_path.parent().map_or_else(|| dirs.unit_runtime.clone(), Path::to_path_buf);
     if let Err(err) = std::fs::create_dir_all(&usage_dir) {
         tracing::warn!(error = %err, dir = %usage_dir.display(), "cannot create a directory the launcher writes");
-    }
-    // Super is ours only where the user left it to the system, and only at the first start
-    // with a state directory (doc_launcher.md, LA8 and §6): the marker sits beside the usage.
-    // It runs before the ruleset, which then leaves COSMIC's shortcuts read-only.
-    let bound = match (given_up, loader::state_home()) {
-        (false, Some(state)) => {
-            shortcuts::set_system_action_once("Launcher", bus::SHOW_COMMAND, &state.join("athanor/search/super-bound"))
-        }
-        _ => Ok(None),
-    };
-    match bound {
-        Ok(None) => tracing::info!("Super was bound once already, or there is no state directory: the shortcuts are not read"),
-        Ok(Some(Binding::Added)) => tracing::info!("Super now calls {}; the user's shortcuts had no entry for it", bus::NAME),
-        Ok(Some(Binding::ReplacedDefault)) => tracing::info!("Super now calls {} instead of the system's default", bus::NAME),
-        Ok(Some(Binding::Unchanged)) => tracing::info!("Super already calls {}", bus::NAME),
-        Ok(Some(Binding::UserChoice)) => tracing::info!("Super keeps the command the user chose; it does not call {}", bus::NAME),
-        Err(err) => tracing::warn!(error = %err, "Super is not bound to the launcher; it still opens from the bar"),
     }
     // Before GLib starts a thread (LA9). Writes: the launch sockets, the unit's runtime
     // directory, dconf, the cache (which holds qalc's per-run configuration directory), usage
