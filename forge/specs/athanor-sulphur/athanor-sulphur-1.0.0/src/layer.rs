@@ -397,7 +397,8 @@ impl State {
     pub fn active_output(&self) -> Option<Output> {
         let last = self
             .last_output
-            .clone()
+            .as_ref()
+            .and_then(|output| output.upgrade())
             .filter(|output| self.space.output_geometry(output).is_some());
         let focused = self
             .focused_window()

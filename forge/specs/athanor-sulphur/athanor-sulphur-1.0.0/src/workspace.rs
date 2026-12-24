@@ -15,7 +15,7 @@ use crate::state::{centred, granted, kept_before, place_again, relocate, set_kep
 use crate::tiling::{Direction, Tree};
 use smithay::backend::input::InputTime;
 use smithay::desktop::{find_popup_root_surface, PopupManager, Window};
-use smithay::output::Output;
+use smithay::output::{Output, WeakOutput};
 use smithay::reexports::wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1, GroupCapabilities},
     ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1, WorkspaceCapabilities},
@@ -297,8 +297,8 @@ impl Bound {
 }
 
 /// The output `place` chose for a window, kept until the window is on its workspace
-/// (`State::placement_output`).
-pub(crate) struct PlacedOn(pub(crate) Output);
+/// (`State::placement_output`). Weak: it stays with the window, which may outlive the monitor.
+pub(crate) struct PlacedOn(pub(crate) WeakOutput);
 
 impl State {
     /// The workspaces of `output`, in order; none for an output not in the space. The overview
@@ -391,7 +391,7 @@ impl State {
         window
             .user_data()
             .get::<PlacedOn>()
-            .map(|placed| placed.0.clone())
+            .and_then(|placed| placed.0.upgrade())
             .filter(|output| self.space.output_geometry(output).is_some())
             .or_else(|| self.active_output())
     }

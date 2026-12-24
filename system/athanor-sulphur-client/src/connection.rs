@@ -996,6 +996,35 @@ impl State {
         }
     }
 
+    /// The monitor of `output` went: no window is on it, or has a place on it. The compositor's
+    /// `output_leave` and empty `geometry` may never say so: it sends them after a frame, and
+    /// only through a `wl_output` this client still holds.
+    fn output_gone(&mut self, output: &ObjectId) {
+        self.output_modes.remove(output);
+        let Some(name) = self.output_names.remove(output) else {
+            return;
+        };
+        // Whether the window was on the monitor, which it leaves.
+        let leave = |window: &mut Window| {
+            let held = (window.outputs.len(), window.geometry.len());
+            window.outputs.retain(|entered| *entered != name);
+            window.geometry.retain(|(on, _)| *on != name);
+            held != (window.outputs.len(), window.geometry.len())
+        };
+        for window in self.windows.pending_values() {
+            leave(window);
+        }
+        let mut changed = Vec::new();
+        for window in self.windows.committed_values() {
+            if leave(window) {
+                changed.push(window.clone());
+            }
+        }
+        for window in changed {
+            self.push_window(Change::Changed(window));
+        }
+    }
+
     pub(crate) fn push_window(&mut self, change: Change<Window>) {
         self.events.push(match change {
             Change::Added(window) => Event::WindowAdded(window),
@@ -1125,8 +1154,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
             }
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(output) = state.outputs.remove(&name) {
-                    state.output_names.remove(&output.id());
-                    state.output_modes.remove(&output.id());
+                    state.output_gone(&output.id());
                     if output.version() >= 3 {
                         output.release();
                     }
@@ -1678,6 +1706,61 @@ mod tests {
             })
             .collect();
         assert_eq!(done, [("one".to_owned(), Some(Tiling::Tiled))]);
+    }
+
+    /// The compositor withdraws a monitor's global before it says that the windows left it.
+    #[test]
+    fn a_monitor_that_goes_leaves_every_window() {
+        let id = WindowId(1);
+        let place = crate::Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let mut state = State::default();
+        state
+            .output_names
+            .insert(ObjectId::null(), "DP-2".to_owned());
+        state.windows.insert(
+            id,
+            Window {
+                id,
+                app_id: String::new(),
+                title: "seen".to_owned(),
+                state: WindowState::default(),
+                outputs: vec!["DP-2".to_owned(), "DP-1".to_owned()],
+                workspaces: Vec::new(),
+                geometry: vec![("DP-2".to_owned(), place), ("DP-1".to_owned(), place)],
+            },
+        );
+        state.windows.commit_all();
+        // A title that waits for its `done`.
+        if let Some(window) = state.windows.pending(&id) {
+            window.title = "waits".to_owned();
+        }
+        state.output_gone(&ObjectId::null());
+        let seen: Vec<_> = state
+            .events
+            .iter()
+            .map(|event| match event {
+                Event::WindowChanged(window) => (
+                    window.title.as_str(),
+                    window.outputs.as_slice(),
+                    window.geometry.as_slice(),
+                ),
+                other => panic!("not a window change: {other:?}"),
+            })
+            .collect();
+        let left = (["DP-1".to_owned()], [("DP-1".to_owned(), place)]);
+        assert_eq!(seen, [("seen", left.0.as_slice(), left.1.as_slice())]);
+        match state.windows.commit(&id) {
+            Some(Change::Changed(window)) => {
+                assert_eq!(window.outputs, left.0);
+                assert_eq!(window.geometry, left.1);
+            }
+            other => panic!("not a change: {other:?}"),
+        }
     }
 
     fn connect_async(connection: &Connection) -> Result<Client, Error> {

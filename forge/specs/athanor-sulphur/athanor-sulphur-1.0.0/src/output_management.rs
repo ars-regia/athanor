@@ -693,6 +693,9 @@ impl State {
                 if plan.now.enabled {
                     self.remove_output(output);
                     withdraw_output(self, output);
+                    // Now, not after the next frame: one enabled again before it is the same
+                    // `Output`, which the records of what was sent would still hold.
+                    self.send_toplevel_states();
                     self.output_management.disabled.push(output.clone());
                 }
                 continue;
