@@ -357,12 +357,14 @@ jobs:
         run: bash forge/test/shell/rig.sh build-image
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
+      - name: Build athanor-sulphur with the rig's frame recorder
+        run: bash forge/test/shell/rig.sh build-frame-tap
       - name: Build and test the bar and check that it links no GTK library
         run: bash forge/test/shell/rig.sh build-bar
       - name: Build and test the daemon
         run: bash forge/test/shell/rig.sh build-shelld
       - name: Seal the binaries
-        run: bash forge/test/shell/rig.sh seal-bin athanor-bar athanor-shelld athanor-sulphur
+        run: bash forge/test/shell/rig.sh seal-bin athanor-bar athanor-shelld athanor-sulphur athanor-sulphur-tap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shell-rig-bin
@@ -370,6 +372,7 @@ jobs:
             .scratch/shell-rig/bin/athanor-bar
             .scratch/shell-rig/bin/athanor-shelld
             .scratch/shell-rig/bin/athanor-sulphur
+            .scratch/shell-rig/bin/athanor-sulphur-tap
             .scratch/shell-rig/bin/SEALED
           if-no-files-found: error
           retention-days: 1
@@ -408,9 +411,11 @@ jobs:
           name: shell-rig-bin
           path: .scratch/shell-rig/bin
       - name: Verify the binaries of the build job
-        run: bash forge/test/shell/rig.sh verify-bin athanor-bar athanor-shelld athanor-sulphur
+        run: bash forge/test/shell/rig.sh verify-bin athanor-bar athanor-shelld athanor-sulphur athanor-sulphur-tap
       - name: Cases against the goldens
         run: bash forge/test/shell/rig.sh surface "${{ matrix.scene }}"
+      - name: No frame drawn outside the settled surfaces
+        run: bash forge/test/shell/rig.sh frames "${{ matrix.scene }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -514,10 +519,14 @@ jobs:
         run: bash forge/test/shell/rig.sh build-image
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
+      - name: Build athanor-sulphur with the rig's frame recorder
+        run: bash forge/test/shell/rig.sh build-frame-tap
       - name: Build the dock
         run: bash forge/test/shell/rig.sh build-dock
       - name: Cases against the goldens
         run: bash forge/test/shell/rig.sh surface dock
+      - name: No frame drawn outside the settled surfaces
+        run: bash forge/test/shell/rig.sh frames dock
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -602,7 +611,7 @@ jobs:
         run: bash forge/test/shell/rig.sh verify-bin athanor-control-center athanor-sulphur athanor-sulphur-tap
       - name: Cases against the goldens
         run: bash forge/test/shell/rig.sh surface "${{ matrix.scene }}"
-      - name: No frame drawn outside the settled surface
+      - name: No frame drawn outside the settled surfaces
         run: bash forge/test/shell/rig.sh frames "${{ matrix.scene }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -625,6 +634,8 @@ jobs:
         run: bash forge/test/shell/rig.sh build-image
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
+      - name: Build athanor-sulphur with the rig's frame recorder
+        run: bash forge/test/shell/rig.sh build-frame-tap
       - name: Build the launcher and its decoder, with the qalc test required
         run: bash forge/test/shell/rig.sh build-launcher
       - name: End to end (calculator, toggle, show time, memory, frozen provider, hostile names, no localsearch)
@@ -633,6 +644,8 @@ jobs:
         run: bash forge/test/shell/rig.sh atspi launcher
       - name: Launcher surface cases (12) against the goldens
         run: bash forge/test/shell/rig.sh surface launcher
+      - name: No frame drawn outside the settled surfaces
+        run: bash forge/test/shell/rig.sh frames launcher
       - name: Window preview against its golden
         run: bash forge/test/shell/rig.sh launcher-window-preview
       - name: Orca's speech on the launcher against its transcript
@@ -665,12 +678,16 @@ jobs:
         run: bash forge/test/shell/rig.sh build-library
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
+      - name: Build athanor-sulphur with the rig's frame recorder
+        run: bash forge/test/shell/rig.sh build-frame-tap
       - name: Accessibility tree of the library
         run: bash forge/test/shell/rig.sh atspi library
       - name: Accessibility tree of the library in Italian
         run: bash forge/test/shell/rig.sh atspi library it
       - name: Library surface cases (12) against the goldens
         run: bash forge/test/shell/rig.sh surface library
+      - name: No frame drawn outside the settled surfaces
+        run: bash forge/test/shell/rig.sh frames library
       - name: Orca's speech on the library against its transcript
         run: bash forge/test/shell/rig.sh orca library
       - name: Orca's speech on the library in Italian against its transcript
