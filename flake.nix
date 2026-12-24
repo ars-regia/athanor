@@ -91,7 +91,7 @@
           duktape linux-pam expat gobject-introspection dbus
           # libpulseaudio: athanor-bar audio (libpulse-binding) links libpulse-mainloop-glib.so.0 by soname
           gtk4 pango cairo graphene gdk-pixbuf gtk4-layer-shell glib libpulseaudio
-          # compositors niri and cosmic-comp (smithay): wayland, pixman, gbm/drm/egl, xkbcommon, libseat, libinput, pipewire, libdisplay-info
+          # the compositor athanor-sulphur (Smithay): wayland, pixman, gbm/drm/egl, xkbcommon, libseat, libinput, pipewire, libdisplay-info
           wayland wayland-protocols libgbm libdrm libglvnd libxkbcommon seatd libinput pipewire libdisplay-info-target pixman
           # athanor-launcher and athanor-preview-render: tinysparql (tracker-sys, the localsearch client),
           # poppler-glib (the PDF decoder), libseccomp and fontconfig (glycin)

@@ -1524,6 +1524,7 @@ impl State {
         let layers: Vec<LayerSurface> = layer_map_for_output(output).layers().cloned().collect();
         let scale = output.current_scale();
         let transform = output.current_transform();
+        let shown: Vec<Output> = self.space.outputs().cloned().collect();
         let scanout = |surface: &WlSurface, surface_states: &SurfaceData| {
             let primary = update_surface_primary_scanout_output(
                 surface,
@@ -1531,7 +1532,20 @@ impl State {
                 surface_states,
                 None,
                 states,
-                default_primary_scanout_output_compare,
+                // An output that went draws no more, yet lives while anything holds it: it never
+                // keeps a surface from the output that shows it now.
+                |current, current_state, next, next_state| {
+                    if shown.contains(current) {
+                        default_primary_scanout_output_compare(
+                            current,
+                            current_state,
+                            next,
+                            next_state,
+                        )
+                    } else {
+                        next
+                    }
+                },
             );
             // Both send only what changed since they last sent it.
             if primary.as_ref() == Some(output) {

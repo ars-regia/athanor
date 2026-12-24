@@ -2,7 +2,7 @@
 `python3 - TOKEN... < keyboard_type.py`.
 
 Types through a throwaway uinput keyboard, so the keys reach the compositor as a real
-keyboard's would: Super reaches cosmic-comp's shortcuts and text reaches the focused
+keyboard's would: Super reaches the compositor's bindings and text reaches the focused
 surface. A token is text, typed with the US layout the dev VM uses, or a key named after
 an @: @super, @enter, @escape, @tab, @down, @up, @left, @right, which presses that key
 alone, or several joined by +, which presses them together (@super+shift+ctrl+right; the

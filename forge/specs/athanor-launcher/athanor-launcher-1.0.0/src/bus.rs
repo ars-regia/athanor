@@ -1,12 +1,9 @@
 //! `os.athanor.Launcher1` (LA8): one method, `Show`, which shows the launcher or hides it when
-//! shown. Super calls it through cosmic-comp's `Launcher` system action, the bar's launcher
+//! shown. Super calls it through athanor-sulphur's own binding, the bar's launcher
 //! module through `Opener::Launcher`; the bus starts the unit when it is down.
 
 pub const NAME: &str = "os.athanor.Launcher1";
 pub const PATH: &str = "/os/athanor/Launcher1";
-/// The system action written into cosmic-comp's shortcuts at start.
-pub const SHOW_COMMAND: &str =
-    "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show";
 
 const XML: &str = r#"<node><interface name="os.athanor.Launcher1"><method name="Show"/></interface></node>"#;
 

@@ -40,7 +40,7 @@ athanor-shelld 0
 athanor-state-migrate 0
 athanor-style 2
 athanor-sulphur 188
-athanor-sulphur-client 19
+athanor-sulphur-client 15
 athanor-switcher 7
 athanor-trust-state 0
 athanor-unit 1

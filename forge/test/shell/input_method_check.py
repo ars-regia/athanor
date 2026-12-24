@@ -5,8 +5,7 @@ athanor-sal-field. Starts the test input method; captures the field with the pre
 with the commit; and reads the field's text on the accessibility bus at each step: empty under
 the preedit, which is not text yet, and the committed text after.
 
-Under cosmic-comp every client of the scene binds zwp_input_method_v2, and the input method and
-grim run directly. Under RIG_COMPOSITOR=athanor the protocol and the capture are privileged
+The protocol and the capture are privileged
 (doc_own_stack.md OS4): the input method runs as rig-input-method.service and grim as
 rig-grim.service, through in-unit.sh, as rig-privileged-clients grants them. The capture reads
 RIG_CAPTURE_OUTPUT, which scene.sh sets to athanor-sulphur's first headless output.
@@ -51,18 +50,13 @@ def wait_for_text(Atspi, node, expected):
     return False
 
 
-def under_athanor():
-    return os.environ.get("RIG_COMPOSITOR") == "athanor"
-
-
 def capture_command(name):
-    grim = [IN_UNIT, "rig-grim.service", "/usr/bin/grim"] if under_athanor() else ["grim"]
-    return grim + ["-o", os.environ.get("RIG_CAPTURE_OUTPUT", "WINIT-0"), f"/out/{name}.png"]
+    output = os.environ["RIG_CAPTURE_OUTPUT"]
+    return [IN_UNIT, "rig-grim.service", "/usr/bin/grim", "-o", output, f"/out/{name}.png"]
 
 
 def method_command():
-    unit = [IN_UNIT, "rig-input-method.service"] if under_athanor() else []
-    return unit + [METHOD, PREEDIT, COMMIT]
+    return [IN_UNIT, "rig-input-method.service", METHOD, PREEDIT, COMMIT]
 
 
 def capture(name):

@@ -10,12 +10,12 @@ width=$1 height=$2 scale=$3 tag=$4
 shift 4
 [ "${1:-}" = "--" ] && shift
 settle=${RIG_SETTLE:-4}
-# RIG_COMPOSITOR=athanor runs athanor-sulphur in place of cosmic-comp, on its headless
-# backend with RIG_HEADLESS_OUTPUTS (default 1) virtual outputs of this size, at this scale
-# from its start (session.sh): headless-0, headless-1 and so on, left to right. The capture
+# athanor-sulphur runs on its headless backend with RIG_HEADLESS_OUTPUTS (default 1) virtual
+# outputs of this size, at this scale from its start (session.sh): headless-0, headless-1 and
+# so on, left to right. The capture
 # goes through the compositor itself, with grim run as its rig unit (in-unit.sh,
 # rig-privileged-clients); RIG_CAPTURE_OUTPUT names the first output for the clients that
-# capture on their own. With RIG_NESTED=1 it runs nested in sway instead, as cosmic-comp does.
+# capture on their own. With RIG_NESTED=1 it runs nested in sway instead.
 export RIG_TAG=$tag RIG_SCALE=$scale
 
 export XDG_RUNTIME_DIR=/run/user/1000
@@ -99,42 +99,11 @@ wait_for() { # wait_for <seconds> <command...>: poll four times a second
     done
 }
 
-# RIG_OUTPUTS=2 (kvm/run-in-guest.sh): cosmic-comp on its KMS backend drives the two
-# connected outputs of the vkms card kvm/vkms.sh built, one mode and scale each. libseat's
-# noop backend opens the card directly: the scene is root in a throwaway guest, with no seat
-# daemon, and the vkms card is the guest's only DRM device.
-kms_outputs() { # the connected connectors, e.g. Virtual-1
-    local status connector
-    for status in /sys/class/drm/card*-*/status; do
-        [ "$(cat "$status")" = connected ] || continue
-        connector=$(basename "$(dirname "$status")")
-        echo "${connector#card*-}"
-    done
-}
-
 any_display() { ls "$XDG_RUNTIME_DIR"/wayland-[0-9] > /dev/null 2>&1; }
 
 # The outputs the capture reads, left to right, and the grim that reads them.
 grim=(grim)
-if [ "${RIG_OUTPUTS:-1}" = 2 ]; then
-    COSMIC_BACKEND=kms LIBSEAT_BACKEND=noop cosmic-comp --no-xwayland &> "/out/$tag-cosmic-comp.log" &
-    wait_for 30 any_display
-    shopt -s nullglob
-    wayland_displays=("$XDG_RUNTIME_DIR"/wayland-[0-9])
-    shopt -u nullglob
-    WAYLAND_DISPLAY=$(basename "${wayland_displays[0]}")
-    export WAYLAND_DISPLAY
-    wait_for 20 cosmic-randr list > /dev/null
-    mapfile -t outputs < <(kms_outputs)
-    if [ "${#outputs[@]}" != 2 ]; then
-        echo "scene.sh: RIG_OUTPUTS=2 needs two connected connectors, found: ${outputs[*]}" >&2
-        exit 1
-    fi
-    for output in "${outputs[@]}"; do
-        cosmic-randr mode --scale "$scale" "$output" "$width" "$height" &>> "/out/$tag-randr.txt"
-    done
-    sleep 1
-elif [ "${RIG_COMPOSITOR:-cosmic}" = athanor ] && [ -z "${RIG_NESTED:-}" ]; then
+if [ -z "${RIG_NESTED:-}" ]; then
     count=${RIG_HEADLESS_OUTPUTS:-1}
     if ! [[ $count =~ ^[1-9][0-9]*$ ]]; then
         echo "scene.sh: RIG_HEADLESS_OUTPUTS must be a positive number, not '$count'" >&2
@@ -167,7 +136,6 @@ elif [ "${RIG_COMPOSITOR:-cosmic}" = athanor ] && [ -z "${RIG_NESTED:-}" ]; then
     wait_for 20 compositor_answers
     sleep 1
 else
-    outputs=(WINIT-0)
     # 1. The parent: wlroots headless on pixman, one output of the requested size.
     sway -c /repo/forge/test/shell/sway.conf &> "/out/$tag-sway.log" &
     sway_socket() { ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock > /dev/null 2>&1; }
@@ -188,34 +156,25 @@ else
     swaymsg output HEADLESS-1 mode "${width}x${height}" > /dev/null
 
     # 2. The nested compositor takes the next free socket; its one tiled window fills the output.
-    cosmic_display() {
+    nested_display() {
         for socket in "$XDG_RUNTIME_DIR"/wayland-[0-9]; do
             [ "$(basename "$socket")" != "$sway_display" ] && basename "$socket" && return 0
         done
         return 1
     }
-    wait_for 30 cosmic_display > /dev/null
-    WAYLAND_DISPLAY=$(cosmic_display)
+    wait_for 30 nested_display > /dev/null
+    WAYLAND_DISPLAY=$(nested_display)
     export WAYLAND_DISPLAY
-    if [ "${RIG_COMPOSITOR:-cosmic}" = athanor ]; then
-        # RIG_NESTED=1: athanor-sulphur on its winit backend in place of cosmic-comp, at the
-        # size of sway's output. RIG_PARENT_DISPLAY names sway, whose keys the nested
-        # compositor reads as its backend's; the capture is sway's.
-        export RIG_PARENT_DISPLAY=$sway_display
-        outputs=(HEADLESS-1)
-        grim=(env WAYLAND_DISPLAY="$sway_display" grim)
-        wait_for 20 timeout 5 wayland-info > /dev/null
-        sleep 1
-    else
-        wait_for 20 cosmic-randr list > /dev/null
-
-        # 3. Size and fractional scale of the nested output.
-        cosmic-randr mode --scale "$scale" WINIT-0 "$width" "$height" &> "/out/$tag-randr.txt"
-        sleep 1
-    fi
+    # athanor-sulphur on its winit backend, at the size of sway's output. RIG_PARENT_DISPLAY
+    # names sway, whose keys the nested compositor reads as its backend's; the capture is sway's.
+    export RIG_PARENT_DISPLAY=$sway_display
+    outputs=(HEADLESS-1)
+    grim=(env WAYLAND_DISPLAY="$sway_display" grim)
+    wait_for 20 timeout 5 wayland-info > /dev/null
+    sleep 1
 fi
 
-# 4. The scene: the client under test.
+# 3. The scene: the client under test.
 faketime -f "$frozen" "$@" &> "/out/$tag-client.log" &
 client=$!
 sleep "$settle"
@@ -230,7 +189,7 @@ if [ -n "${RIG_HOLD:-}" ]; then
     set +f
 fi
 
-# 5. One PNG, from inside the compositor; two or more outputs side by side, left to right.
+# 4. One PNG, from inside the compositor; two or more outputs side by side, left to right.
 grab() { # grab <output> <png>: grim, bounded, so a capture that never completes fails the scene
     local rc=0
     timeout 10 "${grim[@]}" -o "$1" "$2" || rc=$?

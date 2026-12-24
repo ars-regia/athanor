@@ -3,7 +3,6 @@
 
 import contextlib
 import io
-import os
 import subprocess
 import sys
 import tempfile
@@ -95,45 +94,27 @@ class WalkTest(unittest.TestCase):
         return status, stderr.getvalue()
 
     def test_wtype_runs_in_its_rig_unit(self):
-        for compositor, prefix in [
-            ("athanor", ["/repo/forge/test/shell/in-unit.sh", "rig-wtype.service", "/usr/bin/wtype"]),
-            ("cosmic", ["wtype"]),
-            (None, ["wtype"]),
-        ]:
-            commands = []
+        prefix = ["/repo/forge/test/shell/in-unit.sh", "rig-wtype.service", "/usr/bin/wtype"]
+        commands = []
 
-            def record(command, **_):
-                commands.append(command)
-                return done(0)
+        def record(command, **_):
+            commands.append(command)
+            return done(0)
 
-            env = {} if compositor is None else {"RIG_COMPOSITOR": compositor}
-            with mock.patch.dict("os.environ", env, clear=False):
-                if compositor is None:
-                    os.environ.pop("RIG_COMPOSITOR", None)
-                self.run_walk(FakeOrca(), record, ("Tab", "shift+F10"))
-            presses = [c for c in commands if c[: len(prefix)] == prefix]
-            self.assertEqual(
-                [c[len(prefix) :] for c in presses],
-                [["-k", "Tab"], ["-M", "shift", "-k", "F10", "-m", "shift"]],
-                compositor,
-            )
-            self.assertEqual(len(presses), len([c for c in commands if "Quit" not in c]), compositor)
+        self.run_walk(FakeOrca(), record, ("Tab", "shift+F10"))
+        presses = [c for c in commands if c[: len(prefix)] == prefix]
+        self.assertEqual(
+            [c[len(prefix) :] for c in presses],
+            [["-k", "Tab"], ["-M", "shift", "-k", "F10", "-m", "shift"]],
+        )
+        self.assertEqual(len(presses), len([c for c in commands if "Quit" not in c]))
 
-    def test_orca_runs_in_orca_service_under_athanor_sulphur(self):
-        for compositor, prefix in [
-            ("athanor", ["/repo/forge/test/shell/in-unit.sh", "orca.service", "/usr/bin/orca"]),
-            ("cosmic", ["orca"]),
-            (None, ["orca"]),
-        ]:
-            env = {} if compositor is None else {"RIG_COMPOSITOR": compositor}
-            with mock.patch.dict("os.environ", env, clear=False):
-                if compositor is None:
-                    os.environ.pop("RIG_COMPOSITOR", None)
-                self.assertEqual(
-                    walk.orca_command("/out/log"),
-                    [*prefix, "--replace", "--debug-file=/out/log"],
-                    compositor,
-                )
+    def test_orca_runs_in_orca_service(self):
+        self.assertEqual(
+            walk.orca_command("/out/log"),
+            ["/repo/forge/test/shell/in-unit.sh", "orca.service", "/usr/bin/orca",
+             "--replace", "--debug-file=/out/log"],
+        )
 
     def test_a_failed_quit_kills_orca_and_says_why(self):
         orca = FakeOrca()

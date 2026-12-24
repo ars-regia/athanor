@@ -353,7 +353,7 @@ stop_window() {
 
 HEAD2=/sys/class/drm/card1-Virtual-2/status
 
-# The second virtio head: status on or off, then a change uevent, which cosmic-comp needs
+# The second virtio head: status on or off, then a change uevent, which the compositor needs
 # to see the output come or go (the forced status alone raises none).
 second_head() { # second_head on|off|detect
     guest_ssh "echo $1 | sudo tee $HEAD2 > /dev/null && sudo udevadm trigger --action=change /sys/class/drm/card1"
@@ -361,8 +361,8 @@ second_head() { # second_head on|off|detect
 surfaces_are() { [[ $(in_session python3 - < "$HERE/bar_surfaces.py") == "$1" ]]; }
 
 # An output that comes and goes, three times: the bar keeps its process, draws one populated
-# surface per output, and never destroys a departed output's surface (cosmic-comp 1.8.0
-# closes the connection of a client that does).
+# surface per output, and keeps its connection when an output leaves (a client the
+# compositor disconnects is restarted, and MainPID would change).
 stage_hotplug() {
     guest_ssh "test -e $HEAD2" || fail "one head: start the dev VM with GPU_OUTPUTS=2 (devvm.env)"
     [[ $(unit is-active) == active ]] || fresh_start

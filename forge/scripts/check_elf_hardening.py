@@ -25,7 +25,7 @@ workspace's target/release and must be:
 Files that are not ELF (shell wrappers such as athanor-sulphur-session) and symbolic links are
 skipped. RPMs of a workspace spec that hold no ELF file at all are a finding: the workspace's
 specs all install a binary, so none found means the gate looked in the wrong place. An upstream
-spec (with Source lines, such as cosmic-comp) keeps its own flags and is not checked. Usage:
+spec (with Source lines, such as greenboot-rs) keeps its own flags and is not checked. Usage:
 check_elf_hardening.py SPEC RPM... ; exit 1 on a finding, 2 on a file it cannot read.
 """
 

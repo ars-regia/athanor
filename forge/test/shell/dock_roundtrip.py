@@ -2,7 +2,7 @@
 """dock_roundtrip.py - scene.sh's RIG_HOLD for rig.sh dock-roundtrip. BR7's knob `none`
 and the `bar` preset take the dock's surface off screen, and `visible` brings it back.
 Three times each, the island must leave and come back within 3 s, in the same process: a
-client whose connection cosmic-comp closes exits, so the same pid alive at the end proves
+client whose connection the compositor closes exits, so the same pid alive at the end proves
 the compositor kept it.
 """
 

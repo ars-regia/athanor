@@ -1,9 +1,7 @@
 //! The overlay's Landlock (doc_osd.md OD12), applied at start while the process has one
 //! thread, before the audio model's thread, the Tokio runtime and any GIO object. Steps 1 to 3
 //! grant what volume, the microphone and the two backlights use; the network and media models
-//! of step 3 need only the buses. Of the COSMIC files only the directory of cosmic-comp's
-//! touchpad override is granted, in that compositor's session alone, by the program's start
-//! (OD12, OD17 step 5); i2c-dev is not:
+//! of step 3 need only the buses. No COSMIC file is granted, nor is i2c-dev:
 //!
 //! - read beneath `/usr` and `/etc`: the libraries, the icon themes and fonts of the image,
 //!   fontconfig's configuration, the GSettings schemas, dconf's profile, libpulse's

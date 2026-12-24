@@ -2,6 +2,8 @@
 
 Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommendations of review batch 2 (ADR-0095). Revision 1 (draft, 2026-10-05) applied the maintainer's decisions of that day.** It specifies how the Athanor session handles languages, regions, keyboard layouts and input methods: how our crates and applications are translated, which languages and locale data the image ships, where the system and user settings are stored, how the shell's clock and calendar follow the region, how keyboard layouts are configured and switched on cosmic-comp, which input method framework the session runs and how it is confined, what the greeter shows before login, and which fonts cover non-Latin scripts. The Settings application's pages and the first-run screens are not designed here. This document defines the preferences, where they are stored, and the interface those two programs call. LN6 and LN7 were qualified on 2026-11-01 for #825: a user manager that outlives the session can hold an older value back (`doc_session.md` SN2). Revision 2 was amended on 2026-11-04 by a name-only revision under ADR-0134, approved by the maintainer with #970, which renames the compositor's client crate to `athanor-sulphur-client` (`athanor_sulphur_client` in Rust paths). Only identifiers are renamed; the specified behaviour does not change. An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in LN9: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them. An amendment of 2026-12-13, by the maintainer's decision ([ADR-0151](../decisions/0151-own-allow-first-scope-of-1-0.md) decision 3, amended on that date, #1654, #1420), moves input methods (LN11 and LN12, and the cross-document changes and implementation step that depend on them) and the emoji picker to release 1.1.
 
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #1602):* the compositor this document names beside `athanor-sulphur`, its package and its patches have left the repository, and Sulphur's session is the only one. Every statement below about that compositor or its session is a record of the time it was written, and requires nothing of the shipped system.
+
 ## 1. Context
 
 - **What binds this document.**
@@ -86,7 +88,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
     - #2778 and #1968 were found by search on 2026-10-05; their pages were not read.
 - **Locale data on the image** (checked on 2026-10-05, glibc 2.42-16.fc43).
   - `glibc-all-langpacks` is installed with an installed size of 237,950,035 bytes. `localedef --list-archive` lists 887 locales.
-  - The image keeps `glibc-all-langpacks` deliberately (`system/Containerfile:443`).
+  - The image keeps `glibc-all-langpacks` deliberately (`system/Containerfile:440`).
   - `forge/config/packages.json` previously also installed `glibc-langpack-en` (5,992,542 bytes) and `glibc-langpack-it` (3,720,981 bytes). These duplicate data that all-langpacks already ships (removed in LN19 step 1).
   - `/usr/share/locale` holds 699 language directories (335 MB), because Fedora keeps translations inside the main packages (`%_install_langs` is `all`).
   - composefs is enabled (`/usr/lib/ostree/prepare-root.conf`), so the two identical locale archives (`locale-archive` and `locale-archive.real`, 233,242,544 bytes each, same sha256) are stored once.
@@ -111,7 +113,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
     | my                      | Padauk                          |
     | el / ru / vi            | Noto Sans                       |
 
-  - The shell test rig installs Inter and two Noto families (`forge/test/shell/Containerfile:23`) and, in a later stage, `adwaita-sans-fonts` and `adwaita-mono-fonts` (`:54`), but not the Hebrew and CJK Noto families.
+  - The shell test rig installs Inter (`rsms-inter-fonts`) and two Noto families (`forge/test/shell/Containerfile:17`) and, in a later stage, `adwaita-sans-fonts` and `adwaita-mono-fonts` (`:48`), but not the Hebrew and CJK Noto families.
 - **Accounts and region** (checked on 2026-10-05).
   - AccountsService 23.13.9 stores a user's language as `Language` (one locale) and `Languages` (an ordered list), set through `SetLanguage` and `SetLanguages`. It has no property for formats.
   - GNOME stores the region in the GSettings key `org.gnome.system.locale region`. At login gnome-session sets `LC_NUMERIC`, `LC_TIME`, `LC_MONETARY`, `LC_PAPER`, `LC_ADDRESS`, `LC_TELEPHONE` and `LC_MEASUREMENT` to it, and leaves them unset when the region equals `LANG` (gnome-session `leader-main.c:129-158`, main at d3c610c1, 2026-09-20).
@@ -163,7 +165,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
 **LN4. Languages and locale data in the image.**
 
 - **Our catalogs** ship for Italian and English (SH13, SW14). The test rig adds German and the right-to-left pseudo-locale, which never ship.
-- **glibc locales.** All of them stay through `glibc-all-langpacks`, which the base image already ships (`system/Containerfile:443`). `glibc-langpack-en` and `glibc-langpack-it` leave `forge/config/packages.json`: together they hold 9.7 MB of locale data that all-langpacks already provides.
+- **glibc locales.** All of them stay through `glibc-all-langpacks`, which the base image already ships (`system/Containerfile:440`). `glibc-langpack-en` and `glibc-langpack-it` leave `forge/config/packages.json`: together they hold 9.7 MB of locale data that all-langpacks already provides.
   - No locale is generated at first boot, and `/etc` holds no locale archive, so every locale a user picks works on the immutable image without a rebuild.
 - **Translations of third-party packages** stay as Fedora ships them: all languages, inside each package.
 - **Spell-checking dictionaries** ship for each shipped language: `hunspell-en` is already installed, and `hunspell-it` (1,441,631 bytes) is added. Other dictionaries come from Software as described in LN15.
@@ -303,7 +305,7 @@ Status: **revision 2, approved by the maintainer on 2026-10-08 with the recommen
   - An engine added later that needs the network (a cloud engine) is excluded.
 - **The lock screen.** cosmic-comp#2702 sends keys typed on the lock screen to the input method that holds the keyboard grab.
   - Until spike S2 shows that our cosmic-comp build hands the keyboard to the lock surface while an input method is active, the input method cannot be enabled in a release image.
-  - If the defect holds on 1.8.0, our cosmic-comp package carries a patch that drops the input method's grab while the session is locked and restores it on unlock. We already carry a patch (the layer-surface focus patch in `1.8.0-1.fc43.athanor1`), and this one is proposed upstream.
+  - If the defect holds on 1.8.0, our cosmic-comp package carries a patch that drops the input method's grab while the session is locked and restores it on unlock. We already carry a patch (the layer-surface focus patch in `1.8.0-1.fc43.athanor1`), and this one is proposed upstream. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #1602):* the package and its patches have left the repository, so no such patch is carried.
   - The lock specification's acceptance includes this case (section 3).
 - **One slot per seat.** cosmic-comp gives a seat's single input-method slot to the first client that binds it (cosmic-osk#44). `athanor-osk`, the on-screen keyboard of `doc_accessibility.md` (its decision 5), runs on the input-method and virtual-keyboard protocols, so it competes with IBus for that slot. Both documents state this rule:
   - while an IBus engine is enabled, IBus holds the slot, and `athanor-osk` sends its keys through `zwp_virtual_keyboard_v1` only, so they reach the active engine like keys from a hardware keyboard;
@@ -455,7 +457,7 @@ Applied with the approval of this document. Line numbers into code are those of 
   - Software applies the Chromium input-method override (LN11);
   - Software extends Flatpak's `extra-languages` if spike S3 requires it (LN14).
 - **`forge/specs/athanor-base-config/`:** adds `SOURCES/usr/share/polkit-1/rules.d/40-athanor-locale1.rules` and its `%files` line in `athanor-base-config.spec` (LN5, LN19 step 3).
-- **`forge/test/shell/Containerfile:23`:** adds `google-noto-sans-hebrew-fonts` and `google-noto-sans-cjk-vf-fonts` (LN13); `adwaita-sans-fonts` and `adwaita-mono-fonts` are there already, at `:54` (#532).
+- **The rig's fonts, beside `rsms-inter-fonts` (`forge/test/shell/Containerfile:17`):** adds `google-noto-sans-hebrew-fonts` and `google-noto-sans-cjk-vf-fonts` (LN13); `adwaita-sans-fonts` and `adwaita-mono-fonts` are there already, at `:48` (#532).
 - **`forge/config/packages.json`:** removes `glibc-langpack-en` and `glibc-langpack-it`, and adds `hunspell-it` (`packages.json#upstream_core`, LN4). `ibus-wayland` and `ibus-panel` are added at LN19 step 5.
 - Amendments received, from the maintainer's rulings of 2026-10-05: LN7 gains the first-run hand-off step (`doc_first_run.md` FR15); the `system_actions` file of LN9 is defined here as the single owner of that file.
 

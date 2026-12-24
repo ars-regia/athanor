@@ -10,10 +10,6 @@ use gio::glib;
 use gio::prelude::*;
 
 pub use athanor_bus_api::control_center1::{NAME, PATH};
-/// What Super+C runs: a method call on the user bus, which starts the unit when it is down.
-pub const TOGGLE_COMMAND: &str =
-    "busctl --user call os.athanor.ControlCenter1 /os/athanor/ControlCenter1 os.athanor.ControlCenter1 Toggle";
-
 const XML: &str = r#"<node><interface name="os.athanor.ControlCenter1">
 <method name="Show"><arg type="s" name="page" direction="in"/></method>
 <method name="Toggle"/>

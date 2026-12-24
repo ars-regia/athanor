@@ -185,7 +185,7 @@ def stage_recovery(m, args):
 
 
 def stage_start(m, args):
-    """From cosmic-comp's start to the first frame of the bar and the dock, at a real login.
+    """From athanor-sulphur's start to the first frame of the bar and the dock, at a real login.
     The variable reaches the session through environment.d; on the way out the file goes,
     and so does the variable the user manager read from it at login."""
     conf = "~/.config/environment.d/90-athanor-shell-bench.conf"
@@ -194,7 +194,7 @@ def stage_start(m, args):
         input("Reboot the reference machine, log in on it, then press Enter here. ")
         time.sleep(10)
         hz = int(m.run("getconf CLK_TCK"))
-        pid = int(m.run("pgrep -u $(id -u) -x cosmic-comp").split()[0])
+        pid = int(m.run("systemctl --user show -p MainPID --value athanor-sulphur.service"))
         start_ticks = int(m.run(f"cat /proc/{pid}/stat").decode().rsplit(")", 1)[1].split()[19])
         boot, mono = (int(v) for v in m.run(
             "python3 -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME), time.clock_gettime_ns(time.CLOCK_MONOTONIC))'").split())

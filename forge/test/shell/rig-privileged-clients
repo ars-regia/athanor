@@ -14,6 +14,10 @@
 /usr/bin/athanor-sal-pointer rig-pointer.service zwlr_virtual_pointer_manager_v1
 # wtype's virtual keyboard presses the keys of the Orca walks (orca_walk.py), run as rig-wtype.service.
 /usr/bin/wtype rig-wtype.service zwp_virtual_keyboard_manager_v1
+# wl-copy and wl-paste read and set the clipboards of `rig.sh toolkit-clipboard`
+# (toolkit_clipboard_check.py), run by in-unit.sh as rig-wl-copy.service and rig-wl-paste.service.
+/usr/bin/wl-copy rig-wl-copy.service ext_data_control_manager_v1 zwlr_data_control_manager_v1
+/usr/bin/wl-paste rig-wl-paste.service ext_data_control_manager_v1 zwlr_data_control_manager_v1
 # cc-probe reads and acts on the windows of compositor_e2e.py, run by in-unit.sh as rig-cc-probe.service.
 /usr/bin/cc-probe rig-cc-probe.service ext_foreign_toplevel_list_v1 athanor_toplevel_manager_v1 athanor_toplevel_actions_v1 athanor_keyboard_group_manager_v1 keyboard-group-set ext_workspace_manager_v1 athanor_workspace_tiling_manager_v1
 # The same grants in rig-user-cc-probe.service, which fake_systemd.py --origin answers as a unit the

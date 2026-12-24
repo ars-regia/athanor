@@ -137,6 +137,11 @@ def sync_sub_lock(
         if not commands:
             raise RuntimeError("\n".join(problems))
         for cmd in commands:
+            # An earlier update of this pass may have moved this crate too, as tracing moves
+            # tracing-attributes: cargo then refuses the version it no longer holds.
+            held = lock_file.read_text(encoding="utf-8")
+            if cmd not in _sync_commands(root_held, held, manifest, verify_mod.semver_compatible)[0]:
+                continue
             with tempfile.TemporaryDirectory() as neutral:
                 res = run_cmd(cmd, cwd=neutral, capture_output=True, text=True)
             if res.returncode != 0:

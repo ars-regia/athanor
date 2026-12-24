@@ -5,8 +5,8 @@
 # never writes a file a dying client still executes (ETXTBSY). The shell then joins the cgroup
 # /sys/fs/cgroup/<unit>, made if it is missing (grim runs again in scene.sh's RIG_STABLE loop),
 # and execs the binary from /usr/bin, so the pid stays the client's. The cgroup tree is
-# writable only in the container's systemd mode, which rig.sh's in_rig sets with
-# RIG_COMPOSITOR: callers use this script only under RIG_COMPOSITOR=athanor.
+# writable only in the container's systemd mode, which rig.sh's in_rig sets for
+# every scene.
 set -euo pipefail
 
 # It writes /usr/bin and the cgroup tree: only inside the rig's container, never on a host.

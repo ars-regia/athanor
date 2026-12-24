@@ -516,15 +516,6 @@ item = "section 3"
 purpose = "The Azoth kernel: sources, pins, build, bump bot, NVIDIA modules, boot matrix"
 
 [[component]]
-path = "forge/specs/cosmic-comp"
-kind = "rpm spec"
-area = "shell"
-status = "specified"
-spec = "doc_compositor.md"
-item = "CO3"
-purpose = "cosmic-comp with Athanor's patches, which no session of the image starts; it leaves tier 2 in 1.0 (ADR-0141 decision 3)"
-
-[[component]]
 path = "forge/specs/greenboot-rs"
 kind = "rpm spec"
 area = "signing-update"
@@ -602,15 +593,6 @@ status = "specified"
 spec = "doc_ci.md"
 item = "CI27"
 purpose = "Pull Request gate: changed areas, the gate verdict, the pinned tools of just check, the known-red list, the Rust security audit (clippy, cargo-deny)"
-
-[[component]]
-path = "scripts/cosmic-comp-rebase"
-kind = "script tool"
-area = "shell"
-status = "specified"
-spec = "doc_compositor.md"
-item = "CO3"
-purpose = "Rebases Athanor's cosmic-comp patches on a new upstream tag; it leaves with forge/specs/cosmic-comp in 1.0 (ADR-0141 decision 3)"
 
 [[component]]
 path = "scripts/decode-drm-panic.py"
@@ -733,7 +715,7 @@ area = "shell"
 status = "specified"
 spec = "doc_shell.md"
 item = "SH2"
-purpose = "The shell's only client of cosmic-comp: windows, workspaces, outputs, launches"
+purpose = "The shell's only client of the compositor: windows, workspaces, outputs, launches"
 
 [[component]]
 path = "system/athanor-controls"

@@ -570,32 +570,36 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_and_control_center_calls_are_their_programs() {
+    fn the_launcher_call_is_its_programs() {
         let launcher = include_str!("../../../athanor-launcher/athanor-launcher-1.0.0/src/bus.rs");
-        let control_center =
-            include_str!("../../../athanor-control-center/athanor-control-center-1.0.0/src/bus.rs");
-        for (call, source, command) in [
-            (
-                &LAUNCHER,
-                launcher,
-                format!(
-                    "--dest {} --object-path {} --method {}.{}",
-                    LAUNCHER.destination, LAUNCHER.path, LAUNCHER.interface, LAUNCHER.method
-                ),
-            ),
-            (
-                &CONTROL_CENTER,
-                control_center,
-                format!(
-                    "call {} {} {} {}",
-                    CONTROL_CENTER.destination,
-                    CONTROL_CENTER.path,
-                    CONTROL_CENTER.interface,
-                    CONTROL_CENTER.method
-                ),
+        for needle in [
+            format!("NAME: &str = \"{}\"", LAUNCHER.destination),
+            format!("PATH: &str = \"{}\"", LAUNCHER.path),
+            format!(
+                "<interface name=\"{}\"><method name=\"{}\"/>",
+                LAUNCHER.interface, LAUNCHER.method
             ),
         ] {
-            assert!(source.contains(&command), "{call:?}: {command}");
+            assert!(launcher.contains(&needle), "{needle}");
+        }
+    }
+
+    /// The control center's call names what athanor-control-center serves: its name and path,
+    /// both taken from `athanor_bus_api::control_center1`, its interface and the method.
+    #[test]
+    fn the_control_center_call_is_its_programs() {
+        let control_center =
+            include_str!("../../../athanor-control-center/athanor-control-center-1.0.0/src/bus.rs");
+        assert_eq!(
+            (CONTROL_CENTER.destination, CONTROL_CENTER.path),
+            (control_center1::NAME, control_center1::PATH)
+        );
+        for needle in [
+            "pub use athanor_bus_api::control_center1::{NAME, PATH};".to_owned(),
+            format!("<interface name=\"{}\">", CONTROL_CENTER.interface),
+            format!("<method name=\"{}\"/>", CONTROL_CENTER.method),
+        ] {
+            assert!(control_center.contains(&needle), "{needle}");
         }
     }
 

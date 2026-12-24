@@ -1,7 +1,7 @@
 //! athanor-control-center: the panel of doc_control_center.md. athanor-control-center.service
 //! runs it, and the session bus starts that unit when `os.athanor.ControlCenter1` is called
-//! (CC2). `--bind-shortcut` is the login oneshot that binds Super+C and exits. `--record-exit` is the unit's ExecStopPost: it counts a failed run towards the
-//! crash-loop limit (doc_shell.md SH8).
+//! (CC2). `--record-exit` is the unit's ExecStopPost: it counts a failed run towards the crash-loop
+//! limit (doc_shell.md SH8).
 
 mod airplane;
 mod bus;
@@ -26,7 +26,6 @@ use athanor_services::battery::BACKLIGHT_ROOT;
 use athanor_services::Runtime;
 use athanor_style::appearance::{Appearance, Watch};
 use athanor_sulphur_client::glib_loop::GlibSource;
-use athanor_sulphur_client::shortcuts::{self, Binding};
 use athanor_sulphur_client::Client;
 use athanor_unit::dirs::Dirs;
 use athanor_unit::{crash_loop, dirs, journal, sandbox};
@@ -39,31 +38,6 @@ use crate::panel::Panel;
 fn backlight_root() -> PathBuf {
     env::var_os("ATHANOR_CONTROL_CENTER_BACKLIGHT_DIR")
         .map_or_else(|| PathBuf::from(BACKLIGHT_ROOT), PathBuf::from)
-}
-
-/// Super+C is ours only where the user left it free, and only once per user (CC9): the marker
-/// sits in the state directory. Only the login oneshot calls it: the panel's unit cannot
-/// write cosmic-comp's shortcuts.
-fn bind_shortcut(state: &Path) {
-    match shortcuts::set_custom_binding_once(
-        &["Super"],
-        "c",
-        bus::TOGGLE_COMMAND,
-        &state.join("super-c-bound"),
-    ) {
-        Ok(None) => tracing::info!("Super+C was bound once already"),
-        Ok(Some(Binding::Added)) => tracing::info!("Super+C now calls {}", bus::NAME),
-        Ok(Some(Binding::Unchanged)) => tracing::info!("Super+C already calls {}", bus::NAME),
-        Ok(Some(Binding::UserChoice | Binding::ReplacedDefault)) => {
-            tracing::info!(
-                "Super+C keeps the action the user chose; it does not call {}",
-                bus::NAME
-            );
-        }
-        Err(err) => {
-            tracing::warn!(error = %err, "Super+C is not bound to the control center; it still opens from the bar")
-        }
-    }
 }
 
 fn main() -> ExitCode {
@@ -81,18 +55,6 @@ fn main() -> ExitCode {
         }
     };
     let mode = parse_mode(env::args_os().nth(1).map(|arg| arg.to_string_lossy().into_owned()).as_deref());
-    if mode == Mode::BindShortcut {
-        // The login oneshot (CC9): no crash-loop record, no surface, no bus name.
-        let Some(state) = loader::state_home().map(|home| home.join("athanor/control-center")) else {
-            tracing::error!("no state directory to keep the Super+C marker in");
-            return ExitCode::FAILURE;
-        };
-        if let Err(err) = std::fs::create_dir_all(&state) {
-            tracing::warn!(error = %err, dir = %state.display(), "cannot create the state directory");
-        }
-        bind_shortcut(&state);
-        return ExitCode::SUCCESS;
-    }
     if mode == Mode::RecordExit {
         let result = env::var("SERVICE_RESULT").ok();
         return match crash_loop::record_exit(&dirs.failures, now, result.as_deref()) {
