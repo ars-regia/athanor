@@ -83,6 +83,8 @@ pull request that builds the row adds it, under that name or a better one.
 
 *Amended on 2026-12-13 (maintainer decision; ADR-0151 decision 3, amended on that date):* These move to 1.1 as well: Report a problem (`doc_report_problem.md` RP1) and PB8, the scan, VEX and CSAF advisories of `doc_pipeline.md`, which is due before 2027-12-11 ([ADR-0081](../decisions/0081-cra-compliance-posture.md), #1655); input methods (`doc_languages.md` LN11 and LN12, #1654), so that in 1.0 users of Chinese, Japanese, Korean and the Indic scripts cannot type their script, while Sulphur's protocol half stays ready; the emoji picker and dwell click (F-launcher-15, F-bar-18; #1420, #1424). In 1.0 the AppChooser, Print, Account, Email, DynamicLauncher and Notification portals stay on `xdg-desktop-portal-gtk` and Secret on gnome-keyring, as named exceptions beside the file chooser, and are revisited in 1.1 (#1653).
 
+*Amended on 2026-12-24 (maintainer decision; ADR-0151 decision 3, amended on that date):* #1173, the nightly scan of the published images for known vulnerabilities, comes back into 1.0 (`doc_pipeline.md` PL27). The rest of PB8 stays in 1.1.
+
 Later, with no release named: colour management, 10-bit outputs and HDR, in a revision of their
 own (`doc_own_stack.md` decision 21, [ADR-0147](../decisions/0147-keyring-prompter-in-1-0-colour-after.md) decision 2); strict DNS over TLS after the probe (D11); the
 first-run account helper (D17); the external-disk backup and its restore interface (D21); SBOM

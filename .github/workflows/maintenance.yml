@@ -1,7 +1,7 @@
 # Scheduled maintenance (doc_pipeline.md section 3.1). Today it holds the daily settings
 # drift check of PL52, the daily check of the evidence copies off GitHub (#401), the
-# daily check that :stable was promoted (#405) and the daily rescan of the Rust advisories
-# and, on Mondays, the weekly CodeQL scan of Rust, Python and the workflows (PL28, PB8) and the
+# daily check that :stable was promoted (#405), the daily scan of the published images for known
+# vulnerabilities (#1173, PL27) and the daily rescan of the Rust advisories and, on Mondays, the weekly CodeQL scan of Rust, Python and the workflows (PL28, PB8) and the
 # weekly cargo-mutants run (PL28, scripts/ci/mutants.sh); the other
 # maintenance jobs move here with PB12. The Monday cron fires a run of its own, in which only
 # CodeQL and the mutants run; the daily jobs skip it. A failed or cancelled scheduled job opens
@@ -103,6 +103,38 @@ jobs:
           REGISTRY_HOST: ${{ vars.REGISTRY_HOST || 'ghcr.io' }}
           EVIDENCE_REGISTRY: ${{ vars.EVIDENCE_REGISTRY }}
         run: python3 scripts/ci/stable_promotions.py
+
+  # Known vulnerabilities of the images people run (#1173, PL27): :stable and :latest of every
+  # system image, from their SBOM. Red when a high, critical or unrated finding has a fix that can be
+  # shipped, and when the scan could not see what it should; the report is the summary of the run.
+  # The time allows for every digest to fail after the waits of forge/scripts/retry.sh. The job
+  # holds no environment, no write permission and no secret: the images are public.
+  image-vulnerabilities:
+    if: ${{ github.event.schedule != '23 6 * * 1' }}
+    name: Published images have no known vulnerability to fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Pinned tools (scripts/ci/install-tools.sh)
+        env:
+          ATHANOR_INSTALL_GRYPE: "1"
+        run: |
+          set -euo pipefail
+          bash scripts/ci/install-tools.sh "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+
+      - name: Scan the published images
+        env:
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST || 'ghcr.io' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/image_vulnerabilities.py | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The advisory database changes without a commit: an advisory or a yanked crate published
   # against a lockfile nobody touched turns every Rust pull request red at once. The daily run
@@ -215,7 +247,7 @@ jobs:
     # PL51: a failed or cancelled scheduled job opens or updates its ci-alert issue, and a
     # success closes it. A job of its own on a GitHub runner, after every job but `mutants`, which
     # `alert-mutants` reports, whatever their result.
-    needs: [evidence-copies, settings-drift, stable-promotions, rust-advisories, codeql]
+    needs: [evidence-copies, settings-drift, stable-promotions, image-vulnerabilities, rust-advisories, codeql]
     if: ${{ always() && !cancelled() && github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

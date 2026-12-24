@@ -80,6 +80,8 @@
   `maintenance.yml` loses the patch rebase drill and the two-output layout, which
   `shell-surfaces.yml` runs, section 3.5 loses their three workflows, and the shell rig
   no longer loads the builder image.
+  Also amended 2026-12-24 (#1173), approved by the maintainer with the pull request that makes the change:
+  PL27 describes the daily scan that 1.0 ships, and PL17 names its exception to ADR-0096.
   Also amended 2026-11-16 (#1191), approved by the maintainer with the pull request that makes
   the change: PL10 and PQ3 say that the self-hosted guest keeps no cache volume across jobs,
   in place of a cache volume per trust level (section 15).
@@ -535,7 +537,8 @@ hand release of `main`.
 **PL17. Keyless signatures accompany key-based ones** (UT2): the keyless Sigstore
 signature carries the workflow identity; the key-based one is what machines verify
 offline. The kernel artefacts follow the same rule from the release signing step on
-(ADR-0096); checks before that step keep verifying the keyless record.
+(ADR-0096); checks before that step keep verifying the keyless record. The one exception is the
+scan of PL27, which reads the keyless SBOM of a digest it has verified with the project key.
 
 **PL18. Key rotation and revocation are runbooks,** in `docs/operations/`, each a
 sequence of releases (UD27): new key shipped in a promoted image, then used.
@@ -611,6 +614,18 @@ a `not_affected` statement is written only with its analysis.
 **PL27. Promoted digests are rescanned daily** by `maintenance.yml`. A new finding against
 `:stable` with a fixed version available opens the CVD workflow of section 6 and raises the
 alert of PL51; findings without a fix are listed in the weekly statistics.
+In 1.0 the job `image-vulnerabilities` (`scripts/ci/image_vulnerabilities.py`, #1173) scans
+`:stable` and `:latest` of every system image with grype. It verifies the digest with the
+project key, then reads its SBOM (PL17). A high, critical or unrated finding fails the job when it
+is in a Fedora RPM with a fixed build, or in a component that has a fixed version and sits inside a
+package this repository builds or in no package at all; the failure raises the alert of PL51, and
+the report names the package and the fixed version. The other findings are only listed: those with no fix, those below high,
+and those in a component inside a package somebody else builds, which waits for that package.
+The packages the scanner cannot match, such as the Azoth kernel, are named. The job also fails
+when a signature, an SBOM or the vulnerability database cannot be read or verified, when no
+Fedora package is recognised, when `:latest` is missing, and when a fixture with a known
+vulnerability is not reported. A missing `:stable`, as of an image never promoted, is named and
+does not fail it. The CVD workflow and the weekly statistics come with PB8.
 
 **PL28. Static analysis runs on every pull request** through `just check` (clippy, ruff,
 shellcheck, actionlint, cargo deny) and CodeQL runs weekly for Rust, Python and the
@@ -1711,3 +1726,10 @@ may publish (ADR-0110), so a volume kept for pull requests alone would still rea
 `scripts/runner/vm.sh` now recreates the cache disk empty for every job, as it already did the
 scratch disk, and PL10 and PQ3 say that the guest keeps no cache volume across jobs.
 `scripts/runner/tests/test_vm.py` fails if a guest boots with a disk an earlier guest wrote.
+
+**Amended on 2026-12-24 (#1173),** approved by the maintainer with the pull request that makes
+the change. The daily scan of the published images moves from PB8 into 1.0 (ADR-0151 decision 3),
+and PL27 states what it reads, when it fails and what it only lists. PL17 names the scan as the
+one check after the release signing step that reads a keyless record, the SBOM, once the image's
+digest has verified with the project key (ADR-0096 decision 2). The scan before promotion, the
+VEX statements and the CSAF advisories stay in PB8.
