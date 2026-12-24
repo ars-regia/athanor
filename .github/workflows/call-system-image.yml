@@ -41,7 +41,7 @@ jobs:
           name: dag-hashes
           path: forge/dag-state
       - name: ❄️ Install Nix (Bedrock Cache)
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: "experimental-features = nix-command flakes"
       - name: 📦 Aggregate the tier repositories and publish their images
@@ -128,7 +128,7 @@ jobs:
           name: tier-digests
           path: tier-digests
       - name: ❄️ Install Nix (Bedrock Cache & Security Tools)
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: "experimental-features = nix-command flakes"
       - name: 🧹 Maximize build space
