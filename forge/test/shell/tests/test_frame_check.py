@@ -42,9 +42,11 @@ class FrameCheckTests(unittest.TestCase):
                 code = frame_check.main([scratch, str(WIDTH), str(HEIGHT), str(shown)])
             return code, errors.getvalue(), shown.read_bytes() if shown.exists() else None
 
-    def test_a_surface_drawn_in_its_place_passes(self):
+    def test_a_surface_drawn_in_its_place_passes_and_the_settled_frame_is_kept(self):
         growing = frame((200, 20, 300, 100))
-        self.assertEqual(self.run_on(frame(), growing, frame(PANEL)), (0, "", None))
+        code, errors, shown = self.run_on(frame(), growing, frame(PANEL))
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(shown, frame_check.png(frame(PANEL), WIDTH, HEIGHT))
 
     def test_one_frame_at_the_corner_fails_and_is_kept(self):
         corner = frame((8, 8, 137, 148))
