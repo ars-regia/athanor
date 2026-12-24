@@ -1,5 +1,5 @@
 RPMS_OUT/
-# What build_spec.sh leaves in the checkout: Spec Build Check and rig.sh cosmic-comp-version.
+# What build_spec.sh leaves in the checkout, as Spec Build Check runs it.
 /RPMS/
 .ccache_local/
 target/

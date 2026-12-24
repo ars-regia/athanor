@@ -3,7 +3,7 @@
 
 doc_own_stack.md, OS8: Orca's speech transcript for a scripted walk through a surface. Run as
 RIG_HOLD beside the surface. Starts Orca with a debug file, waits until it has presented the
-focused window, presses each <key> through wtype's virtual keyboard (under RIG_COMPOSITOR=athanor run by
+focused window, presses each <key> through wtype's virtual keyboard (run by
 in-unit.sh as rig-wtype.service, the unit that holds that grant), quits Orca through its
 D-Bus service (Orca writes its debug file out when it exits), and writes every utterance, one
 per line, to <transcript>. The debug file stays beside it as <transcript>.log.
@@ -12,7 +12,6 @@ A key is an XKB key name, with modifiers before it joined by "+" ("shift+F10"), 
 after it presses it N times ("Tab*11").
 """
 
-import os
 import re
 import subprocess
 import sys
@@ -24,25 +23,29 @@ SERVICE = "org.gnome.Orca1.Service"
 # (a space before the brace before Orca 51, none from Orca 51).
 SPEECH = re.compile(r"SPEECH OUTPUT: '(.*?)'(?: ?\{|$)", re.MULTILINE)
 STARTUP, PAUSE = 30, 1.5
-# Under athanor-sulphur only an allow-listed unit holds the virtual keyboard (rig-privileged-clients).
+# Only an allow-listed unit holds the virtual keyboard (rig-privileged-clients).
 IN_UNIT = ["/repo/forge/test/shell/in-unit.sh", "rig-wtype.service", "/usr/bin/wtype"]
 # The same holds for Orca's keyboard monitor (AX4): only a process in orca.service's cgroup is
 # admitted, so Orca's own commands reach Orca in the unit of the image's session.
 ORCA_IN_UNIT = ["/repo/forge/test/shell/in-unit.sh", "orca.service", "/usr/bin/orca"]
 
 
-def under_athanor():
-    return os.environ.get("RIG_COMPOSITOR") == "athanor"
-
-
 def wtype():
-    return IN_UNIT if under_athanor() else ["wtype"]
+    return IN_UNIT
+
+
+def cycle():
+    """Ctrl+Alt+Tab, the keyboard's way between surfaces (AX7)."""
+    subprocess.run(
+        [*wtype(), "-M", "ctrl", "-M", "alt", "-k", "Tab", "-m", "alt", "-m", "ctrl"],
+        check=True,
+    )
 
 
 def orca_command(log):
     """The command that starts Orca, writing its debug file to `log`."""
     return [
-        *(ORCA_IN_UNIT if under_athanor() else ["orca"]),
+        *ORCA_IN_UNIT,
         "--replace",
         f"--debug-file={log}",
     ]

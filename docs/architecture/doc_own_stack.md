@@ -1,6 +1,6 @@
 # Athanor's own compositor and toolkit
 
-Status: **revision 4 (2026-11-21), approved by the maintainer on 2026-11-21 with the pull request that records it.** Revision 4 adds OS21, the greeter's mode, in which greetd's greeter session runs on this compositor instead of cosmic-comp once the greeter has moved to Sal, before cosmic-comp leaves the image (#1356; ADR-0141 decisions 2 and 3), and decision 41, which records the maintainer's choices of 2026-11-21: the grant that admits the greeter to the mode is decided with the greeter's port to Sal, which becomes a prerequisite of the change that takes cosmic-comp's session off the greeter, and before login the mode serves the greeter's aids, Orca's keyboard monitor and Super+Alt+S once it is verified how the compositor finds the `greetd` user's bus. It amends the opening of OS19, the greeter's clause of OS19 item 1 and section 6, step 5, and moves to release 1.0, by ADR-0141 decisions 3 and 4, what revision 3 placed in release 1.1: the own compositor replacing cosmic-comp, cosmic-comp's session leaving the greeter and cosmic-workspaces' retirement (the list of revision 3's changes, OS5, OS19's opening, section 6 step 4, decision 28 and its note on the overview, section 8 and its line on what release 1.1 waits for, and decision 33's capture of a workspace for the overview's thumbnails). Its rules carry "(revision 4)" or "(maintainer decision, 2026-11-21)". Revision 3 was decided by the maintainer on 2026-11-05 ([ADR-0135](../decisions/0135-faster-road-to-1-0.md)) and approved with the pull request that records it. Revision 3 changes what release 1.0 waits for: 1.0 ships the own compositor as the default session of decision 28, with cosmic-comp's session as the second choice, and OS19 in full, the overview, the window switcher on Alt+Tab and cosmic-workspaces' retirement are release 1.1's. Revision 2 was approved by the maintainer on 2026-10-23 (#755). Revision 1 was approved by An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in decisions 27, 28, 31 and 38, with the table of the store's files in decision 38: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them.
+Status: **revision 4 (2026-11-21), approved by the maintainer on 2026-11-21 with the pull request that records it.** An amendment of 2026-12-23, proposed and to be approved by the maintainer with the pull request that records it (#1602), states for every document of `docs/architecture/` what a sentence about the outgoing compositor is worth once it has left (section 1.1), and that `shortcuts` writes no file of COSMIC's (decision 38). An amendment of 2026-12-22, proposed and to be approved by the maintainer with the pull request that records it (#1602), records in OS19, item 1, that the rig draws every case under this compositor and keeps the goldens as its frozen baseline. Revision 4 adds OS21, the greeter's mode, in which greetd's greeter session runs on this compositor instead of cosmic-comp once the greeter has moved to Sal, before cosmic-comp leaves the image (#1356; ADR-0141 decisions 2 and 3), and decision 41, which records the maintainer's choices of 2026-11-21: the grant that admits the greeter to the mode is decided with the greeter's port to Sal, which becomes a prerequisite of the change that takes cosmic-comp's session off the greeter, and before login the mode serves the greeter's aids, Orca's keyboard monitor and Super+Alt+S once it is verified how the compositor finds the `greetd` user's bus. It amends the opening of OS19, the greeter's clause of OS19 item 1 and section 6, step 5, and moves to release 1.0, by ADR-0141 decisions 3 and 4, what revision 3 placed in release 1.1: the own compositor replacing cosmic-comp, cosmic-comp's session leaving the greeter and cosmic-workspaces' retirement (the list of revision 3's changes, OS5, OS19's opening, section 6 step 4, decision 28 and its note on the overview, section 8 and its line on what release 1.1 waits for, and decision 33's capture of a workspace for the overview's thumbnails). Its rules carry "(revision 4)" or "(maintainer decision, 2026-11-21)". Revision 3 was decided by the maintainer on 2026-11-05 ([ADR-0135](../decisions/0135-faster-road-to-1-0.md)) and approved with the pull request that records it. Revision 3 changes what release 1.0 waits for: 1.0 ships the own compositor as the default session of decision 28, with cosmic-comp's session as the second choice, and OS19 in full, the overview, the window switcher on Alt+Tab and cosmic-workspaces' retirement are release 1.1's. Revision 2 was approved by the maintainer on 2026-10-23 (#755). Revision 1 was approved by An amendment of 2026-11-26 records the Athanor preference store of ADR-0150 in decisions 27, 28, 31 and 38, with the table of the store's files in decision 38: its parts marked as the maintainer's decision of that day are ADR-0150's, and those marked proposed are to be approved by the maintainer with the pull request that records them.
 the maintainer on 2026-10-17 and amended on 2026-10-19 (ADR-0126), the amendment approved by the
 maintainer on 2026-10-19 (#629). Revision 2 was amended on 2026-10-28 by decision 27, the keyboard
 layouts under the own compositor, the amendment approved by the maintainer with #806, and on
@@ -101,6 +101,15 @@ results the paragraph above names.
 ## 1. Context
 
 ### 1.1 What Athanor runs today
+
+*Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #1602):*
+the compositor that the documents of `docs/architecture/` name beside `athanor-sulphur` has left the
+repository with its package, its patches and its session, and `athanor-sulphur` is the only
+compositor. In every one of those documents a statement about that compositor, its session, its
+patches or its configuration, the list below included, is a record of the time it was written and
+requires nothing of the shipped system. A requirement on Athanor stands, a security requirement
+first of all, and is met on `athanor-sulphur`. The one-time import of the settings a person kept in
+COSMIC's files stands (decision 38; ADR-0150 point 6).
 
 - **cosmic-comp 1.8 is the compositor** (`doc_shell.md` SH2, SH3; `doc_compositor.md`). Of COSMIC
   only cosmic-comp stays. The shell's bar, dock, greeter, launcher, layout chooser and control
@@ -525,7 +534,16 @@ follows the one that takes its session off the greeter, and its manual items are
    the entries of #1994 and #2128 to #2131 must; the report fails on a bounded case with more
    differing pixels outside the regions of its entries than the tolerance of `compare.py` that an
    unbounded case keeps, with more than an entry's `pixels` inside its regions, or with none
-   there (`forge/test/shell/golden_report.py#check_bounds`).
+   there (`forge/test/shell/golden_report.py#check_bounds`). *Amended on 2026-12-22 (proposed, to
+   be approved by the maintainer with the pull request that records it; #1602):* with the outgoing
+   compositor out of the image, the rig draws every case under this one, and the goldens stay as
+   they are, its frozen baseline; every entry bounds its difference, whatever its issue,
+   since CI now compares these cases with this report, and the 30 cases of #136, #2129 and
+   #2130, whose regions cover most of a panel, must also match their own captures under this
+   compositor in `golden/own/` (maintainer decision, 2026-12-23), as must the four of #1994
+   (proposed, to be approved by the maintainer with the pull request that records it),
+   whose regions cover the whole of the shield's sheet; the rest of the second set
+   is recorded with the manual items at the end of 1.0 (#2095).
 2. **OS4 and OS5 tested in the fixture of OS6:** each requirement of OS4, OS5 and OS12 to OS17 has a
    fixture test, the identity's limits and the trusted path included, and the bar shows its 8
    interactive widgets (7 under decision 28, the workspaces module hidden until the overview
@@ -2130,13 +2148,13 @@ compositor and that the own compositor did not yet offer:
       the user's copies of COSMIC's `custom`, a key combination to an action, and
       `system_actions`, a system action to the command it runs, under
       `$XDG_CONFIG_HOME/cosmic/com.system76.CosmicSettings.Shortcuts/v1/`, the files
-      `athanor_sulphur_client::shortcuts` writes (`system/athanor-sulphur-client/src/shortcuts.rs#set_system_action`,
+      `athanor_sulphur_client::shortcuts` wrote until #1602 (`system/athanor-sulphur-client/src/shortcuts.rs#KEY`,
       `system/athanor-sulphur-client/src/shortcuts.rs#COMPONENT`, `#CUSTOM_KEY`), at its start and at each change, followed as decision 27 follows
       `xkb_config`. A user binding is laid over the defaults of OS13 and may take a default's
       key, except the protected keys of decision 30, which no user binding takes; a system action
       runs the user's command in place of the default's. A binding the compositor refuses (a
       protected key, an action it does not carry out, a combination it cannot parse) is skipped and
-      logged, and the others apply; a file it refuses whole (malformed, or larger than 1 MiB, the bound under which `athanor_sulphur_client::shortcuts` reads the same files, `system/athanor-sulphur-client/src/shortcuts.rs#MAX_BYTES`)
+      logged, and the others apply; a file it refuses whole (malformed, or larger than 1 MiB, the bound under which `athanor_sulphur_client::shortcuts` read the same files until #1602)
       changes nothing and is logged. While the session is locked no user binding acts: only the actions `Action::while_locked` names
       act then (`src/bindings.rs`).
       The reader is an exception to SH2's containment outside `athanor-sulphur-client`, as

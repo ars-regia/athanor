@@ -33,8 +33,7 @@ paths:
 # Shell and COSMIC
 
 - Keep the application's root `Rc` alive for its whole lifetime; never poll instead. Why: a dropped root kills every weak-ref callback, which looks like timers and monitors that never fire.
-- Reconfigure layer surfaces in place. Why: cosmic-comp drops the client that destroys a surface of a departed output, or destroys and recreates or unmaps and remaps one.
+- Reconfigure layer surfaces in place. Why: a compositor may drop the client that destroys a surface of a departed output, or that destroys and recreates or unmaps and remaps one; COSMIC's did.
 - Generate COSMIC protocol bindings from the vendored XML. Why: `cosmic-client-toolkit` and `cosmic-protocols` on crates.io are GPL-3.0-only.
-- Open the COSMIC launcher and app library with `ActivateAction` and `{"Input":{"input":null}}`, not `Activate`. Why: `Activate` toggles, and the launcher ignores it for its first 100 ms.
 - Pass session variables through PAM or the session script, never `Environment=` on greetd.service. Why: greetd starts the session with the PAM environment only.
 - Write invisible bidirectional characters as `\u` escapes in source. Why: a literal U+202E is lost through tooling.

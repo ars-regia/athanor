@@ -118,8 +118,8 @@ impl Identify {
     }
 }
 
-/// The names DRM gives the connectors of a built-in panel, as athanor-sulphur's `touch.rs` and
-/// cosmic-comp take them.
+/// The names DRM gives the connectors of a built-in panel, as athanor-sulphur's `touch.rs`
+/// takes them.
 const BUILT_IN: [&str; 3] = ["eDP-", "LVDS-", "DSI-"];
 
 /// The display mode the enabled outputs make (OD14, F-osd-07).

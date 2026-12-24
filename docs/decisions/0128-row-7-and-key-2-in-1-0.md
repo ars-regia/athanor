@@ -2,7 +2,7 @@
 id: ADR-0128
 title: "Move row 7 and image key 2 to 1.0, with a transitional release 0.11"
 date: 2026-10-22
-status: accepted
+status: amended by ADR-0160
 issues: []
 areas: [process, docs, security, update, build]
 ---

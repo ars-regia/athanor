@@ -8,9 +8,7 @@ License:        GPL-3.0-or-later
 URL:            https://github.com/ars-regia/athanor
 BuildArch:      noarch
 
-Requires: cosmic-comp greetd greenboot systemd-ukify nodejs
-# No session starts cosmic-comp; its packages leave the image with the rest of #1602.
-Requires: cosmic-comp >= 1.11.0-2.fc45.athanor1
+Requires: greetd greenboot systemd-ukify nodejs
 # athanor-greeter-session execs athanor-sulphur --greeter (doc_own_stack.md OS21), which a
 # build of athanor-sulphur without the greeter's mode refuses: every boot would end at R1.
 Requires: athanor-sulphur(greeter-mode)
@@ -86,7 +84,6 @@ mv %{buildroot}/etc/greenboot/greenboot.conf %{buildroot}/usr/share/athanor-syst
 /usr/share/flatpak/remotes.d/flathub.flatpakrepo
 %dir /usr/lib/systemd/system/greetd.service.d
 /usr/lib/systemd/system/greetd.service.d/10-athanor-wantedby.conf
-/usr/lib/systemd/system-preset/80-athanor-display-manager.preset
 /usr/lib/systemd/system-preset/80-athanor-system.preset
 /usr/lib/tmpfiles.d/10-athanor-greetd.conf
 /usr/lib/environment.d/50-athanor-desktop.conf

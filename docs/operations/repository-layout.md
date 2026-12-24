@@ -17,7 +17,7 @@
 | `docs/decisions/` | Decision records, indexed in `docs/decisions/README.md` | maintainer |
 | `docs/operations/` | Runbooks and the team model: contributing, ownership, branching, secrets, audits | maintainer |
 | `docs/superpowers/` | Plans in progress and dated reviews | author of the plan |
-| `scripts/` | Project tooling: `verify.py`, `devvm/`, `runner/`, `session-memory/`, `cosmic-comp-rebase/`, `rename.py` | maintainer |
+| `scripts/` | Project tooling: `verify.py`, `devvm/`, `runner/`, `session-memory/`, `rename.py` | maintainer |
 | `experimental/` | `EXEMPT`: workspace crates that no package ships | maintainer |
 | `.github/` | Workflows, CODEOWNERS, CONTRIBUTING, SECURITY | `/.github/` in CODEOWNERS |
 | `.claude/` | Agent configuration shared by the team | maintainer |
@@ -153,5 +153,5 @@ names; Forge and Calmo keep theirs. Published Wayland and D-Bus identifiers (`at
 Crates and packages are named `athanor-*`; no `ermete-*` crate remains (the project was
 Ermete OS until 2026-09-05, commit `02bf9c05`). Exceptions: the crates `xdg-desktop-portal-athanor` (its spec directory is
 `forge/specs/athanor-xdg-desktop-portal-athanor`) and `calmo-cosmic-theme` (`forge/tools`),
-and the specs of upstream software `azoth`, `cosmic-comp`, `greenboot-rs` and `polkit`.
+and the specs of upstream software `azoth`, `greenboot-rs` and `polkit`.
 Rename nothing on your own.

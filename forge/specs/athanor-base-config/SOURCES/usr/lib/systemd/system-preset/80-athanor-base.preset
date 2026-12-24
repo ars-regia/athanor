@@ -4,9 +4,7 @@
 # after 90-default.preset, which carries "enable mcelog.*" and "enable mcelog.service":
 # the disable below was read but never reached, preset-all left the enablement symlink
 # the base image ships in place, and every installation booted a failing mcelog.service.
-# Anything we decide against a Fedora default belongs in a file numbered below 81, next
-# to 80-athanor-display-manager.preset, which sorts before 85-display-manager.preset for
-# the same reason.
+# Anything we decide against a Fedora default belongs in a file numbered below 81.
 #
 # A unit with no [Install] section cannot be enabled or disabled, so no preset line has
 # any effect on one; such lines are not written here.

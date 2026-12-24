@@ -99,7 +99,7 @@ notify() { # notify SUMMARY EXPIRE-TIMEOUT
         "\"'acceptance'\"" 0 "\"''\"" "\"'$1'\"" "\"''\"" "'[]'" "'{}'" "$2" > /dev/null
 }
 
-# The second virtio head: status on or off, then a change uevent, which cosmic-comp needs
+# The second virtio head: status on or off, then a change uevent, which the compositor needs
 # to see the output come or go (the forced status alone raises none).
 second_head() { # second_head on|off|detect
     guest_ssh "echo $1 | sudo tee $HEAD2 > /dev/null && sudo udevadm trigger --action=change /sys/class/drm/card1"
@@ -222,8 +222,7 @@ stage_away() {
 }
 
 # Popups on screen while an output comes and goes, three times: the process stays (a bar
-# that destroyed a departed output's surface would be disconnected by cosmic-comp and
-# restarted, and MainPID would change).
+# the compositor disconnected would be restarted, and MainPID would change).
 stage_hotplug() {
     guest_ssh "test -e $HEAD2" || fail "one head: start the dev VM with GPU_OUTPUTS=2 (devvm.env)"
     [[ $(bar is-active) == active ]] || fresh_start

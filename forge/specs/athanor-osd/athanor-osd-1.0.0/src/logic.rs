@@ -3,9 +3,8 @@
 //! OD10), the coalesced announcement (OD11) and the rate of the bus (OD4). No Sal, Wayland or
 //! D-Bus type: every rule here is tested without a display. The volume keys act through the
 //! audio model, the brightness keys through the battery model (OD17 step 2), the airplane key
-//! through the network model, the media keys through the media model, and the touchpad key
-//! through cosmic-comp's override in that session; the layout and the touchpad switch come from
-//! the compositor client (OD17 step 3).
+//! through the network model and the media keys through the media model; the layout and the
+//! touchpad switch come from the compositor client (OD17 step 3).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -86,18 +85,14 @@ pub enum Key {
     DismissOutputIdentifiers,
 }
 
-/// What reaches the core from the compositor client and the touchpad's override (OD6).
+/// What reaches the core from the compositor client (OD6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Compositor {
-    /// Whether the compositor owns the touchpad switch: it offers the overlay K2's global, as
-    /// athanor-sulphur does and cosmic-comp does not; `None` while unknown.
-    Own(Option<bool>),
     /// The names of the seat's layouts, in group order.
     Layouts(Vec<String>),
     /// The active layout group changed: never the group known at the start.
     Group(u32),
-    /// The touchpads were turned on (`true`) or off: by athanor-sulphur's switch (K2), or by
-    /// the override this program wrote in cosmic-comp's session.
+    /// The touchpads were turned on (`true`) or off by athanor-sulphur's switch (K2).
     Touchpad(bool),
     /// The enabled outputs settled into another display mode (OD14, F-osd-07): read from
     /// the outputs the surfaces watch, not from the compositor client.
@@ -201,9 +196,6 @@ pub enum Effect {
     /// `PartialEq`, as it carries a password in other variants.
     Airplane(bool),
     Media(MediaCommand),
-    /// Toggle cosmic-comp's touchpad override (OD2, M23); the new state comes back as
-    /// [`Compositor::Touchpad`].
-    ToggleTouchpadOverride,
     View(View),
 }
 
@@ -294,8 +286,6 @@ pub struct Core {
     network_refused: u32,
     /// The media model's last state.
     media: MediaState,
-    /// Whether the compositor is athanor-sulphur; `None` while unknown or without a client.
-    own_compositor: Option<bool>,
     /// The names of the seat's layouts, in group order.
     layouts: Vec<String>,
     hide_at: Option<Instant>,
@@ -377,7 +367,13 @@ impl Core {
     pub fn key(&mut self, key: Key, state: &AudioState, now: Instant) -> Vec<Effect> {
         match key {
             Key::ToggleAirplane => return self.airplane(now),
-            Key::ToggleTouchpad => return self.touchpad_key(),
+            // athanor-sulphur owns the switch and binds the key itself (OD3).
+            Key::ToggleTouchpad => {
+                tracing::info!(
+                    "the compositor owns the touchpad switch; ToggleTouchpad does nothing"
+                );
+                return Vec::new();
+            }
             Key::PlayPause | Key::Next | Key::Previous => return self.media_key(key, now),
             Key::IdentifyOutputs | Key::DismissOutputIdentifiers => return Vec::new(),
             _ => {}
@@ -535,25 +531,6 @@ impl Core {
         vec![Effect::Airplane(!seen), self.notify(notice, now)]
     }
 
-    /// The touchpad key in cosmic-comp's session: the override is written, and its state comes
-    /// back to show. Under athanor-sulphur the compositor owns the switch and binds the key
-    /// itself (OD3), so a call does nothing; nor does one before the compositor is known.
-    fn touchpad_key(&mut self) -> Vec<Effect> {
-        match self.own_compositor {
-            Some(false) => vec![Effect::ToggleTouchpadOverride],
-            Some(true) => {
-                tracing::info!(
-                    "the compositor owns the touchpad switch; ToggleTouchpad does nothing"
-                );
-                Vec::new()
-            }
-            None => {
-                tracing::info!("no compositor client; ToggleTouchpad does nothing");
-                Vec::new()
-            }
-        }
-    }
-
     /// A media key on the current player, shown with the action and the player's name (OD5).
     /// Without a player nothing is done and nothing shows.
     fn media_key(&mut self, key: Key, now: Instant) -> Vec<Effect> {
@@ -638,10 +615,6 @@ impl Core {
     /// shows (OD5), from any origin.
     pub fn compositor(&mut self, event: Compositor, now: Instant) -> Vec<Effect> {
         match event {
-            Compositor::Own(own) => {
-                self.own_compositor = own;
-                Vec::new()
-            }
             Compositor::Layouts(names) => {
                 self.layouts = names;
                 Vec::new()
@@ -1804,23 +1777,13 @@ mod tests {
     }
 
     #[test]
-    fn the_touchpad_key_writes_the_override_only_in_cosmic_comps_session() {
+    fn the_touchpad_key_does_nothing_and_the_compositors_switch_shows() {
         let now = Instant::now();
         let audio = state(40.0, false);
         let mut core = Core::default();
         assert!(
             core.key(Key::ToggleTouchpad, &audio, now).is_empty(),
-            "unknown"
-        );
-        core.compositor(Compositor::Own(Some(true)), now);
-        assert!(
-            core.key(Key::ToggleTouchpad, &audio, now).is_empty(),
             "athanor-sulphur owns the switch"
-        );
-        core.compositor(Compositor::Own(Some(false)), now);
-        assert_eq!(
-            core.key(Key::ToggleTouchpad, &audio, now),
-            [Effect::ToggleTouchpadOverride]
         );
         let effects = core.compositor(Compositor::Touchpad(false), now);
         assert_eq!(

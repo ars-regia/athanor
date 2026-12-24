@@ -147,10 +147,9 @@ pub fn opener(opener: Opener) -> (&'static str, String) {
     }
 }
 
-/// Shows the opener's component through the client, which starts it when it does not run,
-/// handing it `token`, the activation token of the press that asked.
-pub async fn open(client: &Client, opener: Opener, token: Option<&str>) {
-    if let Err(err) = client.open(opener, token).await {
+/// Shows the opener's component through the client.
+pub async fn open(client: &Client, opener: Opener) {
+    if let Err(err) = client.open(opener).await {
         tracing::error!(error = %err, opener = ?opener, "cannot open the component");
     }
 }

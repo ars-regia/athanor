@@ -2947,7 +2947,7 @@ SHELL_BUDGETS = {
     "forge/scripts": 14,
     "forge/test": 8,
     "forge/tools": 0,
-    "scripts": 40,
+    "scripts": 39,
     "system": 7,
 }
 # The same constructs in the steps of a workflow or of an action, with `continue-on-error`.
@@ -3749,7 +3749,7 @@ def allow_list_problems(root=None, notes=None, outside=None, upstream=None):
         if (built, executable) == SERVER:
             continue
         if built not in bins:
-            # Built from a source outside the tree (cosmic-comp, matugen), unless the spec
+            # Built from a source outside the tree (matugen), unless the spec
             # carries a crate: then no bin target of the tree has the name it installs, or
             # the name is a shell variable, a glob or a macro this check cannot expand.
             if in_tree and re.search(r"[$*?\[{%`]", built):
@@ -4337,7 +4337,6 @@ def manifest_spec_problems(root=None):
 # kernel's, and still raise Release by hand on a payload change (forge/AGENTS.md).
 RELEASE_BY_HAND = {
     "forge/specs/azoth/microvm/azoth-microvm.spec",
-    "forge/specs/cosmic-comp/cosmic-comp.spec",
     "forge/specs/greenboot-rs/greenboot-rs.spec",
     "forge/specs/polkit/polkit.spec",
 }
@@ -4539,6 +4538,12 @@ COSMIC_ALLOWED = (
 )
 BOUNDARY_DIRS = ("system", "forge/specs", "forge/tools")
 COSMIC_APPLICATION_ID = re.compile(r"com\.system76\.\w+\.desktop\b|app-athanor-com\.system76\.\w+(?:\*@|@[\w-]+)\.service\b")
+# COSMIC's stock command of a system action, a string literal of its own: the compositor's import
+# recognises it so as not to take it for the user's (#1602). It names a D-Bus method, no configuration.
+COSMIC_STOCK_COMMAND_FILE = "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/src/user_bindings.rs"
+COSMIC_STOCK_COMMAND = re.compile(
+    r'"busctl --user call com\.system76\.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon '
+    r'com\.system76\.CosmicSettingsDaemon \w+"')
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "dev_dependencies",
                      "build-dependencies", "build_dependencies")
 
@@ -4585,7 +4590,10 @@ def boundary_problems(root):
                 # A desktop id names an application, not a configuration (the favourites'
                 # successors of COSMIC's former default apps, doc_bar.md BR7), and so does the
                 # family of units an allow-list line names for it, and a unit of that family.
-                if "com.system76" in COSMIC_APPLICATION_ID.sub("", line.split("//")[0]):
+                code = line.split("//")[0]
+                if relative == COSMIC_STOCK_COMMAND_FILE:
+                    code = COSMIC_STOCK_COMMAND.sub("", code)
+                if "com.system76" in COSMIC_APPLICATION_ID.sub("", code):
                     problems.append(f"{relative}:{i} names a com.system76 configuration: read it "
                                     f"through athanor-sulphur-client")
     return problems
@@ -5223,7 +5231,6 @@ UPSTREAM_SPECS = {
     "forge/specs/athanor-matugen/athanor-matugen.spec",
     "forge/specs/athanor-tetragon/athanor-tetragon.spec",
     "forge/specs/azoth/microvm/azoth-microvm.spec",
-    "forge/specs/cosmic-comp/cosmic-comp.spec",
     "forge/specs/greenboot-rs/greenboot-rs.spec",
     "forge/specs/polkit/polkit.spec",
 }
@@ -5807,9 +5814,6 @@ SESSION_UNITS = {
     "athanor-overview.service": ("surface", True, "preset"),
     "athanor-update-notify.service": ("surface", False, "preset"),
     "athanor-sessiond.service": ("guard", False, "preset"),
-    # SN6 names no class for the Super+C oneshot (doc_control_center.md, CC9); it runs once
-    # per login and never restarts, as a session step does.
-    "athanor-control-center-shortcut.service": ("step", False, "preset"),
     # Its file chooser, dialogs and pickers are windows (doc_portal.md).
     "xdg-desktop-portal-athanor.service": ("helper", True, "activated"),
     "athanor-desktop.service": ("step", False, "target"),
@@ -5879,10 +5883,6 @@ SESSION_EXEMPT = {
         "[Install] kept for a preset that disables it (doc_control_center.md, CC2)",
     ("athanor-settings.service", f"RestartSec=200ms, {SURFACE_WANTS} 0.1"):
         "doc_settings.md SE5 sets RestartSec=200ms",
-    (
-        "athanor-control-center-shortcut.service",
-        f"headless, so neither After= nor Requisite=athanor-desktop.service {SN3_CITE}",
-    ): "SN6 names no class for it, and SN3 does not say whether it connects to the compositor",
     ("athanor-update-notify.service", f"RestartSec=30, {SURFACE_WANTS} 0.1"):
         "SN13 step 1 changes only its [Install]",
     ("athanor-update-notify.service", f"StartLimitBurst=(unset), {SURFACE_WANTS} 10"):
@@ -7422,7 +7422,7 @@ def section_lines(rows, ident):
 # n) with the reason: one entry covers one citation, the n-th (from 1) of the document that has the
 # same path, lines and token. An entry that matches no finding fails, so the list only shrinks.
 CITATION_FINDINGS_KEPT = {
-    ("doc_tetragon.md", "system/Containerfile", "248", "tmpfiles.d", 1):
+    ("doc_tetragon.md", "system/Containerfile", "247", "tmpfiles.d", 1):
         "the sentence lists several changes; the citation belongs to `systemctl enable tetragon.service`",
     ("doc_languages.md", "system/athanor-sulphur-client/src/connection.rs", "#set_keyboard_group",
      "zcosmic_keyboard_layout_manager_v1", 1):
@@ -7638,8 +7638,6 @@ CITATION_LINES_KEPT = {
         "an RPM spec file",
     "forge/specs/azoth/nvidia-publish.sh":
         "a script whose cited lines are top-level statements, outside any function",
-    "forge/specs/cosmic-comp/cosmic-comp.spec":
-        "an RPM spec file",
     "forge/test/iso/collaudo.ks":
         "a kickstart file",
     "forge/test/shell/Containerfile":

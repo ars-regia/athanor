@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # layout-acceptance.sh [stage...]
 # Acceptance item 10 of docs/architecture/doc_shell.md (the layout) in the dev VM's real
-# session: athanor-bar and athanor-dock under systemd --user, the real cosmic-comp,
+# session: athanor-bar and athanor-dock under systemd --user, the real athanor-sulphur,
 # rotation. Each check reads the "layout applied" line the bar and the dock log, with the
 # layout's Debug form, whenever the layout they draw changes. Deploys the release binaries
 # from .scratch/shell-rig/bin (build them with forge/test/shell/rig.sh build-bar and
@@ -20,11 +20,10 @@ source "$HERE/devvm.env"
 BIN=$ROOT/.scratch/shell-rig/bin
 SPECS=$ROOT/forge/specs
 SHOTS=$ROOT/.scratch/layout-acceptance
-STAGES=(deploy first-session-small first-session-portrait rotation presets-live degrade
-    mandatory-mid-session crash-loop)
-# Every stage sets the output to this mode; the first-session stages change only scale and
-# transform on top of it.
-WIDTH=1920 HEIGHT=1080
+# The last three need an output mode no script can set yet (#2201): they come last, so that the
+# others run first.
+STAGES=(deploy presets-live degrade mandatory-mid-session crash-loop
+    first-session-small first-session-portrait rotation)
 SURFACES=(athanor-bar athanor-dock)
 # The user's files the stages replace, and where they wait to be put back. The guest's
 # shell expands the tilde.
@@ -63,10 +62,10 @@ shot() {
     "$HERE/screenshot.sh" "$SHOTS/$1.png" > /dev/null
 }
 
-# The first output's name; cosmic-randr colours its list even without a terminal.
-output() { in_session cosmic-randr list | sed 's/\x1b\[[0-9;]*m//g' | awk '/^[A-Za-z]/ { print $1; exit }'; }
-mode() { # mode [cosmic-randr mode options...]
-    in_session cosmic-randr mode "$@" "$(output)" "$WIDTH" "$HEIGHT"
+mode() { # mode --scale N --transform T
+    # Sulphur offers the output manager to cosmic-randr only inside Settings' unit
+    # (data/privileged-clients), so a call from here would wait for it without end (#2201).
+    fail "no client a script may run sets the output's mode under athanor-sulphur (#2201)"
 }
 
 now() { in_session date +%s; }
@@ -168,6 +167,7 @@ stage_deploy() {
     for surface in "${SURFACES[@]}"; do
         in_session systemctl --user cat "$surface" > /dev/null || fail "systemctl --user cat $surface found no unit"
     done
+    login # the surfaces already running are the image's binaries, not the deployed ones
 }
 
 first_session() { # first_session PRESET LAYOUT SINCE : the pick, its marker, the drawing
@@ -210,13 +210,13 @@ stage_rotation() {
     document preset=float panel=bottom
     applied 10 "$since" 'preset: Float, panel: Bottom, dock: Visible'
     local comp bar dock
-    comp=$(in_session pidof cosmic-comp)
+    comp=$(pid_of athanor-sulphur)
     bar=$(pid_of athanor-bar)
     dock=$(pid_of athanor-dock)
     shot rotation-landscape
     mode --scale 1 --transform rotate90
     shot rotation-portrait
-    [[ $(in_session pidof cosmic-comp) == "$comp" ]] || fail "cosmic-comp restarted"
+    [[ $(pid_of athanor-sulphur) == "$comp" ]] || fail "athanor-sulphur restarted"
     [[ $(pid_of athanor-bar) == "$bar" ]] || fail "athanor-bar restarted"
     [[ $(pid_of athanor-dock) == "$dock" ]] || fail "athanor-dock restarted"
     mode --scale 1 --transform normal

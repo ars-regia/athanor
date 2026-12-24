@@ -438,12 +438,29 @@ action = "zoom_in"
 keys = "Super+minus"
 action = "zoom_out"
 
-# Athanor's own one-time writes into COSMIC's files (the launcher's and the control center's,
-# ADR-0150 point 6), and COSMIC's stock commands for the launcher, the application library and
-# the overview, which Super alone, Super+A and Super+W replace (LA12, OV33): the defaults above in COSMIC's form, which the
-# import does not import. Each system action lists the commands that are not the user's.
-[cosmic]
-system_actions = { app_library = ["cosmic-app-library"], workspace_overview = ["cosmic-workspaces"], launcher = ["gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show", "cosmic-launcher"] }
+# The one-time writes Athanor made into COSMIC's files up to 0.10 (the launcher's, the on-screen
+# display's and the control center's, ADR-0150 point 6), and COSMIC's stock command of every system
+# action Athanor carries out itself: the defaults above in COSMIC's form, which the import does not
+# import. Each system action lists the commands that are not the user's.
+[cosmic.system_actions]
+app_library = ["cosmic-app-library"]
+brightness_down = ["busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon DecreaseDisplayBrightness", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessDown"]
+brightness_up = ["busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon IncreaseDisplayBrightness", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessUp"]
+input_source_switch = ["busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon InputSourceSwitch"]
+launcher = ["cosmic-launcher", "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show"]
+log_out = ["cosmic-osd log-out", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskLogOut"]
+mute = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMute", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"]
+mute_mic = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMicMute", "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"]
+play_next = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Next", "playerctl next"]
+play_pause = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.PlayPause", "playerctl play-pause"]
+play_prev = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Previous", "playerctl previous"]
+power_off = ["cosmic-osd shutdown", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskPowerOff"]
+touchpad_toggle = ["cosmic-osd touchpad", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleTouchpad"]
+volume_lower = ["busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon VolumeDown", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeDown"]
+volume_raise = ["busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon VolumeUp", "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp"]
+window_switcher = ["cosmic-launcher alt-tab"]
+window_switcher_previous = ["cosmic-launcher shift-alt-tab"]
+workspace_overview = ["cosmic-workspaces"]
 
 [[cosmic.binding]]
 keys = "Super+c"

@@ -17,8 +17,8 @@ The packages of the desktop and of the platform services:
 
 | Package | What it is |
 | --- | --- |
-| `cosmic-comp` | The Wayland compositor, with Athanor's focus fix |
-| `athanor-greeter-ui` | The greeter, a greetd client on `cosmic-comp` |
+| `athanor-sulphur` | The Wayland compositor |
+| `athanor-greeter-ui` | The greeter, a greetd client on `athanor-sulphur` |
 | `athanor-shelld` | The shell's daemon: desktop notifications and the tray watcher |
 | `athanor-bar`, `athanor-dock`, `athanor-launcher` | The bar, the dock and the launcher |
 | `athanor-layout-chooser` | The layout chooser |

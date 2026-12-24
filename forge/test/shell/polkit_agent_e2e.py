@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """polkit_agent_e2e.py - athanor-polkit-agent under athanor-sulphur (doc_lock_and_prompts.md,
-LP11; LP18 step 5). Run by `rig.sh polkit-agent-e2e` as RIG_HOLD of a scene under
-RIG_COMPOSITOR=athanor whose own client only holds the scene open, with the fakes of
+LP11; LP18 step 5). Run by `rig.sh polkit-agent-e2e` as RIG_HOLD of a scene
+whose own client only holds the scene open, with the fakes of
 polkit_agent_session.py: logind and polkitd on the rig's system bus, polkit's helper at its
 real socket.
 

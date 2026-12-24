@@ -8,7 +8,7 @@
       athanor-sal's chooser, ATHANOR_SAL_RENDERER (cpu or gpu) picks the renderer, and
       the record names it and the adapter wgpu picked.
   measure_chooser.py hidden <out.json>
-      Inside a scene of rig.sh measure-dock under athanor-sulphur, whose client is a dock
+      Inside a scene of rig.sh measure-dock, whose client is a dock
       bar_session.py started: a maximised test window over the dock, which hides both docks
       in auto-hide (the toolkit dock's is intellihide), then the CPU the dock takes over
       IDLE_S seconds and its memory. It fails unless the dock is hidden before and after the
@@ -305,10 +305,16 @@ def hidden(out, idle=IDLE_S):
 
 
 def run(binary, out, runs):
+    argv = [binary]
+    if Path(binary).name == "athanor-dock":
+        # The compositor gives a layer surface to the dock's unit alone (privileged-clients).
+        from bar_session import as_unit
+
+        argv = as_unit(Path(binary))
     startups = []
     for index in range(runs):
         try:
-            seconds, line, size, adapter = first_frame([binary])
+            seconds, line, size, adapter = first_frame(argv)
         except RuntimeError as error:
             sys.exit(f"measure_chooser: {error} (run {index + 1})")
         # A binary that ignores the variable would otherwise be reported as vello_gpu.
@@ -319,7 +325,7 @@ def run(binary, out, runs):
             )
         startups.append(seconds)
     try:
-        mem = resident([binary])
+        mem = resident(argv)
     except (RuntimeError, OSError) as error:
         sys.exit(f"measure_chooser: {error}")
     cpu = re.search(

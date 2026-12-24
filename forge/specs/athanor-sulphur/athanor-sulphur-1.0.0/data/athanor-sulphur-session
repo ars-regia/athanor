@@ -131,10 +131,10 @@ if [ -z "${XDG_SESSION_ID:-}" ] ||
 fi
 export XDG_SESSION_CLASS="$class"
 
-# 5. The discriminator athanor-control-center-shortcut tests (ConditionEnvironment=), and the
-# system's keyboard setting, from which the compositor's keymap reads XKB_DEFAULT_* when the
-# user has no layout of their own: the properties of org.freedesktop.locale1 that localectl
-# sets. Empty, n/a or (unset) is unset, which also removes a value a killed session left.
+# 5. The variable that marks a session of athanor-sulphur in the user manager, and the system's
+# keyboard setting, from which the compositor's keymap reads XKB_DEFAULT_* when the user has
+# no layout of their own: the properties of org.freedesktop.locale1 that localectl sets. Empty,
+# n/a or (unset) is unset, which also removes a value a killed session left.
 if ! systemctl --user set-environment ATHANOR_OWN_COMPOSITOR=1; then
     hand_off "systemctl --user set-environment ATHANOR_OWN_COMPOSITOR=1 failed"
 fi
