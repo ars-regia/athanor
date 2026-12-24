@@ -98,7 +98,8 @@ environments of [secrets.md](secrets.md) section 1.2.
 - A drive that does not open, or whose files differ from the other drive's: the same day, rewrite it from the other drive,
   check it as KR4 to KR6 say, and destroy the failed drive (KC7). If neither drive opens, no restorable copy exists:
   stop signing and rotate the keys while the ones in GitHub still sign (RL8 of [secrets.md](secrets.md)). *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, ADR-0160):*
-  the root of the hierarchy is not in GitHub: RL8 gives its own way out and deadline.
+  of those keys, only SEC1 and SEC2 are rotated: SEC3 is not, and the root of the hierarchy is not in GitHub. RL8 says why and
+  gives the way out and its deadline.
 - A key whose public half does not match the published one: treat it as compromised (KC5), and do not sign with it.
 - The passphrase holder cannot produce the passphrase: renew it with KC6 and the letter with KC8, then repeat the drill.
 - A failed drill is repeated until both drives pass, and the first release that key 2 signs waits for it.
