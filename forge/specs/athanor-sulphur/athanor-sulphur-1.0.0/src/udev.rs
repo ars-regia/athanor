@@ -223,10 +223,14 @@ fn edid_of(
 }
 
 /// Whether `read`, the identity in the EDID of the connector that `output` shows, names another
-/// monitor than the one `output` was set up for. No identity read says nothing: a monitor whose
-/// EDID fails once is not taken down for it.
+/// monitor than the one `output` was set up for. An EDID missing on either side says nothing: a
+/// monitor whose EDID fails once, at its set-up or since, is not taken down for it.
 fn is_another_monitor(output: &Output, read: Option<athanor_edid::Identity>) -> bool {
-    read.is_some_and(|read| crate::output_state::Identity::of(output) != read.into())
+    use crate::output_state::Identity;
+    match (Identity::of(output), read.map(Identity::from)) {
+        (shown @ Identity::Edid { .. }, Some(read)) => shown != read,
+        _ => false,
+    }
 }
 
 /// The output of `connector`, reporting the make, model and serial in its EDID
@@ -1062,9 +1066,14 @@ impl State {
                 replaced.push((info.clone(), crtc));
             }
         }
+        if replaced.is_empty() {
+            return;
+        }
         for (info, crtc) in replaced {
             self.disconnected(&info, crtc);
         }
+        // Two monitors that swapped connectors are the same set, whose record is applied again.
+        self.output_management.store.set = None;
     }
 
     /// The monitors the scanner holds plugged in that no output shows: one that had no CRTC to
@@ -2992,7 +3001,7 @@ pub(crate) mod tests {
         assert!(!is_another_monitor(&output, read(&[0; 128])), "a bad EDID this time");
         let placeholder = shown(None);
         assert!(!is_another_monitor(&placeholder, None), "still no EDID");
-        assert!(is_another_monitor(&placeholder, read(&dell())), "its EDID came later");
+        assert!(!is_another_monitor(&placeholder, read(&dell())), "its EDID came later");
     }
 
     #[test]
