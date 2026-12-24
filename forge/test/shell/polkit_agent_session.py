@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """polkit_agent_session.py - athanor-polkit-agent in the rig with one request shown
 (doc_lock_and_prompts.md, LP11; LP18 step 5). The scene's client of `rig.sh surface
-polkit-agent`, `rig.sh atspi polkit-agent` and `rig.sh orca polkit-agent`, under
-RIG_COMPOSITOR=athanor; polkit_agent_e2e.py uses its parts.
+polkit-agent`, `rig.sh atspi polkit-agent` and `rig.sh orca polkit-agent`;
+polkit_agent_e2e.py uses its parts.
 
 The agent talks to the real paths, never overridden. On the dbus-daemon that session.sh runs at
 /run/dbus/system_bus_socket, one connection owns org.freedesktop.login1, a Wayland session of

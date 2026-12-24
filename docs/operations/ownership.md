@@ -69,7 +69,6 @@ protected paths last, as in PR #170.
 /system/athanor-i18n/                          @hr-mes
 /system/athanor-preview/                       @hr-mes
 /system/athanor-preview-render/                @hr-mes
-/forge/specs/cosmic-comp/                      @hr-mes
 /forge/specs/athanor-bar/                      @hr-mes
 /forge/specs/athanor-dock/                     @hr-mes
 /forge/specs/athanor-launcher/                 @hr-mes
@@ -79,10 +78,8 @@ protected paths last, as in PR #170.
 /forge/specs/athanor-calmo/                    @hr-mes
 /forge/test/shell/                             @hr-mes
 /scripts/devvm/                                @hr-mes
-/scripts/cosmic-comp-rebase/                   @hr-mes
 /scripts/session-memory/                       @hr-mes
 /.github/workflows/shell-*.yml                 @hr-mes
-/.github/workflows/cosmic-comp-*.yml           @hr-mes
 /docs/architecture/doc_shell.md                @hr-mes
 /docs/architecture/doc_bar.md                  @hr-mes
 /docs/architecture/doc_launcher.md             @hr-mes

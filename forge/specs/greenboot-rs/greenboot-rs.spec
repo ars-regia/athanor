@@ -5,7 +5,7 @@
 # not take a rollback made on purpose for a GRUB fallback. Fedora's own
 # downstream changes are not carried; License, Requires, the install steps and the file lists
 # were copied from Fedora's spec, so a bump diffs them by hand. Same Name and subpackages so
-# that they replace Fedora's build instead of sitting beside it (like forge/specs/cosmic-comp).
+# that they replace Fedora's build instead of sitting beside it.
 # The release spells out Fedora's, so that 0.16.4-0.fc45.athanor1 sorts above 0.16.4-0.fc45
 # and below 0.16.4-1.fc45: the Nix builder defines no %%dist.
 %global fedora_release 0.fc45
@@ -13,7 +13,7 @@
 
 Name:           greenboot-rs
 Version:        0.16.4
-Release:        %{fedora_release}.athanor4
+Release:        %{fedora_release}.athanor5
 Summary:        Generic Health Check Framework for systemd
 # Fedora's expression, from the crates it links statically.
 License:        BSD-3-Clause AND ISC AND MIT AND Unicode-DFS-2016 AND (Apache-2.0 OR BSL-1.0) AND (Apache-2.0 OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT)
@@ -161,6 +161,9 @@ fi
 %{_unitdir}/greenboot-healthcheck.service.d/10-network-online.conf
 
 %changelog
+* Wed Dec 23 2026 Athanor Forge <forge@athanor.os> - 0.16.4-0.fc45.athanor5
+- Drop the comment's reference to a spec that left the repository; nothing else changes.
+
 * Wed Dec 09 2026 Athanor Forge <forge@athanor.os> - 0.16.4-0.fc45.athanor4
 - Build with serde 1.0.228: crates.io yanked serde 1.0.229, and serde_derive 1.0.228
   brings syn 2.0.119 back into the lock.

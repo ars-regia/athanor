@@ -5,14 +5,11 @@ RIG_HOLD, with the dock started by bar_session.py --client <dock> --window --pin
 
 Before the walk it sets the dock's row up: the test window runs, a second app's window is
 started and minimised from its dock button, and the dock is killed and started again.
-cosmic-comp gives the keyboard to a top-layer surface with on-demand interactivity only when
-it maps (`Shell::map_layer`), and the rig has no pointer to click it, so a dock mapped after
-the windows is the only way it holds the focus Orca walks from.
+The compositor gives the keyboard to a top-layer surface with on-demand interactivity when it
+maps, and the rig has no pointer to click it, so the dock maps after the windows and holds the
+focus Orca walks from.
 
-After the walk it drops from the transcript the test windows' own announcements: when the
-last popup of a grab closes, cosmic-comp 1.10 hands the keyboard to the workspace's window,
-not to the dock that opened the menu (`refresh_focus`, #614), and Orca names the window,
-with or without its role depending on timing; and under athanor-sulphur Orca names the
+After the walk it drops from the transcript the test windows' own announcements: Orca names the
 second app's window when it starts, before Ctrl+Alt+Tab reaches the dock. Those lines are the
 windows', not the dock's.
 
@@ -172,10 +169,8 @@ def main(argv):
         if "KP_Enter" in walk and not answered_a_command(spoken, reference):
             print("FAIL Orca did not answer KP_Enter, 'where am I'", file=sys.stderr)
             status = 1
-        # Under cosmic-comp the keyboard goes to the window when the menu closes (#614).
         if (
             "Escape" in walk
-            and orca_walk.under_athanor()
             and not focus_returned(spoken, reference)
         ):
             print("FAIL after Escape Orca did not say the button whose menu closed (AX7)",

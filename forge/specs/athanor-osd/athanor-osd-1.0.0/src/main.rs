@@ -1,8 +1,7 @@
 //! athanor-osd: the on-screen display of doc_osd.md, steps 1 to 4b of OD17. It serves the
 //! volume, mute, microphone, brightness, airplane, touchpad and media keys on
 //! `os.athanor.Osd1`, carries each out through the audio, battery, network or media model of
-//! athanor-services, or cosmic-comp's touchpad override once OD17 step 5 grants its file, and
-//! shows it on a Sal layer surface, as it shows a backlight change the battery model did not
+//! athanor-services, and shows it on a Sal layer surface, as it shows a backlight change the battery model did not
 //! command, a radio block by a hardware switch, and the compositor's layout and touchpad
 //! changes (OD5). It draws the end-of-session dialogs of `AskLogOut`, `AskRestart` and
 //! `AskPowerOff` on the same surface and ends the session through logind and the user's systemd
@@ -13,9 +12,7 @@
 //! does not run it draws the pairing prompts athanor-sessiond asks of it (OD20, [`pairing`]). Started as `cosmic-osd`, the link its package installs at OD17's retirement
 //! step, it is a one-shot client of its own interface instead (OD3, [`link`]). It holds logind's
 //! `handle-power-key` inhibitor while it runs, asked again until logind gives it, so the power
-//! key opens its dialog (M10), and in
-//! cosmic-comp's session it rebinds that compositor's system actions to its methods once per
-//! user, before Landlock (OD3, [`rebind`]).
+//! key opens its dialog (M10).
 //!
 //! Two threads of its own, both started after Landlock: Tokio's, which serves the bus and runs
 //! the models and the keys' core, and the toolkit's loop on the main thread, with GLib's
@@ -40,7 +37,7 @@ use std::time::{Duration, Instant};
 use athanor_osd::dialog::Answer;
 use athanor_osd::logic::{self, Compositor, Core, Effect, Key};
 use athanor_osd::pairing;
-use athanor_osd::{bus, confine, i18n, link, rebind};
+use athanor_osd::{bus, confine, i18n, link};
 use athanor_sal::driver;
 use athanor_style::appearance::Watch;
 use athanor_services::agents::{self, Units};
@@ -52,9 +49,8 @@ use athanor_services::network::{self, NetworkCommand, NetworkState};
 use athanor_services::runtime::Buses;
 use athanor_services::Bus;
 use athanor_sulphur_client::glib_loop::GlibSource;
-use athanor_sulphur_client::shortcuts::{self, Binding};
 use athanor_sulphur_client::Client;
-use athanor_unit::dirs::{self as unit_dirs, Dirs};
+use athanor_unit::dirs::Dirs;
 use athanor_unit::{journal, sandbox};
 use tokio::sync::{mpsc, watch};
 use wayland_client::Connection;
@@ -84,17 +80,6 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut grants = confine::overlay(&dirs, |name| env::var_os(name));
-    // cosmic-comp's session: the user manager has no ATHANOR_OWN_COMPOSITOR there.
-    if env::var_os("ATHANOR_OWN_COMPOSITOR").is_none() {
-        rebind_cosmic();
-        // The touchpad key writes cosmic-comp's override there (OD2, OD12); the unit's
-        // ConfigurationDirectory= makes the directory.
-        match athanor_sulphur_client::touchpad_override_dir().map(|dir| unit_dirs::own_dir(&dir)) {
-            Some(Ok(dir)) => grants.write.push(dir),
-            Some(Err(error)) => tracing::warn!(%error, "cosmic-comp's touchpad override is not granted; the touchpad key shows nothing"),
-            None => tracing::warn!("no configuration home; the touchpad key shows nothing"),
-        }
-    }
     let backlights = confine::backlights(Path::new(BACKLIGHT_ROOT), Path::new(LEDS_ROOT));
     if backlights.screen.is_none() {
         tracing::info!("no screen backlight; the brightness keys show nothing");
@@ -281,28 +266,6 @@ struct Models {
     network_commands: mpsc::UnboundedSender<NetworkCommand>,
     media: watch::Receiver<MediaState>,
     media_commands: mpsc::UnboundedSender<MediaCommand>,
-}
-
-/// OD3's rebinding in cosmic-comp's session, once per user and action: the markers live in the
-/// unit's state directory. A failure is logged and that action is tried again at the next start;
-/// its key keeps the command it had.
-fn rebind_cosmic() {
-    let state = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
-    let Some(state) = state else {
-        tracing::warn!("no state directory; cosmic-comp's keys are not rebound");
-        return;
-    };
-    for (action, bound) in rebind::rebind_each(&state.join("athanor/osd/keys-bound"), shortcuts::set_system_action_once) {
-        match bound {
-            Ok(None) => tracing::debug!(action, "the action was rebound once already"),
-            Ok(Some(Binding::UserChoice)) => tracing::info!(action, "the action keeps the user's command; its key shows no overlay"),
-            Ok(Some(found)) => tracing::info!(action, ?found, "the action calls {}", bus::NAME),
-            Err(error) => tracing::warn!(action, %error, "the action is not rebound; the next start tries again"),
-        }
-    }
 }
 
 /// Started as `cosmic-osd` (OD3): the call of `os.athanor.Osd1` the arguments name, then the
@@ -548,8 +511,7 @@ async fn drive(
                 return;
             }
         }
-        let mut effects = std::collections::VecDeque::from(effects);
-        while let Some(effect) = effects.pop_front() {
+        for effect in effects {
             match effect {
                 Effect::Airplane(on) => {
                     if network_commands.send(NetworkCommand::Airplane(on)).is_err() {
@@ -559,25 +521,6 @@ async fn drive(
                 Effect::Media(command) => {
                     if media_commands.send(command).is_err() {
                         tracing::warn!("the media model stopped; the key is not carried out");
-                    }
-                }
-                Effect::ToggleTouchpadOverride => {
-                    // Landlock grants the override's directory in cosmic-comp's session only.
-                    // The read, the write and its fsync run on Tokio's blocking pool, not on
-                    // the thread that serves the keys.
-                    let toggled = tokio::task::spawn_blocking(
-                        athanor_sulphur_client::toggle_touchpad_override,
-                    )
-                    .await;
-                    match toggled {
-                        Ok(Ok(on)) => effects
-                            .extend(core.compositor(Compositor::Touchpad(on), Instant::now())),
-                        Ok(Err(error)) => {
-                            tracing::warn!(%error, "cannot write cosmic-comp's touchpad override")
-                        }
-                        Err(error) => {
-                            tracing::error!(%error, "the touchpad override's task ended early")
-                        }
                     }
                 }
                 Effect::Command(command) => {

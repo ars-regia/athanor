@@ -105,7 +105,6 @@ class RigV3Guard(unittest.TestCase):
             "surface",
             "update-goldens",
             "golden-report",
-            "cosmic-comp-version",
         ):
             self.assertTrue(self.checked(label), label)
 

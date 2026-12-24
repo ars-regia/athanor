@@ -53,8 +53,7 @@ appends the bar's stderr to /out/$RIG_TAG-<client>.log and each --beside program
 OS4): from /usr/bin/<client>, a copy of /out/bin/<client>, inside the cgroup <client>.service,
 which it joins before it runs, so that the compositor reads that unit when it connects; each
 --beside program does the same as its own unit. It needs
-a writable cgroup tree: rig.sh's in_rig runs the container in systemd mode for
-RIG_COMPOSITOR=athanor.
+a writable cgroup tree: rig.sh's in_rig runs a scene's container in systemd mode.
 
 It is a small Gio service, not python3-dbusmock: dbusmock replies to each call from the
 method's code, and the power menu must also meet a logind that never replies.
@@ -417,7 +416,7 @@ def main():
     window_started = False
     beside_started = False
 
-    # The test window starts only once the bar is on screen: cosmic-comp places a new
+    # The test window starts only once the bar is on screen: the compositor places a new
     # window inside the area the bar's exclusive zone leaves, so a window mapped before
     # the bar lands a few pixels off and the capture no longer matches its golden. It
     # starts once: a respawned bar sends READY=1 again. The --beside programs follow the

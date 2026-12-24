@@ -58,6 +58,8 @@
   `kernel-weekly.yml` and `maintenance.yml`, without waiting for PB2; the Orchestrator's follows
   in a separate pull request and is a named exception in `verify.py workflows`, which checks
   the rest.
+  *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199,
+  [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* "key 2" reads as the online key in force under the root.
   Also amended 2026-11-21 (#1353, [ADR-0146](../decisions/0146-merge-queue-builds-the-specs-only.md)),
   approved by the maintainer with the pull request that makes the change: the `merge_group` run
   builds the specs a change selects, and not the kernel or the shell (a shell entry costs about 45-50 minutes of wall clock and about 240 runner minutes; the push run of `shell-surfaces.yml` covers it after the merge and alerts on failure); PL44, M3, the `pr.yml`
@@ -73,6 +75,11 @@
   the change, a correction of the current state and no new target decision: PL10 no longer
   records restored caches on the release path as debt, since `call-dag-compile.yml` restores
   none and `verify.py workflows` checks the release path for them (section 15).
+  Also amended 2026-12-23 (#1602; proposed, to be approved by the maintainer with the pull
+  request that records it): with the former compositor out of the image, `bots.yml` bumps it no more,
+  `maintenance.yml` loses the patch rebase drill and the two-output layout, which
+  `shell-surfaces.yml` runs, section 3.5 loses their three workflows, and the shell rig
+  no longer loads the builder image.
   Also amended 2026-11-16 (#1191), approved by the maintainer with the pull request that makes
   the change: PL10 and PQ3 say that the self-hosted guest keeps no cache volume across jobs,
   in place of a cache volume per trust level (section 15).
@@ -214,9 +221,9 @@ jobs that sign, which are jobs of the entry workflow that runs them: `sign-kerne
 | `release.yml`    | `workflow_dispatch` only, from `build.yml` on `iso-v0` or by hand, input `build_run_id` (PL54) | the candidate and its order (PL55, PL58), signing of the images, `:latest`, ISO, release evidence; its last job dispatches `accept.yml` (PL56) |
 | `accept.yml`     | `workflow_dispatch` with a run id, from the last job of `release.yml` or by hand (PL56) | ISO and upgrade acceptance on the run's own digests (UD17, UD18), evidence files, the VSA                                       |
 | `promote.yml`    | hourly `schedule`, `workflow_dispatch`         | selects the candidate with complete evidence after the dwell (UD5), runs the policy check, promotes by digest after the `release` approval (PL60), publishes the evidence bundle; checks out `RELEASE_BRANCH` (VAR4), not the default branch the schedule runs on |
-| `bots.yml`       | daily `schedule`, `workflow_dispatch`          | one matrix over the bump scripts (kernel, system image, cosmic-comp, nixpkgs registry, specs, NVIDIA locks; *amended on 2026-11-11 by the maintainer:* and Smithay, weekly); each opens or updates one pull request through one shared script; the signer image and the shell rig build image, each built by the content hash of its inputs, with the bump of its pin as one of those pull requests (PL19); the pin pull requests are never merged by `bot-merge.yml` and wait for the code owner's review (ADR-0107, CI30). *Amended on 2026-12-03 (ADR-0152)* *(proposed, to be approved by the maintainer with the pull request that records it)*: every upstream image a bump script pins is listed in `forge/specs/azoth/keys/upstream/images.toml` with its trust anchor, a public key or `unsigned` with the reason; a `FROM` of an image the list lacks, a new digest of a signed image that `cosign verify --key` does not verify with the transparency log, or a claim whose docker-reference is not the listed repository stops the bump, which writes nothing and opens no pull request. *Amended on 2026-12-04 (ADR-0153)* *(proposed, to be approved by the maintainer with the pull request that records it)*: an image anchored on a Fedora release (`registry.fedoraproject.org/fedora` and `fedora-minimal`) is listed with the pinned Fedora key, the release directory, its checksum file and the exact archive name, and is never moved by the bot; its digest is the single manifest of that archive, and a move is a hand edit of the list and of the `FROM` lines, which the `check-anchor` job of `pr.yml` checks: once a change touches a build file or the list, every reference of every Containerfile and Dockerfile to an anchored image must pin the digest the anchor verifies to  |
+| `bots.yml`       | daily `schedule`, `workflow_dispatch`          | one matrix over the bump scripts (kernel, system image, nixpkgs registry, specs, NVIDIA locks; *amended on 2026-11-11 by the maintainer:* and Smithay, weekly); each opens or updates one pull request through one shared script; the signer image and the shell rig build image, each built by the content hash of its inputs, with the bump of its pin as one of those pull requests (PL19); the pin pull requests are never merged by `bot-merge.yml` and wait for the code owner's review (ADR-0107, CI30). *Amended on 2026-12-03 (ADR-0152)* *(proposed, to be approved by the maintainer with the pull request that records it)*: every upstream image a bump script pins is listed in `forge/specs/azoth/keys/upstream/images.toml` with its trust anchor, a public key or `unsigned` with the reason; a `FROM` of an image the list lacks, a new digest of a signed image that `cosign verify --key` does not verify with the transparency log, or a claim whose docker-reference is not the listed repository stops the bump, which writes nothing and opens no pull request. *Amended on 2026-12-04 (ADR-0153)* *(proposed, to be approved by the maintainer with the pull request that records it)*: an image anchored on a Fedora release (`registry.fedoraproject.org/fedora` and `fedora-minimal`) is listed with the pinned Fedora key, the release directory, its checksum file and the exact archive name, and is never moved by the bot; its digest is the single manifest of that archive, and a move is a hand edit of the list and of the `FROM` lines, which the `check-anchor` job of `pr.yml` checks: once a change touches a build file or the list, every reference of every Containerfile and Dockerfile to an anchored image must pin the digest the anchor verifies to  |
 | `bot-merge.yml`  | `workflow_run`, after the checks of a bot pull request | merges two kinds of bot pull request through `forge/scripts/bot_merge.py` (CI32): the spec bot's (`chore/update-specs-zero-trust`) and the system bump's (`bump/system-*`), once the checks of the pull request end green. The kernel bump uses `gh pr merge --auto` when its preparation is green, no NVIDIA lock moves and the kernel closes no Fedora security advisory (PL55), and otherwise waits for a person (ADR-0108), and the pin pull requests of the signer and rig build images are not merged by it. It stays apart from `bots.yml` because it runs on `workflow_run`, the verdict of the checks of the pull request, and so from the default branch's file (ADR-0108 item 2): one file opens bot pull requests, another merges two kinds of them. *Amended on 2026-12-03 (ADR-0152)* *(proposed, to be approved by the maintainer with the pull request that records it)*: `bot_merge.py` verifies again every new `FROM` digest of a signed upstream image in a system bump, against the list and key of its own checkout; an image the list lacks or a claim for another repository leaves the pull request for a person, and a signature that does not verify, or a cosign that cannot run, fails the job. *Amended on 2026-12-04 (ADR-0153)* *(proposed, to be approved by the maintainer with the pull request that records it)*: a new `FROM` digest of an image anchored on a Fedora release is verified again from the archive, with the list and key of its own checkout: the checksum file verifies with `gpgv` against a keyring of the pinned key alone, the archive's SHA-256 is read from the verified payload and matches, and its `index.json` names one manifest, the `FROM` digest; a chain that does not hold fails the job, and a verified archive that names another digest leaves the pull request for a person |
-| `maintenance.yml`| daily and weekly `schedule`, `workflow_dispatch` | vulnerability rescan, settings drift check, run statistics; weekly: janitor, reproducibility and benchmark, fuzzing of the parsers that read untrusted input, patch rebase drill, two-output layout, Scorecard, CodeQL, cargo-mutants (its own `alert-mutants` job) |
+| `maintenance.yml`| daily and weekly `schedule`, `workflow_dispatch` | vulnerability rescan, settings drift check, run statistics; weekly: janitor, reproducibility and benchmark, fuzzing of the parsers that read untrusted input, Scorecard, CodeQL, cargo-mutants (its own `alert-mutants` job) |
 
 ### 3.2 Reusable stages and composite actions
 
@@ -309,7 +316,7 @@ flowchart LR
   PR2 --> M["machines verify signature<br/>(+ signed release attestation from 1.0)"]
 ```
 
-### 3.5 Today's 33 workflows
+### 3.5 Today's 30 workflows
 
 | Workflow                         | Target                                                                                             |
 | -------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -323,8 +330,6 @@ flowchart LR
 | `call-lint.yml`                  | deleted: `just check` in `pr.yml`; the release path does not lint again (PL44). Today the Orchestrator calls it once per run (PR #268) and `kernel-build.yml` once more |
 | `call-nvidia-kmod-prepare.yml`   | merged into `call-kernel.yml`: since PR #265 it holds the artifacts, build and prepare jobs of the module cycle |
 | `call-system-image.yml`          | split into `call-image.yml`, `call-tag.yml` and `call-iso.yml`, which takes over its ISO build; its signing job moved to the Orchestrator (PR #265), then to `release.yml` as `sign-images` (PR #409) |
-| `cosmic-comp-bump.yml`           | merged into `bots.yml`                                                                             |
-| `cosmic-comp-rebase.yml`         | merged into `maintenance.yml` (weekly)                                                             |
 | `dependabot-cargo-locks.yml`     | kept: syncs sub-workspace `Cargo.lock` files on Dependabot cargo PRs (`workflow_run`, doc_ci.md CI35) |
 | `forge-ghcr-cleanup.yml`         | merged into `maintenance.yml` (weekly janitor, section 5)                                               |
 | `forge-util-update-specs.yml`    | merged into `bots.yml`                                                                             |
@@ -341,7 +346,6 @@ flowchart LR
 | `publish-rig-build-image.yml`    | merged into `bots.yml`: the build image of the shell rig is built by the content hash of its inputs, with provenance (PL19), and the bump of its pin is a bot pull request that waits for the code owner's review, as the signer's does, not a manual publication (doc_ci.md CI30, PR #303; ADR-0118) |
 | `release.yml`                    | kept: the release entry of section 3.1 (PB13, ADR-0104, PRs #408 and #409) |
 | `rust-security-audit.yml`        | deleted: `cargo deny` in `just check` (ADR-0075), the daily rescan in `maintenance.yml`            |
-| `shell-layout-outputs.yml`       | merged into `maintenance.yml` (weekly)                                                             |
 | `shell-surfaces.yml`             | merged into `pr.yml`, selected by change detection, the bar built once (PL45)                      |
 | `smithay-bump.yml`               | merged into `bots.yml`                                                                             |
 | `spec-build-check.yml`           | merged into `pr.yml`, selected by change detection                                                 |
@@ -498,9 +502,7 @@ named exception: the shell rig image `athanor-shell-rig@<rig-image.digest>` that
 pulls is published by hand with `rig.sh publish-image`, no workflow publishes it, and so it
 is not yet a verified hop (#505). A second named exception: on a builder miss, a builder built
 from the checkout, unsigned and never published, serves a pull request's own test. Spec Build
-Check hands it to its build jobs as a one-day artifact, and the shell rig's spec build
-(`rig.sh cosmic-comp-version`) loads it into the local podman for a test-only RPM
-(`doc_build_system.md`, section 5).
+Check hands it to its build jobs as a one-day artifact (`doc_build_system.md`, section 5).
 
 **PL13. Tags inside the build chain are names, not inputs.** `hash-<h>` and `<run_id>` tags
 are written once, after the signature of the digest they name verified (PR #248, UD25);
@@ -851,7 +853,8 @@ markers exist every release runs through `release.yml`, and the gate of PB5b, a 
 signed with key 2 alone and one more release after it, writes key-2 markers before
 `athanor-image-1.pub` leaves the tree; if PB4b lands after PB5b, no marker is signed with
 key 1. The move to a fresh repository at 1.0, planned but not yet a decision record, must
-settle its own baseline, and is outside this revision. *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; [ADR-0155](../decisions/0155-ship-1-0-from-this-repository.md), #1656):* the move waits until after 1.0, and its own record settles the baseline then.
+settle its own baseline, and is outside this revision. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* here and in PB4b and PB5b
+"key 2" reads as the online key in force under the root (ADR-0128 item 1 as amended). *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; [ADR-0155](../decisions/0155-ship-1-0-from-this-repository.md), #1656):* the move waits until after 1.0, and its own record settles the baseline then.
 
 PB13 builds `release_candidate.py` with the request check of this item, the order check of
 PL58 and the `superseded` list. PB4b adds the class derivation and the release attestation. Row 25 of `release-1.0.md` (UT13) takes those two first; the markers, `mark-current`, the janitor's marker rule and the re-run rule stay with the rest of PB4b (ADR-0120), and until markers exist an unlabelled `:latest` is `unlabelled-baseline` (ADR-0127). `candidate` writes the checked request, the order verdict,

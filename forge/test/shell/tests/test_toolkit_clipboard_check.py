@@ -45,19 +45,24 @@ class ShownTest(unittest.TestCase):
 
 
 class RefusalTest(unittest.TestCase):
-    def test_athanor_sulphur_is_refused(self):
-        why = check.refusal({"RIG_COMPOSITOR": "athanor"}, which=lambda tool: tool)
-        self.assertIn("cosmic-comp", why)
-
     def test_a_rig_without_wl_clipboard_is_refused(self):
         def which(tool):
             return None if tool.startswith("wl-") else tool
 
-        why = check.refusal({}, which=which)
+        why = check.refusal(which=which)
         self.assertIn("wl-copy, wl-paste", why)
 
-    def test_cosmic_comp_with_the_tools_runs(self):
-        self.assertIsNone(check.refusal({}, which=lambda tool: tool))
+    def test_a_rig_with_the_tools_runs(self):
+        self.assertIsNone(check.refusal(which=lambda tool: tool))
+
+
+class ToolTest(unittest.TestCase):
+    def test_every_tool_runs_as_a_unit_the_rig_grants(self):
+        rig_list = (Path(check.__file__).parent / "rig-privileged-clients").read_text(encoding="utf-8")
+        for name in check.TOOLS:
+            in_unit, unit, executable, *args = check.tool(name, "an argument")
+            self.assertEqual((in_unit, args), (check.IN_UNIT, ["an argument"]))
+            self.assertIn(f"\n{executable} {unit} ", rig_list)
 
 
 if __name__ == "__main__":

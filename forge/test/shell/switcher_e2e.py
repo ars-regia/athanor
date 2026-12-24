@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """switcher_e2e.py - athanor-switcher under athanor-sulphur (doc_overview.md OV28 step 3; the
 acceptance of section 8, item 12; OV21 and OV28 step 4). Run by `rig.sh switcher-e2e` as
-RIG_HOLD of two scenes under RIG_COMPOSITOR=athanor, Sulphur on a headless output, then with
+RIG_HOLD of two scenes, Sulphur on a headless output, then with
 RIG_NESTED=1 nested in sway's window, whose client is the first of three test windows
 (cc_window.py); the switcher starts, then the other two open and are activated in turn, so
 that the order of use is 3, 2, 1.

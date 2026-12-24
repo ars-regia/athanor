@@ -1,8 +1,8 @@
 [Unit]
 Description=Athanor on-screen display
-# Started with the session by its user preset, since it holds the power key's inhibitor and
-# rebinds cosmic-comp's keys at its start (doc_osd.md OD1, OD15, M10), and D-Bus-activated as
-# well (os.athanor.Osd1.service), so a key pressed while it is down starts it (OD3).
+# Started with the session by its user preset, since it holds the power key's inhibitor
+# (doc_osd.md OD1, OD15, M10), and D-Bus-activated as well (os.athanor.Osd1.service), so a
+# key pressed while it is down starts it (OD3).
 After=graphical-session.target athanor-desktop.service athanor-lock.service athanor-polkit-agent.service
 Requisite=athanor-desktop.service
 PartOf=graphical-session.target
@@ -28,11 +28,6 @@ CacheDirectoryMode=0700
 # font cache or an icon theme loaded at once, until ADR-0068's measurement sets the ceiling.
 MemoryHigh=48M
 MemoryMax=96M
-# OD3's rebinding in cosmic-comp's session writes that compositor's shortcuts before Landlock,
-# and the touchpad key its override, under ProtectHome=read-only; the rebinding's markers, one per action,
-# live in the state directory.
-ConfigurationDirectory=cosmic/com.system76.CosmicSettings.Shortcuts/v1 cosmic/com.system76.CosmicComp/v1
-StateDirectory=athanor/osd
 # "dconf" because the overlay reads the appearance and the reduced-motion preference through
 # GSettings, which maps dconf's shared-memory flag beneath %t/dconf read-write to learn that a
 # key changed, as xdg-desktop-portal-athanor.service explains. Landlock grants the same path.

@@ -1561,6 +1561,23 @@ mod tests {
         followed.expect("the thread's context");
     }
 
+    /// SH1: a daemon that refuses the bar's `List` leaves no button, and is not asked again.
+    #[test]
+    fn a_refused_list_hides_the_button() {
+        let context = glib::MainContext::new();
+        let refused = context.with_thread_default(|| {
+            let service = Service::start(Rc::new(|_| {}), None);
+            service.state.set(State::Live);
+            assert!(service.face().is_some());
+            service.state.set(State::Listing);
+            service.listed(Err(glib::Error::new(gio::DBusError::AccessDenied, "")));
+            assert_eq!(service.state.get(), State::Refused);
+            assert!(service.face().is_none());
+            assert!(!service.retried.get());
+        });
+        refused.expect("the thread's context");
+    }
+
     /// NC6's trigger: one window both fullscreen and activated, never of a compositor whose
     /// windows do not carry the state.
     #[test]

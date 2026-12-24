@@ -10,4 +10,3 @@ pub mod identify;
 pub mod link;
 pub mod logic;
 pub mod pairing;
-pub mod rebind;

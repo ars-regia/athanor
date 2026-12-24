@@ -2,8 +2,8 @@ name: nixpkgs Registry Bump
 
 # Moves the nixpkgs pin of the system flake registry (forge/specs/athanor-nix-support/bump.py):
 # the head of the pinned release branch, and every six months the next release branch, from
-# the 15th of the month after its release. Its own workflow, branch and PR, like the
-# cosmic-comp bump; the PR is never auto-merged. `schedule` only works from the default
+# the 15th of the month after its release. Its own workflow, branch and PR;
+# the PR is never auto-merged. `schedule` only works from the default
 # branch; by hand on any branch; and on a push of this file, which is also how GitHub
 # registers the workflow outside the default branch.
 

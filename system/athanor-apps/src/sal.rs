@@ -278,13 +278,11 @@ pub fn launch(shell: &mut Shell, client: &Rc<Client>, info: &DesktopAppInfo, app
     });
 }
 
-/// Shows the opener's component, with the activation token of the press that asked.
-pub fn open(shell: &mut Shell, client: &Rc<Client>, opener: Opener) {
+/// Shows the opener's component.
+pub fn open(client: &Rc<Client>, opener: Opener) {
     let client = client.clone();
-    shell.with_activation_token(move |token| {
-        glib::spawn_future_local(async move {
-            entries::open(&client, opener, token.as_deref()).await;
-        });
+    glib::spawn_future_local(async move {
+        entries::open(&client, opener).await;
     });
 }
 

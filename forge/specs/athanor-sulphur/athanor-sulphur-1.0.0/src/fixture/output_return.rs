@@ -854,3 +854,59 @@ fn top_bar(
     bar.roundtrip(run);
     (surface, layer)
 }
+
+/// The output that paces `surface`'s frame callbacks, after a frame of every output, of which only
+/// `output` shows it.
+fn paced_by(
+    run: &mut Running,
+    output: &Output,
+    surface: &wl_surface::WlSurface,
+    local: &Local,
+) -> Option<Output> {
+    use smithay::backend::renderer::element::{
+        Id, RenderElementPresentationState, RenderElementState, RenderElementStates,
+    };
+    let window = local.server_window(run, surface);
+    let server = window.toplevel().expect("a toplevel").wl_surface().clone();
+    let shown = RenderElementState {
+        visible_area: 10_000,
+        presentation_state: RenderElementPresentationState::Rendering { reason: None },
+        needs_capture: false,
+    };
+    let states = RenderElementStates {
+        states: [(Id::from_wayland_resource(&server), shown)].into(),
+    };
+    let now = run.state.clock.now();
+    let period = Duration::from_millis(16);
+    let outputs: Vec<Output> = run.state.space.outputs().cloned().collect();
+    for other in outputs.iter().filter(|other| *other != output) {
+        let nothing = RenderElementStates::default();
+        run.state.frame_done(other, &nothing, true, now, period);
+    }
+    run.state.frame_done(output, &states, true, now, period);
+    smithay::wayland::compositor::with_states(&server, |states| {
+        smithay::desktop::utils::surface_primary_scanout_output(&server, states)
+    })
+}
+
+/// A window follows its monitor's new output when the monitor comes back, though something still
+/// holds the output that went: paced by that one, which draws no more, it would get a frame
+/// callback only once per `FRAME_THROTTLE`.
+#[test]
+fn a_window_is_paced_by_the_output_that_came_back() {
+    let mut run = Running::start(None);
+    let mut local = Local::connect(&mut run, None);
+    let gone = plug(&mut run, "DP-9", (800, 600, 1.0));
+    let other = local.another(&mut run, "w");
+    let window = local.server_window(&run, &other.surface);
+    let at = geometry(&run, &gone).loc;
+    run.state.space.relocate_element(&window, at);
+    run.state.settle(&window);
+    assert!(paced_by(&mut run, &gone, &other.surface, &local).as_ref() == Some(&gone));
+    unplug(&mut run, &gone);
+    let back = plug(&mut run, "DP-9", (800, 600, 1.0));
+    assert!(paced_by(&mut run, &back, &other.surface, &local).as_ref() == Some(&back));
+    // Held until here, as a client's object may hold it.
+    drop(gone);
+    run.stop();
+}

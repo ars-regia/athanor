@@ -5,19 +5,21 @@ change. Pick the fastest tier that can show the change:
 
 | Tier | Where                                                       | Turnaround | For                                                                                                   |
 | ---- | ----------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------- |
-| A    | `nested.sh`: cosmic-comp in a window on the host            | seconds    | a Wayland client (shell, settings, applets) against the real compositor                               |
+| A    | `nested.sh`: athanor-sulphur in a window on the host        | seconds    | an application's window (settings, the toolkit's examples) against the real compositor                |
 | B    | this VM: the published image under KVM, `deploy.sh` into it | minutes    | anything that needs the real system: greetd and the session, units, sandboxing, polkit, `/usr` layout |
 | C    | CI image build, `bootc upgrade` on the desktop              | hours      | the image itself, the kernel, drivers, what only real hardware shows                                  |
 
 ## Tier A
 
 ```sh
-scripts/devvm/nested.sh ./target/debug/athanor-bar
+scripts/devvm/nested.sh ./target/debug/athanor-settings
 ```
 
-cosmic-comp detects the parent Wayland session, opens its own socket (`wayland-2`) and
-starts the command with that `WAYLAND_DISPLAY`. Close the window to end it. The client
-talks to the host's session bus and user services, not to an Athanor session.
+athanor-sulphur detects the parent Wayland session and opens its own socket (`wayland-2`);
+the script starts the command with that `WAYLAND_DISPLAY` and ends the compositor with it. The
+client talks to the host's session bus and user services, not to an Athanor session. The
+compositor grants the layer shell only to the units of its allow-list, so the bar, the dock and
+the other surfaces of the shell need tier B or the shell rig (`forge/test/shell/rig.sh`).
 
 ## Tier B
 
@@ -140,9 +142,8 @@ scripts/devvm/reset.sh --upgraded  # or to the saved disk on today's :latest (up
 - `compositor-acceptance.sh [stage...]` deploys `cc-probe` from `.scratch/shell-rig/bin`
   (build it with `forge/test/shell/rig.sh build-compositor-client`) and checks, in the VM's
   session, the launch of package 2a (`doc_bar.md`, BR2 and BR3): an application on its own
-  restricted socket in a transient unit, a `Terminal=true` entry through `xdg-terminal-exec`,
-  and the two COSMIC openers (launcher and application library), cold and warm. Screenshots land in
-  `.scratch/compositor-acceptance/`; look at the openers' ones.
+  restricted socket in a transient unit, and a `Terminal=true` entry through
+  `xdg-terminal-exec`, whose screenshot lands in `.scratch/compositor-acceptance/`.
 - `lock-acceptance.sh [stage...]` checks the session lock of LP18 step 3,
   `athanor-lock.service`, and the polkit agent of release 0.9 on the image as installed
   (`doc_lock_and_prompts.md`, ADR-0115): the unit and its presets, the sleep inhibitor,
