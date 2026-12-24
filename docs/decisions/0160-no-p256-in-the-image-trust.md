@@ -46,7 +46,10 @@ that pulls the image.
 4. **Online keys move to ML-DSA in two releases, under the same root.** The first ships
    container tools and an `athanor-update` that verify ML-DSA; only the next is signed with such
    a key, since one ML-DSA key makes today's tools refuse every image (K9). No release is named,
-   because containers/image has no date.
+   because containers/image has no date. The first is a mandatory stop, as 0.11 is (item 7), and so is
+   the first release of a move to RSA (K9). A machine that skipped it goes through its image, which must
+   then carry a signature of a P-384 key still in date, since the one it was released with expires in 180
+   days: that image stays signed again at each renewal for as long as machines may need it.
 5. **Key 2 is retired unused, and its private half is destroyed once 0.11 is promoted and booted.**
    Until then it stays on the two offline drives, if Task A2 of the row 7 plan can write it there: the
    backup is not made yet, and a key that cannot be written to it is lost. It is the only key that

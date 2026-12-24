@@ -341,5 +341,7 @@ If the root pair was replaced after 0.11, the retained image pins the old pair a
 (K1, K4), so until it is moved it trusts an online key of the old pair. No image may be fetched in that window: the
 administrator masks `athanor-update-check.service` and `athanor-update-migrate.service`, which timers otherwise start after
 the boot, before the switch to the retained image, runs `recover-key` with the new pair (K7) as the first command after the restart, and then unmasks them.
+The deployment it left has its own `/etc`, where they stay masked: a machine that returns to it starts again from the switch,
+or unmasks them there, since otherwise it looks for no update.
 The commands, with the run id, enter the repository's copy of `RECOVERY.md` when 0.11 is promoted (row 7 plan, Task B7
 Step 2), and item 32 of `doc_update_trust.md` tests both variants; they have not been tried.
