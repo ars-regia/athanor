@@ -539,16 +539,19 @@ jobs:
         run: bash forge/test/shell/rig.sh build-image
       - name: Build and test athanor-sulphur
         run: bash forge/test/shell/rig.sh build-compositor
+      - name: Build athanor-sulphur with the rig's frame recorder
+        run: bash forge/test/shell/rig.sh build-frame-tap
       - name: Build the control center, with athanor-services and athanor-controls, and check the DT_NEEDED order
         run: bash forge/test/shell/rig.sh build-control-center
       - name: Seal the binaries
-        run: bash forge/test/shell/rig.sh seal-bin athanor-control-center athanor-sulphur
+        run: bash forge/test/shell/rig.sh seal-bin athanor-control-center athanor-sulphur athanor-sulphur-tap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shell-rig-control-center-bin
           path: |
             .scratch/shell-rig/bin/athanor-control-center
             .scratch/shell-rig/bin/athanor-sulphur
+            .scratch/shell-rig/bin/athanor-sulphur-tap
             .scratch/shell-rig/bin/SEALED
           if-no-files-found: error
           retention-days: 1
@@ -596,9 +599,11 @@ jobs:
           name: shell-rig-control-center-bin
           path: .scratch/shell-rig/bin
       - name: Verify the binaries of the build job
-        run: bash forge/test/shell/rig.sh verify-bin athanor-control-center athanor-sulphur
+        run: bash forge/test/shell/rig.sh verify-bin athanor-control-center athanor-sulphur athanor-sulphur-tap
       - name: Cases against the goldens
         run: bash forge/test/shell/rig.sh surface "${{ matrix.scene }}"
+      - name: No frame drawn outside the settled surface
+        run: bash forge/test/shell/rig.sh frames "${{ matrix.scene }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

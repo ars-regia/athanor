@@ -1,0 +1,95 @@
+"""frame_check.py on made frames, and the feature that records them kept out of the packages
+(python3 -B -m unittest discover -s forge/test/shell/tests -v)."""
+
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SHELL = Path(__file__).resolve().parent.parent
+REPO = SHELL.parents[2]
+sys.path.insert(0, str(SHELL))
+
+import frame_check  # noqa: E402
+import ring_check  # noqa: E402
+
+WIDTH, HEIGHT = 320, 200
+
+
+def frame(*boxes):
+    """A black frame with each (left, top, right, bottom), inclusive, painted white."""
+    pixels = bytearray(b"\0\0\0\xff" * (WIDTH * HEIGHT))
+    for left, top, right, bottom in boxes:
+        for y in range(top, bottom + 1):
+            start = (y * WIDTH + left) * 4
+            pixels[start : start + (right - left + 1) * 4] = b"\xff" * ((right - left + 1) * 4)
+    return bytes(pixels)
+
+
+PANEL = (180, 10, 309, 150)
+
+
+class FrameCheckTests(unittest.TestCase):
+    def run_on(self, *frames):
+        """(exit code, stderr, the PNG written or None) of the check on `frames`."""
+        with tempfile.TemporaryDirectory() as scratch:
+            for tick, pixels in enumerate(frames):
+                (Path(scratch) / f"0-{tick:08}.rgba").write_bytes(pixels)
+            shown, errors = Path(scratch) / "frame.png", io.StringIO()
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                code = frame_check.main([scratch, str(WIDTH), str(HEIGHT), str(shown)])
+            return code, errors.getvalue(), shown.read_bytes() if shown.exists() else None
+
+    def test_a_surface_drawn_in_its_place_passes(self):
+        growing = frame((200, 20, 300, 100))
+        self.assertEqual(self.run_on(frame(), growing, frame(PANEL)), (0, "", None))
+
+    def test_one_frame_at_the_corner_fails_and_is_kept(self):
+        corner = frame((8, 8, 137, 148))
+        code, errors, shown = self.run_on(frame(), frame(), corner, frame(PANEL), frame(PANEL))
+        self.assertEqual(code, 1)
+        self.assertIn("0-00000002.rgba draws at (8, 8, 137, 148)", errors)
+        width, height, rows = ring_check.read_png(shown)
+        self.assertEqual((width, height), (WIDTH, HEIGHT))
+        self.assertEqual(rows[8][7:9], [(0, 0, 0), (255, 255, 255)])
+
+    def test_one_pixel_outside_on_each_side_fails(self):
+        for pixel in ((179, 20), (310, 20), (200, 9), (200, 151)):
+            with self.subTest(pixel):
+                stray = frame(PANEL, (*pixel, *pixel))
+                self.assertEqual(self.run_on(frame(), stray, frame(PANEL))[0], 1)
+
+    def test_a_run_that_saw_nothing_fails(self):
+        for name, frames, said in (
+            ("no frame", (), "0 frame(s)"),
+            ("two frames", (frame(), frame(PANEL)), "2 frame(s)"),
+            ("no surface", (frame(), frame(PANEL), frame()), "no surface appeared"),
+            ("a cursor", (frame(), frame(), frame((5, 5, 20, 20))), "no surface appeared"),
+            ("a cut frame", (frame(), frame()[:-4], frame(PANEL)), "is not a 320x200 frame"),
+        ):
+            with self.subTest(name):
+                code, errors, _ = self.run_on(*frames)
+                self.assertEqual(code, 1)
+                self.assertIn(said, errors)
+
+
+class TapFeatureTests(unittest.TestCase):
+    def test_no_package_and_no_other_crate_turns_the_tap_on(self):
+        """The compositor that records frames never reaches the image: no spec builds it, no
+        manifest depends on it, and it is not a default feature."""
+        own = REPO / "forge/specs/athanor-sulphur/athanor-sulphur-1.0.0/Cargo.toml"
+        lines = [line for line in own.read_text().splitlines() if not line.startswith("#")]
+        self.assertEqual([line for line in lines if "frame-tap" in line], ["frame-tap = []"])
+        self.assertFalse([line for line in lines if line.startswith("default ")])
+        files = [*REPO.glob("forge/specs/**/*.spec"), *REPO.glob("forge/specs/**/Cargo.toml")]
+        files += [*REPO.glob("system/**/Cargo.toml"), REPO / "Cargo.toml"]
+        self.assertGreater(len(files), 50)
+        self.assertEqual([f for f in files if f != own and "frame-tap" in f.read_text()], [])
+        spec = (REPO / "forge/specs/athanor-sulphur/athanor-sulphur.spec").read_text()
+        self.assertNotIn("features", spec)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -75,6 +75,9 @@ enum Gpu {
 pub struct Headless {
     gpu: Gpu,
     outputs: Vec<Virtual>,
+    /// The ticks so far, which number the frames the tap writes.
+    #[cfg(feature = "frame-tap")]
+    ticks: u64,
     /// The output whose steps of an output configuration the fixture has refused, as a monitor
     /// may refuse what its backend took to be possible.
     #[cfg(test)]
@@ -104,7 +107,7 @@ struct Virtual {
 struct Drawn {
     states: RenderElementStates,
     damaged: bool,
-    // Read back only by the fixture, through `State::capture`.
+    // Read back only by the fixture, through `State::capture`, and by the rig's frame tap.
     #[cfg_attr(not(test), allow(dead_code))]
     pixels: Option<Vec<u8>>,
 }
@@ -133,6 +136,8 @@ pub fn start(
     let headless = Headless {
         gpu,
         outputs: Vec::new(),
+        #[cfg(feature = "frame-tap")]
+        ticks: 0,
         #[cfg(test)]
         refused: None,
         #[cfg(test)]
@@ -337,6 +342,10 @@ impl State {
             return;
         }
         let frame_target = self.clock.now() + period;
+        #[cfg(feature = "frame-tap")]
+        {
+            headless.ticks += 1;
+        }
         let mut frames = Vec::with_capacity(headless.outputs.len());
         let mut shown = 0;
         for index in 0..headless.outputs.len() {
@@ -356,10 +365,12 @@ impl State {
                 .a11y
                 .look(&output, self.space.output_geometry(&output), pointer);
             let view = (&self.space, self.lock.as_ref(), &popups[..], &marks, look);
-            match headless.draw(index, view, false) {
+            match headless.draw(index, view, cfg!(feature = "frame-tap")) {
                 Ok(drawn) => {
                     // The frame has been waited for: this is its time to its sync point.
                     let time = started.elapsed();
+                    #[cfg(feature = "frame-tap")]
+                    tap(index, headless.ticks, &drawn);
                     frames.push((headless.outputs[index].output.clone(), drawn, time));
                     if let Some(stats) = &mut self.frame_stats {
                         stats.drew(time);
@@ -390,6 +401,27 @@ impl State {
         if let Err(error) = self.display_handle.flush_clients() {
             tracing::warn!(%error, "the clients could not be flushed");
         }
+    }
+}
+
+/// Writes a frame that changed to `<ATHANOR_FRAME_TAP>/<output>-<tick>.rgba`. A frame that cannot be
+/// written ends the compositor: the check would pass on the frames it did not see.
+#[cfg(feature = "frame-tap")]
+fn tap(index: usize, tick: u64, drawn: &Drawn) {
+    let (true, Some(pixels)) = (drawn.damaged, &drawn.pixels) else {
+        return;
+    };
+    let written = std::env::var_os("ATHANOR_FRAME_TAP")
+        .ok_or_else(|| std::io::Error::other("ATHANOR_FRAME_TAP is not set"))
+        .and_then(|dir| {
+            std::fs::write(
+                Path::new(&dir).join(format!("{index}-{tick:08}.rgba")),
+                pixels,
+            )
+        });
+    if let Err(error) = written {
+        tracing::error!(%error, "a frame could not be written");
+        std::process::exit(1);
     }
 }
 

@@ -18,6 +18,7 @@
 #   rig.sh no-gtk           athanor-apps, the compositor client, athanor-style, athanor-dock, athanor-osd and athanor-switcher: no GTK crate in their tree, clippy and tests
 #   rig.sh build-shelld     clippy, tests and release build of athanor-shelld into <out>/bin
 #   rig.sh build-compositor clippy, tests and release build of athanor-sulphur into <out>/bin
+#   rig.sh build-frame-tap  clippy and release build of athanor-sulphur with its rig-only feature frame-tap, into <out>/bin as athanor-sulphur-tap, for frames
 #   rig.sh build-toolkit    clippy, tests and release build of athanor-sal's chooser, text field, test input method, layer surfaces, popups, test pointer, picture, solid layer, resident windows and gallery, and Settings' resident probe, into <out>/bin,
 #                           with and without the gpu feature; the binaries carry it, so ATHANOR_SAL_RENDERER=gpu works
 #   rig.sh compositor-globals   the globals athanor-sulphur offers, read by wayland-info under it, the privileged ones refused (run build-compositor first)
@@ -77,6 +78,7 @@
 #   rig.sh launcher-window-preview   the window row's preview carries the window's thumbnail
 #   rig.sh chooser-e2e      press a preset in the chooser and wait until the bar and the dock draw it (run build-bar and build-dock first)
 #   rig.sh surface <greeter|layout (run build-bar and build-dock first)|chooser|bar|bar-power|bar-input|bar-calendar|bar-accessibility|bar-tiling|bar-popups|bar-notifications|bar-tray|bar-network|bar-bluetooth|bar-audio|bar-battery|bar-shield|dock|launcher (run build-launcher first)|library (run build-library and build-compositor first)|control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery (run build-control-center first)|settings-<page> (a page of cases.py's SETTINGS_PAGES; run build-settings and build-compositor first)|toolkit-chooser (run build-compositor and build-toolkit first)|toolkit-gallery (the same)|gtk-gallery|lock (run build-lock and build-compositor first; its lock-menu cases too)>  capture every case of a surface and compare with the goldens
+#   rig.sh frames <control-center|control-center-network|control-center-bluetooth|control-center-audio|control-center-battery>   every frame athanor-sulphur draws while the surface opens, none of which may draw outside the settled one; the first that does is kept in <out>/<surface>-frame.png (frame_check.py, #2174; run build-frame-tap, build-compositor and build-control-center first)
 #   rig.sh update-goldens <name>   replace the goldens with a fresh capture, deliberately
 #   rig.sh golden-report [surface...]   every case of the surfaces (all but the toolkit's, and the layout cases) under
 #                           athanor-sulphur against cosmic-comp's goldens, into <out>/golden-report.md with each difference's cause and issue;
@@ -654,9 +656,14 @@ capture_control_center() { # capture_control_center <surface>
         msgfmt -o /out/locale/control-center/rtl.mo /out/control-center-pseudo-rtl.po'
     stage_greeter_icons
     while IFS=$'\t' read -r tag variant scale locale catalog; do
+        override=()
+        if [ -n "$frames" ]; then # one case: where a frame is drawn does not depend on its colours
+            if [ "$tag" != "$1-light-1.0-en" ]; then continue; fi
+            tag=frames-$tag
+            override+=(RIG_FRAMES="$frames")
+        fi
         tags+=("$tag")
         seed_bar "$out/seed-$tag" float top visible "$variant"
-        override=()
         if [ "$catalog" != - ]; then
             override+=(ATHANOR_I18N_CATALOG="/out/locale/control-center/$catalog")
         fi
@@ -748,6 +755,9 @@ capture_lock() {
     done < <(python3 -B "$rig/cases.py" lock && python3 -B "$rig/cases.py" lock-menu)
 }
 
+# The directory in the rig where the frames of a scene go: set by `frames` alone.
+frames=
+
 capture_surface() { # capture_surface <surface>: every case of it, its tags appended to $tags
     case "$1" in
     greeter) capture_greeter ;;
@@ -808,7 +818,7 @@ require_for() { # require_for <surface>
 # The subcommands this skips are pinned by forge/test/shell/tests/test_rig_v3_guard.py.
 case "${1:-}" in
 build-image | build-image-ref | build-inputs) ;;
-build-* | no-gtk | cargo | compositor-* | *-e2e | lock-timing | lock-memory | toolkit-* | dock-roundtrip | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | update-goldens | golden-report | cosmic-preview)
+build-* | no-gtk | cargo | compositor-* | *-e2e | lock-timing | lock-memory | toolkit-* | dock-roundtrip | greeter-preview | bar-preview | bar-idle | launcher-window-preview | atspi | orca | measure-chooser | measure-dock | input-method | surface | frames | update-goldens | golden-report | cosmic-preview)
     bash "$root/scripts/ci/check-x86-64-v3.sh"
     ;;
 esac
@@ -976,6 +986,15 @@ build-compositor)
                  && cargo test --locked -p athanor-sulphur \
                  && cargo build --release --locked -p athanor-sulphur \
                  && install -m 0755 /out/target/release/athanor-sulphur /out/bin/'
+    ;;
+build-frame-tap)
+    mkdir -p "$out/bin" "$out/target"
+    podman run --rm --memory 6g --security-opt label=disable \
+        -v "$root:/repo:ro" -v "$out:/out" -v athanor-cargo-registry:/root/.cargo/registry "${cargo_cache[@]}" \
+        -e CARGO_TARGET_DIR=/out/target/frame-tap -w /repo "$(build_image)" \
+        bash -c 'cargo clippy --release --locked -p athanor-sulphur --features frame-tap -- -D warnings \
+                 && cargo build --release --locked -p athanor-sulphur --features frame-tap \
+                 && install -m 0755 /out/target/frame-tap/release/athanor-sulphur /out/bin/athanor-sulphur-tap'
     ;;
 build-toolkit)
     mkdir -p "$out/bin" "$out/target"
@@ -2384,6 +2403,24 @@ chooser-e2e)
     in_rig "$(rig_image)" magick /out/chooser-e2e.png -gravity south -crop x40+0+0 +repage /out/chooser-e2e-bar.png
     in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/compare.py \
         /repo/forge/test/shell/golden/chooser-e2e /out chooser-e2e-bar
+    ;;
+frames)
+    surface=${2:?usage: rig.sh frames <surface>}
+    case "$surface" in
+    control-center | control-center-network | control-center-bluetooth | control-center-audio | control-center-battery) ;;
+    *)
+        echo "rig.sh frames: '$surface' is not a surface whose frames are checked" >&2
+        exit 2
+        ;;
+    esac
+    require athanor-sulphur-tap build-frame-tap
+    mkdir -p "$out/frames/$surface"
+    find "$out/frames/$surface" -name '*.rgba' -delete # about 4 MB each: an earlier run's would be read as this one's
+    tags=() frames=/out/frames/$surface
+    capture_surface "$surface"
+    in_rig "$(rig_image)" python3 -B /repo/forge/test/shell/frame_check.py \
+        "$frames" 1280 800 "/out/$surface-frame.png"
+    find "$out/frames/$surface" -name '*.rgba' -delete
     ;;
 surface | update-goldens)
     surface=${2:?usage: rig.sh $1 <surface>}
