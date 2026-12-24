@@ -47,9 +47,9 @@ that pulls the image.
    container tools and an `athanor-update` that verify ML-DSA; only the next is signed with such
    a key, since one ML-DSA key makes today's tools refuse every image (K9). No release is named,
    because containers/image has no date. The first is a mandatory stop, as 0.11 is (item 7), and so is
-   the first release of a move to RSA (K9). A machine that skipped it goes through its image, which must
-   then carry a signature of a P-384 key still in date, since the one it was released with expires in 180
-   days: that image stays signed again at each renewal for as long as machines may need it.
+   the first release of a move to RSA (K9). How a machine that skipped it is moved, once the key that
+   signed that image has expired, is decided before the move begins, within one limit: a machine that has
+   passed the stop accepts no P-384 online key from the release after it, whatever is still certified for others.
 5. **Key 2 is retired unused, and its private half is destroyed once 0.11 is promoted and booted.**
    Until then it stays on the two offline drives, if Task A2 of the row 7 plan can write it there: the
    backup is not made yet, and a key that cannot be written to it is lost. It is the only key that
@@ -69,7 +69,8 @@ that pulls the image.
 9. **P-256 left in place, and why.**
    - Key 1 signs up to 0.11, and 1.0 still trusts it: ADR-0128 item 5 retires it at the first
      release after 1.0. **The residual risk is that a forged signature of key 1 passes the gate of
-     a 1.0 machine** until that release, which therefore follows 1.0 as soon as it can.
+     a 1.0 machine** until that release, which therefore follows 1.0 as soon as it can, and again
+     while a machine that returned to a 1.0 deployment runs it.
    - Fedora's key for `base-atomic` is P-256 (ADR-0152 item 2) and is Fedora's to change. The
      build trusts it; machines do not.
    - The keyless signature is a build record that no machine trusts (ADR-0096).
