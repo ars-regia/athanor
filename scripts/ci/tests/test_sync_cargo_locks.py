@@ -131,6 +131,31 @@ class SyncCargoLocksTest(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertNotIn(tmp_path.resolve(), seen[0].resolve().parents)
 
+    def test_a_crate_an_earlier_update_moved_is_not_updated_again(self):
+        # cargo update of tracing moves tracing-attributes too, and refuses its old version after it.
+        root_text = _lock_text([("tracing", "0.1.45", REGISTRY), ("tracing-attributes", "0.1.32", REGISTRY)])
+        sub_text = _lock_text([("tracing", "0.1.44", REGISTRY), ("tracing-attributes", "0.1.31", REGISTRY)])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            (tmp_path / "fuzz").mkdir()
+            lock_file = tmp_path / "fuzz" / "Cargo.lock"
+            lock_file.write_text(sub_text, encoding="utf-8")
+            specs = []
+
+            def fake_run(cmd, **kwargs):
+                spec = cmd[cmd.index("-p") + 1]
+                specs.append(spec)
+                name, old = spec.split("@")
+                if f'name = "{name}"\nversion = "{old}"' not in lock_file.read_text(encoding="utf-8"):
+                    return subprocess.CompletedProcess(cmd, 101, "", f"`{spec}` did not match any packages")
+                lock_file.write_text(root_text, encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            self.assertTrue(
+                sync.sync_sub_lock(root_text, "fuzz/Cargo.lock", verify, run_cmd=fake_run, root_dir=tmp_path)
+            )
+            self.assertEqual(specs, ["tracing@0.1.44"])
+
     def test_unused_patch_fails(self):
         root_text = _lock_text([("pin-project-lite", "0.2.19", REGISTRY)])
         sub_text = (
