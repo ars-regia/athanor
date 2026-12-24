@@ -58,6 +58,8 @@
   `kernel-weekly.yml` and `maintenance.yml`, without waiting for PB2; the Orchestrator's follows
   in a separate pull request and is a named exception in `verify.py workflows`, which checks
   the rest.
+  *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199,
+  [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* "key 2" reads as the online key in force under the root.
   Also amended 2026-11-21 (#1353, [ADR-0146](../decisions/0146-merge-queue-builds-the-specs-only.md)),
   approved by the maintainer with the pull request that makes the change: the `merge_group` run
   builds the specs a change selects, and not the kernel or the shell (a shell entry costs about 45-50 minutes of wall clock and about 240 runner minutes; the push run of `shell-surfaces.yml` covers it after the merge and alerts on failure); PL44, M3, the `pr.yml`
@@ -851,7 +853,8 @@ markers exist every release runs through `release.yml`, and the gate of PB5b, a 
 signed with key 2 alone and one more release after it, writes key-2 markers before
 `athanor-image-1.pub` leaves the tree; if PB4b lands after PB5b, no marker is signed with
 key 1. The move to a fresh repository at 1.0, planned but not yet a decision record, must
-settle its own baseline, and is outside this revision. *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; [ADR-0155](../decisions/0155-ship-1-0-from-this-repository.md), #1656):* the move waits until after 1.0, and its own record settles the baseline then.
+settle its own baseline, and is outside this revision. *Amended on 2026-12-23 (proposed, to be approved by the maintainer with the pull request that records it; #2199, [ADR-0160](../decisions/0160-no-p256-in-the-image-trust.md)):* here and in PB4b and PB5b
+"key 2" reads as the online key in force under the root (ADR-0128 item 1 as amended). *Amended on 2026-12-13 (proposed, to be approved by the maintainer with the pull request that records it; [ADR-0155](../decisions/0155-ship-1-0-from-this-repository.md), #1656):* the move waits until after 1.0, and its own record settles the baseline then.
 
 PB13 builds `release_candidate.py` with the request check of this item, the order check of
 PL58 and the `superseded` list. PB4b adds the class derivation and the release attestation. Row 25 of `release-1.0.md` (UT13) takes those two first; the markers, `mark-current`, the janitor's marker rule and the re-run rule stay with the rest of PB4b (ADR-0120), and until markers exist an unlabelled `:latest` is `unlabelled-baseline` (ADR-0127). `candidate` writes the checked request, the order verdict,
