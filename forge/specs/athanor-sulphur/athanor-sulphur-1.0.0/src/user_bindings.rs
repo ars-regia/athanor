@@ -111,14 +111,62 @@ const SYSTEMS: &[(&str, Option<Action>)] = &[
 ];
 
 /// The commands of the system actions Athanor carries out itself that are not the user's choice:
-/// COSMIC's stock ones and the one Athanor wrote into COSMIC's file. A file an earlier import
+/// COSMIC's stock ones and the ones Athanor wrote into COSMIC's file. A file an earlier import
 /// wrote may hold one; the action keeps its default. The client's list is the same (os13-bindings.toml).
 const STOCK: &[(&str, &str)] = &[
     ("app_library", "cosmic-app-library"),
+    (
+        "brightness_down",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessDown",
+    ),
+    (
+        "brightness_up",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessUp",
+    ),
     ("launcher", "cosmic-launcher"),
     (
         "launcher",
         "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
+    ),
+    (
+        "log_out",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskLogOut",
+    ),
+    (
+        "mute",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMute",
+    ),
+    (
+        "mute_mic",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMicMute",
+    ),
+    (
+        "play_next",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Next",
+    ),
+    (
+        "play_pause",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.PlayPause",
+    ),
+    (
+        "play_prev",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Previous",
+    ),
+    (
+        "power_off",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskPowerOff",
+    ),
+    (
+        "touchpad_toggle",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleTouchpad",
+    ),
+    (
+        "volume_lower",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeDown",
+    ),
+    (
+        "volume_raise",
+        "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp",
     ),
     ("workspace_overview", "cosmic-workspaces"),
 ];
@@ -475,15 +523,16 @@ mod tests {
     }
 
     /// COSMIC's stock command, which an earlier import may have stored, leaves the default in
-    /// place, and `STOCK` is the client's list of them (the `gdbus` line there is Athanor's own).
+    /// place, and `STOCK` is the client's list of them (the `gdbus` lines there are Athanor's own).
     #[test]
     fn a_stock_cosmic_command_keeps_the_default() {
         let (bindings, skipped) = parse(
             "schema = 1\n[system_actions]\nworkspace_overview = \"cosmic-workspaces\"\n\
-             launcher = \"cosmic-launcher\"\napp_library = \"my-library\"\n",
+             launcher = \"cosmic-launcher\"\napp_library = \"my-library\"\n\
+             volume_raise = \"gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp\"\n",
         )
         .expect("read");
-        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert_eq!(skipped.len(), 3, "{skipped:?}");
         assert_eq!(
             action(&bindings, SUPER, Keysym::w),
             Some(Action::Call(&OVERVIEW))

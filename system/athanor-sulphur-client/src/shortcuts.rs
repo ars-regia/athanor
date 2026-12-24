@@ -838,8 +838,8 @@ mod store_tests {
     }
 
     /// The compiled-in copy reads whole: 90 defaults and Athanor's Super+C, eight protected
-    /// keys, the launcher's command and COSMIC's stock ones for the launcher, the library and
-    /// the overview.
+    /// keys, the launcher's command, COSMIC's stock ones for the launcher, the library and the
+    /// overview, and the twelve of the on-screen display.
     #[test]
     fn the_defaults_copy_reads() {
         let os13 = os13();
@@ -853,6 +853,8 @@ mod store_tests {
         assert_eq!(ours("launcher")[1], "cosmic-launcher");
         assert_eq!(ours("app_library"), ["cosmic-app-library"]);
         assert_eq!(ours("workspace_overview"), ["cosmic-workspaces"]);
+        let osd = |list: &Value| list.to_string().contains("--dest os.athanor.Osd1 ");
+        assert_eq!(os13.systems.values().filter(|list| osd(list)).count(), 12);
     }
 
     /// A binding replaces the user's on the same keys, in any spelling, and keeps every other
@@ -995,6 +997,7 @@ mod store_tests {
             LockScreen: "true",
             AppLibrary: "cosmic-app-library",
             Launcher: "gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show",
+            VolumeRaise: "gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp",
             Rocket: "boom",
         }"#;
         let cosmic = cosmic(&dir, Some(custom), Some(systems));

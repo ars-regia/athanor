@@ -438,12 +438,27 @@ action = "zoom_in"
 keys = "Super+minus"
 action = "zoom_out"
 
-# The one-time writes Athanor made into COSMIC's files up to 0.10 (the launcher's and the control
-# center's, ADR-0150 point 6), and COSMIC's stock commands for the launcher, the application library and
-# the overview, which Super alone, Super+A and Super+W replace (LA12, OV33): the defaults above in COSMIC's form, which the
-# import does not import. Each system action lists the commands that are not the user's.
-[cosmic]
-system_actions = { app_library = ["cosmic-app-library"], workspace_overview = ["cosmic-workspaces"], launcher = ["gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show", "cosmic-launcher"] }
+# The one-time writes Athanor made into COSMIC's files up to 0.10 (the launcher's, the on-screen
+# display's and the control center's, ADR-0150 point 6), and COSMIC's stock commands for the
+# launcher, the application library and the overview, which Super alone, Super+A and Super+W replace
+# (LA12, OV33): the defaults above in COSMIC's form, which the import does not import. Each system
+# action lists the commands that are not the user's.
+[cosmic.system_actions]
+app_library = ["cosmic-app-library"]
+brightness_down = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessDown"]
+brightness_up = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.BrightnessUp"]
+launcher = ["gdbus call --session --dest os.athanor.Launcher1 --object-path /os/athanor/Launcher1 --method os.athanor.Launcher1.Show", "cosmic-launcher"]
+log_out = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskLogOut"]
+mute = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMute"]
+mute_mic = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleMicMute"]
+play_next = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Next"]
+play_pause = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.PlayPause"]
+play_prev = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.Previous"]
+power_off = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.AskPowerOff"]
+touchpad_toggle = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.ToggleTouchpad"]
+volume_lower = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeDown"]
+volume_raise = ["gdbus call --session --dest os.athanor.Osd1 --object-path /os/athanor/Osd1 --method os.athanor.Osd1.VolumeUp"]
+workspace_overview = ["cosmic-workspaces"]
 
 [[cosmic.binding]]
 keys = "Super+c"
